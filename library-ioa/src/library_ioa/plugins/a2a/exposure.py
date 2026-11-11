@@ -16,6 +16,7 @@ from a2a.server.tasks import (
     InMemoryPushNotificationConfigStore,
 )
 from a2a.types.a2a_pb2 import TaskPushNotificationConfig
+from a2a.utils.errors import InvalidAgentResponseError
 from a2a.utils.proto_utils import to_stream_response
 from google.protobuf.json_format import MessageToDict
 from mas.library.standard.lib.comm.receive_host import run_once
@@ -35,12 +36,27 @@ class A2APushNotificationSender(BasePushNotificationSender):
     fields), sent back to the peer's URL as given. They are never read as secret references.
     """
 
+    def __init__(self, *args: Any, delivery: DeliveryController | None = None, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.delivery = delivery
+
     async def _dispatch_notification(
         self,
         event: Any,
         push_info: TaskPushNotificationConfig,
         task_id: str,
     ) -> bool:
+        payload = to_stream_response(event)
+        if self.delivery is not None:
+            try:
+                payload = await self.delivery.release(
+                    payload,
+                    kind="push",
+                    destination=push_info.url,
+                    task_id=task_id,
+                )
+            except InvalidAgentResponseError:
+                return False
         headers: dict[str, str] = {}
         credentials = push_info.authentication.credentials
         token = push_info.token
@@ -51,7 +67,7 @@ class A2APushNotificationSender(BasePushNotificationSender):
         try:
             response = await self._client.post(
                 push_info.url,
-                json=MessageToDict(to_stream_response(event)),
+                json=MessageToDict(payload),
                 headers=headers,
             )
             response.raise_for_status()
@@ -69,6 +85,7 @@ class A2AExposureHandle:
     host: str
     port: int
     server: WebServerHandle
+    delivery: DeliveryController | None = None
 
     def close(self) -> None:
         self.server.close()
@@ -159,6 +176,10 @@ class A2AExposure:
             raise ValueError("A2A Application url cannot include a path prefix")
 
         a2a_config = endpoint.get("a2a") or {}
+        self._delivery_binding = a2a_config.get("delivery_policy")
+        self.delivery_timeout = float(a2a_config.get("delivery_timeout", self.delivery_timeout))
+        if self._delivery_binding is not None and self.delivery_policy is not None:
+            raise ValueError("Configure an A2A delivery policy either directly or through the endpoint")
         listen = a2a_config.get("listen") or {}
         if parsed_url.scheme == "https" and not listen:
             raise ValueError("An HTTPS advertised url requires a2a.listen settings for the local HTTP server")
@@ -211,6 +232,7 @@ class A2AExposure:
             push_sender = A2APushNotificationSender(
                 httpx.AsyncClient(timeout=10),
                 push_config_store,
+                delivery=delivery,
             )
         return build_app(
             self._card(manifest),
@@ -356,4 +378,4 @@ class A2AExposure:
             host=self.host,
             port=self.port,
         )
-        return A2AExposureHandle(self.host, self.port, server)
+        return A2AExposureHandle(self.host, self.port, server, app.state.a2a_delivery)

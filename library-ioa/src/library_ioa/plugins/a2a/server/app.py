@@ -48,6 +48,8 @@ from library_ioa.plugins.a2a.data_parts import DATA_PARTS_KEY, DataPartError, in
 from library_ioa.plugins.a2a.server.owner import VerifiedOwner, VerifiedOwnerContextBuilder
 from library_ioa.utils.http_challenge import challenge_headers
 
+from ..delivery import DeliveryController, DeliveryKind
+
 _DYNAMIC_PROTO_MESSAGES = {
     "google.protobuf.Any",
     "google.protobuf.ListValue",
@@ -179,6 +181,8 @@ class _A2ARequestHandler(DefaultRequestHandler):
             _logger.debug("a2a error hook failed", exc_info=True)
 
     async def on_subscribe_to_task(self, params: Any, context: Any):
+        if self.delivery is not None:
+            raise UnsupportedOperationError("Streaming is disabled when a delivery policy is configured")
         try:
             async for event in super().on_subscribe_to_task(params, context):
                 yield event
@@ -189,6 +193,13 @@ class _A2ARequestHandler(DefaultRequestHandler):
             raise UnsupportedOperationError("Cannot subscribe to a terminal task") from error
 
     async def aclose(self) -> None:
+        try:
+            if self.delivery is not None:
+                await self.delivery.aclose()
+        finally:
+            await self._close_handler()
+
+    async def _close_handler(self) -> None:
         try:
             await super().aclose()
         finally:
@@ -606,6 +617,7 @@ def build_app(
 
     app = FastAPI(title=card.name, version=card.version, lifespan=lifespan)
     app.state.a2a_request_handler = request_handler
+    app.state.a2a_delivery = delivery
     app.state.a2a_agent_card = card
     card_etag = f'"{sha256(card.SerializeToString(deterministic=True)).hexdigest()}"'
     card_last_modified = format_datetime(datetime.now(timezone.utc), usegmt=True)
