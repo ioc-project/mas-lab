@@ -426,7 +426,7 @@ Three related ideas are often confused:
 The workflow declares the entry agent and the delegation tools available. Three modes exist in one user turn:
 
 - **LLM-directed:** the entry agent chooses among its declared `delegates_to` peers.
-- **Deterministic linear:** the entry agent uses `design_pattern: deterministic_linear`. It calls its peers one after another with no LLM routing decision. Each peer receives the previous peer's output.
+- **Deterministic linear:** the entry agent uses `design_pattern: deterministic_linear`. It calls its peers one after another with no LLM routing decision. Each peer after the first receives the task and the previous peer's answer.
 - **Parallel:** the entry agent's model calls several `delegate_to_<id>` tools in one batch of parallel tool calls, or the entry agent uses `design_pattern: deterministic_parallel` to send every peer the same task in one batch.
 
 Routing logic is what happens inside the moderator's turn when it picks the next move, such as "a transport question, so delegate to `schedule_agent`". Routing is per message and per LLM step.

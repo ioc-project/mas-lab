@@ -226,7 +226,7 @@ Selects the agent's reasoning strategy. It defaults to `react` when absent. The 
 
 | Field | Type | Required | Description |
 | ------- | ------ | ---------- | ------------- |
-| `type` | `string` | mutually exclusive with `ref` | Registered plugin name. Shipped: `react`, `cot`, `single_pass`, `introspection`, `plan_execute`, `tree_of_thoughts`, `deterministic_single`, `deterministic_linear`, `deterministic_parallel`, `state_machine` ([below](#state_machine)), `moderated_rounds` ([below](#moderated_rounds)), plus aliases (`analyst`, `planner`, `linear`, `reflection`, `tot`, `plan-execute`). |
+| `type` | `string` | mutually exclusive with `ref` | Registered plugin name. Shipped: `react`, `cot`, `single_pass`, `introspection`, `plan_execute`, `tree_of_thoughts`, `deterministic_single`, `deterministic_linear`, `deterministic_parallel` ([below](#deterministic-patterns)), `state_machine` ([below](#state_machine)), `moderated_rounds` ([below](#moderated_rounds)), plus aliases (`analyst`, `planner`, `linear`, `reflection`, `tot`, `plan-execute`). |
 | `ref` | `string` | mutually exclusive with `type` | Same lookup as `type` (name, alias, or plugin URN such as `mas.dp.react`). File paths and `module://` / `oci://` locators are not resolved in this release. |
 | `params` | `object` | no | Plugin parameters. Common keys: `max_steps` (dispatch-loop cap, default none), `max_cot_pass` (default `1`), `parallel` (parallel tool calls, default `true`). See [plugin-bindings.md](plugin-bindings.md#design_pattern-default-react). |
 | `config` | `object` | no | Alias for `params` (overlay compatibility); `params` wins when both are set. |
@@ -244,6 +244,35 @@ design_pattern:
   type: my_cot
   params:
     max_steps: 10
+```
+
+#### Deterministic patterns
+
+`deterministic_single`, `deterministic_linear` and `deterministic_parallel` (and, from `library-lab`,
+`deterministic_voting`, `deterministic_staged_debate`, `deterministic_supervised` and `deterministic_verifier`)
+run no model: they delegate to the agent's peers (`spec.communication.peers`, in that order, without the peers the
+spec or the running spec marks `enabled: false`) and build the answer from the replies.
+
+- A reply is read by the agent that sent it, never by its position, with the outcome the kernel recorded: an
+  answer, a failure (the call ran and failed) or a refusal (governance or a human did not let it run). Several
+  replies are returned as `=== <agent> ===` blocks; a failure or refusal says so in its heading
+  (`=== billing (failure) ===`). Only answers vote.
+- A vote compares answers case-folded, with whitespace collapsed; a tie goes to the answer seen first.
+- The turn state is kept in the kernel's state, so a checkpoint restores a turn in progress.
+- An unknown param, or a placeholder a prompt param does not have, ends the turn with `PLUGIN_ERROR`. Write a
+  literal brace as `{{` or `}}`.
+
+| Pattern | Params |
+| --- | --- |
+| `deterministic_linear` | `handoff`: the message to each peer after the first (`{task}`, `{previous}`: the previous peer, `{answer}`: its answer). A peer that fails or is refused ends the chain. |
+| `deterministic_staged_debate` | `rounds` (default `2`); `debate_prompt` (`{round}`, `{task}`, `{peers}`: the other peers' answers of the previous round, never the peer's own; `{own}`: the peer's own previous answer); `answer` (a regular expression with one group, e.g. `FINAL ANSWER:\s*(.+)`: the text of its last match is the answer that is shown and voted on; default: the whole reply). |
+| `deterministic_supervised` | `supervisor` (the peer that reviews, every other peer is a worker; default: the last peer); `review_prompt` (`{count}`, `{task}`, `{outputs}`). |
+| `deterministic_verifier` | `verifier` (default: the second peer); `proposer` (default: the first peer, or the one other peer when `verifier` is named); `verify_prompt` (`{task}`, `{proposer}`, `{proposal}`); `result` (`{proposer}`, `{proposal}`, `{verifier}`, `{verdict}`; the default returns the proposal and the verdict). |
+
+```yaml
+design_pattern:
+  type: deterministic_verifier
+  params: {verifier: schedule_agent}
 ```
 
 #### state_machine

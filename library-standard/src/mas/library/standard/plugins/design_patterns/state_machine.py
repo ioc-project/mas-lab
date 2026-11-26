@@ -41,10 +41,11 @@ Nothing here knows an agent name, a protocol or a vocabulary. Agents, texts,
 limits and the state graph are all params (``states``, ``start``, ``vars``,
 ``signals``, ``max_steps``). :mod:`.moderated_rounds` is one such table.
 
-The run state (current state, variables, public transcript) is plain data. It
-lives on the plugin for the turn, and the task text of the current child is
-mirrored to ``q.dp_data`` for the prompt (``protocol_lines``, which also adds the
-child's own lines).
+The run state (current state, variables, public transcript, a child's and each
+region's own state) is plain data in ``q.dp_data``, not on the plugin: a
+checkpoint carries it, a restored kernel continues the run, and the kernel's
+rollback of a failed step undoes it. The task text of the current child is there
+too, for the prompt (``protocol_lines``, which also adds the child's own lines).
 
 Templates see the run's variables, ``task`` (the user's text), ``transcript``,
 ``steps``, ``out`` (the outcome of the state that just ended; in ``on`` only) and
@@ -656,6 +657,8 @@ class _OneRow:
 
 @dataclass
 class _MachineState(_TurnState):
+    """One run of a machine. Plain data in ``q.dp_data``, like every deterministic pattern's turn state."""
+
     definition: dict[str, Any] = field(default_factory=dict)
     current: str = ""
     entered: int = 0
@@ -668,13 +671,19 @@ class _MachineState(_TurnState):
     last_out: dict[str, Any] | None = None
     configured: bool = False
     started: float = 0.0
-    child: Any = None  # the design pattern a ``pattern`` state is running
-    child_config: Any = None
+    child: str = ""  # the design pattern a ``pattern`` state is running
+    child_binding: dict[str, Any] = field(default_factory=dict)  # its ``design_pattern`` binding (type, params)
     child_base: int = 0
-    regions: dict[str, StateMachinePlugin] = field(default_factory=dict)
-    batch: list[tuple[str, int | None]] = field(default_factory=list)  # region, correlation id, in flight
+    regions: dict[str, dict[str, Any]] = field(default_factory=dict)  # region name -> that region's own dp_data
+    batch: list[list[Any]] = field(default_factory=list)  # [region, correlation id or None] in flight
     turn: int = 0  # how many rounds of regions have been dispatched
     steer: dict[str, Any] | None = None  # a steer that arrived during the run, until a signal or a restart takes it
+    vars_from_parent: dict[str, Any] = field(default_factory=dict)  # a child or region starts with these variables
+    table: dict[str, Any] | None = None  # set when this machine is one region of a parallel state
+    wanted: dict[str, Any] | None = None  # the call a region asks for next (its parallel state sends the batch)
+    finished: bool = False
+    result: str = ""
+    failure: str = ""
 
 
 class StateMachinePlugin(_DeterministicBase):
@@ -684,33 +693,27 @@ class StateMachinePlugin(_DeterministicBase):
     mode = "state_machine"
     # The runtime delivers (queues, or acts on a model call in flight); this pattern says what a steer means.
     STEER_MODES = frozenset({"after", "preempt", "replace"})
+    State = _MachineState
     params_are_templates = True  # when run as a child, ``params`` is a table that fills in its own templates
-    raw_params: frozenset[str] = frozenset()  # params a parent leaves as written when ``params_are_templates`` is false
-    _clock = staticmethod(time.monotonic)
+    # Wall clock: ``started`` is kept in the checkpoint, and a restored run may continue in another process.
+    _clock = staticmethod(time.time)
 
-    def __init__(self) -> None:
-        super().__init__()
-        self._depth = 0  # how deep this machine is nested in other machines
-        self._table: dict[str, Any] | None = None  # set when this machine is one region of a parallel state
-        self._inherit: dict[str, Any] = {}
-        self._capture: list[ToolCallSpec] | None = None
-        self._scratch: QProduct | None = None
-        self._failure = ""
-        self._result = ""
-        self._finished = False
+    def _state(self, q: QProduct) -> _MachineState:  # type: ignore[override]
+        return super()._state(q)  # type: ignore[return-value]
 
-    def _make_state(self) -> _MachineState:
-        return _MachineState()
-
-    def _reset_state(self, participants: list[str], task: str, q: QProduct | None = None) -> _MachineState:  # type: ignore[override]
-        self._failure, self._result, self._finished = "", "", False
-        return super()._reset_state(participants, task, q=q)  # type: ignore[return-value]
-
-    def _state(self) -> _MachineState:  # type: ignore[override]
-        return self._turn_state  # type: ignore[return-value]
+    def _params(self, config: KernelConfig, participants: list[str]) -> dict[str, Any]:
+        """The params are the state table, read by :meth:`definition` (and checked) when the run starts."""
+        return {}
 
     def _key(self, name: str) -> str:
         return f"state_machine_{name}" + (f"_{self._depth}" if self._depth else "")
+
+    def _make_child(self, name: str) -> Any:
+        """A fresh instance of the pattern a ``pattern`` state runs; its turn state is in ``q.dp_data``."""
+        child = _instantiate(name)
+        if isinstance(child, _DeterministicBase):
+            child._depth = self._depth + 1
+        return child
 
     def protocol_lines(self, q: QProduct | None) -> list[str]:
         """The task text of the child that is running, then that child's own protocol lines."""
@@ -719,9 +722,7 @@ class StateMachinePlugin(_DeterministicBase):
         lines = [str(line) for line in q.dp_data.get(self._key("lines")) or []]
         name = q.dp_data.get(self._key("child"))
         if name:
-            child = _instantiate(str(name))
-            if isinstance(child, StateMachinePlugin):
-                child._depth = self._depth + 1
+            child = self._make_child(str(name))
             fn = getattr(child, "protocol_lines", None)
             if callable(fn):
                 lines += [str(line) for line in fn(q) or []]
@@ -730,8 +731,6 @@ class StateMachinePlugin(_DeterministicBase):
     # --- definition (overridden by presets) ---
 
     def definition(self, config: KernelConfig, participants: list[str]) -> dict[str, Any]:
-        if self._table is not None:
-            return self._table
         spec = getattr(config, "agent_spec", None) or {}
         binding = spec.get("design_pattern") if isinstance(spec, dict) else None
         params = binding.get("params") if isinstance(binding, dict) else None
@@ -742,16 +741,16 @@ class StateMachinePlugin(_DeterministicBase):
     def _configure(self, st: _MachineState, config: KernelConfig) -> str | None:
         """Load and check the table, fill the variables; return an error message or None."""
         try:
-            defn = normalize_table(self.definition(config, st.participants))
+            defn = normalize_table(st.table if st.table is not None else self.definition(config, st.participants))
         except (ValueError, TypeError) as exc:
             return f"state_machine: {exc}"
-        problems = validate_definition(defn, kinds=REGION_KINDS if self._table is not None else RUN_KINDS)
+        problems = validate_definition(defn, kinds=REGION_KINDS if st.table is not None else RUN_KINDS)
         if problems:
             return f"state_machine: {problems[0]}"
         st.definition = defn
         try:
-            variables: dict[str, Any] = dict(self._inherit)
-            apply_set(defn.get("vars"), variables, {**self._inherit, "task": st.original_task})
+            variables: dict[str, Any] = dict(st.vars_from_parent)
+            apply_set(defn.get("vars"), variables, {**st.vars_from_parent, "task": st.original_task})
         except MachineError as exc:
             return f"state_machine: vars: {exc}"
         st.vars = variables
@@ -806,39 +805,42 @@ class StateMachinePlugin(_DeterministicBase):
 
     # --- driver ---
 
-    def evaluate_next(self, q: QProduct, run: RunLedger, *, config: KernelConfig) -> list[EgressSymbol]:
-        st = self._state()
-        if not st.participants:
-            return self._no_participants(q)
+    def _advance(  # type: ignore[override]
+        self, st: _MachineState, q: QProduct, run: RunLedger, config: KernelConfig
+    ) -> list[EgressSymbol]:
         try:
             if not st.configured:
                 error = self._configure(st, config)
                 if error:
-                    return self._stop(q, error, failed=True)
-                return self._enter(q, run, config, st.definition["start"])
+                    return self._stop(st, q, error, failed=True)
+                return self._enter(st, q, run, config, st.definition["start"])
             if st.steer is not None:
-                return self._on_steer_signal(q, run, config)
-            return self._on_return(q, run, config)
+                return self._on_steer_signal(st, q, run, config)
+            return self._on_return(st, q, run, config)
         except (MachineError, ValueError, TypeError) as exc:
-            return self._stop(q, f"state_machine: state {st.current!r}: {exc}", failed=True)
+            return self._stop(st, q, f"state_machine: state {st.current!r}: {exc}", failed=True)
 
     def on_steer(self, ctx: QProduct, event: object, *, config: KernelConfig) -> DpState:
         """A steer during a run, with ``signals``, is a signal; otherwise the machine restarts on its text."""
-        st = self._state()
-        running = st.configured and not self._finished and ctx.dp != DpState.IDLE
+        st = self._state(ctx)
+        running = st.configured and not st.finished and ctx.dp != DpState.IDLE
         if not (running and st.definition.get("signals")):
-            return super().on_steer(ctx, event, config=config)
+            nxt = super().on_steer(ctx, event, config=config)
+            fresh = self._state(ctx)  # a region restarts on its own table, with the variables it was given
+            fresh.table, fresh.vars_from_parent = st.table, st.vars_from_parent
+            self._save(ctx, fresh)
+            return nxt
         st.steer = {
             "text": str(getattr(event, "context_text", "") or ""),
             "sender": str(getattr(event, "sender", "") or ""),
             "source": str(getattr(event, "source", "") or ""),
             "intent": str(getattr(event, "intent", "") or ""),
         }
+        self._save(ctx, st)
         return DpState.CTX_BUILD
 
-    def _on_steer_signal(self, q: QProduct, run: Any, config: KernelConfig) -> list[EgressSymbol]:
+    def _on_steer_signal(self, st: _MachineState, q: QProduct, run: Any, config: KernelConfig) -> list[EgressSymbol]:
         """A steer arrived: a matching signal moves the machine; otherwise the interrupted state starts again."""
-        st = self._state()
         scope = self._scope(st)
         row = self._fire(st, scope)
         target = st.current
@@ -846,8 +848,8 @@ class StateMachinePlugin(_DeterministicBase):
             apply_set(row.get("set"), st.vars, scope)
             target = row["goto"]
         st.steer = None
-        self._abandon(q)
-        return self._enter(q, run, config, target)
+        self._abandon(st, q)
+        return self._enter(st, q, run, config, target)
 
     def _fire(self, st: _MachineState, scope: dict[str, Any]) -> dict[str, Any] | None:
         for row in st.definition.get("signals") or []:
@@ -855,60 +857,61 @@ class StateMachinePlugin(_DeterministicBase):
                 return row
         return None
 
-    def _abandon(self, q: QProduct) -> None:
-        """Drop whatever the current state was running."""
-        st = self._state()
-        st.child, st.child_config, st.regions, st.batch = None, None, {}, []
+    def _abandon(self, st: _MachineState, q: QProduct) -> None:
+        """Drop whatever the current state was running, with the state of anything nested in it."""
+        st.child, st.child_binding, st.regions, st.batch = "", {}, {}, []
         for key in list(q.dp_data):
-            for base in ("state_machine_lines", "state_machine_child"):
-                if key == base or key.startswith(f"{base}_"):
-                    depth = int(key.rsplit("_", 1)[1]) if key != base else 0
-                    if depth >= self._depth:  # this machine's keys and those of anything nested in it
-                        q.dp_data.pop(key, None)
+            for base, own in (("state_machine_lines", True), ("state_machine_child", True), ("turn", False)):
+                suffix = key[len(base) + 1 :] if key.startswith(f"{base}_") else ("0" if key == base else "")
+                if not suffix.isdigit():
+                    continue
+                depth = int(suffix)
+                # This machine's own lines and those of anything nested; of the turn states, only the nested ones.
+                if depth > self._depth or (own and depth == self._depth):
+                    q.dp_data.pop(key, None)
 
-    def _stop(self, q: QProduct, message: str, *, failed: bool = False) -> list[EgressSymbol]:
-        self._abandon(q)
-        self._finished = True
-        self._result = message
+    def _stop(self, st: _MachineState, q: QProduct, message: str, *, failed: bool = False) -> list[EgressSymbol]:
+        self._abandon(st, q)
+        st.finished = True
+        st.result = message
         if failed:
-            self._failure = message
+            st.failure = message
         return self._finish(q, message)
 
     def _dispatch(
-        self, q: QProduct, run: Any, config: KernelConfig, name: str, args: dict[str, Any]
+        self, st: _MachineState, q: QProduct, run: Any, config: KernelConfig, name: str, args: dict[str, Any]
     ) -> list[EgressSymbol]:
         """Send one tool call; a region only records it (its parallel state sends the batch)."""
-        if self._capture is not None:
-            self._capture.append(ToolCallSpec(tool_name=name, tool_arguments=dict(args)))
+        if st.table is not None:
+            st.wanted = {"tool_name": name, "tool_arguments": dict(args)}
             return []
         q.pending_tool_name = name
         q.pending_tool_args = dict(args)
         return schedule_tool_egress(q, run, config)
 
-    def _enter(self, q: QProduct, run: Any, config: KernelConfig, name: str) -> list[EgressSymbol]:
-        st = self._state()
+    def _enter(self, st: _MachineState, q: QProduct, run: Any, config: KernelConfig, name: str) -> list[EgressSymbol]:
         limit = int(st.definition.get("max_steps") or DEFAULT_MAX_STEPS)
         if st.entered >= limit:
             raise MachineError(f"step limit of {limit} state entries reached")
         st.entered += 1
         st.current = name
         st.results, st.retries, st.awaiting = [], 0, ""
-        self._abandon(q)
+        self._abandon(st, q)
         spec = st.definition["states"][name]
         kind = spec["run"]
         scope = self._scope(st)
         if kind == "end":
             result = render(spec["result"], scope)
-            return self._stop(q, result if isinstance(result, str) else json.dumps(result, indent=2))
+            return self._stop(st, q, result if isinstance(result, str) else json.dumps(result, indent=2))
         if kind == "tool":
             st.awaiting = "<tool>"
             return self._dispatch(
-                q, run, config, str(render(spec["tool"], scope)), dict(render(spec.get("args") or {}, scope))
+                st, q, run, config, str(render(spec["tool"], scope)), dict(render(spec.get("args") or {}, scope))
             )
         if kind in ("react", "pattern"):
-            return self._start_child(q, run, config, spec, scope)
+            return self._start_child(st, q, run, config, spec, scope)
         if kind == "parallel":
-            return self._start_regions(q, run, config, spec)
+            return self._start_regions(st, q, run, config, spec)
         agents = render(spec["agents"], scope)
         if not isinstance(agents, list) or not agents:
             raise MachineError("agents must be a non-empty list")
@@ -916,14 +919,25 @@ class StateMachinePlugin(_DeterministicBase):
         if unknown:
             raise MachineError(f"{unknown} are not agents this entry can delegate to ({st.participants})")
         st.pending = [str(a) for a in agents]
-        return self._next_agent(q, run, config, spec)
+        return self._next_agent(st, q, run, config, spec)
 
     # --- pattern child ---
 
+    @staticmethod
+    def _child_config(st: _MachineState, config: KernelConfig) -> KernelConfig:
+        spec_dict = dict(getattr(config, "agent_spec", None) or {})
+        spec_dict["design_pattern"] = st.child_binding
+        return dataclasses.replace(config, agent_spec=spec_dict)
+
     def _start_child(
-        self, q: QProduct, run: Any, config: KernelConfig, spec: dict[str, Any], scope: dict[str, Any]
+        self,
+        st: _MachineState,
+        q: QProduct,
+        run: Any,
+        config: KernelConfig,
+        spec: dict[str, Any],
+        scope: dict[str, Any],
     ) -> list[EgressSymbol]:
-        st = self._state()
         name = "react" if spec["run"] == "react" else str(spec["pattern"])
         if self._depth >= MAX_DEPTH:
             raise MachineError(f"state machines nested deeper than {MAX_DEPTH}")
@@ -938,41 +952,44 @@ class StateMachinePlugin(_DeterministicBase):
             lines.insert(0, str(render(spec["instructions"], scope)))
         q.dp_data[self._key("lines")] = lines
         q.dp_data[self._key("child")] = name
-        child = _instantiate(name)
+        child = self._make_child(name)
+        reset = getattr(child, "reset_turn", None)
+        if callable(reset):  # a pattern that keeps phase keys starts this child from its first phase
+            reset(q)
         # A child state machine's params are its table; its templates are its own, not ours.
         params = spec.get("params") or {}
-        if not getattr(child, "params_are_templates", False):
-            keep = getattr(child, "raw_params", frozenset())
+        machine = isinstance(child, StateMachinePlugin)
+        if not (machine and child.params_are_templates):
+            keep = child.raw_params if isinstance(child, _DeterministicBase) else frozenset()
             params = {k: (v if k in keep else render(v, scope)) for k, v in params.items()}
-        if isinstance(child, StateMachinePlugin):
-            child._depth = self._depth + 1
-            child._inherit = dict(render(spec.get("with") or {}, scope))
-        reset = getattr(child, "_reset_state", None)
-        if callable(reset):
-            reset(agents, task)
-        spec_dict = dict(getattr(config, "agent_spec", None) or {})
-        spec_dict["design_pattern"] = {"type": name, "params": params}
-        st.child = child
-        st.child_config = dataclasses.replace(config, agent_spec=spec_dict)
-        st.child_base = run.max_seq() if hasattr(run, "max_seq") else 0
-        view = _ScopedRun(run, st.child_base)
+        st.child, st.child_binding = name, {"type": name, "params": params}
+        st.child_base = run.max_seq()
+        child_config = self._child_config(st, config)
+        if isinstance(child, _DeterministicBase):
+            child_state = child._start(q, agents, task, child._params(child_config, agents))
+            if machine:
+                child_state.vars_from_parent = dict(render(spec.get("with") or {}, scope))
+                child._save(q, child_state)
         next_dp, scheduled = child.on_context_complete(q)
         if scheduled is not None:  # an LLM-driven pattern starts with a model call
             q.dp, q.scheduled_egress = next_dp, scheduled
-            return emit_scheduled_egress(q, view, st.child_config)
-        return self._advance_child(q, run, config, spec)
+            return emit_scheduled_egress(q, _ScopedRun(run, st.child_base), child_config)
+        return self._advance_child(st, q, run, config, spec)
 
-    def _advance_child(self, q: QProduct, run: Any, config: KernelConfig, spec: dict[str, Any]) -> list[EgressSymbol]:
-        st = self._state()
+    def _advance_child(
+        self, st: _MachineState, q: QProduct, run: Any, config: KernelConfig, spec: dict[str, Any]
+    ) -> list[EgressSymbol]:
+        child = self._make_child(st.child)
         q.dp = DpState.EVALUATING
-        symbols = st.child.evaluate_next(q, _ScopedRun(run, st.child_base), config=st.child_config)
+        symbols = child.evaluate_next(q, _ScopedRun(run, st.child_base), config=self._child_config(st, config))
         final = next((s for s in symbols if isinstance(s, EmitClientResponse)), None)
         if final is None:
             return symbols
         q.dp = DpState.EVALUATING
-        failure = getattr(st.child, "_failure", "") or (final.content if final.finish_reason == "error" else "")
+        failure = child._state(q).failure if isinstance(child, StateMachinePlugin) else ""
+        failure = failure or (final.content if final.finish_reason == "error" else "")
         if failure:
-            return self._complete(q, run, config, {"ok": False, "text": final.content, "detail": failure})
+            return self._complete(st, q, run, config, {"ok": False, "text": final.content, "detail": failure})
         out: dict[str, Any] = {"ok": True, "text": final.content}
         read = spec.get("read") or "text"
         if read != "text":
@@ -981,118 +998,138 @@ class StateMachinePlugin(_DeterministicBase):
             except ReplyError as exc:
                 detail = f"{st.awaiting} gave no readable answer: {exc}"
                 return self._complete(
-                    q, run, config, {"ok": False, "text": final.content, "detail": detail, "unreadable": True}
+                    st, q, run, config, {"ok": False, "text": final.content, "detail": detail, "unreadable": True}
                 )
-        return self._complete(q, run, config, out)
+        return self._complete(st, q, run, config, out)
 
     # --- parallel regions ---
 
     def region_start(
-        self, table: dict[str, Any], inherit: dict[str, Any], task: str, participants: list[str], config: KernelConfig
+        self,
+        q: QProduct,
+        table: dict[str, Any],
+        variables: dict[str, Any],
+        task: str,
+        participants: list[str],
+        config: KernelConfig,
     ) -> ToolCallSpec | None:
-        """Make this machine one region: it runs ``table`` and only records the call it wants next."""
-        self._table, self._inherit = table, dict(inherit)
-        self._capture, self._scratch = [], QProduct()
-        self._reset_state(participants, task)
-        return self._region_step(None, config)
+        """Make this machine one region on ``q`` (its own state): it runs ``table`` and only records the call it
+        wants next."""
+        st = self._start(q, participants, task)
+        st.table, st.vars_from_parent = table, dict(variables)
+        self._save(q, st)
+        return self._region_step(q, None, config)
 
-    def region_deliver(self, row: RunEvent | None, config: KernelConfig) -> ToolCallSpec | None:
+    def region_deliver(self, q: QProduct, row: RunEvent | None, config: KernelConfig) -> ToolCallSpec | None:
         """The reply to the call this region asked for; returns the next call it wants (None when done)."""
-        return self._region_step(row, config)
+        return self._region_step(q, row, config)
 
-    def _region_step(self, row: RunEvent | None, config: KernelConfig) -> ToolCallSpec | None:
-        assert self._capture is not None and self._scratch is not None
-        self._capture.clear()
-        self.evaluate_next(self._scratch, _OneRow(row), config=config)  # type: ignore[arg-type]
-        return self._capture[-1] if self._capture and not self._finished else None
+    def _region_step(self, q: QProduct, row: RunEvent | None, config: KernelConfig) -> ToolCallSpec | None:
+        st = self._state(q)
+        st.wanted = None
+        self._save(q, st)
+        self.evaluate_next(q, _OneRow(row), config=config)  # type: ignore[arg-type]
+        st = self._state(q)
+        return ToolCallSpec(**st.wanted) if st.wanted is not None and not st.finished else None
 
-    def region_outcome(self) -> dict[str, Any]:
-        out: dict[str, Any] = {"ok": not self._failure, "text": self._result, "vars": dict(self._state().vars)}
-        if self._failure:
-            out["detail"] = self._failure
+    def region_outcome(self, q: QProduct) -> dict[str, Any]:
+        st = self._state(q)
+        out: dict[str, Any] = {"ok": not st.failure, "text": st.result, "vars": dict(st.vars)}
+        if st.failure:
+            out["detail"] = st.failure
         try:
-            data = json.loads(self._result)
+            data = json.loads(st.result)
         except ValueError:
             data = None
         if isinstance(data, dict):
             out["data"] = data
         return out
 
-    def _start_regions(self, q: QProduct, run: Any, config: KernelConfig, spec: dict[str, Any]) -> list[EgressSymbol]:
-        st = self._state()
+    def _region(self, st: _MachineState, name: str) -> tuple[StateMachinePlugin, QProduct]:
+        """The machine of region ``name`` and the state it runs on (a view of this machine's turn state)."""
+        region = StateMachinePlugin()
+        region._depth = self._depth + 1
+        return region, QProduct(dp_data=st.regions[name])
+
+    def _region_state(self, st: _MachineState, name: str) -> _MachineState:
+        region, rq = self._region(st, name)
+        return region._state(rq)
+
+    def _region_outcome(self, st: _MachineState, name: str) -> dict[str, Any]:
+        region, rq = self._region(st, name)
+        return region.region_outcome(rq)
+
+    def _start_regions(
+        self, st: _MachineState, q: QProduct, run: Any, config: KernelConfig, spec: dict[str, Any]
+    ) -> list[EgressSymbol]:
         st.awaiting = "<parallel>"
         st.regions, st.batch, st.turn = {}, [], 0
         for name, table in spec["regions"].items():
-            region = StateMachinePlugin()
-            region._depth = self._depth + 1
-            region.region_start(table, st.vars, st.original_task, st.participants, config)
-            st.regions[name] = region
-        return self._pump_regions(q, run, config, spec)
+            st.regions[name] = {}
+            region, rq = self._region(st, name)
+            region.region_start(rq, table, st.vars, st.original_task, st.participants, config)
+        return self._pump_regions(st, q, run, config, spec)
 
-    def _pump_regions(self, q: QProduct, run: Any, config: KernelConfig, spec: dict[str, Any]) -> list[EgressSymbol]:
+    def _pump_regions(
+        self, st: _MachineState, q: QProduct, run: Any, config: KernelConfig, spec: dict[str, Any]
+    ) -> list[EgressSymbol]:
         """Join if the regions are done; else send the next round of their calls."""
-        st = self._state()
-        done = [name for name, region in st.regions.items() if region._finished]
+        done = [name for name in st.regions if self._region_state(st, name).finished]
         if len(done) == len(st.regions) or (spec.get("join", "all") == "any" and done):
+            outcomes = {n: self._region_outcome(st, n) for n in done}
             out = {
-                "ok": all(st.regions[n].region_outcome()["ok"] for n in done),
-                "regions": {n: st.regions[n].region_outcome() for n in done},
+                "ok": all(o["ok"] for o in outcomes.values()),
+                "regions": outcomes,
                 "finished": done,
                 "unfinished": [n for n in st.regions if n not in done],
             }
-            return self._complete(q, run, config, out)
-        scope = {**self._scope(st), "regions": self._region_view()}
+            return self._complete(st, q, run, config, out)
+        scope = {**self._scope(st), "regions": self._region_view(st)}
         row = self._fire(st, scope)
         if row is not None:
             apply_set(row.get("set"), st.vars, scope)
-            return self._enter(q, run, config, row["goto"])
-        waiting = [name for name, region in st.regions.items() if not region._finished]
+            return self._enter(st, q, run, config, row["goto"])
+        waiting = [name for name in st.regions if name not in done]
         if config.parallel_tool_calls and len(waiting) > 1:
             chosen = waiting
         else:  # one call at a time, the regions taking turns
             chosen = [waiting[st.turn % len(waiting)]]
         st.turn += 1
-        wanted = [self._wanted(st.regions[name]) for name in chosen]
+        wanted = [ToolCallSpec(**self._region_state(st, name).wanted) for name in chosen]  # type: ignore[arg-type]
         symbols = schedule_parallel_tools_egress(q, run, config, wanted)
         cids: list[int | None] = list(q.pending_tools_by_cid) if len(wanted) > 1 else [None]
         if len(cids) != len(chosen):  # governance or HITL stopped the batch: hand its answer to the kernel as it is
             st.batch = []
             return symbols
-        st.batch = list(zip(chosen, cids, strict=True))
+        st.batch = [[name, cid] for name, cid in zip(chosen, cids, strict=True)]
         return symbols
 
-    @staticmethod
-    def _wanted(region: StateMachinePlugin) -> ToolCallSpec:
-        assert region._capture
-        return region._capture[-1]
-
-    def _region_view(self) -> dict[str, Any]:
-        st = self._state()
-        return {
-            name: {
-                "state": region._state().current,
-                "done": region._finished,
-                **(region.region_outcome() if region._finished else {}),
+    def _region_view(self, st: _MachineState) -> dict[str, Any]:
+        view: dict[str, Any] = {}
+        for name in st.regions:
+            region = self._region_state(st, name)
+            view[name] = {
+                "state": region.current,
+                "done": region.finished,
+                **(self._region_outcome(st, name) if region.finished else {}),
             }
-            for name, region in st.regions.items()
-        }
+        return view
 
     def _on_regions_return(
-        self, q: QProduct, run: Any, config: KernelConfig, spec: dict[str, Any]
+        self, st: _MachineState, q: QProduct, run: Any, config: KernelConfig, spec: dict[str, Any]
     ) -> list[EgressSymbol]:
-        st = self._state()
         batch, st.batch = st.batch, []
         for name, cid in batch:
             row = run.latest() if cid is None else next((r for r in run.events if r.correlation_id == cid), None)
-            st.regions[name].region_deliver(row, config)
-        return self._pump_regions(q, run, config, spec)
+            region, rq = self._region(st, name)
+            region.region_deliver(rq, row, config)
+        return self._pump_regions(st, q, run, config, spec)
 
     # --- delegation ---
 
     def _next_agent(
-        self, q: QProduct, run: Any, config: KernelConfig, spec: dict[str, Any], note: str = ""
+        self, st: _MachineState, q: QProduct, run: Any, config: KernelConfig, spec: dict[str, Any], note: str = ""
     ) -> list[EgressSymbol]:
-        st = self._state()
         agent = st.pending[0]
         st.awaiting = agent
         scope = {**self._scope(st), "agent": agent}
@@ -1102,7 +1139,7 @@ class StateMachinePlugin(_DeterministicBase):
         read = spec.get("read") or "text"
         if read != "text" and spec.get("instruct", True):
             task = f"{task}\n\n{reply_format(read)}"
-        return self._dispatch(q, run, config, self._delegate_tool_name(agent), {"task": f"{note}{task}"})
+        return self._dispatch(st, q, run, config, self._delegate_tool_name(agent), {"task": f"{note}{task}"})
 
     def _log(
         self,
@@ -1119,36 +1156,39 @@ class StateMachinePlugin(_DeterministicBase):
         row_from, row_to = (origin, to) if sender else (party, [origin])
         st.transcript.append({"seq": len(st.transcript) + 1, "from": row_from, "to": row_to, "body": body.strip()})
 
-    def _on_return(self, q: QProduct, run: Any, config: KernelConfig) -> list[EgressSymbol]:
-        st = self._state()
+    def _on_return(self, st: _MachineState, q: QProduct, run: Any, config: KernelConfig) -> list[EgressSymbol]:
         spec = st.definition["states"][st.current]
         kind = spec["run"]
         if kind in ("react", "pattern"):
-            return self._advance_child(q, run, config, spec)
+            return self._advance_child(st, q, run, config, spec)
         if kind == "parallel":
-            return self._on_regions_return(q, run, config, spec)
+            return self._on_regions_return(st, q, run, config, spec)
         latest = run.latest()
         # Replies already collected stay in the outcome of a state that fails part way.
         got = {"agent": st.awaiting, "replies": list(st.results)}
-        if latest is not None and latest.placeholder:  # the kernel skipped or blocked the call: it never ran
+        outcome = latest.outcome if latest is not None else None
+        if outcome == "refusal":  # the kernel skipped or blocked the call: it never ran
             detail = f"the call to {st.awaiting} was not made: {latest.text.strip() or 'skipped'}"
-            return self._complete(q, run, config, {"ok": False, "detail": detail, "text": "", "skipped": True, **got})
-        if latest is not None and latest.response_kind == "ERROR":
-            detail = f"{st.awaiting} failed: {latest.text.strip()}"
-            return self._complete(q, run, config, {"ok": False, "detail": detail, "text": latest.text.strip(), **got})
-        reply = latest.text.strip() if latest is not None and latest.response_kind == "TOOL_RESULT" else None
-        if not reply:  # nothing came back: no row, or a call that was skipped or blocked and has no text
             return self._complete(
-                q, run, config, {"ok": False, "detail": f"no reply from {st.awaiting}", "text": "", **got}
+                st, q, run, config, {"ok": False, "detail": detail, "text": "", "skipped": True, **got}
+            )
+        if outcome == "failure":
+            detail = f"{st.awaiting} failed: {latest.text.strip()}"
+            return self._complete(
+                st, q, run, config, {"ok": False, "detail": detail, "text": latest.text.strip(), **got}
+            )
+        reply = latest.text.strip() if latest is not None and latest.response_kind == "TOOL_RESULT" else None
+        if not reply:  # nothing came back: no row, or a result without text
+            return self._complete(
+                st, q, run, config, {"ok": False, "detail": f"no reply from {st.awaiting}", "text": "", **got}
             )
         if kind == "tool":
-            return self._complete(q, run, config, {"ok": True, "text": reply})
-        return self._on_reply(q, run, config, spec, reply)
+            return self._complete(st, q, run, config, {"ok": True, "text": reply})
+        return self._on_reply(st, q, run, config, spec, reply)
 
     def _on_reply(
-        self, q: QProduct, run: Any, config: KernelConfig, spec: dict[str, Any], reply: str
+        self, st: _MachineState, q: QProduct, run: Any, config: KernelConfig, spec: dict[str, Any], reply: str
     ) -> list[EgressSymbol]:
-        st = self._state()
         agent = st.awaiting
         item: dict[str, Any] = {"agent": agent, "text": reply}
         read = spec.get("read") or "text"
@@ -1158,12 +1198,15 @@ class StateMachinePlugin(_DeterministicBase):
             except ReplyError as exc:
                 if st.retries < int(spec.get("retry") or 0):
                     st.retries += 1
-                    return self._next_agent(q, run, config, spec, note=f"Your last reply could not be used ({exc}). ")
+                    return self._next_agent(
+                        st, q, run, config, spec, note=f"Your last reply could not be used ({exc}). "
+                    )
                 detail = render(
                     spec.get("error_detail", "{agent} gave no readable reply: {error}"),
                     {**self._scope(st), "agent": agent, "error": str(exc)},
                 )
                 return self._complete(
+                    st,
                     q,
                     run,
                     config,
@@ -1185,8 +1228,8 @@ class StateMachinePlugin(_DeterministicBase):
                 st, spec, scope, [], str(render(spec.get("log_reply", "{item.text}"), scope)), sender=False, party=agent
             )
         if st.pending:
-            return self._next_agent(q, run, config, spec)
-        return self._complete(q, run, config, self._outcome(st, spec))
+            return self._next_agent(st, q, run, config, spec)
+        return self._complete(st, q, run, config, self._outcome(st, spec))
 
     @staticmethod
     def _read(read: Any, reply: str) -> dict[str, Any]:
@@ -1212,9 +1255,10 @@ class StateMachinePlugin(_DeterministicBase):
             out["counts"] = {w: words.count(w) for w in (str(w).lower() for w in spec["read"]["word"])}
         return out
 
-    def _complete(self, q: QProduct, run: Any, config: KernelConfig, out: dict[str, Any]) -> list[EgressSymbol]:
+    def _complete(
+        self, st: _MachineState, q: QProduct, run: Any, config: KernelConfig, out: dict[str, Any]
+    ) -> list[EgressSymbol]:
         """The state ended with ``out``: log after_all, try the signals, pick the transition, enter the next state."""
-        st = self._state()
         spec = st.definition["states"][st.current]
         if spec["run"] == "delegate" and spec.get("log") == "after_all" and out.get("ok") and out.get("replies"):
             scope = self._scope(st)
@@ -1244,7 +1288,7 @@ class StateMachinePlugin(_DeterministicBase):
             raise MachineError(f"no transition matches the outcome {json.dumps(out, default=str)[:300]}")
         apply_set(row.get("set"), st.vars, scope)
         st.last_out = out
-        return self._enter(q, run, config, row["goto"])
+        return self._enter(st, q, run, config, row["goto"])
 
 
 def _instantiate(name: str) -> Any:

@@ -37,6 +37,7 @@ def from_engine_return(event: EngineIoReturn) -> RunEvent:
         parallel_tools=parallel,
         finish_reason=event.finish_reason or "",
         provider_state=dict(event.provider_state or {}),
+        failure_class=event.failure_class or "",
     )
 
 

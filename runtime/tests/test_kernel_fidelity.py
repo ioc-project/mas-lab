@@ -1520,18 +1520,42 @@ def test_the_snapshot_of_a_step_is_not_shared_with_a_nested_step() -> None:
 
 
 def test_a_restored_deterministic_pattern_reads_only_this_turns_results() -> None:
-    # Kills: ledger_mark living only on the plugin instance, so a restored kernel (new plugin, same
-    # checkpoint) sees every earlier TOOL_RESULT and a pattern that indexes the current turn raises.
+    # Kills: the turn state (ledger mark included) living only on the plugin instance, so a restored kernel (new
+    # plugin, same checkpoint) sees every earlier result and a pattern that reads the current turn mixes turns.
     from mas.library.standard.plugins.design_patterns.linear import DeterministicLinearPlugin
     from mas.runtime.kernel.state import RunEvent
     from mas.runtime.kernel.state_serialize import q_product_from_dict, q_product_to_dict, run_from_dict, run_to_dict
 
     q = QProduct()
     run = RunLedger()
-    run.append(RunEvent(correlation_id=1, response_kind="TOOL_RESULT", next_step="LLM_CALL", text="old"))
-    q.dp_data["ledger_mark"] = run.max_seq()
-    run.append(RunEvent(correlation_id=2, response_kind="TOOL_RESULT", next_step="LLM_CALL", text="new"))
+    row = {"response_kind": "TOOL_RESULT", "next_step": "LLM_CALL", "tool_name": "delegate_to_b"}
+    run.append(RunEvent(correlation_id=1, text="old", **row))
+    plugin = DeterministicLinearPlugin()
+    st = plugin._start(q, ["b"], "task")
+    st.ledger_mark = run.max_seq()
+    plugin._save(q, st)
+    run.append(RunEvent(correlation_id=2, text="new", **row))
     q2 = q_product_from_dict(json.loads(json.dumps(q_product_to_dict(q))))
     run2 = run_from_dict(json.loads(json.dumps(run_to_dict(run))))
     fresh = DeterministicLinearPlugin()
-    assert fresh._extract_tool_results(run2, q2) == ["new"]
+    replies = fresh._replies(run2, fresh._state(q2).ledger_mark)
+    assert [(r.agent, r.text) for r in replies.values()] == [("b", "new")]
+
+
+def test_a_result_row_says_whether_it_is_an_answer_a_failure_or_a_refusal() -> None:
+    # Kills: the ledger dropping the engine's failure class, so a failed call (a TOOL_RESULT with an error text)
+    # read as an answer, also after a checkpoint.
+    from mas.runtime.kernel.run_event import from_engine_return
+    from mas.runtime.kernel.state_serialize import run_from_dict, run_to_dict
+
+    run = RunLedger()
+    kind = {"response_kind": "TOOL_RESULT", "next_step": "STOP"}
+    run.append(from_engine_return(EngineIoReturn(correlation_id=1, text="ok", **kind)))
+    run.append(from_engine_return(EngineIoReturn(correlation_id=2, text="down", failure_class="unavailable", **kind)))
+    run.append(from_engine_return(EngineIoReturn(correlation_id=3, response_kind="ERROR", next_step="STOP")))
+    run.append_placeholder(cid=4, text="not allowed")
+    run.append_placeholder(cid=5, text="interrupted", response_kind="ERROR")  # may have run: not a refusal
+    restored = run_from_dict(json.loads(json.dumps(run_to_dict(run))))
+    expected = ["answer", "failure", "failure", "refusal", "failure"]
+    assert [r.outcome for r in run.events] == [r.outcome for r in restored.events] == expected
+    assert restored.events[1].failure_class == "unavailable"

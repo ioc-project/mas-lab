@@ -32,7 +32,7 @@ from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.state import DpState, QProduct, RunEvent
 from mas.runtime.registry import get_registry
 from mas.runtime.schema.egress import InvokeEngineIo, RaiseBoundaryError
-from mas.runtime.schema.ingress import EngineIoReturn, OperatorSteerReceived
+from mas.runtime.schema.ingress import EngineIoReturn, OperatorSteerReceived, ToolCallSpec
 
 # --- engine pieces ------------------------------------------------------------
 
@@ -639,7 +639,8 @@ def _work(**state: object) -> dict:
 def test_a_deterministic_pattern_runs_as_a_child() -> None:
     engine = _Engine(lambda agent, task: f"{agent}<{task}>")
     out = _run(engine, task="go", **_work(pattern="deterministic_linear", agents=["billing", "outage"]))
-    assert out == "outage<billing<go>>"  # linear: each agent gets the previous reply
+    # linear: each agent after the first gets the task and the previous agent's answer
+    assert out == "outage<go\n\nThe previous agent (billing) answered:\nbilling<go>>"
     assert [n for n, _ in engine.calls] == ["delegate_to_billing", "delegate_to_outage"]
 
 
@@ -660,7 +661,7 @@ def test_a_child_sees_only_its_own_replies_not_the_earlier_states() -> None:
     }
     engine = _Engine(lambda agent, task: "NOISE" if agent == "classifier" else f"{agent} ok")
     out = _run(engine, **table)
-    assert "NOISE" not in out and "=== 1 ===" in out and "=== 2 ===" in out and "=== 3 ===" not in out
+    assert out == "=== billing ===\nbilling ok\n\n=== outage ===\noutage ok"  # no NOISE: only the child's replies
     assert engine.batch_sizes[-2:] == [2, 2]  # the child's two calls went out as one parallel batch
 
 
@@ -886,12 +887,16 @@ def test_a_signal_can_fire_between_the_rounds_of_a_parallel_state(monkeypatch: p
     assert _run(engine, **table) == "too late: s1" and len(engine.calls) == 2
 
 
-def _machine(table: dict, config: KernelConfig | None = None) -> tuple[StateMachinePlugin, KernelConfig]:
-    """A machine driven by hand: it records the call it wants next instead of sending it."""
+def _machine(
+    table: dict, config: KernelConfig | None = None
+) -> tuple[StateMachinePlugin, KernelConfig, QProduct, ToolCallSpec | None]:
+    """A machine driven by hand (as a region on its own state ``q``): it records the call it wants next instead
+    of sending it, and returns it."""
     machine = StateMachinePlugin()
     config = config or KernelConfig(agent_spec=_spec(), agent_id="desk")
-    machine.region_start(table, {}, "the task", TOWN, config)
-    return machine, config
+    q = QProduct()
+    wanted = machine.region_start(q, table, {}, "the task", TOWN, config)
+    return machine, config, q, wanted
 
 
 def test_a_bad_signal_row_is_a_table_problem() -> None:
@@ -1116,11 +1121,15 @@ def test_a_boundary_error_in_the_middle_of_a_batch_reaches_the_kernel_as_it_is(m
     assert trace.boundary_errors and {e.code for e in trace.boundary_errors} == {"GOV_DENY"}  # not a PLUGIN_ERROR
 
 
-def test_state_from_a_failed_turn_does_not_follow_the_plugin_into_the_next() -> None:
+def test_state_from_a_failed_turn_does_not_follow_into_the_next() -> None:
     plugin = StateMachinePlugin()
-    plugin._failure, plugin._result, plugin._finished = "boom", "boom", True
-    plugin._reset_state(TOWN, "again")
-    assert (plugin._failure, plugin._result, plugin._finished) == ("", "", False)
+    q = QProduct()
+    st = plugin._start(q, TOWN, "first")
+    st.failure, st.result, st.finished = "boom", "boom", True
+    plugin._save(q, st)
+    plugin._start(q, TOWN, "again")
+    st = plugin._state(q)
+    assert (st.failure, st.result, st.finished, st.original_task) == ("", "", False, "again")
 
 
 def test_abandoning_a_state_clears_the_lines_of_nested_machines_too() -> None:
@@ -1131,15 +1140,22 @@ def test_abandoning_a_state_clears_the_lines_of_nested_machines_too() -> None:
         state_machine_child="react",
         state_machine_lines_1=["b"],
         state_machine_child_2="x",
+        turn={"keep": "its own turn state"},
+        turn_1={"drop": "a nested pattern's turn state"},
         other=1,
     )
-    machine._abandon(q)
-    assert q.dp_data == {"other": 1}
+    machine._abandon(machine._state(QProduct()), q)
+    assert q.dp_data == {"other": 1, "turn": {"keep": "its own turn state"}}
     inner = StateMachinePlugin()
     inner._depth = 1
-    q.dp_data.update(state_machine_lines=["keep"], state_machine_lines_1=["drop"])
-    inner._abandon(q)
-    assert q.dp_data == {"other": 1, "state_machine_lines": ["keep"]}
+    q.dp_data.update(state_machine_lines=["keep"], state_machine_lines_1=["drop"], turn_1={}, turn_2={})
+    inner._abandon(inner._state(QProduct()), q)
+    assert q.dp_data == {
+        "other": 1,
+        "turn": {"keep": "its own turn state"},
+        "state_machine_lines": ["keep"],
+        "turn_1": {},
+    }
 
 
 def test_a_signal_on_an_outcome_that_is_not_there_does_not_end_the_run() -> None:
@@ -1180,7 +1196,7 @@ def test_a_type_error_while_running_ends_the_run_with_a_message() -> None:
 
 def test_a_call_the_kernel_skipped_or_blocked_fails_the_state_not_a_reply() -> None:
     table = _loop()
-    machine, config = _machine(table)
+    machine, config, q, _ = _machine(table)
     note = RunEvent(
         correlation_id=1,
         response_kind="TOOL_RESULT",
@@ -1189,21 +1205,35 @@ def test_a_call_the_kernel_skipped_or_blocked_fails_the_state_not_a_reply() -> N
         placeholder=True,
         seq=1,
     )
-    machine._capture.clear()
-    machine.region_deliver(note, config)
-    st = machine._state()
+    machine.region_deliver(q, note, config)
+    st = machine._state(q)
     assert st.last_out["ok"] is False and st.last_out["skipped"] is True
     assert "was not made: Tool call suppressed" in st.last_out["detail"]
     assert st.last_out["text"] == ""  # the note for the model is not the agent's answer
 
 
 def test_a_row_of_a_real_reply_is_not_a_placeholder() -> None:
-    machine, config = _machine(_loop())
-    machine._capture.clear()
+    machine, config, q, _ = _machine(_loop())
     machine.region_deliver(
-        RunEvent(correlation_id=1, response_kind="TOOL_RESULT", next_step="STOP", text="fine", seq=1), config
+        q, RunEvent(correlation_id=1, response_kind="TOOL_RESULT", next_step="STOP", text="fine", seq=1), config
     )
-    assert machine._state().last_out["ok"] is True
+    assert machine._state(q).last_out["ok"] is True
+
+
+def test_a_result_with_a_failure_class_fails_the_state_not_a_reply() -> None:
+    # Kills: a failed call (the engine returns a TOOL_RESULT with a failure class) read as the agent's reply.
+    machine, config, q, _ = _machine(_loop())
+    failed = RunEvent(
+        correlation_id=1, response_kind="TOOL_RESULT", next_step="STOP", text="peer down", failure_class="unavailable"
+    )
+    machine.region_deliver(q, failed, config)
+    assert machine._state(q).last_out == {
+        "ok": False,
+        "detail": "billing failed: peer down",
+        "text": "peer down",
+        "agent": "billing",
+        "replies": [],
+    }
 
 
 def test_a_steer_after_a_finished_run_starts_a_new_run_on_the_steer_text() -> None:
@@ -1223,9 +1253,8 @@ def _steer(text: str, intent: str = "") -> OperatorSteerReceived:
     return OperatorSteerReceived(steer_id="s1", context_text=text, sender="ops", source="peer", intent=intent)
 
 
-def _mid_run() -> QProduct:
+def _mid_run(q: QProduct) -> QProduct:
     """What the kernel holds when a steer arrives during a run that was preempted: not idle."""
-    q = QProduct()
     q.dp = DpState.CTX_BUILD
     return q
 
@@ -1237,38 +1266,60 @@ def test_the_pattern_declares_every_steer_mode_and_leaves_delivery_to_the_runtim
 def test_a_steer_during_a_run_is_a_signal_that_moves_the_machine() -> None:
     table = _loop(signals=[{"when": {"signal.intent": "wrap_up"}, "set": {"why": "{signal.text}"}, "goto": "wrap"}])
     table["vars"] = {"why": ""}
-    machine, config = _machine(table)
-    assert machine._capture and machine._capture[-1].tool_name == "delegate_to_billing"
-    assert machine.on_steer(_mid_run(), _steer("please wrap up", "wrap_up"), config=config) == DpState.CTX_BUILD
-    machine._capture.clear()
-    machine.evaluate_next(machine._scratch, _OneRowNone(), config=config)
-    assert machine._finished and machine._result == "wrapped after 2 states; please wrap up"
-    assert machine._state().steer is None
+    machine, config, q, wanted = _machine(table)
+    assert wanted is not None and wanted.tool_name == "delegate_to_billing"
+    assert machine.on_steer(_mid_run(q), _steer("please wrap up", "wrap_up"), config=config) == DpState.CTX_BUILD
+    assert machine.region_deliver(q, None, config) is None
+    st = machine._state(q)
+    assert st.finished and st.result == "wrapped after 2 states; please wrap up"
+    assert st.steer is None
 
 
 def test_a_steer_that_matches_no_signal_starts_the_interrupted_state_again() -> None:
-    machine, config = _machine(_loop(signals=[{"when": {"signal.intent": "wrap_up"}, "goto": "wrap"}]))
-    machine.on_steer(_mid_run(), _steer("just chatting"), config=config)
-    machine._capture.clear()
-    machine.evaluate_next(machine._scratch, _OneRowNone(), config=config)
-    assert not machine._finished and machine._capture[-1].tool_name == "delegate_to_billing"
-    assert machine._state().steer is None and machine._state().entered == 2
+    machine, config, q, _ = _machine(_loop(signals=[{"when": {"signal.intent": "wrap_up"}, "goto": "wrap"}]))
+    machine.on_steer(_mid_run(q), _steer("just chatting"), config=config)
+    wanted = machine.region_deliver(q, None, config)
+    st = machine._state(q)
+    assert not st.finished and wanted is not None and wanted.tool_name == "delegate_to_billing"
+    assert st.steer is None and st.entered == 2
 
 
 def test_without_signals_a_steer_restarts_the_machine_on_the_steer_text() -> None:
-    machine, config = _machine(_loop())
-    assert machine.on_steer(_mid_run(), _steer("new request"), config=config) == DpState.CTX_BUILD
-    assert machine._state().original_task == "new request" and not machine._state().configured
+    machine, config, q, _ = _machine(_loop())
+    assert machine.on_steer(_mid_run(q), _steer("new request"), config=config) == DpState.CTX_BUILD
+    assert machine._state(q).original_task == "new request" and not machine._state(q).configured
 
 
 def test_an_idle_kernel_restarts_even_when_the_table_has_signals() -> None:
-    machine, config = _machine(_loop(signals=[{"when": {"steps": {"gte": 9}}, "goto": "wrap"}]))
-    machine.on_steer(QProduct(), _steer("later"), config=config)  # dp is IDLE: no run to signal
-    assert machine._state().original_task == "later" and machine._state().steer is None
+    machine, config, q, _ = _machine(_loop(signals=[{"when": {"steps": {"gte": 9}}, "goto": "wrap"}]))
+    machine.on_steer(q, _steer("later"), config=config)  # dp is IDLE: no run to signal
+    assert machine._state(q).original_task == "later" and machine._state(q).steer is None
 
 
-class _OneRowNone:
-    events: list = []
+# --- the run state is in the kernel's state ------------------------------------------
 
-    def latest(self) -> None:
-        return None
+
+def _restored_each_step(table: dict, reply: Callable[[str, str], str]) -> str:
+    """Run a turn where every step goes to a new kernel with a new plugin, restored from a checkpoint."""
+    from dp_kernel_driver import driver
+
+    d = driver(StateMachinePlugin, TOWN, params=table)
+    d.start("the task")
+    while d.answer is None:
+        assert d.open, "the run stopped without an answer"
+        call = d.open[0]
+        d = d.restored()
+        d.reply(call.agent, reply(call.agent, call.task))
+    return d.answer
+
+
+def test_a_run_restored_into_a_new_plugin_at_every_step_finishes_as_without_a_restore() -> None:
+    # Kills: the run state (current state, regions, child, result) on the plugin instance: a restored kernel
+    # lost the run (no participants, or a run that never ends).
+    table = _fan(long=_region("billing", "classifier"), short=_region("outage"))
+    out = json.loads(_restored_each_step(table, lambda a, t: f"{a} done"))
+    assert out["finished"] == ["long", "short"]
+    assert out["regions"]["long"]["data"] == {"said": "classifier done", "who": "classifier"}
+    child = _work(pattern="deterministic_linear", agents=["billing", "outage"])
+    child["states"]["work"]["params"] = {"handoff": "{answer}"}
+    assert _restored_each_step(child, lambda a, t: f"{a}<{t}>") == "outage<billing<the task>>"

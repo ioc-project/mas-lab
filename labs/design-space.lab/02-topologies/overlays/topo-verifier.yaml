@@ -28,3 +28,4 @@ spec:
       moderator:
         design_pattern:
           type: deterministic_verifier
+          params: {verifier: schedule_agent}

@@ -147,6 +147,23 @@ def test_parallel_off_all_denied_asks_the_model_once() -> None:
     assert "adapted after denial" in (trace.client_responses[-1].content or "")
 
 
+@pytest.mark.parametrize("parallel", [True, False])
+def test_a_model_loop_asks_its_model_once_after_a_batch_with_every_call_denied(parallel: bool) -> None:
+    class _BlockAll:
+        def evaluate_egress(self, intent, *, config):  # noqa: ANN001, ARG002
+            if intent.op == "TOOL_CALL":
+                return GovDecision.BLOCK, "b", "no tools"
+            return GovDecision.ALLOW, "allow", "ok"
+
+    engine = _CountingEngine()
+    inst = RuntimeInstance.from_parts(
+        engine=engine, config=KernelConfig(parallel_tool_calls=parallel, egress_governance_plugin=_BlockAll())
+    )
+    trace = inst.run_user_text("call three tools")
+    assert engine.tool_calls == [] and engine.llm_calls == 2
+    assert "adapted after denial" in (trace.client_responses[-1].content or "")
+
+
 def test_parallel_off_hitl_pause_keeps_the_rest_queued_and_resumes() -> None:
     from mas.runtime.schema.hitl import HitlResolveChoice
     from mas.runtime.schema.ingress import HitlResolve
