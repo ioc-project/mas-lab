@@ -9,6 +9,11 @@ from mas.runtime.kernel.state import RunLedger
 from mas.runtime.schema.egress import EmitClientResponse
 
 
+def _error_finish(engine_finish: str) -> str:
+    """A turn cut on purpose (a kill switch, a timer) says ``cancelled``; any other engine ERROR is an ``error``."""
+    return "cancelled" if engine_finish == "cancelled" else "error"
+
+
 def client_response_from_run(
     run: RunLedger,
     *,
@@ -19,7 +24,7 @@ def client_response_from_run(
     finish: str = "stop"
     latest = run.latest()
     if latest is not None and latest.response_kind == "ERROR":
-        finish = "error"
+        finish = _error_finish(latest.finish_reason)
     return EmitClientResponse(content=content, finish_reason=finish)  # type: ignore[arg-type]
 
 
@@ -37,6 +42,6 @@ def final_answer_from_run(run: RunLedger) -> EmitClientResponse:
     """
     latest = run.latest()
     if latest is not None and latest.response_kind in ("MODEL_TEXT", "ERROR") and latest.text.strip():
-        finish = "error" if latest.response_kind == "ERROR" else "stop"
+        finish = _error_finish(latest.finish_reason) if latest.response_kind == "ERROR" else "stop"
         return EmitClientResponse(content=latest.text.strip(), finish_reason=finish)  # type: ignore[arg-type]
     return EmitClientResponse(content=NO_TEXT_ANSWER, finish_reason="error")

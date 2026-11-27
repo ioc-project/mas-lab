@@ -150,8 +150,31 @@ def _offer_migration(stale: list[Path], *, yes: bool) -> bool:
     return True
 
 
+def _offer_explicit_secrets(config_path: Path, root: Path, *, yes: bool) -> None:
+    """An existing config with no ``secrets:`` block gets one holding the store it uses today (a .bak copy is kept)."""
+    from mas.ctl.secrets.migrate import display_dir, has_secrets_block, make_secrets_explicit
+    from mas.ctl.secrets.store import default_secrets_dir
+
+    if not config_path.is_file() or has_secrets_block(config_path.read_text(encoding="utf-8")):
+        return
+    directory = default_secrets_dir(root)
+    if not yes and not click.confirm(
+        f"{config_path} does not name its secret store. "
+        f"Write `secrets.dir: {display_dir(directory)}` (a .bak copy is kept)?",
+        default=True,
+    ):
+        return
+    make_secrets_explicit(config_path, directory, write=True)
+    click.echo(f"Wrote the secrets block to {config_path} (dir: {display_dir(directory)}).", err=True)
+
+
 def _render_config_yaml(*, infra_name: str | None, local: bool = False) -> str:
-    rendered = _load_template("config.yaml")
+    from mas.ctl.secrets.migrate import display_dir
+    from mas.ctl.secrets.store import user_secrets_dir
+
+    rendered = _load_template("config.yaml").replace(
+        "__SECRETS_DIR__", ".mas/secrets" if local else display_dir(user_secrets_dir())
+    )
     if infra_name:
         rendered = rendered.replace("__INFRA_NAME__", infra_name)
         if local:
@@ -322,6 +345,8 @@ def init_cmd(yes: bool, local_config: bool, quiet: bool) -> None:
             ),
             encoding="utf-8",
         )
+
+    _offer_explicit_secrets(config_path, project_root, yes=yes)
 
     if create_infra and infra_path is not None and should_write_infra:
         infra_dir.mkdir(parents=True, exist_ok=True)

@@ -36,7 +36,7 @@ echo KEY | mas-ctl secrets set openai
 - A clone of the repository: `git clone https://github.com/ioc-project/mas-lab.git && cd mas-lab`
 - A secret named `openai` for live LLM runs (`echo KEY | mas-ctl secrets set openai`). Offline, only `mas-ctl validate` works.
 
-Keep secrets out of YAML. The infra manifest holds `{secret: openai}`; the value lives in the file store (`<workspace>/.mas/secrets`). See [secrets](references/secrets.md).
+Keep secrets out of YAML. The infra manifest holds `{secret: openai}`; the value lives in the file store (`$XDG_CONFIG_HOME/mas/secrets`, `~/.config/mas/secrets` by default). See [secrets](references/secrets.md).
 
 ## First run
 

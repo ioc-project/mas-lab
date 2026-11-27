@@ -47,6 +47,13 @@ mas_lab:
   # labs_search_paths:                # folders scanned for *.lab; when set, the only catalog
   #   - labs
 
+# Where API keys live. One file per secret, set with `mas-ctl secrets set NAME`.
+# Relative paths are relative to this workspace.
+secrets:
+  dir: __SECRETS_DIR__
+  store: file
+  allow_loose_permissions: false
+
 # Included when infra setup is enabled by mas-lab init.
 # infra_refs registers additional infra yaml files into the library,
 # making them available by their metadata.name.

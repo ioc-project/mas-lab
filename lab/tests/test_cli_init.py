@@ -122,7 +122,8 @@ def test_init_interactive_decline_overwrite_keeps_existing(monkeypatch, tmp_path
     original = "mas_lab:\n  flavour: old\n"
     cfg.write_text(original, encoding="utf-8")
 
-    result = runner.invoke(app, ["init"], input="n\nn\n")
+    # No infra, no overwrite, and no secrets block either: the file stays as it was.
+    result = runner.invoke(app, ["init"], input="n\nn\nn\n")
 
     assert result.exit_code == 0, result.output
     assert cfg.read_text(encoding="utf-8") == original
@@ -249,3 +250,29 @@ def test_init_rewrites_on_a_yes_and_says_what_to_run_next(monkeypatch, tmp_path:
     result = CliRunner().invoke(app, ["init"], input="y\nn\nn\nn\nn\n")
     assert "api_key: {secret: openai}" in infra.read_text(encoding="utf-8")
     assert 'Then store the key once:  printf %s "$OPENAI_API_KEY" | mas-ctl secrets set openai' in result.output
+
+
+def test_init_writes_the_explicit_secrets_block(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    assert CliRunner().invoke(app, ["init", "--yes"]).exit_code == 0
+    text = (tmp_path / "mas" / "config.yaml").read_text(encoding="utf-8")
+    assert f"secrets:\n  dir: {tmp_path / 'mas' / 'secrets'}\n  store: file\n  allow_loose_permissions: false" in text
+
+
+def test_init_local_keeps_the_store_in_the_project(tmp_path: Path):
+    runner = CliRunner()
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        assert runner.invoke(app, ["init", "--local", "--yes"]).exit_code == 0
+        assert "dir: .mas/secrets" in Path("config.yaml").read_text(encoding="utf-8")
+
+
+def test_init_adds_the_secrets_block_to_a_config_that_lacks_it(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    cfg = tmp_path / "mas" / "config.yaml"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text("mas_ctl:\n  trace: summary\n", encoding="utf-8")
+    # Keep the config and the infra as they are; accept the secrets block.
+    result = CliRunner().invoke(app, ["init"], input="n\nn\ny\n")
+    text = cfg.read_text(encoding="utf-8")
+    assert "secrets:\n  dir:" in text and "store: file" in text, result.output
+    assert (cfg.parent / "config.yaml.bak").is_file()

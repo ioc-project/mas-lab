@@ -33,7 +33,7 @@ from mas.lab.cli.extensions import register_extension_components
     "secrets_dir",
     default=None,
     type=click.Path(file_okay=False),
-    help="File secret store directory (default: workspace secrets.dir, else <workspace>/.mas/secrets)",
+    help="File secret store directory (default: workspace secrets.dir, else $XDG_CONFIG_HOME/mas/secrets)",
 )
 @click.option("--secret-store", "secret_store", default=None, help="file (default) or env")
 @click.pass_context

@@ -38,3 +38,14 @@ def test_an_engine_error_ends_the_turn_with_its_message() -> None:
 
 def test_an_empty_run_has_no_answer() -> None:
     assert final_answer_from_run(RunLedger()).finish_reason == "error"
+
+
+def test_a_turn_cut_on_purpose_is_cancelled_not_an_error() -> None:
+    from mas.runtime.kernel.client_response import client_response_from_run
+
+    run = RunLedger()
+    run.append(
+        RunEvent(correlation_id=1, response_kind="ERROR", next_step="STOP", text="cancelled", finish_reason="cancelled")
+    )
+    assert final_answer_from_run(run).finish_reason == "cancelled"
+    assert client_response_from_run(run).finish_reason == "cancelled"
