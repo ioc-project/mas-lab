@@ -111,6 +111,11 @@ class SpanEmitter(Protocol):
     ) -> None:
         """Close the interval span previously opened for ``call_id``."""
 
+    def has_span(self, call_id: str | None) -> bool:
+        """Whether a span was opened for ``call_id`` (open or ended)."""
+
+    refusals: Dict[str, Dict[str, Any]]
+
     def point_span(
         self,
         name: str,

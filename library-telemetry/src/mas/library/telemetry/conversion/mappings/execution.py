@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
+from mas.library.telemetry.conversion import semconv
 from mas.library.telemetry.conversion.mappings.base import SpanEmitter, register
 from mas.library.telemetry.conversion.tool_calls import tool_calls_text
 from mas.library.telemetry.conversion.tool_name import resolve_tool_name
@@ -172,13 +173,55 @@ def h_tool_call_end(conv: SpanEmitter, ev: Dict[str, Any]) -> None:
     if result in (None, ""):
         result = ev.get("output", "")
     output = result if isinstance(result, str) else conv.enc(result)
+    call_id = ev.get("call_id")
+    if (
+        call_id
+        and not conv.has_span(call_id)
+        and (str(call_id) in conv.refusals or semconv.execution_success(ev.get("status")) == "false")
+    ):
+        _refused_tool_call(conv, ev, output)
+        return
     conv.close_span(
-        ev.get("call_id"),
+        call_id,
         {
             "mas.tool.output": output,
             **conv.state_end_attrs(ev),
         },
         status=ev.get("status", "success"),
+        end_ns=conv.ts_ns(ev),
+    )
+
+
+def _refused_tool_call(conv: SpanEmitter, ev: Dict[str, Any], output: str) -> None:
+    """A tool call that ended without starting: governance refused it first. It is a failed ToolCall, with the
+    decision and the reason the policy gave, so it is seen in the trace and counted as an error."""
+    call_id = str(ev["call_id"])
+    attrs: Dict[str, Any] = {
+        "mas.boundary": "ToolCall",
+        "mas.agent.id": conv.agent_id(ev),
+        "mas.tool.name": resolve_tool_name(ev),
+        "mas.tool.category": ev.get("tool_category", "data"),
+    }
+    arguments = ev.get("state_in_content")
+    if arguments:
+        attrs["mas.tool.input"] = arguments if isinstance(arguments, str) else conv.enc(arguments)
+    refusal = conv.refusals.get(call_id, {})
+    if refusal.get("decision"):
+        attrs["mas.governance.decision_type"] = str(refusal["decision"])
+    if refusal.get("reason"):
+        attrs["mas.governance.reason"] = str(refusal["reason"])
+    policy = refusal.get("policy_name") or refusal.get("policy_id")
+    if policy:
+        attrs["mas.governance.policy_name"] = str(policy)
+    if refusal.get("hook"):
+        attrs["mas.governance.hook"] = str(refusal["hook"])
+    attrs.update(conv.state_start_attrs(ev))
+    conv.open_span(call_id, "ToolCall", attrs, ev.get("parent_call_id"), start_ns=conv.ts_ns(ev))
+    status = str(ev.get("status") or "error")
+    conv.close_span(
+        call_id,
+        {"mas.tool.output": output, **conv.state_end_attrs(ev)},
+        status=status if semconv.execution_success(status) == "false" else "error",
         end_ns=conv.ts_ns(ev),
     )
 

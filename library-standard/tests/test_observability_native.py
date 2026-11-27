@@ -321,3 +321,31 @@ def test_jsonl_file_emitter_concurrent_lines_do_not_interleave(tmp_path) -> None
     parsed = [json.loads(line) for line in lines]
     assert {row["tag"] for row in parsed} == {"a", "b"}
     assert all(row["payload"] == payload for row in parsed)
+
+
+def test_write_record_puts_a_published_record_in_the_events_file(tmp_path) -> None:
+    events_path = tmp_path / "events.jsonl"
+    plugin = NativeObservabilityPlugin(
+        transforms=[NativeObservabilityTransform()],
+        emitters=[JsonlFileEmitter(events_path)],
+        context=TransformContext(agent_id="planner", run_id="run-1"),
+        mas_id="trip-planner",
+    )
+    plugin.write_record({"kind": "identity.verified", "source": "identity", "ts": 2000})
+    (row,) = [json.loads(line) for line in events_path.read_text().splitlines()]
+    assert (row["category"], row["timestamp"], row["run_id"], row["mas_id"]) == (
+        "identity",
+        2.0,
+        "run-1",
+        "trip-planner",
+    )
+
+
+def test_write_record_never_raises_into_the_run(tmp_path) -> None:
+    plugin = NativeObservabilityPlugin(
+        transforms=[NativeObservabilityTransform()],
+        emitters=[JsonlFileEmitter(tmp_path / "events.jsonl")],
+        context=TransformContext(agent_id="planner", run_id="run-1"),
+    )
+    plugin.write_record(None)  # type: ignore[arg-type]  # a record that cannot be written is dropped
+    assert not (tmp_path / "events.jsonl").exists() or (tmp_path / "events.jsonl").read_text() == ""

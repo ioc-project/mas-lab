@@ -124,8 +124,7 @@ async def test_events_of_a_held_session_are_not_attributed_to_the_call_that_open
     from mas.runtime.engine.tool_dispatch import IN_FLIGHT_TOOL, InFlightTool
 
     seen: list[dict[str, Any]] = []
-    monkeypatch.setattr(observe, "publish_event", seen.append)
-    monkeypatch.setattr(observe, "emit_to_channel", lambda event: None)
+    monkeypatch.setattr(observe, "publish_record", seen.append)
     with FakeMcp() as server:
         client, transport = _client(server)
         await client.connect()

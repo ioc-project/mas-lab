@@ -12,6 +12,8 @@ import uuid
 from dataclasses import dataclass, field
 
 from mas.runtime.aio import new_thread
+from mas.runtime.boundary.obs.observability_plugin import ObservabilityPlugin
+from mas.runtime.boundary.obs.records import bind_plugin, unbind_plugin
 from mas.runtime.kernel.state import QProduct
 from mas.runtime.schema.egress import (
     EgressKind,
@@ -174,11 +176,15 @@ class ObservabilityOperator:
         """Register read-mode ObservabilityPlugin (or compatible listener)."""
         if plugin not in self._subscribers:
             self._subscribers.append(plugin)
+            if isinstance(plugin, ObservabilityPlugin):
+                bind_plugin(plugin)  # it also gets the records libraries publish (on_record)
 
     def unsubscribe(self, plugin: object) -> None:
         """Drop a previously subscribed plugin. No-op if it is not registered."""
         if plugin in self._subscribers:
             self._subscribers.remove(plugin)
+            if isinstance(plugin, ObservabilityPlugin):
+                unbind_plugin(plugin)
 
     def set_context(
         self,

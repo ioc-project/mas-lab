@@ -63,6 +63,12 @@ from mas.library.telemetry.exceptions import OtelSdkUnavailableError
 logger = logging.getLogger(__name__)
 
 
+def _error_status(description: str) -> Any:
+    from opentelemetry.trace import Status, StatusCode
+
+    return Status(StatusCode.ERROR, str(description))
+
+
 def _epoch_seconds(value: Any) -> Optional[float]:
     """Epoch seconds from a number, a numeric string or an ISO 8601 string; else None."""
     if isinstance(value, bool) or value is None:
@@ -243,6 +249,8 @@ class MasOtelConverter:
             str(key): str(value) for key, value in (agent_llm_models or {}).items() if key and value
         }
         self._seen_events: list[Dict[str, Any]] = []
+        # A refusal's decision and reason by the call it refused: the call may never start, so its end names them.
+        self.refusals: Dict[str, Dict[str, Any]] = {}
         self._graph_emitted: bool = False
         self._session_start_emitted: bool = False
         self._session_end_emitted: bool = False
@@ -268,6 +276,7 @@ class MasOtelConverter:
         if seconds is not None and event.get("timestamp") != seconds:
             event = {**event, "timestamp": seconds}  # every later read expects seconds
         self._seen_events.append(event)
+        self._note_refusal(event)
         self._ensure_trace_root(self.ts_ns(event))
         kind = str(event.get("kind") or "")
         if kind == "mas_call_start" and self._mas_call_start_ts is None:
@@ -312,6 +321,20 @@ class MasOtelConverter:
         if self._realtime:
             self.emit_realtime_signal(event)
         self._maybe_end_session(kind)
+
+    def has_span(self, call_id: str | None) -> bool:
+        """Whether a span was opened for ``call_id`` (still open, or already ended)."""
+        key = str(call_id or "")
+        return bool(key) and (
+            key in self._open_spans or key in self._closed_call_ids or bool(self._lookup_span_key(key))
+        )
+
+    def _note_refusal(self, event: Dict[str, Any]) -> None:
+        """Keep a governance decision that is not an allow, whatever layers are exported (it is what an error says)."""
+        decision = str(event.get("decision") or "").strip()
+        call_id = event.get("call_id")
+        if event.get("kind") == "governance_decision" and call_id and decision and decision.upper() != "ALLOW":
+            self.refusals[str(call_id)] = event
 
     def finish(self, *, emit_graph: bool | None = None) -> None:
         """Emit the end-of-run graph span (unless realtime) and the session bookends.
@@ -606,6 +629,8 @@ class MasOtelConverter:
             self._closed_span_ctx[call_id] = span.get_span_context()
             self._closed_call_ids.add(str(call_id))
             span.set_attribute("mas.status", status)
+            if semconv.execution_success(status) == "false":
+                span.set_status(_error_status(status))
             for k, v in (extra or {}).items():
                 if v is None:
                     continue
