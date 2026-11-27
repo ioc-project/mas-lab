@@ -33,7 +33,7 @@ interoperates with nothing. A real scheme is a separate plugin that passes the s
 
 | File | What it is |
 | --- | --- |
-| `mas.yaml`, `agents/desk/agent.yaml`, `tools/get_fares.tool.yaml` | The desk. Never edited. |
+| `mas.yaml`, `agents/desk/agent.yaml`, `agents/desk/tools/get_fares.tool.yaml` | The desk (the tool sits in the agent's folder: a tool ref may not leave it). Never edited. |
 | `infra/tools.yaml` | The tool server as it was (Step 1). |
 | `infra/tools-identity.yaml` | The same server with the identity layer on its row (Step 2). |
 | `infra/identity.yaml` | The record `desk-badge`: scheme `signed_badge`, issuer key `{secret: desk-issuer-key}`, group `infraadmin`. |
@@ -61,10 +61,10 @@ server row lists the identity layer in its `pipeline`: it sits between the HTTP 
 mas-ctl --secrets-dir /tmp/t16-secrets secrets init
 printf %s "a-throwaway-issuer-key-0123456789abcdef" | mas-ctl --secrets-dir /tmp/t16-secrets secrets set desk-issuer-key
 
-ARGS="docs/tutorials/16-identity/mas.yaml --infra-ref infra/tools-identity.yaml --infra-ref infra/identity.yaml"
-mas-ctl --secrets-dir /tmp/t16-secrets identity list $ARGS
-mas-ctl --secrets-dir /tmp/t16-secrets identity check $ARGS
-mas-ctl --secrets-dir /tmp/t16-secrets identity describe desk-badge $ARGS
+ARGS=(docs/tutorials/16-identity/mas.yaml --infra-ref infra/tools-identity.yaml --infra-ref infra/identity.yaml)
+mas-ctl --secrets-dir /tmp/t16-secrets identity list "${ARGS[@]}"
+mas-ctl --secrets-dir /tmp/t16-secrets identity check "${ARGS[@]}"
+mas-ctl --secrets-dir /tmp/t16-secrets identity describe desk-badge "${ARGS[@]}"
 ```
 
 `list` shows the record, its scheme, the names of its secret params and who uses it, never a value. `check` is the
@@ -91,7 +91,7 @@ spec:
 ```
 
 ```bash
-mas-ctl --secrets-dir /tmp/t16-secrets identity check $ARGS --flavour docs/tutorials/16-identity/flavours/gated.yaml --require-gate
+mas-ctl --secrets-dir /tmp/t16-secrets identity check "${ARGS[@]}" --flavour docs/tutorials/16-identity/flavours/gated.yaml --require-gate
 ```
 
 With group `infraadmin` the call runs. With group `dev` the gate blocks it with `scope_uncovered:group`, and the event it

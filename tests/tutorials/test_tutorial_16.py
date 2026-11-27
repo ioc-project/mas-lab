@@ -57,6 +57,18 @@ def test_the_manifests_validate_and_the_agent_never_names_an_identity() -> None:
     assert refused.returncode != 0 and "identity concern" in refused.stdout + refused.stderr
 
 
+def test_the_agent_tool_ref_stays_inside_the_agent_folder() -> None:
+    # Kills: `../../tools/...` escaping the allowed roots of `mas-ctl chat` and `benchmark run` on the agent.
+    import yaml
+    from mas.library.standard.plugins.tools.containment import containment_roots, resolve_under_roots
+
+    for name in ("agent.yaml", "manager.yaml"):
+        spec = yaml.safe_load((AGENT.parent / name).read_text(encoding="utf-8"))["spec"]
+        ref = next(t["ref"] for t in spec["tools"] if "get_fares" in t["ref"])
+        path = resolve_under_roots(AGENT.parent, ref, containment_roots=containment_roots(AGENT.parent, None))
+        assert path.is_file()
+
+
 def test_list_shows_the_record_its_scheme_and_who_uses_it(tmp_path: Path, secrets: Path) -> None:
     done = ctl(tmp_path, secrets, "identity", "list", *session(), "--json")
     assert done.returncode == 0, done.stderr
@@ -158,7 +170,6 @@ def _turn(
 
     monkeypatch.setattr(IdentityGate, "__init__", remember)
     manifest, flavour = load_agent_and_flavour(agent, T16 / "flavours" / "controls" / control)
-    manifest["spec"]["tools"] = [{"ref": "tools/get_fares.tool.yaml"}]  # the agent's ref is relative to its own folder
     engine = SimulatedEngine(
         llm_next_step=lambda cid: "TOOL_CALL" if cid == 1 else "STOP",
         llm_tool_intent=lambda cid: call if cid == 1 else ("", {}),
@@ -180,7 +191,7 @@ def _turn(
             instance, _store = instantiate_runtime(
                 InstantiationOptions(
                     agent_manifest=manifest,
-                    manifest_dir=T16,
+                    manifest_dir=agent.parent,
                     validate_manifests=False,
                     engine=engine,
                     flavour_spec=flavour,

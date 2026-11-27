@@ -13,7 +13,7 @@ spec:
   system_plugins:
     - identity
   tools:
-    - ref: ../../tools/get_fares.tool.yaml
+    - ref: ./tools/get_fares.tool.yaml
   context:
     role: |
       You work on the fare desk. Use the fares tool, and the identity tools to see which identities you hold.
