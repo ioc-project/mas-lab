@@ -329,7 +329,7 @@ design_pattern:
 | `react` | Short for `run: pattern` with `pattern: react`. | `input`, `instructions` |
 | `parallel` | Regions that advance together, then join. See below. | `regions`, `join` |
 | `tool` | Calls one tool. | `tool`, `args` |
-| `end` | Ends the turn; `result` is the reply (a mapping is returned as JSON). | `result` |
+| `end` | Ends the turn; `result` is the reply (a mapping is returned as JSON). With `fail: true` the run ends as failed: as a child or a region its outcome has `ok: false` and `detail` is the result. | `result`, `fail` |
 
 Every other state has `on`: a list of transitions, tried in order.
 
@@ -377,7 +377,7 @@ list needs quotes: `read: {word: ["yes", "no"]}`. The table check says so.
 
 **Transitions.** `{when: {...}, set: {...}, goto: state}`. `when` maps a path
 (`out.action`, `round`) to a value, or to operators: `eq`, `ne`, `in`,
-`not_in`, `gt`, `gte`, `lt`, `lte`, `exists`. All entries must hold. A
+`not_in`, `gt`, `gte`, `lt`, `lte`, `exists`, `matches` (a regular expression found anywhere in the text: `{matches: "(?i)stop"}`). All entries must hold. A
 path that is not defined reads as null, and null is not greater or smaller than
 anything (`gt`, `gte`, `lt`, `lte` are false). `in` and `not_in` take a list.
 `set` updates variables in order: a value, `{literal: text}` (kept as written,

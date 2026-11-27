@@ -128,10 +128,10 @@ STATE_KEYS = {
     "pattern": {"run", "pattern", "params", "with", "input", "instructions", "agents", "read", "on"},
     "parallel": {"run", "regions", "join", "on"},
     "tool": {"run", "tool", "args", "on"},
-    "end": {"run", "result"},
+    "end": {"run", "result", "fail"},
 }
 TRANSITION_KEYS = {"when", "set", "goto"}
-OPERATORS = ("eq", "ne", "in", "not_in", "gt", "gte", "lt", "lte", "exists")
+OPERATORS = ("eq", "ne", "in", "not_in", "gt", "gte", "lt", "lte", "exists", "matches")
 LOG_MODES = ("none", "each", "after_all")
 FILTERS = ("json", "without", "with_transcript", "or")
 
@@ -225,6 +225,8 @@ def validate_definition(defn: dict[str, Any], *, kinds: tuple[str, ...] = RUN_KI
             problems.append(f"state {name!r}: args must be a mapping")
         if kind == "parallel":
             problems += _region_problems(name, spec)
+        if "fail" in spec and not isinstance(spec["fail"], bool):
+            problems.append(f"state {name!r}: fail must be true or false")
         if kind == "end":
             continue
         problems += _transition_problems(f"state {name!r}", spec.get("on"), states)
@@ -419,6 +421,13 @@ def _holds(cond: Any, actual: Any, scope: dict[str, Any]) -> bool:
             ok = bool(want)
             if ok != (actual is not None):
                 return False
+            continue
+        if op == "matches":
+            try:
+                if not (isinstance(actual, str) and re.search(str(want), actual)):
+                    return False
+            except re.error as exc:
+                raise MachineError(f"matches: {want!r} is not a regular expression: {exc}") from exc
             continue
         if op in ("in", "not_in") and not isinstance(want, list):
             raise MachineError(f"{op} needs a list, not {want!r}")
@@ -902,7 +911,8 @@ class StateMachinePlugin(_DeterministicBase):
         scope = self._scope(st)
         if kind == "end":
             result = render(spec["result"], scope)
-            return self._stop(st, q, result if isinstance(result, str) else json.dumps(result, indent=2))
+            text = result if isinstance(result, str) else json.dumps(result, indent=2)
+            return self._stop(st, q, text, failed=bool(spec.get("fail")))
         if kind == "tool":
             st.awaiting = "<tool>"
             return self._dispatch(
