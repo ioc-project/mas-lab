@@ -19,6 +19,7 @@ class _Initialized:
 class _Session:
     def __init__(self) -> None:
         self.initialize = AsyncMock(return_value=_Initialized())
+        self.release_initialized = AsyncMock()
         self.list_tools = AsyncMock(return_value=type("R", (), {"tools": [], "next_cursor": None, "ttl_ms": None})())
         self.call_tool = AsyncMock(return_value=type("D", (), {"model_dump": lambda self, **_: {"content": []}})())
 
@@ -69,12 +70,13 @@ def test_a_hook_advertises_before_initialize_and_settles_the_session_meta() -> N
     client = MCPClient(url="http://127.0.0.1:9001/mcp", session_hooks=[Hook()])
     session = _Session()
     session.initialize = AsyncMock(side_effect=lambda: order.append("initialize") or _Initialized())
+    session.release_initialized = AsyncMock(side_effect=lambda: order.append("initialized sent"))
     with (
         patch("library_ioa.plugins.mcp.client.streamable_http_client", return_value=_Transport()),
         patch("library_ioa.plugins.mcp.client.AdvertisingSession", return_value=session) as advertising,
     ):
         asyncio.run(client.call_tool("t", {}))
-    assert order == ["begin:initialize", "initialize", "established"]
+    assert order == ["begin:initialize", "initialize", "established", "initialized sent"]
     assert advertising.call_args.kwargs["experimental"] == {"x/y": {"v": 1}}
     assert session.call_tool.call_args.kwargs["meta"] == {"x/proof": "p"}
 
@@ -101,3 +103,69 @@ def test_an_error_a_hook_raises_is_what_the_caller_gets_not_a_task_group_wrapper
         except BaseException as exc:  # noqa: BLE001
             raised = exc
     assert isinstance(raised, PermissionError) and str(raised) == "identity: refused"
+
+
+def test_a_refused_session_never_sends_initialized() -> None:
+    """Kills: the SDK's ``initialized`` notification (and its event stream) reaching the server before a hook
+    has refused the session, which made what was on the wire after a refusal depend on timing."""
+
+    class Refusing(SessionHook):
+        async def established(self, session):
+            raise RuntimeError("refused")
+
+    client = MCPClient(url="http://127.0.0.1:9001/mcp", session_hooks=[Refusing()])
+    session = _Session()
+    with (
+        patch("library_ioa.plugins.mcp.client.streamable_http_client", return_value=_Transport()),
+        patch("library_ioa.plugins.mcp.client.AdvertisingSession", return_value=session),
+    ):
+        try:
+            asyncio.run(client.call_tool("t", {}))
+        except Exception:  # noqa: BLE001 - the refusal reaches the caller; what matters is what was sent
+            pass
+    session.release_initialized.assert_not_awaited()
+
+
+def test_the_initialized_notification_is_held_until_released() -> None:
+    import anyio
+    from library_ioa.plugins.mcp.client import AdvertisingSession
+    from mcp import types
+
+    async def run() -> tuple[int, int]:
+        to_server_w, to_server_r = anyio.create_memory_object_stream(8)
+        _from_server_w, from_server_r = anyio.create_memory_object_stream(8)
+        async with AdvertisingSession(from_server_r, to_server_w) as session:
+            session.hold_initialized = True
+            await session.send_notification(types.InitializedNotification())
+            held = to_server_r.statistics().current_buffer_used
+            await session.release_initialized()
+            return held, to_server_r.statistics().current_buffer_used
+
+    held, released = asyncio.run(run())
+    assert (held, released) == (0, 1)
+
+
+def test_a_disconnect_waits_for_a_session_a_hook_closed() -> None:
+    """Kills: the loop stopping under the closing ``DELETE`` of a session a hook invalidated, which cancelled it."""
+    from library_ioa.plugins.mcp.client import _Held
+
+    async def run() -> list[str]:
+        client = MCPClient(url="http://127.0.0.1:9001/mcp")
+        held = _Held("scope", id(asyncio.get_running_loop()))
+        held.stop = asyncio.Event()
+        done: list[str] = []
+
+        async def owner() -> None:
+            await held.stop.wait()
+            await asyncio.sleep(0.05)  # the closing request
+            done.append("closed")
+
+        held.owner = asyncio.get_running_loop().create_task(owner())
+        client._held[held.scope] = held
+        client._invalidate()
+        await asyncio.sleep(0)
+        await client._close_held()
+        done.append("disconnected")
+        return done
+
+    assert asyncio.run(run()) == ["closed", "disconnected"]
