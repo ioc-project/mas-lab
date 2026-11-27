@@ -293,6 +293,27 @@ def with_infra_overrides(infra_info: "dict | None", run_overrides: "tuple[str, .
     return {**infra_info, "overrides": infra}
 
 
+def with_infra_file_digests(infra_info: "dict | None") -> "dict | None":
+    """Add the content digest of each infra ref that is a file, so editing one changes the key.
+
+    The refs alone name files; a changed tool server or identity row behind the same path would otherwise
+    replay the old traces.
+    """
+    import hashlib
+
+    if infra_info is None:
+        return None
+    digests: dict[str, str] = {}
+    for ref in infra_info.get("refs") or []:
+        try:
+            path = Path(str(ref))
+            if path.is_file():
+                digests[str(ref)] = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+        except OSError:
+            continue
+    return {**infra_info, "ref_digests": digests} if digests else infra_info
+
+
 def compute_run_hash(
     config: dict,
     run_input: dict,
