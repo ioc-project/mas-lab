@@ -34,6 +34,7 @@ from mas.library.standard.plugins.llm.thinking import (
 from mas.runtime.contracts.content_types import MediaStore
 from mas.runtime.engine.llm_reasoning import ReasoningSettings, sanitize_assistant_message
 from mas.runtime.engine.llm_request import apply_sampling_payload, merge_extra_body, sampling_settings_from_entry
+from mas.runtime.registry.llm_model_discovery import ModelListing, ModelListingUnsupported
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 from mas.runtime.secrets.ref import SecretRef
 
@@ -57,6 +58,13 @@ class BedrockLLMProvider(HttpLlmProtocol):
     kind = "bedrock"
     default_api_base = "https://bedrock-runtime.us-east-1.amazonaws.com"
     default_secret = SecretRef(name="bedrock")
+
+    @classmethod
+    def model_listing(cls, api_base: str, key: str, params: dict[str, Any]) -> ModelListing:
+        raise ModelListingUnsupported(
+            "Bedrock lists its models on the control-plane host (bedrock.<region>), not on the runtime host; "
+            "map the model names"
+        )
 
     def _build_chat_request(
         self,

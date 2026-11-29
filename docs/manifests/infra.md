@@ -292,7 +292,7 @@ spec:
 | Key | Meaning |
 |-----|---------|
 | `models.mappings` | Logical name → provider model id. The resolver follows chains (`default → mini → gpt-4o-mini`); a cycle is an error |
-| `models.allowed` | Model ids this leaf serves (`available` on `LLMLocal`). With one leaf the list is informational. With several leaves it is the claim list the router uses |
+| `models.allowed` | Model ids this leaf serves (`available` on `LLMLocal`). `"*"` (or `["*"]`) discovers them from the endpoint, see [Discovering models](#discovering-models). With one leaf the list is informational. With several leaves it is the claim list the router uses |
 | `models.defaults.llm` / `.embed` | Default chat and embedding model ids. `defaults.llm` fills Agent/MAS `model: any` after the experiment pin and before workspace `config.yaml` |
 | `models.generation` | Output-token, context-window, and pricing policy; see [LLM output-token policy](#llm-output-token-policy) |
 
@@ -310,6 +310,44 @@ Other `spec` fields:
 Retry is a `retry` layer on the infra pipeline, not a field on `spec.proxy`
 (`api_base`, `api_key`, `timeout`). Default steps load when the pipeline
 omits retry. Prefer listing the layer. See [reliability.md](../references/reliability.md).
+
+### Discovering models
+
+`models.allowed: "*"` (the string, or the list `["*"]`) asks the leaf's endpoint which models it serves, the way `tools: "*"` discovers a tool server's tools. How the endpoint is asked belongs to the leaf's `protocol`: its provider plugin builds the request and reads the reply. It runs once per `api_base` per process, when the LLM providers are set up for a run, and the ids are kept for the process. A leaf with `"*"` claims the discovered ids and its mapping keys; with several leaves the router uses that claim list.
+
+| Protocol | Request | Notes |
+| --- | --- | --- |
+| `openai`, `openresponses` and the OpenAI-compatible kinds (`litellm`, `vllm`, `groq`, `openrouter`, `mistral`, ...) | `GET {api_base}/models`, `Authorization: Bearer <key>` | the OpenAI list `{"data": [{"id": ...}]}`. `openresponses` has no list of its own, so a server must serve the OpenAI one |
+| `anthropic` | `GET {api_base}/models?limit=1000`, `x-api-key` and `anthropic-version` | the same list shape |
+| `gemini` | `GET {api_base}/models?pageSize=1000`, `x-goog-api-key` | only the models that support `generateContent`, without the `models/` prefix |
+| `azure` | `GET {api_base}/models`, `api-key` (or bearer with `auth: bearer`) | only on a `/openai/v1` endpoint; classic deployments cannot be listed |
+| `vertex`, `bedrock` | not supported | their model lists need another host and another sign-in: map the names. A warning says so and the run continues |
+
+A provider kind that is not an HTTP protocol of the library has no listing either: the warning says so. A plugin adds listing by defining `model_listing(api_base, key, params)` on its provider class, returning a `ModelListing` (URL, headers, query, parser) or raising `ModelListingUnsupported`.
+
+```yaml
+apiVersion: infra/v1
+kind: LLMProxy
+metadata:
+  name: gateway
+spec:
+  proxy:
+    api_base: https://gateway.example.com/v1
+    api_key: {secret: GATEWAY_KEY}
+  models:
+    allowed: "*"
+```
+
+A short name an agent writes (`claude-haiku-4-5`, `gpt-4o`) that no `models.mappings` line covers resolves to a discovered id:
+
+1. An exact discovered id is used as is.
+2. Otherwise a discovered id matches the name when the name equals one whole `/`-separated segment (`gpt-4o` matches `azure/gpt-4o`, not `azure/gpt-4o-mini`), or when the id's last segment, without its `-YYYYMMDD` date and `-vN` version suffixes, equals the name or ends with `.` and the name (`claude-haiku-4-5` matches `bedrock/global.anthropic.claude-haiku-4-5-20251001-v1:0`).
+3. One match is the model. Several matches are an error that lists them: add a `models.mappings` line for the name.
+4. No match leaves the name unchanged, and the endpoint answers for it.
+
+A mapping always wins over discovery. If discovery fails (network error, a non-200 status, a reply that is not the list), the run logs one warning naming the endpoint and continues with the explicit mappings only. A leaf with `"*"` and no `api_base` is not discovered. Mixing `"*"` with model names is an error.
+
+An empty `models.allowed` is unchanged: that leaf is the default owner of every model name.
 
 ## Bundles
 

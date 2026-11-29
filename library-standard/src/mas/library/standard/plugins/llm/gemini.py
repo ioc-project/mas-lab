@@ -24,6 +24,7 @@ from mas.library.standard.plugins.llm.thinking import gemini_thinking_config
 from mas.runtime.contracts.content_types import MediaStore
 from mas.runtime.engine.llm_reasoning import ReasoningSettings, sanitize_assistant_message
 from mas.runtime.engine.llm_request import apply_sampling_payload, merge_extra_body, sampling_settings_from_entry
+from mas.runtime.registry.llm_model_discovery import ModelListing
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 from mas.runtime.reliability.classify import provider_failure
 from mas.runtime.secrets.ref import SecretRef
@@ -45,12 +46,38 @@ _STOP = {
 }
 
 
+def _gemini_model_ids(payload: Any) -> list[str]:
+    """Ids from ``{"models": [{"name": "models/<id>", "supportedGenerationMethods": [...]}]}``: the chat models only."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("models"), list):
+        raise ValueError("the reply is not a Gemini model list ({'models': [...]})")
+    ids: list[str] = []
+    for item in payload["models"]:
+        name = str(item.get("name") or "").strip() if isinstance(item, dict) else ""
+        if not name:
+            raise ValueError("a model entry has no 'name'")
+        methods = item.get("supportedGenerationMethods")
+        if isinstance(methods, list) and "generateContent" not in methods:
+            continue
+        ids.append(name.removeprefix("models/"))
+    return ids
+
+
 class GeminiLLMProvider(HttpLlmProtocol):
     """Gemini generateContent layer. ``protocol: gemini`` plus a url is ``[http, gemini]``."""
 
     provider_id = "gemini"
     kind = "gemini"
     default_api_base = "https://generativelanguage.googleapis.com/v1beta"
+
+    @classmethod
+    def model_listing(cls, api_base: str, key: str, params: dict[str, Any]) -> ModelListing:
+        return ModelListing(
+            url=f"{api_base.rstrip('/')}/models",
+            headers={"x-goog-api-key": key} if key else {},
+            query={"pageSize": "1000"},
+            parse=_gemini_model_ids,
+        )
+
     default_secret = SecretRef(name="gemini")
 
     def _build_chat_request(

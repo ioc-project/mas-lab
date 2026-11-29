@@ -8,9 +8,11 @@ Same body as gemini. The URL is the Vertex project path. Bearer token.
 
 from __future__ import annotations
 
+from typing import Any
 from urllib.parse import quote
 
 from mas.library.standard.plugins.llm.gemini import GeminiLLMProvider, _model_id
+from mas.runtime.registry.llm_model_discovery import ModelListing, ModelListingUnsupported
 from mas.runtime.secrets.ref import SecretRef
 
 
@@ -21,6 +23,12 @@ class VertexLLMProvider(GeminiLLMProvider):
     kind = "vertex"
     default_api_base = "https://us-central1-aiplatform.googleapis.com"
     default_secret = SecretRef(name="vertex")
+
+    @classmethod
+    def model_listing(cls, api_base: str, key: str, params: dict[str, Any]) -> ModelListing:
+        raise ModelListingUnsupported(
+            "Vertex lists publisher models per project and region, not with one keyed request; map the model names"
+        )
 
     def _request_url(self, model: str, *, stream: bool) -> str:
         action = "streamGenerateContent" if stream else "generateContent"

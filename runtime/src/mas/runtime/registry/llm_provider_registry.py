@@ -12,13 +12,26 @@ Offline CI replays a recorded live provider through ``llm_cache`` (``raise_on_mi
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
 from mas.runtime.contracts.tool_semantics import existing_attr
 from mas.runtime.layers.lifecycle import Lifecycle
+from mas.runtime.registry.llm_model_discovery import (
+    ModelListingUnsupported,
+    discover_models,
+    discovered_models,
+    is_wildcard_allowed,
+    mark_discovery_failed,
+    normalize_allowed,
+    resolve_discovered_model,
+    was_discovered,
+)
 from mas.runtime.registry.llm_provider_protocol import adapt_llm_provider, require_achat_completion
 from mas.runtime.secrets.url import origin_text, same_origin
+
+logger = logging.getLogger(__name__)
 
 
 def _non_protocol_kinds() -> frozenset[str]:
@@ -169,7 +182,11 @@ def instantiate_llm_provider(
 
 
 def canonical_model_name(model: str, leaf: dict[str, Any] | None) -> str:
-    """Follow ``models.mappings`` aliases on one LLMProxy leaf (cycle is an error)."""
+    """Follow ``models.mappings`` aliases on one LLMProxy leaf (cycle is an error).
+
+    A leaf with ``models.allowed: "*"`` then resolves a name no mapping covers to the model its endpoint
+    discovered (:func:`resolve_discovered_model`); a discovered id, or a name no id matches, is returned as is.
+    """
     mappings = dict((leaf or {}).get("mappings") or {})
     current = str(model or "").strip()
     seen: set[str] = set()
@@ -181,19 +198,62 @@ def canonical_model_name(model: str, leaf: dict[str, Any] | None) -> str:
         if not nxt or nxt == current:
             break
         current = nxt
+    if is_wildcard_allowed((leaf or {}).get("allowed")):
+        return resolve_discovered_model(current, discovered_models(leaf_api_base(leaf)))
     return current
+
+
+def discover_wildcard_leaves(leaves: dict[str, dict[str, Any]] | None) -> None:
+    """Ask the endpoint of every leaf with ``models.allowed: "*"`` which models it serves, once per endpoint.
+
+    The key is the leaf's SecretRef resolved like the protocol plugin resolves it, and it travels only where
+    :func:`provider_key_ref` allows. Any failure logs one warning and records no models for that endpoint, so
+    the run continues with the explicit mappings. A leaf with no ``api_base`` is not discovered.
+    """
+    from mas.runtime.secrets import current_resolver
+    from mas.runtime.secrets.errors import SecretError
+    from mas.runtime.secrets.transport import check_plain_http
+
+    for name, leaf in (leaves or {}).items():
+        if not is_wildcard_allowed((leaf or {}).get("allowed")):
+            continue
+        base = leaf_api_base(leaf)
+        if not base:
+            logger.warning(
+                "LLMProxy %r: models.allowed '*' needs api_base to discover models; using mappings only", name
+            )
+            continue
+        if was_discovered(base):
+            continue
+        try:
+            cls = llm_provider_class(protocol_kind_from_infra(leaf))
+            try:
+                listing_for = cls.model_listing
+            except AttributeError:
+                raise ModelListingUnsupported(f"the {cls.__name__} provider has no model listing") from None
+            ref = provider_key_ref(leaf.get("api_key"), base, cls)
+            key = current_resolver().reveal_or_none(ref) or ""
+            if key:
+                check_plain_http(base, what="API key")
+            params = {**leaf, **(leaf.get("proxy") if isinstance(leaf.get("proxy"), dict) else {})}
+            listing = listing_for(base, key, params)
+        except (KeyError, ValueError, SecretError, ModelListingUnsupported) as exc:
+            logger.warning("LLMProxy %r: model discovery skipped for %s: %s; using mappings only", name, base, exc)
+            mark_discovery_failed(base)
+            continue
+        discover_models(base, listing)
 
 
 def advertised_models(leaf: dict[str, Any] | None) -> tuple[set[str], bool]:
     """Names this LLMProxy leaf claims, plus whether it is the default (``*``) owner.
 
-    A leaf with no ``allowed`` list is the star, like a local tool provider.
+    A leaf with no ``allowed`` list is the star, like a local tool provider. ``allowed: "*"`` claims the
+    models its endpoint discovered (none when discovery failed) plus its mapping keys; it is not the star.
     """
-    raw = (leaf or {}).get("allowed") or []
-    allowed = [str(item).strip() for item in raw if str(item).strip()]
+    allowed = normalize_allowed((leaf or {}).get("allowed"))
     if not allowed:
         return set(), True
-    names = set(allowed)
+    names = set(discovered_models(leaf_api_base(leaf))) if is_wildcard_allowed(allowed) else set(allowed)
     mappings = dict((leaf or {}).get("mappings") or {})
     for src, dst in mappings.items():
         token = str(src).strip()
@@ -308,7 +368,7 @@ def iter_model_provider_specs(
             claimed, is_star = advertised_models(leaf_dict)
             spec_payload: dict[str, Any] = {
                 "kind": kind,
-                "models": "*" if is_star or not claimed else sorted(claimed),
+                "models": "*" if is_star else sorted(claimed),
             }
             if leaf_dict.get("pipeline"):
                 spec_payload["pipeline"] = list(leaf_dict.get("pipeline") or [])
@@ -487,6 +547,10 @@ def llm_providers_from_manifest(
     One plugin per distinct kind+endpoint. A single plugin is returned
     directly; two or more are wrapped in :class:`LLMProviderRegistry`.
     """
+    leaves = {str(k).strip(): dict(v) for k, v in (llm_proxies or {}).items() if str(k).strip()}
+    if not leaves and llm_proxy:
+        leaves = {"default": dict(llm_proxy)}
+    discover_wildcard_leaves(leaves)
     specs = iter_model_provider_specs(manifest, llm_proxy=llm_proxy, llm_proxies=llm_proxies)
     bindings: list[tuple[Any, str | tuple[str, ...] | list[str]]] = []
     from mas.runtime.engine.infra_pipeline import (

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from mas.runtime.registry.llm_model_discovery import normalize_allowed
 from mas.runtime.secrets import SecretRef
 from mas.runtime.secrets.ref import parse_secret_ref_optional
 
@@ -170,7 +171,7 @@ class InfraManifest:
                 extras=proxy_protocol_fields(proxy_raw if isinstance(proxy_raw, dict) else {}),
             ),
             models=ModelsSpec(
-                allowed=list(models_raw.get("allowed") or models_raw.get("available") or []),
+                allowed=normalize_allowed(models_raw.get("allowed") or models_raw.get("available") or []),
                 default_llm=defaults.get("llm"),
                 default_embed=defaults.get("embed") or defaults.get("embedding"),
                 mappings=dict(models_raw.get("mappings") or {}),

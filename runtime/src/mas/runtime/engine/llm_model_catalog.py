@@ -214,6 +214,9 @@ def resolve_model_recursive(model_name: str | None, infra_spec: dict | None = No
     Supports mapping chains like:
       default -> haiku -> bedrock/anthropic.claude-haiku-4-5-20251001-v1:0
 
+    After the chain, a spec whose ``models.allowed`` is ``"*"`` resolves a name that is not a discovered id to the
+    one model its endpoint (``spec.api_base``) discovered, by the rule of ``canonical_model_name``.
+
     Args:
         model_name: The requested model (e.g., "default", "haiku", "gpt-mini")
         infra_spec: The infra manifest spec dict (from LLMProxy.spec)
@@ -234,9 +237,6 @@ def resolve_model_recursive(model_name: str | None, infra_spec: dict | None = No
     # Get models.mappings from infra spec
     models_config = infra_spec.get("models") or {}
     mappings = models_config.get("mappings") or {}
-
-    if not mappings:
-        return model_name
 
     # Resolve the chain with cycle detection
     visited = set()
@@ -264,4 +264,12 @@ def resolve_model_recursive(model_name: str | None, infra_spec: dict | None = No
         # Don't fail, just warn - the LLM provider will handle unknown models
         pass
 
+    from mas.runtime.registry.llm_model_discovery import (
+        discovered_models,
+        is_wildcard_allowed,
+        resolve_discovered_model,
+    )
+
+    if is_wildcard_allowed(allowed):
+        current = resolve_discovered_model(current, discovered_models(str(infra_spec.get("api_base") or "")))
     return current
