@@ -137,8 +137,8 @@ properties:
           (merge_mas_overlay), not part of the generic x-merge dispatch, and
           not meaningful to set in this object form on a base MAS manifest
           (there's nothing yet to override/remove from). Reserved keys
-          $entry, $all, $not-entry, and $delegates expand onto agency ids
-          after this overlay's workflow patch.
+          $entry and $all expand onto agency ids after this overlay's workflow
+          patch.
         oneOf:
           - type: array
             default: []
@@ -240,6 +240,12 @@ properties:
                         node.agent accept a group only when count is 1. Overlay patches name the
                         group id. Control selectors and Flavour bind.agents that name the group
                         apply to every member. Not provided: text templating in prompts.
+                    member_name:
+                      type: string
+                      description: >
+                        With count: the id of each copy, as a template. {id} is the index from 1 ({id:02d}
+                        pads it) and {group} the entry id. It must use {id} and give distinct ids.
+                        Default "{group}-{id}".
                     group:
                       type: string
                       description: "Set by expansion on a copy made by count: the group it came from. Do not author it."
@@ -265,6 +271,9 @@ properties:
                       minimum: 1
                       maximum: 256
                       description: "Number of copies of this inline agent, as for a ref entry."
+                    member_name:
+                      type: string
+                      description: "Template for the ids of the copies, as for a ref entry."
 
           groups:
             type: object
@@ -293,6 +302,31 @@ properties:
             default: []
             items:
               $ref: "./fragments/workflow-node.schema.yaml"
+
+      topology:
+        description: >
+          Who may reach whom, as a named shape instead of a list of links. A topology plugin expands it over
+          spec.agency.agents: each agent's reachable peers go to workflow.nodes[].peers (reachable, not
+          delegated to), the groups the shape publishes (hub, leaves, first, last) go to spec.agency.groups,
+          and the shape's entry agent becomes workflow.entry when none is named. A topology is communication
+          only: it never says who owns a task. An overlay that sets topology replaces it.
+        x-merge:
+          strategy: replace
+        oneOf:
+          - type: string
+            minLength: 1
+            description: "A shape with its defaults, e.g. ring or full_mesh."
+          - type: object
+            additionalProperties: false
+            required: [kind]
+            properties:
+              kind:
+                type: string
+                description: "An installed topology plugin: full_mesh, star, ring, pipeline or custom."
+              params:
+                type: object
+                description: "Parameters of the shape (hub, directed, order, links). An unknown key is an error."
+                default: {}
 
       tools_ref:
         type: [string, "null"]

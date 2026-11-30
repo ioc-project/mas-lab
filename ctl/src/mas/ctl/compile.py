@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from mas.ctl.infra.identities import agency_row_id, declared_entry_id, peers_of
+from mas.ctl.infra.identities import agency_row_id, declared_entry_id
 from mas.ctl.manifest.agency_groups import AgencyGroupError, expand_agency_groups, group_members
 from mas.ctl.manifest.mas_agent_merge import apply_loaded_agent_patch
 from mas.ctl.overlay import accumulate_agent_patches, loaded_agent_patches, merge_overlay, rekey_agent_patches
@@ -275,7 +275,6 @@ def compile_manifest(
         agents = {aid: fill_agent_defaults(adoc, workspace=ws) for aid, adoc in agents.items()}
 
     entry = declared_entry_id(mas)
-    delegates = list(peers_of(mas, list(agent_ids)).get(entry) or [])
     groups = group_members(mas)
     try:
         for aid in list(agent_ids):
@@ -285,7 +284,6 @@ def compile_manifest(
                 flavour_spec=flavour_spec,
                 agent_id=aid,
                 entry_id=entry,
-                delegate_ids=delegates,
                 groups=groups,
             )
     except ControlError as exc:
@@ -471,7 +469,6 @@ def _attach_controls(
     flavour_spec: dict[str, Any] | None,
     agent_id: str,
     entry_id: str,
-    delegate_ids: Sequence[str] = (),
     groups: dict[str, list[str]] | None = None,
 ) -> dict[str, Any]:
     """Resolve matching Controls. Observability and governance stay on the Control."""
@@ -480,7 +477,6 @@ def _attach_controls(
         control_rows,
         agent_id=agent_id,
         entry_id=entry_id,
-        delegate_ids=delegate_ids,
         groups=groups,
     )
     if flavour_spec:
@@ -489,7 +485,6 @@ def _attach_controls(
             flavour_spec,
             agent_id=agent_id,
             entry_id=entry_id,
-            delegate_ids=delegate_ids,
             groups=groups,
         )
     return agent

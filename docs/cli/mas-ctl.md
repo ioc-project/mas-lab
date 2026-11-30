@@ -184,7 +184,7 @@ mas-ctl chat agent.yaml -i -o overlays/tools.yaml --trace
 | `--connect NAME=URI` | none | Shortcut for infra `usage: connect` rows. Expands to `--override infra:…`. `--bind` is the hidden old name. |
 | `--pattern ID` | manifest | Design-pattern plugin id. |
 | `--flavour NAME\|PATH` | omitted (`local`) | Flavour: bundled name `local` or `prod`, or a Flavour YAML path. |
-| `--control REF[@SELECTOR]` | none | Attach a `kind: Control` file to the session (repeatable). `SELECTOR` is `$all`, `$entry`, `$not-entry`, `$delegates`, agent ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`). See [control.md](../manifests/control.md). |
+| `--control REF[@SELECTOR]` | none | Attach a `kind: Control` file to the session (repeatable). `SELECTOR` is `$all`, `$entry`, agent or group ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`). See [control.md](../manifests/control.md). |
 | `--events-sink ROW` | none | Send events to this infra Application row (adds it to `bind.events`). |
 | `--infra-ref REF` | workspace or user | Infra bundle. Repeatable. Wins over `config.yaml`. Deployed A2A endpoints for this agent bind in-process for interrogation. |
 | `--runtime-ref REF` | workspace or user | `RuntimeEngine` ref. Repeatable. |
@@ -300,7 +300,7 @@ mas-ctl run-mas mas.yaml -q "Plan a trip from Celestia to Verdantia" --trace
 | `--connect NAME=URI` | none | Shortcut for infra `usage: connect` rows. Expands to `--override infra:…`. `--bind` is the hidden old name. |
 | `-d` / `--deployment PATH` | workspace `mas_ctl.deployment` | Deployment manifest. |
 | `--flavour NAME\|PATH` | omitted (`local`) | Flavour: bundled name `local` or `prod`, or a Flavour YAML path. |
-| `--control REF[@SELECTOR]` | none | Attach a `kind: Control` file to the session (repeatable). `SELECTOR` is `$all`, `$entry`, `$not-entry`, `$delegates`, agent ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`). See [control.md](../manifests/control.md). |
+| `--control REF[@SELECTOR]` | none | Attach a `kind: Control` file to the session (repeatable). `SELECTOR` is `$all`, `$entry`, agent or group ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`). See [control.md](../manifests/control.md). |
 | `--events-sink ROW` | none | Send events to this infra Application row (adds it to `bind.events`). |
 | `--infra-ref REF` | none | Infra bundle. Repeatable. |
 | `--kernel ID` | `mas-runtime-py` | Runtime id. It is the only value today. |
@@ -338,7 +338,7 @@ mas-ctl serve agent.yaml --listen "qa-agent=a2a://127.0.0.1:9006"
 | `--infra-ref REF` | workspace or user | Infra bundle. It must include the agent's deployed Application endpoint. |
 | `--cache-read-only` | off | Exclusive replay (see `chat`): answer from the cache only, no API key needed. |
 | `--flavour NAME\|PATH` | omitted (`local`) | Flavour: bundled name `local` or `prod`, or a Flavour YAML path. |
-| `--control REF[@SELECTOR]` | none | Attach a `kind: Control` file to the session (repeatable). `SELECTOR` is `$all`, `$entry`, `$not-entry`, `$delegates`, agent ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`). See [control.md](../manifests/control.md). |
+| `--control REF[@SELECTOR]` | none | Attach a `kind: Control` file to the session (repeatable). `SELECTOR` is `$all`, `$entry`, agent or group ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`). See [control.md](../manifests/control.md). |
 | `--events-sink ROW` | none | Send events to this infra Application row (adds it to `bind.events`). |
 | `--events` / `--no-events` | native on when none selected | `--no-events` turns recording off. `--events` does not replace the plugin set. |
 | `--events-file PATH` | `traces/events.jsonl` | Native JSONL output path. Adds `native` to the plugin set when it is not in it; never replaces a plugin. |
@@ -361,7 +361,7 @@ mas-ctl serve agent.yaml --listen "qa-agent=a2a://127.0.0.1:9006"
 | `--connect NAME=URI` | none | Shortcut for infra `usage: connect` rows. Expands to `--override infra:…`. `--bind` is the hidden old name. |
 | `--pattern ID` | manifest | Design-pattern plugin id. |
 | `--flavour NAME\|PATH` | omitted (`local`) | Flavour: bundled name `local` or `prod`, or a Flavour YAML path. |
-| `--control REF[@SELECTOR]` | none | Attach a `kind: Control` file to the session (repeatable). `SELECTOR` is `$all`, `$entry`, `$not-entry`, `$delegates`, agent ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`). See [control.md](../manifests/control.md). |
+| `--control REF[@SELECTOR]` | none | Attach a `kind: Control` file to the session (repeatable). `SELECTOR` is `$all`, `$entry`, agent or group ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`). See [control.md](../manifests/control.md). |
 | `--events-sink ROW` | none | Send events to this infra Application row (adds it to `bind.events`). |
 | `--single-turn` | off | Exit after the first reply. |
 | `--memory-seed PATH` | none | Memory seed. |

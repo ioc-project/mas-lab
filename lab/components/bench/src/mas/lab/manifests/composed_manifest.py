@@ -144,12 +144,11 @@ def materialize_composed_mas_tree(
         if isinstance(patch, dict):
             _apply_patch_to_agents(agents_by_id, patch)
 
-    from mas.ctl.infra.identities import declared_entry_id, peers_of
+    from mas.ctl.infra.identities import declared_entry_id
     from mas.ctl.session.flavour_control import apply_overlay_controls_to_manifest, control_files_from_paths
 
     ids = list(agents_by_id)
     entry = declared_entry_id(mas)
-    delegates = list(peers_of(mas, ids).get(entry) or [])
     control_rows = control_files_from_paths(overlay_paths)
     groups = group_members(mas)
     for aid in ids:
@@ -158,7 +157,6 @@ def materialize_composed_mas_tree(
             (),
             agent_id=aid,
             entry_id=entry,
-            delegate_ids=delegates,
             groups=groups,
             control_rows=control_rows,
         )

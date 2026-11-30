@@ -20,7 +20,6 @@ def validate_chat_session(
     flavour_spec: dict[str, Any] | None = None,
     agent_id: str = "",
     entry_id: str = "",
-    delegate_ids: list[str] | tuple[str, ...] = (),
 ) -> None:
     """Reject inconsistent flag combinations before blocking on stdin."""
     tty = sys.stdin.isatty() if is_tty is None else is_tty
@@ -29,7 +28,6 @@ def validate_chat_session(
         flavour_spec=flavour_spec,
         agent_id=agent_id,
         entry_id=entry_id,
-        delegate_ids=delegate_ids,
     )
 
     if interactive and not tty and not scripted_turns:
@@ -55,7 +53,6 @@ def _hitl_mode(
     flavour_spec: dict[str, Any] | None = None,
     agent_id: str = "",
     entry_id: str = "",
-    delegate_ids: list[str] | tuple[str, ...] = (),
 ) -> str | None:
     from mas.ctl.manifest.spec_bindings import parse_governance
     from mas.ctl.session.manifest_config import agent_id_from_manifest, spec_with_control_lists
@@ -66,7 +63,6 @@ def _hitl_mode(
         flavour_spec,
         agent_id=who,
         entry_id=entry_id or who,
-        delegate_ids=delegate_ids,
     )
     gov = parse_governance(spec.get("governance"))
     if not gov.hitl_on_tool and not gov.hitl_on_tool_result:

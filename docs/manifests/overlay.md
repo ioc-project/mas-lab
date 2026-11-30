@@ -115,17 +115,15 @@ spec:
     agents:
       $entry:            # workflow.entry after this overlay's workflow patch
         design_pattern: { type: cot, params: { max_steps: 10 } }
-      $not-entry:        # every agency agent except $entry
+      worker:            # one agent id
         skills: { "$op": { add: [answer-formatting] } }
-      $delegates:        # workflow.nodes[$entry].delegates_to
-        skills: { "$op": { add: [peer-note] } }
       broker:
         tools: { "$op": { remove: [web-search] } }
     params:              # MAS spec.params: free-form string values
       region: eu-west-1
 ```
 
-`delegates_to` on `patch.workflow.nodes[]` is deprecated, still supported, no removal date. Empty lists do not warn. `$delegates` still names that list; the selector itself is not deprecated.
+`delegates_to` on `patch.workflow.nodes[]` is deprecated, still supported, no removal date. Empty lists do not warn.
 
 `spec.tools` (outside `patch`) is a separate, scenario-level tool injection field. It is a list of semantic tool names or `{ref: path}` objects, merged onto the target agents.
 
@@ -205,13 +203,12 @@ On a MAS overlay, reserved `patch.agents` keys expand onto agency ids after this
 | --- | --- |
 | `$entry` | `spec.workflow.entry` |
 | `$all` | every `spec.agency.agents` id |
-| `$not-entry` | every agency id except `$entry` |
-| `$delegates` | `workflow.nodes[$entry].delegates_to` (that field is deprecated, still supported, no removal date; the selector is not) |
 
 The keys compose in that order. Then a named id wins. These cases are errors:
 
 - `$entry` and the same id as a key.
-- `$entry` or `$not-entry` without `spec.workflow.entry`.
+- `$entry` without `spec.workflow.entry`.
+- `$not-entry` or `$delegates`: both were removed; name the agents by id.
 - An unknown `$entry` id.
 - A missing entry.
 
@@ -265,7 +262,7 @@ This is how labs reuse an Agent overlay such as `with-guardrail` on trip-planner
 - Patch `governance` and `observability` on `target.kind: Control`. Both are sets: a raw list replaces, `$op.add` unions by plugin id (a later config for the same id wins), and `[]` or `$op.replace` / `$op.clear` clears. Governance order on a transition is each plugin's `priority`, not overlay order.
 - `skills` and `tools` follow one rule. A `{"$op": {"add": [...]}}` value appends to what the agent YAML declares. A raw list replaces it, and `[]` clears it.
 
-A base MAS cannot declare skills, tools, or context on an agency row. Those fields live in the agent manifest. To change them per agent in a scenario, target the agent with `$entry`, `$all`, `$not-entry`, `$delegates`, or a named id.
+A base MAS cannot declare skills, tools, or context on an agency row. Those fields live in the agent manifest. To change them per agent in a scenario, target the agent with `$entry`, `$all`, or a named id.
 `spec.models` on the MAS is the one attribute that agents inherit from the MAS. An unresolved `any` comes from the experiment, the workspace, or the CLI, never from a silent package default.
 
 Lab and bench MAS runs already attach a shared native sink. A fanned-out default `native` list joins that sink and does not open a second `events.jsonl`. Custom observability paths stay per agent.

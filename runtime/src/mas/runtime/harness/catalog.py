@@ -81,6 +81,7 @@ LIBRARY_TYPES = frozenset(
         "eval_metric",
         "secret_store",
         "identity_scheme",
+        "topology",
         "scenario_generator",
         "scheduler",
         "executor",

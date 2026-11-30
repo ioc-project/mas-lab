@@ -46,7 +46,6 @@ class _EntrySession:
 
     entry: str
     declared: str
-    delegates: list[str]
     runtime_params: Any
     flavour_spec: dict
     session_interactive: bool
@@ -114,7 +113,6 @@ def open_entry_session(materialized: Any, args: _EntrySession, *, display: Any) 
         args.flavour_spec,
         agent_id=args.entry,
         entry_id=args.declared,
-        delegate_ids=args.delegates,
         groups=group_members(mas) if isinstance(mas, dict) else None,
         warn=False,
     )
@@ -124,7 +122,6 @@ def open_entry_session(materialized: Any, args: _EntrySession, *, display: Any) 
         flavour_spec=args.flavour_spec,
         agent_id=args.entry,
         entry_id=args.declared,
-        delegate_ids=args.delegates,
         groups=group_members(mas) if isinstance(mas, dict) else None,
     )
     if hitl_responder is not None:
@@ -189,12 +186,11 @@ def execute_run_mas(
     )
     result = compose_run(req)
     from mas.ctl.infra.bind import BindError, bind_session
-    from mas.ctl.infra.identities import agency_ids, declared_entry_id, peers_of
+    from mas.ctl.infra.identities import agency_ids, declared_entry_id
     from mas.ctl.session.flavour_control import ControlError, attach_overlay_controls
 
     ids = agency_ids(result.mas_config)
     declared = declared_entry_id(result.mas_config)
-    delegates = list(peers_of(result.mas_config, ids).get(declared) or [])
     groups = group_members(result.mas_config)
     if not isinstance(flavour_spec, dict):
         flavour_spec = {}
@@ -256,7 +252,6 @@ def execute_run_mas(
     session_args = _EntrySession(
         entry=entry,
         declared=declared,
-        delegates=delegates,
         runtime_params=runtime_params,
         flavour_spec=flavour_spec,
         session_interactive=interactive or not auto_hitl,

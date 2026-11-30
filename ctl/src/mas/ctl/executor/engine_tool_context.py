@@ -50,7 +50,6 @@ class MaterializedEngineToolContext:
     flavour_spec: dict[str, Any] | None = None
     parent_spec: dict[str, Any] | None = None
     entry_id: str = ""
-    delegate_ids: tuple[str, ...] = ()
     model_override: str | None = None
     _children: dict[str, _Child] = field(default_factory=dict, init=False, repr=False)
 
@@ -111,7 +110,6 @@ class MaterializedEngineToolContext:
                 flavour_spec=self.flavour_spec,
                 parent_spec=self.parent_spec,
                 entry_id=self.entry_id,
-                delegate_ids=self.delegate_ids,
                 model_override=self.model_override,
             )
 
@@ -194,7 +192,6 @@ class MaterializedEngineToolContext:
                 flavour_spec=self.flavour_spec,
                 parent_spec=self.parent_spec,
                 entry_id=self.entry_id or None,
-                delegate_ids=self.delegate_ids,
                 model_override=self.model_override,
             )
         )

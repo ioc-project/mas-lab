@@ -200,7 +200,6 @@ def _turn(
         args = _EntrySession(
             entry=entry,
             declared=entry,
-            delegates=[],
             runtime_params=params_from_mas_config(result.mas_config),
             flavour_spec=flavour or {},
             session_interactive=False,

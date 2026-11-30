@@ -73,7 +73,7 @@ Extension properties (`x-*`) are allowed and ignored by the runtime.
 | `context` | `object` | no | — | Named chunks injected into the system prompt. You choose the keys (`role`, `intent`, ...). See [`ContextChunk`](#contextchunk). |
 | `params` | `object` | no | `{}` | Free-form string key/value params forwarded to infra middleware. The kernel does not consume them. |
 | `models` | `ModelEntry[]` | no | `[]` | Preferred models for this agent. See [`ModelEntry`](#modelentry). |
-| `communication` | object | no | — | Next hops: `peers` is a list of ids or `{id, enabled}`. mas-ctl writes it from the MAS workflow, or you write it for an agent run alone; the Flavour binds each peer to infra. See [Delegation](#delegation). |
+| `communication` | object | no | — | Next hops: `peers` is a list of ids or `{id, enabled, delegate}` (`delegate: false` keeps a peer reachable with no `delegate_to_<id>` tool). mas-ctl writes it from the MAS workflow, or you write it for an agent run alone; the Flavour binds each peer to infra. See [Delegation](#delegation). |
 | `design_pattern` | object \| null | no | `react` | Reasoning strategy. See [`DesignPattern`](#designpattern). |
 | `context_manager` | object | no | `summarising` | Keeps history inside the context window (the model's maximum input size). See [`ContextManager`](#contextmanager). |
 | `assembler` | string \| object \| null | no | `assembler` | Builds the LLM `messages[]` from context. |

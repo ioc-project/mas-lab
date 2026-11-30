@@ -144,6 +144,13 @@ properties:
                       type: boolean
                     disabled_by:
                       type: string
+                    delegate:
+                      type: boolean
+                      default: true
+                      description: >
+                        false keeps the peer reachable (send path, governance) without offering a
+                        delegate_to_<id> tool for it. mas-ctl writes it for links a topology gives that
+                        delegates_to does not name.
                     probe:
                       type: boolean
                       description: >

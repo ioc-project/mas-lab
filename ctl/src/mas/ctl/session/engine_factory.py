@@ -275,7 +275,6 @@ def build_engine(
     flavour_spec: dict | None = None,
     agent_id: str = "",
     entry_id: str = "",
-    delegate_ids: list[str] | tuple[str, ...] = (),
     media_store: Any = None,
 ) -> EngineSelection:
     pid = pattern_plugin_id or default_pattern_plugin_id()
@@ -296,7 +295,6 @@ def build_engine(
             flavour_spec=flavour_spec,
             agent_id=agent_id,
             entry_id=entry_id,
-            delegate_ids=delegate_ids,
         )
     )
     tool_loop = engine_use_tool_loop(manifest, kernel_cfg)

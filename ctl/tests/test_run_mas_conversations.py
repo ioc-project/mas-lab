@@ -54,7 +54,6 @@ def test_two_conversations_of_a_run_share_no_runtime(tmp_path):
         args = _EntrySession(
             entry="solo",
             declared="solo",
-            delegates=[],
             runtime_params=params_from_mas_config(result.mas_config),
             flavour_spec={},
             session_interactive=False,
@@ -87,7 +86,6 @@ def test_run_mas_listener_opens_a_fresh_copy_per_context_id(tmp_path):
         args = _EntrySession(
             entry="solo",
             declared="solo",
-            delegates=[],
             runtime_params=params_from_mas_config(result.mas_config),
             flavour_spec={},
             session_interactive=False,

@@ -103,6 +103,10 @@ def _check_mas_workflow_ids(spec: dict[str, Any]) -> list[str]:
     # A count group (agency entry with `count`) is named by its group id; mas-ctl expands it to its copies.
     group_ids = declared_group_ids(spec)
     known = node_ids | group_ids
+    if spec.get("topology") is not None:
+        from mas.ctl.infra.identities import agency_ids
+
+        known |= set(agency_ids({"spec": spec}))  # a topology gives every agent of the roster a node
     entry = workflow.get("entry")
     if entry and node_ids and entry not in known:
         violations.append(f"spec.workflow.entry = {entry!r} — unknown node id (known: {sorted(known)})")
@@ -110,11 +114,12 @@ def _check_mas_workflow_ids(spec: dict[str, Any]) -> list[str]:
         if not isinstance(node, dict):
             continue
         node_id = node.get("id", f"[{i}]")
-        for j, target in enumerate(node.get("delegates_to") or []):
-            if known and target not in known:
-                violations.append(
-                    f"spec.workflow.nodes[{i}] ({node_id!r}).delegates_to[{j}] = {target!r} — unknown node id"
-                )
+        for key in ("delegates_to", "peers"):
+            for j, target in enumerate(node.get(key) or []):
+                if known and target not in known:
+                    violations.append(
+                        f"spec.workflow.nodes[{i}] ({node_id!r}).{key}[{j}] = {target!r} — unknown node id"
+                    )
     return violations
 
 

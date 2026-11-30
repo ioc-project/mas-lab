@@ -141,20 +141,20 @@ spec:
     assert "sample_governance" not in (by_id["moderator"].get("governance") or [])
 
 
-def test_stacked_control_delegates_selector_uses_delegates_to(tmp_path: Path) -> None:
+def test_stacked_control_names_agents_by_id(tmp_path: Path) -> None:
     _write(
         tmp_path,
-        "delegates-gov.yaml",
+        "peers-gov.yaml",
         """
 apiVersion: control/v1
 kind: Control
-metadata: {name: delegates-gov}
+metadata: {name: peers-gov}
 spec:
-  agents: $delegates
+  agents: [schedule_agent, itinerary_agent, concierge_agent]
   governance: [sample_governance]
 """,
     )
-    cfg, _ = load_stacked_config(MAS, ["delegates-gov"], overlays_dir=tmp_path, base_dir=tmp_path)
+    cfg, _ = load_stacked_config(MAS, ["peers-gov"], overlays_dir=tmp_path, base_dir=tmp_path)
     by_id = {a["id"]: a for a in cfg["agents"]}
     assert "sample_governance" not in (by_id["moderator"].get("governance") or [])
     for agent_id in ("schedule_agent", "itinerary_agent", "concierge_agent"):
@@ -182,23 +182,6 @@ def test_stacked_control_entry_without_workflow_matches_nobody(tmp_path: Path) -
         "spec": {"agents": "$entry", "governance": ["sample_governance"]},
     }
     config = {"agents": [{"id": "desk"}, {"id": "bill"}]}
-    _apply_control_pipeline(overlay, config, overlay_path=path)
-    assert "sample_governance" not in (config["agents"][0].get("governance") or [])
-    assert "sample_governance" not in (config["agents"][1].get("governance") or [])
-
-
-def test_stacked_control_delegates_without_a_list_match_nobody(tmp_path: Path) -> None:
-    path = tmp_path / "delegates-gov.yaml"
-    overlay = {
-        "apiVersion": "control/v1",
-        "kind": "Control",
-        "metadata": {"name": "delegates-gov"},
-        "spec": {"agents": "$delegates", "governance": ["sample_governance"]},
-    }
-    config = {
-        "agents": [{"id": "desk"}, {"id": "bill"}],
-        "workflow": {"entry": "desk", "nodes": [{"id": "desk"}]},
-    }
     _apply_control_pipeline(overlay, config, overlay_path=path)
     assert "sample_governance" not in (config["agents"][0].get("governance") or [])
     assert "sample_governance" not in (config["agents"][1].get("governance") or [])

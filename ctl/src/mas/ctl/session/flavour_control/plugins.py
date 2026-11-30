@@ -292,7 +292,6 @@ def control_lists_for_agent(
     *,
     agent_id: str,
     entry_id: str = "",
-    delegate_ids: Sequence[str] = (),
     groups: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[str, list[Any]]:
     """Matching Controls: observability and governance are set unions.
@@ -304,9 +303,7 @@ def control_lists_for_agent(
     it, so an absent key leaves the agent's leftover list in force.
     """
     named: dict[str, list[list[Any]]] = {OBSERVABILITY: [], GOVERNANCE: []}
-    for control in matching_controls(
-        controls, agent_id=agent_id, entry_id=entry_id, delegate_ids=delegate_ids, groups=groups
-    ):
+    for control in matching_controls(controls, agent_id=agent_id, entry_id=entry_id, groups=groups):
         spec = control.get("spec") or {}
         for key, lists in named.items():
             if key in spec:
@@ -324,7 +321,6 @@ def matching_controls(
     *,
     agent_id: str,
     entry_id: str = "",
-    delegate_ids: Sequence[str] = (),
     groups: Mapping[str, Sequence[str]] | None = None,
 ) -> list[dict[str, Any]]:
     """Matching Control rows, each file once, in the order they attach."""
@@ -335,7 +331,6 @@ def matching_controls(
             control.get("agents"),
             agent_id=agent_id,
             entry_id=entry_id,
-            delegate_ids=delegate_ids,
             groups=groups,
         ):
             continue
