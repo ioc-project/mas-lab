@@ -179,6 +179,21 @@ CLI_MAN_PAGES: tuple[ManPage, ...] = (
         "lab",
     ),
     ManPage("mas-lab validate", "lab/docs/cli/validate.md", "Validate YAML manifests", "lab"),
+    ManPage("mas-lab dataset", "lab/docs/cli/dataset.md", "Read a dataset manifest and post-process run traces", "lab"),
+    ManPage("mas-lab dataset list", "lab/docs/cli/dataset-list.md", "List the items of a dataset manifest", "lab"),
+    ManPage("mas-lab dataset show", "lab/docs/cli/dataset-show.md", "Print the prompt of one dataset item", "lab"),
+    ManPage(
+        "mas-lab dataset extract",
+        "lab/docs/cli/dataset-extract.md",
+        "Extract multi-level I/O from a benchmark run item directory",
+        "lab",
+    ),
+    ManPage(
+        "mas-lab dataset eval",
+        "lab/docs/cli/dataset-eval.md",
+        "Score answer relevancy for every I/O level in extracted.json",
+        "lab",
+    ),
     ManPage("mas-lab serve", "lab/docs/cli/serve.md", "Start the benchmark UI server", "lab"),
     ManPage(
         "mas-lab telemetry show",
