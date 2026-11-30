@@ -246,6 +246,12 @@ patch:
       count: {worker: 2}
 ```
 
+The same count from the command line, with the entry's id or its position in `spec.agency.agents`:
+
+```bash
+mas-ctl run-mas mas.yaml --override '.mas.spec.agency.agents[id=worker].count=2'
+```
+
 An entry that had no count becomes a group. Its id changes from `worker` to `worker-1` and `worker-2`. Declare `count` in the base manifest for a sweep, so the ids stay the same. Per-agent overlay keys are the authored agency id (the group id). Expansion copies that patch onto every copy. A compiled copy id such as `worker-1` is not an overlay target. See [Groups of agents with `count`](mas.md#groups-of-agents-with-count).
 
 ### Agent overlays applied to a MAS
