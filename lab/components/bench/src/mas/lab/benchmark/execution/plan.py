@@ -121,12 +121,22 @@ def skipped_by_scenario(
     dataset_items: list,
     *,
     design: dict | ExperimentDesignSpec | None = None,
+    declared_scenario_ids: list | None = None,
 ) -> int:
-    """Count of unique (scenario, item) pairs the items' ``scenarios`` lists leave out of the plan."""
-    raw = _generate(scenario_ids, dataset_items, 1, design=design_plan_dict(design))[1]
+    """Count of unique (scenario, item) pairs the items' ``scenarios`` lists leave out of the plan.
+
+    ``declared_scenario_ids`` is what :func:`build_execution_plan` takes: a narrowed run still counts only the
+    scenarios it runs, and a design naming a scenario outside them is not an error.
+    """
+    raw = _generate(
+        scenario_ids, dataset_items, 1, design=design_plan_dict(design), declared_scenario_ids=declared_scenario_ids
+    )[1]
+    present = {str(sid) for sid in scenario_ids}
     seen: set[tuple[str, int]] = set()
     skipped = 0
     for sid, item, _ in raw:
+        if str(sid) not in present:
+            continue
         key = (str(sid), id(item))
         if key in seen:
             continue

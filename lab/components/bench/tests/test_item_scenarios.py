@@ -106,6 +106,7 @@ def test_dry_run_reports_the_skip_count(capsys):
         dataset_items=_items(["bare"]),
         n_runs=1,
         pipeline_specs=[],
+        declared_scenario_ids=(),
     )
     print_dry_run(loaded)
     out = capsys.readouterr().out
@@ -128,6 +129,7 @@ def test_dry_run_prints_schedule_plugin_and_honours_scheduler(capsys):
         dataset_items=_items(),
         n_runs=1,
         pipeline_specs=[],
+        declared_scenario_ids=(),
     )
     print_dry_run(loaded)
     assert "Scheduler  : coverage" in capsys.readouterr().out
@@ -152,6 +154,7 @@ def test_dry_run_coupled_total_follows_the_named_pairs(capsys):
         dataset_items=_items(["guarded"]),
         n_runs=1,
         pipeline_specs=[],
+        declared_scenario_ids=(),
     )
     print_dry_run(loaded)
     out = capsys.readouterr().out
@@ -189,6 +192,7 @@ def test_dry_run_reports_a_refused_manifest_instead_of_failing(tmp_path: Path, c
         dataset_items=[{"id": "i"}],
         n_runs=1,
         pipeline_specs=[],
+        declared_scenario_ids=(),
     )
     print_dry_run(loaded)
     assert "refused" in capsys.readouterr().out
@@ -215,6 +219,7 @@ def test_dry_run_survives_an_invalid_design(tmp_path: Path, capsys):
         dataset_items=[{"id": "i"}],
         n_runs=1,
         pipeline_specs=[],
+        declared_scenario_ids=(),
     )
     print_dry_run(loaded)
     assert "refused" in capsys.readouterr().out
@@ -234,6 +239,7 @@ def test_dry_run_survives_a_max_executions_guard(capsys):
         dataset_items=[{"id": "i"}],
         n_runs=1,
         pipeline_specs=[],
+        declared_scenario_ids=(),
     )
     print_dry_run(loaded)
     assert "refused" in capsys.readouterr().out
@@ -245,3 +251,12 @@ def test_a_narrowed_run_still_accepts_items_for_a_scenario_it_did_not_select():
     declared = ["A", "B"]
     check_item_scenarios(declared, [{"id": "i", "scenarios": ["B"]}])
     assert build_execution_plan(["A"], [{"id": "i", "scenarios": ["B"]}], 1) == []
+
+
+def test_a_narrowed_run_counts_skips_without_refusing_the_design():
+    items = _items(["bare"])
+    design = {"plugin": "factorial", "params": {"factors": {"arm": ["bare", "guarded"]}}}
+    kept = ["guarded"]
+    assert skipped_by_scenario(kept, items, design=design, declared_scenario_ids=SCENARIOS) == 1
+    with pytest.raises(ValueError, match="unknown scenario"):
+        skipped_by_scenario(kept, items, design=design)

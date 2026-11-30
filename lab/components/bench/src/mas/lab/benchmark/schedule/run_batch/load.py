@@ -424,7 +424,12 @@ def print_dry_run(loaded: LoadedExperiment, *, scheduler: str | None = None) -> 
                 **plan_kw,
             )
         )
-        skipped: int | str = skipped_by_scenario(loaded.scenario_ids, loaded.dataset_items, design=plan_kw["design"])
+        skipped: int | str = skipped_by_scenario(
+            loaded.scenario_ids,
+            loaded.dataset_items,
+            design=plan_kw["design"],
+            declared_scenario_ids=list(loaded.declared_scenario_ids) or None,
+        )
     except (ValueError, RuntimeError) as exc:  # a dry run reports a plan the run would refuse instead of failing on it
         total = skipped = f"refused ({exc})"
     print()
