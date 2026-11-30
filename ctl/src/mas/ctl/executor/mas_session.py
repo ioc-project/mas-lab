@@ -27,6 +27,7 @@ from mas.runtime.agent_defaults import default_pattern_plugin_id
 from mas.runtime.boundary.agentcomm.routing import AgentCommRoute, build_agent_comm_routes
 from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
 from mas.runtime.boundary.delegation.policy import communication_peers, delegation_targets
+from mas.runtime.driver.instance import RuntimeInstance
 from mas.runtime.secrets import load_checked_document
 
 logger = logging.getLogger(__name__)
@@ -56,7 +57,17 @@ def _session_comm(
         run_turn=run_turn,
         local_ids=local_ids,
         handles=materialized.stack_handles,
+        registries=session_registries(materialized.materialized.instances),
     )
+
+
+def session_registries(instances: dict[str, Any]) -> dict[str, Any]:
+    """Each running agent's session state registry, by agent id; a stand-in that is no runtime instance has none."""
+    return {
+        agent_id: instance.kernel.config.state
+        for agent_id, instance in instances.items()
+        if isinstance(instance, RuntimeInstance)
+    }
 
 
 def open_session_comm(
@@ -68,6 +79,7 @@ def open_session_comm(
     local_ids: list[str],
     handles: ChainHandles,
     peers: dict[str, set[str]] | None = None,
+    registries: dict[str, Any] | None = None,
 ) -> _SessionComm:
     """The links every entry point (run-mas, chat, tui, benchmark runs) gives its local agents.
 
@@ -86,6 +98,7 @@ def open_session_comm(
         local_ids=local_ids,
         handles=handles,
         peers=peers if peers is not None else peers_of(mas_config, agent_ids),
+        registries=registries,
     )
     return _SessionComm(local, handlers, routes)
 
@@ -152,6 +165,7 @@ def open_single_agent_chains(
             local_ids=[agent_id],
             handles=handles,
             peers={agent_id: set(declared)} if declared else {},
+            registries=session_registries({agent_id: instance}),
         )
         routes = {**direct, **(comms.chain_routes.get(agent_id) or {})}
         reachable = [peer for peer in declared if peer in routes]

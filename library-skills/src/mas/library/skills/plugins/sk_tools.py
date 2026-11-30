@@ -40,9 +40,9 @@ from pathlib import Path
 from typing import Any
 
 from agentskills import SkillRegistry, parse_skill_frontmatter
-from agentskills.lifecycle import SkillSessionState
 from mas.runtime.contracts.tool_contract import ToolContract
 
+from ..lib.session import SkillSessionState
 from .skill_plugin_base import require_str_arg
 from .skill_plugin_registry import SkillPluginRegistry, coerce_skill_impl
 

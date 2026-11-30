@@ -13,6 +13,8 @@ the chokepoints that exist, and adds nothing to the kernel:
 * events: the ``user_input`` and ``agent_response`` session events a kernel turn records, the
   ``governance_decision`` events the kernel records, and ``loop_call`` / ``loop_event`` session events.
   The session events carry a ``loop`` field.
+* budget: a call over a ``spec.budget`` ceiling is refused whatever the ceiling's mode, and counted as a tool call
+  under an id of its own, below 1, so it never meets a kernel correlation id.
 
 Only ALLOW and LOG pass. A boundary has no operator to ask and no model to retry, so HITL, RETRY and
 MODIFY refuse the call, like BLOCK, SKIP, TERMINATE and BLACKLIST do. A governance plugin that raises
@@ -27,11 +29,12 @@ from collections import OrderedDict
 
 from mas.runtime.boundary.gov.ingress_chain import evaluate_ingress_chain
 from mas.runtime.boundary.gov.ingress_plugin import IngressIntentView
-from mas.runtime.boundary.gov.plugin import evaluate_egress_at_chokepoint
+from mas.runtime.boundary.gov.plugin import admission_refusal, evaluate_egress_at_chokepoint
 from mas.runtime.boundary.gov.policy import EgressIntentView
 from mas.runtime.boundary.loop import AgentLoop, LoopDenied, LoopError, LoopReply, LoopTask
 from mas.runtime.boundary.obs.operator import ObservabilityOperator
 from mas.runtime.kernel.config import KernelConfig
+from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.schema.governance import GovernanceAction
 from mas.runtime.schema.observability import ObsPhase
 
@@ -55,7 +58,7 @@ class GovernedLoop:
         self._uses: OrderedDict[str, int] = OrderedDict()
         self._config = config
         self._observer = observer
-        self._ids = itertools.count(1)
+        self._ids = itertools.count(1)  # its calls are numbered 0, -1, ...: kernel ids (1, 2, ...) are never reused
         self._lock = threading.Lock()
         self.loop_id = inner.loop_id
 
@@ -69,8 +72,9 @@ class GovernedLoop:
 
     def run(self, task: LoopTask) -> LoopReply:
         with self._lock:
-            cid = next(self._ids)
-            base = f"{self._agent_id}-{task.task_id or f'u{cid}'}"
+            number = next(self._ids)
+            cid = 1 - number
+            base = f"{self._agent_id}-{task.task_id or f'u{number}'}"
             self._uses[base] = self._uses.get(base, 0) + 1
             self._uses.move_to_end(base)
             while len(self._uses) > _MAX_TRACKED_TASKS:
@@ -108,7 +112,12 @@ class GovernedLoop:
             offered_tools=(name,),
         )
         try:
-            decision, policy, reason = evaluate_egress_at_chokepoint(view, config=self._config)
+            # a ceiling that answers instead of ending the run (spec.budget) is not a verdict of the chain: ask it too
+            ceiling = admission_refusal(self._config, "TOOL_CALL", cid)
+            if ceiling is not None:
+                decision, policy, reason = GovDecision.TERMINATE, "budget", ceiling
+            else:
+                decision, policy, reason = evaluate_egress_at_chokepoint(view, config=self._config)
             verdict = decision.value
         except Exception as exc:  # noqa: BLE001 - a governance plugin that fails refuses the call
             verdict, policy, reason = "BLOCK", "governance-error", f"{type(exc).__name__}: {exc}"

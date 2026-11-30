@@ -82,7 +82,9 @@ class PluginCollection:
             except Exception as exc:
                 logger.warning(
                     "PluginCollection.collect_results(%r): plugin %r raised: %s",
-                    hook_name, plugin.__class__.__name__, exc,
+                    hook_name,
+                    plugin.__class__.__name__,
+                    exc,
                 )
                 continue
             if result is None:
@@ -104,6 +106,9 @@ class PluginCollection:
     # ------------------------------------------------------------------
     # Introspection
     # ------------------------------------------------------------------
+
+    def __iter__(self):
+        return iter(self._plugins)
 
     def __len__(self) -> int:
         return len(self._plugins)

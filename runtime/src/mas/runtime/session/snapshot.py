@@ -25,10 +25,13 @@ def _canonical_hash(payload: dict[str, Any]) -> str:
 class SnapshotRef:
     """Identity of one snapshot node.
 
-    ``state_digest`` is the cheap CoW token (kernel version ⊕ working-memory
-    version ⊕ spec revision). ``snapshot_id`` also includes parent, seq,
-    and the governance label so two identical states at two decisions stay
-    distinct tree nodes — content equality is ``state_digest``, not the id.
+    ``state_digest`` is a cheap change token (kernel version ⊕ working-memory
+    version ⊕ spec revision ⊕ the plugin maps that differ from their defaults).
+    Kernel-owned maps are left out so ids stay as they were: two snapshots with
+    the same digest may still restore different kernel map values (accounting,
+    permits), so it does not prove equal restored state. ``snapshot_id`` also
+    includes parent, seq, and the governance label so two identical states at
+    two decisions stay distinct tree nodes.
     """
 
     snapshot_id: str
@@ -67,6 +70,7 @@ class SnapshotRef:
         seq: int = 0,
         related_fingerprints: list[str] | tuple[str, ...] | None = None,
         system_plugins: Any = None,
+        maps: Any = None,
     ) -> SnapshotRef:
         taken_at = datetime.now(UTC).isoformat()
         from mas.runtime.session.cow import CowKernel
@@ -82,6 +86,8 @@ class SnapshotRef:
         }
         if system_plugins:  # absent without plugins, so existing snapshot ids do not change
             digest_fields["system_plugins"] = _canonical_hash(dict(system_plugins))
+        if maps:  # plugin maps only; kernel accounting is omitted so existing ids do not change
+            digest_fields["maps"] = _canonical_hash(dict(maps))
         state_digest = _canonical_hash(digest_fields)
         snapshot_id = _canonical_hash(
             {
@@ -126,6 +132,7 @@ class Snapshot:
     spec_revision: int | None = None
     related: list[Any] = field(default_factory=list)
     system_plugins: dict[str, Any] = field(default_factory=dict)
+    maps: dict[str, Any] = field(default_factory=dict)
 
     def kernel_dict(self) -> dict[str, Any]:
         from mas.runtime.session.cow import CowKernel
@@ -324,5 +331,7 @@ def persist(
     }
     if snapshot.system_plugins:
         payload["system_plugins"] = dict(snapshot.system_plugins)
+    if snapshot.maps:
+        payload["maps"] = dict(snapshot.maps)
     label = snapshot.ref.label or f"turn-{snapshot.ref.turn:04d}"
     return store.save(payload, label=f"{snapshot.ref.session_id}-{label}")

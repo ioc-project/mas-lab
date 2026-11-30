@@ -18,7 +18,6 @@ from mas.runtime.boundary.context.assemble import (
     has_tool_results,
     llm_request_tools,
 )
-from mas.runtime.boundary.gov.budget import BudgetTracker, budget_from_manifest
 from mas.runtime.engine.exchange_preview import ExchangeSnapshot, format_exchange_snapshot, tool_def_names
 from mas.runtime.engine.llm_output_limits import (
     OutputLimits,
@@ -193,11 +192,11 @@ class LiveLlmEngine(Lifecycle):
     delegation_peer_descriptions: dict[str, str] | None = None
     tool_provider: Any | None = None
     llm_provider: Any | None = None
+    kernel_config: Any | None = field(default=None, repr=False)
     _pending_tool: str = field(default="", init=False)
     _pending_tool_args: dict[str, Any] = field(default_factory=dict, init=False)
     _pending_tools_by_cid: dict[int, tuple[str, dict[str, Any]]] = field(default_factory=dict, init=False)
     _offered_tool_names: list[str] = field(default_factory=list, init=False)
-    _budget: BudgetTracker = field(default_factory=BudgetTracker, init=False)
     _model_access: Any | None = field(default=None, init=False)
     _infra_stack: Any = field(default=None, init=False, repr=False)
     _tool_stack: Any = field(default=None, init=False, repr=False)
@@ -237,7 +236,6 @@ class LiveLlmEngine(Lifecycle):
         self.max_tokens = self.output_limits.max_tokens
         if self.extra_body is None:
             self.extra_body = extra_from_manifest(self.manifest, model=self.model)
-        self._budget = budget_from_manifest(self.manifest)
         spec = ((self.manifest or {}).get("spec") or {}) if isinstance(self.manifest, dict) else {}
         if self.llm_provider is None:
             self.llm_provider = self._default_llm_provider()
@@ -412,11 +410,29 @@ class LiveLlmEngine(Lifecycle):
         self._pending_tools_by_cid.clear()
         self._offered_tool_names = []
 
+    def _ceiling_refusal(self, op: str, cid: int) -> str | None:
+        """The reason a call is over a ceiling (``spec.budget`` or a governance plugin's), or ``None``."""
+        config = self.kernel_config
+        if config is None:
+            return None
+        from mas.runtime.boundary.gov.plugin import admission_refusal
+
+        return admission_refusal(config, op, cid)
+
+    def _admit_internal_llm(self) -> str | None:
+        """Admit and count a completion that does not go through the chokepoint. Returns the refusal, or ``None``."""
+        config = self.kernel_config
+        if config is None:
+            return None
+        from mas.runtime.boundary.gov.plugin import admit_internal_llm
+
+        return admit_internal_llm(config)
+
     async def asummarize_messages(self, messages: list[dict[str, Any]], *, model: str | None = None) -> str:
         """One-off chat completion. The summarizer plugin builds the prompt."""
-        if not self._budget.allow_llm():
-            raise RuntimeError("history summarizer: LLM call budget exceeded (spec.budget.max_llm_calls)")
-        self._budget.note_llm()
+        refusal = self._admit_internal_llm()
+        if refusal is not None:
+            raise RuntimeError(f"history summarizer: {refusal}")
         use_model = (model or self.model or "").strip() or self.model
         logger.info(
             "history summarizer: completing %d message(s) model=%s%s",
@@ -483,11 +499,10 @@ class LiveLlmEngine(Lifecycle):
     def _begin_tool_call(self, io: InvokeEngineIo) -> contextvars.Token[InFlightTool | None] | None:
         if io.op != "TOOL_CALL":
             return None
-        if not self._budget.allow_tool():
+        if self._ceiling_refusal("TOOL_CALL", io.correlation_id) is not None:
             return None
         if self._in_flight() is not None:
             return None
-        self._budget.note_tool()
         name, arguments = self._take_pending_tool(io.correlation_id)
         return IN_FLIGHT_TOOL.set(InFlightTool(owner=id(self), name=name, arguments=arguments, call=io.correlation_id))
 
@@ -534,14 +549,14 @@ class LiveLlmEngine(Lifecycle):
         if io.op == "TOOL_CALL":
             pending = self._in_flight()
             if pending is None:
-                if not self._budget.allow_tool():
+                refusal = self._ceiling_refusal("TOOL_CALL", io.correlation_id)
+                if refusal is not None:
                     return EngineIoReturn(
                         correlation_id=io.correlation_id,
                         response_kind="ERROR",
                         next_step="STOP",
-                        text="Budget exceeded: max tool calls reached.",
+                        text=refusal,
                     )
-                self._budget.note_tool()
                 tool, args = self._take_pending_tool(io.correlation_id)
             else:
                 tool, args = pending.name, pending.arguments
@@ -613,14 +628,14 @@ class LiveLlmEngine(Lifecycle):
         )
 
     async def _allm_call(self, io: InvokeEngineIo) -> EngineIoReturn:
-        if not self._budget.allow_llm():
+        refusal = self._ceiling_refusal("LLM_CALL", io.correlation_id)
+        if refusal is not None:
             return EngineIoReturn(
                 correlation_id=io.correlation_id,
                 response_kind="ERROR",
                 next_step="STOP",
-                text="Budget exceeded: max LLM calls reached.",
+                text=refusal,
             )
-        self._budget.note_llm()
         if self.ctx is not None:
             self.ctx._assembly_correlation_id = io.correlation_id
         tool_defs = self._tool_defs()
@@ -695,7 +710,7 @@ class LiveLlmEngine(Lifecycle):
         usage = message.get("usage")
         while message.get("finish_reason") == "length" and policy.action == "escalate" and retries < policy.retries:
             nxt = limits.escalated((message.get("usage") or {}).get("completion_tokens"))
-            if nxt is None or not self._budget.allow_llm():
+            if nxt is None or self._admit_internal_llm() is not None:
                 break
             logger.warning(
                 "LLM completion truncated (model=%s, max tokens=%s); retrying with %d",
@@ -703,7 +718,6 @@ class LiveLlmEngine(Lifecycle):
                 limits.budget,
                 nxt,
             )
-            self._budget.note_llm()
             retries += 1
             limits = limits.with_budget(nxt)
             message = await self._achat_completion(messages, **{**call_kwargs, "limits": limits})

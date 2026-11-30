@@ -592,9 +592,8 @@ class MasBenchRunner:
                 materialized.stack_handles.close()
                 return RunResult(content="", status="error", error=str(exc))
 
+            # The checkpoint is loaded once, with its plugin maps, by the session manager in ``_run_controller_turns``.
             store = self._checkpoint_store(checkpoint_dir, checkpoint_path)
-            if checkpoint_path is not None and checkpoint_path.is_file() and store is not None:
-                prepared.instance.load_checkpoint(store.load(checkpoint_path))
 
             # Wire every materialized agent (moderator + specialists), not just the
             # entry instance, onto one shared events sink — otherwise delegated

@@ -486,7 +486,7 @@ A plugin tool sees the same thing wherever it runs: a frozen `ToolCallContext` (
 
 OSS has no `WorkflowContract.register_impl()`. Topology and workflow are declarative YAML. ctl composes and runs them.
 
-**Stateful governance** is separate from topology. Governance plugins track session state across turns. [`lifecycle-control.lab`](https://github.com/ioc-project/mas-lab/tree/main/labs/lifecycle-control.lab) stacks budget caps, guardrails, and HITL (human in the loop approval). See [governance.md](governance.md), the [contracts reference](../references/contracts.md#governance-oss), and [`budget.py`](https://github.com/ioc-project/mas-lab/blob/main/runtime/src/mas/runtime/boundary/gov/budget.py) (`spec.budget` call ceilings).
+**Stateful governance** is separate from topology. A plugin that extends `Stateful` keeps declared fields in the checkpoint. [`lifecycle-control.lab`](https://github.com/ioc-project/mas-lab/tree/main/labs/lifecycle-control.lab) stacks budget caps, guardrails, and HITL (human in the loop approval). See [governance.md](governance.md) and the [contracts reference](../references/contracts.md#governance-oss). Call ceilings are the `budget` plugin (leftover `spec.budget` becomes `budget@v1` at load).
 
 ---
 

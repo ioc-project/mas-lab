@@ -17,7 +17,7 @@ hook dispatch or registry-driven composition.
 | --- | --- | --- |
 | Capability | What the runtime can access or expose | `ToolContract`, `MemoryContract`, `RecorderContract` |
 | Orchestration | How control flows across agents | `DelegationContract` |
-| Governance | What is permitted | `BudgetTracker`, governance plugins |
+| Governance | What is permitted | `budget@v1`, governance plugins |
 
 The importable list is in [dev/contracts/index.md](dev/contracts/index.md#shipped-contracts);
 the rationale is in [dev/contracts/taxonomy.md](dev/contracts/taxonomy.md).
@@ -33,7 +33,7 @@ Tool execution:
 ```text
 Runtime or planner
   -> ToolContract.list_tools()
-  -> BudgetTracker.allow_tool()
+  -> budget@v1 (accounting map)
   -> ToolContract.call_tool()
   -> RecorderContract.emit()
 ```
@@ -42,7 +42,7 @@ Model execution:
 
 ```text
 Runtime
-  -> BudgetTracker.allow_llm()
+  -> budget@v1 (accounting map)
   -> EngineContract / LLMProvider
   -> RecorderContract.emit()
 ```

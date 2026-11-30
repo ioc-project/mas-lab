@@ -401,6 +401,11 @@ def instantiate_runtime(
         obs_from_cli=options.obs_from_cli,
         attach_obs_plugins=options.obs_attach_plugins,
     )
+    if options.resolved_infra is not None and options.resolved_infra.identity_scope:
+        # the wallets this run's identity layers hold go into this session's checkpoints, now and as layers are built
+        from mas.library.standard.lib.identity import holders
+
+        holders.bind_state(options.resolved_infra.identity_scope, agent_id, instance.kernel.config.state)
     working_memory_spec = spec.get("working_memory")
     if isinstance(working_memory_spec, dict):
         from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryConfig

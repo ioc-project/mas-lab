@@ -173,29 +173,44 @@ def test_sliding_window_binding_instantiates_via_registry():
     assert cm.max_turns == 4
 
 
-class _FakeEngineWithBudget(_FakeEngine):
-    def __init__(self, *, max_llm_calls):
-        from mas.runtime.boundary.gov.budget import BudgetTracker
+class _StubLlm:
+    kind = "openai"
 
-        self._budget = BudgetTracker(max_llm_calls=max_llm_calls)
+    def __init__(self) -> None:
+        self.calls = 0
 
-    async def asummarize_messages(self, messages):
-        if not self._budget.allow_llm():
-            raise RuntimeError("history summarizer: LLM call budget exceeded (spec.budget.max_llm_calls)")
-        self._budget.note_llm()
-        return await super().asummarize_messages(messages)
+    async def achat_completion(self, **kwargs):
+        self.calls += 1
+        return {"role": "assistant", "content": "summary", "finish_reason": "stop"}
+
+
+def _engine_with_budget(max_llm_calls):
+    """A real engine on a stub provider, wired to the kernel config its ``spec.budget`` makes."""
+    from mas.runtime.driver.instance import RuntimeInstance
+    from mas.runtime.engine.llm_live import LiveLlmEngine
+    from mas.runtime.spec.gov import build_kernel_config, parse_gov_spec
+
+    spec = {"budget": {"max_llm_calls": max_llm_calls}}
+    llm = _StubLlm()
+    engine = LiveLlmEngine(
+        manifest={"metadata": {"name": "a"}, "spec": spec}, llm_provider=llm, use_cache=False, model="m"
+    )
+    config = build_kernel_config(parse_gov_spec(None), agent_spec=spec)
+    RuntimeInstance.from_parts(config=config, engine=engine, enable_observability=False)
+    return engine, llm
 
 
 async def test_build_llm_summarize_fn_counts_against_engine_budget():
-    engine = _FakeEngineWithBudget(max_llm_calls=5)
+    engine, llm = _engine_with_budget(5)
     fn = build_llm_summarize_fn(engine)
-    await fn([{"role": "user", "content": "hi"}])
-    assert engine._budget.llm_calls == 1
+    assert await fn([{"role": "user", "content": "hi"}]) == "summary"
+    assert llm.calls == 1
 
 
 async def test_build_llm_summarize_fn_raises_when_budget_exhausted():
-    engine = _FakeEngineWithBudget(max_llm_calls=1)
+    engine, llm = _engine_with_budget(1)
     fn = build_llm_summarize_fn(engine)
     await fn([{"role": "user", "content": "hi"}])
     with pytest.raises(RuntimeError, match="budget exceeded"):
         await fn([{"role": "user", "content": "again"}])
+    assert llm.calls == 1

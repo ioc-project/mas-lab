@@ -10,7 +10,7 @@ It is for developers who extend the runtime.
 A plugin is a Python class that the runtime discovers from a library manifest (`library.yaml`) and selects by name, alias, or URN.
 A tool is a plugin (or a `kind: Tool` manifest backed by a class) that an agent's model can call.
 
-Sections: 1 Quick start, 2 The `@plugin` decorator, 3 Tool authoring, 4 Sample tools, 5 Contract taxonomy, 6 Observability, 7 Governance plugins, 8 Packaging.
+Sections: 1 Quick start, 2 The `@plugin` decorator, 3 Tool authoring, 4 Sample tools, 5 Contract taxonomy, 6 Observability, 7 Governance plugins, 8 State maps, 9 Packaging.
 
 ---
 
@@ -222,7 +222,42 @@ class DenyShellPlugin:
 Register it in a library manifest as a `type: governance` entry (see the `mas.gov.*` entries in `library-standard/library.yaml`), and select it from the agent manifest's `spec.governance`.
 
 
-## 8. Packaging
+## 8. State maps
+
+A plugin that needs values to survive a checkpoint extends `Stateful` and holds a `PluginState` dataclass. Only fields made with `state_field(...)` are serialized (JSON, no pickle). A plain `field()` is configuration or a handle and is not saved.
+
+```python
+from dataclasses import dataclass
+
+from mas.runtime.state.fields import PluginState, Stateful, state_field
+
+
+@dataclass
+class AskedState(PluginState):
+    asked: set[tuple[str, str]] = state_field(default_factory=set)
+
+
+class AskOnce(Stateful):
+    plugin_id = "gov_ask_once@v1"
+
+    def __init__(self, **_raw):
+        self.state = AskedState()
+```
+
+The session declares the map for you where the plugin is attached by the runtime: a governance plugin in the chain, the HITL responder given to the instance, a plugin in the context assembler's plugin collection, a tool the manifest lists, a `local-group` link in a stack. A plugin that is built somewhere else (a host that embeds it, a layer) declares it itself with `declare_into(registry, ...)`; a library that cannot see the session registry should not keep state there, or hands the registry through a typed call (the identity wallets use `holders.bind_state`). A later `evaluate_egress` reads and writes `self.state`; restore mutates that object in place, so the reference the plugin holds stays valid.
+
+Two optional hooks on the state class keep the hot path free: `before_snapshot()` fills the fields from live structures just before a checkpoint is encoded (a plugin that keeps rows in sqlite or queues copies nothing while it runs), and `after_restore()` applies the restored fields back to those structures. Non-state fields of the state class (a back reference to the owner) are configuration and are not saved.
+
+`cumulative=True` keeps the field on in-process `/backtrack`. `merge="union"` (set, frozenset, dict) never drops a value the host already has on load (on a dict the checkpoint value wins on a shared key); `merge="max"` (int, float) never lowers a number (NaN counts as the lowest); any other pairing raises when the map is declared. Field types are checked at declaration (no `Any`, no bare `list`/`dict`; unions, fixed tuples and plain nested dataclasses with defaults are allowed). Store a point in time as `time.time()`, never `time.monotonic()`. The state class must be a `@dataclass` with a default for every field, or declaring it raises. A plugin configured twice in one agent must pass distinct `instance=` names to `declare_into`; a name collision raises (a second Stateful governance plugin in the kernel config is numbered for you: `<agent>/<plugin>/<n>`). Restore is all or nothing: every map is decoded and validated first, all are applied, then every `after_restore` runs; on a failure every map goes back. The writer refuses a value the reader's limits would refuse. Process-local data (the identity permits) is not a state field, so no checkpoint carries it. Details: [State maps](../../docs/references/snapshots.md#state-maps).
+
+Worked example: the kernel counts each admitted LLM and tool call on the `accounting` map. `budget@v1` is stateless. It reads `config.state.view("accounting")` and returns TERMINATE at the ceiling. It does not store counts. See [budget.md](../../library-standard/src/mas/library/standard/plugins/governance/budget.md).
+
+A tool that opts in extends `Stateful` the same way (the manifest tool provider declares it, named by the tool). `ToolContract` itself does not change. Handles (connections, tasks, RNGs) stay out of the map; re-create them on first use after load.
+
+A field is rewound by an in-process `/backtrack` unless it is `cumulative=True`. A tool whose state records a side effect that really happened (a payment made, a message sent, a one-shot call spent) must declare that field `cumulative=True`, or a backtrack replays the effect: the tool will think it has not done it yet. The same holds for a plugin that counts or remembers real calls (`debug_script` keeps `counts` and `fires` cumulative so a one-shot breakpoint does not fire twice).
+
+
+## 9. Packaging
 
 `mas-runtime` has a `dev` extra. A2A over gRPC is extra `a2a-grpc` of `mas-lab-library-ioa`, not of this package.
 

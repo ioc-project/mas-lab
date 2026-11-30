@@ -47,6 +47,17 @@ def _schema(properties: Mapping[str, Any], required: Sequence[str] = ()) -> dict
     return {"type": "object", "additionalProperties": False, "properties": dict(properties), "required": list(required)}
 
 
+def _permits_store(context: CallContext):
+    """The session permits map when the call carries one; otherwise the process fallback."""
+    from mas.runtime.driver.mocks import AutoCtxAssembler
+    from mas.runtime.state.permits import live_permits, store_of
+
+    ctx = context.ctx
+    if isinstance(ctx, AutoCtxAssembler):
+        return store_of(ctx.state_registry)
+    return live_permits()  # tests and calls with no session registry
+
+
 _RECORD = {"record": {**_NAME, "description": "The identity record, when two records list the same identity id."}}
 
 DEFINITIONS: tuple[ToolDefinition, ...] = (
@@ -177,7 +188,7 @@ class IdentityPlugin(SystemPluginBase):
         try:
             given = _checked(tool, args)
             if tool in permits.PERMIT_TOOLS and not permits.take(
-                surface.scope, surface.agent, tool, context.correlation_id
+                surface.scope, surface.agent, tool, context.correlation_id, store=_permits_store(context)
             ):
                 return "identity: refused:no_guard"  # no identity-guard decided about this call: the tool stays shut
             if tool == "identity_list":

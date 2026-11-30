@@ -7,6 +7,10 @@
 no permit is ever left and the tools stay shut: the protection does not depend on an operator remembering to add the
 plugin. A permit belongs to one ``(scope, agent, tool, call)``, where ``call`` is the kernel's correlation id of the
 tool call; it is used once and lapses after :data:`TTL_S` seconds, so a permit of one call opens nothing for another.
+
+The rows live in the session ``permits`` map, which belongs to the process: no checkpoint carries it, so a checkpoint
+file grants nothing and a backtrack gives no spent permit back. A session map belongs to one run, so its rows carry no
+scope; ``scope`` only separates runs in the process fallback used when no session gives a map.
 """
 
 from __future__ import annotations
@@ -14,36 +18,57 @@ from __future__ import annotations
 import threading
 import time
 
-#: Seconds a permit stays valid after the guard left it.
-TTL_S = 300.0
+from mas.runtime.state.permits import TTL_S, PermitRow, Permits, live_permits
+
 #: The tools that need a permit.
 PERMIT_TOOLS = ("identity_delegate", "identity_revoke")
 
 _LOCK = threading.Lock()
-_PERMITS: dict[tuple[str, str, str, str], float] = {}
 
 
-def grant(scope: str, agent: str, tool: str, call: object, *, clock=time.monotonic) -> None:
+def grant(
+    scope: str,
+    agent: str,
+    tool: str,
+    call: object,
+    *,
+    clock=time.time,
+    store: Permits | None = None,
+) -> None:
     """The guard let call ``call`` of ``tool`` through for ``agent``."""
     now = clock()
+    target = store if store is not None else live_permits()
+    row_scope = "" if store is not None else str(scope or "")
     with _LOCK:
-        for key in [k for k, at in _PERMITS.items() if now - at >= TTL_S]:
-            del _PERMITS[key]
-        _PERMITS[_key(scope, agent, tool, call)] = now
+        target.rows[:] = [row for row in target.rows if 0.0 <= now - row.issued_at < TTL_S]
+        target.rows.append(
+            PermitRow(scope=row_scope, agent=str(agent or ""), tool=tool, call=str(call or ""), issued_at=now)
+        )
 
 
-def take(scope: str, agent: str, tool: str, call: object, *, clock=time.monotonic) -> bool:
+def take(
+    scope: str,
+    agent: str,
+    tool: str,
+    call: object,
+    *,
+    clock=time.time,
+    store: Permits | None = None,
+) -> bool:
     """Use the permit of this call; ``False`` when no guard of this agent left one for it (or it was used)."""
+    now = clock()
+    row_scope = "" if store is not None else str(scope or "")
+    key = (row_scope, str(agent or ""), tool, str(call or ""))
+    target = store if store is not None else live_permits()
     with _LOCK:
-        at = _PERMITS.pop(_key(scope, agent, tool, call), None)
-    return at is not None and clock() - at < TTL_S
-
-
-def _key(scope: str, agent: str, tool: str, call: object) -> tuple[str, str, str, str]:
-    return (str(scope or ""), str(agent or ""), tool, str(call or ""))
+        for index, row in enumerate(target.rows):
+            if (row.scope, row.agent, row.tool, row.call) == key:
+                target.rows.pop(index)
+                return 0.0 <= now - row.issued_at < TTL_S
+    return False
 
 
 def reset() -> None:
     """Forget every permit (tests)."""
     with _LOCK:
-        _PERMITS.clear()
+        live_permits().rows.clear()

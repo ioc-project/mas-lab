@@ -33,6 +33,7 @@ from mas.runtime.registry.provider_protocol import ManifestToolLoadError
 from mas.runtime.secrets.errors import SecretRefError
 from mas.runtime.secrets.manifest import check_manifest
 from mas.runtime.spec.yaml_errors import safe_yaml_load
+from mas.runtime.state.registry import bind_stateful
 from mas.runtime.system_plugins import (
     BoundSystemPlugins,
     CallContext,
@@ -138,6 +139,9 @@ class LocalToolProvider:
         self._tool_contracts: dict[str, dict[str, Any]] = {}
         self.system_plugins: BoundSystemPlugins | None = None
         self._bridge = SyncBridge()
+        self._tool_instance_names: list[str] = []
+        self._state_registry: Any = None
+        self._state_agent_id: str = ""
 
     @classmethod
     def from_provider_spec(cls, spec: dict[str, Any]) -> "LocalToolProvider":
@@ -331,17 +335,29 @@ class LocalToolProvider:
                 return instance
         return None
 
+    def declare_tools(self, registry: Any, *, agent_id: str = "") -> None:
+        """Declare Stateful tool instances into the session registry. ToolContract is unchanged."""
+        self._state_registry = registry
+        self._state_agent_id = agent_id
+        for instance, name in zip(self._tool_instances, self._tool_instance_names, strict=True):
+            bind_stateful(instance, registry, agent_id=agent_id, kind="tool", instance=name)
+
     def _add_instance(
         self,
         instance: Any,
         manifest_contract: dict[str, Any] | None,
     ) -> None:
+        name = ""
         if manifest_contract is not None:
             name = str(manifest_contract["name"])
             if name in self._tool_contracts:
                 raise ManifestToolLoadError(f"duplicate manifest tool name {name!r}")
             self._tool_contracts[name] = manifest_contract
         self._tool_instances.append(instance)
+        self._tool_instance_names.append(name)
+        if self._state_registry is not None:
+            # a manifest tool's map is named by the tool, so two tools of one class do not share one
+            bind_stateful(instance, self._state_registry, agent_id=self._state_agent_id, kind="tool", instance=name)
 
 
 class LocalToolClaim(LocalToolProvider):

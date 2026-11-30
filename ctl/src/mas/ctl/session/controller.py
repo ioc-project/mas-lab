@@ -31,6 +31,7 @@ from mas.runtime.boundary.control.contract import SessionBusy, SessionPaused
 from mas.runtime.boundary.obs.exchange_plugin import ExchangePlugin
 from mas.runtime.driver.driver import DriverTrace, ExchangeRecord
 from mas.runtime.driver.instance import RuntimeInstance
+from mas.runtime.driver.mocks import AutoCtxAssembler
 from mas.runtime.driver.sync_bridge import SyncBridge
 from mas.runtime.schema.egress import EmitClientResponse
 from mas.runtime.session import BacktrackCapReached, Session, SessionStatus
@@ -300,7 +301,10 @@ class SessionController:
             self.display.on_system(result.get("notice", f"Skill '{name}' already active."))
         else:
             content = result.get("content", "")
-            if content and ctx is not None:
+            if content and isinstance(ctx, AutoCtxAssembler):
+                # Kept context: /reset preserves the skill and a checkpoint saves it.
+                ctx.keep_context(content)
+            elif content and ctx is not None:
                 injected = getattr(ctx, "injected_context", None)
                 if injected is not None:
                     injected.append(content)

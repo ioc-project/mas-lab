@@ -21,8 +21,21 @@ from mas.runtime.boundary.gov.policy import EgressIntentView
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.session import SessionStatus
+from mas.runtime.state.fields import PluginState, Stateful, state_field
 
 PLUGIN_ID = "gdb"
+
+
+@dataclass
+class DebugScriptState(PluginState):
+    """How many times each breakpoint has matched and fired.
+
+    Both are ``cumulative``: a one-shot breakpoint that fired does not fire again after an in-process backtrack.
+    """
+
+    counts: dict[str, int] = state_field(default_factory=dict, cumulative=True)
+    fires: dict[str, int] = state_field(default_factory=dict, cumulative=True)
+
 
 BreakpointKind = Literal["tool_call", "tool_result", "llm_call", "turn_start", "turn_end"]
 
@@ -177,7 +190,7 @@ def _is_tool_result(transition: Any) -> bool:
     return getattr(transition, "hook", "") == "ingress" and getattr(transition, "response_kind", "") == "TOOL_RESULT"
 
 
-class DebugScriptPlugin:
+class DebugScriptPlugin(Stateful):
     """Interpret a gdb-like script at governance transitions."""
 
     plugin_id = "gdb@v1"
@@ -205,6 +218,7 @@ class DebugScriptPlugin:
         self._session: Any = None
         self._control: Any = None
         self._manager: Any = None
+        self.state = DebugScriptState()
         self._matcher = None
         if self.breakpoints:
             from mas.library.standard.lib.triggers import Trigger, TriggerMatcher, When
@@ -229,6 +243,8 @@ class DebugScriptPlugin:
                     )
                 )
             self._matcher = TriggerMatcher(tuple(compiled))
+            self._matcher._counts = self.state.counts
+            self._matcher._fires = self.state.fires
 
     def bind_session(self, session: Any, *, control: Any = None, manager: Any = None) -> None:
         self._session = session

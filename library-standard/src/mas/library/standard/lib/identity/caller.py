@@ -30,6 +30,7 @@ import logging
 import threading
 import time
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
 from typing import Any, TypeVar, cast
 
 from mas.library.standard.lib.identity import observe
@@ -74,6 +75,7 @@ from mas.library.standard.lib.identity.rules import (
     delegation_widens,
 )
 from mas.runtime.aio import await_on_loop
+from mas.runtime.state.fields import PluginState, Stateful, state_field
 
 _T = TypeVar("_T")
 _log = logging.getLogger(__name__)
@@ -89,8 +91,31 @@ _REVOKED = "revoked"
 _ALL = "*"
 
 
-class Caller:
+@dataclass
+class CallerState(PluginState):
+    """Identities this wallet has revoked. A restore never un-revokes; a backtrack never undoes one.
+
+    ``"*"`` is the whole wallet (``notify_revoked("*")``): it is kept like any other entry, so a load cannot
+    un-revoke it.
+    """
+
+    revoked: set[str] = state_field(default_factory=set, cumulative=True, merge="union")
+    # The wallet that owns this map, told about the entries a load added (listeners and open sessions must hear them).
+    owner: Any = field(default=None, repr=False, compare=False)
+    announced: set[str] = field(default_factory=set, repr=False, compare=False)
+
+    def after_restore(self) -> None:
+        self.revoked.discard("")
+        fresh = sorted(self.revoked - self.announced)
+        self.announced |= self.revoked
+        if fresh and self.owner is not None:
+            self.owner.announce_loaded(fresh)
+
+
+class Caller(Stateful):
     """The host's one door to a wallet. See the module text."""
+
+    plugin_id = "identity"
 
     def __init__(
         self,
@@ -107,7 +132,7 @@ class Caller:
         self._skew = skew
         self._timeout = timeout
         self._lock = threading.Lock()
-        self._revoked: set[str] = set()
+        self.state = CallerState(owner=self)
         self._listeners: list[Callable[[str], None]] = []
         self._cache: dict[tuple[Any, ...], Evidence] = {}
 
@@ -148,7 +173,7 @@ class Caller:
 
     def is_revoked(self, identity: str | None = None) -> bool:
         with self._lock:
-            return _ALL in self._revoked or (identity is not None and identity in self._revoked)
+            return _ALL in self.state.revoked or (identity is not None and identity in self.state.revoked)
 
     def on_revoked(self, callback: Callable[[str], None]) -> Callable[[], None]:
         """Call ``callback(identity)`` when an identity is revoked; the returned function unregisters it."""
@@ -182,13 +207,26 @@ class Caller:
                         derived.add(info["id"])
                         grew = True
         with self._lock:
-            fresh = derived - self._revoked
-            self._revoked |= derived
+            fresh = derived - self.state.revoked
+            self.state.revoked |= derived
+            self.state.announced |= derived
             self._cache = {
                 k: v for k, v in self._cache.items() if k[0] not in derived and k[0] != _ALL and _ALL not in derived
             }
             listeners = list(self._listeners)
-        for found in sorted(fresh | ({identity} if announce else set())):
+        self._announce(sorted(fresh | ({identity} if announce else set())), fresh, listeners)
+
+    def announce_loaded(self, loaded: list[str]) -> None:
+        """Entries a load added to the revoked set: one event and one listener call each, like a revocation."""
+        with self._lock:
+            self._cache = {
+                k: v for k, v in self._cache.items() if k[0] not in loaded and k[0] != _ALL and _ALL not in loaded
+            }
+            listeners = list(self._listeners)
+        self._announce(loaded, set(loaded), listeners)
+
+    def _announce(self, found_all: list[str], fresh: set[str], listeners: list[Callable[[str], None]]) -> None:
+        for found in found_all:
             observe.emit(
                 "identity.revoke",
                 record=self.record,
@@ -520,4 +558,4 @@ class Caller:
         return child
 
 
-__all__ = ["DEFAULT_TIMEOUT", "MAX_CACHE", "Caller"]
+__all__ = ["DEFAULT_TIMEOUT", "MAX_CACHE", "Caller", "CallerState"]

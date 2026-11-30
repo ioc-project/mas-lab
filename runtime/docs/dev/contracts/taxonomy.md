@@ -19,7 +19,7 @@ from mas.runtime.contracts import ToolContract, MemoryContract, RecorderContract
 | --- | --- | --- | --- |
 | Capability | What the runtime can access or expose | What operation is available? | `ToolContract`, `MemoryContract`, `RecorderContract` |
 | Orchestration | How control flows across agents | How are agents invoked and stitched together? | `DelegationContract` |
-| Governance | What is allowed | Is this operation permitted right now? | `BudgetTracker`, governance plugins |
+| Governance | What is allowed | Is this operation permitted right now? | `budget@v1`, governance plugins |
 
 The split keeps capabilities reusable, orchestration focused on topology, and governance cross-cutting.
 
@@ -40,7 +40,7 @@ See [mealy-hooks-and-closure.md](mealy-hooks-and-closure.md) for the closure mod
 | --- | --- | --- |
 | Contract | Abstract runtime boundary | `ToolContract` |
 | Plugin | Concrete component implementing a contract | tool-server-backed tool provider |
-| Implementation type | Data structure or helper used by a plugin | `SessionState`, `BudgetTracker` |
+| Implementation type | Data structure or helper used by a plugin | `SessionState`, kernel `accounting` map |
 
 ## Selection guide
 

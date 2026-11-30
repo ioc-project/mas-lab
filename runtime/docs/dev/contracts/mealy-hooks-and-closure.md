@@ -20,7 +20,7 @@ Mealy machine
 
 Several contracts share a chokepoint family:
 
-- Tool: `ToolContract`, `BudgetTracker`, HITL plugins.
+- Tool: `ToolContract`, `budget@v1`, HITL plugins.
 - Model: the engine (`EngineContract`), budget governance, `RecorderContract`, cache plugins.
 - State: `MemoryContract` and kernel session state.
 

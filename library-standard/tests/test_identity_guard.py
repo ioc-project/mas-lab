@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
 import pytest
@@ -120,32 +121,46 @@ def test_the_guard_is_a_registered_governance_plugin_under_two_names() -> None:
 def test_only_the_call_the_guard_let_through_leaves_a_permit_and_only_for_that_call() -> None:
     """Kills: a permit left for a denied or held call, one that opens another call, or one usable twice."""
     from mas.library.standard.lib.identity import permits
+    from mas.runtime.state.permits import store_of
 
-    permits.reset()
-    decide(IdentityGuard(), "identity_revoke")  # denied: no permit
-    assert not permits.take("", "desk", "identity_revoke", 7)
-    decide(IdentityGuard(allow={"identity_revoke": True}), "identity_revoke")  # correlation id 7
-    assert not permits.take("", "desk", "identity_revoke", 8)  # another call of the same tool
-    assert permits.take("", "desk", "identity_revoke", 7) and not permits.take("", "desk", "identity_revoke", 7)
-    permits.reset()
+    denied = KernelConfig(agent_id="desk")
+    IdentityGuard().evaluate_egress(
+        EgressIntentView(op="TOOL_CALL", destructive=False, correlation_id=7, tool_name="identity_revoke"),
+        config=denied,
+    )
+    assert not permits.take("", "desk", "identity_revoke", 7, store=store_of(denied.state))
+    allowed = KernelConfig(agent_id="desk")
+    IdentityGuard(allow={"identity_revoke": True}).evaluate_egress(
+        EgressIntentView(op="TOOL_CALL", destructive=False, correlation_id=7, tool_name="identity_revoke"),
+        config=allowed,
+    )
+    store = store_of(allowed.state)
+    assert not permits.take("", "desk", "identity_revoke", 8, store=store)  # another call of the same tool
+    assert permits.take("", "desk", "identity_revoke", 7, store=store) and not permits.take(
+        "", "desk", "identity_revoke", 7, store=store
+    )
 
 
 def test_a_hold_leaves_a_permit_only_once_a_human_approved_that_call(events: list[dict[str, Any]]) -> None:
     """Kills: a permit for a hold nobody answered; a hold published twice and never as an ok; a denied hold's permit."""
     from mas.library.standard.lib.identity import permits
+    from mas.runtime.state.permits import store_of
 
-    permits.reset()
     guard = IdentityGuard(allow={"identity_delegate": "hold"})
-    first = decide(guard, "identity_delegate", hitl_on_tool=True)
-    assert first[0] is GovDecision.HITL and not permits.take("", "desk", "identity_delegate", 7)
-    again = decide(guard, "identity_delegate", hitl_on_tool=True)  # the kernel asks again once the human said yes
+    config = KernelConfig(agent_id="desk", hitl_on_tool=True)
+    intent = EgressIntentView(op="TOOL_CALL", destructive=False, correlation_id=7, tool_name="identity_delegate")
+    first = guard.evaluate_egress(intent, config=config)
+    store = store_of(config.state)
+    assert first[0] is GovDecision.HITL and not permits.take("", "desk", "identity_delegate", 7, store=store)
+    approved = dataclasses.replace(intent, hitl_approved=True)
+    again = guard.evaluate_egress(approved, config=config)  # the kernel asks again once the human said yes
     assert (again[0], again[2]) == (GovDecision.ALLOW, "guard_hold_approved")
-    assert permits.take("", "desk", "identity_delegate", 7)
+    assert permits.take("", "desk", "identity_delegate", 7, store=store)
     assert [(e["outcome"], e["code"]) for e in events] == [("hold", "guard_hold"), ("ok", "guard_hold_approved")]
     denied = IdentityGuard(allow={"identity_delegate": "hold"})
-    assert decide(denied, "identity_delegate", hitl_on_tool=True)[0] is GovDecision.HITL  # asked, and never approved
-    assert not permits.take("", "desk", "identity_delegate", 7)
-    permits.reset()
+    leftover = KernelConfig(agent_id="desk", hitl_on_tool=True)
+    assert denied.evaluate_egress(intent, config=leftover)[0] is GovDecision.HITL  # asked, and never approved
+    assert not permits.take("", "desk", "identity_delegate", 7, store=store_of(leftover.state))
 
 
 def test_a_hold_is_blocked_when_a_humans_yes_is_remembered_for_the_turn() -> None:

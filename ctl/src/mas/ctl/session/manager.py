@@ -114,7 +114,17 @@ class SessionManager:
         if session.manifest_ref is not None:
             if session.manifest_ref.content_hash != ManifestRef.from_content(content).content_hash:
                 raise ValueError("checkpoint manifest does not match the active manifest")
+        # The maps decode and validate first: a payload that does not decode raises before the kernel changes.
+        # They apply after the kernel loads; applying is all or nothing, but it cannot undo the kernel.
+        apply_maps = session._prepare_maps(payload.get("maps"), in_process=False)
         session.instance.load_checkpoint(payload["kernel"])
+        try:
+            apply_maps()
+        except Exception as exc:
+            raise RuntimeError(
+                f"checkpoint {path}: the kernel state was loaded but the plugin maps could not be applied "
+                "(they were put back as they were); the session is half restored and must be discarded"
+            ) from exc
         lineage_data = payload.get("lineage") or {}
         if payload.get("version") == 2:
             self.sessions.pop(session.session_id, None)
@@ -193,7 +203,6 @@ class SessionManager:
         if self.session_factory is None:
             raise RuntimeError("session factory is not configured")
         instance, controller = self.session_factory(manifest_content, session_id)
-        instance.load_checkpoint(payload["kernel"])
         registry = WorkingMemoryRegistry()
         registry.restore_session(session_id, payload.get("working_memory") or [])
         session = Session(
@@ -209,6 +218,14 @@ class SessionManager:
                 parse_gov_spec((manifest_content.get("spec") or {}).get("governance")).backtrack or {}
             ),
         )
+        # The maps decode and apply before the kernel loads and before the session is registered: a corrupt
+        # checkpoint raises here, the instance built for it is stopped, and nothing is left in ``self.sessions``.
+        try:
+            session._restore_maps(payload.get("maps"), in_process=False)
+        except Exception:
+            instance.stop()
+            raise
+        instance.load_checkpoint(payload["kernel"])
         controller.restore_turn(int(payload.get("turn", 0)))
         self._attach_controller(session)
         session.snapshot_tree = self.snapshot_tree

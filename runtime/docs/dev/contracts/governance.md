@@ -19,10 +19,11 @@ tool or model plugins. The kernel evaluates egress policy in `kernel/envelope.py
 state and telemetry on those symbols; the envelope coordinator runs the imperative evaluation (see the
 `gov_envelope.py` module docstring).
 
-## BudgetTracker
+## Call ceilings
 
-Token and call-rate ceilings over the lifetime of a run (`mas.runtime.boundary.gov.budget.BudgetTracker`).
-The counters are monotonic.
+Admitted LLM and tool calls live on the kernel `accounting` map. `budget@v1`
+(`mas.library.standard.plugins.governance.budget`) reads that map and TERMINATEs
+once a ceiling is reached. The plugin holds no counts. The counters are monotonic.
 
 ## Declarative policies
 

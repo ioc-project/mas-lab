@@ -821,7 +821,8 @@ def test_an_approved_call_is_judged_under_the_same_id_so_a_counting_plugin_count
     assert inst.run_user_text("go").awaiting_hitl
     done = _approve(inst)
     assert done.boundary_errors == []
-    assert engine.tool_runs == ["t"] and budget.tool_calls == 1
+    assert engine.tool_runs == ["t"]
+    assert inst.kernel.config.state.owned("accounting").count("TOOL_CALL") == 1
     assert [r.content for r in done.client_responses] == ["answer-2"]
 
 
@@ -846,7 +847,8 @@ def test_a_retry_after_an_approval_neither_asks_the_human_again_nor_counts_the_c
     done = _approve(inst)
     assert retry.retried
     assert not done.awaiting_hitl and done.boundary_errors == []
-    assert engine.tool_runs == ["t"] and budget.tool_calls == 1
+    assert engine.tool_runs == ["t"]
+    assert inst.kernel.config.state.owned("accounting").count("TOOL_CALL") == 1
 
 
 class _RetryOnceFor:
