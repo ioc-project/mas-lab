@@ -399,6 +399,34 @@ async def test_a_tool_sees_the_same_sealed_ctx_wherever_it_runs(worker):
     assert live.skill_state == "live"
 
 
+@pytest.mark.asyncio
+async def test_a_sealed_ctx_carries_the_run_fixtures_and_params():
+    from mas.runtime.contracts import tool_fixture
+
+    live = _live_ctx()
+    live.tool_fixtures = {"by_tool": {"*": {"cpu": [1, 2]}, "t": {"cpu": [3]}}}
+    live.runtime_params = {"incident_fixture": "scene.yaml"}
+    provider = _CtxProbe()
+    await aexecute_engine_tool("t", tool_provider=provider, ctx=live)
+    seen = provider.seen[0]
+    assert tool_fixture(seen, "t") == {"cpu": [3]}
+    assert tool_fixture(seen, "other") == {"cpu": [1, 2]}
+    assert seen.runtime_params["incident_fixture"] == "scene.yaml"
+    seen.tool_fixtures["by_tool"]["t"]["cpu"].append(9)  # a copy: the run's fixtures stay as they were
+    assert live.tool_fixtures["by_tool"]["t"]["cpu"] == [3]
+    with pytest.raises(TypeError):
+        seen.runtime_params["x"] = 1
+
+
+async def test_a_ctx_without_fixtures_seals_to_none():
+    from mas.runtime.contracts import tool_fixture
+
+    provider = _CtxProbe()
+    await aexecute_engine_tool("t", tool_provider=provider, ctx=_live_ctx())
+    assert tool_fixture(provider.seen[0], "t") is None
+    assert dict(provider.seen[0].runtime_params) == {}
+
+
 async def test_the_sync_path_seals_the_ctx_too():
     live = _live_ctx()
     provider = _CtxProbe()
