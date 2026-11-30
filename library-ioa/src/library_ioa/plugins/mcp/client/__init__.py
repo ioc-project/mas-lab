@@ -169,6 +169,28 @@ class AdvertisingSession(ClientSession):
     def __init__(self, *args: Any, experimental: Mapping[str, Mapping[str, Any]] | None = None, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._experimental = {str(k): dict(v) for k, v in (experimental or {}).items()}
+        self._held_initialized: types.InitializedNotification | None = None
+        self.hold_initialized = False
+
+    async def send_notification(self, notification: Any, *args: Any, **kwargs: Any) -> None:
+        """While ``hold_initialized`` is set, keep the ``initialized`` notification instead of sending it.
+
+        The SDK sends it, and opens the server's event stream, as the last step of ``initialize``. A session hook then
+        settles the session (a handshake). Sent at once, those requests race with the hook: when the hook refuses the
+        session, they are sometimes already on the wire and sometimes refused at the client, from run to run. Held, they
+        are sent after the hook has accepted the session, or never.
+        """
+        if self.hold_initialized and isinstance(notification, types.InitializedNotification):
+            self._held_initialized = notification
+            return
+        await super().send_notification(notification, *args, **kwargs)
+
+    async def release_initialized(self) -> None:
+        """Send the ``initialized`` notification held back, once the session's hooks have accepted the session."""
+        self.hold_initialized = False
+        held, self._held_initialized = self._held_initialized, None
+        if held is not None:
+            await super().send_notification(held)
 
     def _build_capabilities(self, version: str) -> types.ClientCapabilities:
         capabilities = super()._build_capabilities(version)
@@ -332,6 +354,7 @@ class MCPClient:
         self._sticky = False
         # one held session per scope (per acting principal); see ``_Held``
         self._held: dict[str, _Held] = {}
+        self._invalidated: list[asyncio.Task[Any]] = []  # owners told to close by a hook: a disconnect waits for them
         #: scope -> (refused setups in a row, when the last was, its refusal): see ``_MAX_REFUSED_SETUPS``
         self._refused_setups: dict[str, tuple[int, float, BaseException]] = {}
         #: (scope, tool call) -> (refused setups, the last refusal): counted for as long as the call runs, no window
@@ -445,11 +468,13 @@ class MCPClient:
                     message_handler=self._on_session_message,
                 )
             )
+            session.hold_initialized = True
             initialized = await session.initialize()
             peer = _peer_declaration(initialized.model_dump(by_alias=True, mode="json", exclude_none=True))
             meta: dict[str, Any] = {}
             for hook in self.session_hooks:
                 meta.update(await hook.established(_McpSession(session, peer)))
+            await session.release_initialized()
             self._session_meta[session] = meta
             return session
         except Exception as exc:
@@ -580,6 +605,7 @@ class MCPClient:
         for held in list(self._held.values()):
             held.session = None
             if held.owner is not None and held.stop is not None:
+                self._invalidated.append(held.owner)
                 held.owner.get_loop().call_soon_threadsafe(held.stop.set)
 
     async def _stop_held(self, held: _Held) -> None:
@@ -613,6 +639,12 @@ class MCPClient:
             self.invalidate_list_cache()
         for held in list(self._held.values()):
             await self._retire(held)
+        # a session a hook closed earlier is still ending (its ``DELETE`` in flight): the loop must not stop under it
+        here = asyncio.get_running_loop()
+        pending = [owner for owner in self._invalidated if not owner.done() and owner.get_loop() is here]
+        self._invalidated.clear()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
 
     async def _acquire_held(self) -> _Held:
         """The held session of the current scope (opened when there is none), with the caller counted as a user."""
