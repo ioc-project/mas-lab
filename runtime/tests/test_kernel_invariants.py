@@ -72,6 +72,8 @@ def _spec(cls: type) -> dict:
         spec["design_pattern"] = {"type": "deterministic_supervised", "params": {"supervisor": "c"}}
     if cls.__name__ == "DeterministicVerifierPlugin":
         spec["design_pattern"] = {"type": "deterministic_verifier", "params": {"verifier": "c"}}
+    if cls.__name__ == "DeterministicAdversarialDebatePlugin":
+        spec["communication"] = {"peers": ["b", "c", "d"]}  # affirmative, negative, judge
     return spec
 
 

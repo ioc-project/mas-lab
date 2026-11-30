@@ -1,17 +1,55 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""The lab's deterministic patterns through the real kernel: roles by name, replies by agent, prompts as params."""
+"""The extra deterministic patterns through the real kernel: roles by name, replies by agent, prompts as params."""
 
 from __future__ import annotations
 
+import importlib
+
 import pytest
 from dp_kernel_driver import driver
-from mas.library.lab.plugins.design_patterns.staged_debate import DeterministicStagedDebatePlugin
-from mas.library.lab.plugins.design_patterns.supervised import DeterministicSupervisedPlugin
-from mas.library.lab.plugins.design_patterns.verifier import DeterministicVerifierPlugin
-from mas.library.lab.plugins.design_patterns.voting import DeterministicVotingPlugin
+from mas.library.standard.plugins.design_patterns.staged_debate import DeterministicStagedDebatePlugin
+from mas.library.standard.plugins.design_patterns.supervised import DeterministicSupervisedPlugin
+from mas.library.standard.plugins.design_patterns.verifier import DeterministicVerifierPlugin
+from mas.library.standard.plugins.design_patterns.voting import DeterministicVotingPlugin
+from mas.runtime.registry import get_registry
 from mas.runtime.schema.egress import RaiseBoundaryError
 from mas.runtime.schema.ingress import CtxAssemblyComplete, UserInputReceived
+
+_MOVED = (
+    ("deterministic_voting", "DeterministicVotingPlugin", "mas.library.standard.plugins.design_patterns.voting"),
+    (
+        "deterministic_staged_debate",
+        "DeterministicStagedDebatePlugin",
+        "mas.library.standard.plugins.design_patterns.staged_debate",
+    ),
+    (
+        "deterministic_adversarial_debate",
+        "DeterministicAdversarialDebatePlugin",
+        "mas.library.standard.plugins.design_patterns.adversarial_debate",
+    ),
+    (
+        "deterministic_supervised",
+        "DeterministicSupervisedPlugin",
+        "mas.library.standard.plugins.design_patterns.supervised",
+    ),
+    (
+        "deterministic_verifier",
+        "DeterministicVerifierPlugin",
+        "mas.library.standard.plugins.design_patterns.verifier",
+    ),
+)
+
+
+def test_registry_resolves_the_moved_patterns_from_library_standard() -> None:
+    registry = get_registry()
+    for name, class_name, module in _MOVED:
+        info = registry.resolve_by_type("design_pattern", name)
+        assert info is not None, name
+        assert info.class_name == class_name
+        assert info.module == module
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("mas.library.lab.plugins.design_patterns")
 
 
 def _refused(plugin_cls: type, peers: list, params: dict | None) -> str:
@@ -164,12 +202,23 @@ def test_debate_shows_each_agent_only_the_other_agents_answers() -> None:
     d.reply("c", "C1")
     second = {c.agent: c.task for c in d.calls[3:]}
     assert set(second) == {"a", "b", "c"}
-    assert "=== b ===\nB1" in second["a"] and "=== c ===\nC1" in second["a"] and "A1" not in second["a"]
-    assert "A1" in second["b"] and "B1" not in second["b"]
+    assert "```B1```" in second["a"] and "```C1```" in second["a"]
+    assert "```A1```" not in second["a"]
+    assert "```A1```" in second["b"] and "```B1```" not in second["b"]
     d.reply("a", "x")
     d.reply("b", "X ")
     d.reply("c", "y")
     assert d.answer == "x"
+
+
+def test_debate_takes_every_peer_the_spec_names() -> None:
+    peers = [f"p{i}" for i in range(5)]
+    d = driver(DeterministicStagedDebatePlugin, peers, params={"rounds": 1})
+    d.start("Q")
+    assert [c.agent for c in d.calls] == peers
+    for p in peers:
+        d.reply(p, "same")
+    assert d.answer == "same"
 
 
 @pytest.mark.parametrize("rounds", [1, 3])
@@ -183,7 +232,7 @@ def test_debate_rounds_are_a_param(rounds: int) -> None:
     assert len(d.calls) == 2 * rounds and d.answer == f"a{rounds - 1}"  # tie: the first seen wins
 
 
-def test_debate_votes_on_the_extracted_answer_and_gives_each_agent_its_own() -> None:
+def test_debate_votes_on_the_extracted_answer_and_gives_each_agent_its_full_previous() -> None:
     answer = r"FINAL ANSWER:\s*(.+)"
     d = driver(
         DeterministicStagedDebatePlugin,
@@ -194,7 +243,10 @@ def test_debate_votes_on_the_extracted_answer_and_gives_each_agent_its_own() -> 
     d.reply("a", "I searched.\nFINAL ANSWER: Paris")
     d.reply("b", "Long text\nFINAL ANSWER:  paris ")
     second = {c.agent: c.task for c in d.calls[2:]}
-    assert second["a"] == "Q|Paris|=== b ===\nparis"
+    assert (
+        second["a"]
+        == "Q|I searched.\nFINAL ANSWER: Paris|\n\n One agent solution: ```Long text\nFINAL ANSWER:  paris```"
+    )
     d.reply("a", "FINAL ANSWER: Lyon")
     d.reply("b", "text FINAL ANSWER: Lyon")
     assert d.answer == "Lyon"

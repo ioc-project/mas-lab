@@ -11,17 +11,23 @@ from mas.ctl.session.controller import SessionController
 from mas.ctl.session.manager import SessionManager
 from mas.library.standard.lib.comm.payload import label_untrusted_peer
 from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
+from mas.library.standard.plugins.design_patterns.adversarial_debate import DeterministicAdversarialDebatePlugin
 from mas.library.standard.plugins.design_patterns.cot import CotPlugin
 from mas.library.standard.plugins.design_patterns.introspection import IntrospectionPlugin
 from mas.library.standard.plugins.design_patterns.linear import DeterministicLinearPlugin
 from mas.library.standard.plugins.design_patterns.moderated_rounds import ModeratedRoundsPlugin
+from mas.library.standard.plugins.design_patterns.orchestrated_rounds import DeterministicOrchestratedRoundsPlugin
 from mas.library.standard.plugins.design_patterns.parallel import DeterministicParallelPlugin
 from mas.library.standard.plugins.design_patterns.plan_execute import PlanExecutePlugin
 from mas.library.standard.plugins.design_patterns.react import ReactPlugin
 from mas.library.standard.plugins.design_patterns.single import DeterministicSingleAgentPlugin
 from mas.library.standard.plugins.design_patterns.single_pass import SinglePassPlugin
+from mas.library.standard.plugins.design_patterns.staged_debate import DeterministicStagedDebatePlugin
 from mas.library.standard.plugins.design_patterns.state_machine import StateMachinePlugin
+from mas.library.standard.plugins.design_patterns.supervised import DeterministicSupervisedPlugin
 from mas.library.standard.plugins.design_patterns.tree_of_thoughts import TreeOfThoughtsPlugin
+from mas.library.standard.plugins.design_patterns.verifier import DeterministicVerifierPlugin
+from mas.library.standard.plugins.design_patterns.voting import DeterministicVotingPlugin
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext
 from mas.runtime.boundary.control.contract import ControlCapability
 from mas.runtime.driver.instance import RuntimeInstance
@@ -43,6 +49,12 @@ DETERMINISTIC_PATTERNS = (
     "deterministic_linear@v1",
     "deterministic_parallel@v1",
     "deterministic_single@v1",
+    "deterministic_voting@v1",
+    "deterministic_staged_debate@v1",
+    "deterministic_adversarial_debate@v1",
+    "deterministic_orchestrated_rounds@v1",
+    "deterministic_supervised@v1",
+    "deterministic_verifier@v1",
 )
 # These declare every steer mode: the runtime delivers, the pattern says what a steer means.
 STEERABLE_PATTERNS = (
@@ -60,6 +72,12 @@ _PATTERN_PLUGINS = {
     "deterministic_linear@v1": DeterministicLinearPlugin,
     "deterministic_parallel@v1": DeterministicParallelPlugin,
     "deterministic_single@v1": DeterministicSingleAgentPlugin,
+    "deterministic_voting@v1": DeterministicVotingPlugin,
+    "deterministic_staged_debate@v1": DeterministicStagedDebatePlugin,
+    "deterministic_adversarial_debate@v1": DeterministicAdversarialDebatePlugin,
+    "deterministic_orchestrated_rounds@v1": DeterministicOrchestratedRoundsPlugin,
+    "deterministic_supervised@v1": DeterministicSupervisedPlugin,
+    "deterministic_verifier@v1": DeterministicVerifierPlugin,
     "state_machine@v1": StateMachinePlugin,
     "moderated_rounds@v1": ModeratedRoundsPlugin,
 }
