@@ -142,11 +142,47 @@ class RuntimeInstance(Lifecycle):
         resolved_config = config or KernelConfig()
         kernel = RuntimeKernel(config=resolved_config)
         op = ObservabilityOperator() if enable_observability else None
+        bound_engine = engine or SimulatedEngine()
+        from mas.runtime.engine.leaf import leaf_engine
+        from mas.runtime.engine.llm_live import LiveLlmEngine
+        from mas.runtime.state.fields import PluginState, Stateful
+        from mas.runtime.state.registry import KERNEL_KIND, DeclaresTools, bind_stateful
+
+        leaf = leaf_engine(bound_engine)
+        if isinstance(leaf, LiveLlmEngine):
+            # The engine counts and refuses on the registry the kernel counts on: always this config's,
+            # never a copy parsed earlier (ctl parses the spec once to build the engine).
+            leaf.kernel_config = resolved_config
+        elif resolved_config.admission_plugins:
+            raise ValueError(
+                "spec.budget is set, but this engine cannot enforce it: only LiveLlmEngine, alone or wrapped, "
+                f"answers a call over a ceiling (got {type(leaf).__name__})"
+            )
+        resolved_ctx = ctx or AutoCtxAssembler()
+        resolved_ctx.state_registry = resolved_config.state
+        if isinstance(resolved_ctx, PluginState) and not resolved_config.state.has("ctx"):
+            resolved_config.state.declare("ctx", resolved_ctx, owner="kernel", kind=KERNEL_KIND)
+        if isinstance(resolved_ctx, AutoCtxAssembler):
+            for plugin in resolved_ctx.plugin_collection:
+                bind_stateful(plugin, resolved_config.state, agent_id=resolved_config.agent_id, kind="memory")
+            if resolved_ctx.skill_session_state is not None:
+                bind_stateful(
+                    resolved_ctx.skill_session_state,
+                    resolved_config.state,
+                    agent_id=resolved_config.agent_id,
+                    kind="skill_catalog",
+                )
+        if isinstance(leaf, LiveLlmEngine):
+            provider = leaf.tool_provider
+            if isinstance(provider, DeclaresTools):
+                provider.declare_tools(resolved_config.state, agent_id=resolved_config.agent_id)
+        if isinstance(hitl, Stateful):
+            hitl.declare_into(resolved_config.state, agent_id=resolved_config.agent_id, kind="hitl_responder")
         driver = KernelDriver(
             kernel=kernel,
             hitl=hitl,
-            engine=engine or SimulatedEngine(),
-            ctx=ctx or AutoCtxAssembler(),
+            engine=bound_engine,
+            ctx=resolved_ctx,
             observability=op,
             coordination=ChokepointCoordinator() if enable_coordination else None,
             max_auto_steps=resolved_config.max_auto_steps,

@@ -36,6 +36,7 @@ from mas.runtime.schema.ingress import (
     OperatorSteerReceived,
     UserInputReceived,
 )
+from mas.runtime.state.accounting import rewind_accounting, start_turn_accounting
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +88,7 @@ class RuntimeKernel:
             return  # no snapshot could be taken (see ``transition``): nothing to restore
         restore_state(self.q, saved[0])
         self.run.rewind(saved[1])
+        rewind_accounting(self.config, self.run.allocated_high)
 
     def _snapshot(self) -> tuple[QProduct, tuple[int, int]] | None:
         """A copy of the state and the ledger's mark, or None when the state cannot be copied.
@@ -196,6 +198,7 @@ class RuntimeKernel:
         if isinstance(event, UserInputReceived) and self.q.dp == DpState.IDLE:
             # A new turn starts clean, whichever design pattern runs it.
             reset_turn_scope(self.q)
+            start_turn_accounting(self.config)
 
         if isinstance(event, (HitlResolve, HitlApprove)):
             answer = self._as_resolve(event)
@@ -298,3 +301,4 @@ class RuntimeKernel:
 
         self.q = q_product_from_dict(data["q"])
         self.run = run_from_dict(data["run"])
+        rewind_accounting(self.config, self.run.allocated_high)

@@ -131,6 +131,7 @@ def chain_links(
     local_ids: list[str],
     handles: ChainHandles,
     peers: dict[str, set[str]],
+    registries: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, dict[str, AgentCommRoute]]]:
     """Each local agent's links on the Flavour's chains, and the chain routes each sender has.
 
@@ -140,7 +141,8 @@ def chain_links(
     target it delegates to that is reached over a chain (``connect``), and
     routes that target through it; that link has no turn, so a request that
     reaches it is refused. An agent that neither serves nor sends keeps the
-    default in-process link.
+    default in-process link. ``registries`` maps an agent id to its session's state registry: the links of that agent
+    declare the state they keep into it, so its checkpoints hold their inboxes.
     """
     if not has_chain(resolved):
         return {}, {}
@@ -158,6 +160,9 @@ def chain_links(
             except Exception as exc:  # the link connects here: an unreachable node, a bad layer param
                 handles.close()
                 raise ChainStartError(f"bind.agent_comm {chain_name(chain)!r}: agent {caller!r}: {exc}") from exc
+            session_state = (registries or {}).get(caller)
+            if session_state is not None:
+                comm.declare_state(session_state, agent_id=caller)
             if own:
                 handlers[caller] = comm
                 routes[caller] = AgentCommRoute(caller, handle.plugin_id, comm)

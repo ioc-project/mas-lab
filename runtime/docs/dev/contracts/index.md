@@ -30,7 +30,7 @@ Importable from `mas.runtime.contracts` unless a module is given:
 | `cm_factory` | `CMFactory` | Capability | Context-manager factory | [state-and-context.md](state-and-context.md) |
 | `control` | `ControlContract` (`mas.runtime.boundary.control.contract`) | Capability | Pause, resume, steer | [execution-control-and-observability.md](execution-control-and-observability.md#controlcontract) |
 | `delegation` | `DelegationContract` (`mas.runtime.boundary.delegation.protocol`) | Capability | Agent-as-tool delegation | [messaging-and-orchestration.md](messaging-and-orchestration.md#delegationcontract) |
-| `budget` | `BudgetTracker` (`mas.runtime.boundary.gov.budget`) | Governance | Token and call ceilings | [governance.md](governance.md) |
+| `budget` | `budget@v1` (`mas.library.standard.plugins.governance.budget`) | Governance | Call ceilings over the kernel accounting map | [governance.md](governance.md) |
 
 ## Recommended reading order
 

@@ -9,17 +9,19 @@ Full bodies loaded on-demand via activate_skill (tier 2).
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from agentskills import Discovery, SkillRecord, SkillRegistry, skill_refs_from_manifest
-from agentskills.lifecycle import SkillSessionState
 from mas.runtime.contracts.context_contract import (
     ContextContract,
     ContextPart,
 )
+from mas.runtime.state.fields import PluginState, Stateful, state_field
 
 from ..lib.resolver import resolve_skill_path
+from ..lib.session import SkillSessionState
 from .skill_plugin_registry import SkillPluginRegistry, coerce_skill_impl
 
 logger = logging.getLogger(__name__)
@@ -35,8 +37,7 @@ _CATALOG_UNLOAD = (
     "tool results in the transcript are not rewritten. "
 )
 _CATALOG_PATHS = (
-    "Resolve relative paths in skill instructions against the skill's directory "
-    "using `read_skill_file(skill, path)`."
+    "Resolve relative paths in skill instructions against the skill's directory using `read_skill_file(skill, path)`."
 )
 
 
@@ -149,34 +150,47 @@ class SkillCatalogPlugin(ContextContract):
         )
 
 
-class ActivatedSkillsContextPlugin(ContextContract):
+@dataclass
+class ActivatedSkillPin(PluginState):
+    name: str = state_field("")
+    body: str = state_field("")
+
+
+@dataclass
+class ActivatedSkillsState(PluginState):
+    items: list[ActivatedSkillPin] = state_field(default_factory=list)
+
+
+class ActivatedSkillsContextPlugin(ContextContract, Stateful):
     """Emits activated skill bodies as pinned SYSTEM_SKILLS ContextParts."""
+
+    plugin_id = "skills-activated"
 
     def __init__(self) -> None:
         super().__init__()
-        self._parts: list[ContextPart] = []
+        self.state = ActivatedSkillsState()
 
     def add_activated(self, name: str, body: str) -> None:
         """Called by SkillToolsPlugin after first activation."""
-        if any(p.section_id == f"skills/activated/{name}" for p in self._parts):
+        if any(item.name == name for item in self.state.items):
             return
-        self._parts.append(
-            ContextPart.skills(
-                content=f'<activated_skill name="{name}">\n{body}\n</activated_skill>',
-                source=f"skills/{name}",
-                section_id=f"skills/activated/{name}",
-                priority=41 + len(self._parts),
-            )
-        )
+        self.state.items.append(ActivatedSkillPin(name=name, body=body))
 
     def remove_activated(self, name: str) -> None:
         """Drop the pinned body so the skill is no longer in SYSTEM_SKILLS."""
-        section = f"skills/activated/{name}"
-        self._parts = [p for p in self._parts if p.section_id != section]
+        self.state.items = [item for item in self.state.items if item.name != name]
 
     def collect_context(self) -> list[ContextPart]:
         """Return all activated skill bodies as pinned ContextParts."""
-        return list(self._parts)
+        return [
+            ContextPart.skills(
+                content=f'<activated_skill name="{item.name}">\n{item.body}\n</activated_skill>',
+                source=f"skills/{item.name}",
+                section_id=f"skills/activated/{item.name}",
+                priority=41 + index,
+            )
+            for index, item in enumerate(self.state.items)
+        ]
 
 
 def attach_skill_catalog_plugin(
@@ -195,9 +209,7 @@ def attach_skill_catalog_plugin(
     if not skill_refs_from_manifest(manifest):
         return None
 
-    plugin = SkillCatalogPlugin(
-        manifest=manifest, base_dir=base_dir, impl=impl, allow_unload=allow_unload
-    )
+    plugin = SkillCatalogPlugin(manifest=manifest, base_dir=base_dir, impl=impl, allow_unload=allow_unload)
     if not plugin.registry:
         return None
 
@@ -276,6 +288,4 @@ def _raise_for_missing_skill_refs(refs: list[str], base_dir: Path) -> None:
         and resolve_skill_path(str(ref), base_dir=base_dir) is None
     ]
     if missing:
-        raise ValueError(
-            "Declared skill(s) not found on disk: " + ", ".join(missing)
-        )
+        raise ValueError("Declared skill(s) not found on disk: " + ", ".join(missing))

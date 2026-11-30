@@ -28,7 +28,6 @@ the guard is BLOCK ``gate_error``.
 from __future__ import annotations
 
 import logging
-import threading
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -47,7 +46,6 @@ KNOWN_TOOLS = ("identity_list", "identity_describe", "identity_delegate", "ident
 _OUTCOMES = {GovDecision.ALLOW: "ok", GovDecision.BLOCK: "denied", GovDecision.HITL: "hold"}
 
 _log = logging.getLogger(__name__)
-_MAX_HELD = 256
 
 
 class IdentityGuard:
@@ -66,8 +64,6 @@ class IdentityGuard:
                 raise GateConfigError(f"allow.{tool} is true or 'hold'")
         self._protect = frozenset(protect)
         self._allow = policy
-        self._lock = threading.Lock()
-        self._held: set[tuple[str, str, Any]] = set()  # calls a hold was asked for, until the kernel asks again
 
     def __repr__(self) -> str:
         return f"IdentityGuard(protect={sorted(self._protect)!r}, allow={sorted(self._allow)!r})"
@@ -78,16 +74,24 @@ class IdentityGuard:
             if tool not in self._protect:
                 return GovDecision.ALLOW, PLUGIN_ID, "not a protected tool"
             scope, agent = scope_of(config.agent_spec), str(config.agent_id or "")
-            decision = self._decide(tool, config, (scope, agent, intent.correlation_id))
+            decision = self._decide(tool, config, intent)
             self._publish(tool, config, str(intent.correlation_id), decision)
             if decision[0] is GovDecision.ALLOW and tool in permits.PERMIT_TOOLS:
-                permits.grant(scope, agent, tool, intent.correlation_id)  # this call, once: never a held or denied one
+                from mas.runtime.state.permits import store_of
+
+                permits.grant(
+                    scope,
+                    agent,
+                    tool,
+                    intent.correlation_id,
+                    store=store_of(config.state),
+                )  # this call, once: never a held or denied one
             return decision
         except Exception as exc:  # the guard fails closed: a decision that cannot be made is a refusal
             _log.warning("identity guard: decision failed: %s", type(exc).__name__)
             return GovDecision.BLOCK, PLUGIN_ID, "gate_error"
 
-    def _decide(self, tool: str, config: KernelConfig, call: tuple[str, str, Any]) -> tuple[GovDecision, str, str]:
+    def _decide(self, tool: str, config: KernelConfig, intent: EgressIntentView) -> tuple[GovDecision, str, str]:
         rule = self._allow.get(tool)
         if rule is True:
             return GovDecision.ALLOW, PLUGIN_ID, "guard_allowed"
@@ -96,13 +100,10 @@ class IdentityGuard:
             # without asking anyone, so with it a hold cannot be honoured and the call is blocked
             if not config.hitl_on_tool or config.hitl_once_per_turn:
                 return GovDecision.BLOCK, PLUGIN_ID, "guard_hold_unavailable"
-            with self._lock:
-                if call in self._held:  # the kernel asks again for the same call once a human approved it
-                    self._held.discard(call)
-                    return GovDecision.ALLOW, PLUGIN_ID, "guard_hold_approved"
-                self._held.add(call)
-                while len(self._held) > _MAX_HELD:
-                    self._held.discard(next(iter(self._held)))
+            # the kernel asks again for the same call once a human approved it, and says so on the intent: the
+            # guard keeps no record of its own, so no checkpoint can hand it an approval
+            if intent.hitl_approved:
+                return GovDecision.ALLOW, PLUGIN_ID, "guard_hold_approved"
             return GovDecision.HITL, PLUGIN_ID, "guard_hold"
         return GovDecision.BLOCK, PLUGIN_ID, "guard_denied"
 

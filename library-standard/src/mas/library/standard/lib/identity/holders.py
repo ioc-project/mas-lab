@@ -7,6 +7,10 @@ record, and removes it when it stops. A wallet is held weakly, so a layer that i
 Wallets are also kept per *scope*: the token the control plane stamps once per bind, so two runs in one process that
 name the same agent and record never read each other's wallet. An empty scope is the unscoped process (standalone
 use). Nothing in the table is a credential: the gate asks a wallet for its public view and whether it is revoked.
+
+A session also binds its state registry here (``bind_state``): every wallet an agent holds, now or later, is declared
+into that registry, so the revocations it holds go into the session's checkpoints and come back with a load. The table
+is how a layer, which has no session at hand, reaches the session of its run.
 """
 
 from __future__ import annotations
@@ -17,9 +21,12 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from mas.library.standard.lib.identity.caller import Caller
+from mas.runtime.state.registry import StateRegistry
 
 _LOCK = threading.Lock()
 _HELD: dict[tuple[str, str, str], list[weakref.ref[Caller]]] = {}
+# scope -> agent id -> the session registry of that agent in that run (held weakly)
+_BOUND: dict[str, dict[str, weakref.ref[StateRegistry]]] = {}
 
 
 #: The reserved agent-spec key the host stamps the scope token under; the gate and the system tool read it there.
@@ -38,6 +45,9 @@ def register(agent_id: str, record: str, caller: Caller, scope: str = "") -> Cal
     entry = weakref.ref(caller)
     with _LOCK:
         _HELD.setdefault(key, []).append(entry)
+        targets = _registries(key[0], key[1])
+    for owner, registry in targets:
+        _declare(caller, registry, owner, key[2], shared=key[1] == "")
 
     def release() -> None:
         with _LOCK:
@@ -50,6 +60,39 @@ def register(agent_id: str, record: str, caller: Caller, scope: str = "") -> Cal
                 del _HELD[key]
 
     return release
+
+
+def _registries(scope: str, agent: str) -> list[tuple[str, StateRegistry]]:
+    """The bound registries a wallet held by ``agent`` belongs in: its own, or every agent's for a shared wallet."""
+    found: list[tuple[str, StateRegistry]] = []
+    for owner, ref in list(_BOUND.get(scope, {}).items()):
+        registry = ref()
+        if registry is not None and (agent == "" or owner == agent):
+            found.append((owner, registry))
+    return found
+
+
+def _declare(caller: Caller, registry: StateRegistry, owner: str, record: str, *, shared: bool = False) -> None:
+    caller.declare_into(registry, agent_id="" if shared else owner, instance=record, kind="identity_scheme")
+
+
+def bind_state(scope: str, agent_id: str, registry: StateRegistry) -> None:
+    """Declare the wallets ``agent_id`` holds in ``scope``, and every one it registers later, into ``registry``."""
+    scope, agent = str(scope or ""), str(agent_id or "")
+    with _LOCK:
+        bound = _BOUND.setdefault(scope, {})
+        for owner in [owner for owner, ref in bound.items() if ref() is None]:
+            del bound[owner]
+        bound[agent] = weakref.ref(registry)
+        held = [
+            (who, record, wallet)
+            for (sc, who, record) in list(_HELD)
+            if sc == scope
+            for wallet in _live((sc, who, record))
+        ]
+    for who, record, wallet in held:
+        if who == agent or who == "":
+            _declare(wallet, registry, agent, record, shared=who == "")
 
 
 def records_of(agent_id: str, scope: str = "") -> list[str]:
@@ -83,6 +126,7 @@ def _live(key: tuple[str, str, str]) -> list[Caller]:
 
 
 def reset() -> None:
-    """Forget every holder (tests)."""
+    """Forget every holder and every bound registry (tests)."""
     with _LOCK:
         _HELD.clear()
+        _BOUND.clear()

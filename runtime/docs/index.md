@@ -41,7 +41,7 @@ The PyPI upload is pending, so install from a checkout. Tutorials are under
 No. The default path is declarative manifests plus `mas-ctl chat` or `SessionController`.
 
 **How do I add custom governance logic?**
-Register governance plugins on the envelope chokepoints (sigma 2 and sigma 6), or implement `ToolContract` guards. `BudgetTracker` enforces budgets.
+Register governance plugins on the envelope chokepoints (sigma 2 and sigma 6), or implement `ToolContract` guards. `budget@v1` enforces call ceilings from the kernel accounting map.
 See [production-path.md](production-path.md) and [governance-policy-engine.md](governance-policy-engine.md).
 
 **What is the difference between the remote agent transport and the kernel?**

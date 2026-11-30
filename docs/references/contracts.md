@@ -35,7 +35,7 @@ These boundaries are wired in the kernel. Tutorials and paper labs exercise them
 | `LLMProvider` | Chat-completion wire protocol (OpenAI-compatible, routed like tools). Static knobs: [`spec.models[]`](../manifests/agent.md) sampling, `reasoning`, `extra`, and the [catalog](../manifests/llm-model-catalog.md). Dynamic kwargs: `stream`, `stream_options`, `tool_choice`, `extra_body`, `extra_headers`, `extra_query`. |
 | `CtxAssembler` | Context and prompt assembly. |
 | `ObservabilitySink` / `EventEmitter` | Trace and JSONL event emission. |
-| `BudgetTracker` + budget overlays | Stateful token and cost governance (`lifecycle-control.lab`). |
+| `budget@v1` + budget overlays | Call-ceiling governance (`lifecycle-control.lab`). The plugin reads the kernel accounting map. |
 
 ### Manifest-selected Protocol categories
 
@@ -78,7 +78,7 @@ The runtime groups boundaries into three families.
 | --- | --- | --- |
 | **Capability** | What the runtime can access or expose. | `ToolContract`, `MemoryContract`, `RecorderContract` |
 | **Orchestration** | How control flows across agents | `DelegationContract` |
-| **Governance** | What is permitted | `BudgetTracker`, governance plugins |
+| **Governance** | What is permitted | `budget@v1`, governance plugins |
 
 For method signatures and implementation detail, see the [developer contract reference](https://github.com/ioc-project/mas-lab/blob/main/runtime/docs/dev/contracts/index.md) in the repository. You need a clone to read it.
 
@@ -115,7 +115,7 @@ Deep dives on GitHub: [model & tools](https://github.com/ioc-project/mas-lab/blo
 
 Stateful governance plugins enforce policy across turns. The paper **lifecycle-control** lab stacks budget caps, guardrails, and HITL through overlays, for example `budget-cap` on `budget_threshold`.
 
-Runtime implementation: `BudgetTracker` in `runtime/src/mas/runtime/boundary/gov/budget.py`.
+Runtime implementation: the kernel `accounting` map plus `budget@v1` (`mas.library.standard.plugins.governance.budget`).
 
 Egress and ingress decisions on every tool, LLM, and memory call pass through two layers, evaluated in order:
 
@@ -149,14 +149,14 @@ See [`contracts-registry.yaml`](../schemas/contracts-registry.yaml) for aliases,
 
 ## Typical call paths
 
-In the shipped kernel, budget checks run as governance (`BudgetTracker`). Every call goes through the envelope (`mas.runtime.kernel.envelope`): governance authorize, `EngineContract` I/O, then observability.
+In the shipped kernel, budget checks run as governance (`budget@v1` reading the kernel `accounting` map). Every call goes through the envelope (`mas.runtime.kernel.envelope`): governance authorize, `EngineContract` I/O, then observability.
 
 ### Tool execution
 
 ```text
 Runtime or planner
   -> ToolContract.list_tools()     # required: name, description, parameters
-  -> BudgetTracker.allow_tool()
+  -> budget@v1 (accounting map)
   -> ToolContract.call_tool(name, arguments)   # required two-arg invocation
   -> RecorderContract.emit()
 ```
@@ -168,7 +168,7 @@ Optional advertise keys and `call_tool` kwargs are documented in
 
 ```text
 Runtime
-  -> BudgetTracker.allow_llm()
+  -> budget@v1 (accounting map)
   -> EngineContract / LLMProvider
   -> RecorderContract.emit()
 ```

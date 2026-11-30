@@ -1014,9 +1014,10 @@ llm:
 _Used by:_ `spec.budget`
 
 **Deprecated.** Call ceilings are the `budget` governance plugin (same two fields), named in a [Control](control.md)
-`spec.governance`. A leftover `spec.budget` is still enforced as before, and `mas-ctl validate` warns once.
+`spec.governance`. A leftover `spec.budget` becomes a `budget@v1` entry at load with the same ceilings, and `mas-ctl validate` warns once.
+The runtime holds no budget logic. See the `budget` row in [governance.md](governance.md).
 
-Call-count ceilings that the runtime engine (`LiveLlmEngine`, `BudgetTracker`) enforces during a run. Omit a field, or the whole object, for no limit. That is the default.
+Call-count ceilings for a run. Omit a field, or the whole object, for no limit. That is the default.
 
 | Field | Type | Required | Default | Description |
 | ------- | ------ | ---------- | --------- | ------------- |

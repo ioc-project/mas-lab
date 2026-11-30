@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import inspect
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -236,6 +237,13 @@ def build_kernel_config(
     }
     if egress_plugin is not None:
         kwargs["egress_governance_plugin"] = egress_plugin
+    ceilings = _legacy_budget_ceilings(agent_spec)
+    if ceilings:
+        # Not part of the chain: the default policy still runs and the ceiling holds with governance off.
+        try:
+            kwargs["admission_plugins"] = (_instantiate("budget", {**ceilings, "on_exceeded": "respond"}),)
+        except SpecBindingError as exc:
+            raise SpecBindingError("spec.budget requires the budget@v1 governance plugin; it is not installed") from exc
     if isinstance(binding.gov_policy_profile, str):
         kwargs["gov_policy_profile"] = GovPolicyProfile(binding.gov_policy_profile)
     for key, value in (
@@ -355,6 +363,58 @@ def build_kernel_config(
 
     # parallel_tool_calls is not part of GovernanceBinding; caller sets via RuntimeEngine
     return KernelConfig(**kwargs)
+
+
+_BUDGET_KEYS = ("max_llm_calls", "max_tool_calls")
+
+
+def _legacy_ceiling(key: str, value: Any) -> int | None:
+    """One ``spec.budget`` ceiling as it always applied: a call is allowed while ``calls < ceiling``.
+
+    ``True`` allowed one call, ``3.0`` three, ``2.5`` three, a negative one none. Those keep working
+    (the value is coerced, and a warning is logged once). Anything that never meant a number raises.
+    ``None`` is no ceiling.
+    """
+    from mas.runtime.deprecation import warn_deprecated_once
+
+    if value is None:
+        return None
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    if isinstance(value, (bool, int)):
+        coerced = max(int(value), 0)
+    elif isinstance(value, float):
+        if math.isinf(value) and value > 0:
+            return None
+        coerced = 0 if math.isnan(value) or math.isinf(value) else max(math.ceil(value), 0)
+    else:
+        raise SpecBindingError(f"spec.budget.{key} must be a number, got {value!r}")
+    warn_deprecated_once(
+        f"spec.budget.{key}.value",
+        f"spec.budget.{key} is {value!r}; it applies as {coerced}. Use a whole number of calls.",
+    )
+    return coerced
+
+
+def _legacy_budget_ceilings(agent_spec: dict[str, Any] | None) -> dict[str, int]:
+    """The ceilings of Agent ``spec.budget``, shipped in v0.2.0 and still enforced, as ``budget`` plugin config."""
+    raw = agent_spec.get("budget") if isinstance(agent_spec, dict) else None
+    if not isinstance(raw, dict):
+        return {}
+    ceilings: dict[str, int] = {}
+    for key in _BUDGET_KEYS:
+        value = _legacy_ceiling(key, raw.get(key))
+        if value is not None:
+            ceilings[key] = value
+    if not ceilings:
+        return {}
+    from mas.runtime.deprecation import warn_deprecated_once
+
+    warn_deprecated_once(
+        "spec.budget",
+        "Agent spec.budget is deprecated and still enforced; name the budget governance plugin instead.",
+    )
+    return ceilings
 
 
 __all__ = ["GovernanceBinding", "SpecBindingError", "build_kernel_config", "parse_gov_spec"]

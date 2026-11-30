@@ -14,10 +14,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import ClassVar
 
 from mas.runtime.schema.egress import EmitHitlRequest
 from mas.runtime.schema.hitl import HitlResolveChoice
 from mas.runtime.schema.ingress import HitlResolve
+from mas.runtime.state.fields import PluginState, Stateful, state_field
 
 
 def _pick_offered(
@@ -133,13 +135,21 @@ class OperatorPersona:
 
 
 @dataclass
-class MultiOperatorHitlResponder:
+class MultiOperatorState(PluginState):
+    """Which operator is next in round-robin."""
+
+    round_robin_idx: int = state_field(0)
+
+
+@dataclass
+class MultiOperatorHitlResponder(Stateful):
     """Route HITL requests to one of several operator personas."""
 
+    plugin_id: ClassVar[str] = "multi_operator"
     operators: dict[str, OperatorPersona] = field(default_factory=dict)
     pick_operator: Callable[[EmitHitlRequest], str] | None = None
     _round_robin_ids: list[str] = field(default_factory=list, init=False)
-    _round_robin_idx: int = field(default=0, init=False)
+    state: MultiOperatorState = field(default_factory=MultiOperatorState, init=False, repr=False)
 
     def __post_init__(self) -> None:
         if not self._round_robin_ids:
@@ -165,6 +175,6 @@ class MultiOperatorHitlResponder:
             return ctx_op
         if not self._round_robin_ids:
             return "default"
-        op_id = self._round_robin_ids[self._round_robin_idx % len(self._round_robin_ids)]
-        self._round_robin_idx += 1
+        op_id = self._round_robin_ids[self.state.round_robin_idx % len(self._round_robin_ids)]
+        self.state.round_robin_idx += 1
         return op_id

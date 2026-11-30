@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from mas.runtime.boundary.gov.policy import EgressIntentView, resolve_egress_governance
 from mas.runtime.kernel.config import KernelConfig
@@ -32,6 +32,25 @@ class GovernancePlugin(Protocol):
     """Evaluate egress at chokepoint (policy/HITL rules live in plugins, not in M_tool/M_dp)."""
 
     def evaluate_egress(self, intent: EgressIntentView, *, config: KernelConfig) -> EgressDecision: ...
+
+
+@runtime_checkable
+class AdmissionPolicy(Protocol):
+    """Optional hook of a governance plugin that holds a ceiling on calls.
+
+    The kernel counts admitted calls; a plugin that holds a ceiling says whether one more call is
+    over it, without running the chain. The kernel asks it for engine-internal LLM calls (the
+    history summarizer, a retry after a truncated answer), which never pass the chokepoint, and
+    before it counts a call, so that a refused call is not counted.
+
+    Return the reason text when the call is over the ceiling, ``None`` otherwise. ``cid`` is the
+    correlation id of a call the kernel already judged (a call counted under that id is not over),
+    or ``None`` for an engine-internal call. ``internal`` is True for such a call.
+    """
+
+    def admission_refusal(
+        self, op: str, cid: int | None, *, config: KernelConfig, internal: bool = False
+    ) -> str | None: ...
 
 
 class HitlResolveVerifier(Protocol):
@@ -193,13 +212,66 @@ def evaluate_egress_at_chokepoint(
     turns a HITL hold into ALLOW for this call; a deny from any plugin still
     wins, and so does a hold of another kind (RETRY, MODIFY).
     """
-    impl = plugin or getattr(config, "egress_governance_plugin", None)
+    impl = plugin if plugin is not None else config.egress_governance_plugin
     if hitl_gov_override:
         intent = replace(intent, hitl_approved=True)
     verdict = egress_from_config(intent, config=config) if impl is None else impl.evaluate_egress(intent, config=config)
     if hitl_gov_override and verdict[0] == GovDecision.HITL:
-        return GovDecision.ALLOW, "hitl-override", "a prior human approval covers this call"
+        verdict = GovDecision.ALLOW, "hitl-override", "a prior human approval covers this call"
+    # MODIFY runs the call with patched arguments: it is admitted. HITL and RETRY hold it: judged again.
+    if verdict[0] not in _DENY and verdict[0] not in {GovDecision.HITL, GovDecision.RETRY}:
+        count_if_admitted(intent, config, plugin=impl)
     return verdict
+
+
+def _admission_policies(config: KernelConfig, impl: object | None) -> list[AdmissionPolicy]:
+    """Ceilings that apply: the agent's own (``spec.budget``) and the governance plugins that hold one.
+
+    With governance off only the agent's own apply: the governance plugins are off.
+    """
+    members: list[object] = list(config.admission_plugins)
+    if config.enable_governance and impl is not None:
+        members.extend(impl.plugins if isinstance(impl, GovernancePluginChain) else [impl])
+    return [member for member in members if isinstance(member, AdmissionPolicy)]
+
+
+def admission_refusal(
+    config: KernelConfig,
+    op: str,
+    cid: int | None,
+    *,
+    internal: bool = False,
+    plugin: object | None = None,
+) -> str | None:
+    """The reason a call is over a ceiling, or ``None``. Only the ceilings are asked, not the chain."""
+    impl = plugin if plugin is not None else config.egress_governance_plugin
+    for policy in _admission_policies(config, impl):
+        text = policy.admission_refusal(op, cid, config=config, internal=internal)
+        if text is not None:
+            return text
+    return None
+
+
+def count_if_admitted(intent: EgressIntentView, config: KernelConfig, *, plugin: object | None = None) -> None:
+    """Count an egress the chain let through, unless a ceiling refuses it (the engine then answers the refusal)."""
+    from mas.runtime.state.accounting import record_admitted
+
+    if admission_refusal(config, intent.op, intent.correlation_id, plugin=plugin) is None:
+        record_admitted(intent, config)
+
+
+def admit_internal_llm(config: KernelConfig) -> str | None:
+    """Admit an LLM call the engine makes itself: ceilings only, then count it. Returns the refusal, or ``None``.
+
+    These calls (the history summarizer, a retry after a truncated answer) are never judged again, so
+    they are always counted, and the governance chain is not run on them.
+    """
+    from mas.runtime.state.accounting import record_call
+
+    refusal = admission_refusal(config, "LLM_CALL", None, internal=True)
+    if refusal is None:
+        record_call(config, "LLM_CALL")
+    return refusal
 
 
 def verify_hitl_resolve(plugin: object | None, request: EmitHitlRequest, resolve: HitlResolve) -> EgressDecision | None:

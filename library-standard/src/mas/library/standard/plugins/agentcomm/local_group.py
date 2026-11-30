@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+import uuid
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -33,6 +34,8 @@ from mas.library.standard.lib.stack.layer import ChainMember
 from mas.runtime.aio import acall
 from mas.runtime.boundary.agentcomm.protocol import AgentCommContract, AgentCommError, SendContext
 from mas.runtime.boundary.control.contract import ControlContract
+from mas.runtime.state.fields import PluginState, Stateful, state_field
+from mas.runtime.state.registry import plugin_map_name
 
 OnRequestFn = Callable[..., str | Awaitable[str]]
 RunTurnFn = Callable[[str, str, int, str, str], Awaitable[str]]
@@ -54,6 +57,108 @@ class _Channel:
     moderator: str
     closed: bool = False
     history: list[dict[str, Any]] = field(default_factory=list)
+
+
+Wire = dict[str, str | int | None | dict[str, str]]
+"""An envelope as a checkpoint holds it: its scalar fields and its headers, as the link keeps them."""
+
+# Headers that carry a credential. A checkpoint is a file people copy: these are not written into it.
+_CREDENTIAL_HEADERS = frozenset(
+    {"authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key", "api-key", "x-auth-token"}
+)
+
+
+def _to_wire(envelope: dict[str, Any]) -> Wire:
+    """An envelope as plain data: same keys and values, no credential header, anything unexpected as text."""
+    out: Wire = {}
+    for key, value in envelope.items():
+        if key == "headers":
+            out[key] = {
+                str(name): str(item)
+                for name, item in (value or {}).items()
+                if str(name).lower() not in _CREDENTIAL_HEADERS
+            }
+        elif value is None or isinstance(value, (str, int)):
+            out[str(key)] = None if value is None else (int(value) if isinstance(value, bool) else value)
+        else:
+            out[str(key)] = str(value)
+    return out
+
+
+def _from_wire(wire: Wire) -> dict[str, Any]:
+    return {key: (dict(value) if isinstance(value, dict) else value) for key, value in wire.items()}
+
+
+@dataclass
+class _ChannelRow:
+    name: str = ""
+    key: str = ""
+    namespace: str = ""
+    moderator: str = ""
+    members: set[str] = field(default_factory=set)
+    closed: bool = False
+    history: list[Wire] = field(default_factory=list)
+
+
+@dataclass
+class LinkState(PluginState):
+    """What one link holds that a restart would lose: its undelivered inbox, its anycast stickiness, the channels it
+    moderates (members and history) and the fabric's id counter.
+
+    Filled from the live link when a checkpoint is taken and applied to it after a load (the hot path writes nothing).
+    ``seq`` never goes back: ids stay unique on a fabric other sessions keep using. The live inbox is kept on a
+    backtrack (it neither drops a message that arrived after the checkpoint nor hands a consumed one back) and taken
+    from the checkpoint only on a load: ``origin``, the link that wrote the checkpoint, tells a load from a backtrack.
+    """
+
+    seq: int = state_field(0, cumulative=True, merge="max")
+    origin: str = state_field("")
+    inbox: list[Wire] = state_field(default_factory=list)
+    sticky: dict[str, str] = state_field(default_factory=dict)
+    channels: dict[str, _ChannelRow] = state_field(default_factory=dict)
+    link: Any = field(default=None, repr=False, compare=False)
+    own_origin: str = field(default_factory=lambda: uuid.uuid4().hex, repr=False, compare=False)
+
+    def before_snapshot(self) -> None:
+        link = self.link
+        self.seq = link.fabric._seq
+        self.origin = self.own_origin
+        self.inbox = [_to_wire(item) for item in link._inbox]
+        self.sticky = dict(link._sticky)
+        self.channels = {
+            key: _ChannelRow(
+                name=channel.name,
+                key=channel.key,
+                namespace=channel.namespace,
+                moderator=channel.moderator,
+                members=set(channel.members),
+                closed=channel.closed,
+                history=[_to_wire(item) for item in channel.history],
+            )
+            for key, channel in link.fabric.channels.items()
+            if channel.moderator == link.name
+        }
+
+    def after_restore(self) -> None:
+        link = self.link
+        fabric = link.fabric
+        fabric._seq = max(fabric._seq, self.seq)
+        if self.origin != self.own_origin:  # a load: a backtrack leaves the live inbox as it is
+            link._inbox.clear()
+            link._inbox.extend(_from_wire(item) for item in self.inbox)
+        link._sticky = dict(self.sticky)
+        for key in [key for key, channel in fabric.channels.items() if channel.moderator == link.name]:
+            del fabric.channels[key]
+        for key, row in self.channels.items():
+            fabric.channels[key] = _Channel(
+                name=row.name,
+                key=row.key,
+                namespace=row.namespace,
+                members=set(row.members),
+                moderator=row.moderator,
+                closed=row.closed,
+                history=[_from_wire(item) for item in row.history],
+            )
 
 
 class LocalGroupFabric:
@@ -116,7 +221,7 @@ class LocalGroupFabric:
         return ordered[self._rng.randrange(len(ordered))]
 
 
-class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract):
+class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Stateful):
     """L7 local-group link: unicast, seedable anycast, moderator channels.
 
     Pass a shared ``LocalGroupFabric`` from Python, or put ``local-group`` at
@@ -198,7 +303,17 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract):
         self._stopped = False
         self.reply_timeout_s = float(reply_timeout_s)
         self.session_id = str(session_id or "").strip()
+        self.state = LinkState(link=self)
         self.fabric.register(self)
+
+    def declare_state(self, registry: Any, *, agent_id: str = "") -> None:
+        """Keep this link's inbox and channels in the session's checkpoints (one map per link, named by the link)."""
+        self.declare_into(
+            registry,
+            name=plugin_map_name("local-group", agent_id=agent_id, instance=self.name),
+            owner=f"LocalGroupAgentComm({self.name})",
+            kind="agent_comm",
+        )
 
     def _resolved_steer_peers(self) -> set[str]:
         names: set[str] = set()

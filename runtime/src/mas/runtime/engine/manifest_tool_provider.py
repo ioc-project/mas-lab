@@ -21,6 +21,7 @@ from mas.runtime.registry.tool_provider_registry import (
     provider_origin,
     tool_provider_class,
 )
+from mas.runtime.state.registry import DeclaresTools
 from mas.runtime.system_plugins import BoundSystemPlugins
 from mas.runtime.system_plugins.dispatch import SystemPluginDispatcher
 
@@ -66,6 +67,12 @@ class ManifestToolProvider:
 
     def has_tools(self) -> bool:
         return self._registry.has_tools()
+
+    def declare_tools(self, registry: Any, *, agent_id: str = "") -> None:
+        """Walk overlay providers; a Stateful tool opts in, ToolContract does not change."""
+        for provider in self._registry.providers():
+            if isinstance(provider, DeclaresTools):
+                provider.declare_tools(registry, agent_id=agent_id)
 
     def close(self) -> None:
         """End the connections the providers hold: the engine calls this when its session stops."""
@@ -281,4 +288,8 @@ def attach_manifest_tools_to_instance(
     if engine is None:
         return None
     ctx = getattr(getattr(instance, "driver", None), "ctx", None)
-    return attach_manifest_tools(engine, manifest, manifest_dir, app_root=app_root, ctx=ctx, **provider_kw)
+    provider = attach_manifest_tools(engine, manifest, manifest_dir, app_root=app_root, ctx=ctx, **provider_kw)
+    if provider is not None:
+        config = instance.kernel.config
+        provider.declare_tools(config.state, agent_id=config.agent_id)
+    return provider

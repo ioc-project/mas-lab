@@ -7,6 +7,7 @@
 A **session checkpoint** saves the runtime kernel state and the conversation history as one resumable file.
 Enable checkpoints with `spec.checkpoint` on an Agent manifest when a session must survive a crash, be forked, or be rewound.
 Version 2 files also hold the session lineage and the agent manifest, so a new process can rebuild the session without the original manifest file.
+They may also hold named **state maps** (call counts, plugin-declared fields). See [State maps](../references/snapshots.md#state-maps).
 A checkpoint must not contain inline secrets.
 Keep credentials in environment or secret-store references.
 A user turn with media stores only the part metadata (sha256, type, name,
@@ -22,13 +23,14 @@ spec:
 Schemas:
 
 - Policy: `spec.checkpoint` in [`agent.schema.yaml`](../schemas/runtime/agent.schema.yaml).
-- File format: [`checkpoint.schema.yaml`](../schemas/checkpoint.schema.yaml). Version 1 holds a kernel snapshot. Version 2 adds `lineage`, `working_memory`, and the embedded `manifest`.
+- File format: [`checkpoint.schema.yaml`](../schemas/checkpoint.schema.yaml). Version 1 holds a kernel snapshot. Version 2 adds `lineage`, `working_memory`, the embedded `manifest`, and optional `maps`.
 
 ## Contents
 
 - [Policy](#policy)
 - [Resume and fork](#resume-and-fork)
 - [Backtracking](#backtracking)
+- [State maps](#state-maps)
 - [See also](#see-also)
 
 ## Policy
@@ -210,6 +212,14 @@ Live `/backtrack` in the same process retargets the archive **covering
 head** (copy-on-write of the id list) instead of deepcopying every message.
 Disk resume still serializes. See
 [Live backtrack](../references/context-management.md#live-backtrack-copy-on-write-heads).
+
+## State maps
+
+A version 2 checkpoint may include `maps`: named JSON objects the kernel restores onto live dataclass instances. Every declared map is written, including one at its defaults (only the snapshot digest skips default maps and kernel maps, so existing snapshot ids do not change). A checkpoint without `maps`, a map the payload does not name, or a field a map does not name leaves that state as the running session has it.
+
+A payload is checked against the declared field types before anything is applied. A wrong shape (a list where a dict is declared, a bad tag, a number too large for a float, nesting or size over the limits) refuses the load with one error naming the map and the field. Applying the maps is all or nothing: every map is set, then every `after_restore` runs, and on any failure every map goes back to what it was. When the kernel was already loaded and the maps then fail, the error says the session is half restored and must be discarded. A field the runtime does not declare, also in a nested dataclass, is warned about once and dropped. The writer refuses any map the reader's size or depth limit would refuse, so a written checkpoint can be loaded. Permits are process-local and never in `maps`: a forged `maps.permits` grants nothing.
+
+Load applies every field the payload names. In-process `/backtrack` keeps fields marked `cumulative` (admitted call counts, revocations) and rewinds the rest; a group inbox is kept on a backtrack and taken from the checkpoint on a load. Details: [State maps](../references/snapshots.md#state-maps).
 
 ## See also
 

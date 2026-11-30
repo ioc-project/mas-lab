@@ -15,8 +15,9 @@ from mas.library.standard.lib.comm.send_context import merge_send_context
 from mas.library.standard.lib.stack import Envelope, Handler, Layer, Stack, StackError, StackSendError
 from mas.library.standard.lib.stack.agent_comm import to_envelope
 from mas.library.standard.lib.stack.layer import LinkIdentity
-from mas.library.standard.lib.stack.legacy import adapt_legacy
+from mas.library.standard.lib.stack.legacy import LinkLayer, adapt_legacy
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext
+from mas.runtime.state.registry import DeclaresState
 
 
 def _declared_layer_capabilities(layer: Any, registry: Any) -> dict[str, bool] | None:
@@ -107,6 +108,13 @@ class StackAgentComm(LinkIdentity):
     @property
     def endpoint(self) -> str:  # type: ignore[override]
         return self._layers[0].endpoint
+
+    def declare_state(self, registry: Any, *, agent_id: str = "") -> None:
+        """Hand the session's registry to every layer of this stack that keeps state (a link, a layer)."""
+        for layer in self._layers:
+            target = layer.link if isinstance(layer, LinkLayer) else layer
+            if isinstance(target, DeclaresState):
+                target.declare_state(registry, agent_id=agent_id)
 
     def capabilities(self) -> dict[str, bool]:
         return self._stack.capabilities()

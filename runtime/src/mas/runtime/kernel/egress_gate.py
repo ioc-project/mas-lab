@@ -312,9 +312,23 @@ def authorize_scheduled_egress(
         ]
 
     if decision == GovDecision.TERMINATE:
+        # Capture before close_envelope: ingress validate overwrites gov_reason. The client is told only a
+        # ceiling's refusal; another plugin's reason stays in the governance event.
+        from mas.runtime.boundary.gov.plugin import admission_refusal
+
+        terminate_reason = env_ctx.gov_reason or ""
+        if admission_refusal(config, op, cid) != terminate_reason:
+            terminate_reason = ""
         close_envelope(env_ctx, error="GOV_TERMINATE")
         apply_gov_terminate(q)
-        return [RaiseBoundaryError(code="GOV_TERMINATE", recoverable=False)]
+        return [
+            RaiseBoundaryError(
+                code="GOV_TERMINATE",
+                recoverable=False,
+                message=terminate_reason,
+                policy_name=env_ctx.policy_name or "",
+            )
+        ]
 
     if decision in {GovDecision.SKIP, GovDecision.BLACKLIST}:
         close_envelope(env_ctx, error=decision.value)

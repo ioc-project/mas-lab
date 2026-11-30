@@ -97,6 +97,18 @@ oneOf:
       runtime_profile:
         type: object
         additionalProperties: true
+      system_plugins:
+        type: object
+        additionalProperties: true
+        description: What each system plugin snapshots, keyed by its URN (written when any plugin has state).
+      maps:
+        type: object
+        additionalProperties:
+          type: object
+        description: >-
+          Named state maps owned by the kernel or a plugin, one JSON object per map. A map
+          absent from this object is left as the running session has it; a map whose content
+          does not match its declared field types refuses the load.
 definitions:
   kernel:
     type: object
