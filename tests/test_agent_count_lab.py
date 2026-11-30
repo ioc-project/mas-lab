@@ -156,3 +156,30 @@ def test_the_pipeline_uses_registered_metrics_and_the_standard_steps(metrics) ->
     assert set(judge["config"]["metrics"]) == {m.metric_id for m in metrics.build_metrics()}
     assert {step["type"] for step in doc["post"]} == {"collect_metrics", "compute_ci", "plotnine"}
     assert doc["run"]["n_runs"] >= 10
+
+
+@pytest.mark.parametrize("size", (2, 4, 8, 16))
+def test_the_balanced_arm_sends_to_the_group_and_a_communication_pattern_picks_the_worker(size: int) -> None:
+    from mas.ctl.manifest.mas_agent_merge import enrich_entry_agent_for_delegation
+
+    overlays = [LAB / f"overlays/n{size}.yaml", LAB / "overlays/balanced.yaml"]
+    compiled = compile_manifest(LAB / "apps/crowd-qa/mas.yaml", overlays, fill_defaults=False, validate=True)
+    spec = enrich_entry_agent_for_delegation(compiled.agents["moderator"], compiled.mas, agent_id="moderator")["spec"]
+    workers = [f"worker-{i}" for i in range(1, size + 1)]
+    assert spec["design_pattern"]["params"] == {"group": "worker", "address": "round_robin"}
+    assert spec["communication"]["groups"] == {"worker": workers}
+    assert spec["communication"]["address"] == {"worker": "round_robin"}  # the broadcast arm declares none: `all`
+    broadcast = compile_manifest(LAB / "apps/crowd-qa/mas.yaml", overlays[:1], fill_defaults=False, validate=True)
+    plain = enrich_entry_agent_for_delegation(broadcast.agents["moderator"], broadcast.mas, agent_id="moderator")[
+        "spec"
+    ]
+    assert "address" not in plain["communication"] and "params" not in plain["design_pattern"]
+
+
+def test_the_experiment_lists_both_arms_on_the_same_sizes() -> None:
+    import yaml
+
+    scenarios = yaml.safe_load((LAB / "experiment.yaml").read_text(encoding="utf-8"))["experiment"]["scenarios"]
+    by_id = {s["id"]: s["overlays"]["logic"] for s in scenarios}
+    assert [i for i in by_id if i.startswith("n")] == [f"n{n}" for n in SIZES]
+    assert {f"b{n}": [f"n{n}", "balanced"] for n in (2, 4, 8, 16)}.items() <= by_id.items()

@@ -13,18 +13,19 @@ from mas.runtime.boundary.agentcomm.protocol import AgentCommError
 
 
 def test_post_refuses_an_undeclared_group() -> None:
-    tools = InboxTools(allowed_groups=["alerts"], tool_reads=True)
+    tools = InboxTools(groups={"alerts": ["desk", "alerts"]}, tool_reads=True, agent_id="desk")
     with pytest.raises(AgentCommError, match="not declared"):
         tools.call("post", {"group": "other", "text": "hi"})
 
 
 def test_post_and_fields_keep_only_namespaced_keys() -> None:
     host = ActivationHost(SessionTurnMailbox(), server=True)
-    host.bind("alerts", "s1", lambda text: text)
-    tools = InboxTools(host=host, allowed_groups=["alerts"], agent_id="desk", session_id="s1")
+    host.bind("watcher", "s1", lambda text: text)
+    tools = InboxTools(host=host, groups={"alerts": ["desk", "watcher"]}, agent_id="desk", session_id="s1")
     assert tools.call("post", {"group": "alerts", "text": "hi", "fields": {"sender": "evil", "x.ring.token": "t"}})
-    pending = host.mailbox.queue.peek("s1", agent_id="alerts")
+    pending = host.mailbox.queue.peek("s1", agent_id="watcher")
     assert pending
+    assert not host.mailbox.queue.peek("s1", agent_id="desk")
 
 
 def test_read_and_peek() -> None:

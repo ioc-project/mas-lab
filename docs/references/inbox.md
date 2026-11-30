@@ -148,7 +148,7 @@ spec:
 
 `delegate_to_<id>` is unchanged. `post(group, text, fields?)` and `reply(text)`
 are listed only when the agent names `inbox`, `hybrid` or `tool`: with
-`on-delegation` (the default) the model gets no new tool. They reach declared groups only. `fields` from
+`on-delegation` (the default) the model gets no new tool. They reach declared groups only: the groups in the agent's `spec.communication.groups` that it is a member of (the same list a `send` to a group name uses; `mas-ctl` writes it from `spec.agency.groups`, `count` groups and topology groups, see [agent.md](../manifests/agent.md#sending-to-a-group)). `post` puts one item in the inbox of every other member, whatever the link. `fields` from
 a model is limited to `x.*` keys. With `activation: tool`, the model also gets
 `read_inbox(n)` and `peek_inbox()`.
 

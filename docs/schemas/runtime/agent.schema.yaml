@@ -156,6 +156,38 @@ properties:
                       description: >
                         Check this peer through its link on a schedule (the health_probe layer).
                         A link without a probe is skipped.
+          groups:
+            type: object
+            description: >
+              Groups this agent can send or post to: a group id and its members. mas-ctl writes it from the MAS
+              groups whose members are all peers of this agent, and the ones it is a member of. A send whose
+              target is a group goes to the members the address policy picks, when the send happens; the post
+              tool publishes to the groups the agent is a member of.
+            additionalProperties:
+              type: array
+              items:
+                type: string
+                minLength: 1
+          address:
+            type: object
+            description: >
+              The address policy for each group: which members receive a send. A comm_pattern plugin name (all,
+              round_robin) or {kind, params, seed}. Default: all.
+            additionalProperties:
+              oneOf:
+                - type: string
+                  minLength: 1
+                - type: object
+                  required: [kind]
+                  additionalProperties: false
+                  properties:
+                    kind:
+                      type: string
+                      minLength: 1
+                    params:
+                      type: object
+                    seed:
+                      type: integer
 
       design_pattern:
         description: >

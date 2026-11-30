@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""post, reply, read_inbox, peek_inbox. Groups come from the declared topology, never discovery."""
+"""post, reply, read_inbox, peek_inbox. Post groups are the ones the agent's spec lists, never discovery."""
 
 from __future__ import annotations
 
@@ -57,14 +57,14 @@ class InboxTools:
         *,
         host: Any = None,
         comm: Any = None,
-        allowed_groups: Sequence[str] | None = None,
+        groups: Mapping[str, Sequence[str]] | None = None,
         tool_reads: bool = False,
         agent_id: str = "",
         session_id: str = "",
     ) -> None:
         self._host = host
         self._comm = comm
-        self._allowed = frozenset(str(item) for item in (allowed_groups or ()) if str(item).strip())
+        self._members = _members_of(groups)
         self._tool_reads = tool_reads
         self._agent_id = str(agent_id or "")
         self._session_id = str(session_id or "")
@@ -74,7 +74,7 @@ class InboxTools:
         *,
         host: Any = None,
         comm: Any = None,
-        allowed_groups: Sequence[str] | None = None,
+        groups: Mapping[str, Sequence[str]] | None = None,
         tool_reads: bool = False,
         agent_id: str = "",
         session_id: str = "",
@@ -83,20 +83,21 @@ class InboxTools:
             self._host = host
         if comm is not None:
             self._comm = comm
-        if allowed_groups is not None:
-            self._allowed = frozenset(str(item) for item in allowed_groups if str(item).strip())
+        if groups is not None:
+            self._members = _members_of(groups)
         self._tool_reads = bool(tool_reads)
         if agent_id:
             self._agent_id = str(agent_id)
         if session_id:
             self._session_id = str(session_id)
 
-    def _groups(self) -> set[str]:
-        """The groups this agent may post to: the ones the topology declares for it."""
-        if self._allowed:
-            return set(self._allowed)
-        member = getattr(self._comm, "member_channels", None)
-        return set(member()) if callable(member) else set()
+    def _groups(self) -> dict[str, list[str]]:
+        """The groups this agent may post to, with their members: its ``communication.groups`` that it belongs to.
+
+        These are the groups a send to the same name reaches (``mas-ctl`` writes them from the topology and
+        ``spec.agency.groups``).
+        """
+        return {g: m for g, m in self._members.items() if self._agent_id in m}
 
     def on_collect_tools(self, *, ctx: Any = None) -> list[dict[str, Any]]:
         del ctx
@@ -148,30 +149,36 @@ class InboxTools:
             return "[post] missing group"
         if not isinstance(text, str) or not text.strip():
             return "[post] message must be a string"
-        if group not in self._groups():
+        members = self._groups().get(group)
+        if members is None:
             raise AgentCommError(f"group {group!r} is not declared")
         raw_fields = args.get("fields") or {}
         if not isinstance(raw_fields, dict):
             return "[post] fields must be an object"
         kept, _ignored = split_fields({str(k): str(v) for k, v in raw_fields.items() if str(k).startswith("x.")})
-        publish = getattr(self._comm, "publish", None)
-        if callable(publish):
-            publish(group, text, fields=kept)
-            return f"posted to {group}"
         host = self._host
         if host is None:
             raise AgentCommError("post has no inbox")
-        rec = inbound_send()
-        env, _ = message_envelope(
-            sender=self._agent_id,
-            recipient=group,
-            body=text,
-            session=self._session_id or (getattr(rec, "session", "") or ""),
-            intent="publish",
-            channel=group,
-            fields=kept,
-        )
-        host.put(env)
+        session = self._session_id or (getattr(inbound_send(), "session", "") or "")
+        refused: list[str] = []
+        for member in members:
+            if member == self._agent_id:
+                continue
+            env, _ = message_envelope(
+                sender=self._agent_id,
+                recipient=member,
+                body=text,
+                session=session,
+                intent="publish",
+                channel=group,
+                fields=kept,
+            )
+            try:
+                host.put(env)
+            except AgentCommError as exc:  # one member refusing must not hide the message from the others
+                refused.append(f"{member}: {exc}")
+        if refused:
+            raise AgentCommError(f"group {group!r}: delivered to the others; refused by " + "; ".join(refused))
         return f"posted to {group}"
 
     def _reply(self, args: dict[str, Any]) -> str:
@@ -209,6 +216,10 @@ class InboxTools:
         return host.peek(self._session_id, self._agent_id)
 
 
+def _members_of(groups: Mapping[str, Sequence[str]] | None) -> dict[str, list[str]]:
+    return {str(g): [str(m) for m in members] for g, members in (groups or {}).items() if str(g).strip()}
+
+
 _QUEUEING = frozenset({"inbox", "hybrid", "tool"})
 
 
@@ -232,7 +243,10 @@ class InboxPlugin(InstanceSystemPlugin):
 
     def make_instance(self, session: SessionContext | None) -> InboxTools:
         spec = dict(session.spec) if session is not None else {}
+        communication = spec.get("communication")
+        groups = communication.get("groups") if isinstance(communication, Mapping) else None
         return InboxTools(
+            groups=groups if isinstance(groups, Mapping) else None,
             tool_reads=_activation_type(spec) == "tool",
             agent_id=str(getattr(session, "agent_id", "") or "") if session else "",
             session_id=str(getattr(session, "session_id", "") or "") if session else "",
