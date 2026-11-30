@@ -18,6 +18,7 @@ from mas.lab.benchmark.cache.trace_store import (
     extract_flavour_info,
     get_trace_cache_dir,
     link_trace_to_cache_entry,
+    with_infra_file_digests,
     with_infra_overrides,
     write_cache_inputs,
     write_run_info,
@@ -49,6 +50,35 @@ def _infra_refs_for_scenario(scenario_id: str, prepared: PreparedBatch) -> list[
     if chosen:
         return chosen
     return refs
+
+
+def scenario_infra_identity(
+    scenario_id: str,
+    *,
+    prepared: PreparedBatch,
+    experiment_yaml: Path,
+    run_overrides: "tuple[str, ...] | list[str]" = (),
+    portable: bool = False,
+) -> "dict | None":
+    """The infra identity that keys the runs of one scenario.
+
+    Runs resolve infra from the experiment workspace; the key must too, and a scenario's own ``infra_refs``
+    replace the run-wide ones, so two scenarios that differ only by them must not share a key. ``portable``
+    (``trace_cache_portable``) drops the infra so a published cache hits on any LLM endpoint.
+    """
+    from mas.ctl.compose.runner import infra_cache_identity, resolve_workspace_infra
+    from mas.ctl.workspace.config import WorkspaceConfig
+
+    if portable:
+        return None
+    info = infra_cache_identity(
+        resolve_workspace_infra(
+            WorkspaceConfig.load(experiment_yaml.parent),
+            anchor=experiment_yaml.parent,
+            cli_refs=_infra_refs_for_scenario(scenario_id, prepared),
+        )
+    )
+    return with_infra_file_digests(with_infra_overrides(info, run_overrides))
 
 
 def _run_result_row(
@@ -464,23 +494,24 @@ async def _execute_batch(
         faults_config=_faults_dict,
     )
 
-    from mas.ctl.compose.runner import infra_cache_identity, resolve_workspace_infra
-    from mas.ctl.workspace.config import WorkspaceConfig
-
     # Runs resolve infra from the experiment workspace; the cache key must too.
     # ``trace_cache_portable`` drops the infra from the key so a published
     # cache hits on any LLM endpoint (see ExperimentConfig.trace_cache_portable).
-    if getattr(exp, "trace_cache_portable", False):
-        _infra_info = None
-    else:
-        _infra_info = infra_cache_identity(
-            resolve_workspace_infra(
-                WorkspaceConfig.load(experiment_yaml.parent),
-                anchor=experiment_yaml.parent,
-                cli_refs=list(prepared.infra_refs),
+    _infra_info_by_scenario: dict[str, dict | None] = {}
+
+    def _infra_info_for(scenario_id: str) -> "dict | None":
+        if scenario_id not in _infra_info_by_scenario:
+            _infra_info_by_scenario[scenario_id] = scenario_infra_identity(
+                scenario_id,
+                prepared=prepared,
+                experiment_yaml=experiment_yaml,
+                run_overrides=loaded.run_overrides or (),
+                portable=bool(getattr(exp, "trace_cache_portable", False)),
             )
-        )
-        _infra_info = with_infra_overrides(_infra_info, loaded.run_overrides or ())
+        return _infra_info_by_scenario[scenario_id]
+
+    for _sid in prepared.loaded_ids:  # resolved up front: an infra that cannot load fails before any worker starts
+        _infra_info_for(str(_sid))
 
     from mas.lab.benchmark.schedule.run_batch.pre_hooks import LevelPreHooks
 
@@ -607,7 +638,7 @@ async def _execute_batch(
             run_idx,
             _flavour_info,
             base_path=spec_path,
-            infra_info=_infra_info,
+            infra_info=_infra_info_for(scenario_id),
             environment_digest=_env_digest,
         )
         _trace_cache = get_trace_cache_dir(explicit=trace_cache_dir)
