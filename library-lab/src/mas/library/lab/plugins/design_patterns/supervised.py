@@ -4,19 +4,28 @@
 
 from __future__ import annotations
 
-from mas.library.standard.plugins.design_patterns.base import _DeterministicBase
+from mas.library.standard.plugins.design_patterns.base import _DeterministicBase, _TurnState, check_template
 from mas.library.standard.plugins.design_patterns.utils import dispatch_parallel, dispatch_single
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.state import QProduct, RunLedger
 from mas.runtime.schema.egress import EgressSymbol
 
+DEFAULT_REVIEW_PROMPT = (
+    "You are reviewing the outputs of {count} worker agent(s) for the following task.\n\n"
+    "Task: {task}\n\n"
+    "Worker outputs:\n{outputs}\n\n"
+    "Synthesise these outputs into a single, coherent final answer."
+)
+
 
 class DeterministicSupervisedPlugin(_DeterministicBase):
-    """Supervised — workers fan out in parallel; last participant reviews all outputs.
+    """Supervised — the workers answer in parallel; the supervisor reviews their outputs and answers.
 
-    With N delegates [w0, w1, ..., wN-2, supervisor]:
-    - Step 1: workers w0..wN-2 receive the original task in parallel (like parallel fan-out).
-    - Step 2: supervisor (wN-1) receives all worker outputs and synthesises a final answer.
+    Params: ``supervisor`` (the peer that reviews, every other peer is a worker; default: the last peer),
+    ``review_prompt`` (placeholders ``{count}``, ``{task}``, ``{outputs}``: every worker's reply labelled by
+    agent, a failed or refused call marked as such). When no worker answers, the supervisor is not asked and
+    the turn returns the workers' replies. When the supervisor does not answer, the turn returns every reply,
+    labelled.
 
     Differs from ``parallel``: outputs are not concatenated verbatim — a dedicated agent
     actively reviews and synthesises them.
@@ -26,35 +35,34 @@ class DeterministicSupervisedPlugin(_DeterministicBase):
 
     plugin_id = "deterministic_supervised@v1"
     mode = "supervised"
+    PARAMS = {"supervisor": "", "review_prompt": DEFAULT_REVIEW_PROMPT}
+    raw_params = frozenset({"review_prompt"})
 
-    def evaluate_next(self, q: QProduct, run: RunLedger, *, config: KernelConfig) -> list[EgressSymbol]:
-        st = self._state()
-        if not st.participants:
-            return self._no_participants(q)
-        tool_results = self._extract_tool_results(run, q)
-        workers = st.participants[:-1]
-        supervisor = st.participants[-1]
+    def _check_params(self, params: dict, participants: list[str]) -> None:
+        if not params["supervisor"] and participants:
+            params["supervisor"] = participants[-1]
+        supervisor = self._role(params, "supervisor", participants)
+        if participants == [supervisor]:
+            raise ValueError(f"deterministic_supervised needs at least one worker besides {supervisor!r}")
+        check_template("review_prompt", str(params["review_prompt"]), frozenset({"count", "task", "outputs"}))
 
-        # Step 1 — fan-out workers in parallel
-        if st.round_num == 1 and st.next_idx == 0:
-            if not workers:
-                # Only one participant: treat it as both worker and supervisor
-                st.round_num = 2
-                return dispatch_single(self, q, run, config, st.original_task, supervisor)
+    def _advance(self, st: _TurnState, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
+        supervisor = str(st.params["supervisor"])
+        workers = [p for p in st.participants if p != supervisor]
+        replies = self._replies(run, st.ledger_mark)
+        done = [replies[p] for p in workers if p in replies]
+        if st.next_idx == 0:
             st.next_idx = 1
-            return dispatch_parallel(self, q, run, config, st.original_task, workers)
-
-        # Step 2 — supervisor reviews all worker outputs
-        if st.round_num == 1:
-            st.round_num = 2
-            outputs = "\n\n".join(f"Worker {i + 1} ({workers[i]}):\n{o}" for i, o in enumerate(tool_results))
-            review_prompt = (
-                f"You are reviewing the outputs of {len(workers)} worker agent(s) "
-                f"for the following task.\n\n"
-                f"Task: {st.original_task}\n\n"
-                f"Worker outputs:\n{outputs}\n\n"
-                f"Synthesise these outputs into a single, coherent final answer."
+            return dispatch_parallel(self, q, run, config, {w: st.original_task for w in workers})
+        if st.next_idx == 1:
+            if not any(r.answered for r in done):
+                return self._finish(q, self._labelled(done) or "Supervised review complete.")
+            st.next_idx = 2
+            review = str(st.params["review_prompt"]).format(
+                count=len(workers), task=st.original_task, outputs=self._labelled(done)
             )
-            return dispatch_single(self, q, run, config, review_prompt, supervisor)
-
-        return self._finish(q, tool_results[-1] if tool_results else "Supervised review complete.")
+            return dispatch_single(self, q, run, config, review, supervisor)
+        verdict = replies.get(supervisor)
+        if verdict is not None and verdict.answered:
+            return self._finish(q, verdict.text)
+        return self._finish(q, self._labelled([*done, *([verdict] if verdict else [])]))

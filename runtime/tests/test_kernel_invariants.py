@@ -68,6 +68,10 @@ def _spec(cls: type) -> dict:
         spec["design_pattern"] = {"type": "moderated_rounds", "params": {"decider": "b"}}
     if cls.__name__ == "StateMachinePlugin":
         spec["design_pattern"] = {"type": "state_machine", "params": _TABLE}
+    if cls.__name__ == "DeterministicSupervisedPlugin":
+        spec["design_pattern"] = {"type": "deterministic_supervised", "params": {"supervisor": "c"}}
+    if cls.__name__ == "DeterministicVerifierPlugin":
+        spec["design_pattern"] = {"type": "deterministic_verifier", "params": {"verifier": "c"}}
     return spec
 
 

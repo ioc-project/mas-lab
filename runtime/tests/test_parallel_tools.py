@@ -15,7 +15,7 @@ from mas.runtime.kernel.inflight import pending_for_validate
 from mas.runtime.kernel.ingress_step import apply_engine_io_return
 from mas.runtime.kernel.parallel_tools import schedule_parallel_tools_egress
 from mas.runtime.kernel.runtime_context import runtime_binding
-from mas.runtime.kernel.state import QProduct, RunLedger
+from mas.runtime.kernel.state import DpState, QProduct, RunLedger
 from mas.runtime.schema.egress import InvokeEngineIo, RaiseBoundaryError
 from mas.runtime.schema.ingress import EngineIoReturn, ToolCallSpec
 
@@ -150,7 +150,9 @@ def test_parallel_batch_one_denial_keeps_allowed_calls() -> None:
     assert denials[0].response_kind == "TOOL_RESULT"
 
 
-def test_parallel_batch_all_denied_feeds_one_llm_call() -> None:
+def test_parallel_batch_all_denied_hands_the_denials_back_to_the_pattern() -> None:
+    # Kills: the kernel scheduling a model call itself when every call is denied (a pattern without a model
+    # loop then called the entry agent's model). The pattern evaluates the denials, as after one denied call.
     q = QProduct()
     run = RunLedger()
     config = KernelConfig(
@@ -161,8 +163,8 @@ def test_parallel_batch_all_denied_feeds_one_llm_call() -> None:
 
     out = schedule_parallel_tools_egress(q, run, config, tools)
 
-    assert not any(isinstance(sym, RaiseBoundaryError) for sym in out)
-    assert any(isinstance(sym, InvokeEngineIo) and sym.op == "LLM_CALL" for sym in out)
+    assert not any(isinstance(sym, (RaiseBoundaryError, InvokeEngineIo)) for sym in out)
+    assert q.dp == DpState.EVALUATING and q.scheduled_egress == "NONE"
     assert {row.text for row in run.events if row.placeholder} == {
         "tool_0 is denied",
         "tool_1 is denied",

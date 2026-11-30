@@ -54,7 +54,9 @@ def commit_engine_io_return(
     *,
     config: KernelConfig,
     evaluate,
+    refused: bool = False,
 ) -> list[EgressSymbol]:
+    """Accept an engine return into the ledger. ``refused``: the row stands for a result governance dropped."""
     inflight = pending_for_validate(q)
     if event.next_step == "TOOL_CALL" and not (event.tool_name or "").strip():
         q.dp = DpState.IDLE
@@ -77,6 +79,7 @@ def commit_engine_io_return(
         # transcript binds a result to its tool call by this, not by position.
         row.tool_name, row.tool_arguments = called[0], dict(called[1])
     row.call_id = q.call_slots.get(event.correlation_id, "")
+    row.placeholder = refused
     run_append(row)
     if event.offered_tools is not None:
         q.offered_tools = tuple(event.offered_tools)
@@ -304,7 +307,7 @@ def _commit_skip(
     """
     if event.response_kind == "TOOL_RESULT":
         skipped = event.model_copy(update={"text": "", "response_kind": "TOOL_RESULT"})
-        return commit_engine_io_return(q, run, skipped, config=config, evaluate=evaluate)
+        return commit_engine_io_return(q, run, skipped, config=config, evaluate=evaluate, refused=True)
     skipped = event.model_copy(
         update={
             "response_kind": "MODEL_TEXT",

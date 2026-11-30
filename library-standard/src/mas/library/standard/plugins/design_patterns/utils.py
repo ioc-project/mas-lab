@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from typing import TYPE_CHECKING
 
 from mas.runtime.kernel.config import KernelConfig
@@ -37,20 +36,34 @@ def dispatch_parallel(
     q: QProduct,
     run: RunLedger,
     config: KernelConfig,
-    task: str,
-    participants: list[str],
+    tasks: dict[str, str],
 ) -> list[EgressSymbol]:
-    """Dispatch task to all participants in parallel."""
+    """Send each agent of ``tasks`` its own task, in one batch (in the mapping's order)."""
     specs = [
-        ToolCallSpec(tool_name=pattern._delegate_tool_name(p), tool_arguments={"task": task})
-        for p in participants
+        ToolCallSpec(tool_name=pattern._delegate_tool_name(agent), tool_arguments={"task": task})
+        for agent, task in tasks.items()
     ]
     return schedule_parallel_tools_egress(q, run, config, specs)
 
 
-def majority_vote(answers: list[str]) -> str:
-    """Return the most common answer; falls back to a neutral string if empty."""
-    if not answers:
-        return "Deterministic run complete (no outputs)."
-    winner, _ = Counter(answers).most_common(1)[0]
-    return winner
+def normalize_answer(text: str) -> str:
+    """What a vote compares: the text case-folded, with every run of whitespace made one space, trimmed."""
+    return " ".join(text.casefold().split())
+
+
+def majority_vote(answers: list[str]) -> str | None:
+    """The answer most answers agree with after :func:`normalize_answer`; ``None`` when there is none.
+
+    A tie goes to the answer seen first. The winner is returned as its first occurrence was written.
+    """
+    counts: dict[str, int] = {}
+    first: dict[str, str] = {}
+    for answer in answers:
+        key = normalize_answer(answer)
+        counts[key] = counts.get(key, 0) + 1
+        first.setdefault(key, answer)
+    if not counts:
+        return None
+    best = max(counts.values())
+    winner = next(key for key in counts if counts[key] == best)  # dicts keep first-seen order
+    return first[winner]

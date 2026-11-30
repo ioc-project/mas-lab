@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 from dataclasses import MISSING, dataclass, field, fields
+from typing import Literal
 
 from mas.runtime.kernel.types import (
     CtxState,
@@ -25,6 +26,8 @@ from mas.runtime.kernel.types import (
 
 # Formal docs use τ for the shared tape; in code we call it the run ledger.
 
+ResultOutcome = Literal["answer", "failure", "refusal"]
+
 __all__ = [
     "CtxState",
     "DpState",
@@ -36,6 +39,7 @@ __all__ = [
     "ModelState",
     "OutboundWait",
     "QProduct",
+    "ResultOutcome",
     "RunEvent",
     "RunLedger",
     "ScheduledEgress",
@@ -70,6 +74,22 @@ class RunEvent:
     placeholder: bool = False
     # The declared tool call of the reply this row answers (``call_<reply id>_<index>`` for a batch, "" otherwise).
     call_id: str = ""
+    # The engine's failure class for a call that ran and failed (``EngineIoReturn.failure_class``), "" otherwise.
+    failure_class: str = ""
+
+    @property
+    def outcome(self) -> ResultOutcome:
+        """What this row is as the result of a call: an answer, a failure or a refusal.
+
+        ``failure``: the call ran (or may have run) and failed: an ``ERROR`` row, or a result with a failure class.
+        ``refusal``: the call did not run, the kernel wrote the row (skipped, blocked, blacklisted).
+        ``answer``: anything else.
+        """
+        if self.response_kind == "ERROR" or self.failure_class:
+            return "failure"
+        if self.placeholder:
+            return "refusal"
+        return "answer"
 
 
 @dataclass

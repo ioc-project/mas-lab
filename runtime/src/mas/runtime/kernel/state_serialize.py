@@ -175,6 +175,7 @@ def run_to_dict(run: RunLedger) -> dict:
                 **({"provider_state": dict(r.provider_state)} if r.provider_state else {}),
                 **({"placeholder": True} if r.placeholder else {}),
                 **({"call_id": r.call_id} if r.call_id else {}),
+                **({"failure_class": r.failure_class} if r.failure_class else {}),
                 "seq": r.seq,
             }
             for r in run.events
@@ -206,6 +207,7 @@ def run_from_dict(data: dict) -> RunLedger:
                 provider_state=dict(row.get("provider_state") or {}),
                 placeholder=bool(row.get("placeholder")),
                 call_id=str(row.get("call_id") or ""),
+                failure_class=str(row.get("failure_class") or ""),
                 seq=int(row.get("seq") or 0),
             )
         )

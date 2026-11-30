@@ -12,7 +12,6 @@ from mas.runtime.kernel.egress_gate import (
     abandon_egress,
     authorize_scheduled_egress,
     commit_egress,
-    emit_scheduled_egress,
     schedule_tool_egress,
 )
 from mas.runtime.kernel.inflight import register_inflight
@@ -22,10 +21,16 @@ from mas.runtime.schema.ingress import ToolCallSpec
 
 
 def _declared_ids(run: RunLedger, count: int) -> list[str]:
-    """The ids the transcript gives the calls of the model reply being scheduled (``call_<reply id>_<index>``)."""
-    reply = max((r for r in run.events if r.parallel_tools), key=lambda r: r.seq, default=None)
-    base = reply.correlation_id if reply is not None else 0
-    return [f"call_{base}_{i}" for i in range(count)]
+    """The ids the transcript gives the calls of the model reply being scheduled (``call_<reply id>_<index>``).
+
+    A batch is a model reply's only when that reply is the newest row. A batch a design pattern sends itself
+    declares no calls: its calls get no id, as a single call it sends (an earlier reply's ids would bind its
+    results to calls that are already answered).
+    """
+    reply = run.latest()
+    if reply is None or not reply.parallel_tools:
+        return [""] * count
+    return [f"call_{reply.correlation_id}_{i}" for i in range(count)]
 
 
 def schedule_parallel_tools_egress(
@@ -57,7 +62,7 @@ def schedule_parallel_tools_egress(
         ]
         q.pending_tools_by_cid.clear()
         q.call_slots.clear()
-        return advance_tool_queue(q, run, config) or _ask_model_after_tools(q, run, config)
+        return advance_tool_queue(q, run, config) or _back_to_pattern(q)
 
     q.pending_tools_by_cid.clear()
     q.call_slots.clear()
@@ -103,8 +108,8 @@ def schedule_parallel_tools_egress(
     started = _commit_authorized(q, authorized)
     if started:
         return started
-    # Every call was denied. Ask the model once, as after a single denied tool.
-    return _ask_model_after_tools(q, run, config)
+    # Every call was denied: the design pattern decides what follows, as after a single denied call.
+    return _back_to_pattern(q)
 
 
 def _commit_authorized(q: QProduct, authorized: list[tuple[ToolCallSpec, AuthorizedEgress]]) -> list[EgressSymbol]:
@@ -126,12 +131,17 @@ def _commit_authorized(q: QProduct, authorized: list[tuple[ToolCallSpec, Authori
     return out
 
 
-def _ask_model_after_tools(q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
+def _back_to_pattern(q: QProduct) -> list[EgressSymbol]:
+    """No call of the batch runs. The denials are on the ledger; the pattern evaluates them next.
+
+    A pattern with a model loop asks its model (the denial row says ``LLM_CALL``); a deterministic one decides
+    from the results without one.
+    """
     q.pending_tool_name = ""
     q.pending_tool_args = {}
-    q.scheduled_egress = "LLM_CALL"
-    q.dp = DpState.EGRESS_PENDING
-    return emit_scheduled_egress(q, run, config)
+    q.scheduled_egress = "NONE"
+    q.dp = DpState.EVALUATING
+    return [NoOp()]
 
 
 def advance_tool_queue(q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol] | None:
