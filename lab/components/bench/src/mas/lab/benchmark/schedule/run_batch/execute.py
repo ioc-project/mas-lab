@@ -436,7 +436,12 @@ async def _execute_batch(
         print(f"  {n_sc} scenarios × {n_items} items × {loaded.n_runs} run(s) = {len(_execution_plan)} executions")
         from mas.lab.benchmark.execution.plan import skipped_by_scenario
 
-        skipped = skipped_by_scenario(prepared.loaded_ids, prepared.dataset_items, design=_plan_kw["design"])
+        skipped = skipped_by_scenario(
+            prepared.loaded_ids,
+            prepared.dataset_items,
+            design=_plan_kw["design"],
+            declared_scenario_ids=list(loaded.declared_scenario_ids) or None,
+        )
         print(f"  {skipped} items skipped by scenario")
         print(f"  parallel   : {_parallel}   pause: {_pause}s   retry: {exp.retry.plugin} {dict(exp.retry.params)}")
         if _worker_processes > 1:

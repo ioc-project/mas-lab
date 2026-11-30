@@ -21,6 +21,8 @@ reconciling the release notes with the code and docs currently on that branch.
 
 ### Fixed
 
+- `mas-lab benchmark run --scenario-id`, `--single-run` and `--limit-scenarios` (and the dry run with them) no longer stop with `design references unknown scenario` on an experiment with a `factorial` design: the count of items skipped by scenario now sees every declared scenario, as the plan does.
+
 - `--override '.mas.spec.agency.agents[id=<id>].count=N'` sets the number of agents of an agency entry. It was accepted and ignored: the overlay merge handed `count` to the agent instead of the entry. A count outside 1 to 256, or not an integer, is an error.
 
 - A run-wide `.infra` model-mapping override now reaches the LLM the agents use, and any run-wide `.infra` override is part of the trace-cache key. Before, `--override '.infra.spec.models.mappings.m=azure/gpt-4o'` changed the merged view only, so the model name went out as written (an HTTP 403 from a gateway), and changing the override skipped every run as cached and reported the old results. A portable cache (`trace_cache_portable`) still ignores the infra, and overrides under `.mas` or `.agent` are unchanged.
