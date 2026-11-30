@@ -46,6 +46,8 @@ reconciling the release notes with the code and docs currently on that branch.
 
 ### Added
 
+- `mas-lab dataset list DATASET` and `mas-lab dataset show DATASET ITEM_ID [--json]` read the items of a dataset manifest from the command line, with its mapping applied. `show` prints the prompt only, so `-q "$(mas-lab dataset show DATASET ITEM_ID)"` runs an agent on one item. The `dataset extract` and `dataset eval` commands that were never registered are now part of the same group.
+
 - An LLMProxy leaf with `models.allowed: "*"` (or `["*"]`) discovers the models its endpoint serves once per process, asking it the way its `protocol` does (OpenAI-compatible kinds including `openresponses`, `anthropic`, `gemini` and `azure` on a `/openai/v1` endpoint; `vertex` and `bedrock` cannot list and say so), and a short model name no mapping covers resolves to the discovered id (exact id, then whole path segment or a dated/versioned stem; several matches are an error). A failed discovery logs a warning and keeps the explicit mappings. See `docs/manifests/infra.md`.
 - A scenario's infra files can name the run's own fixtures and the run variables (`${fixture.<name>.url}`, `${run.key}`), filled in per run after its fixtures are up, so a tool server or an identity row reaches the instance of its own run. See `docs/manifests/environment.md`.
 - Scenarios can declare `infra_refs`: the infra files their runs load instead of the workspace ones, so scenarios that differ in tool-server or identity rows run in one experiment. See `docs/manifests/experiment.md`.

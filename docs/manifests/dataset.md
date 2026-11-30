@@ -105,6 +105,16 @@ Check a Dataset file with `mas-lab validate datasets/my-dataset.yaml` (it detect
 | `spec.schemas` | no | JSON Schemas for the free-form item parts; see [section 9](#9-schemas-for-the-free-form-parts). |
 | `spec.groups` | no | Declared item groups `[{id, description, count}]`. Documentation only: the loader does not read it. Items select a group with their own `group` key. |
 
+Read the items from the command line, with the manifest's mapping applied:
+
+```bash
+mas-lab dataset list datasets/qa.yaml                  # id, category, start of the prompt
+mas-lab dataset show datasets/qa.yaml q-1              # the prompt of one item
+mas-lab dataset show datasets/qa.yaml q-1 --json       # the whole item, with its expectations
+mas-ctl chat agent.yaml --single-turn -q "$(mas-lab dataset show datasets/qa.yaml q-1)"   # run an agent on one item
+```
+
+
 ### 2. Item fields reference
 
 Each item follows `run-input.schema.yaml`.

@@ -19,6 +19,7 @@ import click
 import mas.third_party_otel  # noqa: F401
 from mas.lab.cli.commands import check
 from mas.lab.cli.commands import config as _config_mod
+from mas.lab.cli.commands import dataset as _dataset_mod
 from mas.lab.cli.commands import init as _init_mod
 from mas.lab.cli.commands import validate as _validate_mod
 from mas.lab.cli.extensions import register_extension_components
@@ -121,6 +122,7 @@ def _add_if_importable(name: str, module: str, attr: str) -> None:
 app.add_command(check.check_cmd, name="check")
 app.add_command(check.check_config_cmd, name="check-config")
 app.add_command(_config_mod.config_cmd, name="config")
+app.add_command(_dataset_mod.dataset_cmd, name="dataset")
 app.add_command(_init_mod.init_cmd, name="init")
 app.add_command(_validate_mod.validate_cmd, name="validate")
 _add_if_importable("serve", "mas.lab.cli.commands.serve", "serve_cmd")
