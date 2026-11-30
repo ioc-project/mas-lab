@@ -25,7 +25,7 @@ class VertexLLMProvider(GeminiLLMProvider):
     default_secret = SecretRef(name="vertex")
 
     @classmethod
-    def model_listing(cls, api_base: str, key: str, params: dict[str, Any]) -> ModelListing:
+    def model_listing(cls, api_base: str, params: dict[str, Any]) -> ModelListing:
         raise ModelListingUnsupported(
             "Vertex lists publisher models per project and region, not with one keyed request; map the model names"
         )

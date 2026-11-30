@@ -28,15 +28,15 @@ class AzureLLMProvider(OpenAILLMProvider):
     default_secret = SecretRef(name="azure")
 
     @classmethod
-    def model_listing(cls, api_base: str, key: str, params: dict[str, Any]) -> ModelListing:
+    def model_listing(cls, api_base: str, params: dict[str, Any]) -> ModelListing:
         if not _is_v1(api_base):
             raise ModelListingUnsupported(
                 "classic Azure OpenAI names deployments, which only the portal lists; "
                 "use a /openai/v1 endpoint or map the deployment names"
             )
         bearer = str(params.get("auth") or "api-key").strip().lower() in {"bearer", "token"}
-        header = {"Authorization": f"Bearer {key}"} if bearer else {"api-key": key}
-        return ModelListing(url=f"{api_base.rstrip('/')}/models", headers=header if key else {})
+        key_header = ("Authorization", "Bearer ") if bearer else ("api-key", "")
+        return ModelListing(url=f"{api_base.rstrip('/')}/models", key_header=key_header)
 
     def _auth_header(self) -> tuple[str, str]:
         if str(self.protocol_params().get("auth") or "api-key").strip().lower() in {"bearer", "token"}:

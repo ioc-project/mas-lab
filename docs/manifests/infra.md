@@ -323,7 +323,7 @@ omits retry. Prefer listing the layer. See [reliability.md](../references/reliab
 | `azure` | `GET {api_base}/models`, `api-key` (or bearer with `auth: bearer`) | only on a `/openai/v1` endpoint; classic deployments cannot be listed |
 | `vertex`, `bedrock` | not supported | their model lists need another host and another sign-in: map the names. A warning says so and the run continues |
 
-A provider kind that is not an HTTP protocol of the library has no listing either: the warning says so. A plugin adds listing by defining `model_listing(api_base, key, params)` on its provider class, returning a `ModelListing` (URL, headers, query, parser) or raising `ModelListingUnsupported`.
+A provider kind that is not an HTTP protocol of the library has no listing either: the warning says so. A plugin adds listing by defining `model_listing(api_base, params)` on its provider class, returning a `ModelListing` (URL, extra headers, query, parser, and `key_header`, the name and prefix of the header the key travels in; the runtime reveals the key and sets that header) or raising `ModelListingUnsupported`.
 
 ```yaml
 apiVersion: infra/v1

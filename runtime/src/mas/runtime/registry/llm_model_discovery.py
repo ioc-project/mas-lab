@@ -97,6 +97,7 @@ class ModelListing:
 
     url: str
     headers: Mapping[str, str] = field(default_factory=dict)
+    key_header: tuple[str, str] | None = None  # (header name, value prefix) the API key travels in
     query: Mapping[str, str] = field(default_factory=dict)
     parse: Callable[[Any], list[str]] = parse_model_ids
 
@@ -109,26 +110,32 @@ def discover_models(
     api_base: str,
     listing: ModelListing,
     *,
+    key: str = "",
     timeout: float = DEFAULT_DISCOVERY_TIMEOUT,
 ) -> list[str]:
     """Run *listing* once per process for *api_base*; failures warn and return ``[]``.
 
+    *key* is the revealed API key (empty: none); it is sent in ``listing.key_header`` and nowhere else.
+
     The result, failed or not, is cached: a second call for the same endpoint does not hit it again.
     """
-    key = _cache_key(api_base)
-    if key in _DISCOVERED:
-        return list(_DISCOVERED[key])
+    cache_key = _cache_key(api_base)
+    if cache_key in _DISCOVERED:
+        return list(_DISCOVERED[cache_key])
     ids: tuple[str, ...] = ()
     try:
+        headers = dict(listing.headers)
+        if key and listing.key_header:
+            headers[listing.key_header[0]] = listing.key_header[1] + key
         with httpx.Client(timeout=timeout, follow_redirects=False, **httpx_client_kwargs_for(listing.url)) as client:
-            resp = client.get(listing.url, headers=dict(listing.headers), params=dict(listing.query))
+            resp = client.get(listing.url, headers=headers, params=dict(listing.query))
         if resp.status_code != 200:
             raise ValueError(f"HTTP {resp.status_code}")
         ids = tuple(dict.fromkeys(listing.parse(resp.json())))
     except (httpx.HTTPError, ValueError) as exc:
         logger.warning("model discovery failed for %s: %s; using the explicit mappings only", listing.url, exc)
         ids = ()
-    _DISCOVERED[key] = ids
+    _DISCOVERED[cache_key] = ids
     return list(ids)
 
 

@@ -60,7 +60,7 @@ class BedrockLLMProvider(HttpLlmProtocol):
     default_secret = SecretRef(name="bedrock")
 
     @classmethod
-    def model_listing(cls, api_base: str, key: str, params: dict[str, Any]) -> ModelListing:
+    def model_listing(cls, api_base: str, params: dict[str, Any]) -> ModelListing:
         raise ModelListingUnsupported(
             "Bedrock lists its models on the control-plane host (bedrock.<region>), not on the runtime host; "
             "map the model names"
