@@ -21,6 +21,8 @@ reconciling the release notes with the code and docs currently on that branch.
 
 ### Fixed
 
+- `--override '.mas.spec.agency.agents[id=<id>].count=N'` sets the number of agents of an agency entry. It was accepted and ignored: the overlay merge handed `count` to the agent instead of the entry. A count outside 1 to 256, or not an integer, is an error.
+
 - A run-wide `.infra` model-mapping override now reaches the LLM the agents use, and any run-wide `.infra` override is part of the trace-cache key. Before, `--override '.infra.spec.models.mappings.m=azure/gpt-4o'` changed the merged view only, so the model name went out as written (an HTTP 403 from a gateway), and changing the override skipped every run as cached and reported the old results. A portable cache (`trace_cache_portable`) still ignores the infra, and overrides under `.mas` or `.agent` are unchanged.
 - A failed model call over HTTP names the model and host it was sent to (`LLM request failed: HTTP 403 (model 'x' at host)`), read from the request, so a model name the endpoint does not serve is visible. The 401 and 403 hint now also says to map the model name under `models.mappings`. The response body is still never copied.
 - The Rolling Packages workflow and the release tag step name packages the way `scripts/version_manager.py` keys them (`mas-lab-component-bench`, not `bench`; `mas-lab`, not `lab`), so the rolling build stops failing with `KeyError: 'lab'`. An unknown package name is an error instead of a silent fallback; a test keeps the workflows and the script in step.

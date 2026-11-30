@@ -597,3 +597,41 @@ def test_agent_overlay_fixture_target_name_selects_one_mas_agent() -> None:
     )
 
     assert qa["spec"]["context"] == {"role": "selected", "environment": "staging"}
+
+
+_COUNT_MAS = {
+    "apiVersion": "mas/v1",
+    "kind": "MAS",
+    "metadata": {"name": "team"},
+    "spec": {
+        "agency": {
+            "agents": [
+                {"id": "lead", "ref": "agents/lead.yaml"},
+                {"id": "worker", "ref": "agents/worker.yaml", "count": 1},
+            ]
+        },
+        "workflow": {"entry": "lead", "nodes": [{"id": "lead", "role": "specialist", "delegates_to": ["worker"]}]},
+    },
+}
+
+
+@pytest.mark.parametrize("selector", ["[id=worker]", "[1]"])
+def test_override_sets_the_count_of_an_agency_entry(selector: str) -> None:
+    from mas.ctl.manifest.agency_groups import expand_agency_groups
+
+    out = apply_cli_overrides(_COUNT_MAS, (f".mas.spec.agency.agents{selector}.count=3",), root="mas")
+
+    rows = {row["id"]: row for row in out["spec"]["agency"]["agents"]}
+    assert rows["worker"]["count"] == 3 and rows["lead"].get("count") is None
+    assert [row["id"] for row in expand_agency_groups(out)["spec"]["agency"]["agents"]] == [
+        "lead",
+        "worker-1",
+        "worker-2",
+        "worker-3",
+    ]
+
+
+@pytest.mark.parametrize("value", ["0", "300", "two", "true"])
+def test_override_refuses_a_count_that_is_not_one_to_256(value: str) -> None:
+    with pytest.raises(ValueError, match="count"):
+        apply_cli_overrides(_COUNT_MAS, (f".mas.spec.agency.agents[id=worker].count={value}",), root="mas")

@@ -206,6 +206,25 @@ def _apply_agency_counts(rows: list[Any], counts: Any) -> list[Any]:
     return out
 
 
+# What an authored agency row says about itself besides its agent. ``count`` is not an Agent field, so a per-agent
+# patch that names it (``patch.agents.<id>.count``, ``--override '.mas.spec.agency.agents[id=<id>].count=3'``)
+# sets it on the row instead of being handed to the agent.
+_ROW_FIELDS = ("count",)
+
+
+def _apply_row_fields(row: dict[str, Any], agent_id: str, per_agent: dict[str, Any]) -> None:
+    """Set the agency-row fields a per-agent patch names on *row*; ``count`` must be a valid count."""
+    for key in _ROW_FIELDS:
+        if key not in per_agent:
+            continue
+        if key == "count":
+            try:
+                check_count(per_agent[key], agent_id)
+            except AgencyGroupError as error:
+                raise OverlayTargetError(f"patch.agents.{agent_id}.count: {error}") from error
+        row[key] = deepcopy(per_agent[key])
+
+
 def _merge_list_ops(
     existing: list[Any],
     incoming: Any,
@@ -762,7 +781,7 @@ def extract_mas_agent_patches(
                 raise OverlayTargetError(f"patch.agents.$entry resolved to {aid!r}, which is not in spec.agency.agents")
             continue
         _raise_if_legacy_transport(per_agent)
-        incoming = {k: v for k, v in per_agent.items() if k != "ref"}
+        incoming = {k: v for k, v in per_agent.items() if k != "ref" and k not in _ROW_FIELDS}
         if not incoming:
             continue
         if ref_based_only and not _is_ref_based_agency_row(target):
@@ -1196,8 +1215,9 @@ def merge_mas_overlay(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str
                 continue
             if "ref" in per_agent:
                 target["ref"] = deepcopy(per_agent["ref"])
+            _apply_row_fields(target, str(agent_id), per_agent)
             _raise_if_legacy_transport(per_agent)
-            incoming_patch = {k: v for k, v in per_agent.items() if k != "ref"}
+            incoming_patch = {k: v for k, v in per_agent.items() if k != "ref" and k not in _ROW_FIELDS}
             if _is_ref_based_agency_row(target):
                 _strip_form_a_extras(target)
             elif incoming_patch:
