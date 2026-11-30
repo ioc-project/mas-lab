@@ -22,6 +22,7 @@ reconciling the release notes with the code and docs currently on that branch.
 ### Fixed
 
 - `mas-lab benchmark run --scenario-id`, `--single-run` and `--limit-scenarios` (and the dry run with them) no longer stop with `design references unknown scenario` on an experiment with a `factorial` design: the count of items skipped by scenario now sees every declared scenario, as the plan does.
+- The note "Unable to resolve context window for model ...; using fallback 128000" is logged at info level (`-v`), not as a warning on every run with a model that has no declared context window.
 
 - `--override '.mas.spec.agency.agents[id=<id>].count=N'` sets the number of agents of an agency entry. It was accepted and ignored: the overlay merge handed `count` to the agent instead of the entry. A count outside 1 to 256, or not an integer, is an error.
 

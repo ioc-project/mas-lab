@@ -225,7 +225,7 @@ def resolve_output_limits(
         warning_key = name or "<unspecified>"
         if warning_key not in _WARNED_CONTEXT_MODELS:
             _WARNED_CONTEXT_MODELS.add(warning_key)
-            logger.warning(
+            logger.info(
                 "Unable to resolve context window for model %s; using fallback %d. "
                 "Set spec.models[].context_window or infra generation.context_window.",
                 warning_key,

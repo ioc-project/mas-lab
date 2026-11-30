@@ -90,10 +90,12 @@ def test_infra_context_window_override_precedes_catalog_but_not_agent_override()
     )
 
 
-def test_unknown_model_uses_context_fallback_with_warning(caplog) -> None:
+def test_unknown_model_uses_context_fallback_and_says_so_only_in_verbose_logs(caplog) -> None:
+    caplog.set_level(logging.INFO)
     limits = resolve_output_limits(_manifest(), model="custom-unlisted-context-model", env={})
     assert limits.context_window == 128000
-    assert "using fallback 128000" in caplog.text
+    notes = [r for r in caplog.records if "using fallback 128000" in r.getMessage()]
+    assert notes and all(r.levelno == logging.INFO for r in notes)
 
 
 def test_estimate_model_cost_uses_provider_cached_token_rate() -> None:
