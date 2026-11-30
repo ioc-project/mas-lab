@@ -14,6 +14,7 @@ from mas.ctl.infra.resolve import (
     bidirectional_pipeline_for,
     resolve_infra_refs,
 )
+from mas.ctl.session.bootstrap import _resolve_skills_state_dir
 from mas.ctl.validate import validate_file
 from mas.ctl.workspace.config import UserConfig, WorkspaceConfig
 from mas.runtime.engine.infra_pipeline import middleware_id
@@ -372,3 +373,25 @@ def test_explicit_local_tool_registry_overrides_implicit_defaults(tmp_path: Path
     local = infra.tool_server_registry["local"]
     assert local["tools_dir"] == "app-tools"
     assert local["skills_dir"] == "knowledge"
+
+
+def test_skills_state_dir_from_local_source_resolves_against_app_root(tmp_path: Path):
+    resolved = _resolve_skills_state_dir({"protocol": "local", "skills_state_dir": "run-state"}, tmp_path)
+    assert resolved == (tmp_path / "run-state").resolve()
+    absolute = tmp_path / "abs-state"
+    assert _resolve_skills_state_dir({"skills_state_dir": str(absolute)}, Path("/nowhere")) == absolute.resolve()
+
+
+def test_skills_state_dir_defaults_to_xdg_state_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state-home"))
+    expected = (tmp_path / "state-home" / "mas" / "skill-state").resolve()
+    assert _resolve_skills_state_dir({"protocol": "local"}, tmp_path) == expected
+    assert _resolve_skills_state_dir({"skills_state_dir": ""}, tmp_path) == expected
+
+
+def test_skills_state_dir_defaults_to_a_subfolder_of_the_run_folder(tmp_path: Path):
+    run = tmp_path / "run"
+    # no infra entry at all: the default needs no configuration
+    assert _resolve_skills_state_dir({}, tmp_path, run) == (run / "skill-state").resolve()
+    # an explicit infra value still wins over the run folder
+    assert _resolve_skills_state_dir({"skills_state_dir": "mine"}, tmp_path, run) == (tmp_path / "mine").resolve()

@@ -337,6 +337,11 @@ class SkillToolsPlugin(ToolContract):
                 content_parts.append(f"  <file>{r}</file>")
             content_parts.append("</skill_resources>")
         content_parts.append(f"\nSkill directory: {record.base_dir}")
+        agent_id = str(
+            getattr(ctx, "agent_id", "") or ""
+        )  # same probing as the ctx reads below: test doubles have none
+        if agent_id:
+            content_parts.append(f"Your agent id: {agent_id}")
         content_parts.append("</skill_content>")
 
         content = "\n".join(content_parts)

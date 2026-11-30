@@ -9,6 +9,8 @@ resource limits, and path traversal protection.
 from __future__ import annotations
 
 import logging
+import tempfile
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +34,13 @@ _MAX_TIMEOUT = 120
 
 
 class RunSkillScriptPlugin(ToolContract):
-    """ToolContract providing run_skill_script — executes bundled skill scripts."""
+    """ToolContract providing run_skill_script — executes bundled skill scripts.
+
+    A script runs with its working directory in ``<state_dir>/<session id>/``, never in the
+    skill folder, and sees that directory as ``MAS_SKILL_STATE_DIR`` and the skill folder as
+    ``MAS_SKILL_DIR``. ``state_dir`` is the infra ``skills_state_dir``; when the host gives none,
+    a temporary directory owned by this plugin instance is used.
+    """
 
     kernel_state = True  # reads the session's skill state: needs the live ctx
 
@@ -40,11 +48,15 @@ class RunSkillScriptPlugin(ToolContract):
         self,
         impl: str = "native",
         base_dir: str | Path | None = None,
+        state_dir: str | Path | None = None,
     ) -> None:
         super().__init__()
         self._impl = coerce_skill_impl(impl)
         self._base_dir = Path(base_dir).resolve() if base_dir else None
         self._local_backend_plugin: Any | None = None
+        self._state_root: Path | None = Path(state_dir).resolve() if state_dir else None
+        # Keys the session directory when the engine gives no session id: unique per plugin instance.
+        self._instance_key = uuid.uuid4().hex
 
     def list_tools(self) -> list[dict[str, Any]]:
         return [
@@ -64,7 +76,7 @@ class RunSkillScriptPlugin(ToolContract):
                         },
                         "script": {
                             "type": "string",
-                            "description": "Script filename (plain name, no path).",
+                            "description": "Script filename, e.g. hello.py or scripts/hello.py (no other path).",
                         },
                         "args": {
                             "type": "array",
@@ -103,6 +115,7 @@ class RunSkillScriptPlugin(ToolContract):
             return None
         ctx = kwargs.get("ctx")
         registry = getattr(ctx, "skill_registry", None)
+        session_id = str(ctx.session_id or "") if ctx is not None else ""
         backend_plugin = _backend_plugin_from_ctx(
             ctx,
             impl=self._impl,
@@ -127,10 +140,20 @@ class RunSkillScriptPlugin(ToolContract):
             registry=registry,
             backend_plugin=backend_plugin,
             stdin=stdin,
+            session_id=session_id,
         )
 
     def on_collect_tools(self, **_: Any) -> list[dict[str, Any]]:
         return self.list_tools()
+
+    def _session_dir(self, session_id: str) -> Path:
+        """``<state root>/<session id>``, created on first use. Two sessions never share a directory."""
+        if self._state_root is None:
+            self._state_root = Path(tempfile.mkdtemp(prefix="mas-skill-state-")).resolve()
+        key = session_id if session_id and Path(session_id).name == session_id and session_id not in (".", "..") else ""
+        session_dir = self._state_root / (key or self._instance_key)
+        session_dir.mkdir(parents=True, exist_ok=True)
+        return session_dir
 
     def _run_script(
         self,
@@ -142,6 +165,7 @@ class RunSkillScriptPlugin(ToolContract):
         registry: SkillRegistry | None,
         backend_plugin: Any | None,
         stdin: str = "",
+        session_id: str = "",
     ) -> dict[str, Any]:
         if not skill:
             return {"error": "skill is required"}
@@ -187,10 +211,17 @@ class RunSkillScriptPlugin(ToolContract):
         if not scripts_dir.is_dir():
             return {"error": f"Skill {skill!r} has no scripts/ directory"}
 
+        # Accept "scripts/<name>" as well as "<name>": one leading "scripts/" is stripped, then the guard.
+        script_name = script.removeprefix("scripts/")
         # Path traversal guard
-        script_path = guard_path_traversal(script, scripts_dir)
+        script_path = guard_path_traversal(script_name, scripts_dir)
         if script_path is None:
             return {"error": f"Invalid script name: {script!r} (must be plain filename, no path separators)"}
+
+        try:
+            session_dir = self._session_dir(session_id)
+        except OSError as exc:
+            return {"error": f"Cannot create the state directory for skill {skill!r}: {exc}"}
 
         if not script_path.is_file():
             available = sorted(p.name for p in scripts_dir.iterdir() if p.is_file())
@@ -217,9 +248,13 @@ class RunSkillScriptPlugin(ToolContract):
             result = run_script(
                 script_path=script_path,
                 args=args,
-                cwd=record.base_dir,
+                cwd=session_dir,
                 timeout=timeout,
-                env_extra=extra_env,
+                env_extra={
+                    **extra_env,
+                    "MAS_SKILL_DIR": str(record.base_dir),
+                    "MAS_SKILL_STATE_DIR": str(session_dir),
+                },
                 stdin=stdin,
             )
         except Exception as exc:

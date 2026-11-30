@@ -128,4 +128,4 @@ class RunSkillScriptSystemPlugin(InstanceSystemPlugin):
         )
 
     def make_instance(self, session: SessionContext | None) -> RunSkillScriptPlugin:
-        return RunSkillScriptPlugin()
+        return RunSkillScriptPlugin(state_dir=session.skills_state_dir if session else None)

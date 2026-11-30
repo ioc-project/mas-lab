@@ -72,6 +72,7 @@ Attach it with `--infra-ref` (or workspace `infra_refs`). For the tutorial agent
 | `host` / `port` | `127.0.0.1` / `9001` | Bind address when deploying the server. |
 | `tools_dir` | implicit local `tools/` | Directory of Tool manifests (`protocol: local`, or served on deployment). |
 | `skills_dir` | implicit local `skills/` | Skill directory (`protocol: local`). |
+| `skills_state_dir` | `skill-state` in the run folder, else `$XDG_STATE_HOME/mas/skill-state` | Skill script state (`protocol: local`). Each session's scripts run in `<skills_state_dir>/<session id>/`. |
 | `endpoint` | none | Alias for `url`. |
 | `headers` | `{}` | HTTP headers. Omit when the server needs no auth. Secret values are SecretRef objects (`{secret: NAME}`). A listed auth header cannot be a literal string. |
 | `timeout` | `30` | Per-call timeout in seconds (`read_timeout_seconds` on MCP). |
