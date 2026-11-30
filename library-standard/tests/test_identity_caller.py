@@ -34,8 +34,8 @@ from mas.library.standard.lib.identity.contract import (
     Verified,
     Verifier,
 )
-from mas.library.standard.testing.identity_scripted import IDENTITY_ID, Scripted
 from mas.runtime.boundary.obs.event_stream import EventStream, reset_event_stream, set_event_stream
+from mas.testkit.mocks.scripted import IDENTITY_ID, MockScripted
 
 AUD = {"protocol": "mcp", "target": "http://127.0.0.1:9"}
 FAR = 4102444800.0
@@ -158,14 +158,14 @@ async def test_a_scheme_that_waits_is_given_up_on_and_the_call_fails_closed() ->
 
 
 async def test_a_handshake_that_waits_is_bounded_too() -> None:
-    scripted = Scripted()
+    scripted = MockScripted()
 
     async def slow(ctx: Any) -> Evidence:
         await asyncio.sleep(5)
         return Evidence()
 
     scripted.handshake = slow  # type: ignore[method-assign]
-    from mas.library.standard.testing.identity_fakes import FakeChannel
+    from mas.testkit.mocks.identity import MockChannel
 
     ctx = {
         "record": "r",
@@ -173,7 +173,7 @@ async def test_a_handshake_that_waits_is_bounded_too() -> None:
         "audience": AUD,
         "task": "",
         "peer": {},
-        "channel": FakeChannel(),
+        "channel": MockChannel(),
         "now": 0.0,
     }
     with pytest.raises(IdentityError, match="unavailable:timeout"):
@@ -191,7 +191,7 @@ async def test_evidence_already_past_its_end_within_the_skew_is_expired() -> Non
 
 
 async def test_the_scheme_is_given_the_callers_clock_not_the_wall_clock() -> None:
-    scripted = Scripted([Evidence(headers={"x-a": "1"})])
+    scripted = MockScripted([Evidence(headers={"x-a": "1"})])
     await Caller("r", scripted, clock=lambda: 1234.5).present(_req())
     assert scripted.requests[0]["now"] == 1234.5 and scripted.requests[0]["record"] == "r"
 
@@ -233,7 +233,7 @@ async def test_the_cache_is_per_principal_and_per_identity() -> None:
 
 
 async def test_the_caller_names_the_identity_it_presents_or_leaves_the_choice_to_the_wallet() -> None:
-    scripted = Scripted([Evidence(headers={"x-a": "1"}), Evidence(headers={"x-a": "2"})])
+    scripted = MockScripted([Evidence(headers={"x-a": "1"}), Evidence(headers={"x-a": "2"})])
     caller = Caller("r", scripted)
     await caller.present(_req())
     await caller.present(_req(identity="scripted"))
@@ -257,10 +257,10 @@ async def test_a_revoked_from_any_wallet_operation_revokes_the_identity_and_tell
     wallet.delegate = _raises(refusal)  # type: ignore[method-assign]
     wallet.revoke = _raises(refusal)  # type: ignore[method-assign]
     if operation == "handshake":
-        scripted = Scripted(handshakes=[refusal])
+        scripted = MockScripted(handshakes=[refusal])
         caller = Caller("r", scripted)
         caller.on_revoked(told.append)
-        from mas.library.standard.testing.identity_fakes import FakeChannel
+        from mas.testkit.mocks.identity import MockChannel
 
         ctx = {
             "record": "r",
@@ -268,7 +268,7 @@ async def test_a_revoked_from_any_wallet_operation_revokes_the_identity_and_tell
             "audience": AUD,
             "task": "",
             "peer": {},
-            "channel": FakeChannel(),
+            "channel": MockChannel(),
             "now": 0.0,
         }
         with pytest.raises(IdentityError, match="revoked"):
@@ -336,7 +336,7 @@ async def test_a_challenge_is_checked_and_its_carry_keys_are_the_adapters() -> N
 
 
 async def test_an_inbound_the_peer_set_the_time_of_gets_the_callers_time() -> None:
-    scripted = Scripted(verified=Verified(subject="u", claims={}, source="other"))
+    scripted = MockScripted(verified=Verified(subject="u", claims={}, source="other"))
     await Caller("r", scripted, clock=lambda: 7.0).verify(Inbound(direction="request", protocol="a2a", now=99.0))
     assert scripted.inbounds[0]["now"] == 7.0
 
@@ -505,18 +505,18 @@ async def test_a_challenge_for_another_audience_is_not_answered() -> None:
 
 async def test_a_handshake_asks_the_wallets_selected_identity_and_refuses_headers() -> None:
     """Kills: a handshake that checks only the whole-wallet revocation, or drops a scheme's headers silently."""
-    from mas.library.standard.testing.identity_fakes import FakeChannel
+    from mas.testkit.mocks.identity import MockChannel
 
-    scripted = Scripted(handshakes=[Evidence(headers={"x": "1"})])
+    scripted = MockScripted(handshakes=[Evidence(headers={"x": "1"})])
     caller = Caller("r", scripted)
-    ctx: Any = {"record": "r", "principal": {}, "audience": AUD, "task": "", "peer": {}, "channel": FakeChannel()}
+    ctx: Any = {"record": "r", "principal": {}, "audience": AUD, "task": "", "peer": {}, "channel": MockChannel()}
     with pytest.raises(IdentityError, match="handshake_headers"):
         await caller.handshake(ctx)
-    other = Caller("r", Scripted(handshakes=[Evidence(meta={"a/b": 1})]))
+    other = Caller("r", MockScripted(handshakes=[Evidence(meta={"a/b": 1})]))
     other.notify_revoked(IDENTITY_ID)
     with pytest.raises(IdentityError, match="revoked"):
         await other.handshake(ctx)
-    named = Caller("r", Scripted(handshakes=[Evidence(meta={"a/b": 1})]))
+    named = Caller("r", MockScripted(handshakes=[Evidence(meta={"a/b": 1})]))
     named.notify_revoked("badge")
     assert (await named.handshake({**ctx, "identity": "someone-else"}))["meta"] == {"a/b": 1}
 
@@ -586,9 +586,9 @@ async def test_an_inbound_meta_a_peer_chose_is_bounded_before_a_verifier_reads_i
 
 async def test_a_handshake_does_not_answer_a_challenge_for_another_audience_or_a_malformed_one() -> None:
     """Kills: a handshake (A2A auth-required, MCP) that hands a peer's unchecked challenge to the scheme."""
-    from mas.library.standard.testing.identity_fakes import FakeChannel
+    from mas.testkit.mocks.identity import MockChannel
 
-    scripted = Scripted(handshakes=[Evidence(meta={"a/b": 1})] * 3)
+    scripted = MockScripted(handshakes=[Evidence(meta={"a/b": 1})] * 3)
     caller = Caller("r", scripted)
 
     def ctx(challenge: Any, wire: Any = None) -> Any:
@@ -598,7 +598,7 @@ async def test_a_handshake_does_not_answer_a_challenge_for_another_audience_or_a
             "audience": AUD,
             "task": "",
             "peer": {"challenge": challenge, "wire": wire},
-            "channel": FakeChannel(),
+            "channel": MockChannel(),
         }
 
     with pytest.raises(IdentityError, match="wrong_audience"):

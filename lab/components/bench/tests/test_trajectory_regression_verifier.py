@@ -1,3 +1,5 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
 import pytest
 from mas.lab.plots._trajectory_validator import validate_trajectory_dag
 from mas.lab.plots.multilevel_trajectory.dag import _build_dag
@@ -13,29 +15,17 @@ def test_regression_tool_name_leak():
     # Call 1: tool_a (0-2s)
     # Call 2: tool_b (0-2s)
     # We check if tool_b's TransNode has 'tool_b' and not 'tool_a'.
-    
+
     events = [
         {"timestamp": 0.0, "type": "execution_start", "call_id": "call_1"},
         {"timestamp": 2.0, "type": "execution_end", "call_id": "call_1"},
         {"timestamp": 0.0, "type": "execution_start", "call_id": "call_2"},
         {"timestamp": 2.0, "type": "execution_end", "call_id": "call_2"},
     ]
-    
+
     records = [
-        {
-            "call_id": "call_1",
-            "level": "agent",
-            "start_ts": 0.0,
-            "end_ts": 2.0,
-            "agent_id": "agent_1"
-        },
-        {
-            "call_id": "call_2",
-            "level": "agent",
-            "start_ts": 0.0,
-            "end_ts": 2.0,
-            "agent_id": "agent_2"
-        },
+        {"call_id": "call_1", "level": "agent", "start_ts": 0.0, "end_ts": 2.0, "agent_id": "agent_1"},
+        {"call_id": "call_2", "level": "agent", "start_ts": 0.0, "end_ts": 2.0, "agent_id": "agent_2"},
         {
             "call_id": "tool_1",
             "parent_call_id": "call_1",
@@ -57,10 +47,10 @@ def test_regression_tool_name_leak():
             "end_ts": 1.9,
         },
     ]
-    
+
     state_reg, lanes = _build_dag(records, events)
     issues = validate_trajectory_dag(state_reg, lanes)
-    
+
     # Check for errors in the validator
     for issue in issues:
         assert issue.severity != "error", f"Regression detected: {issue}"
@@ -76,7 +66,7 @@ def test_regression_tool_name_leak():
                         found_tool_a = True
                     if el.label == "tool_b":
                         found_tool_b = True
-    
+
     assert found_tool_a, "tool_a not found in lanes"
     assert found_tool_b, "tool_b not found in lanes"
 
@@ -111,7 +101,7 @@ def test_regression_join_nodes():
         {"timestamp": 5.0, "type": "execution_start", "call_id": "a3"},
         {"timestamp": 8.0, "type": "execution_end", "call_id": "a3"},
     ]
-    
+
     records = [
         {"call_id": "a1", "level": "agent", "start_ts": 0.0, "end_ts": 10.0, "agent_id": "a1"},
         {
@@ -149,9 +139,9 @@ def test_regression_join_nodes():
         {"call_id": "a2", "level": "agent", "start_ts": 1.0, "end_ts": 4.0, "agent_id": "a2", "parent_call_id": "d1"},
         {"call_id": "a3", "level": "agent", "start_ts": 5.0, "end_ts": 8.0, "agent_id": "a3", "parent_call_id": "d2"},
     ]
-    
+
     state_reg, lanes = _build_dag(records, events)
-    
+
     # Check if any JoinStateNode exists in the lanes
     found_join = False
     for lane in lanes:
@@ -160,7 +150,7 @@ def test_regression_join_nodes():
                 found_join = True
                 assert sorted(el.join_of) == ["a2", "a3"]
                 break
-    
+
     assert found_join, "No JoinStateNode found in lanes"
 
 

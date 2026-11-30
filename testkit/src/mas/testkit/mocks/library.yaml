@@ -1,0 +1,24 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The mock schemes a test or a tutorial can name. Not production schemes.
+apiVersion: mas/v1
+kind: Library
+
+name: testkit
+description: Mock implementations of MAS Lab contracts, for tests and tutorials.
+version: "0.0.1"
+
+module_base: mas.testkit.mocks
+
+types:
+  - identity_scheme
+
+plugins:
+  - type: identity_scheme
+    name: signed_badge
+    urn: mas.identity_scheme.signed_badge
+    module: mas.testkit.mocks.signed_badge
+    class: MockSignedBadge
+    description: >
+      Mock scheme for tests and tutorials, not a production scheme. The holder presents claims and an HMAC in one
+      header, the verifier checks them offline; the claims are its public facts.

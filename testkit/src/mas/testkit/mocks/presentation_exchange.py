@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""A reference presentation-exchange scheme: an in-process fake of a verifiable-presentation flow.
+"""A mock presentation-exchange scheme: an in-process mock of a verifiable-presentation flow.
 
 One scheme plays both roles so a test can wire a holder and a verifier with no network and no
 credential library:
@@ -21,7 +21,7 @@ replayed and wrongly bound nonces get one refusal; the audience is the verifier'
 presented token's; the algorithm is allow-listed; presentation and challenge are size-capped; errors carry no
 token text or claim value; a verifier with an empty policy refuses to start.
 
-Nonces come from a counter, never from randomness, so runs replay. This is a fake: the signature scheme
+Nonces come from a counter, never from randomness, so runs replay. This is a mock: the signature scheme
 and message shapes exist to exercise the interfaces, not to interoperate with anything.
 """
 
@@ -85,7 +85,7 @@ def sign_presentation(key: str, nonce: str, audience: str, claims: Mapping[str, 
     return hmac.new(key.encode(), message, hashlib.sha256).hexdigest()
 
 
-class PresentationExchange(IdentityScheme, Handshaker, Verifier, Describer, Revoker):
+class MockPresentationExchange(IdentityScheme, Handshaker, Verifier, Describer, Revoker):
     """Holder (``handshake``, ``present``) and verifier (``verify``) of a nonce-and-audience-bound presentation."""
 
     scheme: ClassVar[str] = "presentation_exchange"
@@ -132,7 +132,7 @@ class PresentationExchange(IdentityScheme, Handshaker, Verifier, Describer, Revo
         self._live: dict[str, OrderedDict[str, tuple[str, float]]] = {}
 
     @classmethod
-    def from_spec(cls, params: Mapping[str, Any]) -> PresentationExchange:
+    def from_spec(cls, params: Mapping[str, Any]) -> MockPresentationExchange:
         if validate(params, cls.PARAMS_SCHEMA):
             raise IdentityError("invalid", "params")
         audience = str(params.get("audience", ""))
@@ -151,7 +151,7 @@ class PresentationExchange(IdentityScheme, Handshaker, Verifier, Describer, Revo
         )
 
     def __repr__(self) -> str:
-        return f"PresentationExchange(audience={self._audience!r})"
+        return f"MockPresentationExchange(audience={self._audience!r})"
 
     # --- holder ---------------------------------------------------------------------------
 
@@ -309,7 +309,7 @@ class PresentationExchange(IdentityScheme, Handshaker, Verifier, Describer, Revo
         )
 
     async def revoke(self, ref: str) -> None:
-        """No issuer to tell in this fake: the holder stops presenting, and its public view says so."""
+        """No issuer to tell in this mock: the holder stops presenting, and its public view says so."""
         self._revoked = True
 
 
@@ -333,14 +333,14 @@ def unwrap_message(payload: str) -> tuple[str, str] | None:
 
 
 def submit_channel(
-    verifier: PresentationExchange, audience: str, *, session: str = "", now: float = 1_000_000.0
+    verifier: MockPresentationExchange, audience: str, *, session: str = "", now: float = 1_000_000.0
 ) -> _SubmitChannel:
     """A channel that hands a holder's submission to ``verifier`` as an inbound request."""
     return _SubmitChannel(verifier, audience, session, now)
 
 
 class _SubmitChannel:
-    def __init__(self, verifier: PresentationExchange, audience: str, session: str, now: float) -> None:
+    def __init__(self, verifier: MockPresentationExchange, audience: str, session: str, now: float) -> None:
         self._verifier = verifier
         self._audience = audience
         self._session = session

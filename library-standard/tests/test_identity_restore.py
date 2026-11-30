@@ -9,7 +9,6 @@ from pathlib import Path
 from mas.library.standard.lib.identity import holders
 from mas.library.standard.plugins.identity.guard import IdentityGuard
 from mas.library.standard.plugins.identity.layer import IdentityLayer
-from mas.library.standard.testing.identity_scripted import IDENTITY_ID, Scripted
 from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
 from mas.runtime.boundary.gov.policy import EgressIntentView
 from mas.runtime.driver.instance import RuntimeInstance
@@ -17,6 +16,7 @@ from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.session import ManifestRef, Session, SessionLineage
 from mas.runtime.state.registry import StateRegistry, plugin_map_name
+from mas.testkit.mocks.scripted import IDENTITY_ID, MockScripted
 
 
 class _Store:
@@ -106,7 +106,7 @@ def test_a_layer_built_after_the_session_binds_picks_up_a_pending_revocation() -
         identity="rec",
         scheme="scripted",
         params={},
-        schemes={"scripted": Scripted},
+        schemes={"scripted": MockScripted},
         agent_id="desk",
         holder_scope="run-1",
     )
@@ -122,7 +122,7 @@ def test_a_layer_of_another_run_is_not_declared_into_this_session() -> None:
         identity="rec",
         scheme="scripted",
         params={},
-        schemes={"scripted": Scripted},
+        schemes={"scripted": MockScripted},
         agent_id="desk",
         holder_scope="run-2",
     )

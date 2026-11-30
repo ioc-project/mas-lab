@@ -9,7 +9,8 @@ import dataclasses
 
 import pytest
 from mas.library.standard.lib.stack import Envelope, Layer, Stack, StackError
-from mas.library.standard.testing.layer_conformance import RecordingLower, check_layer
+from mas.testkit.contracts.layer import check_layer
+from mas.testkit.mocks.layer import MockLower
 
 
 class _Tag(Layer):
@@ -42,7 +43,7 @@ def test_a_layer_that_fails_to_stop_does_not_keep_the_layers_below_it_running():
             super().stop()
             raise RuntimeError("stuck")
 
-    stack = Stack([RecordingLower(), _Tag("a", log), _Fails("b", log)])
+    stack = Stack([MockLower(), _Tag("a", log), _Fails("b", log)])
     stack.start()
     with pytest.raises(RuntimeError, match="stuck"):
         stack.stop()
@@ -66,7 +67,7 @@ def test_envelope_is_immutable_and_with_merges():
 
 
 async def test_layers_run_top_down_and_lifecycle_is_bottom_first_then_top_first():
-    lower = RecordingLower()
+    lower = MockLower()
     log: list[str] = []
     a, b = _Tag("a", log), _Tag("b", log)
     stack = Stack([lower, a, b])
@@ -80,14 +81,14 @@ async def test_layers_run_top_down_and_lifecycle_is_bottom_first_then_top_first(
 
 
 def test_capabilities_are_the_or_merge_and_layers_cannot_remove_one():
-    lower = RecordingLower(unicast=True, e2e=True)
+    lower = MockLower(unicast=True, e2e=True)
     stack = Stack([lower, _Tag()])
     caps = stack.capabilities()
     assert caps["unicast"] and caps["e2e"] and not caps["group"]
 
 
 async def test_stack_stamps_a_child_traceparent_on_every_send_and_keeps_the_trace_id():
-    lower = RecordingLower()
+    lower = MockLower()
     stack = Stack([lower])
     parent = "00-" + "ab" * 16 + "-" + "cd" * 8 + "-01"
     await stack.asend(Envelope(headers={"traceparent": parent}))
@@ -99,7 +100,7 @@ async def test_stack_stamps_a_child_traceparent_on_every_send_and_keeps_the_trac
 
 
 def test_async_send_is_stamped_too():
-    lower = RecordingLower()
+    lower = MockLower()
     asyncio.run(Stack([lower]).asend(Envelope()))
     assert lower.seen[0].headers["traceparent"].startswith("00-")
 
@@ -110,11 +111,11 @@ def test_construction_rejects_bad_stacks():
     with pytest.raises(TypeError, match="not a Layer"):
         Stack([object()])
     with pytest.raises(TypeError, match="layer 1 .* not a Layer"):
-        Stack([RecordingLower(), object()])
+        Stack([MockLower(), object()])
     with pytest.raises(ValueError, match="bottom layer .* must be a transport"):
         Stack([_Tag()])
     with pytest.raises(ValueError, match="layer 1 .* is a transport"):
-        Stack([RecordingLower(), RecordingLower()])
+        Stack([MockLower(), MockLower()])
 
 
 async def test_unbound_layer_raises_and_tag_layer_conforms():

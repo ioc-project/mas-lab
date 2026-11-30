@@ -3,7 +3,7 @@
 """Pytest plugin for lab test trees: a ``mas-lab`` command run in-process leaves no secret store behind.
 
 The CLI installs its store and its settings for the whole process; each test starts and ends
-without them. The process resolver and hostenv are reset by ``mas.runtime.hostenv_pytest``.
+without them. The process resolver and hostenv are reset by ``mas.testkit.hostenv``.
 """
 
 from __future__ import annotations

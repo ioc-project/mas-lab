@@ -51,6 +51,7 @@ dev = [
     "pyarrow>=14.0",
     "hypothesis>=6.0",
     "mas-lab-library-ioa[slim]",
+    "mas-lab-testkit",
 ]
 
 [tool.uv.workspace]
@@ -65,6 +66,7 @@ members = [
     "library-ioa",
     "library-telemetry",
     "library-kg",
+    "testkit",
     "lab/components/core",
     "lab/components/bench",
     "lab/components/controller",
@@ -88,6 +90,7 @@ mas-lab-library-eval     = { workspace = true }
 mas-lab-library-ioa = { workspace = true }
 mas-lab-library-telemetry = { workspace = true }
 mas-lab-library-kg = { workspace = true }
+mas-lab-testkit = { workspace = true }
 mas-lab-component-core    = { workspace = true }
 mas-lab-component-bench   = { workspace = true }
 mas-lab-component-controller = { workspace = true }
@@ -103,12 +106,12 @@ select = ["E", "F", "B", "I"]
 
 [tool.pytest.ini_options]
 # deepeval ships a pytest plugin that imports the whole library (about 7s per pytest process); nothing here uses it
-addopts = '-p no:deepeval -p mas.runtime.hostenv_pytest -m "not functional and not perf"'
+addopts = '-p no:deepeval -m "not functional and not perf"'
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 # test-only helpers shared by several test trees (the in-process SLIM node); not part of any package
 pythonpath = ["tests/support"]
-testpaths = ["tests", "ctl/tests", "runtime/tests", "library-ioa/tests", "lab/components/controller/tests"]
+testpaths = ["tests", "ctl/tests", "runtime/tests", "library-ioa/tests", "testkit/tests", "lab/components/controller/tests"]
 markers = [
     "timeout: per-test timeout (pytest-timeout)",
     "functional: needs network, Docker or API keys; excluded from the default run (see tests/functional)",

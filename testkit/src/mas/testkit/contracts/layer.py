@@ -7,27 +7,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from mas.library.standard.lib.comm.capabilities import CAPABILITY_FLAGS, capability_set
+from mas.library.standard.lib.comm.capabilities import CAPABILITY_FLAGS
 from mas.library.standard.lib.stack import Envelope, Layer, StackError
-
-
-class RecordingLower(Layer):
-    """A bottom layer that records what it received and answers ``"ok"``."""
-
-    needs_lower = False
-
-    def __init__(self, answer: Any = "ok", **flags: bool) -> None:
-        super().__init__()
-        self.seen: list[Envelope] = []
-        self.answer = answer
-        self._flags = capability_set(**flags)
-
-    def capabilities(self) -> dict[str, bool]:
-        return dict(self._flags)
-
-    async def asend(self, envelope: Envelope) -> Any:
-        self.seen.append(envelope)
-        return self.answer
+from mas.testkit.mocks.layer import MockLower
 
 
 async def check_layer(make: Callable[[], Layer], *, lower_answer: Any = "ok", expect: Any = "ok") -> None:
@@ -45,7 +27,7 @@ async def check_layer(make: Callable[[], Layer], *, lower_answer: Any = "ok", ex
     else:
         raise AssertionError("an unbound layer must raise StackError on asend")
 
-    lower = RecordingLower(lower_answer, unicast=True, e2e=True)
+    lower = MockLower(lower_answer, unicast=True, e2e=True)
     layer = make()
     layer.bind(lower)
 
@@ -97,20 +79,3 @@ async def check_transport(
 
     layer.stop()
     layer.stop()
-
-
-class FailingLayer(Layer):
-    """A layer above the bottom that fails every send whose ``target`` is in ``targets``.
-
-    Test support for the error path: what a stack does when a layer raises.
-    """
-
-    def __init__(self, *, targets: tuple[str, ...] = (), message: str = "layer failed") -> None:
-        super().__init__()
-        self.targets = frozenset(targets)
-        self.message = message
-
-    async def asend(self, envelope: Envelope) -> Any:
-        if str(envelope.meta.get("target") or "") in self.targets:
-            raise StackError(self.message)
-        return await super().asend(envelope)

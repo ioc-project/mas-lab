@@ -12,7 +12,7 @@ from library_ioa.plugins.mcp.server import MCPToolServerFactory
 from library_ioa.plugins.mcp.server.inbound import InboundGate
 from mas.library.standard.lib.identity.principal import current_principal
 from mas.library.standard.plugins.identity.layer import IdentityLayer
-from mas.library.standard.testing.identity_signed_badge import BADGE_HEADER, sign_badge
+from mas.testkit.mocks.signed_badge import BADGE_HEADER, sign_badge
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.auth.provider import AccessToken
 from test_wiring_conversations import _open, _Probe

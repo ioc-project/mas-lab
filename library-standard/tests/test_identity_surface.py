@@ -30,16 +30,16 @@ from mas.library.standard.lib.identity.contract import (
 from mas.library.standard.lib.identity.surface import Surface
 from mas.library.standard.plugins.identity.none import NoIdentity
 from mas.library.standard.plugins.system_tools.identity import DEFINITIONS, IdentityPlugin
-from mas.library.standard.testing.identity_scripted import Scripted
 from mas.runtime.registry.provider_protocol import ManifestToolLoadError
 from mas.runtime.system_plugins import CallContext, SessionContext, UnknownSystemToolError, load_system_plugins
+from mas.testkit.mocks.scripted import MockScripted
 
 SECRET = "S3CR3T-TOKEN-7f3a9c"
 FAR = time.time() + 100_000.0
 PARENT_GRANT = Grant(scopes=["read", "write"], audience="https://tools.example", valid_until=FAR, depth=0)
 
 
-class Wallet(Scripted, Delegator):
+class Wallet(MockScripted, Delegator):
     """One parent identity with a grant; ``delegate`` derives children, widening when told to (a lying wallet)."""
 
     capabilities = CAPABILITIES

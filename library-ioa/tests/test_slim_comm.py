@@ -33,8 +33,8 @@ from library_ioa.plugins.slim.service import SlimService
 from mas.library.standard.lib.comm.headers import get_headers
 from mas.library.standard.lib.comm.payload import label_untrusted_peer
 from mas.library.standard.lib.stack import StackError, StackHandle
-from mas.library.standard.testing.agent_comm_checks import check_agent_comm
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext, inbound_send
+from mas.testkit.contracts.agent_comm import check_agent_comm
 
 FakeWorld = slim_fake.FakeWorld
 
@@ -1682,11 +1682,11 @@ async def test_a_slim_stack_passes_every_send() -> None:
 
 async def test_a_failing_layer_on_a_slim_stack_raises_and_no_frame_leaves() -> None:
     from mas.library.standard.lib.stack import StackSendError
-    from mas.library.standard.testing.layer_conformance import FailingLayer
+    from mas.testkit.mocks.layer import MockFailingLayer
 
     FakeWorld.reset()
     stack = _slim_stack(
-        lambda: FailingLayer(targets=("b",), message="b refused"), run_turn=lambda *_: asyncio.sleep(0, "ok")
+        lambda: MockFailingLayer(targets=("b",), message="b refused"), run_turn=lambda *_: asyncio.sleep(0, "ok")
     )
     a = stack.link("a")
     stack.link("b")

@@ -16,6 +16,7 @@ RUN pip install --no-cache-dir uv
 # build fails without the file. uv.lock pins every dependency, so the image holds what CI tested.
 COPY pyproject.toml uv.lock README.md ./
 COPY runtime/pyproject.toml runtime/
+COPY testkit/pyproject.toml testkit/
 COPY ctl/pyproject.toml ctl/
 COPY library-standard/pyproject.toml library-standard/
 COPY library-skills/pyproject.toml library-skills/
@@ -31,6 +32,7 @@ COPY lab/components/controller/pyproject.toml lab/components/controller/
 
 # Source trees
 COPY runtime/ runtime/
+COPY testkit/ testkit/
 COPY ctl/ ctl/
 COPY library-standard/ library-standard/
 COPY library-skills/ library-skills/

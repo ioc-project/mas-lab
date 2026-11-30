@@ -45,7 +45,7 @@ from typing import NamedTuple
 
 import pytest
 import yaml
-from mas.ctl.testing.scenario_commands import rewrite_command_for_v2 as _rewrite_command_for_v2
+from mas.testkit.ctl.scenario_commands import rewrite_command_for_v2 as _rewrite_command_for_v2
 
 # Set TUTORIAL_ONLINE=1 to include steps that require a live LLM / network.
 _ONLINE_MODE: bool = os.environ.get("TUTORIAL_ONLINE", "").strip().lower() in (

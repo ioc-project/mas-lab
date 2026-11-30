@@ -20,9 +20,9 @@ from identity_kit_bases import (
 )
 from mas.library.standard.lib.identity.contract import HandshakeContext, IdentityScheme, Inbound, PresentRequest
 from mas.library.standard.plugins.identity.none import NoIdentity
-from mas.library.standard.testing.identity_conformance import SchemeConformance
-from mas.library.standard.testing.identity_fakes import FakeChannel, make_request
-from mas.library.standard.testing.identity_scripted import Scripted
+from mas.testkit.contracts.identity import SchemeConformance
+from mas.testkit.mocks.identity import MockChannel, make_request
+from mas.testkit.mocks.scripted import MockScripted
 
 
 def _inbound(audience: str) -> Inbound:
@@ -46,7 +46,7 @@ class TestNoneConformance(SchemeConformance):
 
 
 class TestScriptedConformance(SchemeConformance):
-    """The double replays what it is given. It does not declare ``delegate``: it has no authority to narrow."""
+    """The mock replays what it is given. It does not declare ``delegate``: it has no authority to narrow."""
 
     sign_binds_request = False  # canned evidence: it signs nothing
 
@@ -54,7 +54,7 @@ class TestScriptedConformance(SchemeConformance):
         return _inbound(audience or AUD)
 
     def make_scheme(self) -> IdentityScheme:
-        return Scripted(
+        return MockScripted(
             [{"headers": {"authorization": "Bearer " + self.canary}, "valid_until": 1_000_100.0, "reusable": True}],
             handshakes=[{"meta": {"scripted/session": "s1"}}],
             signs=[{"headers": {"signature": "sig"}}],
@@ -72,7 +72,7 @@ class TestScriptedConformance(SchemeConformance):
             audience={"protocol": "mcp", "target": "t"},
             task="",
             peer={},
-            channel=FakeChannel(),
+            channel=MockChannel(),
             now=1_000_000.0,
         )
 

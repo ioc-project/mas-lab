@@ -21,10 +21,11 @@ from mas.library.standard.lib.stack.legacy import LinkLayer
 from mas.library.standard.plugins.agentcomm.local_group import LocalGroupAgentComm, LocalGroupFabric
 from mas.library.standard.plugins.agentcomm.stack import StackAgentComm
 from mas.library.standard.plugins.system_tools.send import SendTool
-from mas.library.standard.testing.layer_conformance import FailingLayer, RecordingLower, check_transport
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext
 from mas.runtime.boundary.agentcomm.routing import AgentCommRoute
 from mas.runtime.engine.tool_dispatch import aexecute_engine_tool
+from mas.testkit.contracts.layer import check_transport
+from mas.testkit.mocks.layer import MockFailingLayer, MockLower
 
 
 class _Redact(Layer):
@@ -47,7 +48,7 @@ def test_drop_headers_removes_keys_after_the_merge_and_ignores_case() -> None:
 
 
 async def test_a_redaction_layer_keeps_a_header_off_the_wire() -> None:
-    lower = RecordingLower()
+    lower = MockLower()
     await Stack([lower, _Redact()]).asend(Envelope(payload="x", headers={"authorization": "secret", "a": "1"}))
     sent = dict(lower.seen[-1].headers)
     assert "authorization" not in sent
@@ -97,7 +98,7 @@ def test_serve_wraps_the_handler_top_first_and_hands_the_chain_to_the_transport(
     stack.serve(lambda env: f"turn:{env.payload}")
     # what arrives is what a peer's same stack sent: framed by the top layer first, so the inner frame is outside
     assert wire.handler(Envelope(payload="inner(outer(hi))")) == "inner<outer<turn:hi>>"
-    assert Stack([_Wire(), FailingLayer()]).wraps_inbound is False
+    assert Stack([_Wire(), MockFailingLayer()]).wraps_inbound is False
 
 
 def test_a_link_without_serve_refuses_a_protocol_layer_above_it() -> None:
@@ -118,7 +119,7 @@ class _Registry:
         if binding.get("type") == "failing":
             if kind != "layer":
                 raise KeyError("failing")
-            return SimpleNamespace(load_class=lambda: FailingLayer)
+            return SimpleNamespace(load_class=lambda: MockFailingLayer)
         from mas.runtime.registry import get_registry
 
         return get_registry().resolve_spec(kind, binding)

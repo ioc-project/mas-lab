@@ -7,8 +7,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from mas.ctl.testing.cli_helpers import mas_lab_root
 from mas.ctl.validate import validate_file
+from mas.testkit.ctl.cli_helpers import mas_lab_root
 
 _RUNTIME_GLOBS: list[tuple[str, str]] = [
     ("**/agent.yaml", "agent"),

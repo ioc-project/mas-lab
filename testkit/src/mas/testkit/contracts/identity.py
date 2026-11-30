@@ -108,7 +108,7 @@ from mas.library.standard.lib.identity.rules import (
     validate,
 )
 from mas.library.standard.lib.identity.verifier_only import VerifierOnly
-from mas.library.standard.testing.identity_fakes import CANARY, FAKE_NOW, bound_secrets, make_request
+from mas.testkit.mocks.identity import CANARY, MOCK_NOW, bound_secrets, make_request
 
 _T = TypeVar("_T")
 
@@ -147,7 +147,7 @@ def forbid_wall_clock(*modules: str) -> Iterator[None]:
 
     Other callers (the event loop, logging, pytest) are unaffected, so a scheme that logs is not flagged. A clock read
     through ``datetime`` is not seen by this guard; the determinism checks (two fresh instances answer alike under a
-    fake ``now``) catch what it lets through.
+    mock ``now``) catch what it lets through.
     """
     real_time, real_ns = time.time, time.time_ns
 
@@ -245,7 +245,7 @@ class SchemeConformance:
     """Mixin of conformance checks. Every ``test_*`` method is one check."""
 
     canary: str = CANARY
-    #: Does the scheme sign what the request names? False only for a double that returns canned evidence.
+    #: Does the scheme sign what the request names? False only for a mock that returns canned evidence.
     sign_binds_request: bool = True
 
     # --- hooks ----------------------------------------------------------------------------
@@ -305,7 +305,7 @@ class SchemeConformance:
             {
                 "scopes": ["read", "write"],
                 "audience": PARENT_AUDIENCE,
-                "valid_until": FAKE_NOW + 3600.0,
+                "valid_until": MOCK_NOW + 3600.0,
                 "depth": 0,
             },
             {},
@@ -315,7 +315,7 @@ class SchemeConformance:
         """What the parent presented: a credential, plus ``grant`` when it is not empty."""
         out: Evidence = {
             "headers": {"authorization": "Bearer " + PARENT_CANARY},
-            "valid_until": FAKE_NOW + 3600.0,
+            "valid_until": MOCK_NOW + 3600.0,
         }
         if grant:
             out["grant"] = grant
@@ -375,7 +375,7 @@ class SchemeConformance:
     def _stamped(self, inbound: Inbound | None) -> Inbound:
         assert inbound is not None, "a hook that builds an inbound returned None"
         out = copy.deepcopy(inbound)
-        out.setdefault("now", FAKE_NOW)  # a harness sets it in production
+        out.setdefault("now", MOCK_NOW)  # a harness sets it in production
         return out
 
     def _requests(self) -> list[PresentRequest]:
@@ -427,7 +427,7 @@ class SchemeConformance:
         base = self.delegation(grant)
         assert base is not None, "declares delegate: implement delegation(grant), a valid request to derive an identity"
         out = cast(Delegation, copy.deepcopy(base))
-        out["now"] = FAKE_NOW
+        out["now"] = MOCK_NOW
         if self.needs_parent_evidence() and parent:
             out["parent_evidence"] = self.other_parent_evidence(grant) if other else self.parent_evidence(grant)
         return out

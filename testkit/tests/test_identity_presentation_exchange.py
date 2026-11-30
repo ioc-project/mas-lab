@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""The presentation-exchange double is a wallet and a verifier: the kit runs on it, and its refusals hold."""
+"""The presentation-exchange mock is a wallet and a verifier: the kit runs on it, and its refusals hold."""
 
 from __future__ import annotations
 
@@ -17,19 +17,19 @@ from mas.library.standard.lib.identity.contract import (
     Inbound,
     InteractionRequired,
 )
-from mas.library.standard.testing.identity_conformance import SchemeConformance
-from mas.library.standard.testing.identity_fakes import FAKE_NOW, FakeChannel, bound_secrets, make_request
-from mas.library.standard.testing.identity_presentation_exchange import (
+from mas.runtime.secrets.ref import SecretRef
+from mas.testkit.contracts.identity import SchemeConformance
+from mas.testkit.mocks.identity import MOCK_NOW, MockChannel, bound_secrets, make_request
+from mas.testkit.mocks.presentation_exchange import (
     MAX_LIVE_NONCES,
     MAX_PRESENTATION_CHARS,
     PRESENTATION_HEADER,
-    PresentationExchange,
+    MockPresentationExchange,
     sign_presentation,
     submit_channel,
     unwrap_message,
     wrap_message,
 )
-from mas.runtime.secrets.ref import SecretRef
 
 AUD = "https://verifier.example"
 KEY = SecretRef(name="pe-key")
@@ -54,21 +54,21 @@ def _inbound(headers: dict[str, str] | None = None, **extra: Any) -> Inbound:
         direction="request",
         headers=headers or {},
         audience={"protocol": "mcp", "target": AUD},
-        now=FAKE_NOW,
+        now=MOCK_NOW,
         session="s1",
     )
     out.update(extra)  # type: ignore[typeddict-item]
     return out
 
 
-def _challenge(verifier: PresentationExchange, **extra: Any) -> dict[str, Any]:
+def _challenge(verifier: MockPresentationExchange, **extra: Any) -> dict[str, Any]:
     with pytest.raises(ChallengeRequired) as asked:
         asyncio.run(verifier.verify(_inbound(**extra)))
     return dict(asked.value.challenge)
 
 
 def _answer(
-    holder: PresentationExchange, challenge: dict[str, Any], audience: str = AUD, **extra: Any
+    holder: MockPresentationExchange, challenge: dict[str, Any], audience: str = AUD, **extra: Any
 ) -> dict[str, Any]:
     """The inbound that carries the holder's presentation of ``challenge``."""
     shown = asyncio.run(
@@ -79,13 +79,13 @@ def _answer(
     return {"headers": shown["headers"], **extra}
 
 
-def _verify(verifier: PresentationExchange, **kw: Any) -> Any:
+def _verify(verifier: MockPresentationExchange, **kw: Any) -> Any:
     return asyncio.run(verifier.verify(_inbound(**kw)))
 
 
 class TestPresentationExchangeConformance(SchemeConformance):
     def make_scheme(self) -> IdentityScheme:
-        return PresentationExchange.from_spec(self.good_params())
+        return MockPresentationExchange.from_spec(self.good_params())
 
     def good_params(self) -> dict[str, Any]:
         return dict(PARAMS)
@@ -138,8 +138,8 @@ class TestPresentationExchangeConformance(SchemeConformance):
             audience={"protocol": "mcp", "target": AUD},
             task="",
             peer={"challenge": {"nonce": "n1", "audience": AUD, "requirements": ["group"]}},
-            channel=FakeChannel([{"session": "s-1"}]),
-            now=FAKE_NOW,
+            channel=MockChannel([{"session": "s-1"}]),
+            now=MOCK_NOW,
         )
 
 
@@ -147,14 +147,14 @@ class TestPresentationExchangeConformance(SchemeConformance):
 
 
 def test_a_holder_answers_a_challenge_and_the_verifier_admits_it() -> None:
-    verifier, holder = PresentationExchange.from_spec(PARAMS), PresentationExchange.from_spec(PARAMS)
+    verifier, holder = MockPresentationExchange.from_spec(PARAMS), MockPresentationExchange.from_spec(PARAMS)
     challenge = _challenge(verifier)
     verified = _verify(verifier, headers=_answer(holder, challenge)["headers"])
     assert verified["subject"] == "desk-member" and verified["claims"] == {"group": "infraadmin"}
 
 
 def test_a_message_is_wrapped_and_unwrapped_with_the_text_intact() -> None:
-    verifier, holder = PresentationExchange.from_spec(PARAMS), PresentationExchange.from_spec(PARAMS)
+    verifier, holder = MockPresentationExchange.from_spec(PARAMS), MockPresentationExchange.from_spec(PARAMS)
     challenge = _challenge(verifier)
     shown = asyncio.run(
         holder.present(
@@ -171,7 +171,7 @@ def test_a_message_is_wrapped_and_unwrapped_with_the_text_intact() -> None:
 
 
 def test_the_holder_declares_itself_per_protocol() -> None:
-    holder = PresentationExchange.from_spec(PARAMS)
+    holder = MockPresentationExchange.from_spec(PARAMS)
     mcp = asyncio.run(holder.present(make_request(protocol="mcp")))
     a2a = asyncio.run(holder.present(make_request(protocol="a2a")))
     other = asyncio.run(holder.present(make_request(protocol="http")))
@@ -189,14 +189,14 @@ def test_the_holder_declares_itself_per_protocol() -> None:
     ],
 )
 def test_a_holder_refuses_a_challenge_it_cannot_or_must_not_answer(peer: dict[str, Any], reason: str) -> None:
-    holder = PresentationExchange.from_spec(PARAMS)
+    holder = MockPresentationExchange.from_spec(PARAMS)
     with pytest.raises(IdentityError) as err:
         asyncio.run(holder.present(make_request(phase="challenge", target=AUD, peer=peer, request={"method": "x"})))
     assert err.value.reason == reason
 
 
 def test_a_pending_human_step_is_asked_before_the_answer() -> None:
-    holder = PresentationExchange.from_spec({**PARAMS, "pending_polls": 1})
+    holder = MockPresentationExchange.from_spec({**PARAMS, "pending_polls": 1})
     peer = {"challenge": {"nonce": "n", "audience": AUD, "requirements": ["group"]}}
     req = make_request(phase="challenge", target=AUD, peer=peer, request={"method": "x"})
     with pytest.raises(InteractionRequired):
@@ -205,7 +205,7 @@ def test_a_pending_human_step_is_asked_before_the_answer() -> None:
 
 
 def test_a_holder_does_not_sign_and_is_not_asked_for_another_identity() -> None:
-    holder = PresentationExchange.from_spec(PARAMS)
+    holder = MockPresentationExchange.from_spec(PARAMS)
     with pytest.raises(IdentityError) as err:
         asyncio.run(holder.present(make_request(phase="sign")))
     assert err.value.reason == "no_sign"
@@ -215,7 +215,7 @@ def test_a_holder_does_not_sign_and_is_not_asked_for_another_identity() -> None:
 
 
 def test_a_revoked_holder_stops_presenting_and_says_so() -> None:
-    holder = PresentationExchange.from_spec(PARAMS)
+    holder = MockPresentationExchange.from_spec(PARAMS)
     asyncio.run(holder.revoke("exchange"))
     assert asyncio.run(holder.describe("exchange"))["facts"]["revoked"] is True
     assert [i["status"] for i in holder.identities()] == ["revoked"]
@@ -231,9 +231,9 @@ def test_a_revoked_holder_stops_presenting_and_says_so() -> None:
 
 
 def test_a_handshake_sends_the_presentation_on_the_session_and_keeps_the_session_id() -> None:
-    verifier, holder = PresentationExchange.from_spec(PARAMS), PresentationExchange.from_spec(PARAMS)
+    verifier, holder = MockPresentationExchange.from_spec(PARAMS), MockPresentationExchange.from_spec(PARAMS)
     challenge = _challenge(verifier)
-    channel = submit_channel(verifier, AUD, session="s1", now=FAKE_NOW)
+    channel = submit_channel(verifier, AUD, session="s1", now=MOCK_NOW)
     evidence = asyncio.run(
         holder.handshake(
             HandshakeContext(
@@ -243,7 +243,7 @@ def test_a_handshake_sends_the_presentation_on_the_session_and_keeps_the_session
                 task="",
                 peer={"challenge": challenge},
                 channel=channel,
-                now=FAKE_NOW,
+                now=MOCK_NOW,
             )
         )
     )
@@ -251,8 +251,8 @@ def test_a_handshake_sends_the_presentation_on_the_session_and_keeps_the_session
 
 
 def test_a_handshake_the_verifier_does_not_admit_is_refused() -> None:
-    verifier, holder = PresentationExchange.from_spec(PARAMS), PresentationExchange.from_spec(PARAMS)
-    channel = submit_channel(verifier, AUD, session="s1", now=FAKE_NOW)
+    verifier, holder = MockPresentationExchange.from_spec(PARAMS), MockPresentationExchange.from_spec(PARAMS)
+    channel = submit_channel(verifier, AUD, session="s1", now=MOCK_NOW)
     with pytest.raises(IdentityError) as err:
         asyncio.run(
             holder.handshake(
@@ -263,7 +263,7 @@ def test_a_handshake_the_verifier_does_not_admit_is_refused() -> None:
                     task="",
                     peer={"challenge": {"nonce": "never-issued", "audience": AUD, "requirements": ["group"]}},
                     channel=channel,
-                    now=FAKE_NOW,
+                    now=MOCK_NOW,
                 )
             )
         )
@@ -301,7 +301,7 @@ def _forged(challenge: dict[str, Any], **changes: Any) -> str:
     ],
 )
 def test_a_forged_presentation_is_refused_with_one_closed_reason(changes: dict[str, Any], reason: str) -> None:
-    verifier = PresentationExchange.from_spec(PARAMS)
+    verifier = MockPresentationExchange.from_spec(PARAMS)
     challenge = _challenge(verifier)
     body = json.loads(_forged(challenge))
     body.update(changes)
@@ -314,14 +314,14 @@ def test_a_forged_presentation_is_refused_with_one_closed_reason(changes: dict[s
 
 @pytest.mark.parametrize("raw", ["not json", "[1, 2]", "x" * (MAX_PRESENTATION_CHARS + 1)])
 def test_a_presentation_that_is_not_a_bounded_object_is_refused(raw: str) -> None:
-    verifier = PresentationExchange.from_spec(PARAMS)
+    verifier = MockPresentationExchange.from_spec(PARAMS)
     with pytest.raises(IdentityError) as err:
         _verify(verifier, headers={PRESENTATION_HEADER: raw})
     assert err.value.reason in {"malformed", "too_large"}
 
 
 def test_a_nonce_is_spent_once_and_bound_to_its_caller_task_and_time() -> None:
-    verifier = PresentationExchange.from_spec(PARAMS)
+    verifier = MockPresentationExchange.from_spec(PARAMS)
     challenge = _challenge(verifier, task_id="t1")
     good = {PRESENTATION_HEADER: _forged(challenge)}
     with pytest.raises(IdentityError):  # another task
@@ -331,12 +331,12 @@ def test_a_nonce_is_spent_once_and_bound_to_its_caller_task_and_time() -> None:
     late = _challenge(verifier, task_id="t1")
     with pytest.raises(IdentityError):  # past the nonce's own life
         asyncio.run(
-            verifier.verify(_inbound({PRESENTATION_HEADER: _forged(late)}, task_id="t1", now=FAKE_NOW + 3600.0))
+            verifier.verify(_inbound({PRESENTATION_HEADER: _forged(late)}, task_id="t1", now=MOCK_NOW + 3600.0))
         )
 
 
 def test_a_caller_holds_a_few_live_nonces_and_the_oldest_goes_first() -> None:
-    verifier = PresentationExchange.from_spec(PARAMS)
+    verifier = MockPresentationExchange.from_spec(PARAMS)
     nonces = [_challenge(verifier)["nonce"] for _ in range(MAX_LIVE_NONCES + 1)]
     first = {"nonce": nonces[0]}
     with pytest.raises(IdentityError):
@@ -346,25 +346,25 @@ def test_a_caller_holds_a_few_live_nonces_and_the_oldest_goes_first() -> None:
 
 
 def test_the_verifier_needs_a_clock_a_policy_and_valid_params() -> None:
-    verifier = PresentationExchange.from_spec(PARAMS)
+    verifier = MockPresentationExchange.from_spec(PARAMS)
     with pytest.raises(IdentityError) as err:
         asyncio.run(
             verifier.verify(Inbound(direction="request", headers={}, audience={"protocol": "mcp", "target": AUD}))
         )
     assert err.value.reason == "no_clock"
     with pytest.raises(IdentityError) as err:
-        asyncio.run(PresentationExchange.from_spec({"key": KEY, "subject": "s"}).verify(_inbound()))
+        asyncio.run(MockPresentationExchange.from_spec({"key": KEY, "subject": "s"}).verify(_inbound()))
     assert err.value.reason == "not_a_verifier"
     with pytest.raises(IdentityError) as err:
-        PresentationExchange.from_spec({**PARAMS, "requirements": []})
+        MockPresentationExchange.from_spec({**PARAMS, "requirements": []})
     assert err.value.reason == "empty_policy"
     with pytest.raises(IdentityError):
-        PresentationExchange.from_spec({"key": KEY})
+        MockPresentationExchange.from_spec({"key": KEY})
     assert "audience" in repr(verifier) and STORE["pe-key"] not in repr(vars(verifier))
 
 
 def test_a_required_claim_value_is_checked_not_only_its_presence() -> None:
-    verifier = PresentationExchange.from_spec({**PARAMS, "require_values": {"group": "other"}})
+    verifier = MockPresentationExchange.from_spec({**PARAMS, "require_values": {"group": "other"}})
     challenge = _challenge(verifier)
     with pytest.raises(IdentityError) as err:
         _verify(verifier, headers={PRESENTATION_HEADER: _forged(challenge)})

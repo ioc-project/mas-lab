@@ -24,16 +24,12 @@ from mas.library.standard.plugins.agentcomm.layer import BoundLayer
 from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
 from mas.library.standard.plugins.agentcomm.stack import StackAgentComm
 from mas.library.standard.plugins.agentcomm.trace_context import TraceContextLayer
-from mas.library.standard.testing.agent_comm_checks import (
-    MemoryLink,
-    UnicastOnlyLink,
-    check_agent_comm,
-    make_unicast_mesh,
-)
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext
+from mas.testkit.contracts.agent_comm import check_agent_comm
+from mas.testkit.mocks.agent_comm import MockLink, MockUnicastLink, make_mock_mesh
 
 
-def _on_request(links: list[MemoryLink]):
+def _on_request(links: list[MockLink]):
     def _set(index: int, handler) -> None:
         links[index]._on_request = handler
 
@@ -41,17 +37,17 @@ def _on_request(links: list[MemoryLink]):
 
 
 async def test_check_agent_comm_against_memory_mesh() -> None:
-    links = make_unicast_mesh()
+    links = make_mock_mesh()
     await check_agent_comm(links, on_request=_on_request(links))
 
 
 async def test_check_agent_comm_against_stack_of_one() -> None:
-    links = make_unicast_mesh()
+    links = make_mock_mesh()
     await check_agent_comm([StackAgentComm(layers=[link]) for link in links], on_request=_on_request(links))
 
 
 async def test_check_agent_comm_against_trace_over_memory() -> None:
-    links = make_unicast_mesh()
+    links = make_mock_mesh()
     stacked = [StackAgentComm(layers=[link, TraceContextLayer()]) for link in links]
     await check_agent_comm(stacked, on_request=_on_request(links))
 
@@ -79,7 +75,7 @@ def test_layers_above_bottom_must_bind() -> None:
 
 
 async def test_stack_of_one_equals_the_layer() -> None:
-    links = make_unicast_mesh()
+    links = make_mock_mesh()
     inner = links[0]
     stacked = StackAgentComm(layers=[inner])
     assert (await stacked.asend("b", "hello")) == (await inner.asend("b", "hello"))
@@ -145,7 +141,7 @@ def test_declared_capabilities_read_from_plugin_classes() -> None:
 
 
 async def test_layer_ordering_top_sees_send_first() -> None:
-    links = make_unicast_mesh()
+    links = make_mock_mesh()
     order: list[str] = []
 
     class Probe:
@@ -165,7 +161,7 @@ async def test_layer_ordering_top_sees_send_first() -> None:
 
 
 def test_start_runs_once_per_layer() -> None:
-    links = make_unicast_mesh()
+    links = make_mock_mesh()
     deco = TraceContextLayer()
     stack = StackAgentComm(layers=[links[0], deco])
     stack.start()
@@ -209,7 +205,7 @@ def test_unguarded_link_start_and_stop_run_once() -> None:
 
 @pytest.mark.asyncio
 async def test_asend_parity() -> None:
-    links = make_unicast_mesh()
+    links = make_mock_mesh()
     stack = StackAgentComm(layers=[links[0]])
     assert await stack.asend("b", "hello") == (await stack.asend("b", "hello"))
     await check_agent_comm(links)
@@ -223,7 +219,7 @@ def test_getattr_does_not_recurse_on_private_names() -> None:
         _ = layer.missing
     assert getattr(layer, "x", None) is None
     assert not hasattr(layer, "x")
-    links = make_unicast_mesh()
+    links = make_mock_mesh()
     stack = StackAgentComm(layers=[links[0]])
     with pytest.raises(AttributeError):
         _ = stack._nope
@@ -281,7 +277,7 @@ async def test_stack_send_merges_ambient_hop_headers_before_the_child_stamp() ->
             seen.append(dict(headers) if isinstance(headers, dict) else {})
             return await super().asend(target, task, **kwargs)
 
-    links = make_unicast_mesh()
+    links = make_mock_mesh()
     stack = StackAgentComm(layers=[links[0], Capture()])
     parent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
     with bound_headers({"traceparent": parent, "baggage": "k=v", "tracestate": "vendor=1"}):
@@ -294,7 +290,7 @@ async def test_stack_send_merges_ambient_hop_headers_before_the_child_stamp() ->
 
 
 async def test_send_context_sender_comes_from_the_link() -> None:
-    links = make_unicast_mesh()
+    links = make_mock_mesh()
     seen: list[SendContext | None] = []
 
     class Capture(BoundLayer):
@@ -403,7 +399,7 @@ def test_send_context_deepcopy_and_pickle() -> None:
 
 
 def test_stack_starts_every_layer_even_if_top_does_not_forward() -> None:
-    links = make_unicast_mesh()
+    links = make_mock_mesh()
 
     class NoForward:
         def bind(self, lower: object) -> None:
@@ -443,7 +439,7 @@ def test_failed_start_can_be_retried() -> None:
 
 
 async def test_stack_rejects_bad_headers_at_the_link() -> None:
-    links = make_unicast_mesh()
+    links = make_mock_mesh()
     stack = StackAgentComm(layers=[links[0]])
     with pytest.raises(AgentCommError, match="control"):
         await stack.asend("b", "x", headers={"k": "v\n"})
@@ -624,21 +620,21 @@ async def test_local_agent_comm_still_sets_headers() -> None:
 
 
 def test_decorator_cannot_strip_flags() -> None:
-    class Groupish(MemoryLink):
+    class Groupish(MockLink):
         CAPABILITIES = capability_set(unicast=True, group=True)
 
         def capabilities(self) -> dict[str, bool]:
             return dict(self.CAPABILITIES)
 
-    peers: dict[str, MemoryLink] = {}
+    peers: dict[str, MockLink] = {}
     lower = Groupish("a", peers)
-    stack = StackAgentComm(layers=[lower, UnicastOnlyLink()])
+    stack = StackAgentComm(layers=[lower, MockUnicastLink()])
     assert stack.capabilities()["group"] is True
     assert stack.capabilities()["unicast"] is True
 
 
 async def test_check_agent_comm_custom_reply_prefix() -> None:
-    links = make_unicast_mesh()
+    links = make_mock_mesh()
 
     def handler(task: str, **_kw: object) -> str:
         return f"pong:{task}"
@@ -750,10 +746,10 @@ def test_a_link_is_found_before_a_layer_wherever_the_entry_sits() -> None:
 
 async def test_stack_takes_a_generic_layer_by_live_object() -> None:
     from mas.library.standard.lib.stack import StackSendError
-    from mas.library.standard.testing.layer_conformance import FailingLayer
+    from mas.testkit.mocks.layer import MockFailingLayer
 
     link = LocalAgentComm(lambda *_: asyncio.sleep(0, "ok"), agent_id="alice")
-    stack = StackAgentComm(layers=[link, FailingLayer(targets=("b",), message="b refused")])
+    stack = StackAgentComm(layers=[link, MockFailingLayer(targets=("b",), message="b refused")])
     assert (await stack.asend("c", "t")) == "ok"
     with pytest.raises(StackSendError, match="b refused"):
         await stack.asend("b", "t")

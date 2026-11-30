@@ -21,9 +21,9 @@ from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
 from mas.library.standard.plugins.agentcomm.local_group import LocalGroupAgentComm, LocalGroupFabric
 from mas.library.standard.plugins.agentcomm.stack import StackAgentComm
 from mas.library.standard.plugins.agentcomm.trace_context import TraceContextLayer
-from mas.library.standard.testing.agent_comm_checks import check_agent_comm
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext, inbound_send
 from mas.runtime.boundary.receive_api import Envelope
+from mas.testkit.contracts.agent_comm import check_agent_comm
 
 
 def _ack(task: str, **_kw: Any) -> str:

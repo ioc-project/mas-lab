@@ -9,6 +9,7 @@
   "free_threaded": {
     "version": "3.14t",
     "components": [
+      "testkit",
       "runtime",
       "ctl",
       "library-standard",

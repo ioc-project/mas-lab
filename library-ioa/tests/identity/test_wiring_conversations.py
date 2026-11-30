@@ -23,7 +23,7 @@ from library_ioa.plugins.a2a.server.executor import MasLabAgentExecutor
 from library_ioa.plugins.mcp.server import MCPToolServerFactory
 from mas.library.standard.lib.stack import conversation_id
 from mas.library.standard.plugins.identity.layer import IdentityLayer
-from mas.library.standard.testing.identity_signed_badge import BADGE_HEADER, sign_badge
+from mas.testkit.mocks.signed_badge import BADGE_HEADER, sign_badge
 from starlette.authentication import SimpleUser
 from wiring_builders import agent_card as _card
 from wiring_builders import key_ref

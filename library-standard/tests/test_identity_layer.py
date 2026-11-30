@@ -45,25 +45,25 @@ from mas.library.standard.plugins.identity.layer import (
     owner_key,
     reset_shared,
 )
-from mas.library.standard.testing.identity_fakes import FakeChannel, bound_secrets
-from mas.library.standard.testing.identity_scripted import Scripted
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError
 from mas.runtime.secrets import SecretRef
+from mas.testkit.mocks.identity import MockChannel, bound_secrets
+from mas.testkit.mocks.scripted import MockScripted
 
 
-class Plain(Scripted):
+class Plain(MockScripted):
     """Presents and handshakes; neither signs nor verifies."""
 
     scheme: ClassVar[str] = "plain"
     capabilities: ClassVar[frozenset[str]] = CAPABILITIES - {CAP_DELEGATE, CAP_SIGN, "verify"}
 
 
-class Signing(Scripted):
+class Signing(MockScripted):
     scheme: ClassVar[str] = "signing"
     capabilities: ClassVar[frozenset[str]] = CAPABILITIES - {CAP_DELEGATE}
 
 
-class Broken(Scripted):
+class Broken(MockScripted):
     scheme: ClassVar[str] = "broken"
 
     @classmethod
@@ -71,7 +71,7 @@ class Broken(Scripted):
         raise RuntimeError("canary-in-the-exception")
 
 
-SCHEMES = {"plain": Plain, "signing": Signing, "broken": Broken, "scripted": Scripted}
+SCHEMES = {"plain": Plain, "signing": Signing, "broken": Broken, "scripted": MockScripted}
 
 
 @pytest.fixture(autouse=True)
@@ -97,7 +97,7 @@ def make(scheme: str = "plain", evidence: list[Evidence] | None = None, **kw: An
     return IdentityLayer(identity="rec", scheme=scheme, params=params, schemes=SCHEMES, **kw)
 
 
-def scripted_of(layer: IdentityLayer) -> Scripted:
+def scripted_of(layer: IdentityLayer) -> MockScripted:
     return layer.caller.scheme  # type: ignore[return-value]
 
 
@@ -160,7 +160,7 @@ def test_the_registry_finds_a_scheme_by_name_and_not_an_unknown_one() -> None:
 
 
 def test_a_missing_secret_stops_the_start_with_one_value_free_event(events: list[dict[str, Any]]) -> None:
-    class Keyed(Scripted):
+    class Keyed(MockScripted):
         PARAMS_SCHEMA: ClassVar[Mapping[str, Any]] = {"type": "object"}
 
     with pytest.raises(AgentCommError, match="missing_secret"):
@@ -339,7 +339,7 @@ def test_a_refusal_is_kept_for_the_call_that_made_it_and_for_no_other() -> None:
 class Session(SessionInfo):
     def __init__(self, peer: Mapping[str, Any], replies: list[Any] | None = None) -> None:
         self.peer = peer
-        self.channel = FakeChannel(replies or [])
+        self.channel = MockChannel(replies or [])
 
     async def request(
         self, method: str, params: Mapping[str, Any], *, data_key: str | None = None

@@ -21,15 +21,15 @@ from mas.library.standard.lib.identity.contract import (
 )
 from mas.library.standard.lib.identity.requirements import GateConfigError
 from mas.library.standard.plugins.identity.gate import IdentityGate
-from mas.library.standard.testing.identity_scripted import Scripted
 from mas.runtime.boundary.gov.policy import EgressIntentView
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
+from mas.testkit.mocks.scripted import MockScripted
 
 REQ = {"get_fares": {"identity": "desk-badge", "require": [{"fact": "group", "equals": "infraadmin"}]}}
 
 
-class Wallet(Scripted):
+class Wallet(MockScripted):
     """A scripted wallet whose public views (or error) a test sets, with an optional delay; it holds one or two ids."""
 
     def __init__(

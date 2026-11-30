@@ -22,7 +22,6 @@ from mas.library.standard.plugins.stack.impair import (
     FailLayer,
     ReplayLayer,
 )
-from mas.library.standard.testing.layer_conformance import RecordingLower
 from mas.runtime.engine.tool_dispatch import IN_FLIGHT_TOOL, InFlightTool
 from mas.runtime.layers.lifecycle import Lifecycle
 from mas.runtime.layers.probe import ToolProber
@@ -30,6 +29,7 @@ from mas.runtime.layers.state import MemorySpecPort
 from mas.runtime.reliability.classes import CircuitOpenError, ClassifiedFailure, FailureClass
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn
+from mas.testkit.mocks.layer import MockLower
 
 
 def _llm() -> InvokeEngineIo:
@@ -315,8 +315,8 @@ async def test_retry_layer_wraps_previews_and_passes_other_kinds_through() -> No
 # ── impair layers ────────────────────────────────────────────────────────────
 
 
-def _bound(layer: Any) -> tuple[Any, RecordingLower]:
-    lower = RecordingLower()
+def _bound(layer: Any) -> tuple[Any, MockLower]:
+    lower = MockLower()
     layer.bind(lower)
     return layer, lower
 

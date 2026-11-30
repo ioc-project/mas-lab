@@ -46,7 +46,7 @@ SCANNED_FILES = [
     f"{STD}/plugins/agentcomm/stack.py",
     f"{STD}/plugins/agentcomm/local_group.py",
     f"{STD}/plugins/system_tools/send.py",
-    f"{STD}/testing/layer_conformance.py",
+    "testkit/src/mas/testkit/contracts/layer.py",
     f"{IOA}/a2a/layer.py",
     f"{IOA}/a2a/agent_comm.py",
     "ctl/src/mas/ctl/cli/chains.py",

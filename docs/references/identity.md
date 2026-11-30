@@ -74,7 +74,7 @@ those and nothing else.
 | Rules a host applies to what a scheme returns, and helpers for scheme authors (`validate`, `check_evidence`, ...) | `lib/identity/rules.py` |
 | The explicit "no identity" scheme `none` (a wallet of one that accepts everyone) | `library-standard`, plugin `identity_scheme/none` |
 | Base class for a server that only verifies (`VerifierOnly`) | `lib/identity/verifier_only.py` |
-| Conformance kit, fakes and a scripted double | `library-standard`, `testing/identity_*` |
+| Conformance kit and invariant checks (`mas.testkit.contracts.identity`), mock schemes (`mas.testkit.mocks`) | `testkit`, the `mas-lab-testkit` distribution |
 | Every other scheme (bearer, SPIFFE, DPoP, credentials, ...) | its own library |
 
 What a protocol adapter supports is the adapter's to declare, not the contract's: the `advertise` sections, the
@@ -127,7 +127,7 @@ a nonce, is single use and is bound to the audience.
 
 ## Conformance
 
-`SchemeConformance` (in `mas.library.standard.testing.identity_conformance`) is a mixin: subclass it, set `make_scheme`,
+`SchemeConformance` (in `mas.testkit.contracts.identity`) is a mixin: subclass it, set `make_scheme`,
 `good_params` and, for a secret, `secrets` (the kit binds them as the process secret store, so the scheme reveals the
 kit's canary), and pytest runs every check. A missing hook is a failed check, not a skipped one. The checks: the wallet
 lists value-free, unique identities and `select` names a listed one; `present` is deterministic and shows the identity it

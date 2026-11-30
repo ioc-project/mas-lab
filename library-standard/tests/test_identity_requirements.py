@@ -9,7 +9,7 @@ from mas.library.standard.lib.identity.contract import (
     PublicView,
 )
 from mas.library.standard.lib.identity.requirements import OPERATORS, evaluate_requirement
-from mas.library.standard.testing.identity_fakes import CANARY, FAKE_NOW
+from mas.testkit.mocks.identity import CANARY, MOCK_NOW
 
 VIEW = PublicView(facts={"grade": "gold", "calls": 40, "limits": {"depth": 3}, "flag": True, "scopes": ["read"]})
 
@@ -66,7 +66,7 @@ def test_a_reason_never_holds_an_operand_or_a_fact_value() -> None:
         assert reason and CANARY not in reason and "gold" not in reason and "40" not in reason
 
 
-NOW = FAKE_NOW
+NOW = MOCK_NOW
 
 
 def fresh(**facts):

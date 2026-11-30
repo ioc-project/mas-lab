@@ -25,19 +25,19 @@ from mas.library.standard.plugins.identity.http_auth import (
     parse_auth_params,
     task_of,
 )
-from mas.library.standard.testing.identity_scripted import Scripted
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.testkit.mocks.scripted import MockScripted
 
 RPC = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "echo"}}).encode()
 
 
-class Presents(Scripted):
+class Presents(MockScripted):
     """A wallet that presents and challenges but does not sign."""
 
     capabilities: ClassVar[frozenset[str]] = CAPABILITIES - {CAP_DELEGATE, CAP_SIGN}
 
 
-class Signs(Scripted):
+class Signs(MockScripted):
     """A wallet that also signs the request it presents for."""
 
     capabilities: ClassVar[frozenset[str]] = CAPABILITIES - {CAP_DELEGATE}

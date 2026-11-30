@@ -15,8 +15,8 @@ from mas.library.standard.lib.identity.principal import bind, current_principal
 from mas.library.standard.lib.stack import Layer, Stack
 from mas.library.standard.lib.stack.legacy import LinkLayer
 from mas.library.standard.plugins.identity.layer import IdentityLayer
-from mas.library.standard.testing.identity_presentation_exchange import PRESENTATION_HEADER, PresentationExchange
 from mas.runtime.aio import await_on_loop, new_thread
+from mas.testkit.mocks.presentation_exchange import PRESENTATION_HEADER, MockPresentationExchange
 from wiring_builders import a2a_stack, envelope, key_ref
 from wiring_servers import serve_a2a
 
@@ -34,7 +34,9 @@ class _Capture:
 
 
 async def _proof(challenge: dict[str, Any]) -> str:
-    holder = PresentationExchange.from_spec({"key": key_ref(KEY), "subject": "holder-1", "claims": {"tier": "gold"}})
+    holder = MockPresentationExchange.from_spec(
+        {"key": key_ref(KEY), "subject": "holder-1", "claims": {"tier": "gold"}}
+    )
     channel = _Capture()
     await holder.handshake(
         {
@@ -147,7 +149,9 @@ async def test_message_level_evidence_reaches_the_verifier_and_the_handler_gets_
         agent_id="srv-agent",
         audience={"protocol": "a2a", "target": AUD},
     )
-    holder = PresentationExchange.from_spec({"key": key_ref(KEY), "subject": "holder-1", "claims": {"tier": "gold"}})
+    holder = MockPresentationExchange.from_spec(
+        {"key": key_ref(KEY), "subject": "holder-1", "claims": {"tier": "gold"}}
+    )
     prompts: list[str] = []
 
     def handler(prompt: str, **_: Any) -> dict[str, str]:

@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Small fakes for identity tests: an in-session channel, a request builder and a bound secret."""
+"""Small mocks for identity tests: an in-session channel, a request builder and a bound secret."""
 
 from __future__ import annotations
 
@@ -24,10 +24,10 @@ from mas.runtime.secrets.store import SecretInfo
 CANARY = "canary-7d41f2e0-not-a-real-secret"
 
 #: The clock value tests use by default (``make_request``).
-FAKE_NOW = 1_000_000.0
+MOCK_NOW = 1_000_000.0
 
 
-class FakeChannel:
+class MockChannel:
     """A :class:`~mas.library.standard.lib.identity.contract.Channel` that records requests and answers from a queue."""
 
     def __init__(self, replies: Sequence[Mapping[str, Any] | Exception] = ()) -> None:
@@ -84,7 +84,7 @@ def make_request(
     task: str = "tools/call:search",
     actor: str = "agent-a",
     subject: str = "user-1",
-    now: float = FAKE_NOW,
+    now: float = MOCK_NOW,
     **extra: Any,
 ) -> PresentRequest:
     """A well-formed request. ``extra`` keys (identity, phase, peer, request, ...) are added as given."""

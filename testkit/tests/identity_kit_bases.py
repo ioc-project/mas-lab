@@ -39,13 +39,13 @@ from mas.library.standard.lib.identity.contract import (
 )
 from mas.library.standard.lib.identity.rules import check_narrowing, validate
 from mas.library.standard.lib.identity.verifier_only import VerifierOnly
-from mas.library.standard.testing.identity_conformance import SchemeConformance, run
-from mas.library.standard.testing.identity_fakes import CANARY, FAKE_NOW, FakeChannel, make_request
 from mas.runtime.secrets import SecretRef, current_resolver
+from mas.testkit.contracts.identity import SchemeConformance, run
+from mas.testkit.mocks.identity import CANARY, MOCK_NOW, MockChannel, make_request
 
 AUD = "https://tools.example"
 MAIN = "main"
-MAIN_GRANT: Grant = {"scopes": ["read", "write"], "valid_until": FAKE_NOW + 3600.0, "depth": 0}
+MAIN_GRANT: Grant = {"scopes": ["read", "write"], "valid_until": MOCK_NOW + 3600.0, "depth": 0}
 SCHEMA: Mapping[str, Any] = {
     "type": "object",
     "required": ["token"],
@@ -278,13 +278,13 @@ def make_kit(cls: type[Lean]) -> SchemeConformance:
         def delegation(self, grant: Grant) -> Delegation:
             return Delegation(
                 identity=MAIN,
-                grant={"scopes": ["read"], "valid_until": FAKE_NOW + 300.0, "depth": 1},
+                grant={"scopes": ["read"], "valid_until": MOCK_NOW + 300.0, "depth": 1},
                 principal={"actor": "agent-a", "subject": "user-1"},
                 audience={"protocol": "mcp", "target": AUD},
             )
 
         def widening_grant(self) -> Grant:
-            return {"scopes": ["read", "admin"], "valid_until": FAKE_NOW + 300.0, "depth": 1}
+            return {"scopes": ["read", "admin"], "valid_until": MOCK_NOW + 300.0, "depth": 1}
 
         def make_handshake_context(self) -> HandshakeContext | None:
             if cls.kit_no_handshake_context:
@@ -295,8 +295,8 @@ def make_kit(cls: type[Lean]) -> SchemeConformance:
                 audience={"protocol": "mcp", "target": AUD},
                 task="",
                 peer={},
-                channel=FakeChannel(),
-                now=FAKE_NOW,
+                channel=MockChannel(),
+                now=MOCK_NOW,
             )
 
         def make_sign_request(self) -> PresentRequest | None:
