@@ -75,7 +75,9 @@ def raise_clean(error: AgentCommError) -> NoReturn:
 
 
 def _service_id(name: str) -> str:
-    cleaned = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in str(name)).strip("-")
+    """The label of a node connection. The SLIM bindings accept only letters, digits and '-' in it (an agent id such
+    as ``risk_assessment`` made them panic), and it is a local label, so any other character becomes '-'."""
+    cleaned = "".join(ch if ch.isascii() and ch.isalnum() or ch == "-" else "-" for ch in str(name)).strip("-")
     return cleaned or "slim-link"
 
 
