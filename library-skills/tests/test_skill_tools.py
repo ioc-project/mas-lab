@@ -81,6 +81,19 @@ def test_activate_skill_returns_body(tmp_path: Path):
     assert result["chunk"]["section_id"] == "skills/activated/my-skill"
 
 
+def test_activate_skill_tells_the_agent_its_id(tmp_path: Path):
+    reg, _ = _registry_with_skill(tmp_path)
+    ctx = _FakeCtx(reg)
+    ctx.agent_id = "searcher-2"
+    result = SkillToolsPlugin().on_execute_tool("activate_skill", {"name": "my-skill"}, ctx=ctx)
+    assert "Your agent id: searcher-2" in result["content"]
+    # an engine that has no agent id adds no line
+    assert (
+        "Your agent id"
+        not in SkillToolsPlugin().on_execute_tool("activate_skill", {"name": "my-skill"}, ctx=_FakeCtx(reg))["content"]
+    )
+
+
 def test_activate_skill_strips_frontmatter(tmp_path: Path):
     reg, _ = _registry_with_skill(tmp_path)
     plugin = SkillToolsPlugin()

@@ -119,3 +119,8 @@ properties:
   skills_dir:
     type: string
     description: Local skill directory for protocol local.
+  skills_state_dir:
+    type: string
+    description: >
+      Directory for skill script state, for protocol local. Each session runs its skill
+      scripts in <skills_state_dir>/<session id>/. Unset means a skill-state folder inside the run's folder, and the XDG state root's mas/skill-state when there is no run. Relative paths resolve against the app root.

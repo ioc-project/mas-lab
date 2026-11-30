@@ -609,6 +609,9 @@ mas-ctl chat agent.yaml \
 
 `standard:local-tools` is implicitly merged into infra for every run.
 It provides `tools_dir: tools` and `skills_dir: skills`, relative to the app root.
+Skill scripts run with the working directory `skills_state_dir/<session id>/`
+(default: `skill-state` in the run's folder; without a run, the XDG state root's `mas/skill-state`), not the skill folder.
+A script finds its own folder through `MAS_SKILL_DIR` and its session directory through `MAS_SKILL_STATE_DIR`.
 Override either path with another `ToolServerRegistry` entry that uses `protocol: local`.
 A consumed non-local `usage: connect` server replaces the implicit local
 provider. A usable server whose protocol has no provider is an error.
@@ -670,6 +673,7 @@ It sets only the required connection fields, and runtime defaults supply the opt
 | `host` / `port` | `127.0.0.1:9001` | Listener address for `usage: listen` |
 | `tools_dir` | `tools` | Tool manifest directory (`protocol: local`, or served when deploying) |
 | `skills_dir` | `skills` | Skill directory (`protocol: local`) |
+| `skills_state_dir` | `skill-state` in the run folder, else `$XDG_STATE_HOME/mas/skill-state` | Skill script state (`protocol: local`). Each session's scripts run in `<skills_state_dir>/<session id>/`; relative paths resolve against the app root |
 | `command` / `args` / `env` / `cwd` | none | stdio process |
 | `headers` | `{}` | Omit unless auth is needed. Secrets: a SecretRef (listed HTTP auth headers cannot be a literal string) |
 | `timeout` | `30` | Per-call timeout (seconds) |

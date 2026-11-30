@@ -43,6 +43,7 @@ from mas.runtime.driver.instance import RuntimeInstance
 from mas.runtime.driver.mocks import AutoCtxAssembler
 from mas.runtime.engine.tools import is_control_tools_enabled, is_spawn_subagent_enabled, spawn_subagent_params
 from mas.runtime.spec.checkpoint import parse_checkpoint_policy
+from mas.runtime.xdg import mas_state_root
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +114,8 @@ class InstantiationOptions:
     engine: Any | None = None
     runtime_refs_cli: tuple[str, ...] = ()
     events_file: str | None = None
+    # The folder of a lab or benchmark run: what the run keeps beside its traces, such as the state of skill scripts.
+    run_dir: Path | None = None
     model_override: str | None = None
     parent_default_model: str | None = None
     experiment_default_model: str | None = None
@@ -235,6 +238,7 @@ def instantiate_runtime(
     )
     tools_dir = _resolve_local_resource_dir(local_source.get("tools_dir", "tools"), skill_base)
     skills_dir = _resolve_local_resource_dir(local_source.get("skills_dir", "skills"), skill_base)
+    skills_state_dir = _resolve_skills_state_dir(local_source, skill_base, options.run_dir)
     skill_cfg = _resolve_skill_plugin_config(
         options.agent_manifest,
         default_base_dir=skills_dir,
@@ -462,6 +466,7 @@ def instantiate_runtime(
             auto_inject_scripts=skill_cfg.auto_inject_scripts,
             tools_dir=tools_dir,
             skills_dir=skill_cfg.base_dir or skills_dir,
+            skills_state_dir=skills_state_dir,
             overlay_providers=_overlay_providers_from_manifest(
                 options.agent_manifest,
                 options.resolved_infra,
@@ -618,6 +623,20 @@ def _apply_manifest_context(
 def _resolve_local_resource_dir(value: Any, app_root: Path) -> Path:
     path = Path(str(value or ".")).expanduser()
     return path.resolve() if path.is_absolute() else (app_root / path).resolve()
+
+
+def _resolve_skills_state_dir(local_source: dict[str, Any], app_root: Path, run_dir: Path | None = None) -> Path:
+    """``skills_state_dir`` of the local tool source, which needs no infra file to be set.
+
+    Unset means ``skill-state`` inside the run's folder when the host gives one (a lab or benchmark run, so the state is
+    kept with the run), and otherwise the XDG state root's ``skill-state``.
+    """
+    value = local_source.get("skills_state_dir")
+    if value is None or str(value).strip() == "":
+        if run_dir is not None:
+            return (Path(run_dir).resolve() / "skill-state").resolve()
+        return (mas_state_root() / "skill-state").resolve()
+    return _resolve_local_resource_dir(value, app_root)
 
 
 def _resolve_skill_plugin_config(

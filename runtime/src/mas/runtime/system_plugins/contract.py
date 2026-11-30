@@ -70,6 +70,7 @@ class SessionContext:
     hitl_contract: Any = None
     user_io_contract: Any = None
     skills_dir: Path | None = None
+    skills_state_dir: Path | None = None
     auto_inject_scripts: bool = False
     wrap_system_tool: Any = None
 

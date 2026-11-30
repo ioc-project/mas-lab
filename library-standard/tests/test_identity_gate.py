@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from collections.abc import Iterator, Mapping
 from typing import Any
@@ -219,9 +220,16 @@ def test_a_revocation_mid_run_is_seen_by_the_next_refresh() -> None:
 
 def test_stale_and_missing_views_fail_closed() -> None:
     """Kills: an allow on an empty cache; a max age that is not enforced."""
-    wallet = Wallet({"group": "infraadmin"})
-    gate, clock, _ = rig(wallet, max_age_s=10, refresh_after_s=1000)
-    assert decide(gate)[2] == "gate_stale"  # nothing was read yet: blocked, the refresh it kicked fills the view
+    release = threading.Event()
+
+    class Held(Wallet):
+        async def describe(self, ref: str) -> PublicView:
+            await asyncio.to_thread(release.wait)
+            return await super().describe(ref)
+
+    gate, clock, _ = rig(Held({"group": "infraadmin"}), max_age_s=10, refresh_after_s=1000)
+    assert decide(gate)[2] == "gate_stale"  # nothing was read yet: blocked; describe is still held
+    release.set()
     gate.settle()
     assert decide(gate)[0] is GovDecision.ALLOW
     clock.now += 11  # older than max_age_s, and not old enough to refresh
