@@ -931,6 +931,16 @@ async def test_reply_routes_between_agents_on_one_service() -> None:
     assert seen == [("b", "hello")]
 
 
+async def test_an_agent_id_with_an_underscore_joins_the_node() -> None:
+    """The bindings reject '_' in a connection label; an id such as ``risk_assessment`` must still link."""
+    FakeWorld.reset()
+    seen: list[tuple[str, str]] = []
+    desk = _replying_desk(seen)
+    a = desk.link("sre")
+    desk.link("risk_assessment")
+    assert (await a.asend("risk_assessment", "check")) == "ok:risk_assessment:check"
+
+
 def test_each_agent_has_its_own_app_name() -> None:
     FakeWorld.reset()
     desk = _desk()

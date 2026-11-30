@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import datetime
 import random
+import re
 import time
 import uuid
 from collections import defaultdict, deque
@@ -370,6 +371,9 @@ class FakeApp:
 
 class FakeService:
     def __init__(self, name: str, world: FakeWorld | None = None) -> None:
+        # The real bindings panic on anything but letters, digits and '-' in a service name.
+        if not re.fullmatch(r"[A-Za-z0-9-]+", str(name)):
+            raise SlimError(f"Invalid service name: InvalidCharacter({name!r})")
         self.name = name
         self.world = world or FakeWorld.default()
         self.connected = False
