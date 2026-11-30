@@ -4,17 +4,23 @@
 
 from __future__ import annotations
 
+from mas.library.standard.plugins.design_patterns.adversarial_debate import DeterministicAdversarialDebatePlugin
 from mas.library.standard.plugins.design_patterns.cot import CotPlugin
 from mas.library.standard.plugins.design_patterns.introspection import IntrospectionPlugin
 from mas.library.standard.plugins.design_patterns.linear import DeterministicLinearPlugin
 from mas.library.standard.plugins.design_patterns.moderated_rounds import ModeratedRoundsPlugin
+from mas.library.standard.plugins.design_patterns.orchestrated_rounds import DeterministicOrchestratedRoundsPlugin
 from mas.library.standard.plugins.design_patterns.parallel import DeterministicParallelPlugin
 from mas.library.standard.plugins.design_patterns.plan_execute import PlanExecutePlugin
 from mas.library.standard.plugins.design_patterns.react import ReactPlugin
 from mas.library.standard.plugins.design_patterns.single import DeterministicSingleAgentPlugin
 from mas.library.standard.plugins.design_patterns.single_pass import SinglePassPlugin
+from mas.library.standard.plugins.design_patterns.staged_debate import DeterministicStagedDebatePlugin
 from mas.library.standard.plugins.design_patterns.state_machine import StateMachinePlugin
+from mas.library.standard.plugins.design_patterns.supervised import DeterministicSupervisedPlugin
 from mas.library.standard.plugins.design_patterns.tree_of_thoughts import TreeOfThoughtsPlugin
+from mas.library.standard.plugins.design_patterns.verifier import DeterministicVerifierPlugin
+from mas.library.standard.plugins.design_patterns.voting import DeterministicVotingPlugin
 from mas.runtime.kernel.orchestrator import RuntimeKernel
 from mas.runtime.kernel.state import DpState
 from mas.runtime.schema.egress import RequestCtxAssembly
@@ -30,6 +36,12 @@ _PLUGINS = (
     DeterministicLinearPlugin,
     DeterministicParallelPlugin,
     DeterministicSingleAgentPlugin,
+    DeterministicVotingPlugin,
+    DeterministicStagedDebatePlugin,
+    DeterministicAdversarialDebatePlugin,
+    DeterministicOrchestratedRoundsPlugin,
+    DeterministicSupervisedPlugin,
+    DeterministicVerifierPlugin,
     StateMachinePlugin,
     ModeratedRoundsPlugin,
 )

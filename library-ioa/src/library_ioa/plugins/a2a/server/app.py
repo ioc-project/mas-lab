@@ -72,7 +72,8 @@ _TERMINAL_TASK_STATES = {
 
 
 class _A2ARequestHandler(DefaultRequestHandler):
-    def _validate_required_extensions(self, context: Any) -> None:
+    def _reject_missing_required_extensions(self, context: Any) -> None:
+        # a2a-sdk 1.4.0 stores a bool on ``_validate_required_extensions``; keep this check under another name.
         required = {extension.uri for extension in self._agent_card.capabilities.extensions if extension.required}
         missing = required - context.requested_extensions
         if missing:
@@ -95,7 +96,7 @@ class _A2ARequestHandler(DefaultRequestHandler):
             raise ContentTypeNotSupportedError()
 
     async def on_message_send(self, params: Any, context: Any):
-        self._validate_required_extensions(context)
+        self._reject_missing_required_extensions(context)
         self._reject_unsupported_part_media(params.message)
         self._emit_received(params)
         try:
@@ -107,7 +108,7 @@ class _A2ARequestHandler(DefaultRequestHandler):
         return result
 
     async def on_message_send_stream(self, params: Any, context: Any):
-        self._validate_required_extensions(context)
+        self._reject_missing_required_extensions(context)
         self._reject_unsupported_part_media(params.message)
         self._emit_received(params)
         try:

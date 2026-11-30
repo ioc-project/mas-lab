@@ -158,22 +158,30 @@ class _DeterministicBase(DesignPatternPlugin):
         return delegate_tool_name(agent_id)
 
     @staticmethod
-    def _replies(run: RunLedger, since: int) -> dict[str, DelegateReply]:
-        """The last reply of each delegate in the rows after ledger seq ``since``, by agent, in call order.
+    def _transcript(run: RunLedger, since: int) -> list[DelegateReply]:
+        """Every delegate reply in the rows after ledger seq ``since``, in call order.
 
         A row is attributed by the delegate tool it answers (``row.tool_name``), never by position, and keeps
-        the kernel's outcome: an answer, a failure or a refusal.
+        the kernel's outcome: an answer, a failure or a refusal. An agent that spoke twice appears twice.
         """
         rows = sorted((r for r in run.events if r.seq > since), key=lambda r: r.correlation_id)
-        out: dict[str, DelegateReply] = {}
+        out: list[DelegateReply] = []
         for row in rows:
             if row.response_kind not in ("TOOL_RESULT", "ERROR"):
                 continue
             agent = parse_delegate_tool_name(row.tool_name)
             if agent is None:
                 continue
-            out.pop(agent, None)
-            out[agent] = DelegateReply(agent=agent, text=row.text.strip(), outcome=row.outcome)
+            out.append(DelegateReply(agent=agent, text=row.text.strip(), outcome=row.outcome))
+        return out
+
+    @classmethod
+    def _replies(cls, run: RunLedger, since: int) -> dict[str, DelegateReply]:
+        """The last reply of each delegate in the rows after ledger seq ``since``, by agent, in call order."""
+        out: dict[str, DelegateReply] = {}
+        for reply in cls._transcript(run, since):
+            out.pop(reply.agent, None)
+            out[reply.agent] = reply
         return out
 
     @staticmethod
