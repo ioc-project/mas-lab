@@ -31,6 +31,7 @@ from mas.library.standard.plugins.llm.thinking import (
 from mas.runtime.contracts.content_types import MediaStore
 from mas.runtime.engine.llm_reasoning import ReasoningSettings, sanitize_assistant_message
 from mas.runtime.engine.llm_request import apply_sampling_payload, merge_extra_body, sampling_settings_from_entry
+from mas.runtime.registry.llm_model_discovery import ModelListing
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 from mas.runtime.reliability.classify import provider_failure
 from mas.runtime.secrets.ref import SecretRef
@@ -55,6 +56,16 @@ class AnthropicLLMProvider(HttpLlmProtocol):
     provider_id = "anthropic"
     kind = "anthropic"
     default_api_base = "https://api.anthropic.com/v1"
+
+    @classmethod
+    def model_listing(cls, api_base: str, key: str, params: dict[str, Any]) -> ModelListing:
+        # The list is paged (20 by default): ask for the largest page.
+        return ModelListing(
+            url=f"{api_base.rstrip('/')}/models",
+            headers={**({"x-api-key": key} if key else {}), "anthropic-version": _ANTHROPIC_VERSION},
+            query={"limit": "1000"},
+        )
+
     default_secret = SecretRef(name="anthropic")
 
     def _auth_header(self) -> tuple[str, str]:

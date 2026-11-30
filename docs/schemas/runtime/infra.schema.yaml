@@ -257,9 +257,16 @@ properties:
         additionalProperties: true
         properties:
           allowed:
-            type: array
-            items:
-              type: string
+            description: >
+              Model ids this leaf serves. The string "*" (same as ["*"]) asks the endpoint's
+              GET {api_base}/models once per process and claims the discovered ids; a short name is then
+              resolved to the discovered id. An empty list makes the leaf the default owner of every model.
+            oneOf:
+              - type: array
+                items:
+                  type: string
+              - type: string
+                enum: ["*"]
           available:
             type: array
             description: "LLMLocal alias for allowed model list."

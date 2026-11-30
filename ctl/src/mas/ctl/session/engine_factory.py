@@ -183,9 +183,11 @@ def resolve_model_name(
     if leaves:
         from mas.runtime.registry.llm_provider_registry import (
             canonical_model_name,
+            discover_wildcard_leaves,
             leaf_for_model,
         )
 
+        discover_wildcard_leaves(leaves)
         leaf = leaf_for_model(raw, leaves, default=llm_proxy)
         return canonical_model_name(raw, leaf)
     return str(mappings.get(raw, raw))

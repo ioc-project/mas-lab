@@ -41,6 +41,7 @@ reconciling the release notes with the code and docs currently on that branch.
 
 ### Added
 
+- An LLMProxy leaf with `models.allowed: "*"` (or `["*"]`) discovers the models its endpoint serves once per process, asking it the way its `protocol` does (OpenAI-compatible kinds including `openresponses`, `anthropic`, `gemini` and `azure` on a `/openai/v1` endpoint; `vertex` and `bedrock` cannot list and say so), and a short model name no mapping covers resolves to the discovered id (exact id, then whole path segment or a dated/versioned stem; several matches are an error). A failed discovery logs a warning and keeps the explicit mappings. See `docs/manifests/infra.md`.
 - A scenario's infra files can name the run's own fixtures and the run variables (`${fixture.<name>.url}`, `${run.key}`), filled in per run after its fixtures are up, so a tool server or an identity row reaches the instance of its own run. See `docs/manifests/environment.md`.
 - Scenarios can declare `infra_refs`: the infra files their runs load instead of the workspace ones, so scenarios that differ in tool-server or identity rows run in one experiment. See `docs/manifests/experiment.md`.
 - World events: a trigger's action can use `${experiment.id}`, `${scenario.id}`, `${item.id}`, `${run.id}`, `${run.attempt}` and `${run.key}`, so one action can name the run it fires for when runs share a service. See `docs/manifests/environment.md`.
