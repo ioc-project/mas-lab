@@ -1323,3 +1323,28 @@ def test_a_run_restored_into_a_new_plugin_at_every_step_finishes_as_without_a_re
     child = _work(pattern="deterministic_linear", agents=["billing", "outage"])
     child["states"]["work"]["params"] = {"handoff": "{answer}"}
     assert _restored_each_step(child, lambda a, t: f"{a}<{t}>") == "outage<billing<the task>>"
+
+
+# --- matches, end fail -------------------------------------------------------------
+
+
+def test_matches_is_a_regular_expression_found_anywhere_in_the_text() -> None:
+    scope = {"out": {"text": "CONTINUE, too early to stop"}}
+    assert matches({"out.text": {"matches": "(?i)STOP"}}, scope) and not matches(
+        {"out.text": {"matches": "^STOP"}}, scope
+    )
+    assert not matches({"out.missing": {"matches": "x"}}, scope)
+    with pytest.raises(MachineError, match="not a regular expression"):
+        matches({"out.text": {"matches": "("}}, scope)
+
+
+def test_an_end_with_fail_fails_its_region() -> None:
+    region = _region("billing")
+    region["states"]["end"] = {"run": "end", "fail": True, "result": "gave up on {last.text}"}
+    out = json.loads(_run(_Engine(), **_fan(r=region, s=_region("outage"))))
+    assert (
+        out["ok"] is False and out["regions"]["r"]["detail"] == "gave up on billing done" and out["regions"]["s"]["ok"]
+    )
+    table = _fan(r=_region("billing"))
+    table["states"]["end"] = {"run": "end", "result": "x", "fail": "yes"}
+    assert any("fail must be true or false" in p for p in validate_definition(table))
