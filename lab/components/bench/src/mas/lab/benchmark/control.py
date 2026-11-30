@@ -323,53 +323,31 @@ def next_runs(
     handle: BatchHandle | None = None,
     runs: list[PlannedRun] | None = None,
     scores: dict[str, float] | None = None,
-    strategy: str = "remaining",
-    keep_fraction: float = 0.5,
+    strategy: str | None = None,
+    keep_fraction: float | None = None,
     keep_n: int | None = None,
+    params: dict[str, Any] | None = None,
 ) -> list[PlannedRun]:
-    """The next runs, from an explicit pool or from *handle*.
+    """The next runs, chosen by the ``run_selector`` plugin named *strategy* (the default selector when ``None``).
 
-    ``remaining`` returns the pool (a batch's incomplete runs). ``successive_halving`` keeps the best-scoring
-    scenarios of the pool; ``score_driven`` keeps those at or above the median score.
-    ``scores`` must name every scenario in the pool: guessing a score for a missing
-    one would silently rank it.
+    The pool is *runs*, or the runs of *handle*: a selector with ``pool == "incomplete"``
+    (the default) gets the batch's unfinished runs, the others get every planned run,
+    since ranking needs every scenario. ``params`` go to the selector; ``keep_fraction``
+    and ``keep_n`` are the older spelling of two params and are passed only to a selector
+    that takes them. ``scores`` maps scenario ids to scores.
     """
-    name = str(strategy or "remaining").strip().lower()
-    remaining = name in {"remaining", "incomplete", ""}
+    from mas.lab.benchmark.execution.roles import SelectContext, resolve_run_selector
+
+    selector = resolve_run_selector(strategy)
+    merged = dict(params or {})
+    for key, value in (("keep_fraction", keep_fraction), ("keep_n", keep_n)):
+        if value is not None and key in selector.PARAM_NAMES:
+            merged.setdefault(key, value)
+    selector.validate_params(merged)
     if runs is not None:
         pool = list(runs)
     elif handle is not None:
-        # Ranking needs every scenario of the batch, not only the ones still unfinished.
-        pool = incomplete_runs(handle) if remaining else list(handle.runs)
+        pool = incomplete_runs(handle) if selector.pool == "incomplete" else list(handle.runs)
     else:
         raise ValueError("next_runs needs runs or a batch")
-    if remaining:
-        return pool
-    if name not in {"successive_halving", "score_driven", "score"}:
-        raise ValueError(f"unknown next_runs strategy {strategy!r}")
-    grouped: dict[str, list[PlannedRun]] = {}
-    for run in pool:
-        grouped.setdefault(run.scenario_id, []).append(run)
-    if not grouped:
-        return []
-    missing = sorted(sid for sid in grouped if sid not in (scores or {}))
-    if missing:
-        raise ValueError(f"no score for scenario(s) {missing}; scores cover {sorted(scores or {})}")
-    ranking = {sid: float(scores[sid]) for sid in grouped}
-    ordered = sorted(grouped, key=lambda sid: (-ranking[sid], sid))
-    if name == "successive_halving":
-        if keep_n is not None:
-            if int(keep_n) < 1:
-                raise ValueError("keep_n must be >= 1")
-            n_keep = min(int(keep_n), len(ordered))
-        else:
-            frac = float(keep_fraction)
-            if not 0.0 < frac <= 1.0:
-                raise ValueError("keep_fraction must be in (0, 1]")
-            n_keep = max(1, int(round(len(ordered) * frac)))
-        kept = set(ordered[:n_keep])
-    else:
-        values = sorted(ranking.values())
-        median = values[len(values) // 2]
-        kept = {sid for sid, score in ranking.items() if score >= median}
-    return [run for run in pool if run.scenario_id in kept]
+    return selector.select(pool, SelectContext(dict(scores or {}), merged))

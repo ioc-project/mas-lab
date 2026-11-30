@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Lab role contracts: generator, scheduler, executor, retrier, analyzer.
+"""Lab role contracts: generator, scheduler, executor, retrier, run selector, analyzer.
 
 Each role is a small Protocol with no knowledge of the others. They meet only in
 :class:`PlannedRun` (what to run) and in the results tree (what ran), both of which have a
@@ -148,6 +148,35 @@ class Retrier(Protocol):
 
 
 @dataclass(frozen=True)
+class SelectContext:
+    """Inputs a run selector receives: scores by scenario id and its own params."""
+
+    scores: Mapping[str, float] = field(default_factory=dict)
+    params: dict[str, Any] = field(default_factory=dict)
+
+
+class RunSelector(Protocol):
+    """Chooses which runs come next from a pool of planned runs (a pipeline's ``next_runs``).
+
+    Pure: the same pool, scores and params give the same runs. ``pool`` says what the host
+    hands over for a batch: ``"incomplete"`` (the runs without a complete result) or
+    ``"all"`` (every planned run, for a selector that ranks scenarios). ``PARAM_NAMES`` lists
+    the params the selector takes, so a step may pass its legacy settings without
+    breaking a selector that takes none. The one with ``DEFAULT = True`` is used when a
+    pipeline names none.
+    """
+
+    plugin_id: str
+    DEFAULT: bool
+    pool: str
+    PARAM_NAMES: frozenset[str]
+
+    def validate_params(self, params: dict[str, Any]) -> None: ...
+
+    def select(self, pool: list[PlannedRun], ctx: SelectContext) -> list[PlannedRun]: ...
+
+
+@dataclass(frozen=True)
 class AnalysisContext:
     """Inputs an analyzer receives: where the results are and what was planned."""
 
@@ -213,6 +242,19 @@ def resolve_scenario_generator(plugin_id: str) -> ScenarioGenerator:
 
 def resolve_scheduler(plugin_id: str) -> Scheduler:
     return resolve_role_plugin("scheduler", plugin_id)
+
+
+def resolve_run_selector(plugin_id: str | None = None) -> RunSelector:
+    """A run selector by registered name; ``None`` or empty is the one that declares ``DEFAULT = True``."""
+    name = str(plugin_id or "").strip()
+    if name:
+        return resolve_role_plugin("run_selector", name)
+    registry = get_registry()
+    for known in sorted(registry.list_names("run_selector")):
+        plugin = resolve_role_plugin("run_selector", known)
+        if getattr(plugin, "DEFAULT", False) and plugin.plugin_id == known:
+            return plugin
+    raise ValueError(f"no default run selector registered; registered: {sorted(registry.list_names('run_selector'))}")
 
 
 def resolve_executor(plugin_id: str) -> Executor:

@@ -15,10 +15,14 @@ from mas.lab.benchmark.execution.roles import (
     DesignContext,
     PlannedRun,
     ScheduleContext,
+    SelectContext,
 )
 from mas.library.lab.plugins.analyzers.native import NativeAnalyzer
 from mas.library.lab.plugins.executors.native import NativeExecutor
 from mas.library.lab.plugins.retriers.native import NativeRetrier
+from mas.library.lab.plugins.run_selectors.remaining import RemainingSelector
+from mas.library.lab.plugins.run_selectors.score_driven import ScoreDrivenSelector
+from mas.library.lab.plugins.run_selectors.successive_halving import SuccessiveHalvingSelector
 from mas.library.lab.plugins.scenario_generators.cartesian import CartesianGenerator
 from mas.library.lab.plugins.scenario_generators.coupled import CoupledGenerator
 from mas.library.lab.plugins.scenario_generators.factorial import FactorialGenerator
@@ -47,6 +51,8 @@ def test_no_param_plugins_refuse_params() -> None:
         CoverageScheduler(),
         DepthScheduler(),
         AsGeneratedScheduler(),
+        RemainingSelector(),
+        ScoreDrivenSelector(),
         NativeExecutor(),
         NativeAnalyzer(),
     ):
@@ -193,3 +199,45 @@ def test_analyzer_counts_complete_error_and_missing_runs_per_scenario(tmp_path: 
     }
     assert report["incomplete"] == sorted([runs[1].id, runs[2].id])
     assert json.loads((tmp_path / "analysis" / "summary.json").read_text(encoding="utf-8")) == report
+
+
+# -- run selectors --------------------------------------------------------------------------------
+
+
+def _pool() -> list[PlannedRun]:
+    return [PlannedRun(sid, {"id": "a"}, 0) for sid in ("s0", "s1", "s2", "s3")]
+
+
+SCORES = {"s0": 0.1, "s1": 0.9, "s2": 0.5, "s3": 0.7}
+
+
+def _kept(selector, **params) -> list[str]:
+    return [r.scenario_id for r in selector.select(_pool(), SelectContext(SCORES, params))]
+
+
+def test_remaining_keeps_the_pool_and_asks_for_the_unfinished() -> None:
+    assert RemainingSelector().pool == "incomplete"
+    assert _kept(RemainingSelector()) == ["s0", "s1", "s2", "s3"]
+
+
+def test_successive_halving_keeps_the_best_by_fraction_or_count() -> None:
+    selector = SuccessiveHalvingSelector()
+    assert selector.pool == "all"
+    assert _kept(selector) == ["s1", "s3"]  # half by default, in pool order
+    assert _kept(selector, keep_fraction=0.25) == ["s1"]
+    assert _kept(selector, keep_n=3) == ["s1", "s2", "s3"]
+    assert _kept(selector, keep_n=9) == ["s0", "s1", "s2", "s3"]
+    for bad in ({"keep_n": 0}, {"keep_fraction": 0}, {"keep_fraction": 1.5}, {"x": 1}):
+        with pytest.raises(ValueError):
+            selector.validate_params(bad)
+
+
+def test_score_driven_keeps_at_or_above_the_median() -> None:
+    assert _kept(ScoreDrivenSelector()) == ["s1", "s3"]  # upper median of four scores is 0.7
+
+
+def test_ranking_selectors_refuse_an_unscored_scenario_and_accept_an_empty_pool() -> None:
+    for selector in (SuccessiveHalvingSelector(), ScoreDrivenSelector()):
+        with pytest.raises(ValueError, match="no score for scenario"):
+            selector.select(_pool(), SelectContext({"s0": 1.0}, {}))
+        assert selector.select([], SelectContext({}, {})) == []

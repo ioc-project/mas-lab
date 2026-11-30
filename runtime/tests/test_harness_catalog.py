@@ -53,7 +53,7 @@ def test_related_state_sandbox_are_library_not_boundary() -> None:
     assert "secret_store" in LIBRARY_TYPES
     assert "scenario_generator" in LIBRARY_TYPES
     assert "scheduler" in LIBRARY_TYPES
-    assert {"executor", "retrier", "analyzer"} <= LIBRARY_TYPES
+    assert {"executor", "retrier", "run_selector", "analyzer"} <= LIBRARY_TYPES
     assert "activation" in LIBRARY_TYPES
     assert classify_plugin_type("related_state") == "library"
     assert classify_plugin_type("execute_sandbox") == "library"
@@ -67,6 +67,7 @@ def test_related_state_sandbox_are_library_not_boundary() -> None:
     assert classify_plugin_type("scheduler") == "library"
     assert classify_plugin_type("executor") == "library"
     assert classify_plugin_type("retrier") == "library"
+    assert classify_plugin_type("run_selector") == "library"
     assert classify_plugin_type("analyzer") == "library"
     with pytest.raises(UnknownBoundarySlotError):
         assert_boundary_slot("related_state")

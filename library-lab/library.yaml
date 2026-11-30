@@ -37,6 +37,7 @@ types:
   - scheduler
   - executor
   - retrier
+  - run_selector
   - analyzer
 
 plugins:
@@ -471,6 +472,27 @@ plugins:
     name: native
     module: mas.library.lab.plugins.retriers.native
     class: NativeRetrier
+
+  - type: run_selector
+    name: remaining
+    module: mas.library.lab.plugins.run_selectors.remaining
+    class: RemainingSelector
+  - type: run_selector
+    name: incomplete
+    module: mas.library.lab.plugins.run_selectors.remaining
+    class: RemainingSelector
+  - type: run_selector
+    name: successive_halving
+    module: mas.library.lab.plugins.run_selectors.successive_halving
+    class: SuccessiveHalvingSelector
+  - type: run_selector
+    name: score_driven
+    module: mas.library.lab.plugins.run_selectors.score_driven
+    class: ScoreDrivenSelector
+  - type: run_selector
+    name: score
+    module: mas.library.lab.plugins.run_selectors.score_driven
+    class: ScoreDrivenSelector
 
   - type: analyzer
     name: native
