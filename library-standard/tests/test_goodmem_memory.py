@@ -100,6 +100,45 @@ def test_write_waits_for_index_and_verifies_replayed_seed(monkeypatch):
         backend.write_memory("semantic", {**FACT, "content": "Changed"})
 
 
+@pytest.mark.parametrize("source", [None, ""])
+def test_write_serializes_objects_in_key_order_and_defaults_source(monkeypatch, source):
+    def serve(request):
+        body = json.loads(request.content)
+        assert body["originalContent"] == '{"a": {"1": 1, "y": 2}, "b": 3}'
+        assert body["metadata"] == {"mas_key": "f004", "source": "manual"}
+        return httpx.Response(201, json=memory())
+
+    backend = mock_server(monkeypatch, serve)
+    content = {"b": 3, "a": {"y": 2, 1: 1}}
+    assert backend.write_many([{**FACT, "content": content, "source": source}]) == ["f004"]
+
+
+@pytest.mark.parametrize("stored_source", [None, ""])
+def test_replay_of_older_json_seed(monkeypatch, stored_source):
+    original = b'{"z": 2, "a": {"y": true, "x": 1}}'
+    stored = {
+        **memory(),
+        "originalContent": base64.b64encode(original).decode(),
+        "metadata": {"mas_key": "f004", "source": stored_source},
+    }
+
+    def serve(request):
+        if request.method == "POST":
+            return httpx.Response(409, json={"error": "exists"})
+        return httpx.Response(200, json=stored)
+
+    backend = mock_server(monkeypatch, serve)
+    seed = {"key": "f004", "content": {"a": {"x": 1, "y": True}, "z": 2}}
+    assert backend.write_many([seed]) == ["f004"]
+    for change in (
+        {"content": {"a": {"x": 1, "y": 1}, "z": 2}},
+        {"content": json.dumps(seed["content"])},
+        {"source": "profile"},
+    ):
+        with pytest.raises(ValueError, match="different content or metadata"):
+            backend.write_many([{**seed, **change}])
+
+
 @pytest.mark.parametrize("state", ["FAILED", "PENDING"])
 def test_failed_and_timed_out_indexing(monkeypatch, state):
     backend = mock_server(monkeypatch, lambda request: httpx.Response(201, json=memory(state)))
