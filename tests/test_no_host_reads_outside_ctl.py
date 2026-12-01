@@ -88,6 +88,9 @@ YAML_READERS = dict.fromkeys(
     "reads names, schemas, catalogs, metadata, library paths, datasets or artefacts: never a credential",
 ) | {"runtime/src/mas/runtime/engine/textual_tool_calls.py": "parses model output, not a file"}
 HTTP_SENDERS = {
+    "library-standard/src/mas/library/standard/plugins/memory/goodmem.py": (
+        "the configured GoodMem space endpoint, using reveal_headers_for and the loopback transport policy"
+    ),
     f"{_LAB}benchmark/pipeline/ui_bridge.py": "the demo UI's own ingest token, to its configured ingest URL",
     f"{_LAB}benchmark/pipeline/ws.py": "the demo UI's own stream token",
     f"{_CTRL}ui_stream/auth.py": "the demo UI's own ingest token",

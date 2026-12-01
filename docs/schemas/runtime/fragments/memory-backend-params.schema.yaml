@@ -19,3 +19,8 @@ properties:
     type: integer
   database:
     type: string
+  space_id:
+    type: string
+    format: uuid
+  api_key:
+    $ref: "./secret-ref.schema.yaml"

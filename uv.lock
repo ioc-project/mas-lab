@@ -1250,6 +1250,20 @@ wheels = [
 ]
 
 [[package]]
+name = "goodmem"
+version = "0.1.47"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/fe/06/bbe4babe943ff2155b52cfc9d34cc5ef913a8a0220d7d7353ae6134b383c/goodmem-0.1.47.tar.gz", hash = "sha256:55169e9ef79c80b2c8f680b85547c0c539caa030d08ecbf9bbc559a8661bac42", size = 300636, upload-time = "2026-11-25T00:37:14.169Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f4/36/1c4a083e09e63ad9530af857de8fca01171d7113aed1d1121163d3f3f00c/goodmem-0.1.47-py3-none-any.whl", hash = "sha256:2bf2ed1b4f329118f1bbe5103f7f9aedaf989df41324f0e72a63b25abcb08afa", size = 312111, upload-time = "2026-11-25T00:37:12.805Z" },
+]
+
+[[package]]
 name = "google-adk"
 version = "2.15.1"
 source = { registry = "https://pypi.org/simple" }
@@ -2973,6 +2987,7 @@ dev = [
     { name = "hypothesis" },
     { name = "import-linter" },
     { name = "mas-lab-library-ioa", extra = ["slim"] },
+    { name = "mas-lab-library-standard", extra = ["goodmem"] },
     { name = "mypy" },
     { name = "pyarrow" },
     { name = "pytest" },
@@ -3005,6 +3020,7 @@ dev = [
     { name = "hypothesis", specifier = ">=6.0" },
     { name = "import-linter", specifier = ">=2.0" },
     { name = "mas-lab-library-ioa", extras = ["slim"], editable = "library-ioa" },
+    { name = "mas-lab-library-standard", extras = ["goodmem"], editable = "library-standard" },
     { name = "mypy", specifier = ">=1.19.1" },
     { name = "pyarrow", specifier = ">=14.0" },
     { name = "pytest", specifier = ">=9.0.2" },
@@ -3419,12 +3435,19 @@ dependencies = [
     { name = "mas-lab-runtime" },
 ]
 
+[package.optional-dependencies]
+goodmem = [
+    { name = "goodmem" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "ddgs", specifier = ">=9.14.0" },
+    { name = "goodmem", marker = "extra == 'goodmem'", specifier = ">=0.1.47,<0.2" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "mas-lab-runtime", editable = "runtime" },
 ]
+provides-extras = ["goodmem"]
 
 [[package]]
 name = "mas-lab-library-telemetry"

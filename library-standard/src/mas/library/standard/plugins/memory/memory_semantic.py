@@ -483,11 +483,15 @@ class SemanticMemoryPlugin(MemoryProviderPlugin, ContextContract, Stateful):
     def read_memory(
         self,
         memory_type: str,
+        query: Optional[Dict[str, Any]] = None,
         *,
         search: str = "",
         limit: Optional[int] = None,
         **kwargs,
     ) -> Dict[str, Any]:
+        if query:
+            search = query.get("search", search)
+            limit = query.get("limit", limit)
         search_text = search
         if not search_text:
             return {"status": "ok", "items": [], "count": 0, "has_more": False}

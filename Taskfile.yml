@@ -39,7 +39,7 @@ tasks:
       library-samples (app/dataset registry), library-ioa[slim] (the in-process SLIM node of the SLIM tests), library-kg[norm,validation] (the native-vs-OTel parity tests and the SHACL validation tests need them), library-telemetry[observe] (the realtime runtime events), pyarrow, and pytest tooling.
     cmds:
       - task: install
-      - uv pip install -e library-samples
+      - uv pip install -e library-samples -e "library-standard[goodmem]"
       - uv pip install -e "library-skills[all]"
       - uv pip install -e "library-ioa[slim]"
       - uv pip install -e "library-kg[norm,validation]"

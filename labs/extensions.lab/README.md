@@ -53,6 +53,21 @@ Both compare active vector retrieval with Letta passive injection. Both need the
 mas-lab benchmark run labs/extensions.lab/experiment.yaml --dry-run
 ```
 
+## Compare SQLite and GoodMem
+
+The GoodMem smoke experiment seeds the same 100 profile facts into each backend and runs the same 10 questions with the same agent. Seeds are indexed before the first turn and kept out of the prompt. The evaluator scores fact IDs returned by the moderator's `memory-search` tool.
+
+1. Install the workspace with `uv sync --all-packages`, or install `mas-lab-library-standard[goodmem]` in an existing MAS-Lab environment.
+2. Create a dedicated GoodMem space with a working embedder. Set `url` and `space_id` in [the GoodMem overlay](overlays/goodmem.yaml). Use HTTPS for a remote service.
+3. Store a GoodMem key using `mas-ctl secrets set goodmem`. The key needs access to create, retrieve, and read memories in that space. Keyed seeds can be replayed. Use a fresh space if you change the seed content.
+4. Configure a tool-calling model for the local flavour and run:
+
+```bash
+mas-lab benchmark run labs/extensions.lab/experiment-goodmem.yaml --progress
+```
+
+Look at `retrieved_ids` and `expected_ids` in `results/fact_recall_runs.csv`. A model can answer without calling a tool. An empty retrieval on a question with expected facts scores zero recall.
+
 ## Output
 
 `experiment.name`: `memory-extension-reproducibility`

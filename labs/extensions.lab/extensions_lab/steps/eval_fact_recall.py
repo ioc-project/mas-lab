@@ -148,7 +148,13 @@ def _extract_retrieved_keys(events: list[dict]) -> list[str]:
             continue
         if ev.get("tool_name") not in ("memory-search", "memory_search"):
             continue
-        result = ev.get("result", {})
+        result = ev.get("result", ev.get("output"))
+        if isinstance(result, str):
+            # Native tool traces serialize the result in the output field.
+            try:
+                result = json.loads(result)
+            except json.JSONDecodeError:
+                continue
         # Unwrap runtime envelope: {result: {result_mode, ..., result: <payload>}}
         while isinstance(result, dict) and "result" in result and len(result) <= 5:
             result = result["result"]

@@ -697,7 +697,7 @@ Memory is stored knowledge an agent can retrieve across turns.
 
 For working semantic memory today, use `spec.memory_seed` plus a memory tool (`memory-search` in `library-samples`).
 
-That tool keeps its store in `$XDG_DATA_HOME/mas/memory/semantic/<agent_id>.sqlite` (default `~/.local/share/mas/memory/semantic/`), so facts persist across runs. `db_path` is a `SemanticMemoryPlugin` constructor argument that no manifest sets today.
+By default the tool keeps its store in `$XDG_DATA_HOME/mas/memory/semantic/<agent_id>.sqlite` (default `~/.local/share/mas/memory/semantic/`), so facts persist across runs. `db_path` is a `SemanticMemoryPlugin` constructor argument that no manifest sets today.
 
 Three forms are accepted:
 
@@ -712,6 +712,7 @@ Three forms are accepted:
 | Field | Type | Default | Description |
 | ------- | ------ | --------- | ------------- |
 | `enabled` | `boolean` | `true` | Master switch. `false` loads no memory plugins. |
+| `seed_in_context` | `boolean` | `true` | Include seed text in the agent prompt. Set to `false` to retrieve seeds only by tool. |
 | `types` | `MemoryType[]` | `[]` | Ordered list of memory layers. See [`MemoryType`](#memorytype). |
 | `persistence` | object | — | Session transcript persistence. See [`MemoryPersistence`](#memorypersistence). |
 | `search` | object | — | Semantic retrieval configuration. See [`MemorySearch`](#memorysearch). |
@@ -720,9 +721,9 @@ Three forms are accepted:
 | `overflow_retry` | object | — | Compaction retry on context overflow. See [`MemoryOverflowRetry`](#memoryoverflowretry). |
 | `qmd` | object | — | QMD (Qualitative Memory Database) backend. See [`MemoryQMD`](#memoryqmd). |
 
-#### Not used yet
+#### Semantic backend selection
 
-The schema accepts `spec.memory`, and `mas-ctl chat --memory` writes it. The runtime does not read it when it builds an agent, and it loads no memory plugin from this block. The defaults in the tables below are the schema's, not observed behaviour. This applies to every `Memory*` table on this page.
+The seed loader and the sample `memory-search` tool use the same GoodMem space when a semantic layer selects `backend: goodmem`. Configure a service URL, an existing space UUID, and an API key secret reference in `params`. Other backend declarations retain their existing behaviour. The tables below list schema defaults.
 
 #### MemoryType
 
@@ -731,7 +732,7 @@ _Used by:_ `spec.memory.types[]`
 | Field | Type | Required | Default | Description |
 | ------- | ------ | ---------- | --------- | ------------- |
 | `name` | `string` | **yes** | — | Layer name: `session` \| `episodic` \| `semantic` \| `working` \| `procedural`. |
-| `backend` | `string` | no | `"in-memory"` | Backend: `in-memory` \| `file` \| `sqlite-vec` \| `redis` \| `remote_tool`. |
+| `backend` | `string` | no | `"in-memory"` | Backend: `in-memory` \| `file` \| `sqlite-vec` \| `redis` \| `remote_tool` \| `goodmem`. |
 | `params` | `MemoryBackendParams` | no | `{}` | Backend constructor kwargs. See [`MemoryBackendParams`](#memorybackendparams). |
 
 #### MemoryBackendParams
@@ -741,7 +742,9 @@ _Used by:_ `spec.memory.types[].params`
 | Field | Type | Description |
 | ------- | ------ | ------------- |
 | `path` | `string` | Filesystem path (file backend). |
-| `url` | `string` | Connection URL (redis, remote_tool). |
+| `url` | `string` | Connection URL (redis, remote_tool, goodmem). |
+| `space_id` | `string` | GoodMem space UUID. |
+| `api_key` | object | GoodMem credential reference, e.g. `{secret: goodmem}`. |
 | `collection` | `string` | Collection / table name. |
 | `host` | `string` | Hostname. |
 | `port` | `integer` | Port number. |

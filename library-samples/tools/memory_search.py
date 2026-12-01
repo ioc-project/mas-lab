@@ -4,8 +4,11 @@
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager, closing, nullcontext
 from typing import Any
 
+from mas.library.standard.plugins.memory.goodmem import goodmem_from_config
+from mas.library.standard.plugins.memory.memory_provider_plugin import MemoryProviderPlugin
 from mas.library.standard.plugins.memory.memory_semantic import SemanticMemoryPlugin
 
 
@@ -43,7 +46,10 @@ class MemorySearchTool:
             },
         ]
 
-    def _plugin(self, ctx: Any) -> SemanticMemoryPlugin:
+    def _plugin(self, ctx: Any) -> AbstractContextManager[MemoryProviderPlugin]:
+        remote = goodmem_from_config((getattr(ctx, "spec", {}) or {}).get("memory"))
+        if remote is not None:
+            return nullcontext(remote)
         agent_id = getattr(ctx, "agent_id", None) or "default"
         from mas.library.standard.plugins.memory.semantic_store import default_store_path
 
@@ -52,7 +58,7 @@ class MemorySearchTool:
             context_inject=False,
         )
         mem.agent_id = str(agent_id)
-        return mem
+        return closing(mem)
 
     def on_execute_tool(
         self,
@@ -66,8 +72,7 @@ class MemorySearchTool:
             content = str(arguments.get("content") or arguments.get("query") or "").strip()
             if not content:
                 return {"error": "empty content"}
-            mem = self._plugin(ctx)
-            try:
+            with self._plugin(ctx) as mem:
                 return mem.write_memory(
                     "semantic",
                     {
@@ -75,18 +80,13 @@ class MemorySearchTool:
                         "source": str(arguments.get("source") or "user_preference"),
                     },
                 )
-            finally:
-                mem.close()
         if tool_name != "memory-search":
             return None
         q = str(arguments.get("query") or "").strip()
         if not q:
             return {"error": "empty query"}
-        mem = self._plugin(ctx)
-        try:
-            result = mem.read_memory("semantic", search=q)
-        finally:
-            mem.close()
+        with self._plugin(ctx) as mem:
+            result = mem.read_memory("semantic", query={"search": q})
         items = result.get("items", []) if isinstance(result, dict) else []
         if not items:
             return {"query": q, "items": [], "message": f"no matches for {q!r}"}

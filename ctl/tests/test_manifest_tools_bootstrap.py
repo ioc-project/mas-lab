@@ -2,6 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 """Bootstrap attaches manifest tool providers to engines."""
 
+import asyncio
 from pathlib import Path
 
 import yaml
@@ -59,3 +60,56 @@ class CalcTool:
     leaf = leaf_engine(instance.driver.engine)
     assert getattr(leaf, "tool_provider", None) is not None
     assert leaf.tool_provider.has_tools()
+
+
+def test_goodmem_seed_and_search_use_the_configured_space(monkeypatch, tmp_path):
+    from mas.ctl.infra.resolve import resolve_infra_refs
+    from mas.library.standard.plugins.memory.goodmem import GoodMemMemoryProvider
+    from mas.runtime.engine.leaf import leaf_engine
+
+    space_id = "1e928abd-25f6-4518-aa79-224532743707"
+    stored = {}
+
+    def write_many(provider, payloads):
+        stored[str(provider.space_id)] = list(payloads)
+
+    def read_memory(provider, memory_type, query):
+        assert (memory_type, query) == ("semantic", {"search": "budget"})
+        return {"items": stored[str(provider.space_id)]}
+
+    monkeypatch.setattr(GoodMemMemoryProvider, "write_many", write_many)
+    monkeypatch.setattr(GoodMemMemoryProvider, "read_memory", read_memory)
+    fact = {"key": "f004", "content": "Daily budget is $200", "source": "profile"}
+    spec = {
+        "models": [{"id": "main", "model": "gpt-4o"}],
+        "tools": [{"ref": "samples:tools/memory-search.tool.yaml"}],
+        "memory_seed": [fact],
+        "memory": {
+            "seed_in_context": False,
+            "types": [
+                {
+                    "name": "semantic",
+                    "backend": "goodmem",
+                    "params": {
+                        "url": "https://goodmem.example",
+                        "space_id": space_id,
+                        "api_key": {"secret": "goodmem"},
+                    },
+                }
+            ],
+        },
+    }
+    runtime, _ = instantiate_runtime(
+        InstantiationOptions(
+            agent_manifest={"metadata": {"name": "moderator"}, "spec": spec},
+            manifest_dir=tmp_path,
+            resolved_infra=resolve_infra_refs(["standard:openai"], anchor=tmp_path),
+            enable_observability=False,
+            enable_governance=False,
+        )
+    )
+    ctx = runtime.driver.ctx
+    assert not ctx.memory_seeds
+    provider = leaf_engine(runtime.driver.engine).tool_provider
+    result = asyncio.run(provider.acall_tool("memory-search", {"query": "budget"}, ctx=ctx))
+    assert result["items"] == [fact]

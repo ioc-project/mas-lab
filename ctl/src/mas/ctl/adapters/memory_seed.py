@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 class MemorySeed:
     key: str
     content: str
+    source: str = ""
 
 
 class MemorySeedLoader:
@@ -43,7 +44,7 @@ class MemorySeedLoader:
                 key = str(entry.get("key") or entry.get("id") or entry.get("source") or "seed")
                 content = str(entry.get("content") or entry.get("text") or "")
                 if content:
-                    out.append(MemorySeed(key=key, content=content))
+                    out.append(MemorySeed(key=key, content=content, source=str(entry.get("source") or key)))
         return out
 
 
@@ -70,11 +71,20 @@ def index_seeds_in_semantic_memory(
     *,
     agent_id: str = "default",
     db_path: str | None = None,
+    memory: Any = None,
 ) -> None:
     """Index memory_seed entries into the registered semantic memory plugin."""
     if not seeds:
         return
+    from mas.library.standard.plugins.memory.goodmem import goodmem_from_config
     from mas.runtime.registry import get_registry
+
+    remote = goodmem_from_config(memory)
+    if remote is not None:
+        remote.write_many(
+            {"key": seed.key, "content": seed.content, "source": seed.source or seed.key} for seed in seeds
+        )
+        return
 
     try:
         mem_cls = get_registry().resolve_by_type("memory", "semantic")

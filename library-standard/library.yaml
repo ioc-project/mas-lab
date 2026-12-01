@@ -663,6 +663,12 @@ plugins:
     module: mas.library.standard.plugins.memory.memory_semantic
     class: SemanticMemoryPlugin
 
+  - type: memory
+    name: goodmem
+    urn: mas.mem.goodmem
+    module: mas.library.standard.plugins.memory.goodmem
+    class: GoodMemMemoryProvider
+
   # Governance plugins
   - type: governance
     name: sample

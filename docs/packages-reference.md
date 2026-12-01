@@ -211,10 +211,16 @@ Standard library for MAS — infra bundles, tools, and pattern aliases.
 
 ```bash
 uv pip install -e library-standard  # source
-uv pip install mas-lab-library-standard  # PyPI
+uv pip install "mas-lab-library-standard[goodmem]"  # PyPI, all extras
 ```
 
 **Depends on:** `mas-lab-runtime`  
+
+**Optional extras:**
+
+| Extra     | Packages / features    |
+| --------- | ---------------------- |
+| `goodmem` | `goodmem>=0.1.47,<0.2` |
 
 **Python entry point `mas.runtime.manifest_libraries`:** this package advertises 1 discoverable item(s) so the runtime can load `runtime.manifest_libraries` without a hard-coded path.
 

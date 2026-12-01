@@ -420,3 +420,19 @@ def test_a_removed_agent_leaves_its_groups() -> None:
 
     assert [a["id"] for a in config["agents"]] == ["worker-1"]
     assert config["groups"] == {"worker": ["worker-1"]}
+
+
+def test_goodmem_overlay_selects_memory_only_for_the_moderator() -> None:
+    from mas.lab.lab.config.scenario_loading import load_scenario_config
+
+    overlays = REPO / "labs/extensions.lab/overlays"
+    single, _ = load_scenario_config(overlays, "goodmem", mas_yaml=MAS)
+    stacked, _ = load_stacked_config(MAS, ["vector-baseline", "goodmem"], overlays_dir=overlays, base_dir=REPO)
+    for cfg in (single, stacked):
+        agents = {agent["id"]: agent for agent in cfg["agents"]}
+        memory = agents["moderator"]["memory"]
+        assert memory["seed_in_context"] is False
+        assert memory["types"][0]["backend"] == "goodmem"
+        assert "memory" not in agents["schedule_agent"]
+    moderator = next(agent for agent in stacked["agents"] if agent["id"] == "moderator")
+    assert len(moderator["memory_seed"]) == 100

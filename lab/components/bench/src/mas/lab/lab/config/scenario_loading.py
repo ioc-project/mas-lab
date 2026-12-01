@@ -390,7 +390,7 @@ def load_scenario_config(
                     merged.update(ctx_override)
                     agent_cfg["context"] = merged
                     logger.info("[overlay] agent '%s': context overridden (scenario=%s)", agent_id, scenario_id)
-                for key in ("design_pattern",):
+                for key in ("design_pattern", "memory"):
                     if key in per_agent:
                         agent_cfg[key] = per_agent[key]
                         logger.info("[overlay] agent '%s': %s overridden (scenario=%s)", agent_id, key, scenario_id)
@@ -590,7 +590,7 @@ def load_stacked_config(
                     merged = dict(agent_cfg.get("context") or {})
                     merged.update(ctx_override)
                     agent_cfg["context"] = merged
-                for key in ("design_pattern",):
+                for key in ("design_pattern", "memory"):
                     if key in per_agent:
                         agent_cfg[key] = per_agent[key]
                 if "tools" in per_agent:

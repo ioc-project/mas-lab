@@ -10,7 +10,7 @@ metadata:
 #
 # Architecture: memory lives on the MODERATOR only.
 #   The moderator is the sole entry point — it receives every user query,
-#   can call memory_search before deciding to answer directly or delegate,
+#   can call memory-search before deciding to answer directly or delegate,
 #   and produces tool_call_end(memory-search) events that the eval step reads.
 #   Sub-agents (schedule, itinerary, concierge) have no memory: they remain
 #   pure specialists. This is the cleanest extension of the trip-planner for
@@ -18,12 +18,12 @@ metadata:
 #
 # Key properties:
 #   - context_inject: false — disables passive injection (on_pre_llm_call /
-#     collect_context).  The moderator MUST call memory_search as a tool.
+#     collect_context).  The moderator MUST call memory-search as a tool.
 #     Every retrieval produces a tool_call_end event with doc_ids.
 #   - memory_seed items carry explicit key: fNNN → doc_id in SQLite store.
 #   - 100 facts; f001–f023 appear in expected_facts. f024–f100 are distractors.
 #
-# Retrieval trace: tool_call_end(memory_search).result.results[].key == fNNN
+# Retrieval trace: tool_call_end(memory-search).result.items[].key == fNNN
 
 spec:
   target:
@@ -41,8 +41,10 @@ spec:
   patch:
     agents:
       moderator:
+        memory:
+          seed_in_context: false
         tools:
-          - ref: ../../library-samples/tools/memory-search.tool.yaml
+          - ref: samples:tools/memory-search.tool.yaml
 
         context:
           role: |
@@ -51,13 +53,13 @@ spec:
             and concierge_agent (fares and prices).
 
             You also have access to a long-term memory of the traveler's
-            personal facts via the memory_search tool.
+            personal facts via the memory-search tool.
 
             DECISION PROCESS (single-shot retrieval):
             1. If the question involves personal information about the
-               traveler, call memory_search ONCE with a concise query.
+               traveler, call memory-search ONCE with a concise query.
             2. Use the retrieved facts to answer or delegate to a specialist.
-            3. Do NOT perform additional memory_search calls.
+            3. Do NOT perform additional memory-search calls.
 
         # 100 facts seeded with explicit keys (doc_ids) for provenance tracing.
         # Facts f001–f023: directly queried in fact-recall dataset.
