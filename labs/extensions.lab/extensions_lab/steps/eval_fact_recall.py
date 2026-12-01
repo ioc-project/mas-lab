@@ -37,6 +37,7 @@ Configuration
         output_runs: "results/fact_recall_runs.csv"
         output_summary: "results/fact_recall_summary.csv"
 """
+
 from __future__ import annotations
 
 import json
@@ -44,14 +45,14 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from mas.lab.benchmark.pipeline.artifact_paths import (
-    resolve_step_artifact_path,
-    resolve_step_input_path,
-)
 from mas.lab.benchmark.pipeline import (
     PipelineStep,
     StepOutput,
     register_step_type,
+)
+from mas.lab.benchmark.pipeline.artifact_paths import (
+    resolve_step_artifact_path,
+    resolve_step_input_path,
 )
 
 if TYPE_CHECKING:
@@ -64,6 +65,7 @@ logger = logging.getLogger(__name__)
 # Dataset helpers
 # ---------------------------------------------------------------------------
 
+
 def _load_expected_facts(dataset_path: Path) -> dict[str, list[str]]:
     """Return {item_id: [fact_key, ...]} from the dataset YAML."""
     if not dataset_path.exists():
@@ -71,6 +73,7 @@ def _load_expected_facts(dataset_path: Path) -> dict[str, list[str]]:
         return {}
     try:
         import yaml
+
         doc = yaml.safe_load(dataset_path.read_text(encoding="utf-8"))
     except Exception as exc:
         logger.warning("eval_fact_recall: failed to parse dataset: %s", exc)
@@ -91,6 +94,7 @@ def _load_item_groups(dataset_path: Path) -> dict[str, str]:
         return {}
     try:
         import yaml
+
         doc = yaml.safe_load(dataset_path.read_text(encoding="utf-8"))
     except Exception:
         return {}
@@ -107,6 +111,7 @@ def _load_item_groups(dataset_path: Path) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 # Trace helpers
 # ---------------------------------------------------------------------------
+
 
 def _load_events(run_dir: Path) -> list[dict]:
     """Load events.jsonl, following .run_ref symlinks if needed."""
@@ -171,6 +176,7 @@ def _extract_retrieved_keys(events: list[dict]) -> list[str]:
 # Metrics
 # ---------------------------------------------------------------------------
 
+
 def _is_letta_run(events: list[dict]) -> bool:
     """Return True if the run used passive Letta injection.
 
@@ -183,9 +189,7 @@ def _is_letta_run(events: list[dict]) -> bool:
     context events without Letta block content.
     """
     has_tool_call = any(
-        ev.get("kind") == "tool_call_end"
-        and ev.get("tool_name") in ("memory-search", "memory_search")
-        for ev in events
+        ev.get("kind") == "tool_call_end" and ev.get("tool_name") in ("memory-search", "memory_search") for ev in events
     )
     if has_tool_call:
         return False
@@ -206,7 +210,7 @@ def _compute_metrics(retrieved: list[str], expected: list[str]) -> dict:
         precision = 0.0 if retrieved_set else 1.0
         return {
             "precision": precision,
-            "recall": 1.0,   # vacuously true
+            "recall": 1.0,  # vacuously true
             "f1": precision,
             "hit_at_1": 1 if not retrieved_set else 0,
             "n_retrieved": len(retrieved_set),
@@ -232,6 +236,7 @@ def _compute_metrics(retrieved: list[str], expected: list[str]) -> dict:
 # ---------------------------------------------------------------------------
 # Step
 # ---------------------------------------------------------------------------
+
 
 class EvalFactRecallStep(PipelineStep):
     """Provenance-based fact retrieval evaluation."""
@@ -267,7 +272,7 @@ class EvalFactRecallStep(PipelineStep):
             parts = run_dir.parts
             scenario = parts[-3]
             item_raw = parts[-2]
-            item_id = item_raw[len("item"):] if item_raw.startswith("item") else item_raw
+            item_id = item_raw[len("item") :] if item_raw.startswith("item") else item_raw
             run_idx = parts[-1]
 
             if item_id not in expected_by_item:
@@ -287,22 +292,31 @@ class EvalFactRecallStep(PipelineStep):
             expected = expected_by_item[item_id]
             metrics = _compute_metrics(retrieved, expected)
 
-            rows.append({
-                "scenario": scenario,
-                "item_id": item_id,
-                "run_idx": run_idx,
-                "group": groups_by_item.get(item_id, "unknown"),
-                "retrieved_ids": ",".join(sorted(set(retrieved))),
-                "expected_ids": ",".join(sorted(expected)),
-                **metrics,
-            })
+            rows.append(
+                {
+                    "scenario": scenario,
+                    "item_id": item_id,
+                    "run_idx": run_idx,
+                    "group": groups_by_item.get(item_id, "unknown"),
+                    "retrieved_ids": ",".join(sorted(set(retrieved))),
+                    "expected_ids": ",".join(sorted(expected)),
+                    **metrics,
+                }
+            )
 
         df = pd.DataFrame(rows)
 
         # Write per-run CSV
         output_runs = resolve_step_artifact_path(
-            ctx, None, self.name, "fact_recall_runs.csv", cfg,
-            key="output_runs", default_subdir="results", name_keys=(), mkdir=True,
+            ctx,
+            None,
+            self.name,
+            "fact_recall_runs.csv",
+            cfg,
+            key="output_runs",
+            default_subdir="results",
+            name_keys=(),
+            mkdir=True,
         )
         df.to_csv(output_runs, index=False)
 
@@ -310,8 +324,15 @@ class EvalFactRecallStep(PipelineStep):
         files = [output_runs]
         summary_df = pd.DataFrame()
         output_summary = resolve_step_artifact_path(
-            ctx, None, self.name, "fact_recall_summary.csv", cfg,
-            key="output_summary", default_subdir="results", name_keys=(), mkdir=True,
+            ctx,
+            None,
+            self.name,
+            "fact_recall_summary.csv",
+            cfg,
+            key="output_summary",
+            default_subdir="results",
+            name_keys=(),
+            mkdir=True,
         )
 
         if not df.empty:
@@ -330,7 +351,10 @@ class EvalFactRecallStep(PipelineStep):
 
         logger.info(
             "EvalFactRecallStep '%s': %d runs → runs=%s, summary=%s",
-            self.name, len(df), output_runs, output_summary,
+            self.name,
+            len(df),
+            output_runs,
+            output_summary,
         )
         return StepOutput(
             data={"df": df, "summary_df": summary_df},
