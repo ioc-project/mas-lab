@@ -34,6 +34,13 @@ class MemorySeed:
             payload["source"] = self.source
         return payload
 
+    def as_payload(self) -> dict[str, str]:
+        """Build a write payload, leaving an unspecified source to the backend."""
+        payload = {"key": self.key, "content": self.content}
+        if self.source:
+            payload["source"] = self.source
+        return payload
+
 
 class MemorySeedLoader:
     @staticmethod
