@@ -18,6 +18,9 @@ dependencies = [
     "zstandard>=0.22",
 ]
 
+[project.optional-dependencies]
+goodmem = ["goodmem>=0.1.47,<0.2"]
+
 [project.entry-points."mas.runtime.manifest_libraries"]
 standard = "mas.library.standard"
 

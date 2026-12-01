@@ -1,0 +1,22 @@
+#  Copyright (c) 2026 PAIR Systems, Inc.
+#  SPDX-License-Identifier: Apache-2.0
+apiVersion: mas/v1
+kind: Overlay
+metadata:
+  name: goodmem
+spec:
+  target:
+    kind: MAS
+  patch:
+    agents:
+      moderator:
+        memory:
+          seed_in_context: false
+          types:
+            - name: semantic
+              backend: goodmem
+              params:
+                url: http://localhost:8080
+                # Set this to a dedicated, empty space before running the experiment.
+                space_id: 00000000-0000-0000-0000-000000000000
+                api_key: {secret: goodmem}

@@ -1,0 +1,41 @@
+#  Copyright (c) 2026 PAIR Systems, Inc.
+#  SPDX-License-Identifier: Apache-2.0
+experiment:
+  name: goodmem-fact-recall
+  description: Compare SQLite and GoodMem on the same 100 facts and 10 questions.
+  default_flavour: local
+  application:
+    app: trip-planner
+    configs_dir: ./overlays
+  scenarios:
+    - id: vector-baseline
+      overlays:
+        logic: [vector-baseline]
+        control: []
+        infra: []
+    - id: goodmem
+      overlays:
+        logic: [vector-baseline, goodmem]
+        control: []
+        infra: []
+  dataset:
+    path: ./datasets/fact-recall-smoke.yaml
+  schedule:
+    plugin: coverage
+    parallel_scenarios: 1
+  executor:
+    plugin: native
+    timeout: 180
+  bench_emulation:
+    infra:
+      llm: live
+      tools: live
+  run:
+    n_runs: 1
+  post:
+    - name: eval-fact-recall
+      type: extensions_lab.steps.eval_fact_recall:EvalFactRecallStep
+      config:
+        dataset: ./datasets/fact-recall-smoke.yaml
+        output_runs: results/fact_recall_runs.csv
+        output_summary: results/fact_recall_summary.csv
