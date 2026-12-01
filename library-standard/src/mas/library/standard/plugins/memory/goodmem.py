@@ -34,6 +34,25 @@ if TYPE_CHECKING:
     from goodmem.models.memory import Memory
 
 
+def _ordered_json(encoded: str | bytes) -> str:
+    """Sort object fields recursively by their JSON field names."""
+    return json.dumps(json.loads(encoded), sort_keys=True)
+
+
+def _matches_seed_content(stored: bytes | None, text: str, *, is_object: bool) -> bool:
+    """Compare text exactly and allow older JSON objects to have a different field order."""
+    if stored == text.encode():
+        return True
+    if stored is None or not is_object:
+        return False
+    # Older writers serialized objects in insertion order. A prior seed with
+    # the same key could also contain arbitrary text that cannot be parsed.
+    try:
+        return _ordered_json(stored) == text
+    except ValueError:
+        return False
+
+
 class GoodMemMemoryProvider(MemoryProviderPlugin):
     """A synchronous semantic memory provider bound to one existing space.
 
@@ -102,10 +121,14 @@ class GoodMemMemoryProvider(MemoryProviderPlugin):
         from goodmem.errors import ConflictError
 
         content = payload["content"]
-        text = json.dumps(content) if isinstance(content, dict) else text_of(content)
+        is_object = isinstance(content, dict)
+        # JSON converts numeric dict keys to strings. Sort by the names readers
+        # will actually see, including when a dict mixes numeric and string keys.
+        text = _ordered_json(json.dumps(content)) if is_object else text_of(content)
         key = payload.get("key")
         metadata = dict(payload.get("metadata") or {})
-        metadata["source"] = payload.get("source", "manual")
+        source = payload.get("source")
+        metadata["source"] = "manual" if source in (None, "") else source
         if key:
             metadata["mas_key"] = key
         memory_id = self._memory_id(key)
@@ -117,11 +140,15 @@ class GoodMemMemoryProvider(MemoryProviderPlugin):
                 )
             except ConflictError:
                 # A replay or concurrent writer can reach this ID first. Verify the
-                # winner's bytes and metadata before accepting it as the same fact.
+                # winner's content and metadata before accepting it as the same fact.
                 if memory_id is None:
                     raise
                 memory = client.memories.get(id=memory_id, include_content=True)
-        if memory.original_content != text.encode() or memory.metadata != metadata:
+        stored_metadata = memory.metadata or {}
+        # Earlier writes could persist an explicit null or empty source.
+        if "source" in stored_metadata and stored_metadata["source"] in (None, ""):
+            stored_metadata = {**stored_metadata, "source": "manual"}
+        if stored_metadata != metadata or not _matches_seed_content(memory.original_content, text, is_object=is_object):
             raise ValueError(f"GoodMem seed {key!r} already exists with different content or metadata")
         return memory
 
@@ -137,6 +164,7 @@ class GoodMemMemoryProvider(MemoryProviderPlugin):
 
         Earlier writes can persist if a later write or the indexing wait fails.
         Retrying a named seed reuses its ID and checks its content and metadata.
+        JSON object field order is ignored. Text is compared byte for byte.
         Retrying an unkeyed write can create another memory.
 
         Args:
@@ -189,9 +217,9 @@ class GoodMemMemoryProvider(MemoryProviderPlugin):
             memory_type: Must be `"semantic"`.
             payload: Requires `content` (text, message parts, or a JSON-serializable
                 dict). Message parts contribute their text. Optional fields are
-                `key`, `metadata`, and `source` (defaults to `"manual"`). The
-                top-level source and nonempty key take precedence over the
-                corresponding metadata entries, `source` and `mas_key`.
+                `key`, `metadata`, and `source`. A missing, null, or empty source
+                defaults to `"manual"`. The top-level source and nonempty key take
+                precedence over the corresponding metadata entries, `source` and `mas_key`.
 
         Returns:
             A write receipt with status `"ok"`, the supplied key or new memory
