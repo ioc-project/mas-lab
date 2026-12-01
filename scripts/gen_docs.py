@@ -334,8 +334,9 @@ def generate_packages_reference(packages: list[Package]) -> str:
         # Install snippet
         if p.extras:
             extras_str = "all" if "all" in p.extras else ",".join(p.extras)
+            pypi_label = "PyPI, all extras" if extras_str == "all" else "PyPI"
             lines.append(f"```bash\nuv pip install -e {p.path}  # source\n")
-            lines.append(f'uv pip install "{p.name}[{extras_str}]"  # PyPI, all extras\n```\n\n')
+            lines.append(f'uv pip install "{p.name}[{extras_str}]"  # {pypi_label}\n```\n\n')
         else:
             lines.append(f"```bash\nuv pip install -e {p.path}  # source\n")
             lines.append(f"uv pip install {p.name}  # PyPI\n```\n\n")
