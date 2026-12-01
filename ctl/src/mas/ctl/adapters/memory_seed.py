@@ -21,6 +21,13 @@ class MemorySeed:
     content: str
     source: str = ""
 
+    def as_payload(self) -> dict[str, str]:
+        """Build a write payload, leaving an unspecified source to the backend."""
+        payload = {"key": self.key, "content": self.content}
+        if self.source:
+            payload["source"] = self.source
+        return payload
+
 
 class MemorySeedLoader:
     @staticmethod
@@ -44,7 +51,7 @@ class MemorySeedLoader:
                 key = str(entry.get("key") or entry.get("id") or entry.get("source") or "seed")
                 content = str(entry.get("content") or entry.get("text") or "")
                 if content:
-                    out.append(MemorySeed(key=key, content=content, source=str(entry.get("source") or key)))
+                    out.append(MemorySeed(key=key, content=content, source=str(entry.get("source") or "")))
         return out
 
 
@@ -81,9 +88,7 @@ def index_seeds_in_semantic_memory(
 
     remote = goodmem_from_config(memory)
     if remote is not None:
-        remote.write_many(
-            {"key": seed.key, "content": seed.content, "source": seed.source or seed.key} for seed in seeds
-        )
+        remote.write_many(seed.as_payload() for seed in seeds)
         return
 
     try:

@@ -148,6 +148,10 @@ class GoodMemMemoryProvider(MemoryProviderPlugin):
         # Earlier writes could persist an explicit null or empty source.
         if "source" in stored_metadata and stored_metadata["source"] in (None, ""):
             stored_metadata = {**stored_metadata, "source": "manual"}
+        # Older seed loaders supplied the key as provenance for unsourced seeds.
+        # Accept that value on replay only when the caller gives no provenance.
+        if key and source in (None, "") and stored_metadata.get("source") == key:
+            metadata["source"] = key
         if stored_metadata != metadata or not _matches_seed_content(memory.original_content, text, is_object=is_object):
             raise ValueError(f"GoodMem seed {key!r} already exists with different content or metadata")
         return memory

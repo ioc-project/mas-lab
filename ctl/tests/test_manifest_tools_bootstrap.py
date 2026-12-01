@@ -80,10 +80,12 @@ def test_goodmem_seed_and_search_use_the_configured_space(monkeypatch, tmp_path)
     monkeypatch.setattr(GoodMemMemoryProvider, "write_many", write_many)
     monkeypatch.setattr(GoodMemMemoryProvider, "read_memory", read_memory)
     fact = {"key": "f004", "content": "Daily budget is $200", "source": "profile"}
+    unsourced = {"key": "f005", "content": "The hotel budget is $150"}
+    empty_source = {"key": "f006", "content": "The meal budget is $50"}
     spec = {
         "models": [{"id": "main", "model": "gpt-4o"}],
         "tools": [{"ref": "samples:tools/memory-search.tool.yaml"}],
-        "memory_seed": [fact],
+        "memory_seed": [fact, unsourced, {**empty_source, "source": ""}],
         "memory": {
             "seed_in_context": False,
             "types": [
@@ -112,4 +114,4 @@ def test_goodmem_seed_and_search_use_the_configured_space(monkeypatch, tmp_path)
     assert not ctx.memory_seeds
     provider = leaf_engine(runtime.driver.engine).tool_provider
     result = asyncio.run(provider.acall_tool("memory-search", {"query": "budget"}, ctx=ctx))
-    assert result["items"] == [fact]
+    assert result["items"] == [fact, unsourced, empty_source]

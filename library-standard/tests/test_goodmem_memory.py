@@ -139,6 +139,25 @@ def test_replay_of_older_json_seed(monkeypatch, stored_source):
             backend.write_many([{**seed, **change}])
 
 
+def test_unsourced_seed_replays_the_old_loader_default(monkeypatch):
+    seed = {"key": "f004", "content": "Daily budget: $200"}
+
+    def serve(request):
+        if request.method == "POST":
+            return httpx.Response(409, json={"error": "exists"})
+        stored = {
+            **memory(),
+            "metadata": {"mas_key": seed["key"], "source": seed["key"]},
+            "originalContent": base64.b64encode(seed["content"].encode()).decode(),
+        }
+        return httpx.Response(200, json=stored)
+
+    backend = mock_server(monkeypatch, serve)
+    assert backend.write_many([seed]) == [seed["key"]]
+    with pytest.raises(ValueError, match="different content or metadata"):
+        backend.write_many([{**seed, "source": "manual"}])
+
+
 @pytest.mark.parametrize("state", ["FAILED", "PENDING"])
 def test_failed_and_timed_out_indexing(monkeypatch, state):
     backend = mock_server(monkeypatch, lambda request: httpx.Response(201, json=memory(state)))
