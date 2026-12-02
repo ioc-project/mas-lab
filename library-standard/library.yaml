@@ -45,6 +45,7 @@ types:
   - secret_store
   - identity_scheme
   - topology
+  - comm_pattern
 
 plugins:
   - type: engine_tool_provider
@@ -1136,6 +1137,22 @@ plugins:
     shortcuts:
       - custom
     description: The channels written out as a list of pairs.
+  - type: comm_pattern
+    name: all
+    urn: mas.comm_pattern.all
+    module: mas.library.standard.plugins.comm_pattern.choices
+    class: All
+    shortcuts:
+      - all
+    description: Every member, as a broadcast. The default.
+  - type: comm_pattern
+    name: round_robin
+    urn: mas.comm_pattern.round_robin
+    module: mas.library.standard.plugins.comm_pattern.choices
+    class: RoundRobin
+    shortcuts:
+      - round_robin
+    description: One member per send, in turn.
 
 defaults:
   tool_provider: local

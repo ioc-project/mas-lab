@@ -67,7 +67,7 @@ class MasRuntimePyKernelBackend:
                             if isinstance(wf, dict):
                                 from mas.ctl.manifest.mas_agent_merge import compile_agent_spec
 
-                                compile_agent_spec(agent_manifest, wf, agent_id=agent_id)
+                                compile_agent_spec(agent_manifest, wf, agent_id=agent_id, mas=mas_config)
                             agency = mas_spec.get("agency")
                             if isinstance(agency, dict) and isinstance(agency.get("agents"), list):
                                 agent_manifest.setdefault("spec", {})["agency"] = {

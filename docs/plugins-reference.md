@@ -83,6 +83,13 @@ practical examples.
 | -------------- | ----------------------- | ------------ |
 | `Neo4jKGCodec` | `mas.library.kg.codecs` | `library-kg` |
 
+### Comm_Pattern
+
+| Class        | Full module path                                    | Library            |
+| ------------ | --------------------------------------------------- | ------------------ |
+| `All`        | `mas.library.standard.plugins.comm_pattern.choices` | `library-standard` |
+| `RoundRobin` | `mas.library.standard.plugins.comm_pattern.choices` | `library-standard` |
+
 ### Context_Manager
 
 | Class                       | Full module path                                    | Library            |
@@ -390,6 +397,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `A2ATransportClassifier`                | transport_classifier | `library-ioa`       |
 | `ActivateSkillPlugin`                   | system_plugin        | `library-skills`    |
 | `ADKSkillPlugin`                        | skill_impl           | `library-skills`    |
+| `All`                                   | comm_pattern         | `library-standard`  |
 | `AnthropicLLMProvider`                  | llm_provider         | `library-standard`  |
 | `AnthropicLLMProvider`                  | layer                | `library-standard`  |
 | `AutoApproveResponder`                  | hitl_responder       | `library-standard`  |
@@ -506,6 +514,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `RetryLayer`                            | layer                | `library-standard`  |
 | `RetryOnErrorPlugin`                    | governance           | `library-standard`  |
 | `Ring`                                  | topology             | `library-standard`  |
+| `RoundRobin`                            | comm_pattern         | `library-standard`  |
 | `RunSkillScriptPlugin`                  | skill_shell          | `library-skills`    |
 | `RunSkillScriptSystemPlugin`            | system_plugin        | `library-skills`    |
 | `SampleGovernancePlugin`                | governance           | `library-standard`  |

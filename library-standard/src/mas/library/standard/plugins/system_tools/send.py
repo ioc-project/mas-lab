@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 from weakref import WeakKeyDictionary
 
+from mas.library.standard.lib.comm.group_send import GroupSend
 from mas.library.standard.lib.comm.headers import merge_headers
 from mas.library.standard.lib.comm.payload import intents_honoured_by
 from mas.library.standard.lib.comm.send_async import asend_via
@@ -27,6 +28,7 @@ from mas.runtime.boundary.delegation.policy import (
     SEND_TOOL_NAME,
     openai_delegation_tools,
     parse_delegate_tool_name,
+    reachable_peers,
     unavailable_peers,
 )
 from mas.runtime.engine.tools import current_spec_for_advertise
@@ -138,6 +140,7 @@ class SendTool:
         self._routes = dict(routes or {})
         self._allowed = frozenset(str(peer) for peer in (allowed_peers or ()) if str(peer).strip())
         self._accepted: WeakKeyDictionary[Any, dict[str, frozenset[str]]] = WeakKeyDictionary()
+        self._groups = GroupSend()
 
     def set_routes(self, routes: dict[str, AgentCommRoute]) -> None:
         self._routes = dict(routes)
@@ -168,7 +171,7 @@ class SendTool:
         return bool(target) and target in self._allowed
 
     def reset_session(self) -> None:
-        return None
+        self._groups.reset()
 
     @classmethod
     def collect_tool_specs(
@@ -343,6 +346,29 @@ class SendTool:
         headers: dict[str, str] | None = None,
         ctx: SendToolContext | None = None,
     ) -> str:
+        """Send to a peer, or to a group name: the sender's communication pattern decides who receives it."""
+        target = str(target_agent_id or "").strip()
+        view = _SendCtx.of(ctx)
+        fallback = (view.manifest or {}).get("spec") if view.manifest else None
+        spec = current_spec_for_advertise(ctx, fallback if isinstance(fallback, dict) else None)
+        if target not in reachable_peers({"spec": spec}):
+            members = self._groups.members(spec, target)
+            if members is not None:
+
+                def send_one(member: str) -> Any:
+                    return self.asend(
+                        member,
+                        message,
+                        intent=intent,
+                        mode=mode,
+                        correlation_id=correlation_id,
+                        caller_call_id=caller_call_id,
+                        context_id=context_id,
+                        headers=headers,
+                        ctx=ctx,
+                    )
+
+                return await self._groups.send(target, members, spec, send_one, key=context_id or message)
         prepared = self._prepare(target_agent_id, message, intent=intent, ctx=ctx)
         if isinstance(prepared, str):
             return prepared
@@ -487,6 +513,16 @@ class SendPlugin(InstanceSystemPlugin):
 
     def make_instance(self, session: SessionContext | None) -> SendTool:
         return SendTool()
+
+    def snapshot(self, state: object) -> Mapping[str, Any]:
+        """The group send counters, so a restored run goes on with the rotation where it was."""
+        return {"group_sent": dict(state._groups.sent)} if isinstance(state, SendTool) else {}
+
+    def restore(self, snapshot: Mapping[str, Any]) -> object:
+        if not isinstance(self._bound, SendTool):
+            raise RuntimeError(f"{type(self).__name__}.restore called before bind")
+        self._bound._groups.restore(snapshot.get("group_sent"))
+        return self._bound
 
     def claims(self, tool: str, *, state: object, ctx: Any | None = None) -> bool:
         return isinstance(state, SendTool) and state.offers(tool)

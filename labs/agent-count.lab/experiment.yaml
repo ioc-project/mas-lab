@@ -4,7 +4,8 @@
 # Sample lab: how agreement and cost change with the number of identical agents.
 #
 # One `count` entry (worker) creates the group; each scenario overlay sets its size (1, 2, 4, 8, 16).
-# The moderator sends the same question to every worker in one batch (no model call). The workers
+# The moderator sends the same question to every worker in one batch (no model call). A second arm (b2 to b16, the
+# `balanced` overlay on the same sizes) gives each question to one worker, in turn, through a communication pattern. The workers
 # answer on their own, at temperature 1. The metrics (agreement, accuracy, majority, tokens) are computed from events.jsonl only: no judge model.
 # Every cell runs n_runs times; the figures show the mean over the runs with a 95% interval across them.
 #
@@ -57,6 +58,30 @@ experiment:
       logic: [n16]
       control: []
       infra: []
+  - id: b2
+    description: "2 identical workers, each question to one of them in turn (balanced)"
+    overlays:
+      logic: [n2, balanced]
+      control: []
+      infra: []
+  - id: b4
+    description: "4 identical workers, each question to one of them in turn (balanced)"
+    overlays:
+      logic: [n4, balanced]
+      control: []
+      infra: []
+  - id: b8
+    description: "8 identical workers, each question to one of them in turn (balanced)"
+    overlays:
+      logic: [n8, balanced]
+      control: []
+      infra: []
+  - id: b16
+    description: "16 identical workers, each question to one of them in turn (balanced)"
+    overlays:
+      logic: [n16, balanced]
+      control: []
+      infra: []
   dataset:
     path: ./datasets/crowd-questions.yaml
   run:
@@ -107,13 +132,13 @@ experiment:
         mapping: {x: scenario, y: mean, color: metric, group: metric, ymin: ci_low, ymax: ci_high}
         geom: line
         rename_values:
-          scenario: {n1: "1", n2: "2", n4: "4", n8: "8", n16: "16"}
+          scenario: {n1: "1", n2: "2", n4: "4", n8: "8", n16: "16", b2: "2 balanced", b4: "4 balanced", b8: "8 balanced", b16: "16 balanced"}
           metric:
             crowd_agreement: "Agreement (share on the modal answer)"
             crowd_accuracy: "Accuracy of one agent"
             crowd_majority_correct: "Majority is correct"
         factor_levels:
-          scenario: ["1", "2", "4", "8", "16"]
+          scenario: ["1", "2", "4", "8", "16", "2 balanced", "4 balanced", "8 balanced", "16 balanced"]
         labels:
           title: "Agreement and correctness against the number of agents"
           x: "Agents answering"
@@ -132,9 +157,9 @@ experiment:
         mapping: {x: scenario, y: mean, group: metric, ymin: ci_low, ymax: ci_high}
         geom: line
         rename_values:
-          scenario: {n1: "1", n2: "2", n4: "4", n8: "8", n16: "16"}
+          scenario: {n1: "1", n2: "2", n4: "4", n8: "8", n16: "16", b2: "2 balanced", b4: "4 balanced", b8: "8 balanced", b16: "16 balanced"}
         factor_levels:
-          scenario: ["1", "2", "4", "8", "16"]
+          scenario: ["1", "2", "4", "8", "16", "2 balanced", "4 balanced", "8 balanced", "16 balanced"]
         labels:
           title: "Tokens per question against the number of agents"
           x: "Agents answering"
@@ -153,9 +178,9 @@ experiment:
         mapping: {x: scenario, y: mean, color: item_id, group: item_id}
         geom: line
         rename_values:
-          scenario: {n1: "1", n2: "2", n4: "4", n8: "8", n16: "16"}
+          scenario: {n1: "1", n2: "2", n4: "4", n8: "8", n16: "16", b2: "2 balanced", b4: "4 balanced", b8: "8 balanced", b16: "16 balanced"}
         factor_levels:
-          scenario: ["1", "2", "4", "8", "16"]
+          scenario: ["1", "2", "4", "8", "16", "2 balanced", "4 balanced", "8 balanced", "16 balanced"]
         labels:
           title: "Voting rescues a question only when the right answer is the most common one"
           x: "Agents answering"

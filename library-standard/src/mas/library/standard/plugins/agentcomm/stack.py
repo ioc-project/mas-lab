@@ -66,8 +66,10 @@ class StackAgentComm(LinkIdentity):
         *,
         run_turn: Any = None,
         registry: Any = None,
+        host: Any = None,
         **params: Any,
     ) -> None:
+        self._host = host  # the session inbox host, which the inbox tools read
         raw = list(layers or params.get("layers") or [])
         extra = {k: v for k, v in params.items() if k != "layers"}
         if run_turn is not None:

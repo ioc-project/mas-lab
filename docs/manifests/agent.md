@@ -963,6 +963,34 @@ Delegation means one agent hands a task to a peer through a tool call. In a MAS,
 
 A peer is declared in `spec.communication.peers`, which mas-ctl compiles from the MAS workflow ([what each agent receives](mas.md#what-each-agent-receives)). The running spec can mark a declared peer unavailable (`enabled: false`); the model is then not offered its tool and governance blocks a call to it as *unavailable*. A peer that is not declared is blocked as *undeclared*.
 
+#### Sending to a group
+
+A pattern or a Python `send` call can name a **group** instead of one peer. The group is resolved when the send happens, from the running spec: a member that is not a declared peer, or that was taken away (`enabled: false`), is skipped. A group cannot have the name of an agent or of one of its peers (`mas-ctl` refuses it). The model is not offered a group: `delegate_to_<id>` stays one tool per peer.
+
+The `post` tool of an agent with an inbox uses the same list. `mas-ctl` writes `communication.groups` from `spec.agency.groups`, the `count` groups and the groups a topology publishes: every group whose members are all the agent's peers, and every group the agent is a member of. A send to a group name reaches the members that are its peers. `post(group, text)` puts one `publish` item, with the agent as sender, in the inbox of every other member of a group the agent belongs to; a group the agent is not a member of, or that is not in its `communication.groups`, is refused as not declared.
+
+```yaml
+spec:
+  communication:
+    peers: [worker-1, worker-2, worker-3]
+    groups: {worker: [worker-1, worker-2, worker-3]}   # written by mas-ctl: groups it reaches whole or belongs to
+    address:                                           # this sender's policy, per group
+      worker: round_robin                              # or {kind: round_robin, params: {}, seed: 0}
+```
+
+`address` names a `comm_pattern` plugin, per group. The policy is the sender's: one group can be broadcast to by one agent and given to one member at a time by another. Default `all`.
+
+| `kind` | Receives the send |
+| --- | --- |
+| `all` | every member |
+| `round_robin` | one member per send, in turn: the n-th send to the group in the session goes to member `n mod size`. The count is part of the checkpoint, so a restored run goes on where it was. |
+
+The reply is one `[member] reply` line per member that received the send, in group order, also for one member. A member whose send fails gives `[member] [send] failed: ...`. If the send is cancelled, the sender stops waiting for the other members; a message the inbox already admitted keeps its turn to the end. `address` that names no installed pattern, or has a `params` that is not a mapping or a `seed` that is not an integer, is an error in `mas-ctl`, and a `[send] group ...: ...` reply at send time.
+
+A pattern is a pure function of the group, the key (`context_id`, else the message), the seed and the count of sends so far. To write one, subclass `CommPattern` from `mas.library.standard.lib.comm_pattern`, set `kind` and `allowed` (the parameters it reads), return a `Selection` from `choose`, and register it as a `comm_pattern` in your library's `library.yaml`.
+
+A fixed-order pattern can address a group: `design_pattern: {type: deterministic_parallel, params: {group: workers}}` sends the task once to the group name, and the sender's `communication.address` for that group decides who receives it (`params.address: round_robin` is written there by mas-ctl; a declared `communication.address` wins). Without `group` it sends the task to every peer. `labs/agent-count.lab` has an arm for each.
+
 Topology and workflow modes: [mas.md](mas.md#workflow).
 
 ---

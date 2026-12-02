@@ -122,3 +122,57 @@ def test_no_participants_warns(caplog) -> None:
     with caplog.at_level(logging.WARNING):
         DeterministicLinearPlugin()._no_participants(QProduct())
     assert "no participants" in caplog.text
+
+
+def _group_spec(**params: str) -> dict:
+    return {
+        "communication": {"peers": ["w1", "w2"], "groups": {"workers": ["w1", "w2"]}},
+        "design_pattern": {"type": "deterministic_parallel", "params": params},
+    }
+
+
+def test_deterministic_parallel_addresses_a_group_with_one_send_to_its_name() -> None:
+    from mas.runtime.kernel.state import QProduct, RunLedger
+
+    cfg = _cfg(_group_spec(group="workers"), "mod")
+    plugin = DeterministicParallelPlugin()
+    assert plugin._participants_from_spec(cfg) == ["workers"]
+    q = QProduct()
+    plugin._start(q, plugin._participants_from_spec(cfg), "question")
+    plugin.evaluate_next(q, RunLedger(), config=cfg)
+    # the sender's communication pattern for the group decides who receives it; the pattern only names the group
+    assert (q.pending_tool_name, q.pending_tool_args) == ("send", {"target": "workers", "message": "question"})
+
+
+def test_without_a_group_the_task_still_goes_to_every_peer_and_an_unaddressable_group_is_nobody() -> None:
+    from mas.runtime.kernel.state import QProduct, RunLedger
+
+    plain = _cfg({"communication": {"peers": ["w1", "w2"]}}, "mod")
+    plugin = DeterministicParallelPlugin()
+    q = QProduct()
+    plugin._start(q, plugin._participants_from_spec(plain), "q")
+    plugin.evaluate_next(q, RunLedger(), config=plain)
+    assert sorted(name for name, _ in q.pending_tools_by_cid.values()) == ["delegate_to_w1", "delegate_to_w2"]
+    ghost = _cfg(_group_spec(group="ghost"), "mod")
+    assert DeterministicParallelPlugin()._participants_from_spec(ghost) == []
+
+
+def test_the_group_reply_is_what_the_one_send_returned() -> None:
+    from mas.runtime.kernel.state import QProduct, RunEvent, RunLedger
+
+    cfg = _cfg(_group_spec(group="workers"), "mod")
+    plugin, run, q = DeterministicParallelPlugin(), RunLedger(), QProduct()
+    plugin._start(q, ["workers"], "question")
+    plugin.evaluate_next(q, run, config=cfg)  # the send
+    run.append(
+        RunEvent(
+            correlation_id=1,
+            response_kind="TOOL_RESULT",
+            next_step="STOP",
+            text="[w1] a\n[w2] b",
+            tool_name="send",
+            seq=1,
+        )
+    )
+    symbols = plugin.evaluate_next(q, run, config=cfg)
+    assert [getattr(sym, "content", None) for sym in symbols] == ["[w1] a\n[w2] b"]

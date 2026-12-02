@@ -276,12 +276,19 @@ def _peer_manifests_for_ids(
     return out
 
 
-def compile_agent_spec(agent_manifest: dict[str, Any], workflow: dict[str, Any], *, agent_id: str = "") -> None:
+def compile_agent_spec(
+    agent_manifest: dict[str, Any],
+    workflow: dict[str, Any],
+    *,
+    agent_id: str = "",
+    mas: dict[str, Any] | None = None,
+) -> None:
     """Write this agent's own next hops into its spec, in place.
 
     The MAS manifest is shorthand. The runtime reads the agent's spec: ``spec.communication.peers`` lists the
     next hops it may reach (each ``{id}``, which the running spec can mark unavailable). A spec that already
-    declares ``communication.peers`` keeps them.
+    declares ``communication.peers`` keeps them. With the MAS document it also writes the groups the agent can
+    send to (``communication.groups``); a ``groups`` the spec already declares is kept.
     """
     spec = agent_manifest.setdefault("spec", {})
     self_id = agent_id.strip() or str((agent_manifest.get("metadata") or {}).get("name") or "").strip()
@@ -293,6 +300,43 @@ def compile_agent_spec(agent_manifest: dict[str, Any], workflow: dict[str, Any],
     communication = spec.setdefault("communication", {})
     if isinstance(communication, dict) and "peers" not in communication:
         communication["peers"] = peers
+    if mas is not None and isinstance(communication, dict):
+        _write_groups(communication, spec.get("design_pattern"), mas, self_id)
+
+
+def _write_groups(communication: dict[str, Any], binding: Any, mas: dict[str, Any], self_id: str) -> None:
+    """Write the groups the agent can send to or post to, and check its address policies.
+
+    A group is written when every member is one of the agent's peers (it can send to it) or the agent is a member
+    (it can post to it, and a send reaches the members that are its peers). A group the agent is not in and cannot
+    reach whole, or whose only member it is, is left out.
+
+    A group named like the agent or one of its peers is an error: a send to that name would be ambiguous. An
+    address policy must name an installed communication pattern with parameters that fit it. A pattern that
+    sends to a group says how in ``design_pattern.params: {group, address}``; ``communication.address`` wins.
+    """
+    from mas.ctl.manifest.agency_groups import group_members
+    from mas.library.standard.lib.comm_pattern import CommPatternError, build_pattern
+
+    reach = {str(p.get("id")) for p in communication.get("peers") or [] if isinstance(p, dict)}
+    groups = group_members(mas if "spec" in mas else {"spec": mas})
+    clash = sorted(g for g in groups if g == self_id or g in reach)
+    if clash:
+        raise ValueError(f"agent {self_id!r}: group {clash} has the same name as the agent or one of its peers")
+    addressable = {g: list(m) for g, m in groups.items() if set(m) - {self_id} and (set(m) <= reach or self_id in m)}
+    if addressable:
+        communication.setdefault("groups", addressable)
+    params = binding.get("params") if isinstance(binding, dict) else None
+    if isinstance(params, dict) and isinstance(params.get("group"), str) and params.get("address") is not None:
+        communication.setdefault("address", {}).setdefault(params["group"], params["address"])
+    table = communication.get("address")
+    if table is not None and not isinstance(table, dict):
+        raise ValueError(f"agent {self_id!r}: communication.address maps a group name to an address policy")
+    for group, policy in (table or {}).items():
+        try:
+            build_pattern(policy)
+        except CommPatternError as exc:
+            raise ValueError(f"agent {self_id!r}: communication.address.{group}: {exc}") from exc
 
 
 def enrich_entry_agent_for_delegation(
@@ -310,7 +354,7 @@ def enrich_entry_agent_for_delegation(
     if isinstance(wf, dict):
         # the agent receives its own next hops; the MAS workflow itself stays in the MAS manifest
         out.setdefault("spec", {}).pop("workflow", None)
-        compile_agent_spec(out, wf, agent_id=agent_id)
+        compile_agent_spec(out, wf, agent_id=agent_id, mas=mas_config)
     if manifest_dir is not None:
         resolve_manifest_tool_refs(out, manifest_dir, inplace=True)
     return out

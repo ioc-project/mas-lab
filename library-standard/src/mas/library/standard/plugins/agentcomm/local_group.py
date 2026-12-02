@@ -530,7 +530,7 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
         raise AgentCommError(f"no handler for {self.name}")
 
     def member_channels(self) -> list[str]:
-        """Names of the channels this link is a member of: the groups the topology declared for its agent."""
+        """Names of the channels this link is a member of."""
         return sorted(
             state.name for state in self.fabric.channels.values() if self.name in state.members and not state.closed
         )

@@ -280,7 +280,7 @@ class StackHandle:
                 built.append(cls(**kwargs))
             except TypeError as exc:
                 raise StackError(f"stack {self.name!r}: layer {layer['type']!r}: {exc}") from exc
-        comm = StackAgentComm(built, registry=self._registry)
+        comm = StackAgentComm(built, registry=self._registry, host=self._host)
         comm.fabric_id = self.fabric_id
         if comm.wraps_inbound and turn is not None:
             # A layer above the transport decodes what arrives (a protocol layer), so the

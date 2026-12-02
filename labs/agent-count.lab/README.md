@@ -26,7 +26,7 @@ mas-lab benchmark run labs/agent-count.lab/experiment.yaml \
   --override 'experiment:experiment.models.main=gemma4'
 ```
 
-The run is 5 scenarios × 10 questions × 10 runs = 500 sessions and 3,100 worker calls, about 6 minutes on gpt-4o-mini.
+The run is 9 scenarios (5 broadcast sizes and 4 balanced) × 10 questions × 10 runs = 900 sessions; the broadcast arm makes 3,100 worker calls and the balanced arm 400, about 7 minutes on gpt-4o-mini.
 
 Three caches can make every worker return the same answer, and then agreement is 1.0 for any n. Check each one:
 
@@ -37,6 +37,10 @@ If the endpoint refuses some calls (an error, a rate limit), the executor record
 - **The trace cache.** A run with the same inputs reuses its stored trace, and a change to a worker's prompt or `extra` is not part of those inputs. After you edit the worker, pass a fresh `--trace-cache DIR` (or `--force`).
 
 Quick check that the workers differ: `agreement` below 1.0 for some question at n = 4 or more.
+
+## Two arms: everyone, or one in turn
+
+The first arm (`n1` to `n16`) is a broadcast: the moderator sends each question to every worker. The second arm (`b2` to `b16`) adds the overlay [balanced](overlays/balanced.yaml) on the same sizes: the moderator's `deterministic_parallel` pattern sends the question once to the group `worker` (`params.group`), and the communication pattern `round_robin` (`params.address`) gives it to one worker. Nothing else changes, so the difference between the arms is the communication pattern alone. In the balanced arm each question is answered by one worker: `crowd_agents` is 1, `crowd_agreement` is 1 by construction, and what to read is `crowd_tokens` (the cost falls to about one worker's) against `crowd_accuracy` (the accuracy of one worker, the same as in the broadcast arm).
 
 ## What it shows
 
