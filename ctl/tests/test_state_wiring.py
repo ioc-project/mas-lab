@@ -212,7 +212,7 @@ def _link_of(handle: Any, agent: str) -> Any:
 def _inbox_item(chains: Any, agent: str) -> Any:
     handle = next(iter(chains.values()))
     link = _link_of(handle, agent)
-    return chains.host.mailbox.queue.pop(link.session_id or "", agent_id=link.instance)
+    return chains.hosts[agent].mailbox.queue.pop(link.session_id or "", agent_id=link.instance)
 
 
 def test_a_queued_group_message_is_delivered_after_a_load(tmp_path: Path) -> None:

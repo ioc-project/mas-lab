@@ -50,13 +50,14 @@ class LocalAgentComm(LocalLinkBase, AgentCommContract):
         max_message_size: int = MAX_MESSAGE_SIZE,
         control: ControlContract | None = None,
         steer_peers: Mapping[str, str] | Sequence[str] | None = None,
-        host: InboxHost | None = None,
+        inbox_of: Callable[[str], InboxHost] | None = None,
     ) -> None:
         super().__init__(agent_id=agent_id, control=control, steer_peers=steer_peers)
         self._run_turn = run_turn
         self._max_message_size = max_message_size
         self.session = str(session or "")
-        self._host = host
+        self._inbox_of = inbox_of
+        self._fallback: InboxHost | None = None
 
     def close(self) -> None:
         return None
@@ -72,6 +73,15 @@ class LocalAgentComm(LocalLinkBase, AgentCommContract):
         kind = require_honoured_intent(self, context.intent)
         payload = inbound_payload(task, sender=context.sender, intent=kind)
         return headers, kind, payload, context.sender, context.mode, context.session, context.message_id, context.fields
+
+    def inbox(self, agent_id: str) -> InboxHost:
+        """The inbox of ``agent_id``: the one that agent owns. With no directory, one host serves every agent."""
+        if self._inbox_of is not None:
+            return self._inbox_of(str(agent_id))
+        if self._fallback is None:
+            self._fallback = ensure_activation_host(None, self._run_turn)
+        assert self._fallback is not None
+        return self._fallback
 
     def _steer(self, target_agent_id: str, text: str, *, mode: str) -> str:
         name = str(target_agent_id)
@@ -110,9 +120,7 @@ class LocalAgentComm(LocalLinkBase, AgentCommContract):
             fields=fields,
             message_id=message_id,
         )
-        host = ensure_activation_host(self._host, self._run_turn)
-        assert host is not None
-        self._host = host
+        host = self.inbox(str(target_agent_id))
         result = await host.aput(
             env,
             correlation_id=correlation_id,

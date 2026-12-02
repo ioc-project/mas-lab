@@ -66,10 +66,10 @@ class StackAgentComm(LinkIdentity):
         *,
         run_turn: Any = None,
         registry: Any = None,
-        host: Any = None,
+        inbox_of: Any = None,
         **params: Any,
     ) -> None:
-        self._host = host  # the session inbox host, which the inbox tools read
+        self._inbox_of = inbox_of  # agent id -> the inbox that agent owns
         raw = list(layers or params.get("layers") or [])
         extra = {k: v for k, v in params.items() if k != "layers"}
         if run_turn is not None:
@@ -80,6 +80,10 @@ class StackAgentComm(LinkIdentity):
             raise ValueError("agent_comm/stack requires at least one layer")
         built = instantiate_layers("agent_comm", raw, extra)
         self._stack = Stack([adapt_legacy(item, bottom=index == 0) for index, item in enumerate(built)])
+
+    def inbox(self, agent_id: str) -> Any:
+        """The inbox ``agent_id`` owns, or None when the stack has no inbox directory."""
+        return self._inbox_of(str(agent_id)) if self._inbox_of is not None else None
 
     @classmethod
     def declared_capabilities(cls, params: dict[str, Any], *, registry: Any = None) -> dict[str, bool] | None:

@@ -174,7 +174,7 @@ def test_local_link_delivers_through_the_host() -> None:
     mailbox = SessionTurnMailbox()
     host = ActivationHost(mailbox)
     host.bind("worker", "s1", lambda text: f"ok:{text}")
-    comm = LocalAgentComm(lambda *_: "unused", agent_id="mod", session="s1", host=host)
+    comm = LocalAgentComm(lambda *_: "unused", agent_id="mod", session="s1", inbox_of=lambda _agent: host)
     assert asyncio.run(comm.asend("worker", "hi")) == "ok:hi"
 
 

@@ -70,9 +70,10 @@ def _session_comm(
 
 def _bind_activation(materialized: MaterializedMas, agent_id: str, manifest: dict[str, Any], session_id: str) -> None:
     """The activation plugin the agent spec names, and a worker when that plugin wakes on enqueue."""
-    host = getattr(materialized.stack_handles, "host", None)
-    if host is None:
+    handles = materialized.stack_handles
+    if handles.run_turn is None:
         return
+    host = handles.host_of(agent_id)
     from mas.ctl.session.activation import activation_from_spec
 
     plugin = activation_from_spec(manifest)
@@ -109,12 +110,12 @@ def open_session_comm(
     reads them from its own spec).
     """
     session = str(session_id or "")
-    host = handles.inbox_host(run_turn, session)
-    local = registry.create("agent_comm", binding=None, run_turn=run_turn, host=host, session=session)
-    for session_state in (registries or {}).values():
+    for agent_id in local_ids:
+        host = handles.inbox_host(agent_id, run_turn, session)
+        session_state = (registries or {}).get(agent_id)
         if session_state is not None:
-            host.declare_state(session_state)
-            break
+            host.declare_state(session_state, agent_id=agent_id)
+    local = registry.create("agent_comm", binding=None, run_turn=run_turn, inbox_of=handles.host_of, session=session)
     if not has_chain(resolved):
         return _SessionComm(local, {}, {})
     agent_ids = list(dict.fromkeys([*local_ids, *agency_ids(mas_config)]))

@@ -47,7 +47,7 @@ def _ctx(sender: str = "a", intent: str = "task", message_id: str = "m1") -> Sen
 
 def test_in_process_peer_turn_sees_sender_intent_and_id() -> None:
     b = _B()
-    link = LocalAgentComm(lambda *_: "unused", agent_id="a", session="s1", host=b.host)
+    link = LocalAgentComm(lambda *_: "unused", agent_id="a", session="s1", inbox_of=lambda _agent: b.host)
     assert asyncio.run(link.asend("b", FORGED, context=_ctx(sender="mallory"))) == "ran 1"
     assert (
         asyncio.run(link.asend("b", FORGED, context=_ctx(sender="mallory"))) == "ran 1"
@@ -177,7 +177,7 @@ def test_bridges_re_send_as_the_bridge_and_lose_the_original_sender() -> None:
     A to the bridge, then the bridge to B: the message id and the sender B sees are the second hop's.
     """
     b = _B()
-    link = LocalAgentComm(lambda *_: "unused", agent_id="bridge", session="s1", host=b.host)
+    link = LocalAgentComm(lambda *_: "unused", agent_id="bridge", session="s1", inbox_of=lambda _agent: b.host)
     asyncio.run(link.asend("b", "from a via the bridge", context=_ctx(sender="bridge", message_id="hop2")))
     assert b.seen[0]["sender"] == "bridge"
     assert b.seen[0]["id"] == "hop2"  # the first hop's id (and the original sender "a") are not carried
@@ -197,7 +197,7 @@ def test_local_group_publish_of_one_id_reaches_the_inbox_once() -> None:
 
 def test_an_async_intent_resend_gets_the_first_acknowledgement() -> None:
     b = _B()
-    link = LocalAgentComm(lambda *_: "unused", agent_id="a", session="s1", host=b.host)
+    link = LocalAgentComm(lambda *_: "unused", agent_id="a", session="s1", inbox_of=lambda _agent: b.host)
     first = asyncio.run(link.asend("b", "fyi", context=_ctx(intent="inform", message_id="i1")))
     again = asyncio.run(link.asend("b", "fyi", context=_ctx(intent="inform", message_id="i1")))
     assert again == first

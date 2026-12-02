@@ -49,7 +49,8 @@ class ChainHandles(Mapping[str, StackHandle]):
         self._turn_locks: dict[str, TurnGuard] = {}
         self._turn_locks_guard = threading.Lock()
         self.turn_wait_s = float(turn_wait_s)
-        self.host: Any = None
+        self.hosts: dict[str, Any] = {}
+        self.run_turn: Any = None
         self.session_id: str = ""
 
     def turn_lock(self, agent_id: str) -> TurnGuard:
@@ -61,9 +62,13 @@ class ChainHandles(Mapping[str, StackHandle]):
         with self._turn_locks_guard:
             return self._turn_locks.setdefault(str(agent_id), TurnGuard(str(agent_id), self.turn_wait_s))
 
-    def inbox_host(self, run_turn: RunTurnFn, session: str = "") -> Any:
-        """The session's one inbox host, made on first use. Every link of the session puts into it."""
-        if self.host is None:
+    def inbox_host(self, agent_id: str, run_turn: RunTurnFn, session: str = "") -> Any:
+        """The inbox of ``agent_id``, made on first use. Each agent owns its own; a sender reaches it by its link."""
+        key = str(agent_id)
+        with self._turn_locks_guard:
+            host = self.hosts.get(key)
+            if host is not None:
+                return host
             from mas.library.standard.lib.comm.activation_host import ActivationHost
             from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 
@@ -75,18 +80,31 @@ class ChainHandles(Mapping[str, StackHandle]):
                 send=run_turn,
             )
             host.fallback_session = name
-            self.host = host
+            self.hosts[key] = host
             self.session_id = name
-        return self.host
+            self.run_turn = run_turn
+            return host
+
+    def host_of(self, agent_id: str) -> Any:
+        """The inbox of ``agent_id`` as the stack links ask for it; none until a session turn is known."""
+        if self.run_turn is None:
+            return None
+        return self.inbox_host(agent_id, self.run_turn, self.session_id)
 
     def drain(self) -> None:
         """Wait until every async inbox of the session is empty (``inbox``, ``hybrid``); no-op for the rest.
 
         Raises ``AgentCommError`` when they do not empty in time. The run driver calls this before it closes.
+        A turn of one agent may fill another's inbox, so the pass repeats until none was busy.
         """
-        waiter = getattr(self.host, "wait_quiet", None)
-        if callable(waiter):
-            waiter()
+        for _ in range(8):
+            hosts = list(self.hosts.values())
+            if all(getattr(host, "quiet", lambda: True)() for host in hosts):
+                return
+            for host in hosts:
+                waiter = getattr(host, "wait_quiet", None)
+                if callable(waiter):
+                    waiter()
 
     def __getitem__(self, name: str) -> StackHandle:
         return self._handles[name]
@@ -103,9 +121,9 @@ class ChainHandles(Mapping[str, StackHandle]):
     def close(self) -> None:
         handles = list(self._handles.items())
         self._handles.clear()
-        host = self.host
-        self.host = None
-        if host is not None:
+        hosts = list(self.hosts.values())
+        self.hosts.clear()
+        for host in hosts:
             closer = getattr(host, "close", None)
             if callable(closer):
                 try:
@@ -179,7 +197,7 @@ def chain_handle(registry: Any, chain: list[dict[str, Any]], *, handles: ChainHa
             name,
             _copy_chain(list(chain)),
             registry=registry,
-            host=handles.host,
+            inbox_of=handles.host_of,
             session_id=handles.session_id,
         )
         handle.start()
@@ -217,7 +235,6 @@ def chain_links(
     if not has_chain(resolved):
         return {}, {}
     served, used = chain_attachments(resolved)
-    serve_turn = inbox_turn(handles.inbox_host(run_turn), run_turn)
     handlers: dict[str, Any] = {}
     routes_for: dict[str, dict[str, AgentCommRoute]] = {}
     for caller in local_ids:
@@ -225,6 +242,7 @@ def chain_links(
         for chain in agent_chains(caller, peers=peers, infra=resolved):
             handle = chain_handle(registry, chain, handles=handles)
             own = caller in served and chain_name(chain) == chain_name(chain_for(resolved, caller))
+            serve_turn = inbox_turn(handles.inbox_host(caller, run_turn), run_turn)
             try:
                 comm = handle.link(caller, run_turn=serve_turn if own else None)
             except Exception as exc:  # the link connects here: an unreachable node, a bad layer param
