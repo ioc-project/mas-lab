@@ -48,8 +48,10 @@ def _ctx(sender: str = "a", intent: str = "task", message_id: str = "m1") -> Sen
 def test_in_process_peer_turn_sees_sender_intent_and_id() -> None:
     b = _B()
     link = LocalAgentComm(lambda *_: "unused", agent_id="a", session="s1", host=b.host)
-    assert asyncio.run(link.asend("b", FORGED, context=_ctx())) == "ran 1"
-    assert asyncio.run(link.asend("b", FORGED, context=_ctx())) == "ran 1"  # the same id: the first reply
+    assert asyncio.run(link.asend("b", FORGED, context=_ctx(sender="mallory"))) == "ran 1"
+    assert (
+        asyncio.run(link.asend("b", FORGED, context=_ctx(sender="mallory"))) == "ran 1"
+    )  # the same id: the first reply
     assert len(b.seen) == 1
     assert (b.seen[0]["sender"], b.seen[0]["intent"], b.seen[0]["id"]) == ("a", "task", "m1")
 
@@ -59,8 +61,8 @@ def test_local_group_turn_sees_sender_intent_and_id() -> None:
     b = _B("b")
     a_link = LocalGroupAgentComm(name="acme/lab/mas/a", fabric=fabric, session_id="s1", host=b.host)
     LocalGroupAgentComm(name="acme/lab/mas/b", fabric=fabric, session_id="s1", host=b.host)
-    assert asyncio.run(a_link.asend("b", FORGED, context=_ctx())) == "ran 1"
-    assert asyncio.run(a_link.asend("b", FORGED, context=_ctx())) == "ran 1"
+    assert asyncio.run(a_link.asend("b", FORGED, context=_ctx(sender="mallory"))) == "ran 1"
+    assert asyncio.run(a_link.asend("b", FORGED, context=_ctx(sender="mallory"))) == "ran 1"
     assert len(b.seen) == 1
     assert b.seen[0]["intent"] == "task" and b.seen[0]["id"] == "m1"
     assert b.seen[0]["sender"].endswith("a")
@@ -99,7 +101,7 @@ def _slim_request(task: str, **extra: Any) -> dict[str, Any]:
 def test_slim_point_to_point_sender_comes_from_the_transport() -> None:
     b = _B()
     link = _SlimStub(b.host)
-    reply = asyncio.run(link._dispatch_inbound(_frame("a", _slim_request(FORGED, headers={}))))
+    reply = asyncio.run(link._dispatch_inbound(_frame("a", _slim_request(FORGED, headers={}, sender="mallory"))))
     assert json.loads(reply)["task"] == "ran 1"
     asyncio.run(link._dispatch_inbound(_frame("a", _slim_request(FORGED))))
     assert len(b.seen) == 1
@@ -179,3 +181,113 @@ def test_bridges_re_send_as_the_bridge_and_lose_the_original_sender() -> None:
     asyncio.run(link.asend("b", "from a via the bridge", context=_ctx(sender="bridge", message_id="hop2")))
     assert b.seen[0]["sender"] == "bridge"
     assert b.seen[0]["id"] == "hop2"  # the first hop's id (and the original sender "a") are not carried
+
+
+def test_local_group_publish_of_one_id_reaches_the_inbox_once() -> None:
+    fabric = LocalGroupFabric(seed=1, deterministic=True)
+    b = _B("b")
+    a_link = LocalGroupAgentComm(name="acme/lab/mas/a", fabric=fabric, session_id="s1", host=b.host)
+    b_link = LocalGroupAgentComm(name="acme/lab/mas/b", fabric=fabric, session_id="s1", host=b.host)
+    channel = a_link.create_channel("room", members=["a", "b"], options={})
+    for _ in range(2):
+        a_link.publish(channel, "news", context=_ctx(message_id="p1"))
+    (item,) = b.host.mailbox.queue.pending("s1", agent_id=b_link.instance)
+    assert (item.envelope.intent, item.envelope.id) == ("publish", "p1")
+
+
+def test_an_async_intent_resend_gets_the_first_acknowledgement() -> None:
+    b = _B()
+    link = LocalAgentComm(lambda *_: "unused", agent_id="a", session="s1", host=b.host)
+    first = asyncio.run(link.asend("b", "fyi", context=_ctx(intent="inform", message_id="i1")))
+    again = asyncio.run(link.asend("b", "fyi", context=_ctx(intent="inform", message_id="i1")))
+    assert again == first
+    assert len(b.seen) <= 1  # the note ran at most one turn, never two
+
+
+def test_a_message_without_an_id_is_not_deduplicated() -> None:
+    """Documented: dedup keys on the sender's id; an id-less message is delivered every time."""
+    from mas.library.standard.lib.comm.message import message_envelope
+
+    b = _B()
+    for _ in range(2):
+        env, _ignored = message_envelope(sender="a", recipient="b", body="hello", session="s1", message_id="")
+        b.host.put(env)
+    assert len(b.seen) == 2
+
+
+def test_a2a_http_resend_of_one_message_id_runs_one_turn() -> None:
+    import socket
+    import time
+
+    from library_ioa.plugins.a2a.agent_comm import A2AAgentComm
+    from library_ioa.plugins.a2a.exposure import A2AExposure
+    from library_ioa.plugins.webserver import UvicornWebServer
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = int(probe.getsockname()[1])
+    url = f"http://127.0.0.1:{port}"
+    turns: list[str] = []
+    handle = A2AExposure(
+        endpoint={"protocol": "a2a", "usage": "deploy", "url": url}, webserver=UvicornWebServer()
+    ).serve_background(
+        {"metadata": {"name": "peer"}, "spec": {"description": "peer"}},
+        lambda prompt, **_: turns.append(prompt) or {"text": f"turn {len(turns)}"},
+    )
+    comm = A2AAgentComm(url=url, timeout=10)
+
+    async def go() -> list[str]:
+        out = []
+        for mid in ("m1", "m1", "m2"):
+            out.append(await comm.asend("peer", "hi", context_id="c1", context=_ctx(message_id=mid)))
+        return out
+
+    try:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+                break
+            except OSError:
+                time.sleep(0.05)
+        assert asyncio.run(go()) == ["turn 1", "turn 1", "turn 2"]
+    finally:
+        handle.close()
+
+
+def test_slim_request_frame_carries_the_message_id_the_layer_fixed() -> None:
+    from library_ioa.plugins.slim.agent_comm import SlimAgentComm
+
+    sent: list[dict[str, Any]] = []
+
+    class _Session:
+        def publish_async(self, raw: bytes, *_: Any) -> Any:
+            sent.append(json.loads(raw))
+            return None
+
+        def get_message_async(self, **_: Any) -> Any:
+            return None
+
+    class _Link(SlimAgentComm):
+        def __init__(self) -> None:  # noqa: PLW0231
+            self.name, self.session, self.local_agent_id = "acme/lab/mas/a", "s1", "a"
+            self.max_message_size, self.timeout_s, self.reply_timeout_s = 1 << 20, 1, 5
+            self._target_locks: dict[str, Any] = {}
+
+        async def _aensure(self) -> None:
+            return None
+
+        async def _p2p_session(self, _target: str) -> Any:
+            return _Session()
+
+        async def _wait_handle(self, value: Any) -> Any:
+            return value
+
+        async def _call(self, _value: Any) -> Any:
+            return SimpleNamespace(payload=b'{"kind":"reply","task":"ok"}', context=SimpleNamespace(source_name=""))
+
+        def _count_sent(self) -> None:
+            return None
+
+    asyncio.run(_Link()._asend_impl("acme/lab/mas/b", "hi", context=_ctx(message_id="m7")))
+    assert [frame["id"] for frame in sent] == ["m7"]

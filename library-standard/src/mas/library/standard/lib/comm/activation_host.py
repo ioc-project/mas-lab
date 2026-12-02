@@ -132,6 +132,39 @@ class InboxCounts:
         return self.enqueued - self.delivered - self.dropped - self.refused
 
 
+def run_once(
+    seen: OrderedDict[Any, Future[Any]],
+    lock: threading.Lock,
+    key: Any,
+    run: Callable[[], Any],
+    *,
+    on_duplicate: Callable[[], None] | None = None,
+) -> Any:
+    """Run ``run`` for a key not seen yet; a repeat of the key waits for and returns the first result.
+
+    ``seen`` keeps the last ``SEEN_LIMIT`` keys. A run that raised is forgotten, so a retry runs."""
+    with lock:
+        prior = seen.get(key)
+        if prior is None:
+            mine: Future[Any] = Future()
+            seen[key] = mine
+            while len(seen) > SEEN_LIMIT:
+                seen.popitem(last=False)
+    if prior is not None:
+        if on_duplicate is not None:
+            on_duplicate()
+        return prior.result()
+    try:
+        result = run()
+    except BaseException as exc:
+        with lock:
+            seen.pop(key, None)
+        mine.set_exception(exc)
+        raise
+    mine.set_result(result)
+    return result
+
+
 def check_session(env: Envelope, *, open_sessions: Collection[str], server: bool = False) -> None:
     """I3. Refuse unless ``env.session`` is open. A server may open a new conversation."""
     if env.session in open_sessions:
@@ -319,28 +352,15 @@ class ActivationHost(Stateful):
         delivered again. It gets the first one's result: the reply of a call, or the acknowledgement of an
         asynchronous message, waiting for it when the first is still running. A message that failed is
         forgotten, so a retry runs."""
-        key = (env.session, env.sender, env.recipient, env.id)
         if not env.id:
             return self._put(env, correlation_id, caller_call_id, context_id)
-        with self._lock:
-            prior = self._seen.get(key)
-            if prior is None:
-                mine: Future[Any] = Future()
-                self._seen[key] = mine
-                while len(self._seen) > SEEN_LIMIT:
-                    self._seen.popitem(last=False)
-        if prior is not None:
-            self._event("duplicate", env)
-            return prior.result()
-        try:
-            result = self._put(env, correlation_id, caller_call_id, context_id)
-        except BaseException as exc:
-            with self._lock:
-                self._seen.pop(key, None)
-            mine.set_exception(exc)
-            raise
-        mine.set_result(result)
-        return result
+        return run_once(
+            self._seen,
+            self._lock,
+            (env.session, env.sender, env.recipient, env.id),
+            lambda: self._put(env, correlation_id, caller_call_id, context_id),
+            on_duplicate=lambda: self._event("duplicate", env),
+        )
 
     def _put(self, env: Envelope, correlation_id: int, caller_call_id: str, context_id: str) -> Any:
         self.bind_loop()
