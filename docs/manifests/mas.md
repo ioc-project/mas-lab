@@ -37,7 +37,7 @@ Terms: [glossary.md](../glossary.md). Hub: [README.md](README.md).
 ## Contents
 
 - [Top-level fields](#top-level-fields), [`metadata` fields](#metadata-fields), [`spec` fields](#spec-fields)
-- [Sub-schemas](#sub-schemas): `intent`, ModelEntry, Agency, AgentEntry, Workflow, WorkflowNode, Transport, Framework, MemoryStores, Telemetry
+- [Sub-schemas](#sub-schemas): `intent`, ModelEntry, Agency, AgentEntry, Workflow, WorkflowNode, Topology, Transport, Framework, MemoryStores, Telemetry
 - [Topology, workflow, and routing](#topology-workflow-and-routing), [Concurrency model](#concurrency-model)
 - [Standalone workflow manifest](#standalone-workflow-manifest-kind-workflow)
 - [Schema source](#schema-source)
@@ -82,6 +82,7 @@ No fields are required; an empty `spec: {}` is valid.
 | `agency` | object | — | Participants and delegation targets. See [`Agency`](#agency). |
 | `agents` | array | `[]` | Short-form agent references or inline Agent definitions. Same effect as `agency.agents` on a base manifest. In a MAS overlay, `spec.patch.agents` accepts per-agent patches or `$op` collection operations. |
 | `workflow` | object | — | Entry point and delegation graph. See [`Workflow`](#workflow). |
+| `topology` | object | — | Who may reach whom, as a named shape. See [`Topology`](#topology). |
 | `transport` | object | — | Communication protocol config (not read at run time in this release). See [`Transport`](#transport). |
 | `framework` | object | — | Framework surface adapter. See [`Framework`](#framework). |
 | `tools_ref` | `string` \| null | `null` | MAS-level logical tool-set name (lowercase id, no paths or extensions) for an infra `ToolRegistry`. Validated only; this release does not load tools from it. Declare tools on each agent's `spec.tools`. |
@@ -219,6 +220,7 @@ spec:
 The rules:
 
 - `count` is an integer from 1 to 256. The ids are `<id>-1` to `<id>-<n>`. The suffix is always added. `count: 1` gives `worker-1`.
+- `member_name` renames the copies: `member_name: "leaf-{id}"` gives `leaf-1`, `leaf-2`; `{id}` is the index from 1 (`{id:02d}` pads it) and `{group}` is the entry `id`. It must use `{id}` and give distinct ids. mas-ctl removes it from the copies.
 - Expansion marks each copy row of a `ref` entry with `group: <id>`; mas-ctl writes it, do not author it. A marked copy is named after its id on load; members of an explicit group keep their own names.
 - Every copy uses the same `ref`, or the same inline definition. Compose, `run-mas`, and overlay `$all` identify an inline copy by `metadata.name`.
 - A group id in `delegates_to` expands to all its copies. A workflow node whose **id** is the group becomes one node per copy, with the same settings. A copy node that collides with a node you wrote (`worker-1`) is an error.
@@ -336,6 +338,7 @@ _Used by:_ `spec.workflow.nodes[]`
 | ------- | ------ | ---------- | --------- | ------------- |
 | `id` | `string` | **yes** | — | Node identifier. Must match an `agency.agents[].id`. |
 | `delegates_to` | `string[]` | no | `[]` | IDs of leftover `delegate_to_<id>` tools offered to the model. A pattern that sends itself uses this list as the next hop. An empty list means none of those tools. Deprecated, still supported, no removal date. An empty list does not warn. |
+| `peers` | `string[]` | no | `[]` | IDs of agents this node can reach without delegating to them: the agent declares them as peers (send path and governance keep them) and the model is offered no `delegate_to_<id>` tool. `spec.topology` writes it; you may write it too. A name also in `delegates_to` is a delegation. |
 | `role` | `string` | no | — | Role label, informational. |
 | `agent` | `string` | no | — | Agent id override, for when the node id differs from the agent id. |
 | `dispatch` | `string` | no | — | Deprecated, still accepted, ignored. Validation warns once and lists the nodes that set it. A node does not fan out to its peers; the model chooses parallel tool calls. |
@@ -343,6 +346,49 @@ _Used by:_ `spec.workflow.nodes[]`
 | `description` | `string` | no | `""` | Node description, informational. |
 
 `mas-ctl validate`, `compose`, and `run-mas` print one warning per compose when any node has a non-empty list. A second compose prints it again. `--no-validate` is silent. Overlay patches that set a non-empty list warn too.
+
+---
+
+### Topology
+
+_Used by:_ `spec.topology`
+
+A shape instead of a list of links. `kind` names an installed `topology` plugin and `params` configures it. mas-ctl loads the plugin and writes what it returns where the rest of the system already reads it: each agent's reachable peers (`workflow.nodes[].peers`), the groups the shape publishes (`spec.agency.groups`) and the entry agent (`workflow.entry`, only when none is named). A topology never creates or renames agents: the agents are `spec.agency.agents`, so a topology and a roster can be changed independently (an overlay swaps one without the other). The shape runs over the agents `members` names, by agent or group name (a group stands for its members, in the order it lists them); with no `members` it runs over the whole agency in roster order, after `count` groups are expanded.
+
+A topology says who can reach whom and in which direction. It never says who owns a task, who decides or when to stop.
+
+```yaml
+spec:
+  agency:
+    agents:
+      - {id: boss, ref: boss.yaml}
+      - {id: worker, ref: worker.yaml, count: 4}
+  topology:
+    kind: star
+    params: {hub: boss, members: [boss, worker]}   # boss reaches worker-1 .. worker-n; boss is the entry; groups: hub, leaves
+```
+
+Change `count` and the same topology covers any size. Name agents and groups, not positions: `hub` is an agent or a one-member group, `order` and `members` take agent or group names, and each end of a `custom` pair may be a group (`[boss, worker]` links `boss` to every worker; a pair inside one group links every two members). An unknown name is an error. To rename generated agents, set `member_name` on the `count` entry (see [Groups of agents with `count`](#groups-of-agents-with-count)).
+
+| `kind` | Channels | `params` | Groups it publishes | Entry |
+| --- | --- | --- | --- | --- |
+| `full_mesh` | every pair of agents, both ways | none | none | none |
+| `star` | the hub reaches each other agent | `hub` (default: first agent), `directed` (default `true`; `false` lets leaves answer) | `hub`, `leaves` | the hub |
+| `ring` | each agent to its two neighbours, the last joined to the first | `directed` (default `false`; `true` makes a one-way loop: each agent reaches only the next) | none | none |
+| `pipeline` | a path, each agent hands over to the next | `order` (default: roster order), `directed` (default `true`) | `first`, `last` | the first |
+| `custom` | the pairs you list | `links` (`[from, to]` pairs), `directed` (default `false`) | none | none |
+
+A shape with no parameter is one line: `topology: ring`.
+
+Rules:
+
+- An unknown `params` key, a `directed` that is not `true` or `false`, a parameter that does not fit the roster (a `hub` that is not an agent), an empty roster and an unknown `kind` are errors that `mas-ctl validate` reports.
+- The groups a shape publishes (`hub`, `leaves`, `first`, `last`) are names for selecting agents, nothing more: not a shared channel and not a conversation. In a `star`, `leaves` names the leaf agents, and the leaves cannot reach each other. A published group cannot share an id with an agent or differ from a group of the same name in `spec.agency.groups`. Use them wherever a selector takes a group id, such as a Control or Flavour `agents:`.
+- An overlay that sets `topology` replaces it whole, so a sweep over shapes is one overlay value per shape.
+- Expanding twice gives the same result.
+- Write a new shape by subclassing `mas.library.standard.lib.topology.Topology` (set `kind` and `allowed`, return the channels from `channels`; `groups` and `entry` are optional) and registering it under type `topology` in a `library.yaml`.
+
+**Reach is kept in three places.** `spec.workflow.nodes[].delegates_to` lists the agents a node delegates to: the model is offered a `delegate_to_<id>` tool for each, and a design pattern's next hop is one of them. `spec.workflow.nodes[].peers` lists agents a node can reach without delegating to them; a topology writes it, and you may too. mas-ctl compiles both into the agent's own `spec.communication.peers`: a `delegates_to` name becomes `{id}`, a `peers`-only name becomes `{id, delegate: false}`, and an agent run alone may declare `communication.peers` itself. A `delegate: false` peer can be sent to (the send path and governance keep it) but is never offered as a tool and never a pattern's next hop. So `topology: star` alone lets the hub reach every leaf; adding `delegates_to: [worker-1]` on the hub makes it delegate to that one.
 
 ---
 

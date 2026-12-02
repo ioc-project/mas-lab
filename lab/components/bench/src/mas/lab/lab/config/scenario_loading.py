@@ -141,20 +141,10 @@ def _apply_overlay_plugin_list(
     return True
 
 
-def _stacked_entry_and_delegates(config: dict) -> tuple[str, list[str]]:
-    """``$entry`` / ``$delegates`` for a stacked lab config.
-
-    Entry is ``workflow.entry``, then ``mas.entry_agent``. Omitted, ``$entry``
-    matches nobody. Delegates are that entry node's ``delegates_to`` list;
-    omitted or empty, ``$delegates`` matches nobody.
-    """
+def _stacked_entry(config: dict) -> str:
+    """``$entry`` for a stacked lab config: ``workflow.entry``, then ``mas.entry_agent``. Omitted, it matches nobody."""
     workflow = config.get("workflow") if isinstance(config.get("workflow"), dict) else {}
-    entry = str((workflow or {}).get("entry") or ((config.get("mas") or {}).get("entry_agent") or ""))
-    for node in (workflow or {}).get("nodes") or []:
-        if isinstance(node, dict) and str(node.get("id") or "") == entry:
-            raw = node.get("delegates_to") or []
-            return entry, [str(item) for item in raw] if isinstance(raw, list) else []
-    return entry, []
+    return str((workflow or {}).get("entry") or ((config.get("mas") or {}).get("entry_agent") or ""))
 
 
 def _lab_flavour(config: dict) -> dict:
@@ -186,14 +176,13 @@ def _rewrite_agent_control_lists(config: dict, flavour: dict) -> None:
     from mas.ctl.session.notices import warn_once
 
     rows = resolve_controls(flavour)
-    entry, delegates = _stacked_entry_and_delegates(config)
+    entry = _stacked_entry(config)
     for agent_cfg in config.get("agents") or []:
         aid = str(agent_cfg.get("id") or agent_cfg.get("name") or "")
         lists = control_lists_for_agent(
             rows,
             agent_id=aid,
             entry_id=entry,
-            delegate_ids=delegates,
             groups=config.get("groups") or {},
         )
         for key in (OBSERVABILITY, GOVERNANCE):

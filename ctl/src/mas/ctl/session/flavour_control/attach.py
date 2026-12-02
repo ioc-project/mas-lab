@@ -45,7 +45,6 @@ def apply_controls(
     *,
     agent_id: str,
     entry_id: str = "",
-    delegate_ids: Sequence[str] = (),
     groups: Mapping[str, Sequence[str]] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """Matching Controls stay on the Flavour. The agent spec is not rewritten.
@@ -53,7 +52,7 @@ def apply_controls(
     Observability and governance are Control attributes.
     """
     _refuse_leftover_control_keys(controls)
-    matching_controls(controls, agent_id=agent_id, entry_id=entry_id, delegate_ids=delegate_ids, groups=groups)
+    matching_controls(controls, agent_id=agent_id, entry_id=entry_id, groups=groups)
     merged = copy.deepcopy(manifest) if isinstance(manifest, dict) else {"spec": {}}
     return merged, []
 
@@ -206,7 +205,6 @@ def apply_resolved_controls(
     *,
     agent_id: str,
     entry_id: str = "",
-    delegate_ids: Sequence[str] = (),
     groups: Mapping[str, Sequence[str]] | None = None,
     warn: bool = True,
 ) -> dict[str, Any]:
@@ -218,7 +216,6 @@ def apply_resolved_controls(
         rows,
         agent_id=agent_id,
         entry_id=entry_id,
-        delegate_ids=delegate_ids,
         groups=groups,
     )
     if warn:
@@ -233,7 +230,6 @@ def apply_overlay_controls_to_manifest(
     *,
     agent_id: str,
     entry_id: str = "",
-    delegate_ids: Sequence[str] = (),
     groups: Mapping[str, Sequence[str]] | None = None,
     warn: bool = True,
     control_rows: Sequence[dict[str, Any]] = (),
@@ -247,7 +243,6 @@ def apply_overlay_controls_to_manifest(
         [*session_controls_from_overlay_paths(overlay_paths, warn=warn), *control_rows],
         agent_id=agent_id,
         entry_id=entry_id,
-        delegate_ids=delegate_ids,
         groups=groups,
         warn=warn,
     )
@@ -260,7 +255,6 @@ def apply_flavour_controls(
     agent_id: str,
     search_dirs: Sequence[Path | str] = (),
     entry_id: str = "",
-    delegate_ids: Sequence[str] = (),
     groups: Mapping[str, Sequence[str]] | None = None,
     warn: bool = True,
 ) -> dict[str, Any]:
@@ -270,7 +264,6 @@ def apply_flavour_controls(
         resolve_controls(flavour, search_dirs=search_dirs),
         agent_id=agent_id,
         entry_id=entry_id,
-        delegate_ids=delegate_ids,
         groups=groups,
         warn=warn,
     )

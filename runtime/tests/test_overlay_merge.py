@@ -562,15 +562,11 @@ def _skills(merged: dict, agent_id: str, overlay: dict):
     )["spec"].get("skills")
 
 
-def test_merge_mas_overlay_not_entry_skips_chair():
-    overlay = _overlay(
-        {"agents": {"$not-entry": {"skills": {"$op": {"add": ["peer-receiver"]}}}}},
-        target_kind="MAS",
-    )
-    merged = merge_overlay(_trip_mas_with_delegates(), overlay)
-    assert "spec" not in {item["id"]: item for item in merged["spec"]["agency"]["agents"]}["moderator"]
-    assert _skills(merged, "finance", overlay) == ["peer-receiver"]
-    assert _skills(merged, "deal_desk", overlay) == ["peer-receiver"]
+@pytest.mark.parametrize("alias", ["$not-entry", "$delegates"])
+def test_merge_mas_overlay_removed_aliases_are_errors(alias):
+    overlay = _overlay({"agents": {alias: {"skills": {"$op": {"add": ["peer-receiver"]}}}}}, target_kind="MAS")
+    with pytest.raises(OverlayTargetError, match="removed: name the agents by id"):
+        merge_overlay(_trip_mas_with_delegates(), overlay)
 
 
 def test_merge_mas_overlay_all_then_entry_stacks():
@@ -579,7 +575,6 @@ def test_merge_mas_overlay_all_then_entry_stacks():
             "agents": {
                 "$all": {"budget": {"max_llm_calls": 40}},
                 "$entry": {"skills": {"$op": {"add": ["peer-orchestrator"]}}},
-                "$not-entry": {"skills": {"$op": {"add": ["peer-receiver"]}}},
             }
         },
         target_kind="MAS",
@@ -591,38 +586,25 @@ def test_merge_mas_overlay_all_then_entry_stacks():
     assert _patches(overlay, merged)["moderator"]["budget"] == {"max_llm_calls": 40}
     assert _patches(overlay, merged)["finance"]["budget"] == {"max_llm_calls": 40}
     assert _skills(merged, "moderator", overlay) == ["peer-orchestrator"]
-    assert _skills(merged, "finance", overlay) == ["peer-receiver"]
+    assert not _skills(merged, "finance", overlay)
 
 
-def test_merge_mas_overlay_delegates_matches_workflow_edges():
-    overlay = _overlay(
-        {"agents": {"$delegates": {"skills": {"$op": {"add": ["peer-receiver"]}}}}},
-        target_kind="MAS",
-    )
-    merged = merge_overlay(_trip_mas_with_delegates(), overlay)
-    assert _skills(merged, "finance", overlay) == ["peer-receiver"]
-    assert _skills(merged, "deal_desk", overlay) == ["peer-receiver"]
-    assert "spec" not in {item["id"]: item for item in merged["spec"]["agency"]["agents"]}["moderator"]
-
-
-def test_merge_mas_overlay_all_and_delegates_compose_on_same_agent_keep_op():
-    """Two alias patches landing on the SAME agent (here $all + $delegates
-    both touch finance/deal_desk) must stack -- not silently drop one -- via
-    _resolve_mas_agent_patches._layer/_keep_unresolved_ops."""
+def test_merge_mas_overlay_all_and_entry_compose_on_the_same_agent_keep_op():
+    """Two alias patches landing on the SAME agent ($all and $entry both reach the
+    moderator) must stack, not silently drop one: _resolve_mas_agent_patches._layer."""
     overlay = _overlay(
         {
             "agents": {
                 "$all": {"skills": {"$op": {"add": ["base-skill"]}}},
-                "$delegates": {"skills": {"$op": {"add": ["delegate-skill"]}}},
+                "$entry": {"skills": {"$op": {"add": ["entry-skill"]}}},
             }
         },
         target_kind="MAS",
     )
     merged = merge_overlay(_trip_mas_with_delegates(), overlay)
-    assert _skills(merged, "finance", overlay) == ["base-skill", "delegate-skill"]
-    assert _skills(merged, "deal_desk", overlay) == ["base-skill", "delegate-skill"]
-    # moderator only ever matches $all (not a delegate of itself)
-    assert _skills(merged, "moderator", overlay) == ["base-skill"]
+    assert _skills(merged, "moderator", overlay) == ["base-skill", "entry-skill"]
+    assert _skills(merged, "finance", overlay) == ["base-skill"]
+    assert _skills(merged, "deal_desk", overlay) == ["base-skill"]
 
 
 def test_merge_mas_overlay_rejects_unsupported_patch_field() -> None:

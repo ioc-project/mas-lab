@@ -72,7 +72,6 @@ def resolve_observability_config(
     flavour_spec: dict | None = None,
     resolved_infra: ResolvedInfra | None = None,
     entry_id: str = "",
-    delegate_ids: list[str] | tuple[str, ...] = (),
     groups: Mapping[str, Sequence[str]] | None = None,
 ) -> ObservabilityConfig:
     """Resolve the effective observability config.
@@ -97,7 +96,6 @@ def resolve_observability_config(
         flavour_spec=flavour_spec,
         resolved_infra=resolved_infra,
         entry_id=entry_id,
-        delegate_ids=delegate_ids,
         groups=groups,
     )
     patches = parse_cli_patches(transport_observability)

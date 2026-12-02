@@ -5,9 +5,9 @@
 from __future__ import annotations
 
 from mas.runtime.boundary.delegation.policy import (
-    delegation_targets,
     parse_delegate_tool_name,
     peer_unavailable_observation,
+    reachable_peers,
     unavailable_peers,
 )
 from mas.runtime.boundary.gov.policy import EgressIntentView
@@ -40,7 +40,7 @@ def allowed_peers(config: KernelConfig) -> list[str] | None:
     agent_id = str(getattr(config, "agent_id", "") or "").strip()
     if not agent_id:
         return None
-    return delegation_targets({"spec": spec}, agent_id=agent_id)
+    return reachable_peers({"spec": spec}, agent_id=agent_id)
 
 
 def _user_tool_names(config: KernelConfig) -> set[str]:

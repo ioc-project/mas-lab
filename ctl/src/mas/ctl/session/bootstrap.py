@@ -127,7 +127,6 @@ class InstantiationOptions:
     obs_config: Any | None = None
     obs_attach_plugins: bool = True
     entry_id: str | None = None
-    delegate_ids: tuple[str, ...] = ()
     media_store: Any = None
 
 
@@ -197,7 +196,7 @@ def instantiate_runtime(
     ws = options.workspace or WorkspaceConfig.load(options.manifest_dir)
     if options.agent_manifest is not None:
         if options.flavour_spec:
-            from mas.ctl.infra.identities import agency_ids, declared_entry_id, peers_of
+            from mas.ctl.infra.identities import declared_entry_id
             from mas.ctl.session.flavour_control import apply_flavour_controls
             from mas.ctl.session.manifest_config import agent_id_from_manifest
 
@@ -205,18 +204,15 @@ def instantiate_runtime(
             parent = options.parent_spec
             if parent:
                 entry = declared_entry_id(parent)
-                delegates = list(peers_of(parent, agency_ids(parent)).get(entry) or [])
                 groups = group_members(parent)
             else:
                 entry = agent_id
-                delegates = []
                 groups = None
             apply_flavour_controls(
                 options.agent_manifest,
                 options.flavour_spec,
                 agent_id=agent_id,
                 entry_id=entry,
-                delegate_ids=delegates,
                 groups=groups,
             )
     policy = parse_checkpoint_policy(((options.agent_manifest or {}).get("spec") or {}).get("checkpoint"))
@@ -267,7 +263,7 @@ def instantiate_runtime(
     ctx.capture_baseline()
     spec = dict((options.agent_manifest or {}).get("spec") or {})
     if options.flavour_spec:
-        from mas.ctl.infra.identities import agency_ids, declared_entry_id, peers_of
+        from mas.ctl.infra.identities import declared_entry_id
         from mas.ctl.session.manifest_config import agent_id_from_manifest, spec_with_control_lists
 
         agent_id = agent_id_from_manifest(options.agent_manifest)
@@ -275,22 +271,18 @@ def instantiate_runtime(
         groups = None
         if options.entry_id:
             entry = options.entry_id
-            delegates = list(options.delegate_ids)
             if parent:
                 groups = group_members(parent)
         elif parent:
             entry = declared_entry_id(parent)
-            delegates = list(peers_of(parent, agency_ids(parent)).get(entry) or [])
             groups = group_members(parent)
         else:
             entry = agent_id
-            delegates = []
         spec = spec_with_control_lists(
             spec,
             options.flavour_spec,
             agent_id=agent_id,
             entry_id=entry,
-            delegate_ids=delegates,
             groups=groups,
         )
     spec = _enforce_hardening(options, spec)
@@ -363,7 +355,6 @@ def instantiate_runtime(
             flavour_spec=options.flavour_spec,
             agent_id=agent_id_from_manifest(options.agent_manifest),
             entry_id=str(options.entry_id or ""),
-            delegate_ids=list(options.delegate_ids),
             media_store=options.media_store,
         )
     engine_obj = selection.engine

@@ -58,11 +58,22 @@ def agency_ids(mas_config: dict[str, Any] | None) -> list[str]:
     return out
 
 
-def workflow_peers(mas_config: dict[str, Any] | None, agent_id: str) -> list[str]:
-    """The agents ``agent_id`` delegates to, read from the MAS workflow node ``delegates_to`` (shorthand input).
+def _clean_targets(node: dict[str, Any], key: str, me: str, skip: list[str]) -> list[str]:
+    out: list[str] = []
+    for target in node.get(key) or []:
+        peer = str(target or "").strip()
+        if peer and peer != me and peer not in out and peer not in skip:
+            out.append(peer)
+    return out
 
-    This is where the MAS manifest is read. mas-ctl compiles the result into the agent's own
-    ``spec.communication.peers``; the runtime never reads the workflow.
+
+def workflow_links(mas_config: dict[str, Any] | None, agent_id: str) -> tuple[list[str], list[str]]:
+    """What ``agent_id`` reaches, read from its MAS workflow node: ``(delegates, peers_only)``.
+
+    ``delegates`` is the node's ``delegates_to`` (delegation: the model is offered a tool). ``peers_only`` is its
+    ``peers`` that ``delegates_to`` does not name (reachable, no tool). This is where the MAS manifest is read:
+    mas-ctl compiles the result into the agent's own ``spec.communication.peers``; the runtime never reads the
+    workflow.
     """
     workflow = _spec(mas_config).get("workflow")
     nodes = (
@@ -72,13 +83,15 @@ def workflow_peers(mas_config: dict[str, Any] | None, agent_id: str) -> list[str
     for node in nodes:
         names = {str(node.get("agent") or "").strip(), str(node.get("id") or "").strip()}
         if me and me in names:
-            out: list[str] = []
-            for target in node.get("delegates_to") or []:
-                peer = str(target or "").strip()
-                if peer and peer != me and peer not in out:
-                    out.append(peer)
-            return out
-    return []
+            delegates = _clean_targets(node, "delegates_to", me, [])
+            return delegates, _clean_targets(node, "peers", me, delegates)
+    return [], []
+
+
+def workflow_peers(mas_config: dict[str, Any] | None, agent_id: str) -> list[str]:
+    """Every agent ``agent_id`` reaches, delegates first (see :func:`workflow_links`)."""
+    delegates, peers = workflow_links(mas_config, agent_id)
+    return delegates + peers
 
 
 def peers_of(mas_config: dict[str, Any] | None, agent_ids: list[str]) -> dict[str, set[str]]:

@@ -756,7 +756,7 @@ def extract_mas_agent_patches(
 ) -> dict[str, Any]:
     """Per-agent overlay patches to merge onto loaded Agent YAML.
 
-    ``patch.agents.$entry`` (and ``$all`` / ``$not-entry`` / ``$delegates``)
+    ``patch.agents.$entry`` (and ``$all``)
     expand against *mas_spec* after that overlay's ``workflow`` patch, so
     ``$entry`` follows this overlay. Form A rows stay ``{id, ref}``; the
     returned map is applied later with :func:`merge_agent_overlay`.
@@ -939,16 +939,8 @@ def _keep_unresolved_ops(existing: Any, incoming: Any) -> Any:
 
 _AGENT_ALIAS_ENTRY = "$entry"
 _AGENT_ALIAS_ALL = "$all"
-_AGENT_ALIAS_NOT_ENTRY = "$not-entry"
-_AGENT_ALIAS_DELEGATES = "$delegates"
-_AGENT_ALIASES = frozenset(
-    {
-        _AGENT_ALIAS_ENTRY,
-        _AGENT_ALIAS_ALL,
-        _AGENT_ALIAS_NOT_ENTRY,
-        _AGENT_ALIAS_DELEGATES,
-    }
-)
+_AGENT_ALIASES = frozenset({_AGENT_ALIAS_ENTRY, _AGENT_ALIAS_ALL})
+_REMOVED_AGENT_ALIASES = ("$not-entry", "$delegates")
 
 
 def _workflow_entry(spec: dict[str, Any]) -> str:
@@ -973,19 +965,6 @@ def _agency_ids(spec: dict[str, Any]) -> list[str]:
     return ids
 
 
-def _workflow_delegates(spec: dict[str, Any], *, entry: str) -> list[str]:
-    wf = spec.get("workflow")
-    if not isinstance(wf, dict):
-        return []
-    for node in wf.get("nodes") or []:
-        if not isinstance(node, dict):
-            continue
-        if str(node.get("id") or "").strip() != entry:
-            continue
-        return [str(item).strip() for item in (node.get("delegates_to") or []) if str(item).strip()]
-    return []
-
-
 def _require_workflow_entry(alias: str, entry: str) -> str:
     if entry:
         return entry
@@ -993,12 +972,14 @@ def _require_workflow_entry(alias: str, entry: str) -> str:
 
 
 def _resolve_mas_agent_patches(overlay_agents: dict[str, Any], spec: dict[str, Any]) -> dict[str, Any]:
-    """Expand ``$entry`` / ``$all`` / ``$not-entry`` / ``$delegates`` onto agency ids.
+    """Expand ``$entry`` / ``$all`` onto agency ids.
 
-    Specificity (later wins, patches compose with ``$op``): ``$all``, then
-    ``$not-entry``, then ``$delegates``, then ``$entry``, then a named id.
+    Specificity (later wins, patches compose with ``$op``): ``$all``, then ``$entry``, then a named id.
     ``$entry`` plus that same id as a key is an error.
     """
+    removed = [key for key in _REMOVED_AGENT_ALIASES if key in overlay_agents]
+    if removed:
+        raise OverlayTargetError(f"patch.agents.{removed[0]} is removed: name the agents by id")
     if not any(key in overlay_agents for key in _AGENT_ALIASES):
         return overlay_agents
 
@@ -1012,8 +993,6 @@ def _resolve_mas_agent_patches(overlay_agents: dict[str, Any], spec: dict[str, A
                 f"patch.agents.$entry and patch.agents[{entry!r}] both set; "
                 "use $entry alone — it already names the workflow entry agent"
             )
-    if _AGENT_ALIAS_NOT_ENTRY in overlay_agents:
-        entry = _require_workflow_entry(_AGENT_ALIAS_NOT_ENTRY, entry)
 
     expanded: dict[str, Any] = {}
 
@@ -1027,15 +1006,6 @@ def _resolve_mas_agent_patches(overlay_agents: dict[str, Any], spec: dict[str, A
         all_patch = overlay_agents[_AGENT_ALIAS_ALL]
         for agent_id in agency_ids:
             _layer(agent_id, all_patch)
-    if _AGENT_ALIAS_NOT_ENTRY in overlay_agents:
-        not_entry_patch = overlay_agents[_AGENT_ALIAS_NOT_ENTRY]
-        for agent_id in agency_ids:
-            if agent_id != entry:
-                _layer(agent_id, not_entry_patch)
-    if _AGENT_ALIAS_DELEGATES in overlay_agents:
-        delegates_patch = overlay_agents[_AGENT_ALIAS_DELEGATES]
-        for agent_id in _workflow_delegates(spec, entry=entry or _workflow_entry(spec)):
-            _layer(agent_id, delegates_patch)
     if _AGENT_ALIAS_ENTRY in overlay_agents:
         _layer(entry, overlay_agents[_AGENT_ALIAS_ENTRY])
     for agent_id, patch in named.items():

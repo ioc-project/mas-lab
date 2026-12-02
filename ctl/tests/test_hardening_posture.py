@@ -206,7 +206,7 @@ def test_plain_prod_flavour_runs_an_agent_with_no_governance_of_its_own() -> Non
     bare = {"description": "t", "models": [{"model": "m"}]}
     with pytest.raises(HardeningError, match="ingress-errors-unclassified"):
         _enforce_hardening(_options(prod), dict(bare))
-    effective = spec_with_control_lists(dict(bare), prod, agent_id="solo", entry_id="solo", delegate_ids=[])
+    effective = spec_with_control_lists(dict(bare), prod, agent_id="solo", entry_id="solo")
     assert "retry_on_error" in str(effective["governance"])
     _enforce_hardening(_options(prod), effective)
 

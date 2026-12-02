@@ -52,7 +52,7 @@ properties:
               oneOf:
                 - type: string
                   minLength: 1
-                  description: "$all, $entry, $not-entry, $delegates, one agent id, or the same agent path as --override"
+                  description: "$all, $entry, one agent or group id, or the same agent path as --override"
                 - type: array
                   items:
                     type: string

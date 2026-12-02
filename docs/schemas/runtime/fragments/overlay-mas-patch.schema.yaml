@@ -20,6 +20,8 @@ properties:
     $ref: "../mas.schema.yaml#/properties/spec/properties/agency"
   workflow:
     $ref: "../mas.schema.yaml#/properties/spec/properties/workflow"
+  topology:
+    $ref: "../mas.schema.yaml#/properties/spec/properties/topology"
   telemetry:
     $ref: "../mas.schema.yaml#/properties/spec/properties/telemetry"
   params:
@@ -43,13 +45,6 @@ properties:
             $ref: "./agent-patch.schema.yaml"
           $all:
             description: Patch every agent in spec.agency.agents.
-            $ref: "./agent-patch.schema.yaml"
-          $not-entry:
-            description: Patch every agency agent except spec.workflow.entry.
-            $ref: "./agent-patch.schema.yaml"
-          $delegates:
-            description: >
-              Patch agents listed on workflow.nodes[entry].delegates_to.
             $ref: "./agent-patch.schema.yaml"
         additionalProperties:
           oneOf:

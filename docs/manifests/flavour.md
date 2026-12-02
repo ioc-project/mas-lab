@@ -74,7 +74,7 @@ Its declared sections are:
 | `capabilities` | Feature flags and capability overrides. |
 | `telemetry` | Deprecated and ignored: basic telemetry sink configuration. Nothing reads it. |
 | `observability` | Deprecated and ignored. Observability is a Control entry or `--events*`. `bind.events` names sink rows. Native records unless a Control named the observability list (including `[]`) or leftover agent observability named plugins. |
-| `control` | Control manifests this Flavour attaches: a list of `{ref, agents}`. `agents` is `$all` (default), `$entry`, `$not-entry`, `$delegates`, one agent id, a list of ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`) — the same idea as `bind.agents.<id>` for one agent and the default `bind.agent_comm` chain for every agent. A count group id names every copy. A leftover mapping is unread. |
+| `control` | Control manifests this Flavour attaches: a list of `{ref, agents}`. `agents` is `$all` (default), `$entry`, one agent or group id, a list of them, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`) — the same idea as `bind.agents.<id>` for one agent and the default `bind.agent_comm` chain for every agent. A count group id names every copy. A leftover mapping is unread. |
 | `require_usage` | When true, every agent of the session must have a bind chain or an agent-keyed Application row. Bundled `prod` sets this. A file named `prod.yaml` does not. |
 | `hardening` | `profile: production` makes the session refuse to start when a named hardening check fails; `waive: [{check, reason}]` accepts a failure and records why. Omitted, nothing runs. Bundled `prod` sets `profile: production`; `local` sets nothing. See [hardening.md](../references/hardening.md). |
 | `tools` | Deprecated and ignored leftover tool-exposure block (not `bind.tools`). Tool exposure is infra; `bind.tools` picks a Stack. |
@@ -108,7 +108,7 @@ spec:
   control:
     - {ref: controls/company-baseline.yaml, agents: $all}   # every agent, like the default bind chain
     - {ref: controls/hitl.yaml, agents: desk}               # one agent, like bind.agents.desk
-    - {ref: controls/delegates.yaml, agents: $not-entry}
+    - {ref: controls/leaves.yaml, agents: leaves}            # a group a topology publishes
     - {ref: controls/desk.yaml, agents: .mas.agent[desk]}
 ```
 

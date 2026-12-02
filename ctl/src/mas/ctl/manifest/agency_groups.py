@@ -3,8 +3,9 @@
 """Agency groups: implicit ones from ``count``, explicit ones written in the spec.
 
 An entry ``id: worker, count: n`` implicitly creates the group ``worker`` and the agents ``worker-1`` ..
-``worker-n``, each from the entry's ``ref`` (or inline definition). Nothing is stored for it: it is read off
-the entry. An explicit group is written by the author, ``spec.agency.groups: {reviewers: [critic, verifier]}``:
+``worker-n`` (``member_name: "leaf-{id}"`` renames them), each from the entry's ``ref`` (or inline definition).
+Nothing is stored for it: it is read off the entry. An explicit group is written by the author,
+``spec.agency.groups: {reviewers: [critic, verifier]}``:
 a name and its members, which are agency agents or implicit groups (no nesting).
 
 ``delegates_to`` and a workflow node whose id is a group expand to every member. Single-agent fields
@@ -48,13 +49,27 @@ def _agency(spec: dict[str, Any]) -> dict[str, Any] | None:
     return agency if isinstance(agency, dict) and isinstance(agency.get("agents"), list) else None
 
 
-def member_ids(group: str, count: int) -> list[str]:
-    return [f"{group}-{index}" for index in range(1, count + 1)]
+DEFAULT_MEMBER_NAME = "{group}-{id}"
+
+
+def member_ids(group: str, count: int, template: Any = None) -> list[str]:
+    """The ids of a count group: *template* (``{group}`` is the group id, ``{id}`` the index from 1) per member."""
+    pattern = DEFAULT_MEMBER_NAME if template is None else template
+    if not isinstance(pattern, str) or "{id" not in pattern:
+        raise AgencyGroupError(f"agency agent {group!r}: member_name must be a string using {{id}}, got {template!r}")
+    try:
+        ids = [pattern.format(group=group, id=index) for index in range(1, count + 1)]
+    except (KeyError, IndexError, ValueError) as exc:
+        raise AgencyGroupError(f"agency agent {group!r}: member_name {pattern!r} is not valid: {exc}") from exc
+    if len(set(ids)) != len(ids) or not all(i.strip() for i in ids):
+        raise AgencyGroupError(f"agency agent {group!r}: member_name {pattern!r} does not give distinct ids")
+    return ids
 
 
 def _copy_for_member(entry: dict[str, Any], member: str, group: str) -> dict[str, Any]:
     row = copy.deepcopy(entry)
     row.pop("count", None)
+    row.pop("member_name", None)
     if _is_inline(row):
         row.setdefault("metadata", {})["name"] = member
         for key in ("id", "name"):
@@ -84,7 +99,7 @@ def _implicit_groups(rows: list[Any]) -> dict[str, list[str]]:
             raise AgencyGroupError(
                 f"agency agent {gid!r} has count but no ref; count needs a ref or an inline Agent definition"
             )
-        groups[gid] = member_ids(gid, count)
+        groups[gid] = member_ids(gid, count, entry.get("member_name"))
     return groups
 
 
@@ -124,12 +139,28 @@ def _all_groups(rows: list[Any], authored: Any) -> dict[str, list[str]]:
 
 
 def expand_agency_groups(mas: dict[str, Any]) -> dict[str, Any]:
-    """Return *mas* with groups expanded. A document without ``count`` or ``groups`` comes back unchanged.
+    """Return *mas* with groups expanded. A document without ``count``, ``groups`` or ``topology`` comes back unchanged.
+
+    ``count`` entries and authored groups expand first; then ``spec.topology`` (see ``mas.ctl.manifest.topology``)
+    writes each agent's peers and the groups its shape names.
 
     Raises :class:`AgencyGroupError` for an invalid count or group, a missing ref, a generated id that
     collides with another agent or a workflow node, a group named as the entry agent with more than one
     member, or ``count`` on the short-form ``spec.agents``.
     """
+    return _expand_topology(_expand_groups(mas))
+
+
+def _expand_topology(mas: dict[str, Any]) -> dict[str, Any]:
+    from mas.ctl.manifest.topology import TopologySpecError, expand_topology
+
+    try:
+        return expand_topology(mas)
+    except TopologySpecError as exc:
+        raise AgencyGroupError(str(exc)) from exc
+
+
+def _expand_groups(mas: dict[str, Any]) -> dict[str, Any]:
     spec = mas.get("spec")
     if not isinstance(spec, dict):
         return mas

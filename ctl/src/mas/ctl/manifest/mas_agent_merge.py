@@ -9,7 +9,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from mas.ctl.infra.identities import agency_row_id, workflow_peers
+from mas.ctl.infra.identities import agency_row_id, workflow_links
 from mas.ctl.manifest.agency_groups import name_group_member
 from mas.ctl.overlay.merge import (
     _ops_dict,
@@ -19,7 +19,7 @@ from mas.ctl.overlay.merge import (
 from mas.runtime.boundary.agentcomm.protocol import AgentCommContract
 from mas.runtime.boundary.agentcomm.routing import AgentCommRoute
 from mas.runtime.boundary.context.manifest_context import routing_description_from_agent
-from mas.runtime.boundary.delegation.policy import advertise_delegate_tools, delegation_targets
+from mas.runtime.boundary.delegation.policy import advertise_delegate_tools, reachable_peers
 from mas.runtime.contracts.tool_semantics import existing_attr
 from mas.runtime.engine.leaf import leaf_engine
 from mas.runtime.engine.llm_live import LiveLlmEngine
@@ -287,7 +287,9 @@ def compile_agent_spec(agent_manifest: dict[str, Any], workflow: dict[str, Any],
     self_id = agent_id.strip() or str((agent_manifest.get("metadata") or {}).get("name") or "").strip()
     if not self_id:
         return  # no identity, no next hops to compile: the agent keeps the shorthand it was given
-    peers = [{"id": peer} for peer in workflow_peers({"spec": {"workflow": workflow}}, self_id)]
+    delegates, reachable = workflow_links({"spec": {"workflow": workflow}}, self_id)
+    # a link a topology gives without a delegates_to is a peer the agent can send to, with no delegation tool
+    peers = [{"id": peer} for peer in delegates] + [{"id": peer, "delegate": False} for peer in reachable]
     communication = spec.setdefault("communication", {})
     if isinstance(communication, dict) and "peers" not in communication:
         communication["peers"] = peers
@@ -340,7 +342,7 @@ def wire_entry_engine_delegation(
     if isinstance(leaf, LiveLlmEngine):
         leaf.manifest_dir = manifest_dir
     if peers is None:
-        peers = delegation_targets(manifest, agent_id=entry_agent_id)
+        peers = reachable_peers(manifest, agent_id=entry_agent_id)
     peer_manifests: dict[str, dict[str, Any]] = {}
     if isinstance(leaf, LiveLlmEngine) and peers and mas_config is not None and mas_base_dir is not None:
         peer_manifests = _peer_manifests_for_ids(mas_config, mas_base_dir=mas_base_dir, peer_ids=peers)

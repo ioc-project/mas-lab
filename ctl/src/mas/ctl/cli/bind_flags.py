@@ -52,7 +52,7 @@ control_option = click.option(
     help=(
         "Attach a kind: Control file (observability set and governance set) to the session, the way a "
         "Flavour spec.control row does. REF is a path, pkg://… or a library ref. SELECTOR is $all (default), "
-        "$entry, $not-entry, $delegates, agent ids, or the same agent path as --override "
+        "$entry, agent ids, group ids, or the same agent path as --override "
         "(.mas.agent[id] / .mas.agent[*])."
     ),
 )

@@ -438,7 +438,7 @@ def test_base_mas_rejects_skills_on_agency_row():
 
 
 def test_stacked_mas_overlays_add_skills_on_top_of_agent_manifest():
-    """End-to-end path: two MAS overlays add skills through $entry/$not-entry,
+    """End-to-end path: two MAS overlays add skills through $entry and a named id,
     then the referenced agent YAML is loaded. The agent's own skills survive.
     Form A rows stay {id, ref} — the patch is not parked on the MAS."""
     from mas.ctl.manifest.mas_agent_merge import apply_agency_entry_overlay
@@ -465,7 +465,7 @@ def test_stacked_mas_overlays_add_skills_on_top_of_agent_manifest():
                 "patch": {
                     "agents": {
                         "$entry": {"skills": {"$op": {"add": [entry_skill]}}},
-                        "$not-entry": {"skills": {"$op": {"add": [other_skill]}}},
+                        "role": {"skills": {"$op": {"add": [other_skill]}}},
                     }
                 },
             }

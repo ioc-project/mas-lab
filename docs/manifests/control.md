@@ -16,8 +16,8 @@ or `native` as properties. Overlay patches that set these keys target
 no matching Control names them.
 
 A Flavour lists Control files under `spec.control`. Each row is `{ref, agents}`.
-`agents` is `$all` (default), `$entry` (`workflow.entry` or `spec.entry_agent`; omitted, nobody), `$not-entry`, `$delegates`, one agent id,
-a list of ids, or the same agent path as `--override` (`.mas.agent[id]`,
+`agents` is `$all` (default), `$entry` (`workflow.entry` or `spec.entry_agent`; omitted, nobody), one agent id, a group id
+(a [topology](mas.md#topology) publishes groups such as `hub` and `leaves`), a list of them, or the same agent path as `--override` (`.mas.agent[id]`,
 `.mas.agent[id=name]`, `.mas.agent[*]`, `mas:agent[id]`). A count group id
 matches every copy (see [Groups of agents with `count`](mas.md#groups-of-agents-with-count)). That is the
 same idea as Flavour `bind`: `$all` is the default chain, one id is
@@ -82,8 +82,8 @@ Delay, drop, fail, corrupt and replay are not Control plugins: they belong on th
 pipelines with retry, the circuit breaker, cache, scheduler and fault injection.
 
 A run records events once, from the entry agent's plugins: `$all`, `$entry`,
-`.mas.agent[*]`, or a list naming it (`$not-entry` and `$delegates` never
-select it). `--no-events` and `--events-format` replace the plugin set. Else
+`.mas.agent[*]`, or a list naming it (a group of the other agents never
+selects it). `--no-events` and `--events-format` replace the plugin set. Else
 the Control observability set is the plugin set. Flavour
 `bind.events` (or `--events-sink ROW`) then adds the plugin each named infra
 row's `protocol` gives; native still records unless a Control named the
@@ -121,8 +121,8 @@ A Control follows the same rules as the logic manifests:
 `--control REF[@SELECTOR]` adds a row to the session's Flavour, to a Flavour file given with
 `--flavour` or to the default one. It is repeatable. `REF` is a path (relative to the current
 directory or the manifest, or absolute: the command line is not a manifest), `pkg://…` or a
-library reference. `SELECTOR` is `$all` (the default), `$entry`, `$not-entry`, `$delegates`,
-agent ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`).
+library reference. `SELECTOR` is `$all` (the default), `$entry`,
+agent ids, group ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`).
 Quote a selector so the shell does not expand `*`. `@*` is not a selector.
 
 ```bash
@@ -142,8 +142,7 @@ A scenario's `overlays.control` attaches Control files the same way `--control` 
 A stacked lab Control overlay copies the lists onto agent spec from that file
 (and warns once when an empty list replaces leftover YAML);
 `$entry` is `workflow.entry` (then `mas.entry_agent`); omitted, it matches nobody.
-`$delegates` is that entry node's `delegates_to` list; omitted or empty, it matches
-nobody.
+`$delegates` and `$not-entry` were removed: name a group (for example `leaves` of a star topology) or the ids. "Everyone but" is `agents: {not: <selector>}`, where the selector is `$entry`, a group id or a list of them: `{not: $entry}` is every agent except the entry (nobody when there is no entry), `{not: leaves}` every agent outside the group `leaves`. A name inside `not` that is neither `$entry` nor a group of the MAS is an error.
 
 Control composes explicitly. Matching Controls union as one set.
 Nothing is added because an infra row exists; a Flavour with no Control,

@@ -52,7 +52,6 @@ def resolve_hitl_from_manifest(
     flavour_spec: dict[str, Any] | None = None,
     agent_id: str = "",
     entry_id: str = "",
-    delegate_ids: list[str] | tuple[str, ...] = (),
     groups: Mapping[str, Sequence[str]] | None = None,
 ) -> tuple[Any | None, Any | None]:
     """Return (hitl_responder, hitl_terminal) for SessionController / RuntimeBuilder.
@@ -67,7 +66,6 @@ def resolve_hitl_from_manifest(
         flavour_spec,
         agent_id=who,
         entry_id=entry_id or who,
-        delegate_ids=delegate_ids,
         groups=groups,
     )
     gov = parse_governance(spec.get("governance"))

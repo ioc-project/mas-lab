@@ -27,7 +27,7 @@ from mas.runtime.agent_defaults import default_pattern_plugin_id
 from mas.runtime.boundary.agentcomm.protocol import inbound_send
 from mas.runtime.boundary.agentcomm.routing import AgentCommRoute, build_agent_comm_routes
 from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
-from mas.runtime.boundary.delegation.policy import communication_peers, delegation_targets
+from mas.runtime.boundary.delegation.policy import communication_peers, reachable_peers
 from mas.runtime.driver.instance import RuntimeInstance
 from mas.runtime.secrets import load_checked_document
 
@@ -408,7 +408,7 @@ def prepare_delegation_entry_session(
     comms = _session_comm(
         materialized, registry, run_turn=run_turn, local_ids=[entry_id], session_id=resolved_session_id
     )
-    peers = delegation_targets(enriched, agent_id=entry_id)
+    peers = reachable_peers(enriched, agent_id=entry_id)
     wire_entry_engine_delegation(
         getattr(getattr(instance, "driver", None), "engine", None),
         enriched,
@@ -435,7 +435,6 @@ def prepare_delegation_entry_session(
         flavour_spec=compose.bind.flavour_spec,
         parent_spec=compose.mas_config,
         entry_id=entry_id,
-        delegate_ids=tuple(peers or ()),
     )
     return PreparedEntrySession(
         instance=instance,
@@ -472,7 +471,7 @@ def wire_peer_delegation(
     further delegate (``delegate_to_concierge_agent``), the call falls
     through to the manifest tool-provider path and fails outright with
     ``ToolExecutionError``: nested/multi-level delegation silently doesn't
-    work today. ``delegation_targets`` (runtime's delegation policy) already
+    work today. ``reachable_peers`` (runtime's delegation policy) already
     supports resolving peers for *any* agent_id in the workflow topology —
     only the wiring here was hardcoded to the entry agent.
 
@@ -486,7 +485,7 @@ def wire_peer_delegation(
 
     Returns the list of agent_ids newly wired (for logging/testing).
     """
-    from mas.runtime.boundary.delegation.policy import delegation_targets
+    from mas.runtime.boundary.delegation.policy import reachable_peers
 
     compose = materialized.compose
     wired: set[str] = set(already_wired or ())
@@ -526,7 +525,7 @@ def wire_peer_delegation(
         str(target)
         for node in ((spec.get("workflow") or {}).get("nodes") or [])
         if isinstance(node, dict)
-        for target in (node.get("delegates_to") or [])
+        for target in [*(node.get("delegates_to") or []), *(node.get("peers") or [])]
         if str(target).strip()
     }
     # Every agent can reach the in-process agents and the peers it names; a chain route replaces the
@@ -604,7 +603,7 @@ def wire_peer_delegation(
             entry_id=entry_id,
         )
         _bind_activation(materialized, agent_id, enriched, session_id)
-        peers = delegation_targets(enriched, agent_id=agent_id)
+        peers = reachable_peers(enriched, agent_id=agent_id)
         if not peers:
             continue
         wire_entry_engine_delegation(

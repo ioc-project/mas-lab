@@ -141,8 +141,8 @@ def loop_from_spec(
     agent_id = agent_id_from_manifest(manifest)
     spec = dict(manifest.get("spec") or {})
     if flavour_spec:
-        apply_flavour_controls(manifest, flavour_spec, agent_id=agent_id, entry_id=agent_id, delegate_ids=[])
-        spec = spec_with_control_lists(spec, flavour_spec, agent_id=agent_id, entry_id=agent_id, delegate_ids=[])
+        apply_flavour_controls(manifest, flavour_spec, agent_id=agent_id, entry_id=agent_id)
+        spec = spec_with_control_lists(spec, flavour_spec, agent_id=agent_id, entry_id=agent_id)
     spec.pop("loop", None)
     shell = RuntimeInstance.from_spec(
         spec,
