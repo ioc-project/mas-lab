@@ -22,11 +22,22 @@ def open_semantic_backend(memory: Any, *, agent_id: str = "default") -> Abstract
     """
     if not isinstance(memory, Mapping) or not memory.get("enabled", True):
         return None
-    for layer in memory.get("types", []):
+    layers = memory.get("types", [])
+    if not isinstance(layers, list):
+        raise ValueError("spec.memory.types must be a list")
+    for index, layer in enumerate(layers):
+        field = f"spec.memory.types[{index}]"
+        if not isinstance(layer, Mapping):
+            raise ValueError(f"{field} must be an object")
         if layer.get("name") != "semantic":
             continue
-        name = (layer.get("backend") or "").strip().lower()
+        backend = layer.get("backend", "")
+        if not isinstance(backend, str):
+            raise ValueError(f"{field}.backend must be a string")
+        name = backend.strip().lower()
         params = layer.get("params", {})
+        if not isinstance(params, Mapping) or not all(isinstance(key, str) for key in params):
+            raise ValueError(f"{field}.params must be an object with string keys")
         is_sqlite = name in ("semantic", "mas.mem.semantic")
         if not name or name == "sqlite-vec" or (is_sqlite and not params):
             return None
