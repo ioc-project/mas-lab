@@ -342,11 +342,6 @@ See the [paper page](../paper/index.md), the [CLI overrides](../cli/overrides.md
 
 ## Companion labs (offline cuts)
 
-`labs/factorial-halving.lab`
-cuts a 2×2 factorial space after one scored round. `next_runs` with
-`successive_halving` keeps `small-short` and `small-long`. It runs from a
-fixture, with no model calls.
-
 A prompt sweep that proposes a new user prompt and injects it as the next
 experiment design uses `propose_prompts` and `inject_experiment` (see
 [pipeline assembly](../manifests/pipeline-assembly.md)). The sample lab

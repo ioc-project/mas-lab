@@ -86,5 +86,3 @@ See [completeness](completeness.md) for `batch` / `live` / `mixed`.
 `catalog()` lists every registered step with its default mode, config
 params, and typed ports, and `allowed_edges`: only a batch stage waits for a
 complete run, and a live stage feeds it only through the completeness gate.
-
-Companion lab in this tree: `labs/factorial-halving.lab`.

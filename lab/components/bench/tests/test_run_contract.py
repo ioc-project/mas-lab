@@ -364,32 +364,33 @@ def test_run_selects_only_the_runs_of_a_plan_file(tmp_path: Path) -> None:
     assert [c.id for c in chosen] == [runs[0].id]
 
 
-def test_sample_lab_pipeline_writes_a_runnable_round_two_plan(tmp_path: Path) -> None:
+def test_next_runs_step_writes_a_runnable_follow_up_plan(tmp_path: Path) -> None:
     from mas.lab.benchmark.execution.planner import plan_experiment
     from mas.lab.benchmark.pipeline.executor import ExecutionContext
     from mas.library.lab.steps.control.next_runs import NextRunsStep
 
-    lab = ROOT / "labs" / "factorial-halving.lab"
+    exp = _experiment(tmp_path)
+    (tmp_path / "scores.json").write_text('{"s0": 1.0, "s1": 2.0}', encoding="utf-8")
     step = NextRunsStep(
         "keep",
         {
             "strategy": "successive_halving",
             "keep_fraction": 0.5,
             "experiment": "./experiment.yaml",
-            "scores_path": "./fixtures/round1-scores.json",
+            "scores_path": "./scores.json",
             "plan_path": str(tmp_path / "round2.json"),
         },
     )
     ctx = ExecutionContext(
-        pipeline=SimpleNamespace(config_path=lab / "pipeline.yaml", name="p"),
+        pipeline=SimpleNamespace(config_path=tmp_path / "pipeline.yaml", name="p"),
         output_dir=tmp_path,
         cache_manager=SimpleNamespace(),
     )
     out = asyncio.run(step.execute(ctx))
-    assert {c.scenario_id for c in out.data["runs"]} == {"small-short", "small-long"}
-    _, runs = plan_experiment(lab / "experiment.yaml")
+    assert {c.scenario_id for c in out.data["runs"]} == {"s1"}
+    _, runs = plan_experiment(exp)
     chosen, _ = select_runs(runs, read_plan(out.data["plan_file"]))
-    assert {c.scenario_id for c in chosen} == {"small-short", "small-long"}
+    assert {c.scenario_id for c in chosen} == {"s1"}
 
 
 def test_run_cmd_has_runs_and_no_strategy() -> None:

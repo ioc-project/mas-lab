@@ -38,7 +38,7 @@ jobs:
   study:
     uses: ./.github/workflows/lab-experiment.yml
     with:
-      experiment: labs/factorial-halving.lab/experiment.yaml
+      experiment: labs/<name>.lab/experiment.yaml
       shard_by: scenario
       max_parallel: 20
     secrets:
