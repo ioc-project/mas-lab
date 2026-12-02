@@ -30,7 +30,9 @@ named like a link-set attribute is ignored.
 The session is part of the message and of the inbox key `(agent, session)`.
 The agent in that key is the MAS agent id. The host refuses a message whose
 session is not open, except a server agent which may open a conversation.
-In-process peers on one fabric share that host; two fabrics do not.
+Each agent owns its host: one per agent and session, made with the agent, and its queue, resend window,
+activation plugin and checkpointed state are the agent's own. A sender's link finds the recipient's host and
+puts the message there; nothing is queued in a host shared by the session.
 
 ## Where the sender comes from
 
@@ -96,7 +98,7 @@ A plugin may still starve, duplicate, or garble content inside those counters.
 
 ## Across processes
 
-Each process has its own host; a message crosses over SLIM (or the local group)
+Each agent has its own host, in whatever process it runs; a message crosses over SLIM (or the local group)
 as one frame carrying the envelope: `session`, `id`, `fields`, `headers` and
 `wait_path`.
 

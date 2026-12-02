@@ -62,3 +62,31 @@ def test_reply_uses_inbound_sender() -> None:
     tools = InboxTools(comm=Comm(), agent_id="b", session_id="s1")
     with bound_envelope(env):
         assert tools.call("reply", {"text": "ok"}) == "sre:ok"
+
+
+def test_an_agent_reads_its_own_inbox_through_the_link_that_serves_every_agent() -> None:
+    """The in-process link serves all agents; `read_inbox` must reach the calling agent's inbox, not another's."""
+    from types import SimpleNamespace
+
+    from mas.library.standard.plugins.activation.tool import Tool
+
+    hosts = {name: ActivationHost(SessionTurnMailbox(), server=True, plugin=Tool()) for name in ("a", "b")}
+    for name, host in hosts.items():
+        host.bind(name, "s1", lambda text: text)
+    env, _ = message_envelope(sender="x", recipient="b", body="for b", session="s1", intent="inform")
+    hosts["b"].put(env)
+    link = SimpleNamespace(inbox=lambda agent: hosts[agent])
+    for agent, expected in (("a", ""), ("b", "for b")):
+        tools = InboxTools(tool_reads=True, session_id="s1")
+        ctx = SimpleNamespace(agent_comm=link, agent_id=agent, session_id="s1")
+        assert tools.call("peek_inbox", {}, ctx=ctx) == expected
+
+
+def test_a_link_with_one_host_and_no_directory_still_serves_the_inbox_tools() -> None:
+    from types import SimpleNamespace
+
+    host = ActivationHost(SessionTurnMailbox(), server=True)
+    link = SimpleNamespace(_host=host)
+    tools = InboxTools(tool_reads=True, session_id="s1")
+    tools.call("peek_inbox", {}, ctx=SimpleNamespace(agent_comm=link, agent_id="a", session_id="s1"))
+    assert tools._host is host

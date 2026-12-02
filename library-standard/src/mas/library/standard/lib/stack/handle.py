@@ -208,7 +208,7 @@ class StackHandle:
         layers: Sequence[Any],
         run_turn: RunTurnFn | None = None,
         registry: Any = None,
-        host: Any = None,
+        inbox_of: Callable[[str], Any] | None = None,
         session_id: str = "",
     ) -> None:
         self.name = str(name)
@@ -217,7 +217,7 @@ class StackHandle:
         self._classes = layer_classes(self.layers, registry)
         self.layers, self._classes = _order_by_priority(self.layers, self._classes)
         self._run_turn = run_turn
-        self._host = host
+        self._inbox_of = inbox_of
         self._session_id = str(session_id or "")
         self.plugin_id = str(self.layers[0]["type"])
         self.fabric_id = uuid.uuid4().int  # not id(self): an id can be reused once the object is freed
@@ -267,7 +267,7 @@ class StackHandle:
                 "name": agent_name(cls, layer["params"], key),
                 "run_turn": turn,
                 "agent_id": key,
-                "host": self._host,
+                "host": self._inbox_of(key) if self._inbox_of is not None else None,
                 "session_id": self._session_id,
             }
             kwargs = dict(layer["params"])
@@ -280,7 +280,7 @@ class StackHandle:
                 built.append(cls(**kwargs))
             except TypeError as exc:
                 raise StackError(f"stack {self.name!r}: layer {layer['type']!r}: {exc}") from exc
-        comm = StackAgentComm(built, registry=self._registry, host=self._host)
+        comm = StackAgentComm(built, registry=self._registry, inbox_of=self._inbox_of)
         comm.fabric_id = self.fabric_id
         if comm.wraps_inbound and turn is not None:
             # A layer above the transport decodes what arrives (a protocol layer), so the

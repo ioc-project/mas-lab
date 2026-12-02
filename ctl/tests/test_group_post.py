@@ -76,9 +76,8 @@ class _Session:
             handles=self.handles,
             session_id=SESSION,
         )
-        self.host = self.handles.host
         for agent in self.ids:
-            self.host.bind(agent, SESSION, lambda text: text)
+            self.handles.host_of(agent).bind(agent, SESSION, lambda text: text)
 
     def post(self, agent: str, group: str, text: str = "hi") -> str:
         tools = InboxPlugin().make_instance(SessionContext(spec=self.specs[agent], agent_id=agent, session_id=SESSION))
@@ -86,7 +85,7 @@ class _Session:
         return tools.call("post", {"group": group, "text": text}, ctx=ctx)
 
     def inbox(self, agent: str) -> list[Any]:
-        return [i.envelope for i in self.host.mailbox.queue.pending(SESSION, agent_id=agent)]
+        return [i.envelope for i in self.handles.host_of(agent).mailbox.queue.pending(SESSION, agent_id=agent)]
 
     def close(self) -> None:
         self.handles.close()

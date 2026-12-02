@@ -121,11 +121,13 @@ class InboxTools:
         comm = getattr(ctx, "agent_comm", None)
         if comm is not None:
             self._comm = comm
-            host = getattr(comm, "_host", None)
-            if host is not None:
-                self._host = host
         if not self._agent_id:
             self._agent_id = str(getattr(ctx, "agent_id", "") or "")
+        if comm is not None:
+            owned = getattr(comm, "inbox", None)
+            host = owned(self._agent_id) if callable(owned) else getattr(comm, "_host", None)
+            if host is not None:
+                self._host = host
         if not self._session_id:
             self._session_id = str(getattr(ctx, "session_id", "") or "")
 
@@ -161,9 +163,11 @@ class InboxTools:
             raise AgentCommError("post has no inbox")
         session = self._session_id or (getattr(inbound_send(), "session", "") or "")
         refused: list[str] = []
+        owned = getattr(self._comm, "inbox", None)
         for member in members:
             if member == self._agent_id:
                 continue
+            target = (owned(member) if callable(owned) else None) or host  # each member's own inbox
             env, _ = message_envelope(
                 sender=self._agent_id,
                 recipient=member,
@@ -174,7 +178,7 @@ class InboxTools:
                 fields=kept,
             )
             try:
-                host.put(env)
+                target.put(env)
             except AgentCommError as exc:  # one member refusing must not hide the message from the others
                 refused.append(f"{member}: {exc}")
         if refused:
