@@ -233,6 +233,8 @@ def test_ingress_skip_commits_under_original_cid_and_updates_tool_machine() -> N
     assert committed.correlation_id == 7
     assert committed.response_kind == "TOOL_RESULT"
     assert committed.text == ""
+    # Kills: a governance skip recorded as an empty answer (a pattern reading it counted it as a reply).
+    assert committed.outcome == "refusal"
     assert committed.next_step == "LLM_CALL"
     assert committed.seq == 1
     assert q.tool is ToolState.DONE

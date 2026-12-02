@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, Callable
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
+from a2a.server.owner_resolver import resolve_user_scope
 from a2a.server.tasks import (
     BasePushNotificationSender,
     InMemoryPushNotificationConfigStore,
@@ -15,6 +18,8 @@ from a2a.server.tasks import (
 from a2a.types.a2a_pb2 import TaskPushNotificationConfig
 from a2a.utils.proto_utils import to_stream_response
 from google.protobuf.json_format import MessageToDict
+from mas.library.standard.lib.comm.activation_host import run_once
+from mas.library.standard.lib.stack import Handler, conversation_id
 from mas.runtime.boundary.webserver import WebServerContract, WebServerHandle
 from mas.runtime.spec.endpoint_usage import usage_listens
 
@@ -24,7 +29,11 @@ logger = logging.getLogger(__name__)
 
 
 class A2APushNotificationSender(BasePushNotificationSender):
-    """HTTP push sender that supports A2A token and authentication fields."""
+    """HTTP push sender that supports A2A token and authentication fields.
+
+    The token and credentials are the peer's own strings from its push config (protobuf text
+    fields), sent back to the peer's URL as given. They are never read as secret references.
+    """
 
     async def _dispatch_notification(
         self,
@@ -33,10 +42,12 @@ class A2APushNotificationSender(BasePushNotificationSender):
         task_id: str,
     ) -> bool:
         headers: dict[str, str] = {}
-        if push_info.authentication.scheme and push_info.authentication.credentials:
-            headers["Authorization"] = f"{push_info.authentication.scheme} {push_info.authentication.credentials}"
-        elif push_info.token:
-            headers["X-A2A-Notification-Token"] = push_info.token
+        credentials = push_info.authentication.credentials
+        token = push_info.token
+        if push_info.authentication.scheme and credentials:
+            headers["Authorization"] = f"{push_info.authentication.scheme} {credentials}"
+        elif token:
+            headers["X-A2A-Notification-Token"] = token
         try:
             response = await self._client.post(
                 push_info.url,
@@ -76,13 +87,15 @@ class A2AExposure:
         capabilities: dict[str, Any] | None = None,
         endpoint: dict[str, Any] | None = None,
         webserver: WebServerContract | None = None,
+        inbound: Callable[[Handler], Handler] | None = None,
     ) -> None:
+        self.inbound = inbound
         self.agent_card_enabled = agentCard
         self.host = host
         self.port = port
         self.grpc_port = grpc_port
         self.public_url: str | None = None
-        self.admission: dict[str, str] | None = None
+        self.admission: Any = None
         self.grpc_url: str | None = None
         self.capabilities = dict(capabilities or {})
         if endpoint is not None:
@@ -148,7 +161,7 @@ class A2AExposure:
         push_config_store = None
         push_sender = None
         if self.capabilities.get("pushNotifications"):
-            push_config_store = InMemoryPushNotificationConfigStore()
+            push_config_store = InMemoryPushNotificationConfigStore(owner_resolver=resolve_user_scope)
             push_sender = A2APushNotificationSender(
                 httpx.AsyncClient(timeout=10),
                 push_config_store,
@@ -164,10 +177,14 @@ class A2AExposure:
             push_config_store=push_config_store,
             push_sender=push_sender,
             admission=self.admission,
+            inbound=self.inbound,
         )
 
     @staticmethod
     def _adapt_runtime_handler(handler: Callable[..., Any]) -> Callable[..., Any]:
+        seen: OrderedDict[Any, Any] = OrderedDict()
+        lock = threading.Lock()
+
         def invoke(
             prompt: str,
             *,
@@ -193,23 +210,40 @@ class A2AExposure:
                 runtime_kwargs["parent_call_id"] = caller_call_id
             if upstream_correlation_id is not None:
                 runtime_kwargs["upstream_correlation_id"] = upstream_correlation_id
-            session_id = str(getattr(context, "context_id", "") or "")
-            if not session_id:
-                session_id = str(uuid4())
-                try:
-                    context.context_id = session_id
-                except Exception:
-                    pass
-            user = getattr(getattr(context, "call_context", None), "user", None)
+            from .server.owner import VerifiedOwner
+
+            call = getattr(context, "call_context", None)
+            user = getattr(call, "user", None)
+            if isinstance(user, VerifiedOwner):
+                # behind a verifying layer the conversation belongs to the verified owner: the handler never sees the id
+                # the caller sent, so two callers that use one id are two conversations. A send that names only a task
+                # gets a fresh context id from the SDK; the conversation is the task's own.
+                task = context.current_task
+                client = str((task.context_id if task is not None else context.context_id) or "")
+                session_id = conversation_id(user.user_name, client)
+            else:
+                session_id = str(getattr(context, "context_id", "") or "")
+                if not session_id:
+                    session_id = str(uuid4())
+                    try:
+                        context.context_id = session_id
+                    except Exception:
+                        pass
             caller = str(user.user_name or "") if user is not None and user.is_authenticated else ""
             if caller:
                 runtime_kwargs["caller"] = caller
-            result = handler(
-                prompt,
-                turn_id=(getattr(message, "message_id", "") or getattr(context, "task_id", "") or "u1"),
-                session_id=session_id,
-                **runtime_kwargs,
-            )
+            message_id = str(getattr(message, "message_id", "") or "")
+
+            def run() -> Any:
+                return handler(
+                    prompt,
+                    turn_id=(message_id or getattr(context, "task_id", "") or "u1"),
+                    session_id=session_id,
+                    **runtime_kwargs,
+                )
+
+            # a repeat of a message id from the same caller in the same conversation is the first one's result
+            result = run_once(seen, lock, (session_id, caller, message_id), run) if message_id else run()
             if isinstance(result, dict) and not result.get("context_id"):
                 result = dict(result)
                 result["context_id"] = session_id

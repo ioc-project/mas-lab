@@ -99,8 +99,6 @@ def apply_overlay_skills(
             targets = list(by_id)
         elif key in {"$entry", "entry"}:
             targets = [entry_id] if entry_id in by_id else []
-        elif key in {"$not-entry", "not-entry"}:
-            targets = [aid for aid in by_id if aid != entry_id]
         else:
             targets = [key] if key in by_id else []
         for aid in targets:
@@ -148,7 +146,8 @@ def snapshot_from_documents(
         if not isinstance(node, dict):
             continue
         nid = str(node.get("id") or "").strip()
-        peers = [str(p).strip() for p in _as_list(node.get("delegates_to")) if str(p).strip()]
+        reach = [*_as_list(node.get("delegates_to")), *_as_list(node.get("peers"))]
+        peers = [str(p).strip() for p in reach if str(p).strip()]
         if nid and peers:
             delegates[nid] = peers
     apply_overlay_skills(agents, overlay_doc, entry)
@@ -208,11 +207,7 @@ def pick_entry(
 ) -> str:
     """Entry is the unique delegate hub, not the first native agent_id (often ``mas``)."""
     children = {str(peer) for peers in (delegates or {}).values() for peer in (peers or [])}
-    roots = [
-        str(src)
-        for src in (delegates or {})
-        if str(src) not in children and str(src) not in _SKIP_ENTRY
-    ]
+    roots = [str(src) for src in (delegates or {}) if str(src) not in children and str(src) not in _SKIP_ENTRY]
     if len(roots) == 1:
         return roots[0]
     hinted = str(hinted or "").strip()

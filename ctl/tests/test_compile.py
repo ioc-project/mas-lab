@@ -61,7 +61,34 @@ def test_fill_agent_defaults_fills_omitted_runtime_fields() -> None:
     assert spec["assembler"]["type"] == "assembler"
     assert spec["assembler"]["params"]["emit_segments"] is True
     assert spec["assembler"]["params"]["always_reassemble"] is False
+    assert spec["activation"]["type"] == "on-delegation"
+    assert spec["activation"]["params"]["when_busy"] == "queue"
     assert "design_pattern" not in doc["spec"]
+    assert "activation" not in doc["spec"]
+
+
+def test_fill_agent_defaults_fills_when_busy_from_the_named_plugin() -> None:
+    doc = {
+        "apiVersion": "mas/v1",
+        "kind": "Agent",
+        "metadata": {"name": "desk"},
+        "spec": {"description": "x", "activation": "inbox"},
+    }
+    filled = fill_agent_defaults(doc)
+    assert filled["spec"]["activation"]["type"] == "inbox"
+    assert filled["spec"]["activation"]["params"]["when_busy"] == "queue"
+    kept = fill_agent_defaults(
+        {
+            "apiVersion": "mas/v1",
+            "kind": "Agent",
+            "metadata": {"name": "desk"},
+            "spec": {
+                "description": "x",
+                "activation": {"type": "on-delegation", "params": {"when_busy": "busy"}},
+            },
+        }
+    )
+    assert kept["spec"]["activation"]["params"]["when_busy"] == "busy"
 
 
 def test_fill_mas_defaults_writes_any() -> None:
@@ -331,6 +358,8 @@ def test_compile_tutorial_1_stacks_overlays() -> None:
     assert "max_tokens" not in spec["context_manager"]["params"]["trimmer"]
     assert spec["context_manager"]["params"]["trimmer"]["safety_margin_ratio"] == 0.1
     assert spec["assembler"]["type"] == "assembler"
+    assert spec["activation"]["type"] == "on-delegation"
+    assert spec["activation"]["params"]["when_busy"] == "queue"
 
 
 def test_compile_rejects_mas_overlay_on_agent() -> None:
@@ -354,6 +383,8 @@ def test_compile_tutorial_2_linear_overlay_rewrites_topology() -> None:
     assert workflow.get("entry") == "moderator"
     assert "moderator" in compiled.agents
     assert compiled.agents["moderator"]["spec"]["design_pattern"]["type"] == "deterministic_linear"
+    assert compiled.agents["moderator"]["spec"]["activation"]["type"] == "on-delegation"
+    assert compiled.agents["moderator"]["spec"]["activation"]["params"]["when_busy"] == "queue"
     bundle = as_bundle_document(compiled)
     inlined = bundle["spec"]["agency"]["agents"]
     assert [a["metadata"]["name"] for a in inlined] == compiled.agent_ids

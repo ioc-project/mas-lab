@@ -1,6 +1,9 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""``mas-lab dataset`` — post-processing pipeline entry points.
+"""``mas-lab dataset`` — read a dataset manifest and post-process run traces.
+
+  mas-lab dataset list DATASET.yaml           the items: id, category, start of the prompt
+  mas-lab dataset show DATASET.yaml ITEM_ID   the prompt of one item (``--json``: the whole item)
 
 Post-processing is now driven by **pipeline steps** in
 ``mas.library.lab.steps``:
@@ -18,6 +21,7 @@ Add these as steps in your experiment YAML pipeline block and run:
 
     mas-lab benchmark run <experiment.yaml>
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -27,17 +31,66 @@ import click
 
 @click.group("dataset")
 def dataset_cmd() -> None:
-    """Post-process benchmark run traces (extract I/O, evaluate relevancy)."""
+    """Read a dataset manifest (list, show) and post-process benchmark run traces (extract, eval)."""
+
+
+# ---------------------------------------------------------------------------
+# dataset list / show
+# ---------------------------------------------------------------------------
+
+
+def _load(dataset: Path):
+    from mas.lab.benchmark.dataset import Dataset
+
+    return Dataset.from_yaml(dataset)
+
+
+@dataset_cmd.command("list")
+@click.argument("dataset", type=click.Path(exists=True, dir_okay=False, path_type=Path), metavar="DATASET")
+def list_cmd(dataset: Path) -> None:
+    """List the items of a dataset manifest: id, category and the start of the prompt."""
+    items = _load(dataset)
+    for item in items:
+        prompt = " ".join(item.prompt.split())
+        category = item.metadata.get("category", "")
+        click.echo(f"{item.id}\t{category}\t{prompt[:80]}")
+    click.echo(f"{len(items)} items", err=True)
+
+
+@dataset_cmd.command("show")
+@click.argument("dataset", type=click.Path(exists=True, dir_okay=False, path_type=Path), metavar="DATASET")
+@click.argument("item_id", metavar="ITEM_ID")
+@click.option(
+    "--json",
+    "as_json",
+    is_flag=True,
+    default=False,
+    help="Print the whole item (inputs, expectations, metadata) as JSON.",
+)
+def show_cmd(dataset: Path, item_id: str, as_json: bool) -> None:
+    """Print the prompt of one item, as the dataset manifest maps it.
+
+    Meant for a command substitution: ``mas-ctl chat AGENT -q "$(mas-lab dataset show DATASET ITEM_ID)"``.
+    """
+    import json
+
+    for item in _load(dataset):
+        if item.id == item_id:
+            click.echo(
+                json.dumps(item.to_dict(), indent=2, ensure_ascii=False, default=str) if as_json else item.prompt
+            )
+            return
+    raise click.ClickException(f"no item {item_id!r} in {dataset}")
 
 
 # ---------------------------------------------------------------------------
 # dataset extract
 # ---------------------------------------------------------------------------
 
+
 @dataset_cmd.command("extract")
 @click.argument("item_dir", type=Path, metavar="ITEM_DIR")
-@click.option("-o", "--output", type=Path, default=None,
-              help="Output JSON path (default: <item_dir>/extracted.json).")
+@click.option("-o", "--output", type=Path, default=None, help="Output JSON path (default: <item_dir>/extracted.json).")
 def extract_cmd(item_dir: Path, output: Path | None) -> None:
     """Extract multi-level I/O from a benchmark run item directory.
 
@@ -52,6 +105,7 @@ def extract_cmd(item_dir: Path, output: Path | None) -> None:
     result = extractor.extract()
     dest = output or item_dir / "extracted.json"
     import json
+
     dest.write_text(json.dumps(result, indent=2, ensure_ascii=False))
     click.echo(f"Extracted to {dest}")
 
@@ -60,16 +114,15 @@ def extract_cmd(item_dir: Path, output: Path | None) -> None:
 # dataset eval
 # ---------------------------------------------------------------------------
 
+
 @dataset_cmd.command("eval")
 @click.argument("item_dir", type=Path, metavar="ITEM_DIR")
-@click.option("--api-base", required=True, envvar="LITELLM_BASE_URL",
-              help="OpenAI-compatible endpoint (or $LITELLM_BASE_URL).")
-@click.option("--api-key", default="$OPENAI_API_KEY",
-              help="API key or env-var reference (default: $OPENAI_API_KEY).")
-@click.option("--model", default="openai/gpt-4o-mini", show_default=True,
-              help="Judge model identifier.")
-@click.option("--no-write", is_flag=True, default=False,
-              help="Print report to stdout instead of writing eval.json.")
+@click.option(
+    "--api-base", required=True, envvar="LITELLM_BASE_URL", help="OpenAI-compatible endpoint (or $LITELLM_BASE_URL)."
+)
+@click.option("--api-key", default="$OPENAI_API_KEY", help="API key or env-var reference (default: $OPENAI_API_KEY).")
+@click.option("--model", default="openai/gpt-4o-mini", show_default=True, help="Judge model identifier.")
+@click.option("--no-write", is_flag=True, default=False, help="Print report to stdout instead of writing eval.json.")
 def eval_cmd(
     item_dir: Path,
     api_base: str,

@@ -31,6 +31,8 @@ class InFlightTool:
     owner: int
     name: str
     arguments: dict[str, Any]
+    #: The kernel's correlation id of this call (the one its governance decision and its tool records carry).
+    call: int = 0
 
 
 IN_FLIGHT_TOOL: contextvars.ContextVar[InFlightTool | None] = contextvars.ContextVar(
@@ -250,4 +252,6 @@ async def aexecute_engine_tool(
     except ClassifiedFailure:
         raise
     except Exception as exc:
-        raise classify_tool_exception(exc) from exc
+        failure = classify_tool_exception(exc)
+    # Raised outside the handler: the tool's exception (an SDK body, a URL query) is neither cause nor context.
+    raise failure

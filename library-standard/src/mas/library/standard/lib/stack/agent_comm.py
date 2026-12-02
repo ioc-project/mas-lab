@@ -7,12 +7,13 @@ Links and decorators written before layers reach a stack through ``legacy.adapt_
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from mas.library.standard.lib.comm.send_context import align_send
 from mas.library.standard.lib.stack.envelope import Envelope
 from mas.library.standard.lib.stack.layer import Handler
+from mas.library.standard.lib.stack.session import SESSION_HOOK_META
 from mas.runtime.aio import acall
 from mas.runtime.boundary.agentcomm.protocol import SendContext
 
@@ -42,6 +43,9 @@ def to_envelope(
             "intent": ctx.intent,
             "sender": ctx.sender,
             "mode": ctx.mode,
+            "session": ctx.session,
+            "message_id": ctx.message_id,
+            "fields": dict(ctx.fields),
         },
     )
 
@@ -54,6 +58,9 @@ def inbound_envelope(
     correlation_id: int = 0,
     caller_call_id: str = "",
     context_id: str = "",
+    session: str = "",
+    fields: Mapping[str, str] | None = None,
+    wait_path: tuple[str, ...] = (),
     headers: dict[str, str] | None = None,
 ) -> Envelope:
     """A received request, as the envelope a transport hands to its inbound chain."""
@@ -66,6 +73,9 @@ def inbound_envelope(
             "correlation_id": correlation_id,
             "caller_call_id": caller_call_id,
             "context_id": context_id,
+            "session": session,
+            "fields": dict(fields or {}),
+            "wait_path": list(wait_path),
         },
     )
 
@@ -99,5 +109,10 @@ def call_kwargs(envelope: Envelope) -> dict[str, Any]:
             intent=str(meta.get("intent") or ""),
             sender=str(meta.get("sender") or ""),
             mode=str(meta.get("mode") or ""),
+            metadata=dict(meta.get("metadata") or {}),
+            session_hook=meta.get(SESSION_HOOK_META),
+            message_id=str(meta.get("message_id") or ""),
+            session=str(meta.get("session") or ""),
+            fields=dict(meta.get("fields") or {}),
         ),
     }

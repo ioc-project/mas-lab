@@ -57,19 +57,26 @@ properties:
         description: >
           Default attach set when a Flavour control row omits agents.
           $all (every agent of the session), $entry (the entry agent),
-          $not-entry (every agent except the entry), $delegates (every agent
-          the entry delegates to), a list of ids, or the same agent path
-          as --override (.mas.agent[id] / .mas.agent[*]).
+          an agent id or a group id (a topology publishes groups such as
+          hub and leaves), a list of them, or the same agent path as
+          --override (.mas.agent[id] / .mas.agent[*]).
         oneOf:
           - type: string
             minLength: 1
-            description: "$all, $entry, $not-entry, $delegates, one agent id, or the same agent path as --override"
+            description: "$all, $entry, one agent or group id, or the same agent path as --override"
           - type: array
             items:
               type: string
               minLength: 1
             minItems: 1
             uniqueItems: true
+          - type: object
+            additionalProperties: false
+            required: [not]
+            properties:
+              not:
+                description: "$entry or a group id, or a list of them."
+            description: "{not: $entry} or {not: <group id>}: every agent except those the inner selector names"
       observability:
         description: >
           Set of observability plugins. Matching Controls union by plugin id;

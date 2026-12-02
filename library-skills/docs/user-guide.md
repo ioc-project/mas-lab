@@ -230,7 +230,7 @@ The agent passes the command as an argv list in `command`, instead of `script`:
 ```
 
 - Allowed launchers: `uvx`, `npx`, `bunx`, `pipx run`, `deno run`, `go run`. Anything else is rejected.
-- Native skill backend only. The command runs from the skill directory, in the same sandbox as scripts (filtered env, resource limits, 120 s cap).
+- Native skill backend only. The command runs from the session state directory (the skill folder is in `MAS_SKILL_DIR`), in the same sandbox as scripts (filtered env, resource limits, 120 s cap).
 - Pin versions (`ruff@0.8.0`) and state prerequisites (`Requires uv`) in `SKILL.md`. The launcher must be on the agent's `PATH`.
 
 To grant it to every skill-declaring agent in a deployment without hand-listing

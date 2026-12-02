@@ -20,7 +20,7 @@ The A2A plugins ship in `library-ioa` and use the official `a2a-sdk`.
 
 - `mas.agent_comm.a2a` is the outbound client.
 - `mas.agent_expose.a2a` is the server.
-- `a2a-framing` is the send protocol layer over `http` or `slim`. Send, tool,
+- `a2a-rpc` is the same SDK on the `slimrpc` binding, a send layer over `slim`. Send, tool,
   and llm stacks are on [Communication stack](../references/comm-stack.md).
 
 Every live-agent entry point (`mas-ctl serve`, `chat`, `tui`, `run-mas`) uses
@@ -95,13 +95,13 @@ a2a send -a http://127.0.0.1:9005 "What is the capital of France?"
 
 | Field | Meaning |
 | --- | --- |
-| `protocol` | `a2a` on a server row selects the A2A `agent_comm` / `agent_expose` plugins. `a2a+grpc` is the same plugins plus the gRPC extra. `a2a-framing` is the framing layer above a transport, not those plugins. |
+| `protocol` | `a2a` on a server row selects the A2A `agent_comm` / `agent_expose` plugins. `a2a+grpc` is the same plugins plus the gRPC extra. `a2a-rpc` is the layer that runs A2A over a `slim` row, not those plugins. |
 | `usage` | `connect` (client route only), `listen` (listen only), or `[connect, listen]`. Omitted means `connect`. `use`, `deploy`, `use-and-deploy` are deprecated aliases. The legacy `expose: true` reads as `[connect, listen]` when `usage` is absent. |
 | `url` | Advertised absolute `http(s)://host:port` URL. It cannot carry a path prefix. |
 | `headers`, `timeout` | Client-side options passed to the outbound A2A client (`usage: connect`). |
 | `a2a.listen.host` / `a2a.listen.port` | Local bind address when it differs from `url`. Required when `url` is `https://`. |
 | `a2a.grpc_port` / `a2a.grpc_url` | Also serve and advertise gRPC (dedicated `mas-ctl serve` only). Needs `pip install 'mas-lab-library-ioa[a2a-grpc]'`. |
-| `a2a.admission.callers` | Who may call a listener: a map of caller name to bearer token (`env:NAME`, at least 32 bytes). Given, every request but the public agent card needs a listed token, and the caller is the name in the map, never what the request claims; a conversation is then keyed by (caller, `contextId`). An empty map, or a short or unset token, is refused at start. Not served with `a2a.grpc_port` (refused). Omitted, everyone is admitted. |
+| `a2a.admission.callers` | Who may call a listener: a map of caller name to SecretRef (`{secret: NAME}`, at least 32 bytes once revealed). Given, every request but the public agent card needs a listed token, and the caller is the name in the map, never what the request claims; a conversation is then keyed by (caller, `contextId`). An empty map, or a short or missing token, is refused at start. Not served with `a2a.grpc_port` (refused). Omitted, everyone is admitted. |
 | `a2a.capabilities` | AgentCard capabilities: `streaming`, `pushNotifications`, `extendedAgentCard`, `extensions`. All default to off. |
 
 The endpoint serves `/.well-known/agent-card.json`, JSON-RPC at `/`, and HTTP+JSON under `/a2a/rest`. gRPC is added when `a2a.grpc_port` is set, and only `mas-ctl serve` starts that listener (`chat`, `tui`, and `run-mas` listen on HTTP).

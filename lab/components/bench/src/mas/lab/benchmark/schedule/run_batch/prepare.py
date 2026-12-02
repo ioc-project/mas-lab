@@ -16,7 +16,6 @@ from typing import Any, Optional
 from mas.lab.benchmark.run_manager import BenchmarkRunManager
 from mas.lab.benchmark.schedule.metadata import register_mas_run
 from mas.lab.benchmark.schedule.run_batch.load import LoadedExperiment
-from mas.runtime import hostenv
 from mas.runtime.package_refs import path_ref_for_anchor
 from mas.runtime.spec.infra_paths import experiment_infra_bundle_path
 
@@ -64,6 +63,12 @@ def _resolve_run_infra_refs(loaded: LoadedExperiment) -> list[str]:
         mas_root = Path(manifest).resolve().parent
     ref = path_ref_for_anchor(bundle, mas_root)
     return [ref]
+
+
+def _ref_path(ref: str, base: Path) -> str:
+    """A scenario's infra ref as a path: absolute as written, relative to the experiment file otherwise."""
+    path = Path(ref)
+    return str(path if path.is_absolute() else (base / path).resolve())
 
 
 @dataclass
@@ -297,12 +302,14 @@ def build_scenario_overlay_refs(
 
 
 def fixture_base_env(base_env: Mapping[str, str] | None) -> dict[str, str]:
-    """What fixture processes may inherit: the CLI's environment when it sent one, else the host's.
+    """What fixture processes may inherit: the CLI's allowlist when it sent one, else ``child_env(lab=True)``.
 
-    A run started without the CLI (the controller, a program embedding the lab) has no ``fixture_env``;
-    an empty environment would leave its fixtures without ``PATH``.
+    A run started without the CLI (the controller, a program embedding the lab) has no ``fixture_env``.
+    ``child_env(lab=True)`` still gives ``PATH``, XDG, and ``MAS_WORKSPACE_ROOT``.
     """
-    return dict(base_env) if base_env is not None else hostenv.snapshot()
+    from mas.runtime.secrets.process import child_env
+
+    return dict(base_env) if base_env is not None else child_env(lab=True)
 
 
 async def prepare_batch(
@@ -387,7 +394,14 @@ async def prepare_batch(
         overlays_dir=loaded.configs_dir,
         overlay_base_dir=loaded.experiment_yaml.parent,
         infra_refs=infra_refs,
-        scenario_infra_refs=dict((demo_ui or {}).get("scenario_infra_refs") or {}),
+        scenario_infra_refs={
+            **{
+                str(sc.id): [_ref_path(ref, loaded.experiment_yaml.parent) for ref in sc.infra_refs]
+                for sc in loaded.exp.scenarios
+                if sc.infra_refs
+            },
+            **dict((demo_ui or {}).get("scenario_infra_refs") or {}),
+        },
         dataset_items=dataset_items,
         fixture_registry=fixture_registry,
     )

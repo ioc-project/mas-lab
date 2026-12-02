@@ -73,6 +73,18 @@ def adapt_llm_provider(provider: Any, *, name: str = "") -> Any:
     return SyncLLMProvider(provider)
 
 
+def completion_stream(provider: Any) -> Any:
+    """Bound ``achat_completion_stream`` when the class defines one, else ``None``."""
+    for cls in type(provider).__mro__:
+        if "achat_completion_stream" not in cls.__dict__:
+            continue
+        stream = cls.__dict__["achat_completion_stream"]
+        if not callable(stream):
+            return None
+        return stream.__get__(provider, cls)
+    return None
+
+
 @runtime_checkable
 class LLMProvider(Protocol):
     """Protocol for LLM-provider plugins in the MAS runtime.
@@ -88,9 +100,11 @@ class LLMProvider(Protocol):
     implements the sync ``chat_completion`` still works; it runs on the worker threads
     (``engine.sync_threads``) and the runtime warns once.
 
-    Optional leaf identity: ``kind``, ``api_base``, ``api_key_env``. A
+    Optional leaf identity: ``kind``, ``api_base``, ``api_key``. A
     provider that omits them still runs; the leaf pipeline treats missing
-    values as empty.
+    values as empty. ``api_key`` is a SecretRef (an optional one sends no
+    auth header while it is not set); a class's ``default_secret`` applies only
+    to its own ``default_api_base`` host.
     """
 
     async def achat_completion(

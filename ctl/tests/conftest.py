@@ -12,6 +12,15 @@ collect_ignore = ["pending_port"]
 
 
 @pytest.fixture(autouse=True)
+def _run_in_a_scratch_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Commands write their run output (``traces/``) under the working directory: it is the test's own, never
+    the checkout."""
+    work = tmp_path / "cwd"
+    work.mkdir()
+    monkeypatch.chdir(work)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_user_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Do not read the developer's XDG config or MAS_INFRA_REFS."""
     xdg = tmp_path / "xdg-config"
@@ -68,3 +77,23 @@ def _path_probe_plugin():
     register_plugin(urn, PathProbe, shortcuts=["path_probe"], attributes={"plugin_type": "governance"})
     yield
     unregister_plugin(urn)
+
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_TRACKED_RUN_FILES = (_REPO_ROOT / "traces" / "events.jsonl", _REPO_ROOT / "ctl" / "traces" / "events.jsonl")
+
+
+def _fingerprint() -> list[bytes | None]:
+    return [path.read_bytes() if path.exists() else None for path in _TRACKED_RUN_FILES]
+
+
+@pytest.fixture(autouse=True)
+def _leave_tracked_run_files_alone():
+    """A test must write its run output under ``tmp_path``, never the checkout's own ``traces/``."""
+    before = _fingerprint()
+    yield
+    if _fingerprint() != before:
+        for path, content in zip(_TRACKED_RUN_FILES, before, strict=True):
+            if content is not None:
+                path.write_bytes(content)  # put it back so one offender does not hide the rest
+        pytest.fail("this test wrote to the checkout's traces/events.jsonl: give it an output directory under tmp_path")

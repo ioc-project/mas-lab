@@ -64,7 +64,7 @@ class RuntimeInstance(Lifecycle):
         self._exec_id_uses[base] = n
         return f"{base}-exec" if n == 1 else f"{base}-{n}-exec"
 
-    def _begin_user_turn(self, text: str, turn_id: str, parent_call_id: str) -> str | None:
+    def _begin_user_turn(self, text: str, turn_id: str, parent_call_id: str, content: Any = None) -> str | None:
         op = self.driver.observability
         if op is None or self.obs_plugin_set is None:
             return None
@@ -73,6 +73,19 @@ class RuntimeInstance(Lifecycle):
         rec: dict[str, Any] = {"text": text, "call_id": exec_id, "turn_id": turn_id}
         if parent_call_id:
             rec["parent_call_id"] = parent_call_id
+        from mas.runtime.contracts.content_types import media_parts
+
+        listed = media_parts(content)
+        if listed:
+            rec["media"] = [
+                {
+                    "sha256": part.get("sha256"),
+                    "media_type": part.get("media_type"),
+                    "name": part.get("name"),
+                    "bytes": part.get("bytes"),
+                }
+                for part in listed
+            ]
         op.record_session("user_input", **rec)
         return exec_id
 
@@ -95,6 +108,8 @@ class RuntimeInstance(Lifecycle):
         source: str = "",
         sender: str = "",
         intent: str = "",
+        message_id: str = "",
+        content: Any = None,
     ) -> UserInputReceived:
         kwargs: dict[str, Any] = {
             "user_turn_id": turn_id,
@@ -103,9 +118,12 @@ class RuntimeInstance(Lifecycle):
             "source": source,
             "sender": sender,
             "intent": intent,
+            "message_id": message_id,
         }
         if session_id:
             kwargs["session_id"] = session_id
+        if content is not None:
+            kwargs["content"] = content
         return UserInputReceived(**kwargs)
 
     @classmethod
@@ -126,11 +144,47 @@ class RuntimeInstance(Lifecycle):
         resolved_config = config or KernelConfig()
         kernel = RuntimeKernel(config=resolved_config)
         op = ObservabilityOperator() if enable_observability else None
+        bound_engine = engine or SimulatedEngine()
+        from mas.runtime.engine.leaf import leaf_engine
+        from mas.runtime.engine.llm_live import LiveLlmEngine
+        from mas.runtime.state.fields import PluginState, Stateful
+        from mas.runtime.state.registry import KERNEL_KIND, DeclaresTools, bind_stateful
+
+        leaf = leaf_engine(bound_engine)
+        if isinstance(leaf, LiveLlmEngine):
+            # The engine counts and refuses on the registry the kernel counts on: always this config's,
+            # never a copy parsed earlier (ctl parses the spec once to build the engine).
+            leaf.kernel_config = resolved_config
+        elif resolved_config.admission_plugins:
+            raise ValueError(
+                "spec.budget is set, but this engine cannot enforce it: only LiveLlmEngine, alone or wrapped, "
+                f"answers a call over a ceiling (got {type(leaf).__name__})"
+            )
+        resolved_ctx = ctx or AutoCtxAssembler()
+        resolved_ctx.state_registry = resolved_config.state
+        if isinstance(resolved_ctx, PluginState) and not resolved_config.state.has("ctx"):
+            resolved_config.state.declare("ctx", resolved_ctx, owner="kernel", kind=KERNEL_KIND)
+        if isinstance(resolved_ctx, AutoCtxAssembler):
+            for plugin in resolved_ctx.plugin_collection:
+                bind_stateful(plugin, resolved_config.state, agent_id=resolved_config.agent_id, kind="memory")
+            if resolved_ctx.skill_session_state is not None:
+                bind_stateful(
+                    resolved_ctx.skill_session_state,
+                    resolved_config.state,
+                    agent_id=resolved_config.agent_id,
+                    kind="skill_catalog",
+                )
+        if isinstance(leaf, LiveLlmEngine):
+            provider = leaf.tool_provider
+            if isinstance(provider, DeclaresTools):
+                provider.declare_tools(resolved_config.state, agent_id=resolved_config.agent_id)
+        if isinstance(hitl, Stateful):
+            hitl.declare_into(resolved_config.state, agent_id=resolved_config.agent_id, kind="hitl_responder")
         driver = KernelDriver(
             kernel=kernel,
             hitl=hitl,
-            engine=engine or SimulatedEngine(),
-            ctx=ctx or AutoCtxAssembler(),
+            engine=bound_engine,
+            ctx=resolved_ctx,
             observability=op,
             coordination=ChokepointCoordinator() if enable_coordination else None,
             max_auto_steps=resolved_config.max_auto_steps,
@@ -259,6 +313,8 @@ class RuntimeInstance(Lifecycle):
         source: str = "",
         sender: str = "",
         intent: str = "",
+        message_id: str = "",
+        content: Any = None,
     ) -> DriverTrace:
         """``session_id`` empty means "no one has one yet" — a genuinely new
         MAS session — and UserInputReceived mints one itself (see its
@@ -267,7 +323,7 @@ class RuntimeInstance(Lifecycle):
         instead of starting a new one; that's the caller's job, not this
         method's — it never mints one, only forwards or omits.
         """
-        exec_id = self._begin_user_turn(text, turn_id, parent_call_id)
+        exec_id = self._begin_user_turn(text, turn_id, parent_call_id, content)
         trace = self.feed(
             self._user_input_event(
                 text,
@@ -277,6 +333,8 @@ class RuntimeInstance(Lifecycle):
                 source=source,
                 sender=sender,
                 intent=intent,
+                message_id=message_id,
+                content=content,
             )
         )
         self._finish_user_turn(exec_id, trace)
@@ -296,9 +354,11 @@ class RuntimeInstance(Lifecycle):
         source: str = "",
         sender: str = "",
         intent: str = "",
+        message_id: str = "",
+        content: Any = None,
     ) -> DriverTrace:
         """Async twin of :meth:`run_user_text` — awaits ``driver.afeed``."""
-        exec_id = self._begin_user_turn(text, turn_id, parent_call_id)
+        exec_id = self._begin_user_turn(text, turn_id, parent_call_id, content)
         trace = await self.afeed(
             self._user_input_event(
                 text,
@@ -308,6 +368,8 @@ class RuntimeInstance(Lifecycle):
                 source=source,
                 sender=sender,
                 intent=intent,
+                message_id=message_id,
+                content=content,
             )
         )
         self._finish_user_turn(exec_id, trace)

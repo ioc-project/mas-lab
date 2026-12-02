@@ -14,12 +14,13 @@ Architecture
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from typing import Any
 
-from mas.ctl.infra.env_resolve import resolve_manifest_values
 from mas.ctl.manifest.spec_bindings import parse_governance
 from mas.runtime.boundary.hitl.responders import HitlResponder
 from mas.runtime.registry import get_registry
+from mas.runtime.secrets import prepare_manifest
 from mas.runtime.spec.gov import _constructor_kwargs
 
 
@@ -36,8 +37,7 @@ def _load_hitl_responder(mode: str, params: dict[str, Any] | None = None) -> Hit
     cls = variant.load_class()
     if not params:
         return cls()
-    # ``env:VAR`` refs are resolved here, once; the responder never reads the environment.
-    resolved = resolve_manifest_values(dict(params))
+    resolved = prepare_manifest(dict(params))
     kwargs = _constructor_kwargs(cls, resolved)
     unknown = sorted(str(k) for k in set(resolved) - set(kwargs))
     if unknown:
@@ -52,7 +52,7 @@ def resolve_hitl_from_manifest(
     flavour_spec: dict[str, Any] | None = None,
     agent_id: str = "",
     entry_id: str = "",
-    delegate_ids: list[str] | tuple[str, ...] = (),
+    groups: Mapping[str, Sequence[str]] | None = None,
 ) -> tuple[Any | None, Any | None]:
     """Return (hitl_responder, hitl_terminal) for SessionController / RuntimeBuilder.
 
@@ -66,7 +66,7 @@ def resolve_hitl_from_manifest(
         flavour_spec,
         agent_id=who,
         entry_id=entry_id or who,
-        delegate_ids=delegate_ids,
+        groups=groups,
     )
     gov = parse_governance(spec.get("governance"))
     holds_possible = bool(

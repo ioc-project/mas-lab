@@ -6,17 +6,23 @@ import argparse
 import importlib.util
 import logging
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from functools import wraps
 from inspect import Parameter, Signature, iscoroutinefunction, signature
 from pathlib import Path
 from typing import Any, Dict, List
 
-import yaml
+from mas.library.standard.lib.stack import Handler
+from mas.runtime.entrypoint import install_host_environment
 from mas.runtime.manifest.schema.tool import ToolDocument
+from mas.runtime.secrets.errors import SecretRefError
+from mas.runtime.secrets.manifest import load_checked_document
 from mas.runtime.spec.endpoint_usage import usage_listens
+from mas.runtime.spec.yaml_errors import safe_yaml_load
 from mcp.server.extension import Extension
 from mcp.server.mcpserver import Context, MCPServer
+
+from library_ioa.plugins.mcp.server.inbound import InboundGate
 
 logger = logging.getLogger(__name__)
 
@@ -194,7 +200,14 @@ def _tool_icons(raw: Any) -> Any:
 class MCPToolServerFactory:
     """Factory for wrapping MAS tools in an MCP server."""
 
-    def __init__(self, *, server_name: str = "mas-tool-server", extensions: Sequence[Extension] = ()) -> None:
+    def __init__(
+        self,
+        *,
+        server_name: str = "mas-tool-server",
+        extensions: Sequence[Extension] = (),
+        inbound: Callable[[Handler], Handler] | None = None,
+    ) -> None:
+        self.inbound = inbound
         self.server_name = server_name
         self._server = MCPServer(server_name, extensions=extensions)
         self._tools: List[Dict[str, Any]] = []
@@ -239,9 +252,7 @@ class MCPToolServerFactory:
 
     def add_manifest(self, manifest_path: str | Path, *, tool_name: str | None = None) -> None:
         path = Path(manifest_path)
-        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if not isinstance(doc, dict):
-            raise ValueError(f"Tool manifest {path} did not parse to a mapping.")
+        doc = load_checked_document(path)
 
         tool_doc = ToolDocument.from_dict(doc)
         resolved_tool_name = tool_name or tool_doc.name
@@ -356,9 +367,27 @@ class MCPToolServerFactory:
         """Register a protocol handler without exposing the SDK server object."""
         self._server._lowlevel_server.add_request_handler(method, params_type, handler)
 
+    def asgi_app(self, **kwargs: Any) -> Any:
+        """The streamable-HTTP app, behind the inbound chain when the factory has one.
+
+        ``kwargs`` are the SDK's (``session_idle_timeout``, ``max_sessions``, ...): sessions, their owner binding and
+        their expiry are the SDK's own.
+        """
+        app = self._server.streamable_http_app(**kwargs)
+        return InboundGate(app, self.inbound) if self.inbound is not None else app
+
     def run(self, transport: str = "stdio", **kwargs: Any) -> None:
+        if self.inbound is not None and transport != "streamable-http":
+            # only the streamable-HTTP app sits behind the inbound chain: another transport would serve unverified
+            raise ValueError(f"an MCP server with an inbound chain is served over streamable-http, not {transport!r}")
         if transport == "stdio":
             self._server.run(transport="stdio")
+            return
+        if transport == "streamable-http" and self.inbound is not None:
+            import uvicorn
+
+            host, port = str(kwargs.get("host", "127.0.0.1")), int(kwargs.get("port", 8000))
+            uvicorn.run(self.asgi_app(host=host), host=host, port=port)
             return
         if transport in {"sse", "streamable-http"}:
             self._server.run(transport=transport, **kwargs)
@@ -403,6 +432,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    install_host_environment()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -428,8 +458,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "serve":
         deployment: dict[str, Any] = {}
         if args.infra_ref:
-            infra_doc = yaml.safe_load(args.infra_ref.read_text(encoding="utf-8"))
-            if not isinstance(infra_doc, dict) or infra_doc.get("kind") != "ToolServerRegistry":
+            try:
+                infra_doc = load_checked_document(args.infra_ref)
+            except (SecretRefError, ValueError) as exc:
+                parser.error(str(exc))
+            if infra_doc.get("kind") != "ToolServerRegistry":
                 parser.error("--infra-ref must point to a ToolServerRegistry manifest")
             servers = (infra_doc.get("spec") or {}).get("tool_servers") or []
             deployment = next(
@@ -458,7 +491,7 @@ def main(argv: list[str] | None = None) -> int:
             allowed = {str(tool_claim)} if isinstance(tool_claim, str) else {str(name) for name in tool_claim}
             selected_manifests: list[Path] = []
             for tool_manifest in tool_manifests:
-                tool_doc = yaml.safe_load(tool_manifest.read_text(encoding="utf-8"))
+                tool_doc = safe_yaml_load(tool_manifest.read_text(encoding="utf-8"), source=str(tool_manifest))
                 tool_meta = tool_doc.get("metadata") if isinstance(tool_doc, dict) else None
                 if isinstance(tool_meta, dict) and str(tool_meta.get("name") or "") in allowed:
                     selected_manifests.append(tool_manifest)
@@ -472,7 +505,7 @@ def main(argv: list[str] | None = None) -> int:
             tool_manifest = tool_manifests[0]
             tool_name_from_manifest = ""
             if tool_manifest.is_file():
-                tool_doc = yaml.safe_load(tool_manifest.read_text(encoding="utf-8"))
+                tool_doc = safe_yaml_load(tool_manifest.read_text(encoding="utf-8"), source=str(tool_manifest))
                 tool_meta = tool_doc.get("metadata") if isinstance(tool_doc, dict) else None
                 if isinstance(tool_meta, dict):
                     tool_name_from_manifest = str(tool_meta.get("name") or "").strip()

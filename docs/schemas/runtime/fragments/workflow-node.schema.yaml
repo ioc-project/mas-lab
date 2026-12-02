@@ -23,6 +23,14 @@ properties:
     items:
       type: string
     default: []
+  peers:
+    type: array
+    description: >
+      IDs of agents this node can reach without delegating to them: they are declared peers (the send path
+      works) but no delegate_to_<id> tool is offered. mas-ctl writes it from spec.topology.
+    items:
+      type: string
+    default: []
   dispatch:
     type: string
     deprecated: true

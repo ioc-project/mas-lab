@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -142,6 +143,30 @@ class Session:
         if bound is not None:
             bound.restore(snapshot)
 
+    def _state_registry(self) -> Any:
+        instance = self.instance
+        if not isinstance(instance, RuntimeInstance):
+            return None
+        return instance.kernel.config.state
+
+    def _maps_snapshot(self) -> dict[str, Any]:
+        registry = self._state_registry()
+        return registry.snapshot() if registry is not None else {}
+
+    def _prepare_maps(self, snapshot: Any, *, in_process: bool) -> Callable[[], None]:
+        """Decode and validate the maps a checkpoint holds; return the function that applies them.
+
+        Raises ``StateCodecError`` here, before anything changes. No ``maps`` (None) restores
+        nothing; a map the payload lacks stays as the owner has it. The apply function is all or
+        nothing: if it raises, every map is back as it was."""
+        registry = self._state_registry()
+        if registry is None:
+            return lambda: None
+        return registry.prepare_restore(snapshot, in_process=in_process)
+
+    def _restore_maps(self, snapshot: Any, *, in_process: bool) -> None:
+        self._prepare_maps(snapshot, in_process=in_process)()
+
     def pause(self, *, reason: str = "") -> None:
         """Mark the session paused. User turns must refuse until ``resume``."""
         self.status = SessionStatus.PAUSED
@@ -218,6 +243,9 @@ class Session:
         plugins = self._system_plugin_snapshot()
         if plugins:
             payload["system_plugins"] = plugins
+        maps = self._maps_snapshot()
+        if maps:
+            payload["maps"] = maps
         try:
             turn_label = label or f"turn-{payload['turn']:04d}"
             store_label = f"{self.session_id}-{turn_label}"
@@ -286,6 +314,7 @@ class Session:
                 spec_revision=self.spec_revision,
                 related=list(payload.get("related") or []),
                 system_plugins=dict(payload.get("system_plugins") or {}),
+                maps=dict(payload.get("maps") or {}),
             ),
             live=True,
         )
@@ -311,6 +340,7 @@ class Session:
         target_index = len(self.checkpoint_history) - steps
         path = Path(self.checkpoint_history[target_index])
         payload = store.load_payload(path)
+        self._restore_maps(payload.get("maps"), in_process=True)
         self.instance.load_checkpoint(payload["kernel"])
         self.working_memory.restore_session(
             self.session_id,
@@ -380,6 +410,8 @@ class Session:
             wm_version = freeze_session(self.session_id)
         working_memory = self.working_memory.export_session(self.session_id)
         system_plugins = self._system_plugin_snapshot()
+        registry = self._state_registry()
+        maps, maps_digest = registry.snapshot_and_digest() if registry is not None else ({}, {})
         tree = self.snapshot_tree or SnapshotTree()
         parent = tree.live(self.session_id)
         seq = tree.next_seq(self.session_id) if hasattr(tree, "next_seq") else 0
@@ -404,6 +436,7 @@ class Session:
             seq=seq,
             related_fingerprints=[r.fingerprint for r in related],
             system_plugins=system_plugins,
+            maps=maps_digest,
         )
         snap = Snapshot(
             ref=ref,
@@ -413,6 +446,7 @@ class Session:
             spec_revision=self.spec_revision,
             related=related,
             system_plugins=system_plugins,
+            maps=maps,
         )
         self.lineage_events.append(
             {
@@ -468,7 +502,10 @@ class Session:
     def restore_snapshot(self, snapshot: Any) -> None:
         """Restore kernel, working memory, turn, and spec revision from a node."""
         from mas.runtime.session.cow import CowKernel, restore_kernel
+        from mas.runtime.session.snapshot import Snapshot
 
+        # The maps go first: a map that does not decode or restore raises before anything else changes.
+        self._restore_maps(snapshot.maps if isinstance(snapshot, Snapshot) else None, in_process=True)
         kernel_obj = getattr(self.instance, "kernel", None)
         if isinstance(getattr(snapshot, "kernel", None), CowKernel) and kernel_obj is not None:
             restore_kernel(kernel_obj, snapshot.kernel)

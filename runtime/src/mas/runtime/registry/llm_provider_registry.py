@@ -12,13 +12,26 @@ Offline CI replays a recorded live provider through ``llm_cache`` (``raise_on_mi
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
-from mas.runtime import hostenv
 from mas.runtime.contracts.tool_semantics import existing_attr
 from mas.runtime.layers.lifecycle import Lifecycle
+from mas.runtime.registry.llm_model_discovery import (
+    ModelListingUnsupported,
+    discover_models,
+    discovered_models,
+    is_wildcard_allowed,
+    mark_discovery_failed,
+    normalize_allowed,
+    resolve_discovered_model,
+    was_discovered,
+)
 from mas.runtime.registry.llm_provider_protocol import adapt_llm_provider, require_achat_completion
+from mas.runtime.secrets.url import origin_text, same_origin
+
+logger = logging.getLogger(__name__)
 
 
 def _non_protocol_kinds() -> frozenset[str]:
@@ -48,6 +61,64 @@ def leaf_llm_kind(provider: Any) -> str:
             return kind
         current = existing_attr(current, "inner")
     return ""
+
+
+def leaf_api_base(leaf: dict[str, Any] | None) -> str:
+    """The ``api_base`` a leaf names (its ``proxy`` block first), or ``""``."""
+    raw = dict(leaf or {})
+    proxy = raw.get("proxy") if isinstance(raw.get("proxy"), dict) else {}
+    return str(proxy.get("api_base") or raw.get("api_base") or raw.get("url") or "").strip()
+
+
+def default_secret_for(cls: Any, api_base: str) -> Any:
+    """The class's ``default_secret`` when the leaf talks to the class's own default endpoint, else ``None``.
+
+    The default secret is the key of the provider's public endpoint (``openai`` for ``api.openai.com``); it is
+    never sent to another host. A leaf with no ``api_base`` uses the default endpoint. Any other host needs its
+    own ``api_key``: a SecretRef, optional (``{secret: {name: NAME, optional: true}}``) for a server that may
+    take none, in which case no auth header is sent while the secret is not set.
+    """
+    default = getattr(cls, "default_secret", None)
+    if default is None:
+        return None
+    base = str(api_base or "").strip()
+    if not base:
+        return default
+    default_base = str(getattr(cls, "default_api_base", "") or "").strip()
+    if default_base and same_origin(base, default_base):
+        return default
+    return None
+
+
+def provider_key_ref(api_key: Any, api_base: Any, cls: Any, *, field: str = "api_key") -> Any:
+    """The SecretRef a client of provider class *cls* sends to *api_base*: the one default-key policy.
+
+    An explicit *api_key* (a SecretRef) wins. Without one, the class's ``default_secret`` applies only when
+    *api_base* is unset or the class's own default endpoint (:func:`default_secret_for`); any other host
+    raises ``SecretRefError`` naming that origin (scheme, host, port) and the two ways to fix it. An LLM
+    layer, a judge, an embedding or a dataset step that talks the provider's wire calls this.
+    """
+    from mas.runtime.secrets import SecretRef, SecretRefError
+    from mas.runtime.secrets.ref import parse_secret_ref_optional
+
+    ref = parse_secret_ref_optional(api_key, field=field)
+    if ref is not None:
+        return ref
+    base = str(api_base or "").strip()
+    default = default_secret_for(cls, base)
+    if default is not None:
+        return default if isinstance(default, SecretRef) else SecretRef(name=str(default))
+    kind = str(getattr(cls, "kind", "") or getattr(cls, "provider_id", "") or getattr(cls, "__name__", "the"))
+    remedy = (
+        f"Set {field}: {{secret: NAME}} for that server's key, or "
+        f"{field}: {{secret: {{name: NAME, optional: true}}}} for a server that takes none."
+    )
+    if getattr(cls, "default_secret", None) is None:
+        raise SecretRefError(f"{field}: the {kind} provider has no default secret. {remedy}")
+    raise SecretRefError(
+        f"{field}: the call goes to {origin_text(base)}, which is not the default endpoint of the "
+        f"{kind} provider, so its default secret is not sent there. {remedy}"
+    )
 
 
 def llm_provider_class(kind: str) -> type:
@@ -95,10 +166,14 @@ def instantiate_llm_provider(
     cls = llm_provider_class(kind)
     require_achat_completion(cls, name=kind)
     payload = dict(spec or {})
-    default_env = str(getattr(cls, "default_api_key_env", None) or "")
-    if default_env and not str(payload.get("api_key_env") or "").strip():
-        payload["api_key_env"] = default_env
-    _fill_api_key(payload)
+    if payload.get("api_key") is None or payload.get("api_key") == "":
+        default = default_secret_for(cls, leaf_api_base(payload))
+        if default is not None:
+            payload["api_key"] = default
+    if payload.get("secret_resolver") is None:
+        from mas.runtime.secrets import current_resolver
+
+        payload["secret_resolver"] = current_resolver()
     for name in ("from_provider_spec", "from_infra_spec"):
         factory = getattr(cls, name, None)
         if callable(factory):
@@ -106,20 +181,12 @@ def instantiate_llm_provider(
     return adapt_llm_provider(cls(), name=kind)
 
 
-def _fill_api_key(spec: dict[str, Any]) -> None:
-    """Copy the token from the env var named in ``api_key_env``. The protocol layer never reads the environment."""
-    if str(spec.get("api_key") or "").strip():
-        return
-    env_name = str(spec.get("api_key_env") or "").strip()
-    if not env_name:
-        return
-    value = hostenv.get(env_name, "").strip()
-    if value:
-        spec["api_key"] = value
-
-
 def canonical_model_name(model: str, leaf: dict[str, Any] | None) -> str:
-    """Follow ``models.mappings`` aliases on one LLMProxy leaf (cycle is an error)."""
+    """Follow ``models.mappings`` aliases on one LLMProxy leaf (cycle is an error).
+
+    A leaf with ``models.allowed: "*"`` then resolves a name no mapping covers to the model its endpoint
+    discovered (:func:`resolve_discovered_model`); a discovered id, or a name no id matches, is returned as is.
+    """
     mappings = dict((leaf or {}).get("mappings") or {})
     current = str(model or "").strip()
     seen: set[str] = set()
@@ -131,19 +198,62 @@ def canonical_model_name(model: str, leaf: dict[str, Any] | None) -> str:
         if not nxt or nxt == current:
             break
         current = nxt
+    if is_wildcard_allowed((leaf or {}).get("allowed")):
+        return resolve_discovered_model(current, discovered_models(leaf_api_base(leaf)))
     return current
+
+
+def discover_wildcard_leaves(leaves: dict[str, dict[str, Any]] | None) -> None:
+    """Ask the endpoint of every leaf with ``models.allowed: "*"`` which models it serves, once per endpoint.
+
+    The key is the leaf's SecretRef resolved like the protocol plugin resolves it, and it travels only where
+    :func:`provider_key_ref` allows. Any failure logs one warning and records no models for that endpoint, so
+    the run continues with the explicit mappings. A leaf with no ``api_base`` is not discovered.
+    """
+    from mas.runtime.secrets import current_resolver
+    from mas.runtime.secrets.errors import SecretError
+    from mas.runtime.secrets.transport import check_plain_http
+
+    for name, leaf in (leaves or {}).items():
+        if not is_wildcard_allowed((leaf or {}).get("allowed")):
+            continue
+        base = leaf_api_base(leaf)
+        if not base:
+            logger.warning(
+                "LLMProxy %r: models.allowed '*' needs api_base to discover models; using mappings only", name
+            )
+            continue
+        if was_discovered(base):
+            continue
+        try:
+            cls = llm_provider_class(protocol_kind_from_infra(leaf))
+            try:
+                listing_for = cls.model_listing
+            except AttributeError:
+                raise ModelListingUnsupported(f"the {cls.__name__} provider has no model listing") from None
+            ref = provider_key_ref(leaf.get("api_key"), base, cls)
+            key = current_resolver().reveal_or_none(ref) or ""
+            if key:
+                check_plain_http(base, what="API key")
+            params = {**leaf, **(leaf.get("proxy") if isinstance(leaf.get("proxy"), dict) else {})}
+            listing = listing_for(base, key, params)
+        except (KeyError, ValueError, SecretError, ModelListingUnsupported) as exc:
+            logger.warning("LLMProxy %r: model discovery skipped for %s: %s; using mappings only", name, base, exc)
+            mark_discovery_failed(base)
+            continue
+        discover_models(base, listing)
 
 
 def advertised_models(leaf: dict[str, Any] | None) -> tuple[set[str], bool]:
     """Names this LLMProxy leaf claims, plus whether it is the default (``*``) owner.
 
-    A leaf with no ``allowed`` list is the star, like a local tool provider.
+    A leaf with no ``allowed`` list is the star, like a local tool provider. ``allowed: "*"`` claims the
+    models its endpoint discovered (none when discovery failed) plus its mapping keys; it is not the star.
     """
-    raw = (leaf or {}).get("allowed") or []
-    allowed = [str(item).strip() for item in raw if str(item).strip()]
+    allowed = normalize_allowed((leaf or {}).get("allowed"))
     if not allowed:
         return set(), True
-    names = set(allowed)
+    names = set(discovered_models(leaf_api_base(leaf))) if is_wildcard_allowed(allowed) else set(allowed)
     mappings = dict((leaf or {}).get("mappings") or {})
     for src, dst in mappings.items():
         token = str(src).strip()
@@ -219,11 +329,8 @@ def apply_llm_endpoint_defaults(
     out = dict(spec)
     if not str(out.get("api_base") or "").strip() and proxy.get("api_base"):
         out["api_base"] = proxy["api_base"]
-    if not str(out.get("api_key_env") or "").strip() and proxy.get("api_key_env"):
-        out["api_key_env"] = proxy["api_key_env"]
-    if not str(out.get("api_key") or "").strip() and proxy.get("api_key"):
+    if out.get("api_key") in (None, "") and proxy.get("api_key") not in (None, ""):
         out["api_key"] = proxy["api_key"]
-    _fill_api_key(out)
     if out.get("timeout") is None and proxy.get("timeout") is not None:
         out["timeout"] = proxy["timeout"]
     if "llm_proxy" not in out:
@@ -261,7 +368,7 @@ def iter_model_provider_specs(
             claimed, is_star = advertised_models(leaf_dict)
             spec_payload: dict[str, Any] = {
                 "kind": kind,
-                "models": "*" if is_star or not claimed else sorted(claimed),
+                "models": "*" if is_star else sorted(claimed),
             }
             if leaf_dict.get("pipeline"):
                 spec_payload["pipeline"] = list(leaf_dict.get("pipeline") or [])
@@ -286,7 +393,7 @@ def iter_model_provider_specs(
                 f"spec.models[].kind {kind!r} is not a wire protocol; "
                 "cache wraps the routed provider and is not claimed here"
             )
-        conn = (kind, str(leaf_dict.get("api_base") or ""), str(leaf_dict.get("api_key_env") or ""))
+        conn = (kind, str(leaf_dict.get("api_base") or ""), str(leaf_dict.get("api_key") or ""))
         slot = groups.setdefault(
             conn,
             {
@@ -433,12 +540,17 @@ def llm_providers_from_manifest(
     reasoning_effort: str | None = None,
     reasoning: dict[str, Any] | None = None,
     retry_overlay: dict[str, Any] | None = None,
+    media_store: Any = None,
 ) -> Any:
     """Instantiate protocol plugins from ``spec.models[]`` + infra, like tools.
 
     One plugin per distinct kind+endpoint. A single plugin is returned
     directly; two or more are wrapped in :class:`LLMProviderRegistry`.
     """
+    leaves = {str(k).strip(): dict(v) for k, v in (llm_proxies or {}).items() if str(k).strip()}
+    if not leaves and llm_proxy:
+        leaves = {"default": dict(llm_proxy)}
+    discover_wildcard_leaves(leaves)
     specs = iter_model_provider_specs(manifest, llm_proxy=llm_proxy, llm_proxies=llm_proxies)
     bindings: list[tuple[Any, str | tuple[str, ...] | list[str]]] = []
     from mas.runtime.engine.infra_pipeline import (
@@ -453,6 +565,8 @@ def llm_providers_from_manifest(
             raise ValueError("spec.models entry is missing kind")
         payload = dict(spec)
         payload["stream"] = stream
+        if media_store is not None:
+            payload["media_store"] = media_store
         if reasoning is not None:
             payload.setdefault("reasoning", reasoning)
         if reasoning_effort:
@@ -532,6 +646,7 @@ def llm_provider_from_infra(
     cache_raise_on_miss: bool = False,
     manifest: dict[str, Any] | None = None,
     retry_overlay: dict[str, Any] | None = None,
+    media_store: Any = None,
 ) -> Any:
     """Build the routed protocol provider, optionally wrapping it with cache."""
     inner = llm_providers_from_manifest(
@@ -542,6 +657,7 @@ def llm_provider_from_infra(
         reasoning_effort=reasoning_effort,
         reasoning=reasoning,
         retry_overlay=retry_overlay,
+        media_store=media_store,
     )
     if not wrap_cache:
         return inner

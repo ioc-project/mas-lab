@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+from mas.runtime.secrets.ref import is_secret_field
+
 logger = logging.getLogger(__name__)
 
 
@@ -78,7 +80,7 @@ def extract_flavour_info(flavour: Optional[Any], *, search_dirs: Sequence[Path |
     infra and already flow into the cache key via ``manifest``.
 
     Deliberately excluded:
-      api_key_env, embed_api_key_env  — secrets
+      api_key, embed_api_key, password, secret, token  — SecretRef objects, never hashed
       _available                      — ProviderSpec cached probe result (runtime state)
       _raw                            — FlavourManifest forward-compat store
       name, description               — organisational, not computational
@@ -89,7 +91,6 @@ def extract_flavour_info(flavour: Optional[Any], *, search_dirs: Sequence[Path |
     if flavour is None:
         return {}
 
-    _SECRETS = frozenset({"api_key_env", "embed_api_key_env"})
     _SKIP = frozenset(
         {
             "_available",
@@ -114,7 +115,7 @@ def extract_flavour_info(flavour: Optional[Any], *, search_dirs: Sequence[Path |
             return {
                 f.name: _scrub(getattr(obj, f.name))
                 for f in _dc.fields(obj)
-                if f.name not in _SECRETS
+                if not is_secret_field(f.name)
                 and f.name not in _SKIP
                 and not f.name.startswith("_")
                 and not _drop_leftover_control(f.name, getattr(obj, f.name))
@@ -123,7 +124,7 @@ def extract_flavour_info(flavour: Optional[Any], *, search_dirs: Sequence[Path |
             return {
                 k: _scrub(v)
                 for k, v in obj.items()
-                if k not in _SECRETS
+                if not is_secret_field(k)
                 and k not in _SKIP
                 and not str(k).startswith("_")
                 and not _drop_leftover_control(k, v)
@@ -162,7 +163,7 @@ def extract_flavour_info(flavour: Optional[Any], *, search_dirs: Sequence[Path |
         if _dc.is_dataclass(llm) and not isinstance(llm, type):
             return _scrub(llm)
         if isinstance(llm, dict):
-            return {k: v for k, v in llm.items() if k not in _SECRETS}
+            return {k: v for k, v in llm.items() if not is_secret_field(k)}
         return {
             "model": getattr(llm, "model", "") or "",
             "api_base": getattr(llm, "api_base", "") or "",
@@ -277,6 +278,42 @@ def materialize_config(config: dict, base_path: "Path | None") -> dict:
     return mat
 
 
+def with_infra_overrides(infra_info: "dict | None", run_overrides: "tuple[str, ...] | list[str]") -> "dict | None":
+    """The infra identity of a run, with the run-wide ``.infra`` overrides that change it.
+
+    An override such as ``.infra.spec.models.mappings.m=azure/gpt-4o-mini`` changes what the run sends, so it
+    belongs in the key; without it a changed override replays the old traces. ``None`` (a portable cache) stays
+    ``None``: those runs are meant to hit whatever the infra is.
+    """
+    from mas.ctl.overrides import parse_override
+
+    infra = sorted(o for o in run_overrides if parse_override(o).path.root == "infra")
+    if infra_info is None or not infra:
+        return infra_info
+    return {**infra_info, "overrides": infra}
+
+
+def with_infra_file_digests(infra_info: "dict | None") -> "dict | None":
+    """Add the content digest of each infra ref that is a file, so editing one changes the key.
+
+    The refs alone name files; a changed tool server or identity row behind the same path would otherwise
+    replay the old traces.
+    """
+    import hashlib
+
+    if infra_info is None:
+        return None
+    digests: dict[str, str] = {}
+    for ref in infra_info.get("refs") or []:
+        try:
+            path = Path(str(ref))
+            if path.is_file():
+                digests[str(ref)] = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+        except OSError:
+            continue
+    return {**infra_info, "ref_digests": digests} if digests else infra_info
+
+
 def compute_run_hash(
     config: dict,
     run_input: dict,
@@ -308,7 +345,7 @@ def compute_run_hash(
     Excluded (organisational, not computational):
       - experiment name / scenario ID / benchmark ID
       - timestamps / API keys / random seeds
-      - api_key_env, embed_api_key_env (secrets, stripped by _extract_flavour_info)
+      - api_key, embed_api_key, password, secret, token (SecretRef, stripped by _extract_flavour_info)
 
     Cache key semantics — effective model:
       The cache key injects the *effective* model name so the hash always
@@ -443,6 +480,7 @@ def write_run_result(
     status: str,
     elapsed_ms: float,
     error: str,
+    attempts: int = 1,
 ) -> None:
     """Write execution results to the global cache entry.
 
@@ -470,6 +508,7 @@ def write_run_result(
         "status": status,
         "elapsed_ms": round(elapsed_ms, 1),
         "error": error,
+        "attempts": int(attempts),
         "executed_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     }
     result_path.write_text(json.dumps(result, indent=2))

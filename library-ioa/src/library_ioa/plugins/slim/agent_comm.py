@@ -9,6 +9,7 @@ import datetime
 import json
 import logging
 import threading
+import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, ClassVar
 
@@ -18,16 +19,22 @@ from mas.library.standard.lib.comm.names import instance_name, namespace_of, par
 from mas.library.standard.lib.comm.payload import (
     INFORM_ASK_INTENTS,
     MAX_MESSAGE_SIZE,
+    PUBLISH_INTENT,
     check_message_size,
-    inbound_payload,
     require_honoured_intent,
     send_result,
 )
 from mas.library.standard.lib.comm.send_context import align_send
-from mas.library.standard.lib.comm.text import safe_text
 from mas.library.standard.lib.stack.layer import ChainMember
-from mas.runtime.boundary.agentcomm.protocol import AgentCommContract, AgentCommError, SendContext
+from mas.runtime.boundary.agentcomm.protocol import (
+    AgentCommContract,
+    AgentCommError,
+    SendContext,
+    current_session,
+    current_wait_path,
+)
 
+from library_ioa.plugins.slim.actor import SlimBindingError, binding_failure, raise_clean
 from library_ioa.plugins.slim.endpoint import assert_endpoint_allowed
 from library_ioa.plugins.slim.inbound import (
     ENVELOPE_SLACK,
@@ -63,10 +70,10 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
 
     The row's ``identity`` (``org/ns/service``) names the agents: each one is
     ``<identity>/<agent_id>`` (``agent_name``). The service takes the secret
-    value: ctl reads the row's ``secret_env`` and passes ``secret``. One event
+    value: the row holds a SecretRef; the service reveals it at start. One event
     loop is shared; each agent opens its own node connection.
 
-    Names and signatures from the slim-bindings 2.2.0 wheel:
+    Names and signatures from the slim-bindings 3.x wheel:
     ``new_insecure_client_config(endpoint) -> ClientConfig``,
     ``new_secure_client_config(endpoint) -> ClientConfig``,
     ``Service.connect_async(config) -> int``, ``Service.disconnect(conn_id)``,
@@ -105,6 +112,9 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         name: str,
         service: SlimService,
         agent_id: str = "",
+        session: str = "",
+        session_id: str = "",
+        host: Any = None,
     ) -> None:
         if not isinstance(service, SlimService):
             raise AgentCommError("slim link requires the stack's shared service")
@@ -116,6 +126,9 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         self.agent_id = parts[3]
         _refuse_dots(parts)
         self.local_agent_id = slim_local_id(self.name, agent_id)
+        self.session = str(session or session_id or "")
+        self._host = host
+        self._bridged: set[asyncio.Future[Any]] = set()
         self._actor = actor
         self._serve_handler: Callable[[Any], Awaitable[Any]] | None = None
         self.endpoint = actor.endpoint
@@ -124,7 +137,7 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         self.max_message_size = int(service.max_message_size or MAX_MESSAGE_SIZE)
         self.timeout_s = actor.timeout_s
         self.reply_timeout_s = actor.reply_timeout_s
-        self._secret = service.secret  # checked by the service
+        self._slim_service = service
         self._instance_id = ""
         self._run_turn = run_turn
         self._sticky: dict[str, str] = {}
@@ -145,9 +158,11 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         self._target_locks: dict[str, asyncio.Lock] = {}
         self._stop_deferred = False
         self._listening = False
+        self._inbound_claimed = False
         self._read_errors = 0
         self._need_reconnect = False
         self._reconnect_lock: asyncio.Lock | None = None
+        self._app_listeners: list[Callable[[], Awaitable[None] | None]] = []
 
     def __repr__(self) -> str:
         return f"SlimAgentComm(name={self.name!r}, endpoint={self.endpoint!r})"
@@ -157,7 +172,7 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         return datetime.timedelta(seconds=self.timeout_s)
 
     @property
-    def _send_timeout(self) -> float:
+    def send_timeout_s(self) -> float:
         """The longest one send may take: the peer's reply, plus the routes and the session before it."""
         return self.reply_timeout_s + self.timeout_s * 4
 
@@ -169,6 +184,49 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
 
     def bind(self, lower: object) -> None:
         del lower
+
+    @property
+    def actor(self) -> Any:
+        """The connection actor: the SLIM event loop every call into the bindings must run on."""
+        return self._actor
+
+    @property
+    def ready(self) -> bool:
+        """True once the link holds a node connection (its app is up)."""
+        return self._app is not None
+
+    async def aensure(self) -> None:
+        """Wait for a live node connection, reconnecting first if the link was marked dead (on the actor's loop)."""
+        await self._aensure()
+
+    def claim_inbound(self) -> None:
+        """Hand this app's inbound sessions to a layer above (A2A over slimrpc).
+
+        The link then runs no reader of its own: two readers on one app would split the sessions.
+        Call before ``start``.
+        """
+        self._inbound_claimed = True
+
+    def on_app(self, callback: Callable[[], Awaitable[None] | None]) -> None:
+        """Run ``callback`` after this link's app is up (first start and every reconnect)."""
+        if callback not in self._app_listeners:
+            self._app_listeners.append(callback)
+
+    def mark_dead(self) -> None:
+        """The next ``_aensure`` drops this app and opens a new node connection."""
+        self._need_reconnect = True
+
+    def rpc_endpoint(self) -> tuple[Any, Any, Any]:
+        """``(slim_bindings, app, connection id)`` of the started link, for a layer that speaks RPC on it."""
+        if self._app is None or self._sb is None:
+            raise AgentCommError("slim link is not started")
+        return self._sb, self._app, self._conn_id
+
+    def rpc_name(self, agent_id: str = "") -> str:
+        """The three-part ``org/ns/name`` an RPC peer is reached at: this agent's, or ``agent_id``'s."""
+        if agent_id:
+            parse_name(agent_id)  # a name part is letters, digits, '.', '_' and '-': nothing else reaches a node name
+        return "/".join(slim_app_triple(instance_name(self.service, agent_id) if agent_id else self.name))
 
     def serve(self, handler: Callable[[Any], Any]) -> Callable[[Any], Any]:
         """Hand every inbound request to ``handler`` (a stack's inbound chain) instead of the turn.
@@ -228,7 +286,9 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         # A frame's source_name is the app name without the instance, so each
         # agent needs its own app name for replies to route back to it.
         org, ns, third = slim_app_triple(self.name)
-        app = self._sync_call(service.create_app_with_secret, sb.Name(org, ns, third), self._secret)
+        app = self._sync_call(
+            service.create_app_with_secret, sb.Name(org, ns, third), self._slim_service.reveal_secret()
+        )
         self._instance_id = str(app.id())
         actor.register_instance(self.local_agent_id, self._instance_id)
         actor.register_instance(self.agent_id, self._instance_id)
@@ -245,6 +305,10 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         self._service = service
         self._conn_id = conn_id
         self._app = app
+        for callback in list(self._app_listeners):
+            result = callback()
+            if asyncio.iscoroutine(result):
+                await result
         self._start_listen_thread()
         await asyncio.sleep(0)
 
@@ -321,7 +385,7 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
                 headers=headers,
                 context=context,
             ),
-            timeout=self._send_timeout,
+            timeout=self.send_timeout_s,
         )
 
     async def _asend_impl(
@@ -339,18 +403,21 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         # a name part is letters, digits, '.', '_' and '-': nothing else reaches a node name
         parse_name(target_agent_id)
         check_message_size(task, max_size=self.max_message_size)
-        headers, context = align_send(headers, context, sender=self.name)
+        headers, context = align_send(headers, context, sender=self.name, session=self.session)
         kind = require_honoured_intent(self, context.intent)
-        labelled = inbound_payload(task, sender=context.sender, intent=kind)
         raw = json.dumps(
             {
                 "kind": "request",
-                "task": labelled,
+                "task": task,
                 "intent": kind,
                 "headers": merge_headers(headers),
                 "correlation_id": correlation_id,
                 "caller_call_id": caller_call_id,
                 "context_id": context_id,
+                "session": context.session,
+                "fields": dict(context.fields),
+                "wait_path": list(current_wait_path()),
+                "id": context.message_id or str(uuid.uuid4()),
             }
         ).encode("utf-8")
         # One request at a time per target: they share a session, so a second request's reply would
@@ -366,6 +433,7 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
                 session = await self._p2p_session(target_agent_id)
                 try:
                     await self._wait_handle(session.publish_async(raw, None, None))
+                    self._count_sent()
                     reply = await self._call(
                         session.get_message_async(timeout=datetime.timedelta(seconds=self.reply_timeout_s))
                     )
@@ -521,8 +589,12 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
             "payload": payload,
             "headers": merge_headers(headers),
             "to": to,
+            "intent": PUBLISH_INTENT,
+            "session": current_session(),
+            "id": str(uuid.uuid4()),
         }
         await self._wait_handle(session.publish_async(json.dumps(envelope).encode("utf-8"), None, None))
+        self._count_sent()
 
     def subscribe(self, callback: Callable[[dict[str, Any]], None]) -> None:
         self._subscribers.append(callback)
@@ -593,7 +665,7 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
             ctx = await self._call(self._app.create_session_async(cfg, dest))
             await self._call(ctx.completion.wait_async())
         except AgentCommError as exc:
-            if "retries exhausted" in str(exc):
+            if isinstance(exc, SlimBindingError) and exc.kind == "retries_exhausted":
                 raise AgentCommError(f"no peer answers to {target!r}") from exc
             raise
         session = ctx.session
@@ -618,12 +690,8 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
             return fn(*args, **kwargs)
         except AgentCommError:
             raise
-        except (AttributeError, TypeError, KeyboardInterrupt, SystemExit):
-            raise
         except Exception as exc:
-            # create_app_with_secret takes the secret, and a binding may echo its arguments in an error
-            text = safe_text(str(exc).replace(self._secret, "***") if self._secret else str(exc))
-            raise AgentCommError(text or "slim binding error") from None
+            raise_clean(binding_failure(exc, self._sb))
 
     async def _call(self, value: Any) -> Any:
         try:
@@ -634,10 +702,8 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
             raise
         except asyncio.CancelledError:
             raise
-        except (AttributeError, TypeError, KeyboardInterrupt, SystemExit):
-            raise
         except Exception as exc:
-            raise AgentCommError(safe_text(exc) or "slim binding error") from exc
+            raise_clean(binding_failure(exc, self._sb))
 
     def _run(self, coro: Any) -> Any:
         if not asyncio.iscoroutine(coro):

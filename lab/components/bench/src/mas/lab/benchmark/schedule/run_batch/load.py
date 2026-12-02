@@ -36,8 +36,32 @@ class LoadedExperiment:
     n_runs: int
     trace_cache_dir: Optional[Path]
     controls: tuple[str, ...] = ()
+    run_overrides: tuple[str, ...] = ()
+    """``experiment.overrides`` then the CLI ``--override`` values aimed at ``.mas``, ``.agent`` or ``.infra``;
+    every run of every scenario applies them, as ``mas-ctl run-mas --override`` does."""
     declared_scenario_ids: tuple[str, ...] = ()
     """Every scenario the experiment declares, before ``--scenario`` / limits narrow ``scenario_ids``."""
+    runs_plan: Optional[dict] = None
+    """A run-plan document (``--run-plan``): run only the runs it names."""
+
+
+_RUN_OVERRIDE_ROOTS = frozenset({"mas", "agent", "infra"})
+
+
+def _run_overrides(raw: dict, from_cli: list[str]) -> tuple[str, ...]:
+    """The overrides every run applies: ``experiment.overrides``, then the CLI ones. Each is checked now."""
+    from mas.ctl.overrides import parse_override
+
+    body = raw.get("experiment") if isinstance(raw.get("experiment"), dict) else {}
+    declared = body.get("overrides") or []
+    if not isinstance(declared, list) or not all(isinstance(item, str) for item in declared):
+        raise ValueError("experiment.overrides must be a list of PATH=VALUE strings")
+    out = [*declared, *from_cli]
+    for source in out:
+        root = parse_override(source).path.root
+        if root not in _RUN_OVERRIDE_ROOTS:
+            raise ValueError(f"override {source!r}: a run override starts with .mas, .agent or .infra, not {root!r}")
+    return tuple(out)
 
 
 def load_experiment(
@@ -48,6 +72,7 @@ def load_experiment(
     limit_scenarios: Optional[int] = None,
     scenario_id: Optional[str] = None,
     dataset_item: Optional[str] = None,
+    plan_file: Optional[Path] = None,
     single_run: bool = False,
     flavour_name: Optional[str] = None,
     controls: Optional[list[str]] = None,
@@ -69,14 +94,18 @@ def load_experiment(
             ManifestValidationError,
             validate_manifest,
         )
+        from mas.runtime.secrets import check_manifest
         from mas.runtime.spec.source import load_yaml_file
 
         raw = load_yaml_file(experiment_yaml)
 
+        run_overrides_cli: list[str] = []
         if overrides:
-            from mas.ctl.overrides import apply_cli_overrides
+            from mas.ctl.overrides import apply_cli_overrides, overrides_for_root, parse_override
 
-            raw = apply_cli_overrides(raw, tuple(overrides), root="experiment")
+            on_experiment = overrides_for_root(tuple(overrides), "experiment")
+            run_overrides_cli = [o for o in overrides if parse_override(o).path.root != "experiment"]
+            raw = apply_cli_overrides(raw, on_experiment, root="experiment")
 
         if experiment_overlays:
             from mas.lab.benchmark.execution.experiment_overlay import (
@@ -92,6 +121,9 @@ def load_experiment(
         if pipeline_attachments:
             raw = merge_pipeline_attachments(raw, pipeline_attachments)
 
+        run_overrides = _run_overrides(raw, run_overrides_cli)
+        check_manifest(raw, source=str(experiment_yaml))
+        check_manifest(parse_step_overrides(step_overrides), source="--set")
         validate_manifest(
             raw,
             source=str(experiment_yaml),
@@ -227,6 +259,16 @@ def load_experiment(
         explicit=exp.checkpoints_explicit,
     )
 
+    runs_plan = None
+    if plan_file is not None:
+        from mas.lab.benchmark.execution.wire import read_plan
+
+        try:
+            runs_plan = read_plan(plan_file)
+        except (OSError, ValueError) as exc:
+            logger.error("--run-plan: %s", exc)
+            return None
+
     n_runs = max_runs if max_runs is not None else getattr(exp, "n_runs", None)
     if n_runs is None:
         n_runs = exp.execution.n_runs if exp.execution else 1
@@ -251,7 +293,9 @@ def load_experiment(
         flavour=_flavour,
         flavour_name=flavour_name,
         controls=tuple(controls or ()),
+        run_overrides=run_overrides,
         declared_scenario_ids=tuple(all_scenario_ids),
+        runs_plan=runs_plan,
         infra_name=infra_name,
         n_runs=n_runs,
         trace_cache_dir=trace_cache_dir,
@@ -364,19 +408,29 @@ def _load_dataset_items(exp: Any) -> list:
     return dataset_items
 
 
-def print_dry_run(loaded: LoadedExperiment) -> None:
+def print_dry_run(loaded: LoadedExperiment, *, scheduler: str | None = None) -> None:
     """Print dry-run summary to stdout."""
     exp = loaded.exp
-    from mas.lab.benchmark.execution.plan import build_execution_plan, skipped_by_scenario
-    from mas.lab.benchmark.schedule.metadata import execution_as_dict
+    from mas.lab.benchmark.execution.plan import build_execution_plan, plan_kwargs, skipped_by_scenario
 
-    execution = execution_as_dict(exp)
+    plan_kw = plan_kwargs(exp, plugin_override=scheduler)
+    schedule = plan_kw["schedule"]
     try:
         total: int | str = len(
-            build_execution_plan(loaded.scenario_ids, loaded.dataset_items, loaded.n_runs, execution=execution)
+            build_execution_plan(
+                loaded.scenario_ids,
+                loaded.dataset_items,
+                loaded.n_runs,
+                **plan_kw,
+            )
         )
-        skipped: int | str = skipped_by_scenario(loaded.scenario_ids, loaded.dataset_items, execution=execution)
-    except ValueError as exc:  # a dry run reports a plan the run would refuse instead of failing on it
+        skipped: int | str = skipped_by_scenario(
+            loaded.scenario_ids,
+            loaded.dataset_items,
+            design=plan_kw["design"],
+            declared_scenario_ids=list(loaded.declared_scenario_ids) or None,
+        )
+    except (ValueError, RuntimeError) as exc:  # a dry run reports a plan the run would refuse instead of failing on it
         total = skipped = f"refused ({exc})"
     print()
     print("=" * 70)
@@ -394,6 +448,8 @@ def print_dry_run(loaded: LoadedExperiment) -> None:
     print(f"Scenarios  : {loaded.scenario_ids}")
     print(f"Dataset    : {len(loaded.dataset_items)} items")
     print(f"Runs/item  : {loaded.n_runs}")
+    print(f"Scheduler  : {(schedule or {}).get('plugin') or 'default'}")
+    print(f"Executor   : {exp.executor.plugin}")
     print(f"Skipped    : {skipped} items skipped by scenario")
     print(f"Total      : {total} executions")
     _pipeline_specs = loaded.pipeline_specs

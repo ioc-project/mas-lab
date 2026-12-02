@@ -12,7 +12,13 @@ import json
 import logging
 from typing import Any, Callable
 
-from mas.library.standard.plugins.llm.http_protocol import HttpLlmProtocol, araise_for_status, normalize_usage
+from mas.library.standard.plugins.llm.http_protocol import (
+    HttpLlmProtocol,
+    araise_for_status,
+    normalize_usage,
+    prompt_cache_retention_wire,
+)
+from mas.library.standard.plugins.llm.media import wire_chat_messages
 from mas.runtime.boundary.context.assemble import llm_tool_choice
 from mas.runtime.engine.llm_reasoning import (
     ReasoningSettings,
@@ -29,26 +35,11 @@ from mas.runtime.engine.llm_request import (
     merge_extra_body,
     sampling_settings_from_entry,
 )
+from mas.runtime.reliability.classes import ClassifiedFailure
+from mas.runtime.reliability.classify import provider_failure
+from mas.runtime.secrets.ref import SecretRef
 
 logger = logging.getLogger(__name__)
-
-
-_FOREIGN_MESSAGE_KEYS = ("provider_state", "is_error")
-
-
-def _wire_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Messages without the keys other protocols read (the chat-completions wire rejects unknown properties)."""
-    return [
-        {k: v for k, v in m.items() if k not in _FOREIGN_MESSAGE_KEYS}
-        if any(k in m for k in _FOREIGN_MESSAGE_KEYS)
-        else m
-        for m in messages
-    ]
-
-
-def _retention(value: Any) -> str:
-    """``in_memory`` or ``24h``, the two values chat completions takes (``5m`` is the first, ``1h`` the second)."""
-    return "in_memory" if str(value) in {"in_memory", "5m"} else "24h"
 
 
 class OpenAILLMProvider(HttpLlmProtocol):
@@ -57,7 +48,7 @@ class OpenAILLMProvider(HttpLlmProtocol):
     provider_id = "openai"
     kind = "openai"
     default_api_base = "https://api.openai.com/v1"
-    default_api_key_env = "OPENAI_API_KEY"
+    default_secret = SecretRef(name="openai")
     # Hosts that reject unknown body fields turn this off; see ``OpenAICompatibleLLMProvider``.
     forwards_prompt_cache_fields = True
 
@@ -75,7 +66,6 @@ class OpenAILLMProvider(HttpLlmProtocol):
         tools: list[dict[str, Any]] | None,
         temperature: float,
         max_tokens: int | None,
-        api_key: str,
         reasoning: ReasoningSettings,
         max_completion_tokens: int | None = None,
         extra_body: dict[str, Any] | None = None,
@@ -89,7 +79,7 @@ class OpenAILLMProvider(HttpLlmProtocol):
     ) -> tuple[str, dict[str, Any], dict[str, str], dict[str, Any] | None]:
         url = self.api_base.rstrip("/") + "/chat/completions"
         payload: dict[str, Any] = apply_reasoning_payload(
-            {"model": model, "messages": _wire_messages(messages)},
+            {"model": model, "messages": wire_chat_messages(messages, self.media_store, layer=self.kind or "openai")},
             reasoning,
             max_tokens=max_tokens,
         )
@@ -107,9 +97,9 @@ class OpenAILLMProvider(HttpLlmProtocol):
             if not self.forwards_prompt_cache_fields or (info is not None and not info.supports(name)):
                 payload.pop(name, None)
         if "prompt_cache_retention" in payload:
-            payload["prompt_cache_retention"] = _retention(payload["prompt_cache_retention"])
+            payload["prompt_cache_retention"] = prompt_cache_retention_wire(payload["prompt_cache_retention"])
         payload["temperature"] = info.clamp("temperature", temperature) if info is not None else temperature
-        extra = merge_extra_body(getattr(self, "extra_body", None), nested_extra, extra_body)
+        extra = merge_extra_body(self.extra_body, nested_extra, extra_body)
         if extra:
             payload.update(extra)
         payload = apply_output_token_limit(
@@ -131,7 +121,7 @@ class OpenAILLMProvider(HttpLlmProtocol):
         elif tool_choice is not None:
             payload["tool_choice"] = tool_choice
         headers = {
-            "Authorization": f"Bearer {api_key}",
+            **self._key_headers(),
             "Content-Type": "application/json",
         }
         if extra_headers:
@@ -148,6 +138,8 @@ class OpenAILLMProvider(HttpLlmProtocol):
     ) -> dict[str, Any]:
         reasoning_stream = reasoning_stream or ReasoningStream(None)
         choices = data.get("choices") or []
+        if not choices and isinstance(data.get("error"), dict):
+            raise provider_failure("LLM", error=data["error"])
         if not choices:
             return {}
         message = dict(choices[0].get("message") or {})
@@ -196,6 +188,8 @@ class OpenAILLMProvider(HttpLlmProtocol):
                         chunk = json.loads(data_str)
                     except (TypeError, ValueError):
                         continue
+                    if isinstance(chunk, dict) and isinstance(chunk.get("error"), dict):
+                        raise provider_failure("LLM stream", error=chunk["error"])
                     if isinstance(chunk.get("usage"), dict):
                         usage = normalize_usage(chunk["usage"])
                     choices = chunk.get("choices") or []
@@ -229,6 +223,8 @@ class OpenAILLMProvider(HttpLlmProtocol):
                             slot["function"]["name"] += fn["name"]
                         if fn.get("arguments"):
                             slot["function"]["arguments"] += fn["arguments"]
+        except ClassifiedFailure:
+            raise
         except Exception as exc:
             await self._areraise_stream_failure(exc, emitted_any=emitted_any)
         reasoning_stream.close()

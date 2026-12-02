@@ -231,8 +231,12 @@ def apply_hitl_resolve(
                 if queued is not None:
                     return queued
             return [NoOp()]
-        q.scheduled_egress = "LLM_CALL"
-        q.dp = DpState.EGRESS_PENDING
-        return emit_scheduled_egress(q, run, config)
+        # Nothing is left to run: the pattern decides what follows, as after a denied call (a pattern with a
+        # model loop asks its model, a deterministic one decides from the results).
+        q.pending_tool_name = ""
+        q.pending_tool_args = {}
+        q.scheduled_egress = "NONE"
+        q.dp = DpState.EVALUATING
+        return [NoOp()]
 
     return [NoOp()]

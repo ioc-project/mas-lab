@@ -20,7 +20,6 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-import yaml
 from mas.library.standard.plugins.tools.containment import (
     containment_roots,
     resolve_under_roots,
@@ -31,6 +30,10 @@ from mas.runtime.driver.sync_bridge import SyncBridge
 from mas.runtime.engine.tool_workers import arun_sync_tool, ctx_for_tool
 from mas.runtime.manifest.schema import ToolDocument
 from mas.runtime.registry.provider_protocol import ManifestToolLoadError
+from mas.runtime.secrets.errors import SecretRefError
+from mas.runtime.secrets.manifest import check_manifest
+from mas.runtime.spec.yaml_errors import safe_yaml_load
+from mas.runtime.state.registry import bind_stateful
 from mas.runtime.system_plugins import (
     BoundSystemPlugins,
     CallContext,
@@ -136,6 +139,9 @@ class LocalToolProvider:
         self._tool_contracts: dict[str, dict[str, Any]] = {}
         self.system_plugins: BoundSystemPlugins | None = None
         self._bridge = SyncBridge()
+        self._tool_instance_names: list[str] = []
+        self._state_registry: Any = None
+        self._state_agent_id: str = ""
 
     @classmethod
     def from_provider_spec(cls, spec: dict[str, Any]) -> "LocalToolProvider":
@@ -329,17 +335,29 @@ class LocalToolProvider:
                 return instance
         return None
 
+    def declare_tools(self, registry: Any, *, agent_id: str = "") -> None:
+        """Declare Stateful tool instances into the session registry. ToolContract is unchanged."""
+        self._state_registry = registry
+        self._state_agent_id = agent_id
+        for instance, name in zip(self._tool_instances, self._tool_instance_names, strict=True):
+            bind_stateful(instance, registry, agent_id=agent_id, kind="tool", instance=name)
+
     def _add_instance(
         self,
         instance: Any,
         manifest_contract: dict[str, Any] | None,
     ) -> None:
+        name = ""
         if manifest_contract is not None:
             name = str(manifest_contract["name"])
             if name in self._tool_contracts:
                 raise ManifestToolLoadError(f"duplicate manifest tool name {name!r}")
             self._tool_contracts[name] = manifest_contract
         self._tool_instances.append(instance)
+        self._tool_instance_names.append(name)
+        if self._state_registry is not None:
+            # a manifest tool's map is named by the tool, so two tools of one class do not share one
+            bind_stateful(instance, self._state_registry, agent_id=self._state_agent_id, kind="tool", instance=name)
 
 
 class LocalToolClaim(LocalToolProvider):
@@ -369,10 +387,14 @@ def load_local_tool_provider(
     ``system_tools`` is the deprecated name of the host-requested ``system_plugins``.
     """
     local = provider or LocalToolProvider()
+    agent_id = str(containment_kw.pop("agent_id", "") or "")
+    bind_scope = str(containment_kw.pop("bind_scope", "") or "")
     skills_spec = containment_kw.pop("skills_spec", None)
     auto_inject_scripts = bool(containment_kw.pop("auto_inject_scripts", False))
     tools_dir_raw = containment_kw.pop("tools_dir", None)
     skills_dir = Path(containment_kw.pop("skills_dir", app_root or manifest_dir)).resolve()
+    skills_state_raw = containment_kw.pop("skills_state_dir", None)
+    skills_state_dir = Path(skills_state_raw).resolve() if skills_state_raw else None
     containment_kw.pop("spec_behavior", None)
     tools_dir = Path(tools_dir_raw).resolve() if tools_dir_raw else None
 
@@ -394,9 +416,12 @@ def load_local_tool_provider(
         host_requested=host_plugins,
         session=SessionContext(
             spec=spec,
+            agent_id=agent_id,
+            bind_scope=bind_scope,
             hitl_contract=hitl_contract,
             user_io_contract=user_io_contract,
             skills_dir=skills_dir,
+            skills_state_dir=skills_state_dir,
             auto_inject_scripts=auto_inject_scripts,
             wrap_system_tool=lambda tool, communication: _wrap_legacy_communication(
                 tool,
@@ -493,11 +518,15 @@ def _normalize_tool_entry(
         if not ref_path.is_file():
             raise ManifestToolLoadError(f"spec.tools[{index}]: tool ref not found: {ref_path}")
         try:
-            doc = yaml.safe_load(ref_path.read_text(encoding="utf-8"))
-        except OSError as exc:
+            doc = safe_yaml_load(ref_path.read_text(encoding="utf-8"), source=str(ref_path))
+        except (OSError, ValueError) as exc:
             raise ManifestToolLoadError(f"spec.tools[{index}]: cannot read {ref_path}: {exc}") from exc
         if not isinstance(doc, dict):
             raise ManifestToolLoadError(f"spec.tools[{index}]: invalid tool YAML at {ref_path}")
+        try:
+            check_manifest(doc, source=str(ref_path))
+        except SecretRefError as exc:
+            raise ManifestToolLoadError(f"spec.tools[{index}]: {exc}") from None
         try:
             tool_contract = ToolDocument.from_dict(doc)
         except ValueError as exc:

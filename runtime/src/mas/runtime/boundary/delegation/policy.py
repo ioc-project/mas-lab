@@ -104,9 +104,10 @@ def _name(value: object) -> str:
 def communication_peers(manifest: dict | None) -> list[dict[str, Any]] | None:
     """This agent's peers as ``spec.communication.peers`` declares them, or ``None`` when it declares none.
 
-    Each entry is ``{id, enabled?, disabled_by?}``; a bare string is an enabled peer. mas-ctl writes this list
-    from the MAS manifest, so an agent run alone sees only its own next hops. A peer is declared whether or not
-    it is currently available.
+    Each entry is ``{id, enabled?, disabled_by?, delegate?}``; a bare string is an enabled peer that is delegated
+    to. ``delegate: false`` keeps the peer reachable (send, governance) but never a delegation target.
+    mas-ctl writes this list from the MAS manifest, so an agent run alone sees only its own next hops. A peer
+    is declared whether or not it is currently available.
     """
     spec = (manifest or {}).get("spec") if isinstance(manifest, dict) else None
     communication = spec.get("communication") if isinstance(spec, dict) else None
@@ -136,18 +137,24 @@ def peer_unavailable_observation(peer: str, allowed: list[str]) -> str:
     return f"Peer {peer!r} is declared but unavailable right now. Do not send to it. Available peers: {names}."
 
 
+def reachable_peers(manifest: dict | None, *, agent_id: str | None = None) -> list[str]:
+    """Every peer this agent declares in ``spec.communication.peers`` (``delegate: false`` ones too), self excluded."""
+    return [str(p["id"]) for p in communication_peers(manifest) or [] if p["id"] != _name(agent_id)]
+
+
 def delegation_targets(manifest: dict | None, *, agent_id: str | None = None) -> list[str]:
     """Leftover ``delegate_to_*`` names this agent offers, and the next hop a pattern picks.
 
-    That is this agent's ``spec.communication.peers`` (mas-ctl writes it from the MAS manifest), declared whether
-    or not a peer is currently available. An agent that declares none has no next hop (and a pattern that sends
-    itself has none). Send still delivers if called.
+    That is this agent's ``spec.communication.peers`` without the ``delegate: false`` ones (those are reachable,
+    see :func:`reachable_peers`, but never a delegation target), declared whether or not a peer is currently
+    available. An agent that declares none has no next hop (and a pattern that sends itself has none). Send
+    still delivers if called.
 
     ``behavior.delegation_style`` does not change this list. It only decides
     whether the model is shown the tools (see ``advertise_delegate_tools``).
     """
     peers = communication_peers(manifest) or []
-    return [str(peer["id"]) for peer in peers if peer["id"] != _name(agent_id)]
+    return [str(peer["id"]) for peer in peers if peer["id"] != _name(agent_id) and peer.get("delegate") is not False]
 
 
 def delegate_tool_name(agent_id: str) -> str:

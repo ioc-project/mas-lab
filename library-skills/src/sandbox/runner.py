@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import re
 import shutil
 import subprocess
@@ -301,14 +300,17 @@ def _build_command(script_path: Path, args: list[str]) -> list[str]:
 
 
 def _build_safe_env(cwd: Path, extra_env: dict[str, str]) -> dict[str, str]:
-    """Build a sanitized environment for the subprocess."""
-    safe = {k: v for k, v in os.environ.items() if k in _SAFE_ENV_KEYS}
-    safe["PWD"] = str(cwd)
-    # Caller-provided overrides — validated to be non-empty strings only
+    """Build a sanitized environment for the subprocess. Host secrets stay out."""
+    from mas.runtime import hostenv
+    from mas.runtime.secrets import child_env
+
+    snap = hostenv.snapshot()
+    declared = {k: snap[k] for k in _SAFE_ENV_KEYS if k in snap}
     for k, v in extra_env.items():
         if isinstance(k, str) and k and isinstance(v, str):
-            safe[k] = v
-    return safe
+            declared[k] = v
+    declared["PWD"] = str(cwd)
+    return child_env(declared)
 
 
 def _posix_set_limits() -> None:

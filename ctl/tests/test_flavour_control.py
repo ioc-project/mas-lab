@@ -13,6 +13,7 @@ from mas.ctl.infra.bind import BindError, bind_session
 from mas.ctl.session.flavour import FlavourError, resolve_flavour, resolve_session_flavour
 from mas.ctl.session.flavour_control import (
     ControlError,
+    agent_matches,
     apply_controls,
     apply_flavour_controls,
     control_body_for_hash,
@@ -73,8 +74,8 @@ def _write_control(tmp_path: Path, *, name: str = "baseline", spec: dict | None 
     return path
 
 
-def _lists(controls, *, agent_id: str, entry_id: str = "", delegate_ids: tuple[str, ...] | list[str] = ()):
-    named = control_lists_for_agent(controls, agent_id=agent_id, entry_id=entry_id, delegate_ids=delegate_ids)
+def _lists(controls, *, agent_id: str, entry_id: str = "", groups: dict[str, list[str]] | None = None):
+    named = control_lists_for_agent(controls, agent_id=agent_id, entry_id=entry_id, groups=groups)
     return {"observability": [], "governance": [], **named}
 
 
@@ -269,20 +270,31 @@ def test_apply_controls_does_not_copy_lists_onto_the_agent(tmp_path: Path) -> No
     assert _lists(controls, agent_id="desk", entry_id="desk")["governance"] == ["gov_no_undeclared_tool"]
 
 
-def test_control_delegates_selector_skips_the_entry(tmp_path: Path) -> None:
+def test_control_group_selector_attaches_to_the_members_only(tmp_path: Path) -> None:
     path = _write_control(tmp_path, spec={"plugins": ["sample_governance"]})
     controls = resolve_controls(
-        {"control": [{"ref": path.name, "agents": "$delegates"}]},
+        {"control": [{"ref": path.name, "agents": "leaves"}]},
         search_dirs=[tmp_path],
     )
-    skipped, _ = apply_controls({"spec": {}}, controls, agent_id="desk", entry_id="desk", delegate_ids=["bill"])
-    attached, _ = apply_controls({"spec": {}}, controls, agent_id="bill", entry_id="desk", delegate_ids=["bill"])
+    groups = {"leaves": ["bill"]}
+    skipped, _ = apply_controls({"spec": {}}, controls, agent_id="desk", entry_id="desk", groups=groups)
+    attached, _ = apply_controls({"spec": {}}, controls, agent_id="bill", entry_id="desk", groups=groups)
     assert "governance" not in skipped["spec"]
     assert "governance" not in attached["spec"]
-    assert _lists(controls, agent_id="desk", entry_id="desk", delegate_ids=["bill"])["governance"] == []
-    assert _lists(controls, agent_id="bill", entry_id="desk", delegate_ids=["bill"])["governance"] == [
-        "sample_governance"
-    ]
+    assert _lists(controls, agent_id="desk", entry_id="desk", groups=groups)["governance"] == []
+    assert _lists(controls, agent_id="bill", entry_id="desk", groups=groups)["governance"] == ["sample_governance"]
+
+
+@pytest.mark.parametrize("alias", ["$delegates", "$not-entry"])
+def test_a_removed_alias_is_an_error_that_names_the_replacement(tmp_path: Path, alias: str) -> None:
+    path = _write_control(tmp_path, spec={"plugins": ["sample_governance"]})
+    controls = resolve_controls({"control": [{"ref": path.name, "agents": alias}]}, search_dirs=[tmp_path])
+    with pytest.raises(ControlError, match=r"removed: name the .* by group"):
+        _lists(controls, agent_id="bill", entry_id="desk")
+    from mas.ctl.session.flavour_control import parse_control_option
+
+    with pytest.raises(ControlError, match="removed"):
+        parse_control_option(f"gov.yaml@{alias}")
 
 
 def test_control_entry_selector_skips_delegates(tmp_path: Path) -> None:
@@ -460,7 +472,7 @@ def test_control_flag_with_an_unknown_ref_is_a_flavour_error(tmp_path: Path) -> 
         ),
         ("gov.yaml@desk", "gov.yaml", "desk"),
         ("gov.yaml@desk,bill", "gov.yaml", ["desk", "bill"]),
-        ("gov.yaml@$not-entry", "gov.yaml", "$not-entry"),
+        ("gov.yaml@leaves", "gov.yaml", "leaves"),
         ("gov.yaml@.mas.agent[*]", "gov.yaml", ".mas.agent[*]"),
         ("gov.yaml@.mas.agent[desk]", "gov.yaml", ".mas.agent[desk]"),
         ("gov.yaml@.mas.agent[id=desk]", "gov.yaml", ".mas.agent[id=desk]"),
@@ -561,25 +573,6 @@ def test_session_flavour_with_controls_refuses_a_non_mapping(tmp_path: Path) -> 
     path = _write_control(tmp_path)
     with pytest.raises(ControlError, match="Flavour spec mapping"):
         session_flavour_with_controls("not-a-flavour", controls=[path.name], search_dirs=[tmp_path])
-
-
-def test_not_entry_attaches_to_everyone_but_the_entry(tmp_path: Path) -> None:
-    path = _write_control(tmp_path, spec={"plugins": ["sample_governance"]})
-    flavour = {"control": [{"ref": path.name, "agents": "$not-entry"}]}
-    skipped = apply_flavour_controls(
-        {"spec": {}}, flavour, agent_id="desk", entry_id="desk", search_dirs=[tmp_path], warn=False
-    )
-    attached = apply_flavour_controls(
-        {"spec": {}}, flavour, agent_id="bill", entry_id="desk", search_dirs=[tmp_path], warn=False
-    )
-    nobody = apply_flavour_controls({"spec": {}}, flavour, agent_id="bill", search_dirs=[tmp_path], warn=False)
-    controls = resolve_controls(flavour, search_dirs=[tmp_path])
-    assert "governance" not in skipped["spec"]
-    assert "governance" not in attached["spec"]
-    assert "governance" not in nobody["spec"]
-    assert _lists(controls, agent_id="desk", entry_id="desk")["governance"] == []
-    assert _lists(controls, agent_id="bill", entry_id="desk")["governance"] == ["sample_governance"]
-    assert _lists(controls, agent_id="bill")["governance"] == []
 
 
 def test_jq_agent_star_attaches_to_every_agent(tmp_path: Path) -> None:
@@ -789,16 +782,18 @@ def test_control_hash_includes_agents_selectors(tmp_path: Path) -> None:
     assert entry != all_agents
 
 
-def test_bind_events_does_not_copy_secret_env() -> None:
+def test_bind_events_does_not_copy_secret() -> None:
     cfg = observability_config_from_manifest(
         {"spec": {}},
         flavour_spec={"bind": {"events": ["sink"]}},
         resolved_infra=ResolvedInfra(
-            applications={"sink": {"protocol": "native", "path": "traces/from-row.jsonl", "secret_env": "TOKEN"}}
+            applications={
+                "sink": {"protocol": "native", "path": "traces/from-row.jsonl", "secret": {"secret": "token"}}
+            }
         ),
     )
     native = cfg.plugin_configs.get("native") or {}
-    assert "secret_env" not in native
+    assert "secret" not in native
     assert native.get("path") == "traces/from-row.jsonl"
 
 
@@ -853,7 +848,7 @@ def test_a_control_replaces_the_deprecated_agent_observability_with_one_warning(
 
 
 def test_a_control_for_another_agent_leaves_the_entry_observability_alone(tmp_path: Path) -> None:
-    flavour = _flavour_with_control(tmp_path, {"plugins": ["otel"]}, agents="$delegates")
+    flavour = _flavour_with_control(tmp_path, {"plugins": ["otel"]}, agents="bill")
     config = observability_config_from_manifest({"spec": {}}, agent_id="desk", flavour_spec=flavour)
     assert config.plugins == ["native"]
 
@@ -1217,7 +1212,7 @@ def test_an_absolute_ref_in_a_flavour_control_row_is_refused(tmp_path: Path) -> 
 
 
 def test_urls_are_not_absolute_paths(tmp_path: Path) -> None:
-    path = _write_control(tmp_path, name="url", spec={"plugins": [{"otel": {"otlp_endpoint_env": "X"}}]})
+    path = _write_control(tmp_path, name="url", spec={"plugins": [{"otel": {"otlp_endpoint": "X"}}]})
     assert load_control(path)["kind"] == "Control"
 
 
@@ -1619,3 +1614,50 @@ def test_a_control_that_matches_no_agent_changes_nothing(tmp_path: Path) -> None
     out = spec_with_control_lists(agent, flavour, agent_id="desk")
     assert out["governance"] == ["no_undeclared_tool"]
     assert spec_with_control_lists(agent, flavour, agent_id="ghost")["governance"] == ["sample_governance"]
+
+
+@pytest.mark.parametrize(
+    ("selector", "expected"),
+    [
+        ({"not": "$entry"}, {"worker-1": True, "boss": False}),
+        ({"not": "leaves"}, {"worker-1": False, "boss": True}),
+        ({"not": ["$entry", "leaves"]}, {"worker-1": False, "worker-2": False, "boss": False, "other": True}),
+    ],
+)
+def test_a_not_selector_is_everyone_the_inner_selector_does_not_match(selector: dict, expected: dict) -> None:
+    groups = {"leaves": ["worker-1", "worker-2"]}
+    for agent, wanted in expected.items():
+        got = agent_matches(selector, agent_id=agent, entry_id="boss", groups=groups)
+        assert got is wanted, f"{selector} on {agent}"
+
+
+def test_not_entry_without_an_entry_matches_nobody() -> None:
+    for agent in ("boss", "worker-1"):
+        assert agent_matches({"not": "$entry"}, agent_id=agent, entry_id="", groups={}) is False
+
+
+@pytest.mark.parametrize("inner", ["ghost", ["leaves", "ghost"], {"not": "leaves"}])
+def test_not_with_an_unknown_name_is_an_error_not_everyone(inner: object) -> None:
+    with pytest.raises(ControlError, match="name \\$entry or a group id"):
+        agent_matches({"not": inner}, agent_id="boss", entry_id="boss", groups={"leaves": ["w"]})
+
+
+def test_a_selector_mapping_that_is_not_a_not_is_an_error_that_says_so() -> None:
+    with pytest.raises(ControlError, match=r"\{not: <selector>\}"):
+        agent_matches({"only": "boss"}, agent_id="boss")
+
+
+def test_the_schemas_accept_a_not_selector_and_refuse_another_mapping() -> None:
+    flavour = {
+        "apiVersion": "mas/v1",
+        "kind": "Flavour",
+        "metadata": {"name": "f"},
+        "spec": {"control": [{"ref": "c.yaml", "agents": {"not": ["a"]}}]},
+    }
+
+    def schema_errors() -> list[str]:  # the ref file does not exist here; only the schema's verdict matters
+        return [i.message for i in validate_data(flavour, source="f.yaml").issues if "not found" not in i.message]
+
+    assert schema_errors() == []
+    flavour["spec"]["control"][0]["agents"] = {"only": "a"}
+    assert any("not valid under any" in m for m in schema_errors())

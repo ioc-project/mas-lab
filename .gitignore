@@ -9,6 +9,9 @@ build/
 .demo-ui-mock/
 .env
 .env.local
+# Local secret stores (mas-ctl secrets init)
+.mas/
+**/.mas/
 .env.*.local
 config.yaml
 !lab/src/mas/lab/templates/**/config.yaml
@@ -53,6 +56,8 @@ coverage.json
 **/output/*.jsonl
 **/output/benchmark
 **/output/meta.json
+**/output/round*-runs.json
+**/output-batches/
 **/output/current_run_id.txt
 **/output/*/
 .tutorial-cache/

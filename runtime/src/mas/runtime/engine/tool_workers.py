@@ -5,7 +5,8 @@
 What a tool sees
     A plugin tool gets the same :class:`ToolCallContext` wherever it runs:
     inline, in a thread, later in another process. It is a frozen copy of the
-    few values a tool may read (session, agent, user, turn, the spec). A tool
+    few values a tool may read (session, agent, user, turn, the spec, the run's
+    dataset fixtures and overlay params). A tool
     cannot reach or change shared run state, because it is never handed any,
     so running it elsewhere cannot change its result.
 
@@ -55,6 +56,10 @@ class ToolCallContext:
     agent_id: str = ""
     turn_index: int = 0
     spec: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+    #: The dataset item's ``inputs.tool_fixtures`` (read with ``tool_fixture``), or ``None``.
+    tool_fixtures: Any = None
+    #: The overlay's ``spec.params``.
+    runtime_params: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
 
 
 @dataclass
@@ -112,6 +117,8 @@ def seal_ctx(ctx: Any) -> ToolCallContext:
         agent_id=str(getattr(ctx, "agent_id", "") or ""),
         turn_index=int(getattr(ctx, "turn_index", 0) or 0),
         spec=MappingProxyType(spec),
+        tool_fixtures=copy.deepcopy(getattr(ctx, "tool_fixtures", None)),
+        runtime_params=MappingProxyType(copy.deepcopy(dict(getattr(ctx, "runtime_params", None) or {}))),
     )
 
 

@@ -111,7 +111,7 @@ and [`lab/components/core/src/mas/lab/templates/infra/llmprovider.yaml`](https:/
 ### 3. Set API key
 
 ```bash
-export OPENAI_API_KEY=sk-...
+echo KEY | mas-ctl secrets set openai
 ```
 
 ### 4. Run without --infra-ref
@@ -149,11 +149,12 @@ Middleware (the LLM cache, pacing, and similar steps) resolves via workspace
 `middleware`, `--middleware`, or user `default_pipeline` when the workspace
 lists none — the same rule as `default_infra`.
 
-Model override for a single `mas-ctl chat` / `mas-ctl tui` run (overrides manifest
-`spec.models`): `--model ID`, e.g. `gpt-4o-mini` on direct OpenAI, or a
-provider-prefixed id (e.g. `azure/gpt-4o-mini`) through an OpenAI-compatible
-proxy gateway. For MAS runs and benchmarks, declare models in the manifest or
-pin them in the experiment (`model:` / `models:`).
+Model override for a single `mas-ctl chat`, `mas-ctl tui`, or `mas-ctl run-mas`
+run (overrides every agent's `spec.models`): `--model ID`, e.g. `gpt-4o-mini`
+on direct OpenAI, `llama3.2` on `standard:ollama`, or a provider-prefixed id
+through an OpenAI-compatible proxy. For benchmarks, pin models in the
+experiment (`model:` / `models:`). An infra-only remap is
+`--override '.infra.spec.models.defaults.llm=qwen2.5:7b-instruct'`.
 
 ### Data paths
 
@@ -190,8 +191,8 @@ ref overrides log a warning when applied.
 | `MAS_LLM_HTTP_RETRY_BACKOFF` | Last-resort interactive override of LLM HTTP base backoff seconds (also disables jitter) |
 | `MAS_HOME`, `MAS_CONTROLLER_SOCKET` | Controller data root / socket |
 
-Secrets (`OPENAI_API_KEY`, proxy credentials) are the exception: they belong
-in the environment, never in YAML.
+Secrets (`api_key`, proxy credentials) belong in the file store
+(`mas-ctl secrets set`), never in YAML.
 
 Relative paths in any config file (`config.yaml` or `$XDG_CONFIG_HOME/mas/config.yaml`)
 resolve from **that file's directory** — e.g. with user config at

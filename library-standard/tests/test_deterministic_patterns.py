@@ -86,7 +86,7 @@ def test_deterministic_patterns_apply_operator_steer() -> None:
         assert kernel.q.dp is DpState.CTX_BUILD, plugin.plugin_id
         assert isinstance(out.egress[-1], RequestCtxAssembly), plugin.plugin_id
         assert out.egress[-1].collect_id == "steer-1"
-        assert plugin._state().original_task == "go"
+        assert plugin._state(kernel.q).original_task == "go"
         assert plugin.STEER_MODES == frozenset({"after"})
 
 

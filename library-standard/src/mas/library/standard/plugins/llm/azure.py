@@ -13,6 +13,8 @@ from typing import Any
 from urllib.parse import urlparse
 
 from mas.library.standard.plugins.llm.openai import OpenAILLMProvider
+from mas.runtime.registry.llm_model_discovery import ModelListing, ModelListingUnsupported
+from mas.runtime.secrets.ref import SecretRef
 
 _DEFAULT_API_VERSION = "2024-10-21"
 
@@ -23,17 +25,27 @@ class AzureLLMProvider(OpenAILLMProvider):
     provider_id = "azure"
     kind = "azure"
     default_api_base = ""
-    default_api_key_env = "AZURE_OPENAI_API_KEY"
+    default_secret = SecretRef(name="azure")
+
+    @classmethod
+    def model_listing(cls, api_base: str, key: str, params: dict[str, Any]) -> ModelListing:
+        if not _is_v1(api_base):
+            raise ModelListingUnsupported(
+                "classic Azure OpenAI names deployments, which only the portal lists; "
+                "use a /openai/v1 endpoint or map the deployment names"
+            )
+        bearer = str(params.get("auth") or "api-key").strip().lower() in {"bearer", "token"}
+        header = {"Authorization": f"Bearer {key}"} if bearer else {"api-key": key}
+        return ModelListing(url=f"{api_base.rstrip('/')}/models", headers=header if key else {})
+
+    def _auth_header(self) -> tuple[str, str]:
+        if str(self.protocol_params().get("auth") or "api-key").strip().lower() in {"bearer", "token"}:
+            return "Authorization", "Bearer "
+        return "api-key", ""
 
     def _build_chat_request(self, **kwargs: Any) -> tuple[str, dict[str, Any], dict[str, str], dict[str, Any] | None]:
         url, payload, headers, query = super()._build_chat_request(**kwargs)
-        api_key = str(kwargs.get("api_key") or "")
-        headers.pop("Authorization", None)
         proxy = self.protocol_params()
-        if str(proxy.get("auth") or "api-key").strip().lower() in {"bearer", "token"}:
-            headers["Authorization"] = f"Bearer {api_key}"
-        else:
-            headers["api-key"] = api_key
         if _is_v1(self.api_base):
             return url, payload, headers, query
         deployment = str(proxy.get("deployment") or kwargs.get("model") or "").strip()

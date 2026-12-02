@@ -23,6 +23,16 @@ def declared_entry_id(mas_config: dict[str, Any] | None) -> str:
     return str(entry).strip() if entry else ""
 
 
+def agency_row_id(row: Any) -> str:
+    """Id of an agency row. An inline Agent is named by ``metadata.name``; any other row by ``id``, then ``name``."""
+    if not isinstance(row, dict):
+        return str(row or "").strip()
+    meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    inline = str(row.get("kind") or "").lower() == "agent" or "metadata" in row
+    order = (meta.get("name"), row.get("id"), row.get("name")) if inline else (row.get("id"), row.get("name"))
+    return str(next((v for v in order if v), "")).strip()
+
+
 def entry_agent_id(mas_config: dict[str, Any] | None) -> str:
     """Resolve the MAS entry agent id from mas config."""
     declared = declared_entry_id(mas_config)
@@ -32,7 +42,7 @@ def entry_agent_id(mas_config: dict[str, Any] | None) -> str:
     agency = spec.get("agency") if isinstance(spec.get("agency"), dict) else {}
     agents = agency.get("agents") or spec.get("agents") or []
     if agents and isinstance(agents[0], dict):
-        return str(agents[0].get("id") or agents[0].get("name") or "agent")
+        return agency_row_id(agents[0]) or "agent"
     return "agent"
 
 
@@ -42,17 +52,28 @@ def agency_ids(mas_config: dict[str, Any] | None) -> list[str]:
     agency = spec.get("agency") if isinstance(spec.get("agency"), dict) else {}
     out: list[str] = []
     for row in agency.get("agents") or []:
-        agent_id = str((row.get("id") or row.get("name")) if isinstance(row, dict) else row or "").strip()
+        agent_id = agency_row_id(row)
         if agent_id:
             out.append(agent_id)
     return out
 
 
-def workflow_peers(mas_config: dict[str, Any] | None, agent_id: str) -> list[str]:
-    """The agents ``agent_id`` delegates to, read from the MAS workflow node ``delegates_to`` (shorthand input).
+def _clean_targets(node: dict[str, Any], key: str, me: str, skip: list[str]) -> list[str]:
+    out: list[str] = []
+    for target in node.get(key) or []:
+        peer = str(target or "").strip()
+        if peer and peer != me and peer not in out and peer not in skip:
+            out.append(peer)
+    return out
 
-    This is where the MAS manifest is read. mas-ctl compiles the result into the agent's own
-    ``spec.communication.peers``; the runtime never reads the workflow.
+
+def workflow_links(mas_config: dict[str, Any] | None, agent_id: str) -> tuple[list[str], list[str]]:
+    """What ``agent_id`` reaches, read from its MAS workflow node: ``(delegates, peers_only)``.
+
+    ``delegates`` is the node's ``delegates_to`` (delegation: the model is offered a tool). ``peers_only`` is its
+    ``peers`` that ``delegates_to`` does not name (reachable, no tool). This is where the MAS manifest is read:
+    mas-ctl compiles the result into the agent's own ``spec.communication.peers``; the runtime never reads the
+    workflow.
     """
     workflow = _spec(mas_config).get("workflow")
     nodes = (
@@ -62,13 +83,15 @@ def workflow_peers(mas_config: dict[str, Any] | None, agent_id: str) -> list[str
     for node in nodes:
         names = {str(node.get("agent") or "").strip(), str(node.get("id") or "").strip()}
         if me and me in names:
-            out: list[str] = []
-            for target in node.get("delegates_to") or []:
-                peer = str(target or "").strip()
-                if peer and peer != me and peer not in out:
-                    out.append(peer)
-            return out
-    return []
+            delegates = _clean_targets(node, "delegates_to", me, [])
+            return delegates, _clean_targets(node, "peers", me, delegates)
+    return [], []
+
+
+def workflow_peers(mas_config: dict[str, Any] | None, agent_id: str) -> list[str]:
+    """Every agent ``agent_id`` reaches, delegates first (see :func:`workflow_links`)."""
+    delegates, peers = workflow_links(mas_config, agent_id)
+    return delegates + peers
 
 
 def peers_of(mas_config: dict[str, Any] | None, agent_ids: list[str]) -> dict[str, set[str]]:

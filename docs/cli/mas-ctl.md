@@ -102,13 +102,36 @@ mas-ctl control steer SESSION --text "be brief" --after
 These flags go before the subcommand:
 
 ```bash
-mas-ctl [-v] [--env FILE] COMMAND …
+mas-ctl [-v] [--env FILE] [--secrets-dir DIR] [--secret-store file|env] COMMAND …
 ```
 
 | Flag | Default | Description |
 | --- | --- | --- |
 | `-v` / `--verbose` | off | Repeatable. `-v` adds session hints and internal logs (cache hits, summarization). `-vv` also enables `--trace-engine` when tracing (`chat`, `run-mas`). |
-| `--env FILE` | `.env` in the current directory and next to the manifest | Load this dotenv file. The file must exist. |
+| `--env FILE` | `.env` in the current directory and next to the manifest | Load this dotenv file. The file must exist. It holds non-secret settings only (such as `MAS_LLM_*`); it is not exported into child processes and is never a place for API keys. |
+| `--secrets-dir DIR` | workspace `secrets.dir`, else `<workspace>/.mas/secrets` | Directory of the file secret store. |
+| `--secret-store file\|env` | workspace `secrets.store`, else `file` | Secret store. `env` is for development only (`MAS_SECRET_<NAME>` and `MAS_SECRET_<NAME>__<KEY>` variables). |
+
+## secrets
+
+Manage the secret store that `{secret: NAME}` references in manifests resolve against. See [secrets](../references/secrets.md). No subcommand prints a value.
+
+```bash
+mas-ctl [--secrets-dir DIR] secrets COMMAND …
+```
+
+| Command | What it does |
+| --- | --- |
+| `secrets init` | Create the secrets directory with mode `0700` and a `.gitignore` that ignores its contents. |
+| `secrets set NAME [--key K]` | Write a secret. On a terminal the value is prompted for and hidden; otherwise it is read from stdin. It is never an argument. `--key` names one entry of a keyed secret (default `value`). |
+| `secrets list` | List file-store names with key and whether each one reads (`present`, `missing` or the refusal reason). The env store cannot be listed. |
+| `secrets import-env FILE` | Import the known provider variables of a dotenv file (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `HF_TOKEN`, ...) and `MAS_SECRET_*` names into the file store; other variables are skipped and listed by name. It writes one secret per known variable. It does not export to the process. |
+| `secrets migrate [--write] FILE...` | Rewrite the removed forms of YAML files: `api_key_env: NAME` (also `secret_env`, `password_env`, `embed_api_key_env`) becomes `api_key: {secret: <name>}`, and `env:NAME\|default` becomes the default. Without `--write` it only reports; with it, each file is rewritten and a `.bak` copy is kept. A variable that is not a secret, or an `env:NAME` with no default, is listed and the command exits non-zero. It never reads a variable: it prints the `mas-ctl secrets set` command for each secret. `mas-lab init` offers the same rewrite for the files its config points at. |
+
+```bash
+echo KEY | mas-ctl secrets set openai
+mas-ctl secrets list
+```
 
 ## Outputs
 
@@ -161,7 +184,7 @@ mas-ctl chat agent.yaml -i -o overlays/tools.yaml --trace
 | `--connect NAME=URI` | none | Shortcut for infra `usage: connect` rows. Expands to `--override infra:…`. `--bind` is the hidden old name. |
 | `--pattern ID` | manifest | Design-pattern plugin id. |
 | `--flavour NAME\|PATH` | omitted (`local`) | Flavour: bundled name `local` or `prod`, or a Flavour YAML path. |
-| `--control REF[@SELECTOR]` | none | Attach a `kind: Control` file to the session (repeatable). `SELECTOR` is `$all`, `$entry`, `$not-entry`, `$delegates`, agent ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`). See [control.md](../manifests/control.md). |
+| `--control REF[@SELECTOR]` | none | Attach a `kind: Control` file to the session (repeatable). `SELECTOR` is `$all`, `$entry`, agent or group ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`). See [control.md](../manifests/control.md). |
 | `--events-sink ROW` | none | Send events to this infra Application row (adds it to `bind.events`). |
 | `--infra-ref REF` | workspace or user | Infra bundle. Repeatable. Wins over `config.yaml`. Deployed A2A endpoints for this agent bind in-process for interrogation. |
 | `--runtime-ref REF` | workspace or user | `RuntimeEngine` ref. Repeatable. |
@@ -277,7 +300,7 @@ mas-ctl run-mas mas.yaml -q "Plan a trip from Celestia to Verdantia" --trace
 | `--connect NAME=URI` | none | Shortcut for infra `usage: connect` rows. Expands to `--override infra:…`. `--bind` is the hidden old name. |
 | `-d` / `--deployment PATH` | workspace `mas_ctl.deployment` | Deployment manifest. |
 | `--flavour NAME\|PATH` | omitted (`local`) | Flavour: bundled name `local` or `prod`, or a Flavour YAML path. |
-| `--control REF[@SELECTOR]` | none | Attach a `kind: Control` file to the session (repeatable). `SELECTOR` is `$all`, `$entry`, `$not-entry`, `$delegates`, agent ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`). See [control.md](../manifests/control.md). |
+| `--control REF[@SELECTOR]` | none | Attach a `kind: Control` file to the session (repeatable). `SELECTOR` is `$all`, `$entry`, agent or group ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`). See [control.md](../manifests/control.md). |
 | `--events-sink ROW` | none | Send events to this infra Application row (adds it to `bind.events`). |
 | `--infra-ref REF` | none | Infra bundle. Repeatable. |
 | `--kernel ID` | `mas-runtime-py` | Runtime id. It is the only value today. |
@@ -285,6 +308,7 @@ mas-ctl run-mas mas.yaml -q "Plan a trip from Celestia to Verdantia" --trace
 | `--auto-hitl` / `--no-auto-hitl` | auto-hitl on | Auto-resolve human-in-the-loop (HITL) gates in batch mode. `--no-auto-hitl` uses the OperatorConsole. |
 | `--single-turn` | off | Exit after the first reply. |
 | `--no-validate` | off | Skip manifest validation. |
+| `--model ID` | `spec.models`, infra `models.defaults.llm`, `MAS_CTL_MODEL`, or `MAS_LLM_MODEL` | Force the engine model for every agent in this run. |
 
 `run-mas` also takes the `--trace*` and `--events*` flags above.
 
@@ -314,7 +338,7 @@ mas-ctl serve agent.yaml --listen "qa-agent=a2a://127.0.0.1:9006"
 | `--infra-ref REF` | workspace or user | Infra bundle. It must include the agent's deployed Application endpoint. |
 | `--cache-read-only` | off | Exclusive replay (see `chat`): answer from the cache only, no API key needed. |
 | `--flavour NAME\|PATH` | omitted (`local`) | Flavour: bundled name `local` or `prod`, or a Flavour YAML path. |
-| `--control REF[@SELECTOR]` | none | Attach a `kind: Control` file to the session (repeatable). `SELECTOR` is `$all`, `$entry`, `$not-entry`, `$delegates`, agent ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`). See [control.md](../manifests/control.md). |
+| `--control REF[@SELECTOR]` | none | Attach a `kind: Control` file to the session (repeatable). `SELECTOR` is `$all`, `$entry`, agent or group ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`). See [control.md](../manifests/control.md). |
 | `--events-sink ROW` | none | Send events to this infra Application row (adds it to `bind.events`). |
 | `--events` / `--no-events` | native on when none selected | `--no-events` turns recording off. `--events` does not replace the plugin set. |
 | `--events-file PATH` | `traces/events.jsonl` | Native JSONL output path. Adds `native` to the plugin set when it is not in it; never replaces a plugin. |
@@ -337,7 +361,7 @@ mas-ctl serve agent.yaml --listen "qa-agent=a2a://127.0.0.1:9006"
 | `--connect NAME=URI` | none | Shortcut for infra `usage: connect` rows. Expands to `--override infra:…`. `--bind` is the hidden old name. |
 | `--pattern ID` | manifest | Design-pattern plugin id. |
 | `--flavour NAME\|PATH` | omitted (`local`) | Flavour: bundled name `local` or `prod`, or a Flavour YAML path. |
-| `--control REF[@SELECTOR]` | none | Attach a `kind: Control` file to the session (repeatable). `SELECTOR` is `$all`, `$entry`, `$not-entry`, `$delegates`, agent ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`). See [control.md](../manifests/control.md). |
+| `--control REF[@SELECTOR]` | none | Attach a `kind: Control` file to the session (repeatable). `SELECTOR` is `$all`, `$entry`, agent or group ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`). See [control.md](../manifests/control.md). |
 | `--events-sink ROW` | none | Send events to this infra Application row (adds it to `bind.events`). |
 | `--single-turn` | off | Exit after the first reply. |
 | `--memory-seed PATH` | none | Memory seed. |
@@ -354,6 +378,9 @@ mas-ctl serve agent.yaml --listen "qa-agent=a2a://127.0.0.1:9006"
 | Command | Purpose | Typical flags |
 | --- | --- | --- |
 | `mas-ctl validate PATH …` | Schema-check manifests. | `-k/--kind`, `--strict/--no-strict`, `--no-validate`, `--resolve-refs/--no-resolve-refs`, `-o/--overlay`, `--profile default\|production` |
+| `mas-ctl identity list [MANIFEST]` | List the `Identity` records, their scheme, the names of their secret params, and which agents use them. Never a value. See [Identity](#identity). | `--flavour`, `--infra-ref`, `--override`, `--middleware`, `--control`, `--json` |
+| `mas-ctl identity check [MANIFEST]` | Preflight: schemes installed, params valid, secrets set, gate requirements well formed and readable. Exit 1 with each problem and its fix. | as `list`, plus `--require-gate` |
+| `mas-ctl identity describe RECORD [MANIFEST]` | Print the `facts` of the public view of each identity of the record's wallet, as the agent's own tools show them (no attestation, no advertisement, never a proof). | as `list` |
 | `mas-ctl hardening list` | List the named hardening checks with severity, rationale and fix. See [hardening.md](../references/hardening.md). | `--json` |
 | `mas-ctl hardening check MANIFEST` | Run the hardening checks over an Agent or MAS as a session resolves it. Default posture is advisory (exit 0); `production` exits 1 on a failed check. | `--profile`, `--flavour`, `--infra-ref`, `--runtime-ref`, `--override`, `--middleware`, `--control`, `--json` |
 | `mas-ctl schemas` | List registered schema kinds. | none |
@@ -371,6 +398,22 @@ mas-ctl serve agent.yaml --listen "qa-agent=a2a://127.0.0.1:9006"
 | `mas-ctl checkpoint show PATH` | Print one checkpoint as JSON. | none |
 | `mas-ctl checkpoint fork PATH` | Create a new v2 checkpoint branch. The source file stays untouched. | `--output-dir`, `--session-id` |
 | `mas-ctl checkpoint resume PATH` | Resume from a checkpoint, using its embedded manifest or the CLI chat setup. | none |
+
+### `mas-ctl identity`
+
+Look at the identities a session would use, resolved the way `mas-ctl chat` and `run-mas` resolve them: the infra refs,
+the Flavour and its Controls, then the bind. Nothing it prints is a secret: not a value, and not the reference to one.
+
+```bash
+mas-ctl identity list mas.yaml --flavour flavours/gated.yaml --infra-ref infra/identity.yaml
+mas-ctl identity check mas.yaml --flavour flavours/gated.yaml --infra-ref infra/identity.yaml --require-gate
+mas-ctl identity describe desk-badge mas.yaml --infra-ref infra/identity.yaml
+```
+
+`check` exits 1 when a scheme is not installed, a param is invalid (a plain value in a secret slot is
+`$.key: secret_ref`), a secret is not set, a gate requirement is malformed, names a record the agent does not hold, or
+reads facts from a scheme that has no `describe`. An agent that holds a record but has no `identity-gate` in its governance
+is a warning, and an error with `--require-gate`. See [Identity](../references/identity.md).
 
 ### `mas-ctl control`
 

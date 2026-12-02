@@ -5,26 +5,32 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from mas.runtime.boundary.context.conversation_chunks import ConversationChunkStore
 from mas.runtime.boundary.context.plugin_collection import PluginCollection
 from mas.runtime.boundary.context.working_memory import WorkingMemoryStore
+from mas.runtime.kernel.state import QProduct
 from mas.runtime.schema.egress import RequestCtxAssembly
 from mas.runtime.schema.ingress import CtxAssemblyComplete
-
-if TYPE_CHECKING:
-    from mas.runtime.kernel.state import QProduct
+from mas.runtime.state.fields import PluginState, state_field
 
 
 @dataclass
-class AutoCtxAssembler:
+class AutoCtxAssembler(PluginState):
     """Immediately complete context assembly on REQUEST_CTX_ASSEMBLY."""
 
+    # The system prompt: manifest-derived chunks (built by the loader, never state) plus
+    # what the session added. Only the additions travel in a checkpoint (``steer_context``).
     injected_context: list[str] = field(default_factory=list)
+    # What the session added after the manifest chunks. ``steer_context`` goes with /reset;
+    # ``kept_context`` (a skill the user activated) survives it.
+    steer_context: list[str] = state_field(default_factory=list)
+    kept_context: list[str] = state_field(default_factory=list)
     memory_seeds: list[tuple[str, str]] = field(default_factory=list)
-    last_user_text: str = ""
-    turn_index: int = 0
+    last_user_text: str = state_field("")
+    last_user_content: Any = None
+    turn_index: int = state_field(0)
     turn_history: list[tuple[str, str]] = field(default_factory=list)
     committed_messages: list[dict[str, Any]] = field(default_factory=list)
     conversation_chunks: ConversationChunkStore = field(default_factory=ConversationChunkStore)
@@ -65,6 +71,21 @@ class AutoCtxAssembler:
     layer_control: Any | None = None
     # The running spec (copied from the agent spec at start, then revised); set by the session manager.
     current_spec: dict[str, Any] | None = None
+    on_stream_chunk: Any = None
+    _baseline_injected_context: list[str] | None = None
+    # Session registry this assembler (and skills) declare maps into. None outside a session.
+    state_registry: Any | None = field(default=None, compare=False, repr=False)
+
+    def after_restore(self) -> None:
+        """System prompt = what the loader built from the manifest, then the session's additions."""
+        if self._baseline_injected_context is None:
+            self.capture_baseline()
+        self.injected_context = [*(self._baseline_injected_context or []), *self.kept_context, *self.steer_context]
+
+    def keep_context(self, text: str) -> None:
+        """Add *text* to the system prompt for good: a /reset keeps it, a checkpoint saves it."""
+        self.injected_context.append(text)
+        self.kept_context.append(text)
 
     def capture_baseline(self) -> None:
         """Snapshot manifest-derived system context for /reset."""
@@ -72,14 +93,16 @@ class AutoCtxAssembler:
 
     def reset_conversation(self) -> None:
         """Clear turn history and working memory; restore baseline system prompt."""
-        baseline = getattr(self, "_baseline_injected_context", None)
+        baseline = self._baseline_injected_context
         if baseline is not None:
-            self.injected_context = list(baseline)
+            self.injected_context = [*baseline, *self.kept_context]
+        self.steer_context.clear()
         self.turn_history.clear()
         self.committed_messages.clear()
         self.conversation_chunks = ConversationChunkStore()
         self.working_memory.clear()
         self.last_user_text = ""
+        self.last_user_content = None
         self.turn_index = 0
         self.runtime_params = {}
         from mas.runtime.boundary.context.telemetry import record_context_mutation
@@ -91,7 +114,7 @@ class AutoCtxAssembler:
             wm_count=0,
         )
 
-    def note_user_input(self, text: str) -> None:
+    def note_user_input(self, text: str, content: Any = None) -> None:
         from mas.runtime.boundary.context.telemetry import record_context_mutation
 
         record_context_mutation(
@@ -102,6 +125,7 @@ class AutoCtxAssembler:
             committed_count=len(self.committed_messages),
         )
         self.last_user_text = text
+        self.last_user_content = content
         self.turn_index += 1
         self.working_memory.clear()
         record_context_mutation(
@@ -115,8 +139,9 @@ class AutoCtxAssembler:
         from mas.runtime.boundary.context.telemetry import record_context_mutation
 
         committed_before = len(self.committed_messages)
-        if self.last_user_text:
-            self.committed_messages.append({"role": "user", "content": self.last_user_text})
+        if self.last_user_text or self.last_user_content is not None:
+            user_content = self.last_user_text if self.last_user_content is None else self.last_user_content
+            self.committed_messages.append({"role": "user", "content": user_content})
             self.turn_history.append((self.last_user_text, text))
             # A turn can now be finalized more than once (HITL pause, then
             # resume — see SessionController._finalize_turn): once the user
@@ -125,11 +150,14 @@ class AutoCtxAssembler:
             # tool loop too, since note_agent_response only ever runs at
             # turn end/pause, never between a turn's own internal LLM calls.
             self.last_user_text = ""
+            self.last_user_content = None
         if self.working_memory.messages:
             self.committed_messages.extend(self.working_memory.messages)
         if text.strip():
             last = self.committed_messages[-1] if self.committed_messages else {}
-            if not (last.get("role") == "assistant" and str(last.get("content") or "").strip() == text.strip()):
+            from mas.runtime.contracts.content_types import text_of
+
+            if not (last.get("role") == "assistant" and text_of(last.get("content")).strip() == text.strip()):
                 self.committed_messages.append({"role": "assistant", "content": text})
         turn_messages = list(self.committed_messages[committed_before:])
         if turn_messages:
@@ -211,4 +239,5 @@ class AutoCtxAssembler:
         # assembler on every LLM call (``system_context_lines``), not stored here.
         if request.operator_context:
             self.injected_context.append(request.operator_context)
+            self.steer_context.append(request.operator_context)
         return CtxAssemblyComplete(collect_id=request.collect_id)

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Callable, Protocol
 
 from mas.runtime.boundary.gov.ingress_chain import evaluate_ingress_chain
 from mas.runtime.boundary.gov.ingress_plugin import IngressGovDecision, IngressIntentView
-from mas.runtime.boundary.gov.plugin import evaluate_egress_at_chokepoint
+from mas.runtime.boundary.gov.plugin import count_if_admitted, evaluate_egress_at_chokepoint
 from mas.runtime.boundary.gov.policy import EgressIntentView
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.schema.envelope import (
@@ -188,6 +188,10 @@ def run_egress_authorize_envelope(ctx: EnvelopeContext) -> GovDecision:
         ctx,
         on_symbol=_on_symbol,
     )
+    if ctx.config is not None and not ctx.config.enable_governance:
+        # No governance step ran, but the call is made: the kernel still counts it, and a ceiling of
+        # the agent's own (spec.budget) is still asked.
+        count_if_admitted(_egress_view(ctx), ctx.config)
     return decision
 
 
@@ -269,12 +273,8 @@ def _envelope_symbol_lists(
     )
 
 
-def _evaluate_egress(ctx: EnvelopeContext) -> GovDecision:
-    assert ctx.config is not None
-    if not ctx.config.enable_governance:
-        ctx.gov_reason = "governance disabled for this run"
-        return GovDecision.ALLOW
-    view = EgressIntentView(
+def _egress_view(ctx: EnvelopeContext) -> EgressIntentView:
+    return EgressIntentView(
         op=ctx.scheduled_op,  # type: ignore[arg-type]
         destructive=ctx.destructive,
         correlation_id=ctx.correlation_id,
@@ -283,6 +283,14 @@ def _evaluate_egress(ctx: EnvelopeContext) -> GovDecision:
         offered_tools=getattr(ctx.q, "offered_tools", None),
         running_spec=getattr(ctx.q, "running_spec", None),
     )
+
+
+def _evaluate_egress(ctx: EnvelopeContext) -> GovDecision:
+    assert ctx.config is not None
+    if not ctx.config.enable_governance:
+        ctx.gov_reason = "governance disabled for this run"
+        return GovDecision.ALLOW
+    view = _egress_view(ctx)
     decision, ctx.policy_name, ctx.gov_reason = evaluate_egress_at_chokepoint(
         view,
         config=ctx.config,

@@ -23,6 +23,7 @@ from mas.ctl.adapters.memory_seed import (
 )
 from mas.ctl.compose.models import ResolvedInfra
 from mas.ctl.infra.resolve import resolution_anchor
+from mas.ctl.manifest.agency_groups import group_members
 from mas.ctl.session.engine_factory import EngineSelection, build_engine
 from mas.ctl.validate import validate_file, validation_enabled
 from mas.ctl.workspace.config import WorkspaceConfig
@@ -42,6 +43,7 @@ from mas.runtime.driver.instance import RuntimeInstance
 from mas.runtime.driver.mocks import AutoCtxAssembler
 from mas.runtime.engine.tools import is_control_tools_enabled, is_spawn_subagent_enabled, spawn_subagent_params
 from mas.runtime.spec.checkpoint import parse_checkpoint_policy
+from mas.runtime.xdg import mas_state_root
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +114,8 @@ class InstantiationOptions:
     engine: Any | None = None
     runtime_refs_cli: tuple[str, ...] = ()
     events_file: str | None = None
+    # The folder of a lab or benchmark run: what the run keeps beside its traces, such as the state of skill scripts.
+    run_dir: Path | None = None
     model_override: str | None = None
     parent_default_model: str | None = None
     experiment_default_model: str | None = None
@@ -123,7 +127,7 @@ class InstantiationOptions:
     obs_config: Any | None = None
     obs_attach_plugins: bool = True
     entry_id: str | None = None
-    delegate_ids: tuple[str, ...] = ()
+    media_store: Any = None
 
 
 def _enforce_hardening(options: InstantiationOptions, spec: dict) -> dict:
@@ -133,22 +137,13 @@ def _enforce_hardening(options: InstantiationOptions, spec: dict) -> dict:
     With it, the report goes to the ``gov_hardening_profile`` plugin when the Control declares it.
     """
     from mas.ctl.hardening import apply_posture
-    from mas.ctl.hardening.collect import from_session, raw_infra_documents
+    from mas.ctl.hardening.collect import from_session
     from mas.ctl.hardening.posture import with_report
     from mas.ctl.session.manifest_config import agent_id_from_manifest
 
     agent_id = agent_id_from_manifest(options.agent_manifest)
 
-    def build():
-        infra = options.resolved_infra
-        refs = list(infra.refs) if infra is not None else []
-        anchor = Path(options.manifest_dir) if options.manifest_dir else Path.cwd()
-        documents = raw_infra_documents(refs, anchor)
-        if isinstance(options.agent_manifest, dict):
-            documents += ((f"agent {agent_id!r}", options.agent_manifest),)
-        return from_session({agent_id: spec}, infra, raw_documents=documents)
-
-    report = apply_posture(options.flavour_spec, build)
+    report = apply_posture(options.flavour_spec, lambda: from_session({agent_id: spec}, options.resolved_infra))
     return spec if report is None else with_report(spec, report)
 
 
@@ -159,6 +154,15 @@ def hitl_contract_for_mode(mode: str) -> object | None:
     from mas.runtime.registry import get_registry
 
     return get_registry().instantiate_by_type("hitl_contract", "auto_resolve")
+
+
+def _infra_anchor(options: InstantiationOptions, ws: WorkspaceConfig) -> Path | None:
+    """Anchor for infra refs; a resume with no manifest and no workspace root uses the checkpoint's directory."""
+    if options.manifest_dir is not None or ws.root:
+        return options.manifest_dir
+    if options.checkpoint_path:
+        return Path(options.checkpoint_path).expanduser().resolve().parent
+    return None
 
 
 def instantiate_runtime(
@@ -192,7 +196,7 @@ def instantiate_runtime(
     ws = options.workspace or WorkspaceConfig.load(options.manifest_dir)
     if options.agent_manifest is not None:
         if options.flavour_spec:
-            from mas.ctl.infra.identities import agency_ids, declared_entry_id, peers_of
+            from mas.ctl.infra.identities import declared_entry_id
             from mas.ctl.session.flavour_control import apply_flavour_controls
             from mas.ctl.session.manifest_config import agent_id_from_manifest
 
@@ -200,16 +204,16 @@ def instantiate_runtime(
             parent = options.parent_spec
             if parent:
                 entry = declared_entry_id(parent)
-                delegates = list(peers_of(parent, agency_ids(parent)).get(entry) or [])
+                groups = group_members(parent)
             else:
                 entry = agent_id
-                delegates = []
+                groups = None
             apply_flavour_controls(
                 options.agent_manifest,
                 options.flavour_spec,
                 agent_id=agent_id,
                 entry_id=entry,
-                delegate_ids=delegates,
+                groups=groups,
             )
     policy = parse_checkpoint_policy(((options.agent_manifest or {}).get("spec") or {}).get("checkpoint"))
     store = build_checkpoint_store(policy, options.checkpoint_dir)
@@ -230,6 +234,7 @@ def instantiate_runtime(
     )
     tools_dir = _resolve_local_resource_dir(local_source.get("tools_dir", "tools"), skill_base)
     skills_dir = _resolve_local_resource_dir(local_source.get("skills_dir", "skills"), skill_base)
+    skills_state_dir = _resolve_skills_state_dir(local_source, skill_base, options.run_dir)
     skill_cfg = _resolve_skill_plugin_config(
         options.agent_manifest,
         default_base_dir=skills_dir,
@@ -258,28 +263,32 @@ def instantiate_runtime(
     ctx.capture_baseline()
     spec = dict((options.agent_manifest or {}).get("spec") or {})
     if options.flavour_spec:
-        from mas.ctl.infra.identities import agency_ids, declared_entry_id, peers_of
+        from mas.ctl.infra.identities import declared_entry_id
         from mas.ctl.session.manifest_config import agent_id_from_manifest, spec_with_control_lists
 
         agent_id = agent_id_from_manifest(options.agent_manifest)
         parent = options.parent_spec
+        groups = None
         if options.entry_id:
             entry = options.entry_id
-            delegates = list(options.delegate_ids)
+            if parent:
+                groups = group_members(parent)
         elif parent:
             entry = declared_entry_id(parent)
-            delegates = list(peers_of(parent, agency_ids(parent)).get(entry) or [])
+            groups = group_members(parent)
         else:
             entry = agent_id
-            delegates = []
         spec = spec_with_control_lists(
             spec,
             options.flavour_spec,
             agent_id=agent_id,
             entry_id=entry,
-            delegate_ids=delegates,
+            groups=groups,
         )
     spec = _enforce_hardening(options, spec)
+    if options.resolved_infra is not None and options.resolved_infra.identity_scope:
+        # the gate and the identity tools find this run's wallets under the token its layers hold
+        spec = {**spec, "identity_scope": options.resolved_infra.identity_scope}
     spawn_params = spawn_subagent_params(spec)
     ctx.allow_subagent_spawning = is_spawn_subagent_enabled(spec)
     ctx.allow_control_tools = is_control_tools_enabled(spec)
@@ -322,13 +331,17 @@ def instantiate_runtime(
     else:
         from mas.ctl.session.manifest_config import agent_id_from_manifest
 
+        if options.media_store is None:
+            from mas.ctl.media import directory_store_for_events_file
+
+            options = replace(options, media_store=directory_store_for_events_file(options.events_file))
         selection = build_engine(
             ctx,
             options.agent_manifest,
             options.resolved_infra,
             pattern_plugin_id=options.pattern_plugin_id,
             workspace_default_model=ws.default_model,
-            anchor=resolution_anchor(options.manifest_dir, ws),
+            anchor=resolution_anchor(_infra_anchor(options, ws), ws),
             workspace=ws,
             kernel_config=_kernel_cfg,
             cache_read_override=options.cache_read_override,
@@ -342,7 +355,7 @@ def instantiate_runtime(
             flavour_spec=options.flavour_spec,
             agent_id=agent_id_from_manifest(options.agent_manifest),
             entry_id=str(options.entry_id or ""),
-            delegate_ids=list(options.delegate_ids),
+            media_store=options.media_store,
         )
     engine_obj = selection.engine
     if engine_obj is not None:
@@ -379,6 +392,11 @@ def instantiate_runtime(
         obs_from_cli=options.obs_from_cli,
         attach_obs_plugins=options.obs_attach_plugins,
     )
+    if options.resolved_infra is not None and options.resolved_infra.identity_scope:
+        # the wallets this run's identity layers hold go into this session's checkpoints, now and as layers are built
+        from mas.library.standard.lib.identity import holders
+
+        holders.bind_state(options.resolved_infra.identity_scope, agent_id, instance.kernel.config.state)
     working_memory_spec = spec.get("working_memory")
     if isinstance(working_memory_spec, dict):
         from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryConfig
@@ -437,11 +455,14 @@ def instantiate_runtime(
             options.manifest_dir or Path.cwd(),
             app_root=options.app_root or options.manifest_dir,
             workspace_root=ws.root if ws.found else None,
+            agent_id=agent_id,
+            bind_scope=options.resolved_infra.identity_scope if options.resolved_infra is not None else "",
             hitl_contract=hitl_contract,
             user_io_contract=user_io_contract,
             auto_inject_scripts=skill_cfg.auto_inject_scripts,
             tools_dir=tools_dir,
             skills_dir=skill_cfg.base_dir or skills_dir,
+            skills_state_dir=skills_state_dir,
             overlay_providers=_overlay_providers_from_manifest(
                 options.agent_manifest,
                 options.resolved_infra,
@@ -598,6 +619,20 @@ def _apply_manifest_context(
 def _resolve_local_resource_dir(value: Any, app_root: Path) -> Path:
     path = Path(str(value or ".")).expanduser()
     return path.resolve() if path.is_absolute() else (app_root / path).resolve()
+
+
+def _resolve_skills_state_dir(local_source: dict[str, Any], app_root: Path, run_dir: Path | None = None) -> Path:
+    """``skills_state_dir`` of the local tool source, which needs no infra file to be set.
+
+    Unset means ``skill-state`` inside the run's folder when the host gives one (a lab or benchmark run, so the state is
+    kept with the run), and otherwise the XDG state root's ``skill-state``.
+    """
+    value = local_source.get("skills_state_dir")
+    if value is None or str(value).strip() == "":
+        if run_dir is not None:
+            return (Path(run_dir).resolve() / "skill-state").resolve()
+        return (mas_state_root() / "skill-state").resolve()
+    return _resolve_local_resource_dir(value, app_root)
 
 
 def _resolve_skill_plugin_config(

@@ -217,8 +217,10 @@ nav:
       - Runtime:
           - Manifest fields: manifests/runtime.md
           - Context management: references/context-management.md
+          - Multimodal content: references/multimodal.md
           - Reliability: references/reliability.md
           - Hardening: references/hardening.md
+          - Secrets: references/secrets.md
           - Event model: references/event-model.md
           - Transport observability:
               - Overview: references/transport-observability.md
@@ -227,6 +229,7 @@ nav:
           - Communication headers: references/comm-headers.md
           - Communication stack: references/comm-stack.md
           - Agent loop: references/agent-loop.md
+          - Identity: references/identity.md
           - LLM cache: references/llm-cache.md
           - Contracts: references/contracts.md
           - Snapshots vs checkpoints: references/snapshots.md
@@ -237,6 +240,15 @@ nav:
           - Package docs: references/runtime.md
       - Lab:
           - Experiment: manifests/experiment.md
+          - Scenario generators: manifests/scenario-generator.md
+          - Schedulers: manifests/scheduler.md
+          - Executors: manifests/executor.md
+          - Retriers: manifests/retrier.md
+          - Run selectors: manifests/run-selector.md
+          - Analyzers: manifests/analyzer.md
+          - Run runs in CI: manifests/ci-sharding.md
+          - Completeness: manifests/completeness.md
+          - Pipeline assembly: manifests/pipeline-assembly.md
           - Lab run throughput: references/lab-throughput.md
           - Environment: manifests/environment.md
           - Dataset: manifests/dataset.md

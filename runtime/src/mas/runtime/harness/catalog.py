@@ -66,6 +66,7 @@ LIBRARY_TYPES = frozenset(
         "artifact",
         "agent_expose",
         "agent_loop",
+        "activation",
         "webserver",
         "harness",
         "related_state",
@@ -78,6 +79,15 @@ LIBRARY_TYPES = frozenset(
         "control_protocol",
         "checkpoint_store",
         "eval_metric",
+        "secret_store",
+        "identity_scheme",
+        "topology",
+        "scenario_generator",
+        "scheduler",
+        "executor",
+        "retrier",
+        "run_selector",
+        "analyzer",
     }
 )
 

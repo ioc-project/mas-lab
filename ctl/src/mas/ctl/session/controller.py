@@ -21,6 +21,7 @@ from mas.ctl.session.exchange_log import (
 from mas.ctl.session.turn_guard import TurnGuard
 from mas.ctl.ui.display import ConversationDisplay
 from mas.runtime.aio import settle
+from mas.runtime.boundary.agentcomm.protocol import bound_session
 from mas.runtime.boundary.context.working_memory_registry import (
     WorkingMemoryRegistry,
     get_working_memory_registry,
@@ -31,6 +32,7 @@ from mas.runtime.boundary.control.contract import SessionBusy, SessionPaused
 from mas.runtime.boundary.obs.exchange_plugin import ExchangePlugin
 from mas.runtime.driver.driver import DriverTrace, ExchangeRecord
 from mas.runtime.driver.instance import RuntimeInstance
+from mas.runtime.driver.mocks import AutoCtxAssembler
 from mas.runtime.driver.sync_bridge import SyncBridge
 from mas.runtime.schema.egress import EmitClientResponse
 from mas.runtime.session import BacktrackCapReached, Session, SessionStatus
@@ -106,7 +108,9 @@ class TurnResult:
 
     @property
     def text(self) -> str:
-        parts = [r.content for r in self.responses if getattr(r, "content", "")]
+        from mas.runtime.contracts.content_types import text_of
+
+        parts = [text_of(r.content) for r in self.responses if text_of(r.content)]
         return "\n".join(parts).strip()
 
 
@@ -298,7 +302,10 @@ class SessionController:
             self.display.on_system(result.get("notice", f"Skill '{name}' already active."))
         else:
             content = result.get("content", "")
-            if content and ctx is not None:
+            if content and isinstance(ctx, AutoCtxAssembler):
+                # Kept context: /reset preserves the skill and a checkpoint saves it.
+                ctx.keep_context(content)
+            elif content and ctx is not None:
                 injected = getattr(ctx, "injected_context", None)
                 if injected is not None:
                     injected.append(content)
@@ -400,6 +407,10 @@ class SessionController:
         parent_call_id: str = "",
         upstream_correlation_id: int | None = None,
         dequeued: bool = False,
+        content: Any = None,
+        sender: str = "",
+        intent: str = "",
+        message_id: str = "",
     ) -> TurnResult:
         """Sync entry for callers that are not async: :meth:`arun_turn` on this controller's own loop.
 
@@ -414,6 +425,10 @@ class SessionController:
                 parent_call_id=parent_call_id,
                 upstream_correlation_id=upstream_correlation_id,
                 dequeued=dequeued,
+                content=content,
+                sender=sender,
+                intent=intent,
+                message_id=message_id,
             )
         )
 
@@ -481,6 +496,10 @@ class SessionController:
         parent_call_id: str = "",
         upstream_correlation_id: int | None = None,
         dequeued: bool = False,
+        content: Any = None,
+        sender: str = "",
+        intent: str = "",
+        message_id: str = "",
     ) -> TurnResult:
         """Run one user turn. One session runs one turn at a time: a second one raises ``SessionBusy``.
 
@@ -490,14 +509,19 @@ class SessionController:
         """
         guard = self.turn_guard.ahold() if self.turn_guard is not None else nullcontext()
         async with guard:
-            return await self._arun_turn_guarded(
-                text,
-                turn_id=turn_id,
-                auto_hitl=auto_hitl,
-                parent_call_id=parent_call_id,
-                upstream_correlation_id=upstream_correlation_id,
-                dequeued=dequeued,
-            )
+            with bound_session(self.session_id or ""):
+                return await self._arun_turn_guarded(
+                    text,
+                    turn_id=turn_id,
+                    auto_hitl=auto_hitl,
+                    parent_call_id=parent_call_id,
+                    upstream_correlation_id=upstream_correlation_id,
+                    dequeued=dequeued,
+                    content=content,
+                    sender=sender,
+                    intent=intent,
+                    message_id=message_id,
+                )
 
     async def _arun_turn_guarded(
         self,
@@ -508,6 +532,10 @@ class SessionController:
         parent_call_id: str = "",
         upstream_correlation_id: int | None = None,
         dequeued: bool = False,
+        content: Any = None,
+        sender: str = "",
+        intent: str = "",
+        message_id: str = "",
     ) -> TurnResult:
         if text.strip().lower() == "/backtrack" or text.strip().lower().startswith("/backtrack "):
             return self._handle_backtrack(text)
@@ -541,6 +569,10 @@ class SessionController:
                 auto_hitl=auto_hitl,
                 parent_call_id=parent_call_id,
                 upstream_correlation_id=upstream_correlation_id,
+                content=content,
+                sender=sender,
+                intent=intent,
+                message_id=message_id,
             )
         finally:
             with self._turn_lock:
@@ -580,6 +612,10 @@ class SessionController:
         auto_hitl: bool = True,
         parent_call_id: str = "",
         upstream_correlation_id: int | None = None,
+        content: Any = None,
+        sender: str = "",
+        intent: str = "",
+        message_id: str = "",
     ) -> TurnResult:
         from mas.ctl.manifest.mas_agent_merge import reset_engine_delegation
 
@@ -595,7 +631,10 @@ class SessionController:
         if hasattr(self.instance, "driver") and hasattr(self.instance.driver, "caller_agent_id"):
             self.instance.driver.caller_agent_id = self.caller_agent_id
         if self.display is not None:
-            self.display.on_user(text, turn_id=tid)
+            from mas.runtime.contracts.content_types import text_of
+
+            shown = text if content is None else (text_of(content, media="placeholder") or text)
+            self.display.on_user(shown, turn_id=tid)
         on_working = getattr(self.display, "on_working", None)
         if callable(on_working):
             on_working()
@@ -609,8 +648,10 @@ class SessionController:
             session_id=self.session_id,
             upstream_correlation_id=upstream_correlation_id,
             source=queued_source,
-            sender=queued_actor,
-            intent="steer" if queued_source == "peer" else "",
+            sender=sender or queued_actor,
+            intent=intent or ("steer" if queued_source == "peer" else ""),
+            message_id=message_id,
+            content=content,
         )
         end_working = getattr(self.display, "end_working", None)
         if callable(end_working):
@@ -708,10 +749,13 @@ class SessionController:
             self._present_boundary_error(err)
 
     def _present_client_response(self, resp: EmitClientResponse) -> None:
+        from mas.runtime.contracts.content_types import text_of
+
+        body = text_of(resp.content)
         if resp.finish_reason == "error":
-            self.display.on_turn_error(resp.content)
-        elif resp.content.strip():
-            self.display.on_agent(resp.content)
+            self.display.on_turn_error(body)
+        elif body.strip():
+            self.display.on_agent(body)
 
     def _present_boundary_error(self, err: object) -> None:
         code = getattr(err, "code", str(err))

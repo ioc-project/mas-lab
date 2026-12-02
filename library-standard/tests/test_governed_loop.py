@@ -101,6 +101,39 @@ def test_existing_controls_apply_unchanged_budget_caps_loop_calls() -> None:
     assert len(inner.seen) == 2
 
 
+def test_a_loop_call_does_not_share_an_id_with_a_kernel_call() -> None:
+    """Kills: loop calls numbered 1, 2, ... like the kernel's, so one is taken for a call already counted."""
+    from mas.runtime.boundary.gov.plugin import evaluate_egress_at_chokepoint
+    from mas.runtime.boundary.gov.policy import EgressIntentView
+    from mas.runtime.state.accounting import ACCOUNTING_MAP
+
+    plugin = BudgetPlugin(max_tool_calls=2)
+    cfg = KernelConfig(egress_governance_plugin=plugin)
+    # the kernel judged its own tool call 1: the budget has one call left
+    evaluate_egress_at_chokepoint(EgressIntentView(op="TOOL_CALL", destructive=False, correlation_id=1), config=cfg)
+    loop = GovernedLoop(FakeLoop(), config=cfg, agent_id="front")
+    loop.run(LoopTask(text="one"))  # the second call of the budget
+    accounting = cfg.state.owned(ACCOUNTING_MAP)
+    assert accounting.count("TOOL_CALL") == 2
+    with pytest.raises(LoopDenied) as raised:
+        loop.run(LoopTask(text="over"))
+    assert raised.value.decision == "TERMINATE"
+
+
+def test_spec_budget_refuses_a_loop_call_over_its_ceiling() -> None:
+    """Kills: a ceiling that answers instead of ending the run (spec.budget) that a loop never asks."""
+    from mas.runtime.spec.gov import build_kernel_config, parse_gov_spec
+
+    cfg = build_kernel_config(parse_gov_spec(None), agent_spec={"budget": {"max_tool_calls": 1}})
+    inner = FakeLoop()
+    loop = GovernedLoop(inner, config=cfg, agent_id="front")
+    loop.run(LoopTask(text="one"))
+    with pytest.raises(LoopDenied) as raised:
+        loop.run(LoopTask(text="two"))
+    assert raised.value.reason == "Budget exceeded: max tool calls reached."
+    assert len(inner.seen) == 1
+
+
 def test_a_chain_of_controls_stops_at_the_first_refusal() -> None:
     chain = GovernancePluginChain([NoUndeclaredToolPlugin(), DenyTask(), BudgetPlugin(max_tool_calls=9)])
     inner = FakeLoop()

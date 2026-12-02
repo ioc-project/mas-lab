@@ -16,60 +16,7 @@ from mas.runtime.constants import WORKSPACE_CONFIG_FILENAME
 from mas.runtime.xdg import mas_config_dir, mas_infra_dir, mas_user_config_file
 
 _DEFAULT_INFRA_NAME = "llmprovider"
-_DEFAULT_ENV_KEY = "OPENAI_API_KEY"
 _DEFAULT_API_BASE = "https://api.openai.com/v1"
-_DEFAULT_API_BASE_ENV = "OPENAI_BASE_URL"
-
-
-def _api_base_env_name(raw: str, infra_name: str, taken: frozenset[str] = frozenset()) -> str:
-    """Env var named in the file. OpenAI's default URL uses OPENAI_BASE_URL.
-
-    A custom URL uses ``<INFRA>_API_BASE`` so a leftover OPENAI_BASE_URL in the
-    shell does not steal the call.
-    """
-    text = (raw or "").strip() or _DEFAULT_API_BASE
-    if text.rstrip("/") == _DEFAULT_API_BASE.rstrip("/"):
-        return _DEFAULT_API_BASE_ENV
-    slug = re.sub(r"[^A-Za-z0-9]+", "_", infra_name or "").strip("_").upper() or "LLM"
-    if slug[0].isdigit():
-        slug = f"LLM_{slug}"  # a shell cannot export a name that starts with a digit
-    name = f"{slug}_API_BASE"
-    # OPENAI_API_BASE is the older name of OPENAI_BASE_URL: an infra called "openai" must not read it.
-    if name == "OPENAI_API_BASE":
-        name = "OPENAI_PROXY_API_BASE"
-    # ``my-provider`` and ``my_provider`` give the same slug: another infra file must not share the variable.
-    base, n = name, 1
-    while name in taken:
-        n += 1
-        name = f"{base}_{n}"
-    return name
-
-
-def _taken_api_base_names(infra_dir: Path, infra_name: str) -> frozenset[str]:
-    """Env var names the other infra files in ``infra_dir`` already read for their ``api_base``."""
-    taken: set[str] = set()
-    if not infra_dir.is_dir():
-        return frozenset()
-    for path in infra_dir.glob("*.yaml"):
-        if path.stem == infra_name:
-            continue
-        try:
-            text = path.read_text(encoding="utf-8")
-        except OSError:
-            continue
-        taken.update(re.findall(r"api_base:\s*env:([A-Za-z_][A-Za-z0-9_]*)", text))
-    return frozenset(taken)
-
-
-def _api_base_for_file(raw: str, *, infra_name: str = _DEFAULT_INFRA_NAME, taken: frozenset[str] = frozenset()) -> str:
-    """Write the env var name in the file so several providers can coexist.
-
-    A value that is already ``env:NAME|fallback`` is left as written.
-    """
-    text = (raw or "").strip() or _DEFAULT_API_BASE
-    if text.startswith("env:"):
-        return text
-    return f"env:{_api_base_env_name(text, infra_name, taken)}|{text}"
 
 
 _DEFAULT_MODEL_ALIAS = "generic-model"
@@ -141,16 +88,66 @@ def _existing_infra_name(cfg: dict[str, Any]) -> str | None:
 
 
 def _existing_infra_defaults(infra: dict[str, Any]) -> dict[str, str]:
-    """Extract api_base, api_key_env, and first model mapping from a parsed infra yaml."""
+    """Extract api_base and first model mapping from a parsed infra yaml."""
     proxy = (infra.get("spec") or {}).get("proxy") or {}
     mappings = ((infra.get("spec") or {}).get("models") or {}).get("mappings") or {}
     alias, model = (list(mappings.items()) + [("", "")])[0]
     return {
         "api_base": str(proxy.get("api_base") or ""),
-        "api_key_env": str(proxy.get("api_key_env") or ""),
         "model_alias": str(alias),
         "target_model": str(model),
     }
+
+
+def _files_with_removed_forms(config_path: Path, cfg: dict[str, Any], infra_dir: Path, infra_name: str) -> list[Path]:
+    """The existing config and infra files that still use a removed ``env:`` or ``*_env`` form."""
+    from mas.ctl.secrets.migrate import has_old_forms
+
+    candidates = [config_path, infra_dir / f"{infra_name}.yaml"]
+    for key in ("infra_refs", "default_infra"):
+        value = cfg.get(key)
+        for ref in value if isinstance(value, list) else [value]:
+            if isinstance(ref, str) and ref:
+                candidates.append(Path(ref).expanduser())
+    seen: list[Path] = []
+    for path in candidates:
+        path = path.resolve() if path.is_file() else path
+        if path.is_file() and path not in seen and has_old_forms(path.read_text(encoding="utf-8")):
+            seen.append(path)
+    return seen
+
+
+def _offer_migration(stale: list[Path], *, yes: bool) -> bool:
+    """Say which files use removed forms and, on a yes, rewrite them (a .bak copy is kept). False if declined."""
+    from mas.ctl.secrets.migrate import migrate_file
+
+    click.echo(
+        "Your config uses the old env: / *_env form for an API key:\n"
+        + "".join(f"  {path}\n" for path in stale)
+        + "\nWhy it changed\n"
+        "  A key in the shell environment reaches child processes, logs and traces, and lab workers cannot\n"
+        "  read it.\n"
+        "\nHow keys are stored now\n"
+        "  In a private file store: one file per secret, readable only by you (directory 0700, files 0400),\n"
+        "  in <workspace>/.mas/secrets, or the `secrets.dir` of your config.yaml. A config names the secret\n"
+        "  and never holds the value: `api_key_env: OPENAI_API_KEY` becomes `api_key: {secret: openai}`.\n"
+        "\nWhat to do\n"
+        "  1. Rewrite the files above (a .bak copy is kept): the question below.\n"
+        "  2. Store the key once (the command is printed after the rewrite).\n",
+        err=True,
+    )
+    if not yes and not click.confirm("Rewrite these files now (a .bak copy is kept)?", default=True):
+        click.echo("Not rewritten. Later: mas-ctl secrets migrate --write FILE", err=True)
+        return False
+    secrets: dict[str, str] = {}
+    for path in stale:
+        result = migrate_file(path, write=True)
+        secrets.update(result.secrets)
+        for line in result.left:
+            click.echo(f"  {path}: needs a person: {line}", err=True)
+    for secret, variable in sorted(secrets.items()):
+        click.echo(f'\nThen store the key once:  printf %s "${variable}" | mas-ctl secrets set {secret}\n', err=True)
+    return True
 
 
 def _render_config_yaml(*, infra_name: str | None, local: bool = False) -> str:
@@ -175,7 +172,6 @@ def _render_infra_yaml(
     *,
     name: str,
     api_base: str,
-    api_key_env: str,
     model_alias: str,
     target_model: str,
 ) -> str:
@@ -183,7 +179,6 @@ def _render_infra_yaml(
         _load_infra_template("llmprovider.yaml")
         .replace("__INFRA_NAME__", name)
         .replace("__API_BASE_URL__", api_base)
-        .replace("__API_KEY_ENV__", api_key_env)
         .replace("__MODEL_ALIAS__", model_alias)
         .replace("__TARGET_MODEL__", target_model)
     )
@@ -236,13 +231,21 @@ def init_cmd(yes: bool, local_config: bool, quiet: bool) -> None:
     existing_infra = _read_existing_infra(existing_infra_name, infra_dir)
     existing_infra_vals = _existing_infra_defaults(existing_infra)
 
+    stale = _files_with_removed_forms(config_path, existing_cfg, infra_dir, existing_infra_name)
+    if stale:
+        if not _offer_migration(stale, yes=yes):
+            raise click.exceptions.Exit(1)
+        existing_cfg = _read_existing_config(config_path)
+        existing_infra = _read_existing_infra(existing_infra_name, infra_dir)
+        existing_infra_vals = _existing_infra_defaults(existing_infra)
+
     create_infra = True
     if not yes:
         if existing_infra_vals.get("api_base"):
             click.echo(
                 f"Current configuration: {existing_infra_name}"
                 f"\n  URL    : {existing_infra_vals['api_base']}"
-                f"\n  API key: ${existing_infra_vals.get('api_key_env') or _DEFAULT_ENV_KEY}"
+                f"\n  API key: secret openai"
             )
             create_infra = click.confirm(
                 "Update LLM infra configuration?",
@@ -259,7 +262,6 @@ def init_cmd(yes: bool, local_config: bool, quiet: bool) -> None:
 
     infra_name = existing_infra_name
     api_base = existing_infra_vals.get("api_base") or _DEFAULT_API_BASE
-    api_key_env = existing_infra_vals.get("api_key_env") or _DEFAULT_ENV_KEY
     model_alias = existing_infra_vals.get("model_alias") or _DEFAULT_MODEL_ALIAS
     target_model = existing_infra_vals.get("target_model") or _DEFAULT_TARGET_MODEL
 
@@ -277,7 +279,6 @@ def init_cmd(yes: bool, local_config: bool, quiet: bool) -> None:
             existing_infra = _read_existing_infra(infra_name, infra_dir)
             existing_infra_vals = _existing_infra_defaults(existing_infra)
             api_base = existing_infra_vals.get("api_base") or _DEFAULT_API_BASE
-            api_key_env = existing_infra_vals.get("api_key_env") or _DEFAULT_ENV_KEY
             model_alias = existing_infra_vals.get("model_alias") or _DEFAULT_MODEL_ALIAS
             target_model = existing_infra_vals.get("target_model") or _DEFAULT_TARGET_MODEL
 
@@ -286,14 +287,6 @@ def init_cmd(yes: bool, local_config: bool, quiet: bool) -> None:
             default=api_base,
             show_default=True,
         ).strip()
-        api_key_env = (
-            click.prompt(
-                "Environment variable for API key",
-                default=api_key_env,
-                show_default=True,
-            ).strip()
-            or api_key_env
-        )
         model_alias = (
             click.prompt(
                 "Generic model alias used in agent manifests",
@@ -335,10 +328,7 @@ def init_cmd(yes: bool, local_config: bool, quiet: bool) -> None:
         infra_path.write_text(
             _render_infra_yaml(
                 name=infra_name,
-                api_base=_api_base_for_file(
-                    api_base, infra_name=infra_name, taken=_taken_api_base_names(infra_dir, infra_name)
-                ),
-                api_key_env=api_key_env,
+                api_base=(api_base or "").strip() or _DEFAULT_API_BASE,
                 model_alias=model_alias,
                 target_model=target_model,
             ),
@@ -365,7 +355,7 @@ def init_cmd(yes: bool, local_config: bool, quiet: bool) -> None:
     step = 1
     if infra_path is not None:
         click.echo(f"  {step}. Set your API key:")
-        click.echo(f"       export {api_key_env}=<your-key>")
+        click.echo("       echo '<your-key>' | mas-ctl secrets set openai")
         click.echo()
         step += 1
     click.echo(f"  {step}. Run a first multi-agent system:")

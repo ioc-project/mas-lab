@@ -18,11 +18,16 @@ from mas.library.standard.plugins.llm.http_protocol import (
     normalize_usage,
     sampling_value,
 )
+from mas.library.standard.plugins.llm.media import gemini_text, gemini_user_parts
 from mas.library.standard.plugins.llm.structured import schema_from_format
 from mas.library.standard.plugins.llm.thinking import gemini_thinking_config
+from mas.runtime.contracts.content_types import MediaStore
 from mas.runtime.engine.llm_reasoning import ReasoningSettings, sanitize_assistant_message
 from mas.runtime.engine.llm_request import apply_sampling_payload, merge_extra_body, sampling_settings_from_entry
+from mas.runtime.registry.llm_model_discovery import ModelListing
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
+from mas.runtime.reliability.classify import provider_failure
+from mas.runtime.secrets.ref import SecretRef
 
 logger = logging.getLogger(__name__)
 
@@ -41,13 +46,39 @@ _STOP = {
 }
 
 
+def _gemini_model_ids(payload: Any) -> list[str]:
+    """Ids from ``{"models": [{"name": "models/<id>", "supportedGenerationMethods": [...]}]}``: the chat models only."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("models"), list):
+        raise ValueError("the reply is not a Gemini model list ({'models': [...]})")
+    ids: list[str] = []
+    for item in payload["models"]:
+        name = str(item.get("name") or "").strip() if isinstance(item, dict) else ""
+        if not name:
+            raise ValueError("a model entry has no 'name'")
+        methods = item.get("supportedGenerationMethods")
+        if isinstance(methods, list) and "generateContent" not in methods:
+            continue
+        ids.append(name.removeprefix("models/"))
+    return ids
+
+
 class GeminiLLMProvider(HttpLlmProtocol):
     """Gemini generateContent layer. ``protocol: gemini`` plus a url is ``[http, gemini]``."""
 
     provider_id = "gemini"
     kind = "gemini"
     default_api_base = "https://generativelanguage.googleapis.com/v1beta"
-    default_api_key_env = "GEMINI_API_KEY"
+
+    @classmethod
+    def model_listing(cls, api_base: str, key: str, params: dict[str, Any]) -> ModelListing:
+        return ModelListing(
+            url=f"{api_base.rstrip('/')}/models",
+            headers={"x-goog-api-key": key} if key else {},
+            query={"pageSize": "1000"},
+            parse=_gemini_model_ids,
+        )
+
+    default_secret = SecretRef(name="gemini")
 
     def _build_chat_request(
         self,
@@ -57,7 +88,6 @@ class GeminiLLMProvider(HttpLlmProtocol):
         tools: list[dict[str, Any]] | None,
         temperature: float,
         max_tokens: int | None,
-        api_key: str,
         reasoning: ReasoningSettings,
         max_completion_tokens: int | None = None,
         extra_body: dict[str, Any] | None = None,
@@ -71,7 +101,7 @@ class GeminiLLMProvider(HttpLlmProtocol):
     ) -> tuple[str, dict[str, Any], dict[str, str], dict[str, Any] | None]:
         del temperature  # the call's default 0.7 is not a choice; only `sampling` is sent
         url = self._request_url(model, stream=stream)
-        system, contents = _contents(messages)
+        system, contents = _contents(messages, layer=self.kind or "gemini", media_store=self.media_store)
         cap = max_completion_tokens if max_completion_tokens is not None else max_tokens
         generation: dict[str, Any] = {}
         value = sampling_value(sampling, model, "temperature")
@@ -110,7 +140,7 @@ class GeminiLLMProvider(HttpLlmProtocol):
             config = _tool_config(tool_choice)
             if config:
                 payload["toolConfig"] = config
-        extra = merge_extra_body(getattr(self, "extra_body", None), extra_body)
+        extra = merge_extra_body(self.extra_body, extra_body)
         if extra:
             payload.update(extra)
         payload.pop("response_format", None)
@@ -121,7 +151,7 @@ class GeminiLLMProvider(HttpLlmProtocol):
                 payload["generationConfig"] = gen
             gen["responseMimeType"] = "application/json"
             gen["responseJsonSchema"] = schema
-        headers = self._auth_headers(api_key)
+        headers = {**self._key_headers(), "Content-Type": "application/json"}
         if extra_headers:
             headers.update({str(k): str(v) for k, v in extra_headers.items()})
         query: dict[str, Any] = dict(extra_query) if extra_query else {}
@@ -133,8 +163,8 @@ class GeminiLLMProvider(HttpLlmProtocol):
         action = "streamGenerateContent" if stream else "generateContent"
         return f"{self.api_base.rstrip('/')}/models/{_model_id(model)}:{action}"
 
-    def _auth_headers(self, api_key: str) -> dict[str, str]:
-        return {"x-goog-api-key": api_key, "Content-Type": "application/json"}
+    def _auth_header(self) -> tuple[str, str]:
+        return "x-goog-api-key", ""
 
     def _message_from_completion(self, data: dict[str, Any], reasoning: ReasoningSettings, **_: Any) -> dict[str, Any]:
         _raise_embedded_error(data)
@@ -191,13 +221,9 @@ def _raise_embedded_error(data: dict[str, Any]) -> None:
     err = data.get("error")
     if not isinstance(err, dict):
         return
-    code = int(err.get("code") or 0)
-    transient = code in {429, 500, 502, 503, 504}
-    raise ClassifiedFailure(
-        f"Gemini error {code or ''} {err.get('status') or ''}: {err.get('message') or 'no detail'}".replace("  ", " "),
-        failure_class=FailureClass.TRANSIENT if transient else FailureClass.APPLICATION,
-        code=str(err.get("status") or code or "error"),
-    )
+    code = err.get("code")
+    status = code if isinstance(code, int) and not isinstance(code, bool) and 100 <= code < 600 else None
+    raise provider_failure("Gemini", status=status, error=err)
 
 
 class _Parts:
@@ -259,15 +285,12 @@ def _model_id(model: str) -> str:
     return name.split("models/", 1)[-1] if name.startswith("models/") else name
 
 
-def _text_of(content: Any) -> str:
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return "".join(str(part.get("text") or "") for part in content if isinstance(part, dict))
-    return "" if content is None else str(content)
-
-
-def _contents(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+def _contents(
+    messages: list[dict[str, Any]],
+    *,
+    layer: str = "gemini",
+    media_store: MediaStore | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
     system_parts: list[str] = []
     names: dict[str, str] = {}
     out: list[dict[str, Any]] = []
@@ -283,13 +306,13 @@ def _contents(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]
     for raw in messages:
         role = str(raw.get("role") or "")
         if role == "system":
-            text = _text_of(raw.get("content"))
+            text = gemini_text(raw.get("content"))
             if text:
                 system_parts.append(text)
             continue
         if role == "assistant":
             parts: list[dict[str, Any]] = []
-            text = _text_of(raw.get("content"))
+            text = gemini_text(raw.get("content"))
             if text:
                 parts.append({"text": text})
             state = raw.get("provider_state")
@@ -316,18 +339,17 @@ def _contents(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]
             cid = str(raw.get("tool_call_id") or "")
             name = names.get(cid) or str(raw.get("name") or cid)
             try:
-                response = json.loads(_text_of(raw.get("content")) or "{}")
+                response = json.loads(gemini_text(raw.get("content")) or "{}")
             except (TypeError, ValueError):
-                response = {"result": _text_of(raw.get("content"))}
+                response = {"result": gemini_text(raw.get("content"))}
             if not isinstance(response, dict):
                 response = {"result": response}
             if raw.get("is_error"):
                 response = {"error": response.get("result", response)}
             append("user", [{"functionResponse": {"name": name, "response": response}}])
             continue
-        user_text = _text_of(raw.get("content"))
-        if user_text.strip():
-            append("user", [{"text": user_text}])
+        parts = gemini_user_parts(raw.get("content"), media_store, layer=layer)
+        append("user", parts)
     return "\n".join(system_parts), out
 
 

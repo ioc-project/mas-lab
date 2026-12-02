@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from mas.ctl.session.mailbox import SessionTurnMailbox
+from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 from mas.runtime.boundary.loop import AgentLoop, LoopReply, LoopTask
 from mas.runtime.session import SessionStatus
 
@@ -50,9 +50,10 @@ class KernelLoop:
                 parent_call_id=task.parent_call_id,
                 upstream_correlation_id=task.upstream_correlation_id,
                 dequeued=True,
+                sender=task.caller,
             ).trace
 
-        trace = self._mailbox.submit(resolved_session, task.text, source="a2a", run=run)
+        trace = self._mailbox.submit(resolved_session, task.text, source="a2a", run=run, actor=task.caller)
         return reply_from_trace(trace, resolved_session)
 
     def close(self) -> None:
@@ -140,8 +141,8 @@ def loop_from_spec(
     agent_id = agent_id_from_manifest(manifest)
     spec = dict(manifest.get("spec") or {})
     if flavour_spec:
-        apply_flavour_controls(manifest, flavour_spec, agent_id=agent_id, entry_id=agent_id, delegate_ids=[])
-        spec = spec_with_control_lists(spec, flavour_spec, agent_id=agent_id, entry_id=agent_id, delegate_ids=[])
+        apply_flavour_controls(manifest, flavour_spec, agent_id=agent_id, entry_id=agent_id)
+        spec = spec_with_control_lists(spec, flavour_spec, agent_id=agent_id, entry_id=agent_id)
     spec.pop("loop", None)
     shell = RuntimeInstance.from_spec(
         spec,

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 from weakref import WeakKeyDictionary
 
+from mas.library.standard.lib.comm.headers import merge_headers
 from mas.library.standard.lib.comm.payload import intents_honoured_by
 from mas.library.standard.lib.comm.send_async import asend_via
 from mas.library.standard.lib.stack.layer import LinkIdentity
@@ -316,6 +317,7 @@ class SendTool:
     ) -> dict[str, Any]:
         accepted = self._inspect(communication)[method]
         extra: dict[str, Any] = {}
+        outgoing = merge_headers(headers)
         if "correlation_id" in accepted:
             extra["correlation_id"] = correlation_id
         if "caller_call_id" in accepted:
@@ -323,9 +325,9 @@ class SendTool:
         if "context_id" in accepted:
             extra["context_id"] = context_id
         if "context" in accepted:
-            extra["context"] = SendContext(intent=intent, headers=dict(headers or {}), mode=mode)
-        if headers is not None and "headers" in accepted:
-            extra["headers"] = dict(headers)
+            extra["context"] = SendContext(intent=intent, headers=outgoing, mode=mode)
+        if "headers" in accepted:
+            extra["headers"] = outgoing
         return extra
 
     async def asend(
@@ -393,7 +395,8 @@ class SendTool:
             context_id=context_id,
         )
 
-    def _args_to_send(self, tool_name: str, arguments: dict[str, Any] | None) -> tuple[str, str, str, str] | str:
+    def _args_to_send(self, tool_name: str, arguments: dict[str, Any] | None) -> tuple[str, str, str] | str:
+        """(target, message, intent). The model does not choose ``context_id``: the session's own ids are used."""
         args = dict(arguments or {})
         named = parse_delegate_tool_name(tool_name)
         if named:
@@ -407,7 +410,6 @@ class SendTool:
                 named,
                 str(raw or "").strip(),
                 "task",
-                str(args.get("context_id") or "").strip(),
             )
         raw = args.get("message")
         if raw is None:
@@ -418,7 +420,6 @@ class SendTool:
             str(args.get("target") or "").strip(),
             str(raw or "").strip(),
             str(args.get("intent") or "task").strip().lower() or "task",
-            str(args.get("context_id") or "").strip(),
         )
 
     async def acall_delegate_tool(
@@ -435,14 +436,13 @@ class SendTool:
         parsed = self._args_to_send(tool_name, arguments)
         if isinstance(parsed, str):
             return parsed
-        target, message, intent, context_id = parsed
+        target, message, intent = parsed
         return await self.asend(
             target,
             message,
             intent=intent,
             correlation_id=correlation_id,
             caller_call_id=caller_call_id,
-            context_id=context_id,
             ctx=ctx,
         )
 

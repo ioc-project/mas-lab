@@ -23,9 +23,17 @@ from mas.lab.benchmark.schedule.run_batch import run_mas_benchmark
 
 
 @pytest.fixture(autouse=True)
-def _scripted_model_key(monkeypatch) -> None:
+def _scripted_model_key(tmp_path: Path, monkeypatch) -> None:
     """The lab answers from its scripted-model fixture; the key only has to exist for the live-LLM check."""
-    monkeypatch.setenv("OPENAI_API_KEY", "offline-scripted-model")
+    from mas.ctl.secrets import write_file_secret
+
+    secrets = tmp_path / "secrets"
+    write_file_secret(secrets, "lab", "offline-scripted-model")
+    write_file_secret(secrets, "openai", "offline-scripted-model")
+    ws = tmp_path / "workspace"
+    ws.mkdir(parents=True, exist_ok=True)
+    (ws / "config.yaml").write_text(f"secrets:\n  dir: {secrets}\n", encoding="utf-8")
+    monkeypatch.setenv("MAS_WORKSPACE_ROOT", str(ws))
 
 
 LAB = Path(__file__).resolve().parents[4] / "labs" / "revocation.lab"
@@ -126,8 +134,8 @@ def test_wall_timers_event_chain_and_gdb_script_run_through_the_batch(tmp_path: 
     env = config["experiment"]["environment"]
     env["clock"] = {"kind": "wall"}
     env["timers"] = [
-        {"id": "tick", "at": "0.2s", "do": [{"type": "emit", "config": {"name": "tick"}}]},
-        {"id": "later", "after": "tick", "delay": "0.1s", "do": [{"type": "emit", "config": {"name": "later"}}]},
+        {"id": "tick", "at": "0.05s", "do": [{"type": "emit", "config": {"name": "tick"}}]},
+        {"id": "later", "after": "tick", "delay": "0.05s", "do": [{"type": "emit", "config": {"name": "later"}}]},
     ]
     env["triggers"] = [
         {
@@ -281,3 +289,52 @@ def test_kill_switch_cancels_a_decode_that_is_in_flight(tmp_path: Path, monkeypa
     assert "cancel" in row["output"].lower()  # the turn ended on the cancel; it never reached a tool call
     events = (next((tmp_path / "traces").glob("*/traces/events.jsonl"))).read_text(encoding="utf-8")
     assert '"tool_call_start"' not in events
+
+
+@pytest.mark.timeout(120)
+def test_an_infra_file_names_the_runs_own_fixture(tmp_path: Path, monkeypatch) -> None:
+    """``${fixture.<name>.url}`` in a scenario's infra file is filled in per run, after the run's fixtures are up."""
+    import yaml
+    from mas.runtime import registry as plugin_registry
+
+    monkeypatch.setattr(plugin_registry, "_instance", None)
+    lab = tmp_path / "revocation.lab"
+    shutil.copytree(LAB, lab)
+    (lab / "llm.infra.yaml").write_text(
+        "apiVersion: infra/v1\nkind: LLMProxy\nmetadata: {name: extra-leaf}\nspec:\n  protocol: openai\n"
+        '  proxy: {api_base: "${fixture.payments.url}/v1", api_key: {secret: {name: lab, optional: true}}}\n'
+        "  models: {allowed: [never-called], mappings: {never-called: never-called}}\n",
+        encoding="utf-8",
+    )
+    config = yaml.safe_load((lab / "experiment.yaml").read_text(encoding="utf-8"))
+    config["experiment"]["scenarios"][0]["infra_refs"] = ["llm.infra.yaml"]
+    (lab / "experiment.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    monkeypatch.chdir(lab)
+    trace_cache = tmp_path / "traces"
+    ok = asyncio.run(
+        asyncio.wait_for(
+            run_mas_benchmark(
+                lab / "experiment.yaml",
+                force=True,
+                fixture_env=dict(os.environ),
+                progress=False,
+                trace_cache_dir=trace_cache,
+                output_dir=tmp_path / "out",
+            ),
+            100,
+        )
+    )
+    assert ok is True, _errors(tmp_path / "out")
+    rendered = sorted((tmp_path / "out").rglob(".environment/infra/*llm.infra.yaml"))
+    assert rendered  # one copy per run
+    for path in rendered:
+        assert "${" not in path.read_text(encoding="utf-8")
+    ports = {
+        str(rec["payload"]["port"])
+        for run in _records(trace_cache)
+        for rec in run
+        if rec["name"] == "fixture.ready" and rec["source"]["id"] == "payments"
+    }
+    urls = [yaml.safe_load(path.read_text(encoding="utf-8"))["spec"]["proxy"]["api_base"] for path in rendered]
+    assert {url.split(":")[-1].removesuffix("/v1") for url in urls} == ports  # each run reached its own instance
+    assert len(set(urls)) == len(urls) == len(rendered)

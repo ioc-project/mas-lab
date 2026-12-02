@@ -19,7 +19,7 @@ from mas.library.standard.lib.comm.capabilities import (
     declared_capabilities,
     merge_capabilities,
 )
-from mas.library.standard.lib.comm.headers import get_headers
+from mas.library.standard.lib.comm.headers import bound_headers, get_headers
 from mas.library.standard.plugins.agentcomm.layer import BoundLayer
 from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
 from mas.library.standard.plugins.agentcomm.stack import StackAgentComm
@@ -272,6 +272,27 @@ async def test_stack_bind_asend_fallback_and_capability_attr() -> None:
     assert layer.capabilities() == capability_set()
 
 
+async def test_stack_send_merges_ambient_hop_headers_before_the_child_stamp() -> None:
+    seen: list[dict[str, str]] = []
+
+    class Capture(BoundLayer):
+        async def asend(self, target: str, task: str, **kwargs: object) -> str:
+            headers = kwargs.get("headers")
+            seen.append(dict(headers) if isinstance(headers, dict) else {})
+            return await super().asend(target, task, **kwargs)
+
+    links = make_unicast_mesh()
+    stack = StackAgentComm(layers=[links[0], Capture()])
+    parent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+    with bound_headers({"traceparent": parent, "baggage": "k=v", "tracestate": "vendor=1"}):
+        assert (await stack.asend("b", "x")) == "ack:x"
+    got = seen[-1]
+    assert got["baggage"] == "k=v"
+    assert got["tracestate"] == "vendor=1"
+    assert got["traceparent"].startswith("00-0af7651916cd43dd8448eb211c80319c-")
+    assert got["traceparent"] != parent
+
+
 async def test_send_context_sender_comes_from_the_link() -> None:
     links = make_unicast_mesh()
     seen: list[SendContext | None] = []
@@ -282,11 +303,12 @@ async def test_send_context_sender_comes_from_the_link() -> None:
             return await super().asend(target, task, **kwargs)
 
     stack = StackAgentComm(layers=[links[0], Capture()])
-    fake = SendContext(headers={"k": "v"}, sender="evil")
+    fake = SendContext(headers={"k": "v"}, sender="evil", session="forged")
     assert (await stack.asend("b", "x", context=fake)) == "ack:x"
     stamped = seen[-1]
     assert stamped is not None
     assert stamped.sender == "a"
+    assert stamped.session != "forged"
     assert stamped.headers["k"] == "v"
     with pytest.raises(FrozenInstanceError):
         stamped.sender = "evil"  # type: ignore[misc]
@@ -300,13 +322,14 @@ async def test_local_link_stamps_sender() -> None:
             seen.append(kwargs.get("context"))  # type: ignore[arg-type]
             return await super().asend(target, task, **kwargs)
 
-    comm = LocalAgentComm(lambda *_: asyncio.sleep(0, "ok"), agent_id="alice")
+    comm = LocalAgentComm(lambda *_: asyncio.sleep(0, "ok"), agent_id="alice", session="s1")
     stack = StackAgentComm(layers=[comm, Capture()])
-    fake = SendContext(headers={"k": "v"}, sender="evil")
+    fake = SendContext(headers={"k": "v"}, sender="evil", session="forged")
     assert (await stack.asend("b", "t", context=fake)) == "ok"
     stamped = seen[-1]
     assert stamped is not None
     assert stamped.sender == "alice"
+    assert stamped.session == "s1"
     assert stamped.headers["k"] == "v"
 
 

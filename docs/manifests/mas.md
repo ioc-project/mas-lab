@@ -37,7 +37,7 @@ Terms: [glossary.md](../glossary.md). Hub: [README.md](README.md).
 ## Contents
 
 - [Top-level fields](#top-level-fields), [`metadata` fields](#metadata-fields), [`spec` fields](#spec-fields)
-- [Sub-schemas](#sub-schemas): `intent`, ModelEntry, Agency, AgentEntry, Workflow, WorkflowNode, Transport, Framework, MemoryStores, Telemetry
+- [Sub-schemas](#sub-schemas): `intent`, ModelEntry, Agency, AgentEntry, Workflow, WorkflowNode, Topology, Transport, Framework, MemoryStores, Telemetry
 - [Topology, workflow, and routing](#topology-workflow-and-routing), [Concurrency model](#concurrency-model)
 - [Standalone workflow manifest](#standalone-workflow-manifest-kind-workflow)
 - [Schema source](#schema-source)
@@ -78,10 +78,11 @@ No fields are required; an empty `spec: {}` is valid.
 
 | Field | Type | Default | Description |
 | ------- | ------ | --------- | ------------- |
-| `models` | `ModelEntry[]` | `[]` | Default model slots inherited by agents; `model: any` resolves through experiment and workspace defaults. See [`ModelEntry`](#modelentry). |
+| `models` | `ModelEntry[]` | `[]` | Default model slots inherited by agents; `model: any` resolves through experiment, infra, and workspace defaults. See [`ModelEntry`](#modelentry). |
 | `agency` | object | — | Participants and delegation targets. See [`Agency`](#agency). |
 | `agents` | array | `[]` | Short-form agent references or inline Agent definitions. Same effect as `agency.agents` on a base manifest. In a MAS overlay, `spec.patch.agents` accepts per-agent patches or `$op` collection operations. |
 | `workflow` | object | — | Entry point and delegation graph. See [`Workflow`](#workflow). |
+| `topology` | object | — | Who may reach whom, as a named shape. See [`Topology`](#topology). |
 | `transport` | object | — | Communication protocol config (not read at run time in this release). See [`Transport`](#transport). |
 | `framework` | object | — | Framework surface adapter. See [`Framework`](#framework). |
 | `tools_ref` | `string` \| null | `null` | MAS-level logical tool-set name (lowercase id, no paths or extensions) for an infra `ToolRegistry`. Validated only; this release does not load tools from it. Declare tools on each agent's `spec.tools`. |
@@ -142,7 +143,8 @@ Model resolution runs in this order:
 
 1. An agent that omits `spec.models`, or sets `model: any`, inherits the MAS primary entry (`id: main`).
 2. A MAS `model: any` falls back to the experiment's `models.main` or `model`.
-3. Then workspace `config.yaml` `defaults.model` applies.
+3. Then infra `models.defaults.llm`, then `models.mappings.default`.
+4. Then workspace `config.yaml` `defaults.model`. The package `defaults.yaml` model is not used.
 
 ---
 
@@ -166,6 +168,7 @@ _Used by:_ `spec.agency`
 |-------|------|----------|-------------|
 | `id` | `string` | **yes** | Logical agent id used by workflow nodes and delegation targets. |
 | `ref` | `string` | no | Path to an Agent manifest relative to the MAS manifest. Omit for an external agent resolved through an infra Application endpoint. |
+| `count` | `integer` | no | Number of agents this entry stands for, 1 to 256. Omit for one agent. See [Groups of agents with `count`](#groups-of-agents-with-count). |
 
 #### Short-form entry (`spec.agents[]`)
 
@@ -176,7 +179,7 @@ _Used by:_ `spec.agency`
 
 #### Form B — inline agent definition
 
-Either list also accepts a full embedded `kind: Agent` manifest, with the same fields as a standalone `agent.yaml`. `kind`, `metadata`, and `spec` are required. `apiVersion` is optional.
+Either list also accepts a full embedded `kind: Agent` manifest, with the same fields as a standalone `agent.yaml`. `kind`, `metadata`, and `spec` are required. `apiVersion` is optional. The row id is `metadata.name`.
 
 **Example:**
 
@@ -194,6 +197,94 @@ agency:
 
 ---
 
+### Groups of agents with `count`
+
+An agency entry can set `count: n`. The entry creates a group named after its `id` and mas-ctl expands it into `n` agents, `<id>-1` to `<id>-n`. The group is implicit: nothing is written for it in the spec. Use this for a scaling study that varies the number of agents with one number.
+
+```yaml
+spec:
+  agency:
+    agents:
+      - id: moderator
+        ref: ./agents/moderator.yaml
+      - id: worker
+        ref: ./agents/worker.yaml
+        count: 4          # worker-1 .. worker-4
+  workflow:
+    entry: moderator
+    nodes:
+      - id: moderator
+        delegates_to: [worker]   # a group id expands to all its members
+```
+
+The rules:
+
+- `count` is an integer from 1 to 256. The ids are `<id>-1` to `<id>-<n>`. The suffix is always added. `count: 1` gives `worker-1`.
+- `member_name` renames the copies: `member_name: "leaf-{id}"` gives `leaf-1`, `leaf-2`; `{id}` is the index from 1 (`{id:02d}` pads it) and `{group}` is the entry `id`. It must use `{id}` and give distinct ids. mas-ctl removes it from the copies.
+- Expansion marks each copy row of a `ref` entry with `group: <id>`; mas-ctl writes it, do not author it. A marked copy is named after its id on load; members of an explicit group keep their own names.
+- Every copy uses the same `ref`, or the same inline definition. Compose, `run-mas`, and overlay `$all` identify an inline copy by `metadata.name`.
+- A group id in `delegates_to` expands to all its copies. A workflow node whose **id** is the group becomes one node per copy, with the same settings. A copy node that collides with a node you wrote (`worker-1`) is an error.
+- `workflow.entry`, `spec.entry_agent`, and a node's `agent` field name one agent. A group is allowed there only when `count` is 1 (rewritten to `<id>-1`). More than one copy is an error.
+- Overlay targets that name the group apply to every copy. Overlay patches use the group id; they do not target compiled copy ids such as `worker-1`. If a patch for a copy id reaches expansion, the copy's own patch wins over the group's, in any order.
+- Control `agents:` and Flavour `bind.agents.<id>` that name the group apply to every copy. A copy-specific key wins over the group key.
+
+#### Explicit groups
+
+`count` makes an implicit group of copies. To group agents that differ, name the group and its members in `spec.agency.groups`:
+
+```yaml
+spec:
+  agency:
+    agents:
+      - {id: critic, ref: ./agents/critic.yaml}
+      - {id: verifier, ref: ./agents/verifier.yaml}
+      - {id: worker, ref: ./agents/worker.yaml, count: 4}
+    groups:
+      reviewers: [critic, verifier]
+      everyone: [critic, worker]      # a count group stands for its copies
+```
+
+A member is an agency agent or a count group. Groups do not nest, a group id may not be an agent id or a count group id, and an unknown member is an error. Overlay `$op.remove` takes a group id (it removes the members and the group) or a member (it leaves its groups; an emptied group goes). A member can be in several groups. Patches and Control entries that reach a member through two groups are applied in key order, and a Flavour `bind.agents` that sets one member differently through two groups is an error; name the agent to decide. A group is used like a count group: in `delegates_to`, workflow nodes, overlay patches, Control `agents:` and Flavour `bind.agents`. The expanded manifest lists every group, count groups included, under `spec.agency.groups`.
+- Each copy's Agent manifest is named after its id (`metadata.name: worker-2`).
+- A generated id that equals another agent's id is an error. For example, `worker-2` written by hand next to `worker` with `count: 3`.
+- `count` needs a `ref` or an inline definition. An external agent with no `ref` cannot have a count.
+- `count` is not valid on the short-form `spec.agents`.
+- An inline Agent entry is named by `metadata.name`; any other entry by `id`, then `name`. The copies of an inline entry are named `<name>-<index>`.
+
+An overlay can set the count. Expansion runs after the overlays are applied:
+
+```yaml
+target:
+  kind: MAS
+patch:
+  agents:
+    $op:
+      replace:
+        - id: worker
+          ref: ./agents/worker.yaml
+          count: 6
+```
+
+A count-only overlay sets `count` by agency id and leaves the other entries alone. Use it for a sweep:
+
+```yaml
+target:
+  kind: MAS
+patch:
+  agents:
+    $op:
+      count: {worker: 2}
+```
+
+Each id must match an entry in `spec.agency.agents`, or the overlay fails. The value follows the same rule as `count`: an integer from 1 to 256. The op runs before expansion, so it needs the authored manifest, not an expanded one (`worker-1`, `worker-2`).
+
+Adding `count` to an entry that had none changes its id. `worker` becomes `worker-1` and `worker-2`. Declare `count` in the base manifest for a sweep, so the ids stay the same across the variants.
+
+Not provided:
+
+- Text templating in prompts. There is no `{index}` substitution. A copy differs from its group only by its id.
+- Overlay patches for one copy by index. Every copy of a group gets the same overlay patch. Control selectors and Flavour `bind.agents` may still name one copy.
+
 ### Adding or removing MAS agents with overlays
 
 In an overlay that targets a MAS, `spec.patch.agents.$op` edits `spec.agency.agents`:
@@ -210,7 +301,7 @@ patch:
           ref: ./agents/generalist.yaml
 ```
 
-`add` and `replace` entries require both `id` and `ref`. `remove` takes agent ids. `clear: true` empties the participant list. These operations are valid only in an Overlay patch. `agents_add` and `agents_remove` are not schema fields.
+`add` and `replace` entries require both `id` and `ref`. `remove` takes agent ids. `clear: true` empties the participant list. `count` maps agency ids to counts (see [Groups of agents with `count`](#groups-of-agents-with-count)). These operations are valid only in an Overlay patch. `agents_add` and `agents_remove` are not schema fields.
 
 ---
 
@@ -247,6 +338,7 @@ _Used by:_ `spec.workflow.nodes[]`
 | ------- | ------ | ---------- | --------- | ------------- |
 | `id` | `string` | **yes** | — | Node identifier. Must match an `agency.agents[].id`. |
 | `delegates_to` | `string[]` | no | `[]` | IDs of leftover `delegate_to_<id>` tools offered to the model. A pattern that sends itself uses this list as the next hop. An empty list means none of those tools. Deprecated, still supported, no removal date. An empty list does not warn. |
+| `peers` | `string[]` | no | `[]` | IDs of agents this node can reach without delegating to them: the agent declares them as peers (send path and governance keep them) and the model is offered no `delegate_to_<id>` tool. `spec.topology` writes it; you may write it too. A name also in `delegates_to` is a delegation. |
 | `role` | `string` | no | — | Role label, informational. |
 | `agent` | `string` | no | — | Agent id override, for when the node id differs from the agent id. |
 | `dispatch` | `string` | no | — | Deprecated, still accepted, ignored. Validation warns once and lists the nodes that set it. A node does not fan out to its peers; the model chooses parallel tool calls. |
@@ -254,6 +346,49 @@ _Used by:_ `spec.workflow.nodes[]`
 | `description` | `string` | no | `""` | Node description, informational. |
 
 `mas-ctl validate`, `compose`, and `run-mas` print one warning per compose when any node has a non-empty list. A second compose prints it again. `--no-validate` is silent. Overlay patches that set a non-empty list warn too.
+
+---
+
+### Topology
+
+_Used by:_ `spec.topology`
+
+A shape instead of a list of links. `kind` names an installed `topology` plugin and `params` configures it. mas-ctl loads the plugin and writes what it returns where the rest of the system already reads it: each agent's reachable peers (`workflow.nodes[].peers`), the groups the shape publishes (`spec.agency.groups`) and the entry agent (`workflow.entry`, only when none is named). A topology never creates or renames agents: the agents are `spec.agency.agents`, so a topology and a roster can be changed independently (an overlay swaps one without the other). The shape runs over the agents `members` names, by agent or group name (a group stands for its members, in the order it lists them); with no `members` it runs over the whole agency in roster order, after `count` groups are expanded.
+
+A topology says who can reach whom and in which direction. It never says who owns a task, who decides or when to stop.
+
+```yaml
+spec:
+  agency:
+    agents:
+      - {id: boss, ref: boss.yaml}
+      - {id: worker, ref: worker.yaml, count: 4}
+  topology:
+    kind: star
+    params: {hub: boss, members: [boss, worker]}   # boss reaches worker-1 .. worker-n; boss is the entry; groups: hub, leaves
+```
+
+Change `count` and the same topology covers any size. Name agents and groups, not positions: `hub` is an agent or a one-member group, `order` and `members` take agent or group names, and each end of a `custom` pair may be a group (`[boss, worker]` links `boss` to every worker; a pair inside one group links every two members). An unknown name is an error. To rename generated agents, set `member_name` on the `count` entry (see [Groups of agents with `count`](#groups-of-agents-with-count)).
+
+| `kind` | Channels | `params` | Groups it publishes | Entry |
+| --- | --- | --- | --- | --- |
+| `full_mesh` | every pair of agents, both ways | none | none | none |
+| `star` | the hub reaches each other agent | `hub` (default: first agent), `directed` (default `true`; `false` lets leaves answer) | `hub`, `leaves` | the hub |
+| `ring` | each agent to its two neighbours, the last joined to the first | `directed` (default `false`; `true` makes a one-way loop: each agent reaches only the next) | none | none |
+| `pipeline` | a path, each agent hands over to the next | `order` (default: roster order), `directed` (default `true`) | `first`, `last` | the first |
+| `custom` | the pairs you list | `links` (`[from, to]` pairs), `directed` (default `false`) | none | none |
+
+A shape with no parameter is one line: `topology: ring`.
+
+Rules:
+
+- An unknown `params` key, a `directed` that is not `true` or `false`, a parameter that does not fit the roster (a `hub` that is not an agent), an empty roster and an unknown `kind` are errors that `mas-ctl validate` reports.
+- The groups a shape publishes (`hub`, `leaves`, `first`, `last`) are names for selecting agents, nothing more: not a shared channel and not a conversation. In a `star`, `leaves` names the leaf agents, and the leaves cannot reach each other. A published group cannot share an id with an agent or differ from a group of the same name in `spec.agency.groups`. Use them wherever a selector takes a group id, such as a Control or Flavour `agents:`.
+- An overlay that sets `topology` replaces it whole, so a sweep over shapes is one overlay value per shape.
+- Expanding twice gives the same result.
+- Write a new shape by subclassing `mas.library.standard.lib.topology.Topology` (set `kind` and `allowed`, return the channels from `channels`; `groups` and `entry` are optional) and registering it under type `topology` in a `library.yaml`.
+
+**Reach is kept in three places.** `spec.workflow.nodes[].delegates_to` lists the agents a node delegates to: the model is offered a `delegate_to_<id>` tool for each, and a design pattern's next hop is one of them. `spec.workflow.nodes[].peers` lists agents a node can reach without delegating to them; a topology writes it, and you may too. mas-ctl compiles both into the agent's own `spec.communication.peers`: a `delegates_to` name becomes `{id}`, a `peers`-only name becomes `{id, delegate: false}`, and an agent run alone may declare `communication.peers` itself. A `delegate: false` peer can be sent to (the send path and governance keep it) but is never offered as a tool and never a pattern's next hop. So `topology: star` alone lets the hub reach every leaf; adding `delegates_to: [worker-1]` on the hub makes it delegate to that one.
 
 ---
 
@@ -337,7 +472,7 @@ Three related ideas are often confused:
 The workflow declares the entry agent and the delegation tools available. Three modes exist in one user turn:
 
 - **LLM-directed:** the entry agent chooses among its declared `delegates_to` peers.
-- **Deterministic linear:** the entry agent uses `design_pattern: deterministic_linear`. It calls its peers one after another with no LLM routing decision. Each peer receives the previous peer's output.
+- **Deterministic linear:** the entry agent uses `design_pattern: deterministic_linear`. It calls its peers one after another with no LLM routing decision. Each peer after the first receives the task and the previous peer's answer.
 - **Parallel:** the entry agent's model calls several `delegate_to_<id>` tools in one batch of parallel tool calls, or the entry agent uses `design_pattern: deterministic_parallel` to send every peer the same task in one batch.
 
 Routing logic is what happens inside the moderator's turn when it picks the next move, such as "a transport question, so delegate to `schedule_agent`". Routing is per message and per LLM step.
@@ -397,7 +532,7 @@ A plugin tool sees the same thing wherever it runs: a frozen `ToolCallContext` (
 
 OSS has no `WorkflowContract.register_impl()`. Topology and workflow are declarative YAML. ctl composes and runs them.
 
-**Stateful governance** is separate from topology. Governance plugins track session state across turns. [`lifecycle-control.lab`](https://github.com/ioc-project/mas-lab/tree/main/labs/lifecycle-control.lab) stacks budget caps, guardrails, and HITL (human in the loop approval). See [governance.md](governance.md), the [contracts reference](../references/contracts.md#governance-oss), and [`budget.py`](https://github.com/ioc-project/mas-lab/blob/main/runtime/src/mas/runtime/boundary/gov/budget.py) (`spec.budget` call ceilings).
+**Stateful governance** is separate from topology. A plugin that extends `Stateful` keeps declared fields in the checkpoint. [`lifecycle-control.lab`](https://github.com/ioc-project/mas-lab/tree/main/labs/lifecycle-control.lab) stacks budget caps, guardrails, and HITL (human in the loop approval). See [governance.md](governance.md) and the [contracts reference](../references/contracts.md#governance-oss). Call ceilings are the `budget` plugin (leftover `spec.budget` becomes `budget@v1` at load).
 
 ---
 

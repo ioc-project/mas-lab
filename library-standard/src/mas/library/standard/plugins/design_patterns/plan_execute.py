@@ -8,13 +8,13 @@ import json
 import re
 from typing import Any
 
+from mas.library.standard.plugins.design_patterns.react import ReactPlugin
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.egress_gate import emit_scheduled_egress
 from mas.runtime.kernel.response_text import response_text_from_run
-from mas.library.standard.plugins.design_patterns.react import ReactPlugin
+from mas.runtime.kernel.state import DpState, QProduct, RunLedger
 from mas.runtime.schema.egress import EgressSymbol, EmitClientResponse, NoOp
 from mas.runtime.schema.ingress import IngressSymbol, UserInputReceived
-from mas.runtime.kernel.state import DpState, QProduct, RunLedger
 
 _PHASE_PLAN = "PLAN"
 _PHASE_ACT = "ACT"
@@ -79,8 +79,12 @@ class PlanExecutePlugin(ReactPlugin):
         config: KernelConfig,
     ) -> list[EgressSymbol]:
         if isinstance(event, UserInputReceived) and q.dp == DpState.IDLE:
-            q.dp_data = {"phase": _PHASE_PLAN, "plan": [], "executed_idx": 0, "failures": 0}
+            self.reset_turn(q)
         return super().handle_event(q, run, event, config=config)
+
+    def reset_turn(self, q: QProduct) -> None:
+        """Start a turn from the plan phase. Only this pattern's keys: a parent state machine keeps its own."""
+        q.dp_data.update({"phase": _PHASE_PLAN, "plan": [], "executed_idx": 0, "failures": 0})
 
     def _evaluate(self, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
         if q.dp != DpState.EVALUATING or not run.events:
@@ -145,9 +149,7 @@ class PlanExecutePlugin(ReactPlugin):
         q.dp = DpState.EGRESS_PENDING
         return emit_scheduled_egress(q, run, config)
 
-    def _schedule_llm(
-        self, q: QProduct, run: RunLedger, config: KernelConfig
-    ) -> list[EgressSymbol]:
+    def _schedule_llm(self, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
         q.scheduled_egress = "LLM_CALL"
         q.dp = DpState.EGRESS_PENDING
         return emit_scheduled_egress(q, run, config)

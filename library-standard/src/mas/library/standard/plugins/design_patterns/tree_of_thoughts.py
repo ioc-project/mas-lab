@@ -55,8 +55,12 @@ class TreeOfThoughtsPlugin(CotPlugin):
         config: KernelConfig,
     ) -> list[EgressSymbol]:
         if isinstance(event, UserInputReceived) and q.dp == DpState.IDLE:
-            q.dp_data = {"tot_phase": "GENERATE", "tot_pass": 0, "best_score": 0.0}
+            self.reset_turn(q)
         return super().handle_event(q, run, event, config=config)
+
+    def reset_turn(self, q: QProduct) -> None:
+        """Start a turn from the generate phase. Only this pattern's keys: a parent state machine keeps its own."""
+        q.dp_data.update({"tot_phase": "GENERATE", "tot_pass": 0, "best_score": 0.0})
 
     def _evaluate(self, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
         if q.dp != DpState.EVALUATING or not run.events:

@@ -19,7 +19,8 @@ from mas.ctl.compose.pipeline import (
 from mas.ctl.compose.placement_validate import validate_placement_strategy
 from mas.ctl.deployment.load import load_deployment, resolve_runtime_id
 from mas.ctl.infra.resolve import resolve_infra_refs
-from mas.ctl.overlay import accumulate_agent_patches, loaded_agent_patches, merge_overlay
+from mas.ctl.manifest.agency_groups import AgencyGroupError, expand_agency_groups
+from mas.ctl.overlay import accumulate_agent_patches, loaded_agent_patches, merge_overlay, rekey_agent_patches
 from mas.ctl.overrides import apply_cli_overrides, overlay_for_session_agent, overrides_for_root
 from mas.ctl.session.flavour_control import is_control_document
 from mas.ctl.validate import validate_file, validation_enabled
@@ -29,6 +30,7 @@ from mas.ctl.workspace.config import (
     merge_infra_interceptors,
     merge_infra_refs,
 )
+from mas.runtime.secrets import check_manifest
 from mas.runtime.spec.source import load_yaml_mapping
 
 
@@ -65,7 +67,7 @@ def resolve_workspace_infra(
 
 def infra_cache_identity(resolved: ResolvedInfra) -> dict[str, Any]:
     """Non-secret part of the resolved infra that changes what a run does."""
-    llm_proxy = {k: v for k, v in resolved.llm_proxy.items() if k != "api_key_env"}
+    llm_proxy = dict(resolved.llm_proxy)
     return {
         "refs": list(resolved.refs),
         "llm_proxy": llm_proxy,
@@ -143,7 +145,13 @@ def compose_run(req: ComposeRequest) -> ComposeResult:
     if req.validate and validation_enabled():
         validate_file(req.manifest, kind="mas").raise_if_failed()
 
-    load_mapping = req.cache.load_mapping if req.cache is not None else load_yaml_mapping
+    load_raw = req.cache.load_mapping if req.cache is not None else load_yaml_mapping
+
+    def load_mapping(path: Path) -> dict[str, Any]:
+        doc = load_raw(path)
+        check_manifest(doc, source=str(path))
+        return doc
+
     mas = load_mapping(req.manifest)
     agent_patches: dict[str, dict] = {}
     for ov_path in req.overlay_paths:
@@ -173,6 +181,11 @@ def compose_run(req: ComposeRequest) -> ComposeResult:
             overlay = overlay_for_session_agent(source)
             mas = merge_overlay(mas, overlay)
             agent_patches = accumulate_agent_patches(agent_patches, loaded_agent_patches(overlay, mas))
+    try:
+        mas = expand_agency_groups(mas)
+    except AgencyGroupError as exc:
+        raise ValueError(str(exc)) from exc
+    agent_patches = rekey_agent_patches(agent_patches, mas)
     if req.validate and validation_enabled():
         from mas.ctl.validate.deprecations import collect_workflow_deprecations
 

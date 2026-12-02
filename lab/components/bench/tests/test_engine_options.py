@@ -15,9 +15,9 @@ def test_benchmark_options_preserve_cli_overrides() -> None:
 
 
 def test_benchmark_options_preserve_cli_controls() -> None:
-    options = BenchmarkRunOptions.from_spec({"controls": ["gov.yaml@$not-entry"]})
+    options = BenchmarkRunOptions.from_spec({"controls": ["gov.yaml@leaves"]})
 
-    assert options.controls == ["gov.yaml@$not-entry"]
+    assert options.controls == ["gov.yaml@leaves"]
 
 
 def test_benchmark_run_help_lists_control() -> None:
@@ -27,7 +27,7 @@ def test_benchmark_run_help_lists_control() -> None:
     result = CliRunner().invoke(app, ["benchmark", "run", "--help"])
     assert result.exit_code == 0
     assert "--control REF[@SELECTOR]" in result.output
-    assert "$not-" in result.output
+    assert "group ids" in result.output
     assert ".mas.agent[*]" in result.output
 
 
@@ -126,13 +126,13 @@ async def test_run_benchmark_mas_route_uses_options(monkeypatch, tmp_path: Path)
         dataset_item="case-2",
         single_run=True,
         flavour_name="local",
-        controls=["gov.yaml@$not-entry", "desk.yaml@.mas.agent[*]"],
+        controls=["gov.yaml@leaves", "desk.yaml@.mas.agent[*]"],
         infra_name="mock",
         force=True,
         trace_cache_dir=Path("/tmp/traces"),
         data_cache_dir=Path("/tmp/data"),
         output_dir=Path("/tmp/out"),
-        strategy="coverage",
+        scheduler="coverage",
         step_overrides=[{"k": 1}],
         clean_stale=True,
     )
@@ -146,12 +146,12 @@ async def test_run_benchmark_mas_route_uses_options(monkeypatch, tmp_path: Path)
     assert captured["dataset_item"] == "case-2"
     assert captured["single_run"] is True
     assert captured["flavour_name"] == "local"
-    assert captured["controls"] == ["gov.yaml@$not-entry", "desk.yaml@.mas.agent[*]"]
+    assert captured["controls"] == ["gov.yaml@leaves", "desk.yaml@.mas.agent[*]"]
     assert captured["infra_name"] == "mock"
     assert captured["force"] is True
     assert captured["trace_cache_dir"] == Path("/tmp/traces")
     assert captured["data_cache_dir"] == Path("/tmp/data")
     assert captured["output_dir"] == Path("/tmp/out")
-    assert captured["strategy"] == "coverage"
+    assert captured["scheduler"] == "coverage"
     assert captured["step_overrides"] == [{"k": 1}]
     assert captured["clean_stale"] is True

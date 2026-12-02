@@ -105,6 +105,16 @@ Check a Dataset file with `mas-lab validate datasets/my-dataset.yaml` (it detect
 | `spec.schemas` | no | JSON Schemas for the free-form item parts; see [section 9](#9-schemas-for-the-free-form-parts). |
 | `spec.groups` | no | Declared item groups `[{id, description, count}]`. Documentation only: the loader does not read it. Items select a group with their own `group` key. |
 
+Read the items from the command line, with the manifest's mapping applied:
+
+```bash
+mas-lab dataset list datasets/qa.yaml                  # id, category, start of the prompt
+mas-lab dataset show datasets/qa.yaml q-1              # the prompt of one item
+mas-lab dataset show datasets/qa.yaml q-1 --json       # the whole item, with its expectations
+mas-ctl chat agent.yaml --single-turn -q "$(mas-lab dataset show datasets/qa.yaml q-1)"   # run an agent on one item
+```
+
+
 ### 2. Item fields reference
 
 Each item follows `run-input.schema.yaml`.
@@ -112,7 +122,7 @@ Each item follows `run-input.schema.yaml`.
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `id` | string | yes | Unique identifier within the dataset. Used by coupled experiments, output paths, and the run hash. |
-| `inputs.user` | string, string list, or `{ref:}` | yes | The user prompt. A string is the text, never a path. A list of strings is sequential user messages. `{ref: file}` loads a sibling file. |
+| `inputs.user` | string, string list, `{ref:}`, or `{parts:}` | yes | The user prompt. A string is the text, never a path. A list of strings is sequential user messages. `{ref: file}` loads a sibling file. `{parts:}` is one turn with text and media (see [User turns with media](#user-turns-with-media)). |
 | `inputs.hitl` | string, string list, or `{ref:}` | no | Operator replies after the prompt, in order. |
 | `inputs.memory_seeds` | list, `{ref:}`, or bare path | no | Initial memory state. See [section 4](#4-memory-seeds-the-memory-state-slot). |
 | `inputs.tool_fixtures` | `{ref:}`, bare path, or mapping | no | Mock-tool payloads. See [section 8](#8-tool-fixtures). |
@@ -322,6 +332,29 @@ For sequential user messages (rare), give `user` a list of strings:
 ```
 
 The runner tags messages internally for traces. That tag is not an authoring format.
+
+### User turns with media
+
+A turn with an image or a file is `{parts: [...]}`. `inputs.user` may be that
+mapping (one turn) or a list whose items are strings or `{parts: [...]}`.
+Each part is `{text: "..."}`, `{image: {ref: path}}` (png, jpeg, gif, webp)
+or `{file: {ref: path}}` (pdf). `audio` and `video` keys are accepted by the
+schema and refused at load. Other extensions are refused. `ref` paths resolve
+relative to the dataset file, like other refs.
+
+```yaml
+- id: chart
+  inputs:
+    user:
+      parts:
+        - text: "What is the trend in this chart?"
+        - image: {ref: ./charts/q3.png}
+```
+
+Loading reads the file once for sha256, media type (from the extension) and
+size. Bytes are not embedded in the run input. The run hash changes when the
+file bytes change, not when the path does. A missing file or an unknown
+extension names the item in the error. See [multimodal.md](../references/multimodal.md).
 
 **Memory plus HITL.**
 The runner applies memory seeds before the initial `inputs.user` prompt.

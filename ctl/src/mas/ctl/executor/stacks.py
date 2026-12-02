@@ -10,7 +10,6 @@ from collections.abc import Iterator, Mapping
 from typing import Any
 
 from mas.ctl.compose.models import ResolvedInfra
-from mas.ctl.env import env_named_secret
 from mas.ctl.infra.identities import (
     agent_chains,
     chain_attachments,
@@ -19,9 +18,10 @@ from mas.ctl.infra.identities import (
     has_chain,
 )
 from mas.ctl.session.turn_guard import TurnGuard
+from mas.library.standard.lib.comm.message import message_envelope
 from mas.library.standard.lib.stack import StackHandle
 from mas.library.standard.lib.stack.handle import RunTurnFn
-from mas.runtime.aio import settle
+from mas.runtime.boundary.agentcomm.protocol import current_session, inbound_send
 from mas.runtime.boundary.agentcomm.routing import AgentCommRoute
 
 logger = logging.getLogger(__name__)
@@ -39,10 +39,9 @@ class ChainHandles(Mapping[str, StackHandle]):
     A handle that fails to close is logged and the others still close, so ``close`` can run
     in cleanup without hiding the error that ended the session.
 
-    It also keeps one turn lock per agent (``turn_lock``): a served agent answers one request
-    at a time, and the user's own turns on that agent take the same lock. A request that
-    waits longer than ``turn_wait_s`` (default 120, the same as a link's ``reply_timeout_s``)
-    fails instead of hanging.
+    It also keeps one turn lock per agent (``turn_lock``) for chat and tui: a
+    user's own turn holds it so a request over a chain waits. Peer delivery
+    itself goes through the inbox host, not this lock.
     """
 
     def __init__(self, turn_wait_s: float = 120.0) -> None:
@@ -50,6 +49,8 @@ class ChainHandles(Mapping[str, StackHandle]):
         self._turn_locks: dict[str, TurnGuard] = {}
         self._turn_locks_guard = threading.Lock()
         self.turn_wait_s = float(turn_wait_s)
+        self.host: Any = None
+        self.session_id: str = ""
 
     def turn_lock(self, agent_id: str) -> TurnGuard:
         """The guard every turn of ``agent_id`` in this session holds: the session turn is not reentrant.
@@ -60,14 +61,32 @@ class ChainHandles(Mapping[str, StackHandle]):
         with self._turn_locks_guard:
             return self._turn_locks.setdefault(str(agent_id), TurnGuard(str(agent_id), self.turn_wait_s))
 
-    def serialized(self, run_turn: RunTurnFn) -> RunTurnFn:
-        """``run_turn`` that runs one turn at a time per agent."""
+    def inbox_host(self, run_turn: RunTurnFn, session: str = "") -> Any:
+        """The session's one inbox host, made on first use. Every link of the session puts into it."""
+        if self.host is None:
+            from mas.library.standard.lib.comm.activation_host import ActivationHost
+            from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 
-        async def turn(agent_id: str, *args: Any, **kwargs: Any) -> str:
-            async with self.turn_lock(agent_id).ahold():
-                return await settle(run_turn(agent_id, *args, **kwargs))
+            name = str(session or self.session_id or "")
+            host = ActivationHost(
+                SessionTurnMailbox(),
+                open_sessions={name} if name else set(),
+                server=not name,
+                send=run_turn,
+            )
+            host.fallback_session = name
+            self.host = host
+            self.session_id = name
+        return self.host
 
-        return turn
+    def drain(self) -> None:
+        """Wait until every async inbox of the session is empty (``inbox``, ``hybrid``); no-op for the rest.
+
+        Raises ``AgentCommError`` when they do not empty in time. The run driver calls this before it closes.
+        """
+        waiter = getattr(self.host, "wait_quiet", None)
+        if callable(waiter):
+            waiter()
 
     def __getitem__(self, name: str) -> StackHandle:
         return self._handles[name]
@@ -84,6 +103,15 @@ class ChainHandles(Mapping[str, StackHandle]):
     def close(self) -> None:
         handles = list(self._handles.items())
         self._handles.clear()
+        host = self.host
+        self.host = None
+        if host is not None:
+            closer = getattr(host, "close", None)
+            if callable(closer):
+                try:
+                    closer()
+                except Exception:
+                    logger.exception("failed to close inbox host")
         for name, handle in handles:
             try:
                 handle.close()
@@ -91,17 +119,46 @@ class ChainHandles(Mapping[str, StackHandle]):
                 logger.exception("failed to close stack %s", name)
 
 
-def _with_secrets(chain: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Each row's ``secret_env`` read here, passed to the layer as ``secret``. No layer reads env."""
+def inbox_turn(host: Any, run_turn: RunTurnFn) -> RunTurnFn:
+    """Inbound chain requests enter the inbox. The host starts the turn."""
+
+    async def turn(
+        agent_id: str,
+        task: str,
+        correlation_id: int = 0,
+        caller_call_id: str = "",
+        context_id: str = "",
+    ) -> str:
+        rec = inbound_send()
+        session = str(
+            getattr(rec, "session", None) or current_session() or getattr(host, "fallback_session", "") or "session"
+        )
+        env, _ignored = message_envelope(
+            sender=str(getattr(rec, "sender", "") or ""),
+            recipient=str(agent_id),
+            body=str(task),
+            session=session,
+            intent=str(getattr(rec, "intent", None) or "task"),
+            channel=str(getattr(rec, "channel", None) or ""),
+            fields=rec.fields if rec is not None else None,
+            wait_path=rec.wait_path if rec is not None else (),
+            message_id=str(getattr(rec, "id", None) or ""),
+        )
+        return await host.aput(
+            env,
+            correlation_id=correlation_id,
+            caller_call_id=caller_call_id,
+            context_id=context_id,
+        )
+
+    return turn
+
+
+def _copy_chain(chain: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Copy layer rows so a start cannot mutate the Flavour chain. SecretRef objects stay refs."""
     out: list[dict[str, Any]] = []
     for layer in chain:
         params = dict(layer.get("params") or {})
-        secret_env = str(params.pop("secret_env", "") or "").strip()
-        if secret_env:
-            try:
-                params["secret"] = env_named_secret(secret_env)
-            except ValueError as exc:
-                raise ChainStartError(f"Application {layer.get('row')!r}: {exc}") from exc
         out.append({"type": layer.get("type"), "params": params})
     return out
 
@@ -118,7 +175,13 @@ def chain_handle(registry: Any, chain: list[dict[str, Any]], *, handles: ChainHa
     if name in handles:
         return handles[name]
     try:
-        handle = StackHandle(name, _with_secrets(list(chain)), registry=registry)
+        handle = StackHandle(
+            name,
+            _copy_chain(list(chain)),
+            registry=registry,
+            host=handles.host,
+            session_id=handles.session_id,
+        )
         handle.start()
     except ChainStartError:
         handles.close()
@@ -138,21 +201,23 @@ def chain_links(
     local_ids: list[str],
     handles: ChainHandles,
     peers: dict[str, set[str]],
+    registries: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, dict[str, AgentCommRoute]]]:
     """Each local agent's links on the Flavour's chains, and the chain routes each sender has.
 
     An agent served here (``listen``) gets a link on its own chain and is
-    reached on it: requests that arrive run its turn, one at a time
-    (``ChainHandles.turn_lock``). A sender gets a link on the chain of each
+    reached on it: requests that arrive go through the session inbox
+    (``ActivationHost.put``). A sender gets a link on the chain of each
     target it delegates to that is reached over a chain (``connect``), and
     routes that target through it; that link has no turn, so a request that
     reaches it is refused. An agent that neither serves nor sends keeps the
-    default in-process link.
+    default in-process link. ``registries`` maps an agent id to its session's state registry: the links of that agent
+    declare the state they keep into it, so its checkpoints hold their channels.
     """
     if not has_chain(resolved):
         return {}, {}
     served, used = chain_attachments(resolved)
-    serve_turn = handles.serialized(run_turn)
+    serve_turn = inbox_turn(handles.inbox_host(run_turn), run_turn)
     handlers: dict[str, Any] = {}
     routes_for: dict[str, dict[str, AgentCommRoute]] = {}
     for caller in local_ids:
@@ -165,6 +230,9 @@ def chain_links(
             except Exception as exc:  # the link connects here: an unreachable node, a bad layer param
                 handles.close()
                 raise ChainStartError(f"bind.agent_comm {chain_name(chain)!r}: agent {caller!r}: {exc}") from exc
+            session_state = (registries or {}).get(caller)
+            if session_state is not None:
+                comm.declare_state(session_state, agent_id=caller)
             if own:
                 handlers[caller] = comm
                 routes[caller] = AgentCommRoute(caller, handle.plugin_id, comm)

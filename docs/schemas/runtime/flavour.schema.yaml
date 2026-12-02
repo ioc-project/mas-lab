@@ -19,7 +19,7 @@ description: >
                                                     policy, stream, queue depth
     * infra/v1 LLMProxy / provider bundle (workspace infra_refs) — LLM endpoint,
                                                     including standard:openai
-    * infra/v1     (LLMProxy, InfraBundle)       — api_base, api_key_env,
+    * infra/v1     (LLMProxy, InfraBundle)       — api_base, api_key,
                                                     allowed models, embed
                                                     defaults
 
@@ -320,8 +320,7 @@ properties:
       control:
         description: >
           Control manifests this Flavour attaches. A list of {ref, agents}.
-          agents is $all (default), $entry, $not-entry, $delegates, one agent
-          id, a list of ids, or the same agent path as --override (.mas.agent[id] / .mas.agent[*]).
+          agents is $all (default), $entry, one agent or group id, a list of them, or the same agent path as --override (.mas.agent[id] / .mas.agent[*]).
           The leftover mapping form (budget, retry, …) is still accepted and
           read by nothing.
         x-merge:
@@ -349,13 +348,20 @@ properties:
                   oneOf:
                     - type: string
                       minLength: 1
-                      description: "$all, $entry, $not-entry, $delegates, one agent id, or the same agent path as --override"
+                      description: "$all, $entry, one agent or group id, or the same agent path as --override"
                     - type: array
                       items:
                         type: string
                         minLength: 1
                       minItems: 1
                       uniqueItems: true
+                    - type: object
+                      additionalProperties: false
+                      required: [not]
+                      properties:
+                        not:
+                          description: "$entry or a group id, or a list of them."
+                      description: "{not: $entry} or {not: <group id>}: every agent except those the inner selector names"
           - $ref: "./fragments/control-binding.schema.yaml"
         default: null
 
@@ -388,7 +394,7 @@ properties:
         description: >
           Free-form deployment config: infrastructure URLs, non-secret
           identifiers, feature flags.  Never place secret values here — use
-          api_key_env references in infra manifests instead.
+          api_key SecretRef objects in infra manifests instead.
 
       operator:
         type: object

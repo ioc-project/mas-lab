@@ -31,28 +31,39 @@ must survive compaction.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+
+from mas.runtime.state.fields import PluginState, Stateful, state_field
 
 
 @dataclass
 class ActivatedSkill:
     """Record of a skill that has been loaded during the current session."""
 
-    name: str
-    turn: int = 0         # conversation turn index when activated (informational)
-    notices: int = 0      # how many times re-activation was attempted (for telemetry)
+    name: str = ""
+    turn: int = 0  # conversation turn index when activated (informational)
+    notices: int = 0  # how many times re-activation was attempted (for telemetry)
 
 
-class SkillSessionState:
+@dataclass(eq=False)
+class SkillSessionState(PluginState, Stateful):
     """Per-session tracker for activated skills.
 
-    Stored on ``ctx.skill_session_state`` (``AutoCtxAssembler`` field).
+    Stored on ``ctx.skill_session_state`` (``AutoCtxAssembler`` field). The session binds it as the map
+    ``<agent id>/skills``, so a checkpoint keeps which skills are activated and a load does not inject them again.
     Thread-safety is not required: a single agent session is processed
     sequentially from the kernel's perspective.
     """
 
-    def __init__(self) -> None:
-        self._activated: dict[str, ActivatedSkill] = {}
+    plugin_id = "skills"
+    # One tracker per session, compared and hashed by identity (it is a key in registries of live objects)
+    __eq__ = object.__eq__
+    __hash__ = object.__hash__
+    activated: dict[str, ActivatedSkill] = state_field(default_factory=dict)
+
+    @property
+    def state(self) -> PluginState:  # type: ignore[override]
+        return self
 
     # ------------------------------------------------------------------
     # Mutation
@@ -60,37 +71,37 @@ class SkillSessionState:
 
     def mark_activated(self, name: str, turn: int = 0) -> ActivatedSkill:
         """Record *name* as activated.  Idempotent — returns existing record on repeat."""
-        if name not in self._activated:
-            self._activated[name] = ActivatedSkill(name=name, turn=turn)
-        return self._activated[name]
+        if name not in self.activated:
+            self.activated[name] = ActivatedSkill(name=name, turn=turn)
+        return self.activated[name]
 
     def note_reactivation_attempt(self, name: str) -> None:
         """Increment the re-activation counter for *name* (for metrics/telemetry)."""
-        if name in self._activated:
-            self._activated[name].notices += 1
+        if name in self.activated:
+            self.activated[name].notices += 1
 
     def mark_deactivated(self, name: str) -> bool:
         """Unpin *name* so it is no longer in force. Returns True if it was active."""
-        return self._activated.pop(name, None) is not None
+        return self.activated.pop(name, None) is not None
 
     # ------------------------------------------------------------------
     # Query
     # ------------------------------------------------------------------
 
     def is_activated(self, name: str) -> bool:
-        return name in self._activated
+        return name in self.activated
 
     def get(self, name: str) -> ActivatedSkill | None:
-        return self._activated.get(name)
+        return self.activated.get(name)
 
     def activated_names(self) -> list[str]:
-        return list(self._activated)
+        return list(self.activated)
 
     def __len__(self) -> int:
-        return len(self._activated)
+        return len(self.activated)
 
     def __bool__(self) -> bool:
-        return bool(self._activated)
+        return bool(self.activated)
 
     def __repr__(self) -> str:
         return f"SkillSessionState(activated={self.activated_names()})"

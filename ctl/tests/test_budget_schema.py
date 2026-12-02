@@ -1,7 +1,7 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""spec.budget had no base-schema declaration even though the runtime engine
-already read it (BudgetTracker.budget_from_manifest) -- so it was rejected by
+"""spec.budget had no base-schema declaration even though the runtime
+already read it -- so it was rejected by
 validation and unreachable from an overlay. Now real, same fix shape as
 spec.params (see test_overlay_agent_patch_schema.py)."""
 

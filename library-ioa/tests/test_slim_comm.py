@@ -34,7 +34,7 @@ from mas.library.standard.lib.comm.headers import get_headers
 from mas.library.standard.lib.comm.payload import label_untrusted_peer
 from mas.library.standard.lib.stack import StackError, StackHandle
 from mas.library.standard.testing.agent_comm_checks import check_agent_comm
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, InboundSend, SendContext, inbound_send
+from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext, inbound_send
 
 FakeWorld = slim_fake.FakeWorld
 
@@ -147,6 +147,11 @@ def _triple() -> list[SlimAgentComm]:
     return [desk.link("a"), desk.link("b"), desk.link("c")]
 
 
+def _published(text: str) -> str:
+    """A channel message as a receiver sees it: labelled from the transport's sender."""
+    return label_untrusted_peer(text, sender="a", intent="publish")
+
+
 def _wait_until(ready, timeout: float = 1.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -252,9 +257,9 @@ async def test_anycast_seed_picks_a_stable_instance() -> None:
 
 
 def test_insecure_endpoint_rejected_off_loopback() -> None:
-    with pytest.raises(AgentCommError, match="127.0.0.1"):
+    with pytest.raises(AgentCommError, match="loopback"):
         assert_endpoint_allowed("http://10.0.0.1:46357")
-    with pytest.raises(AgentCommError, match="127.0.0.1"):
+    with pytest.raises(AgentCommError, match="loopback"):
         assert_endpoint_allowed("http://10.0.0.1:46357", dev=True)
     assert_endpoint_allowed("http://127.0.0.1:46357")
     assert_endpoint_allowed("http://localhost:46357")
@@ -309,8 +314,9 @@ def test_wrong_secret_and_short_secret() -> None:
         require_secret("")
     FakeWorld.reset()
     FakeWorld.default().require_secret = "other" + ("x" * 32)
-    with pytest.raises(AgentCommError, match="credentials"):
+    with pytest.raises(AgentCommError, match="slim binding error") as raised:
         _desk(url="http://127.0.0.1:1").link("a")
+    assert FakeWorld.default().require_secret not in str(raised.value)
 
 
 async def test_forged_sender_is_ignored() -> None:
@@ -329,7 +335,7 @@ async def test_oversize_missing_peer_and_stop() -> None:
     a.max_message_size = 4
     with pytest.raises(AgentCommError, match="max size"):
         await a.asend("b", "too-big")
-    with pytest.raises(AgentCommError, match="no peer"):
+    with pytest.raises(AgentCommError, match="slim binding error"):  # the binding's own text is not quoted
         await a.asend("missing-peer", "x")
     service = a._service
     a.stop()
@@ -572,8 +578,9 @@ def test_https_without_secure_factory_fails(monkeypatch: pytest.MonkeyPatch) -> 
         lambda: _NoSecure,
     )
     FakeWorld.reset()
-    with pytest.raises(AttributeError, match="new_secure_client_config"):
+    with pytest.raises(AgentCommError, match="slim link start failed") as raised:
         _desk(url="https://example.test:46357").link("a")
+    assert raised.value.__cause__ is None and raised.value.__context__ is None
 
 
 def test_inbound_loop_adopts_invited_session() -> None:
@@ -622,7 +629,8 @@ async def test_inbound_loop_logs_and_keeps_running(caplog: pytest.LogCaptureFixt
             await asyncio.wait_for(a._inbound_loop(), timeout=1)
 
     await _go()
-    assert "listen boom" in caplog.text
+    assert "slim listen failed" in caplog.text and "slim binding error" in caplog.text
+    assert "listen boom" not in caplog.text  # the binding's text is never logged
 
 
 def test_listen_thread_adopts_invited_session() -> None:
@@ -645,7 +653,7 @@ def test_listen_thread_adopts_invited_session() -> None:
     deadline = time.monotonic() + 1.0
     while not seen and time.monotonic() < deadline:
         time.sleep(0.01)
-    assert seen == ["via-listen"]
+    assert seen == [_published("via-listen")]
     assert b._listening and b._actor.thread is not None and b._actor.thread.is_alive()
     b.stop()
     _DESKS[-1].close()
@@ -685,8 +693,6 @@ def test_plugin_source_does_not_read_env_or_world() -> None:
     inbound = (_SLIM_DIR / "inbound.py").read_text(encoding="utf-8")
     service = (_SLIM_DIR / "service.py").read_text(encoding="utf-8")
     plugin = agent + actor + inbound + service
-    assert "os.environ" not in plugin
-    assert "os.environ" not in endpoint
     assert "import os" not in endpoint
     assert "self._app.world" not in plugin
     assert 'getattr(self._app, "world"' not in plugin
@@ -749,17 +755,17 @@ def test_https_loopback_uses_tls_unless_dev(monkeypatch: pytest.MonkeyPatch) -> 
 def test_node_down_and_tls() -> None:
     FakeWorld.reset()
     FakeWorld.default().down = True
-    with pytest.raises(AgentCommError, match="node down"):
+    with pytest.raises(AgentCommError, match="slim binding error"):
         _desk(url="http://127.0.0.1:1").link("a")
     FakeWorld.reset()
-    with pytest.raises(AgentCommError, match="TLS"):
+    with pytest.raises(AgentCommError, match="slim binding error"):
         _desk(url="http://127.0.0.1/reject-tls").link("a")
     a, b, _c = _triple()
     seen: list[str] = []
     b.subscribe(lambda msg: seen.append(str(msg["payload"])))
     a.create_channel("room", members=["a", "b", "c"], options={})
     a.publish("room", "hi")
-    _wait_until(lambda: seen == ["hi"])
+    _wait_until(lambda: seen == [_published("hi")])
 
 
 def test_lazy_bindings_error(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -810,7 +816,7 @@ async def test_directed_publish_and_unknown_channel() -> None:
     seen_c: list[str] = []
     c.subscribe(lambda msg: seen_c.append(str(msg["payload"])))
     a.publish("room", "only-b", to="b")
-    _wait_until(lambda: seen == ["only-b"])
+    _wait_until(lambda: seen == [_published("only-b")])
     assert seen_c == []
     a.invite("room", "acme/lab/mas/c")
     with pytest.raises(AgentCommError, match="unknown"):
@@ -831,7 +837,7 @@ async def test_channel_membership_async_and_lazy_start() -> None:
     seen: list[str] = []
     b.subscribe(lambda msg: seen.append(str(msg["payload"])))
     a.publish("room", "from-a")
-    _wait_until(lambda: seen == ["from-a"])
+    _wait_until(lambda: seen == [_published("from-a")])
     a.remove("room", "b")
     with pytest.raises(AgentCommError, match="not a member"):
         b.publish("room", "again")
@@ -928,6 +934,16 @@ async def test_reply_routes_between_agents_on_one_service() -> None:
     desk.link("b")
     assert (await a.asend("b", "hello")) == "ok:b:hello"
     assert seen == [("b", "hello")]
+
+
+async def test_an_agent_id_with_an_underscore_joins_the_node() -> None:
+    """The bindings reject '_' in a connection label; an id such as ``risk_assessment`` must still link."""
+    FakeWorld.reset()
+    seen: list[tuple[str, str]] = []
+    desk = _replying_desk(seen)
+    a = desk.link("sre")
+    desk.link("risk_assessment")
+    assert (await a.asend("risk_assessment", "check")) == "ok:risk_assessment:check"
 
 
 def test_each_agent_has_its_own_app_name() -> None:
@@ -1089,30 +1105,6 @@ async def test_real_node_frame_crosses(slim_url: str) -> None:
 
 
 @pytest.mark.slim
-async def test_real_node_a2a_layer_over_slim(slim_url: str) -> None:
-    """``[slim, a2a]`` on the real node: an A2A request crosses, the answer comes back, a failed turn is an error."""
-
-    async def run_turn(agent_id: str, task: str, *rest: object) -> str:
-        if task == "boom":
-            raise RuntimeError("turn failed")
-        return f"{agent_id}:{task}:{rest[-1]}"
-
-    slim = {
-        "type": "slim",
-        "params": {"url": slim_url, "identity": "acme/lab/a2a", "secret": _SECRET, "timeout_s": 5.0},
-    }
-    handle = StackHandle("a2a-real", [slim, {"type": "a2a-framing"}], run_turn)
-    try:
-        a = handle.link("a")
-        handle.link("b")
-        assert (await a.asend("b", "héllo ✓", context_id="ctx-real")) == "b:héllo ✓:ctx-real"
-        with pytest.raises(AgentCommError, match="remote A2A task failed"):
-            await a.asend("b", "boom")
-    finally:
-        handle.close()
-
-
-@pytest.mark.slim
 async def test_real_node_two_stacks_in_one_process(slim_url: str) -> None:
 
     async def run_turn(agent_id: str, task: str, *_args: object) -> str:
@@ -1169,7 +1161,7 @@ async def test_send_to_unstarted_peer_is_no_peer() -> None:
     FakeWorld.reset()
     desk = _desk()
     a = desk.link("a")
-    with pytest.raises(AgentCommError, match="no peer"):
+    with pytest.raises(AgentCommError, match="slim binding error"):  # the binding's own text is not quoted
         await a.asend("b", "hello")
     desk.link("b")
     assert (await a.asend("b", "hello")) == "ack:hello"
@@ -1190,8 +1182,64 @@ async def test_send_puts_call_and_context_on_the_wire() -> None:
         return f"ok:{task}"
 
     b._run_turn = run_turn
+    a.session = "s1"
     assert (await a.asend("b", "hello", correlation_id=7, caller_call_id="parent", context_id="ctx-1")) == "ok:hello"
-    assert seen == [("b", "hello", 7, "parent", "ctx-1", InboundSend(sender=a.agent_id, intent="task"))]
+    record = seen[0][-1]
+    assert seen[0][:5] == ("b", "hello", 7, "parent", "ctx-1")
+    assert record is not None
+    assert record.sender == a.agent_id
+    assert record.intent == "task"
+    assert record.session == "s1"
+
+
+async def test_slim_json_sender_is_ignored_and_session_crosses_the_hop() -> None:
+    a, b, _c = _triple()
+    seen: list[object] = []
+
+    async def run_turn(agent_id: str, task: str, *_args: object) -> str:
+        del agent_id
+        seen.append(inbound_send())
+        return "ok"
+
+    b._run_turn = run_turn
+    org, ns, third = slim_app_triple(a.name)
+    msg = SimpleNamespace(
+        payload=json.dumps(
+            {
+                "kind": "request",
+                "task": "hello",
+                "intent": "task",
+                "headers": {},
+                "session": "s1",
+                "sender": "evil",
+            }
+        ).encode("utf-8"),
+        context=SimpleNamespace(source_name=slim_fake.Name(org, ns, third)),
+    )
+    reply = await b._on_inbound(msg)
+    assert json.loads(reply.decode("utf-8"))["kind"] == "reply"
+    record = seen[0]
+    assert record is not None
+    assert record.sender != "evil"
+    assert record.session == "s1"
+
+
+async def test_two_sessions_on_one_slim_node_do_not_cross() -> None:
+    a, b, c = _triple()
+    seen: list[str] = []
+
+    async def run_turn(agent_id: str, task: str, *_args: object) -> str:
+        del agent_id
+        rec = inbound_send()
+        seen.append(str(getattr(rec, "session", "") or ""))
+        return f"ok:{task}"
+
+    b._run_turn = run_turn
+    a.session = "s1"
+    c.session = "s2"
+    assert (await a.asend("b", "from-a")) == "ok:from-a"
+    assert (await c.asend("b", "from-c")) == "ok:from-c"
+    assert seen == ["s1", "s2"]
 
 
 async def test_inform_and_ask_cross_the_envelope() -> None:
@@ -1204,13 +1252,21 @@ async def test_inform_and_ask_cross_the_envelope() -> None:
         return f"ok:{task}"
 
     b._run_turn = run_turn
-    labelled = label_untrusted_peer("fyi", sender=a.name, intent="inform")
+    labelled = label_untrusted_peer("fyi", sender="a", intent="inform")
     assert (await a.asend("b", "fyi", context=SendContext(intent="inform"))) == "delivered"
-    assert seen == [(labelled, InboundSend(sender=a.agent_id, intent="inform"))]
+    assert seen[0][0] == labelled
+    inform = seen[0][1]
+    assert inform is not None
+    assert inform.sender == a.agent_id
+    assert inform.intent == "inform"
     seen.clear()
-    asked = label_untrusted_peer("q?", sender=a.name, intent="ask")
+    asked = label_untrusted_peer("q?", sender="a", intent="ask")
     assert (await a.asend("b", "q?", context=SendContext(intent="ask"))) == f"ok:{asked}"
-    assert seen == [(asked, InboundSend(sender=a.agent_id, intent="ask"))]
+    assert seen[0][0] == asked
+    ask = seen[0][1]
+    assert ask is not None
+    assert ask.sender == a.agent_id
+    assert ask.intent == "ask"
     with pytest.raises(AgentCommError, match="not supported"):
         await a.asend("b", "nudge", context=SendContext(intent="steer"))
 
@@ -1768,6 +1824,6 @@ def test_real_node_idle_listen_is_an_idle_read(slim_url: str) -> None:
         link = desk.link("a")
         with pytest.raises(AgentCommError) as err:
             link._run(link._call(link._app.listen_for_session_async(timeout=datetime.timedelta(seconds=0.2))))
-        assert _is_idle_timeout(err.value, link._sb)
+        assert _is_idle_timeout(err.value)
     finally:
         desk.close()

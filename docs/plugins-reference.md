@@ -31,6 +31,15 @@ practical examples.
 
 ## Plugins by Category
 
+### Activation
+
+| Class          | Full module path                                        | Library            |
+| -------------- | ------------------------------------------------------- | ------------------ |
+| `Hybrid`       | `mas.library.standard.plugins.activation.hybrid`        | `library-standard` |
+| `Inbox`        | `mas.library.standard.plugins.activation.inbox`         | `library-standard` |
+| `OnDelegation` | `mas.library.standard.plugins.activation.on_delegation` | `library-standard` |
+| `Tool`         | `mas.library.standard.plugins.activation.tool`          | `library-standard` |
+
 ### Agent_Comm
 
 | Class                 | Full module path                                       | Library            |
@@ -90,19 +99,25 @@ practical examples.
 
 ### Design_Pattern
 
-| Class                            | Full module path                                                | Library            |
-| -------------------------------- | --------------------------------------------------------------- | ------------------ |
-| `CotPlugin`                      | `mas.library.standard.plugins.design_patterns.cot`              | `library-standard` |
-| `DeterministicLinearPlugin`      | `mas.library.standard.plugins.design_patterns.linear`           | `library-standard` |
-| `DeterministicParallelPlugin`    | `mas.library.standard.plugins.design_patterns.parallel`         | `library-standard` |
-| `DeterministicSingleAgentPlugin` | `mas.library.standard.plugins.design_patterns.single`           | `library-standard` |
-| `IntrospectionPlugin`            | `mas.library.standard.plugins.design_patterns.introspection`    | `library-standard` |
-| `ModeratedRoundsPlugin`          | `mas.library.standard.plugins.design_patterns.moderated_rounds` | `library-standard` |
-| `PlanExecutePlugin`              | `mas.library.standard.plugins.design_patterns.plan_execute`     | `library-standard` |
-| `ReactPlugin`                    | `mas.library.standard.plugins.design_patterns.react`            | `library-standard` |
-| `SinglePassPlugin`               | `mas.library.standard.plugins.design_patterns.single_pass`      | `library-standard` |
-| `StateMachinePlugin`             | `mas.library.standard.plugins.design_patterns.state_machine`    | `library-standard` |
-| `TreeOfThoughtsPlugin`           | `mas.library.standard.plugins.design_patterns.tree_of_thoughts` | `library-standard` |
+| Class                                   | Full module path                                                   | Library            |
+| --------------------------------------- | ------------------------------------------------------------------ | ------------------ |
+| `CotPlugin`                             | `mas.library.standard.plugins.design_patterns.cot`                 | `library-standard` |
+| `DeterministicAdversarialDebatePlugin`  | `mas.library.standard.plugins.design_patterns.adversarial_debate`  | `library-standard` |
+| `DeterministicLinearPlugin`             | `mas.library.standard.plugins.design_patterns.linear`              | `library-standard` |
+| `DeterministicOrchestratedRoundsPlugin` | `mas.library.standard.plugins.design_patterns.orchestrated_rounds` | `library-standard` |
+| `DeterministicParallelPlugin`           | `mas.library.standard.plugins.design_patterns.parallel`            | `library-standard` |
+| `DeterministicSingleAgentPlugin`        | `mas.library.standard.plugins.design_patterns.single`              | `library-standard` |
+| `DeterministicStagedDebatePlugin`       | `mas.library.standard.plugins.design_patterns.staged_debate`       | `library-standard` |
+| `DeterministicSupervisedPlugin`         | `mas.library.standard.plugins.design_patterns.supervised`          | `library-standard` |
+| `DeterministicVerifierPlugin`           | `mas.library.standard.plugins.design_patterns.verifier`            | `library-standard` |
+| `DeterministicVotingPlugin`             | `mas.library.standard.plugins.design_patterns.voting`              | `library-standard` |
+| `IntrospectionPlugin`                   | `mas.library.standard.plugins.design_patterns.introspection`       | `library-standard` |
+| `ModeratedRoundsPlugin`                 | `mas.library.standard.plugins.design_patterns.moderated_rounds`    | `library-standard` |
+| `PlanExecutePlugin`                     | `mas.library.standard.plugins.design_patterns.plan_execute`        | `library-standard` |
+| `ReactPlugin`                           | `mas.library.standard.plugins.design_patterns.react`               | `library-standard` |
+| `SinglePassPlugin`                      | `mas.library.standard.plugins.design_patterns.single_pass`         | `library-standard` |
+| `StateMachinePlugin`                    | `mas.library.standard.plugins.design_patterns.state_machine`       | `library-standard` |
+| `TreeOfThoughtsPlugin`                  | `mas.library.standard.plugins.design_patterns.tree_of_thoughts`    | `library-standard` |
 
 ### Engine_Tool_Provider
 
@@ -132,6 +147,8 @@ practical examples.
 | `DebugScriptPlugin`      | `mas.library.standard.plugins.governance.debug_script`       | `library-standard` |
 | `EnvironmentPlugin`      | `mas.library.standard.plugins.governance.environment`        | `library-standard` |
 | `HardeningProfilePlugin` | `mas.library.standard.plugins.governance.hardening_profile`  | `library-standard` |
+| `IdentityGate`           | `mas.library.standard.plugins.identity.gate`                 | `library-standard` |
+| `IdentityGuard`          | `mas.library.standard.plugins.identity.guard`                | `library-standard` |
 | `NoUndeclaredPeerPlugin` | `mas.library.standard.plugins.governance.no_undeclared_peer` | `library-standard` |
 | `NoUndeclaredToolPlugin` | `mas.library.standard.plugins.governance.no_undeclared_tool` | `library-standard` |
 | `RetryOnErrorPlugin`     | `mas.library.standard.plugins.governance.retry_on_error`     | `library-standard` |
@@ -150,6 +167,13 @@ practical examples.
 | ---------------------- | ---------------------------------------------- | ------------------ |
 | `AutoApproveResponder` | `mas.library.standard.plugins.hitl.responders` | `library-standard` |
 | `AutoDenyResponder`    | `mas.library.standard.plugins.hitl.responders` | `library-standard` |
+
+### Identity_Scheme
+
+| Class         | Full module path                                     | Library            |
+| ------------- | ---------------------------------------------------- | ------------------ |
+| `NoIdentity`  | `mas.library.standard.plugins.identity.none`         | `library-standard` |
+| `SignedBadge` | `mas.library.standard.testing.identity_signed_badge` | `library-standard` |
 
 ### Layer
 
@@ -172,6 +196,7 @@ practical examples.
 | `HealthProbeLayer`         | `mas.library.standard.plugins.layers.health_probe`    | `library-standard` |
 | `HttpLayer`                | `library_ioa.plugins.http_layer.transport`            | `library-ioa`      |
 | `HuggingFaceLLMProvider`   | `mas.library.standard.plugins.llm.compatible`         | `library-standard` |
+| `IdentityLayer`            | `mas.library.standard.plugins.identity.layer`         | `library-standard` |
 | `LiteLLMLLMProvider`       | `mas.library.standard.plugins.llm.compatible`         | `library-standard` |
 | `LlmCacheMiddleware`       | `mas.library.standard.plugins.infra.llm_cache`        | `library-standard` |
 | `LlmSchedulerMiddleware`   | `mas.library.standard.plugins.infra.llm_scheduler`    | `library-standard` |
@@ -229,6 +254,13 @@ practical examples.
 | ------------------------- | --------------------------------------------------------- | ------------------ |
 | `CopyDirRelatedState`     | `mas.library.standard.plugins.related_state.copy_dir`     | `library-standard` |
 | `GitWorktreeRelatedState` | `mas.library.standard.plugins.related_state.git_worktree` | `library-standard` |
+
+### Secret_Store
+
+| Class             | Full module path                                  | Library            |
+| ----------------- | ------------------------------------------------- | ------------------ |
+| `EnvSecretStore`  | `mas.library.standard.plugins.secrets.env_store`  | `library-standard` |
+| `FileSecretStore` | `mas.library.standard.plugins.secrets.file_store` | `library-standard` |
 
 ### Skill_Catalog
 
@@ -288,6 +320,8 @@ practical examples.
 | Class                        | Full module path                                                | Library            |
 | ---------------------------- | --------------------------------------------------------------- | ------------------ |
 | `ActivateSkillPlugin`        | `mas.library.skills.plugins.system_tools`                       | `library-skills`   |
+| `IdentityPlugin`             | `mas.library.standard.plugins.system_tools.identity`            | `library-standard` |
+| `InboxPlugin`                | `mas.library.standard.plugins.system_tools.inbox`               | `library-standard` |
 | `InformUserPlugin`           | `mas.library.standard.plugins.system_tools.inform_user`         | `library-standard` |
 | `PauseSessionPlugin`         | `mas.library.standard.plugins.system_tools.control`             | `library-standard` |
 | `RequestHumanInputPlugin`    | `mas.library.standard.plugins.system_tools.request_human_input` | `library-standard` |
@@ -301,6 +335,16 @@ practical examples.
 | ------------------- | ------------------------------------------ | ------------------ |
 | `LocalToolProvider` | `mas.library.standard.plugins.tools.local` | `library-standard` |
 | `MCPToolProvider`   | `library_ioa.plugins.mcp.provider`         | `library-ioa`      |
+
+### Topology
+
+| Class      | Full module path                               | Library            |
+| ---------- | ---------------------------------------------- | ------------------ |
+| `Custom`   | `mas.library.standard.plugins.topology.shapes` | `library-standard` |
+| `FullMesh` | `mas.library.standard.plugins.topology.shapes` | `library-standard` |
+| `Pipeline` | `mas.library.standard.plugins.topology.shapes` | `library-standard` |
+| `Ring`     | `mas.library.standard.plugins.topology.shapes` | `library-standard` |
+| `Star`     | `mas.library.standard.plugins.topology.shapes` | `library-standard` |
 
 ### Transport_Classifier
 
@@ -337,144 +381,168 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 
 ## All Plugins — Alphabetical Index
 
-| Class                            | Category             | Library             |
-| -------------------------------- | -------------------- | ------------------- |
-| `A2AAgentComm`                   | agent_comm           | `library-ioa`       |
-| `A2AExposure`                    | agent_expose         | `library-ioa`       |
-| `A2AHarnessLoop`                 | agent_loop           | `library-ioa`       |
-| `A2ALayer`                       | layer                | `library-ioa`       |
-| `A2ATransportClassifier`         | transport_classifier | `library-ioa`       |
-| `ActivateSkillPlugin`            | system_plugin        | `library-skills`    |
-| `ADKSkillPlugin`                 | skill_impl           | `library-skills`    |
-| `AnthropicLLMProvider`           | llm_provider         | `library-standard`  |
-| `AnthropicLLMProvider`           | layer                | `library-standard`  |
-| `AutoApproveResponder`           | hitl_responder       | `library-standard`  |
-| `AutoDenyResponder`              | hitl_responder       | `library-standard`  |
-| `AutoResolveHitlContract`        | hitl_contract        | `library-standard`  |
-| `AzureLLMProvider`               | llm_provider         | `library-standard`  |
-| `AzureLLMProvider`               | layer                | `library-standard`  |
-| `BacktrackOnErrorPlugin`         | governance           | `library-standard`  |
-| `BedrockLLMProvider`             | llm_provider         | `library-standard`  |
-| `BedrockLLMProvider`             | layer                | `library-standard`  |
-| `BudgetPlugin`                   | governance           | `library-standard`  |
-| `CacheLLMProvider`               | llm_provider         | `library-standard`  |
-| `CerebrasLLMProvider`            | llm_provider         | `library-standard`  |
-| `CerebrasLLMProvider`            | layer                | `library-standard`  |
-| `CircuitBreakerLayer`            | layer                | `library-standard`  |
-| `ClickhouseDumpStep`             | step                 | `library-telemetry` |
-| `CompareKgStep`                  | step                 | `library-kg`        |
-| `CompareOtelSpansStep`           | step                 | `library-telemetry` |
-| `ContextAssemblerPlugin`         | assembler            | `library-standard`  |
-| `ControlRpcProtocol`             | control_protocol     | `library-standard`  |
-| `CopyDirRelatedState`            | related_state        | `library-standard`  |
-| `CorruptLayer`                   | layer                | `library-standard`  |
-| `CotPlugin`                      | design_pattern       | `library-standard`  |
-| `DatabricksLLMProvider`          | llm_provider         | `library-standard`  |
-| `DatabricksLLMProvider`          | layer                | `library-standard`  |
-| `DebugScriptPlugin`              | governance           | `library-standard`  |
-| `DelayLayer`                     | layer                | `library-standard`  |
-| `DeterministicLinearPlugin`      | design_pattern       | `library-standard`  |
-| `DeterministicParallelPlugin`    | design_pattern       | `library-standard`  |
-| `DeterministicSingleAgentPlugin` | design_pattern       | `library-standard`  |
-| `DropLayer`                      | layer                | `library-standard`  |
-| `DropSummarizer`                 | summarizer           | `library-standard`  |
-| `EmbedStatesStep`                | step                 | `library-kg`        |
-| `EnvironmentPlugin`              | governance           | `library-standard`  |
-| `EventsToOtelStep`               | step                 | `library-telemetry` |
-| `ExportOtelStep`                 | step                 | `library-telemetry` |
-| `FailLayer`                      | layer                | `library-standard`  |
-| `FaultInjectMiddleware`          | layer                | `library-standard`  |
-| `GeminiLLMProvider`              | llm_provider         | `library-standard`  |
-| `GeminiLLMProvider`              | layer                | `library-standard`  |
-| `GitWorktreeRelatedState`        | related_state        | `library-standard`  |
-| `GroqLLMProvider`                | llm_provider         | `library-standard`  |
-| `GroqLLMProvider`                | layer                | `library-standard`  |
-| `HardeningProfilePlugin`         | governance           | `library-standard`  |
-| `HealthProbeLayer`               | layer                | `library-standard`  |
-| `HttpLayer`                      | layer                | `library-ioa`       |
-| `HuggingFaceLLMProvider`         | llm_provider         | `library-standard`  |
-| `HuggingFaceLLMProvider`         | layer                | `library-standard`  |
-| `HybridCheckpointStore`          | checkpoint_store     | `library-standard`  |
-| `InformUserPlugin`               | system_plugin        | `library-standard`  |
-| `InMemoryCheckpointStore`        | checkpoint_store     | `library-standard`  |
-| `IntrospectionPlugin`            | design_pattern       | `library-standard`  |
-| `JsonCheckpointStore`            | checkpoint_store     | `library-standard`  |
-| `LangChainSkillPlugin`           | skill_impl           | `library-skills`    |
-| `ListClickhouseSessionsStep`     | step                 | `library-telemetry` |
-| `LiteLLMLLMProvider`             | llm_provider         | `library-standard`  |
-| `LiteLLMLLMProvider`             | layer                | `library-standard`  |
-| `LlmCacheMiddleware`             | layer                | `library-standard`  |
-| `LlmSchedulerMiddleware`         | layer                | `library-standard`  |
-| `LlmSummarizer`                  | summarizer           | `library-standard`  |
-| `LocalAgentComm`                 | agent_comm           | `library-standard`  |
-| `LocalGroupAgentComm`            | agent_comm           | `library-standard`  |
-| `LocalToolProvider`              | tool_provider        | `library-standard`  |
-| `McpLayer`                       | layer                | `library-ioa`       |
-| `MCPToolProvider`                | tool_provider        | `library-ioa`       |
-| `MCPTransportClassifier`         | transport_classifier | `library-ioa`       |
-| `MistralLLMProvider`             | llm_provider         | `library-standard`  |
-| `MistralLLMProvider`             | layer                | `library-standard`  |
-| `ModeratedRoundsPlugin`          | design_pattern       | `library-standard`  |
-| `NativeObservabilityPlugin`      | observability        | `library-standard`  |
-| `NativeSkillPlugin`              | skill_impl           | `library-skills`    |
-| `Neo4jDumpStep`                  | step                 | `library-kg`        |
-| `Neo4jKGCodec`                   | codec                | `library-kg`        |
-| `Neo4jPushStep`                  | step                 | `library-kg`        |
-| `NormalizeEventsStep`            | step                 | `library-kg`        |
-| `NormalizeOtelStep`              | step                 | `library-kg`        |
-| `NoUndeclaredPeerPlugin`         | governance           | `library-standard`  |
-| `NoUndeclaredToolPlugin`         | governance           | `library-standard`  |
-| `OpenAILLMProvider`              | llm_provider         | `library-standard`  |
-| `OpenAILLMProvider`              | layer                | `library-standard`  |
-| `OpenResponsesLLMProvider`       | llm_provider         | `library-standard`  |
-| `OpenResponsesLLMProvider`       | layer                | `library-standard`  |
-| `OpenRouterLLMProvider`          | llm_provider         | `library-standard`  |
-| `OpenRouterLLMProvider`          | layer                | `library-standard`  |
-| `OtelObservabilityPlugin`        | observability        | `library-telemetry` |
-| `PauseSessionPlugin`             | system_plugin        | `library-standard`  |
-| `PlanExecutePlugin`              | design_pattern       | `library-standard`  |
-| `PlotMultilevelTrajectoryKGStep` | step                 | `library-kg`        |
-| `ReactPlugin`                    | design_pattern       | `library-standard`  |
-| `RegistryHitlContract`           | hitl_contract        | `library-standard`  |
-| `RegistryUserIOContract`         | user_io_contract     | `library-standard`  |
-| `ReplayLayer`                    | layer                | `library-standard`  |
-| `RequestHumanInputPlugin`        | system_plugin        | `library-standard`  |
-| `RetryLayer`                     | layer                | `library-standard`  |
-| `RetryOnErrorPlugin`             | governance           | `library-standard`  |
-| `RunSkillScriptPlugin`           | skill_shell          | `library-skills`    |
-| `RunSkillScriptSystemPlugin`     | system_plugin        | `library-skills`    |
-| `SampleGovernancePlugin`         | governance           | `library-standard`  |
-| `SemanticMemoryPlugin`           | memory               | `library-standard`  |
-| `SendPlugin`                     | system_plugin        | `library-standard`  |
-| `SendTool`                       | engine_tool_provider | `library-standard`  |
-| `SinglePassPlugin`               | design_pattern       | `library-standard`  |
-| `SkillCatalogPlugin`             | skill_catalog        | `library-skills`    |
-| `SkillToolsPlugin`               | skill_tools          | `library-skills`    |
-| `SlidingWindowConversation`      | context_manager      | `library-standard`  |
-| `SlimAgentComm`                  | layer                | `library-ioa`       |
-| `SlimTransportClassifier`        | transport_classifier | `library-ioa`       |
-| `StackAgentComm`                 | agent_comm           | `library-standard`  |
-| `StackConversation`              | context_manager      | `library-standard`  |
-| `StateMachinePlugin`             | design_pattern       | `library-standard`  |
-| `StdioHarnessLoop`               | agent_loop           | `library-standard`  |
-| `StructuredLayer`                | layer                | `library-standard`  |
-| `SubagentSpawner`                | engine_tool_provider | `library-standard`  |
-| `SubagentsPlugin`                | system_plugin        | `library-standard`  |
-| `SummarizingConversation`        | context_manager      | `library-standard`  |
-| `ToyEchoMetric`                  | eval_metric          | `library-eval`      |
-| `TraceContextLayer`              | agent_comm           | `library-standard`  |
-| `TreeOfThoughtsPlugin`           | design_pattern       | `library-standard`  |
-| `UvicornWebServer`               | webserver            | `library-ioa`       |
-| `ValidateKgStep`                 | step                 | `library-kg`        |
-| `VerifyEventsStep`               | step                 | `library-kg`        |
-| `VerifyOtelStep`                 | step                 | `library-telemetry` |
-| `VertexLLMProvider`              | llm_provider         | `library-standard`  |
-| `VertexLLMProvider`              | layer                | `library-standard`  |
-| `VllmLLMProvider`                | llm_provider         | `library-standard`  |
-| `VllmLLMProvider`                | layer                | `library-standard`  |
-| `WorkdirSandbox`                 | execute_sandbox      | `library-standard`  |
-| `XaiLLMProvider`                 | llm_provider         | `library-standard`  |
-| `XaiLLMProvider`                 | layer                | `library-standard`  |
+| Class                                   | Category             | Library             |
+| --------------------------------------- | -------------------- | ------------------- |
+| `A2AAgentComm`                          | agent_comm           | `library-ioa`       |
+| `A2AExposure`                           | agent_expose         | `library-ioa`       |
+| `A2AHarnessLoop`                        | agent_loop           | `library-ioa`       |
+| `A2ALayer`                              | layer                | `library-ioa`       |
+| `A2ATransportClassifier`                | transport_classifier | `library-ioa`       |
+| `ActivateSkillPlugin`                   | system_plugin        | `library-skills`    |
+| `ADKSkillPlugin`                        | skill_impl           | `library-skills`    |
+| `AnthropicLLMProvider`                  | llm_provider         | `library-standard`  |
+| `AnthropicLLMProvider`                  | layer                | `library-standard`  |
+| `AutoApproveResponder`                  | hitl_responder       | `library-standard`  |
+| `AutoDenyResponder`                     | hitl_responder       | `library-standard`  |
+| `AutoResolveHitlContract`               | hitl_contract        | `library-standard`  |
+| `AzureLLMProvider`                      | llm_provider         | `library-standard`  |
+| `AzureLLMProvider`                      | layer                | `library-standard`  |
+| `BacktrackOnErrorPlugin`                | governance           | `library-standard`  |
+| `BedrockLLMProvider`                    | llm_provider         | `library-standard`  |
+| `BedrockLLMProvider`                    | layer                | `library-standard`  |
+| `BudgetPlugin`                          | governance           | `library-standard`  |
+| `CacheLLMProvider`                      | llm_provider         | `library-standard`  |
+| `CerebrasLLMProvider`                   | llm_provider         | `library-standard`  |
+| `CerebrasLLMProvider`                   | layer                | `library-standard`  |
+| `CircuitBreakerLayer`                   | layer                | `library-standard`  |
+| `ClickhouseDumpStep`                    | step                 | `library-telemetry` |
+| `CompareKgStep`                         | step                 | `library-kg`        |
+| `CompareOtelSpansStep`                  | step                 | `library-telemetry` |
+| `ContextAssemblerPlugin`                | assembler            | `library-standard`  |
+| `ControlRpcProtocol`                    | control_protocol     | `library-standard`  |
+| `CopyDirRelatedState`                   | related_state        | `library-standard`  |
+| `CorruptLayer`                          | layer                | `library-standard`  |
+| `CotPlugin`                             | design_pattern       | `library-standard`  |
+| `Custom`                                | topology             | `library-standard`  |
+| `DatabricksLLMProvider`                 | llm_provider         | `library-standard`  |
+| `DatabricksLLMProvider`                 | layer                | `library-standard`  |
+| `DebugScriptPlugin`                     | governance           | `library-standard`  |
+| `DelayLayer`                            | layer                | `library-standard`  |
+| `DeterministicAdversarialDebatePlugin`  | design_pattern       | `library-standard`  |
+| `DeterministicLinearPlugin`             | design_pattern       | `library-standard`  |
+| `DeterministicOrchestratedRoundsPlugin` | design_pattern       | `library-standard`  |
+| `DeterministicParallelPlugin`           | design_pattern       | `library-standard`  |
+| `DeterministicSingleAgentPlugin`        | design_pattern       | `library-standard`  |
+| `DeterministicStagedDebatePlugin`       | design_pattern       | `library-standard`  |
+| `DeterministicSupervisedPlugin`         | design_pattern       | `library-standard`  |
+| `DeterministicVerifierPlugin`           | design_pattern       | `library-standard`  |
+| `DeterministicVotingPlugin`             | design_pattern       | `library-standard`  |
+| `DropLayer`                             | layer                | `library-standard`  |
+| `DropSummarizer`                        | summarizer           | `library-standard`  |
+| `EmbedStatesStep`                       | step                 | `library-kg`        |
+| `EnvironmentPlugin`                     | governance           | `library-standard`  |
+| `EnvSecretStore`                        | secret_store         | `library-standard`  |
+| `EventsToOtelStep`                      | step                 | `library-telemetry` |
+| `ExportOtelStep`                        | step                 | `library-telemetry` |
+| `FailLayer`                             | layer                | `library-standard`  |
+| `FaultInjectMiddleware`                 | layer                | `library-standard`  |
+| `FileSecretStore`                       | secret_store         | `library-standard`  |
+| `FullMesh`                              | topology             | `library-standard`  |
+| `GeminiLLMProvider`                     | llm_provider         | `library-standard`  |
+| `GeminiLLMProvider`                     | layer                | `library-standard`  |
+| `GitWorktreeRelatedState`               | related_state        | `library-standard`  |
+| `GroqLLMProvider`                       | llm_provider         | `library-standard`  |
+| `GroqLLMProvider`                       | layer                | `library-standard`  |
+| `HardeningProfilePlugin`                | governance           | `library-standard`  |
+| `HealthProbeLayer`                      | layer                | `library-standard`  |
+| `HttpLayer`                             | layer                | `library-ioa`       |
+| `HuggingFaceLLMProvider`                | llm_provider         | `library-standard`  |
+| `HuggingFaceLLMProvider`                | layer                | `library-standard`  |
+| `Hybrid`                                | activation           | `library-standard`  |
+| `HybridCheckpointStore`                 | checkpoint_store     | `library-standard`  |
+| `IdentityGate`                          | governance           | `library-standard`  |
+| `IdentityGuard`                         | governance           | `library-standard`  |
+| `IdentityLayer`                         | layer                | `library-standard`  |
+| `IdentityPlugin`                        | system_plugin        | `library-standard`  |
+| `Inbox`                                 | activation           | `library-standard`  |
+| `InboxPlugin`                           | system_plugin        | `library-standard`  |
+| `InformUserPlugin`                      | system_plugin        | `library-standard`  |
+| `InMemoryCheckpointStore`               | checkpoint_store     | `library-standard`  |
+| `IntrospectionPlugin`                   | design_pattern       | `library-standard`  |
+| `JsonCheckpointStore`                   | checkpoint_store     | `library-standard`  |
+| `LangChainSkillPlugin`                  | skill_impl           | `library-skills`    |
+| `ListClickhouseSessionsStep`            | step                 | `library-telemetry` |
+| `LiteLLMLLMProvider`                    | llm_provider         | `library-standard`  |
+| `LiteLLMLLMProvider`                    | layer                | `library-standard`  |
+| `LlmCacheMiddleware`                    | layer                | `library-standard`  |
+| `LlmSchedulerMiddleware`                | layer                | `library-standard`  |
+| `LlmSummarizer`                         | summarizer           | `library-standard`  |
+| `LocalAgentComm`                        | agent_comm           | `library-standard`  |
+| `LocalGroupAgentComm`                   | agent_comm           | `library-standard`  |
+| `LocalToolProvider`                     | tool_provider        | `library-standard`  |
+| `McpLayer`                              | layer                | `library-ioa`       |
+| `MCPToolProvider`                       | tool_provider        | `library-ioa`       |
+| `MCPTransportClassifier`                | transport_classifier | `library-ioa`       |
+| `MistralLLMProvider`                    | llm_provider         | `library-standard`  |
+| `MistralLLMProvider`                    | layer                | `library-standard`  |
+| `ModeratedRoundsPlugin`                 | design_pattern       | `library-standard`  |
+| `NativeObservabilityPlugin`             | observability        | `library-standard`  |
+| `NativeSkillPlugin`                     | skill_impl           | `library-skills`    |
+| `Neo4jDumpStep`                         | step                 | `library-kg`        |
+| `Neo4jKGCodec`                          | codec                | `library-kg`        |
+| `Neo4jPushStep`                         | step                 | `library-kg`        |
+| `NoIdentity`                            | identity_scheme      | `library-standard`  |
+| `NormalizeEventsStep`                   | step                 | `library-kg`        |
+| `NormalizeOtelStep`                     | step                 | `library-kg`        |
+| `NoUndeclaredPeerPlugin`                | governance           | `library-standard`  |
+| `NoUndeclaredToolPlugin`                | governance           | `library-standard`  |
+| `OnDelegation`                          | activation           | `library-standard`  |
+| `OpenAILLMProvider`                     | llm_provider         | `library-standard`  |
+| `OpenAILLMProvider`                     | layer                | `library-standard`  |
+| `OpenResponsesLLMProvider`              | llm_provider         | `library-standard`  |
+| `OpenResponsesLLMProvider`              | layer                | `library-standard`  |
+| `OpenRouterLLMProvider`                 | llm_provider         | `library-standard`  |
+| `OpenRouterLLMProvider`                 | layer                | `library-standard`  |
+| `OtelObservabilityPlugin`               | observability        | `library-telemetry` |
+| `PauseSessionPlugin`                    | system_plugin        | `library-standard`  |
+| `Pipeline`                              | topology             | `library-standard`  |
+| `PlanExecutePlugin`                     | design_pattern       | `library-standard`  |
+| `PlotMultilevelTrajectoryKGStep`        | step                 | `library-kg`        |
+| `ReactPlugin`                           | design_pattern       | `library-standard`  |
+| `RegistryHitlContract`                  | hitl_contract        | `library-standard`  |
+| `RegistryUserIOContract`                | user_io_contract     | `library-standard`  |
+| `ReplayLayer`                           | layer                | `library-standard`  |
+| `RequestHumanInputPlugin`               | system_plugin        | `library-standard`  |
+| `RetryLayer`                            | layer                | `library-standard`  |
+| `RetryOnErrorPlugin`                    | governance           | `library-standard`  |
+| `Ring`                                  | topology             | `library-standard`  |
+| `RunSkillScriptPlugin`                  | skill_shell          | `library-skills`    |
+| `RunSkillScriptSystemPlugin`            | system_plugin        | `library-skills`    |
+| `SampleGovernancePlugin`                | governance           | `library-standard`  |
+| `SemanticMemoryPlugin`                  | memory               | `library-standard`  |
+| `SendPlugin`                            | system_plugin        | `library-standard`  |
+| `SendTool`                              | engine_tool_provider | `library-standard`  |
+| `SignedBadge`                           | identity_scheme      | `library-standard`  |
+| `SinglePassPlugin`                      | design_pattern       | `library-standard`  |
+| `SkillCatalogPlugin`                    | skill_catalog        | `library-skills`    |
+| `SkillToolsPlugin`                      | skill_tools          | `library-skills`    |
+| `SlidingWindowConversation`             | context_manager      | `library-standard`  |
+| `SlimAgentComm`                         | layer                | `library-ioa`       |
+| `SlimTransportClassifier`               | transport_classifier | `library-ioa`       |
+| `StackAgentComm`                        | agent_comm           | `library-standard`  |
+| `StackConversation`                     | context_manager      | `library-standard`  |
+| `Star`                                  | topology             | `library-standard`  |
+| `StateMachinePlugin`                    | design_pattern       | `library-standard`  |
+| `StdioHarnessLoop`                      | agent_loop           | `library-standard`  |
+| `StructuredLayer`                       | layer                | `library-standard`  |
+| `SubagentSpawner`                       | engine_tool_provider | `library-standard`  |
+| `SubagentsPlugin`                       | system_plugin        | `library-standard`  |
+| `SummarizingConversation`               | context_manager      | `library-standard`  |
+| `Tool`                                  | activation           | `library-standard`  |
+| `ToyEchoMetric`                         | eval_metric          | `library-eval`      |
+| `TraceContextLayer`                     | agent_comm           | `library-standard`  |
+| `TreeOfThoughtsPlugin`                  | design_pattern       | `library-standard`  |
+| `UvicornWebServer`                      | webserver            | `library-ioa`       |
+| `ValidateKgStep`                        | step                 | `library-kg`        |
+| `VerifyEventsStep`                      | step                 | `library-kg`        |
+| `VerifyOtelStep`                        | step                 | `library-telemetry` |
+| `VertexLLMProvider`                     | llm_provider         | `library-standard`  |
+| `VertexLLMProvider`                     | layer                | `library-standard`  |
+| `VllmLLMProvider`                       | llm_provider         | `library-standard`  |
+| `VllmLLMProvider`                       | layer                | `library-standard`  |
+| `WorkdirSandbox`                        | execute_sandbox      | `library-standard`  |
+| `XaiLLMProvider`                        | llm_provider         | `library-standard`  |
+| `XaiLLMProvider`                        | layer                | `library-standard`  |
 
 ---
 

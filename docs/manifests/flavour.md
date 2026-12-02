@@ -74,7 +74,7 @@ Its declared sections are:
 | `capabilities` | Feature flags and capability overrides. |
 | `telemetry` | Deprecated and ignored: basic telemetry sink configuration. Nothing reads it. |
 | `observability` | Deprecated and ignored. Observability is a Control entry or `--events*`. `bind.events` names sink rows. Native records unless a Control named the observability list (including `[]`) or leftover agent observability named plugins. |
-| `control` | Control manifests this Flavour attaches: a list of `{ref, agents}`. `agents` is `$all` (default), `$entry`, `$not-entry`, `$delegates`, one agent id, a list of ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`) — the same idea as `bind.agents.<id>` for one agent and the default `bind.agent_comm` chain for every agent. A leftover mapping is unread. |
+| `control` | Control manifests this Flavour attaches: a list of `{ref, agents}`. `agents` is `$all` (default), `$entry`, one agent or group id, a list of them, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`) — the same idea as `bind.agents.<id>` for one agent and the default `bind.agent_comm` chain for every agent. A count group id names every copy. A leftover mapping is unread. |
 | `require_usage` | When true, every agent of the session must have a bind chain or an agent-keyed Application row. Bundled `prod` sets this. A file named `prod.yaml` does not. |
 | `hardening` | `profile: production` makes the session refuse to start when a named hardening check fails; `waive: [{check, reason}]` accepts a failure and records why. Omitted, nothing runs. Bundled `prod` sets `profile: production`; `local` sets nothing. See [hardening.md](../references/hardening.md). |
 | `tools` | Deprecated and ignored leftover tool-exposure block (not `bind.tools`). Tool exposure is infra; `bind.tools` picks a Stack. |
@@ -108,7 +108,7 @@ spec:
   control:
     - {ref: controls/company-baseline.yaml, agents: $all}   # every agent, like the default bind chain
     - {ref: controls/hitl.yaml, agents: desk}               # one agent, like bind.agents.desk
-    - {ref: controls/delegates.yaml, agents: $not-entry}
+    - {ref: controls/leaves.yaml, agents: leaves}            # a group a topology publishes
     - {ref: controls/desk.yaml, agents: .mas.agent[desk]}
 ```
 
@@ -116,13 +116,13 @@ spec:
 | --- | --- |
 | `bind.agent_comm` | The default chain: row names, bottom first. The first row is the transport. |
 | `bind.usage` | This deployment's default for every agent that omits its own usage: `connect`, `listen`, or both. Default `connect`. |
-| `bind.agents.<id>.agent_comm` | That agent's own chain, instead of the default. |
+| `bind.agents.<id>.agent_comm` | That agent's own chain, instead of the default. A count group id names every copy; a copy-specific key wins. |
 | `bind.agents.<peer>` for a peer of a standalone agent | An agent run alone binds itself and the peers its own `spec.communication.peers` names, with no MAS. A peer entry is `usage: connect`: the agent dials it over that chain or endpoint row. A peer the Flavour names no chain or row for is warned about and not offered. |
 | `bind.agents.<id>.usage` | `connect` (this deployment reaches the agent over its chain), `listen` (this deployment hosts it), or both. Omitted, it is `bind.usage`, else `connect`. It must be within the `usage` of every row of the chain. |
 | `bind.agents.<id>.params` | Overrides of a row's params for that agent: row name to `{param: value}`. A string value may hold `{agent}`. |
 | `bind.agents.<id>.llm` | That agent's llm stack, instead of `bind.llm`. `{stack: NAME}`. |
 | `bind.agents.<id>.tools` | That agent's tool stack, instead of `bind.tools`. `{stack: NAME}`. |
-| `bind.events` | Application row names of observability sinks this deployment uses. Each row adds the plugin its `protocol` names and gives it the row's own settings (not `url`, `secret_env` or the other endpoint keys). Native `events.jsonl` still records. `--no-events` and an explicit `--events-format` replace the set. |
+| `bind.events` | Application row names of observability sinks this deployment uses. Each row adds the plugin its `protocol` names and gives it the row's own settings (not `url`, `secret` or the other endpoint keys). Native `events.jsonl` still records. `--no-events` and an explicit `--events-format` replace the set. |
 | `bind.llm` | `{stack: NAME}` naming a `kind: Stack` infra row. Default llm stack for every agent that omits its own. Those layers wrap llm calls the way `bind.agent_comm` wraps send. |
 | `bind.tools` | `{stack: NAME}` naming a `kind: Stack` infra row. Default wrap layers (retry, impair) for every agent that omits its own. `http` and `mcp` belong on the tool-server row (`protocol: mcp`), not this stack. |
 
@@ -205,7 +205,7 @@ on every row of its chain, whether or not the row uses `{agent}`. `local-group` 
 `slim` name an agent `<identity>/<agent_id>`, so the id is one name part: letters,
 digits, `.`, `_` and `-`. `slim` is stricter: neither the identity's service nor the
 agent id may contain `.`, so `x.y` is refused on a `slim` row and accepted on a
-`local-group` or `http` row. `http`, `a2a` and `a2a-framing` name nothing and accept
+`local-group` or `http` row. `http`, `a2a` and `a2a-rpc` name nothing and accept
 any id that fits the url grammar where `{agent}` is used. A refused id is one line:
 `Flavour bind: agent 'x.y' cannot ride row 'desk-node' (layer 'slim'): SLIM agent id
 cannot contain '.': 'x.y'`.

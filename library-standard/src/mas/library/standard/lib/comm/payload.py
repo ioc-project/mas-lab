@@ -73,6 +73,20 @@ def label_untrusted_peer(text: str, *, sender: str, intent: str = "") -> str:
     return f"{head}]\n{text}"
 
 
+_LABEL_HEAD = "[untrusted peer message from "
+
+
+def strip_peer_label(text: str) -> str:
+    """The text without a peer label it already carries: a receiver labels from what the transport says, so a
+    label the sender wrote (naming someone else) is not kept."""
+    while text.startswith(_LABEL_HEAD):
+        head, sep, rest = text.partition("]\n")
+        if not sep:
+            break
+        text = rest
+    return text
+
+
 def inbound_payload(text: str, *, sender: str, intent: str) -> str:
     if intent in UNTRUSTED_INTENTS:
         return label_untrusted_peer(text, sender=sender, intent=intent)

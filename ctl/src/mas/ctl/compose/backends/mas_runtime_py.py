@@ -36,14 +36,14 @@ class MasRuntimePyKernelBackend:
         agent_manifest: dict | None = None
         manifest_dir = bind.mas_base_dir or Path.cwd()
         if manifest_path:
-            import yaml
-
             mp = Path(manifest_path)
             if not mp.is_absolute():
                 base = bind.mas_base_dir or Path.cwd()
                 mp = (base / mp).resolve()
             if mp.is_file():
-                agent_manifest = yaml.safe_load(mp.read_text(encoding="utf-8"))
+                from mas.runtime.secrets import load_checked_document
+
+                agent_manifest = load_checked_document(mp)
                 manifest_dir = mp.parent
                 if agent_manifest:
                     from mas.ctl.manifest.mas_agent_merge import apply_loaded_agent_patch
@@ -58,15 +58,16 @@ class MasRuntimePyKernelBackend:
                         agent_patches=patches,
                         mas_config=mas_config,
                     )
-                    # Make MAS topology available inside per-agent spec for
-                    # runtime design-pattern plugins that are deterministic and
-                    # infer participant routing from workflow/agency metadata.
+                    # The runtime reads an agent's own next hops (`spec.communication.peers`), not the MAS
+                    # workflow, so a design pattern that sends (deterministic_parallel, ...) finds its peers.
                     if isinstance(mas_config, dict):
                         mas_spec = mas_config.get("spec") if isinstance(mas_config.get("spec"), dict) else mas_config
                         if isinstance(mas_spec, dict):
                             wf = mas_spec.get("workflow")
                             if isinstance(wf, dict):
-                                agent_manifest.setdefault("spec", {})["workflow"] = dict(wf)
+                                from mas.ctl.manifest.mas_agent_merge import compile_agent_spec
+
+                                compile_agent_spec(agent_manifest, wf, agent_id=agent_id)
                             agency = mas_spec.get("agency")
                             if isinstance(agency, dict) and isinstance(agency.get("agents"), list):
                                 agent_manifest.setdefault("spec", {})["agency"] = {
@@ -90,6 +91,7 @@ class MasRuntimePyKernelBackend:
                 resolved_infra=self._infra or ResolvedInfra(),
                 parent_default_model=parent_model,
                 experiment_default_model=bind.experiment_default_model,
+                model_override=bind.model_override,
                 experiment_model_slots=bind.experiment_model_slots,
                 parent_spec=mas_config if isinstance(mas_config, dict) else None,
                 hitl_contract=hitl_contract_for_mode(bind.hitl_mode),

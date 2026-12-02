@@ -195,3 +195,28 @@ def test_skill_command_activating_twice_does_not_duplicate_injected_content(
     injections = [c for c in ctx.injected_context if "Body text" in c]
     assert len(injections) == 1
     assert any("already in context" in msg.lower() for msg in display.system_messages)
+
+
+def test_a_skill_after_a_steer_survives_a_reset_and_a_restore_without_doubling_either(tmp_path: Path) -> None:
+    """/skill text is kept context: /reset keeps it and a checkpoint saves it. It used to re-capture the baseline,
+    which put an earlier /steer text into the baseline, so a restore added that text a second time."""
+    from mas.runtime.schema.egress import RequestCtxAssembly
+
+    reset_working_memory_registry()
+    display = _CapturingDisplay()
+    controller = _controller(session_id="session-skill-kept", display=display)
+    ctx = controller.instance.driver.ctx
+    ctx.injected_context.append("[role] manifest")
+    ctx.capture_baseline()  # what the bootstrap does once the manifest context is built
+    ctx.skill_registry = _registry_with_skill(tmp_path, "my-skill")
+    ctx.skill_session_state = SkillSessionState()
+    ctx.complete(RequestCtxAssembly(collect_id="1", operator_context="steer: now"))
+
+    controller.run_turn("/skill my-skill", auto_hitl=False)
+    ctx.after_restore()  # what a backtrack or a load does after it applied the saved fields
+
+    assert ctx.injected_context.count("steer: now") == 1
+    assert len([c for c in ctx.injected_context if "Body text" in c]) == 1
+    ctx.reset_conversation()
+    assert "steer: now" not in ctx.injected_context  # /reset drops the steer ...
+    assert len([c for c in ctx.injected_context if "Body text" in c]) == 1  # ... and keeps the skill

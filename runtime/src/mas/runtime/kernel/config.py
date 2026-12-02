@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from mas.runtime.agent_defaults import default_pattern_plugin_id
 from mas.runtime.schema.governance import GovIngressProfile, GovPolicyProfile
 from mas.runtime.spec.defaults import DEFAULT_ENGINE_QUEUE_DEPTH, DEFAULT_MAX_AUTO_STEPS
+from mas.runtime.state.registry import StateRegistry
 
 if TYPE_CHECKING:
     from mas.runtime.boundary.gov.policy_engine import GovernancePolicyEngine
@@ -27,6 +28,9 @@ class KernelConfig:
     hitl_on_tool_result: bool = False
     hitl_once_per_turn: bool = False
     egress_governance_plugin: object | None = field(default=None, compare=False)
+    # Call ceilings of the agent's own spec (``spec.budget``), outside the governance chain: they
+    # keep applying with governance off and do not replace the default policy. See AdmissionPolicy.
+    admission_plugins: tuple = field(default=(), compare=False)
     enable_memory_egress: bool = False
     enable_transport_egress: bool = False
     max_cot_pass: int = 1
@@ -57,3 +61,38 @@ class KernelConfig:
     # Optional sink: Session.on_governance_decision. compare=False so tests
     # constructing KernelConfig() still match. Called after authorize/validate.
     on_decision_snapshot: Any | None = field(default=None, compare=False, repr=False)
+    # Named maps for this session. The kernel owns them; plugins read through view().
+    state: StateRegistry = field(default_factory=StateRegistry, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        from mas.runtime.boundary.gov.ingress_chain import RegisteredIngressPlugin
+        from mas.runtime.state.accounting import ensure_accounting
+        from mas.runtime.state.permits import ensure_permits
+
+        ensure_accounting(self.state)
+        ensure_permits(self.state)
+        self._bind_governance(self.egress_governance_plugin)
+        for entry in self.ingress_governance_plugins:
+            if isinstance(entry, RegisteredIngressPlugin):
+                self._bind_governance(entry.plugin)
+
+    def _bind_governance(self, plugin: object | None) -> None:
+        """Declare the map of each Stateful governance plugin; a second instance of a plugin gets a numbered name."""
+        from mas.runtime.boundary.gov.plugin import GovernancePluginChain
+        from mas.runtime.state.fields import Stateful
+        from mas.runtime.state.registry import plugin_map_name
+
+        if isinstance(plugin, GovernancePluginChain):
+            for child in plugin.plugins:
+                self._bind_governance(child)
+            return
+        if not isinstance(plugin, Stateful):
+            return
+        instance, number = "", 1
+        while True:
+            name = plugin_map_name(plugin.plugin_id, agent_id=self.agent_id, instance=instance)
+            if not self.state.has(name) or self.state.owned(name) is plugin.state:
+                break
+            number += 1
+            instance = str(number)
+        plugin.declare_into(self.state, agent_id=self.agent_id, kind="governance", instance=instance)

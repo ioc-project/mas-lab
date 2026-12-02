@@ -49,6 +49,12 @@ multithreaded and multiprocess workers cannot DDoS the provider.
 | `timeout_s` | `300` | Wait for a slot before `TimeoutError`. |
 | `state_path` | `$XDG_CACHE_HOME/mas/llm_scheduler.json` | Shared JSON + sibling `.lock`. Unix uses `flock`; Windows is process-local. Crashed holders drop when the pid dies. Waiters raise `TimeoutError` after `timeout_s`. |
 
+A refused call (HTTP 429 / rate limit, or a call the retry layer already
+re-issued) lowers the in-flight cap; a clean call raises it back toward
+`max_in_flight`. A streak of refusals pauses the bucket for `cooldown_s`.
+That is what a gateway or load balancer sees. `retries: 0` on the retry
+layer turns the same refusal into a classified failure of the call.
+
 `keys` chooses the policy grain:
 
 | `keys` | Effect |
@@ -96,7 +102,7 @@ mas-ctl chat agent.yaml \
   --infra-ref standard:openai
 ```
 
-Env overrides (last resort, same as other `MAS_LLM_*` knobs). Only the `mas-ctl` and `mas-lab` entry points read these variables. They hand the values to the scheduler as explicit overrides (`mas.runtime.engine.llm_scheduler.install_overrides`), which win over the step's `params`. The runtime and the plugin never read the environment; a host that embeds the runtime calls `install_overrides` itself:
+Env overrides (last resort, same as other `MAS_LLM_*` knobs). Only the `mas-ctl` and `mas-lab` entry points read these variables. They hand the values to the scheduler as explicit overrides (`mas.library.standard.lib.llm_scheduler.install_overrides`), which win over the step's `params`. The runtime and the plugin never read the environment; a host that embeds the runtime calls `install_overrides` itself:
 
 | Variable | Overrides |
 | --- | --- |
@@ -115,4 +121,4 @@ Env overrides (last resort, same as other `MAS_LLM_*` knobs). Only the `mas-ctl`
 - [Infra manifests](infra.md)
 - Plugin: `mas.library.standard.plugins.infra.llm_scheduler.LlmSchedulerMiddleware`
 - Params schema: [`infra-llm-scheduler-params.schema.yaml`](../schemas/runtime/fragments/infra-llm-scheduler-params.schema.yaml)
-- Store: `mas.runtime.engine.llm_scheduler`
+- Store: `mas.library.standard.lib.llm_scheduler` (library-standard, next to the plugin)

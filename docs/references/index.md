@@ -59,12 +59,14 @@ The execution kernel, contracts, and plugins (`mas-runtime`, `mas-ctl`).
 |-------|-----------|
 | Runtime manifests (Agent, MAS, overlay) | [Manifest fields](../manifests/runtime.md) |
 | Context window, summarization, pinned prompt parts, cache and token usage | [Context management](context-management.md) |
+| Image and file parts on messages, the media store, and which layers map them | [multimodal.md](multimodal.md) |
 | Reliability (retries, circuit, `error_policy`, logging) | [reliability.md](reliability.md) |
 | Hardening: the production posture and its named checks | [hardening.md](hardening.md) |
 | LLM response cache (`llm_cache` infra middleware) | [llm-cache.md](llm-cache.md) |
 | Communication headers | [comm-headers.md](comm-headers.md) |
 | Communication stack | [comm-stack.md](comm-stack.md) |
 | Agent loop (front or drive another harness) | [agent-loop.md](agent-loop.md) |
+| Agent inbox and activation | [inbox.md](inbox.md) |
 | Contracts & Mealy envelope | [Contracts](contracts.md) · [runtime package docs](runtime.md) |
 | Thin waist (plugin vs catalog) | [thin-waist.md](thin-waist.md) |
 | Snapshots vs checkpoints | [snapshots.md](snapshots.md) |

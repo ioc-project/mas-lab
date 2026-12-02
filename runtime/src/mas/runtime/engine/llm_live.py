@@ -18,7 +18,6 @@ from mas.runtime.boundary.context.assemble import (
     has_tool_results,
     llm_request_tools,
 )
-from mas.runtime.boundary.gov.budget import BudgetTracker, budget_from_manifest
 from mas.runtime.engine.exchange_preview import ExchangeSnapshot, format_exchange_snapshot, tool_def_names
 from mas.runtime.engine.llm_output_limits import (
     OutputLimits,
@@ -168,7 +167,6 @@ class LiveLlmEngine(Lifecycle):
     ctx: AutoCtxAssembler | None = None
     manifest: dict | None = None
     api_base: str = "https://api.openai.com/v1"
-    api_key_env: str = "OPENAI_API_KEY"
     model: str = "gpt-4o-mini"
     temperature: float = 0.7
     # None sends no limit (server default). Reasoning models bill thinking
@@ -194,11 +192,11 @@ class LiveLlmEngine(Lifecycle):
     delegation_peer_descriptions: dict[str, str] | None = None
     tool_provider: Any | None = None
     llm_provider: Any | None = None
+    kernel_config: Any | None = field(default=None, repr=False)
     _pending_tool: str = field(default="", init=False)
     _pending_tool_args: dict[str, Any] = field(default_factory=dict, init=False)
     _pending_tools_by_cid: dict[int, tuple[str, dict[str, Any]]] = field(default_factory=dict, init=False)
     _offered_tool_names: list[str] = field(default_factory=list, init=False)
-    _budget: BudgetTracker = field(default_factory=BudgetTracker, init=False)
     _model_access: Any | None = field(default=None, init=False)
     _infra_stack: Any = field(default=None, init=False, repr=False)
     _tool_stack: Any = field(default=None, init=False, repr=False)
@@ -238,7 +236,6 @@ class LiveLlmEngine(Lifecycle):
         self.max_tokens = self.output_limits.max_tokens
         if self.extra_body is None:
             self.extra_body = extra_from_manifest(self.manifest, model=self.model)
-        self._budget = budget_from_manifest(self.manifest)
         spec = ((self.manifest or {}).get("spec") or {}) if isinstance(self.manifest, dict) else {}
         if self.llm_provider is None:
             self.llm_provider = self._default_llm_provider()
@@ -385,7 +382,6 @@ class LiveLlmEngine(Lifecycle):
 
         proxy = dict(self.llm_proxy or {})
         proxy.setdefault("api_base", self.api_base)
-        proxy.setdefault("api_key_env", self.api_key_env)
         if self.http_timeout is not None:
             proxy.setdefault("timeout", self.http_timeout)
         return llm_provider_from_infra(
@@ -414,11 +410,29 @@ class LiveLlmEngine(Lifecycle):
         self._pending_tools_by_cid.clear()
         self._offered_tool_names = []
 
+    def _ceiling_refusal(self, op: str, cid: int) -> str | None:
+        """The reason a call is over a ceiling (``spec.budget`` or a governance plugin's), or ``None``."""
+        config = self.kernel_config
+        if config is None:
+            return None
+        from mas.runtime.boundary.gov.plugin import admission_refusal
+
+        return admission_refusal(config, op, cid)
+
+    def _admit_internal_llm(self) -> str | None:
+        """Admit and count a completion that does not go through the chokepoint. Returns the refusal, or ``None``."""
+        config = self.kernel_config
+        if config is None:
+            return None
+        from mas.runtime.boundary.gov.plugin import admit_internal_llm
+
+        return admit_internal_llm(config)
+
     async def asummarize_messages(self, messages: list[dict[str, Any]], *, model: str | None = None) -> str:
         """One-off chat completion. The summarizer plugin builds the prompt."""
-        if not self._budget.allow_llm():
-            raise RuntimeError("history summarizer: LLM call budget exceeded (spec.budget.max_llm_calls)")
-        self._budget.note_llm()
+        refusal = self._admit_internal_llm()
+        if refusal is not None:
+            raise RuntimeError(f"history summarizer: {refusal}")
         use_model = (model or self.model or "").strip() or self.model
         logger.info(
             "history summarizer: completing %d message(s) model=%s%s",
@@ -429,8 +443,10 @@ class LiveLlmEngine(Lifecycle):
         message, _retries = await self._acomplete_with_truncation_policy(
             messages, tools=None, temperature=0.0, model=use_model
         )
-        content = message.get("content") if isinstance(message, dict) else getattr(message, "content", "")
-        return str(content or "").strip()
+        content = message.get("content") if isinstance(message, dict) else ""
+        from mas.runtime.contracts.content_types import text_of
+
+        return text_of(content).strip()
 
     async def aexchange_snapshot(self, op: str, *, correlation_id: int = 0) -> ExchangeSnapshot:
         """Structured outbound LLM payload or pending tool call. Not a display string.
@@ -483,13 +499,12 @@ class LiveLlmEngine(Lifecycle):
     def _begin_tool_call(self, io: InvokeEngineIo) -> contextvars.Token[InFlightTool | None] | None:
         if io.op != "TOOL_CALL":
             return None
-        if not self._budget.allow_tool():
+        if self._ceiling_refusal("TOOL_CALL", io.correlation_id) is not None:
             return None
         if self._in_flight() is not None:
             return None
-        self._budget.note_tool()
         name, arguments = self._take_pending_tool(io.correlation_id)
-        return IN_FLIGHT_TOOL.set(InFlightTool(owner=id(self), name=name, arguments=arguments))
+        return IN_FLIGHT_TOOL.set(InFlightTool(owner=id(self), name=name, arguments=arguments, call=io.correlation_id))
 
     def _tool_failure_return(self, io: InvokeEngineIo, exc: BaseException) -> EngineIoReturn:
         classified = (
@@ -534,14 +549,14 @@ class LiveLlmEngine(Lifecycle):
         if io.op == "TOOL_CALL":
             pending = self._in_flight()
             if pending is None:
-                if not self._budget.allow_tool():
+                refusal = self._ceiling_refusal("TOOL_CALL", io.correlation_id)
+                if refusal is not None:
                     return EngineIoReturn(
                         correlation_id=io.correlation_id,
                         response_kind="ERROR",
                         next_step="STOP",
-                        text="Budget exceeded: max tool calls reached.",
+                        text=refusal,
                     )
-                self._budget.note_tool()
                 tool, args = self._take_pending_tool(io.correlation_id)
             else:
                 tool, args = pending.name, pending.arguments
@@ -613,14 +628,14 @@ class LiveLlmEngine(Lifecycle):
         )
 
     async def _allm_call(self, io: InvokeEngineIo) -> EngineIoReturn:
-        if not self._budget.allow_llm():
+        refusal = self._ceiling_refusal("LLM_CALL", io.correlation_id)
+        if refusal is not None:
             return EngineIoReturn(
                 correlation_id=io.correlation_id,
                 response_kind="ERROR",
                 next_step="STOP",
-                text="Budget exceeded: max LLM calls reached.",
+                text=refusal,
             )
-        self._budget.note_llm()
         if self.ctx is not None:
             self.ctx._assembly_correlation_id = io.correlation_id
         tool_defs = self._tool_defs()
@@ -695,7 +710,7 @@ class LiveLlmEngine(Lifecycle):
         usage = message.get("usage")
         while message.get("finish_reason") == "length" and policy.action == "escalate" and retries < policy.retries:
             nxt = limits.escalated((message.get("usage") or {}).get("completion_tokens"))
-            if nxt is None or not self._budget.allow_llm():
+            if nxt is None or self._admit_internal_llm() is not None:
                 break
             logger.warning(
                 "LLM completion truncated (model=%s, max tokens=%s); retrying with %d",
@@ -703,7 +718,6 @@ class LiveLlmEngine(Lifecycle):
                 limits.budget,
                 nxt,
             )
-            self._budget.note_llm()
             retries += 1
             limits = limits.with_budget(nxt)
             message = await self._achat_completion(messages, **{**call_kwargs, "limits": limits})
@@ -794,7 +808,9 @@ class LiveLlmEngine(Lifecycle):
                 pricing=pricing or {},
             )
 
-        text = str(message.get("content") or "").strip()
+        from mas.runtime.contracts.content_types import text_of
+
+        text = text_of(message.get("content")).strip()
         return EngineIoReturn(
             correlation_id=io.correlation_id,
             response_kind="MODEL_TEXT",
@@ -887,8 +903,11 @@ class LiveLlmEngine(Lifecycle):
         provider = self.llm_provider
         if provider is None:
             raise RuntimeError("no LLM provider configured")
-        on_chunk = getattr(self.ctx, "on_stream_chunk", None) if self.ctx is not None else None
+        on_chunk = self.ctx.on_stream_chunk if self.ctx is not None else None
         use_model = (model or self.model or "").strip() or self.model
+        from mas.runtime.contracts.content_types import check_messages_modalities
+
+        check_messages_modalities(use_model, messages)
         kwargs: dict[str, Any] = {
             "model": use_model,
             "messages": messages,
@@ -907,15 +926,12 @@ class LiveLlmEngine(Lifecycle):
         if api_key is not None:
             kwargs["api_key"] = api_key
         kwargs = {k: v for k, v in kwargs.items() if v is not None}
-        if not hasattr(provider, "achat_completion"):
-            raise RuntimeError(
-                f"LLM provider {type(provider).__name__} has no achat_completion "
-                "(async twin of chat_completion is required; worker-thread fallback is not supported)"
-            )
-        stream_iter = getattr(provider, "achat_completion_stream", None)
+        from mas.runtime.registry.llm_provider_protocol import completion_stream
+
+        stream_iter = completion_stream(provider)
         # ainvoke is the cancellable path. Stream when the provider can, so
         # cancel lands between tokens and append_partial has a prefix to keep.
-        if callable(stream_iter):
+        if stream_iter is not None:
             kwargs["stream"] = True
             return await self._achat_completion_streamed(stream_iter, kwargs)
         return await provider.achat_completion(**kwargs)
@@ -950,9 +966,7 @@ class LiveLlmEngine(Lifecycle):
         return {"role": "assistant", "content": "".join(parts), "finish_reason": "stop"}
 
     def _emit_llm_delta(self, text: str) -> None:
-        session_id = ""
-        if self.ctx is not None:
-            session_id = str(getattr(self.ctx, "session_id", "") or "")
+        session_id = str(self.ctx.session_id or "") if self.ctx is not None else ""
         if session_id:
             from mas.runtime.engine.inflight_llm import append_partial
 

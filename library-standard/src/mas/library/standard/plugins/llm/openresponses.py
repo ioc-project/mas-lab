@@ -22,13 +22,18 @@ from mas.library.standard.plugins.llm.http_protocol import (
     araise_for_status,
     catalog_supports,
     normalize_usage,
+    prompt_cache_retention_wire,
     sampling_value,
 )
+from mas.library.standard.plugins.llm.media import openresponses_text, openresponses_user_parts
 from mas.library.standard.plugins.llm.structured import apply_structured_result, schema_from_format
 from mas.library.standard.plugins.llm.thinking import thinking_off, wants_thinking
+from mas.runtime.contracts.content_types import MediaStore, has_media
 from mas.runtime.engine.llm_reasoning import ReasoningSettings, sanitize_assistant_message
 from mas.runtime.engine.llm_request import apply_sampling_payload, merge_extra_body, sampling_settings_from_entry
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
+from mas.runtime.reliability.classify import provider_failure
+from mas.runtime.secrets.ref import SecretRef
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +49,7 @@ class OpenResponsesLLMProvider(HttpLlmProtocol):
     provider_id = "openresponses"
     kind = "openresponses"
     default_api_base = "https://api.openai.com/v1"
-    default_api_key_env = "OPENAI_API_KEY"
+    default_secret = SecretRef(name="openresponses")
 
     def _build_chat_request(
         self,
@@ -54,7 +59,6 @@ class OpenResponsesLLMProvider(HttpLlmProtocol):
         tools: list[dict[str, Any]] | None,
         temperature: float,
         max_tokens: int | None,
-        api_key: str,
         reasoning: ReasoningSettings,
         max_completion_tokens: int | None = None,
         extra_body: dict[str, Any] | None = None,
@@ -67,7 +71,7 @@ class OpenResponsesLLMProvider(HttpLlmProtocol):
     ) -> tuple[str, dict[str, Any], dict[str, str], dict[str, Any] | None]:
         del temperature  # the call's default 0.7 is not a choice; only `sampling` is sent
         url = self.api_base.rstrip("/") + "/responses"
-        instructions, items = _input_items(messages, replay=not thinking_off(reasoning))
+        instructions, items = _input_items(messages, replay=not thinking_off(reasoning), media_store=self.media_store)
         payload: dict[str, Any] = {"model": model, "input": items, "store": False}
         if instructions:
             payload["instructions"] = instructions
@@ -86,7 +90,7 @@ class OpenResponsesLLMProvider(HttpLlmProtocol):
                 if sampling.get(name) is not None and catalog_supports(model, name):
                     payload[name] = sampling[name]
         if "prompt_cache_retention" in payload:
-            payload["prompt_cache_retention"] = _retention(payload["prompt_cache_retention"])
+            payload["prompt_cache_retention"] = prompt_cache_retention_wire(payload["prompt_cache_retention"])
         settings = _reasoning(reasoning)
         if settings:
             payload["reasoning"] = settings
@@ -104,11 +108,11 @@ class OpenResponsesLLMProvider(HttpLlmProtocol):
         choice = _tool_choice(tool_choice) if mapped_tools else None
         if choice:
             payload["tool_choice"] = choice
-        extra = merge_extra_body(getattr(self, "extra_body", None), extra_body)
+        extra = merge_extra_body(self.extra_body, extra_body)
         if extra:
             payload.update(extra)
         payload.pop("response_format", None)
-        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+        headers = {**self._key_headers(), "Content-Type": "application/json"}
         if extra_headers:
             headers.update({str(k): str(v) for k, v in extra_headers.items()})
         query = {str(k): v for k, v in extra_query.items()} if extra_query else None
@@ -179,11 +183,6 @@ class OpenResponsesLLMProvider(HttpLlmProtocol):
         return _message(final, reasoning)
 
 
-def _retention(value: Any) -> str:
-    """``in_memory`` or ``24h`` (``5m`` is the first, ``1h`` the second)."""
-    return "in_memory" if str(value) in {"in_memory", "5m"} else "24h"
-
-
 def _reasoning(reasoning: ReasoningSettings) -> dict[str, Any]:
     """The Open Responses ``reasoning`` object: effort, mode, and a summary when the spec keeps the thoughts."""
     out: dict[str, Any] = {}
@@ -199,25 +198,18 @@ def _reasoning(reasoning: ReasoningSettings) -> dict[str, Any]:
     return out
 
 
-def _text_of(content: Any) -> str:
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return "".join(
-            str(part.get("text") or "")
-            for part in content
-            if isinstance(part, dict) and part.get("type") in {None, "text", "input_text", "output_text"}
-        )
-    return "" if content is None else str(content)
-
-
-def _input_items(messages: list[dict[str, Any]], *, replay: bool = True) -> tuple[str, list[dict[str, Any]]]:
+def _input_items(
+    messages: list[dict[str, Any]],
+    *,
+    replay: bool = True,
+    media_store: MediaStore | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
     """``(instructions, input items)`` for the history: system turns become ``instructions``."""
     system_parts: list[str] = []
     items: list[dict[str, Any]] = []
     for raw in messages:
         role = str(raw.get("role") or "")
-        text = _text_of(raw.get("content"))
+        text = openresponses_text(raw.get("content"))
         if role in {"system", "developer"}:
             if text:
                 system_parts.append(text)
@@ -248,8 +240,10 @@ def _input_items(messages: list[dict[str, Any]], *, replay: bool = True) -> tupl
                         "arguments": str(fn.get("arguments") or "{}"),
                     }
                 )
-        elif text.strip():
-            items.append({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]})
+        elif has_media(raw.get("content")) or text.strip():
+            parts = openresponses_user_parts(raw.get("content"), media_store)
+            if parts:
+                items.append({"type": "message", "role": "user", "content": parts})
     return "\n".join(system_parts), items
 
 
@@ -373,22 +367,13 @@ def _message(data: dict[str, Any], reasoning: ReasoningSettings) -> dict[str, An
     return sanitize_assistant_message(message, exclude=reasoning.exclude)
 
 
-_TRANSIENT_CODES = frozenset({"server_error", "rate_limit_exceeded", "overloaded", "timeout"})
-
-
 def _response_error(err: dict[str, Any]) -> ClassifiedFailure:
-    code = str(err.get("code") or "response_failed")
-    return ClassifiedFailure(
-        f"Open Responses call failed: {code}: {err.get('message') or 'no detail'}",
-        failure_class=FailureClass.TRANSIENT if code in _TRANSIENT_CODES else FailureClass.APPLICATION,
-        code=code,
-    )
+    return provider_failure("Open Responses", error=err)
 
 
 def _stream_error(event: dict[str, Any]) -> ClassifiedFailure:
     """An in-stream ``error`` event: the HTTP status was 200, the answer is not usable."""
-    err = event.get("error") if isinstance(event.get("error"), dict) else event
-    return _response_error({"code": err.get("code"), "message": err.get("message")})
+    return _response_error(event.get("error") if isinstance(event.get("error"), dict) else event)
 
 
 def _sse_event(raw_line: Any) -> dict[str, Any] | None:

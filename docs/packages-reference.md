@@ -17,7 +17,7 @@
 | `mas-lab-library-eval`         | Libraries     | Evaluation and quality metrics library for MAS Lab — MCE integration.                                   | —                     |
 | `mas-lab-library-lab`          | Libraries     | MAS Lab provider library with public eval plugins.                                                      | —                     |
 | `mas-lab-library-samples`      | Libraries     | Community-contributed MAS sample apps, datasets, and tools.                                             | —                     |
-| `mas-lab-library-ioa`          | Libraries     | MCP client/server bridge, A2A agent_comm / agent_expose, and SLIM, HTTP and A2A framing stack layers.   | `mas-mcp`, `mas-slim` |
+| `mas-lab-library-ioa`          | Libraries     | MCP client/server bridge, A2A agent_comm / agent_expose, and SLIM, HTTP and A2A-over-SLIM stack layers. | `mas-mcp`, `mas-slim` |
 | `mas-lab-library-telemetry`    | Libraries     | MAS Lab native-events → OTel conversion, span contracts/verification, and OTLP collector serialization. | —                     |
 | `mas-lab-library-kg`           | Libraries     | MAS Lab trace normalization and knowledge-graph validation algorithms.                                  | —                     |
 ---
@@ -306,7 +306,7 @@ uv pip install mas-lab-library-samples  # PyPI
 ### `mas-lab-library-ioa`
 **Install path:** `library-ioa`  
 **Layer:** Libraries  
-MCP client/server bridge, A2A agent_comm / agent_expose, and SLIM, HTTP and A2A framing stack layers.
+MCP client/server bridge, A2A agent_comm / agent_expose, and SLIM, HTTP and A2A-over-SLIM stack layers.
 
 ```bash
 uv pip install -e library-ioa  # source
@@ -317,12 +317,12 @@ uv pip install "mas-lab-library-ioa[all]"  # PyPI, all extras
 
 **Optional extras:**
 
-| Extra      | Packages / features     |
-| ---------- | ----------------------- |
-| `cli`      | `mcp[cli]`              |
-| `all`      | `mcp[cli]`              |
-| `slim`     | `slim-bindings>=2.2,<3` |
-| `a2a-grpc` | `a2a-sdk[grpc]>=1.1.5`  |
+| Extra      | Packages / features                         |
+| ---------- | ------------------------------------------- |
+| `cli`      | `mcp[cli]`                                  |
+| `all`      | `mcp[cli]`                                  |
+| `slim`     | `slim-bindings>=3.3.6,<4`, `slima2a==0.9.3` |
+| `a2a-grpc` | `a2a-sdk[grpc]>=1.1.5`                      |
 
 **CLI commands:**
 
@@ -347,15 +347,14 @@ uv pip install "mas-lab-library-telemetry[all]"  # PyPI, all extras
 
 **Optional extras:**
 
-| Extra        | Packages / features                                                                                                                                                                                                  |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `convert`    | `opentelemetry-sdk>=1.20`, `opentelemetry-exporter-otlp-proto-http>=1.20`, `ioa-observe-sdk>=1.1.2`                                                                                                                  |
-| `observe`    | `ioa-observe-sdk>=1.1.2`                                                                                                                                                                                             |
-| `verify`     | `pyyaml>=6.0.0`, `jsonschema>=4.0.0`                                                                                                                                                                                 |
-| `clickhouse` | `clickhouse-connect>=0.7`                                                                                                                                                                                            |
-| `bench`      | `mas-lab-component-bench`, `click>=8.0`                                                                                                                                                                              |
-| `dev`        | `pytest>=7.0`, `pytest-cov>=4.0`, `opentelemetry-sdk>=1.20`, `ioa-observe-sdk>=1.1.2`, `pyyaml>=6.0.0`, `jsonschema>=4.0.0`, `click>=8.0`, `opentelemetry-exporter-otlp-proto-http>=1.20`, `mas-lab-component-bench` |
-| `all`        | `mas-lab-library-telemetry[dev,bench,clickhouse]`                                                                                                                                                                    |
+| Extra     | Packages / features                                                                                                                                                                                                  |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `convert` | `opentelemetry-sdk>=1.20`, `opentelemetry-exporter-otlp-proto-http>=1.20`, `ioa-observe-sdk>=1.1.2`                                                                                                                  |
+| `observe` | `ioa-observe-sdk>=1.1.2`                                                                                                                                                                                             |
+| `verify`  | `pyyaml>=6.0.0`, `jsonschema>=4.0.0`                                                                                                                                                                                 |
+| `bench`   | `mas-lab-component-bench`, `click>=8.0`                                                                                                                                                                              |
+| `dev`     | `pytest>=7.0`, `pytest-cov>=4.0`, `opentelemetry-sdk>=1.20`, `ioa-observe-sdk>=1.1.2`, `pyyaml>=6.0.0`, `jsonschema>=4.0.0`, `click>=8.0`, `opentelemetry-exporter-otlp-proto-http>=1.20`, `mas-lab-component-bench` |
+| `all`     | `mas-lab-library-telemetry[dev,bench]`                                                                                                                                                                               |
 
 **Python entry point `mas.runtime.manifest_libraries`:** this package advertises 1 discoverable item(s) so the runtime can load `runtime.manifest_libraries` without a hard-coded path.
 

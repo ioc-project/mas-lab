@@ -16,7 +16,9 @@ mas-lab telemetry dump [OPTIONS]
 
 ## DESCRIPTION
 
-Fetch a session (or trace) from ClickHouse `otel_traces` to JSONL. Requires the `[clickhouse]` extra. Same `clickhouse_dump` step as `telemetry:dump-session`.
+Fetch a session (or trace) from ClickHouse `otel_traces` to JSONL. Same `clickhouse_dump` step as `telemetry:dump-session`.
+
+The ClickHouse password is the `clickhouse` secret: `mas-ctl secrets set clickhouse`.
 
 ## OPTIONS
 
@@ -26,13 +28,12 @@ Fetch a session (or trace) from ClickHouse `otel_traces` to JSONL. Requires the 
 | `--by` | Query key: 'session' → ClickHouse session_id column, 'run' → SpanAttributes['mas.run.id'], 'trace' → TraceId column (hex, with or without 0x prefix). |
 | `--app-name` | Optional ServiceName filter. |
 | `-o`, `--output` | Output file path for otel_sdk_spans.jsonl. |
-| `--host` | ClickHouse host (overrides config/env). |
+| `--host` | ClickHouse host. |
 | `--port` | ClickHouse HTTP port. |
 | `--user` | ClickHouse user. |
-| `--password` | ClickHouse password. |
 | `--database` | ClickHouse database. |
 | `--table` | OTel traces table. |
-| `--json-output` | Print summary as JSON. |
+| `--json-output` | Print result as JSON. |
 
 ## PIPELINE
 

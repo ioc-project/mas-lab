@@ -48,7 +48,7 @@ collect_tools
   -> ToolContract.list_tools()
 
 execute_tool
-  -> BudgetTracker.allow_tool()
+  -> budget@v1 (accounting map)
   -> ToolContract.call_tool()
   -> RecorderContract.emit()
 ```

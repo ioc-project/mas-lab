@@ -32,6 +32,7 @@ from mas.ctl.executor.subagent_spawner import wire_subagent_spawning
 from mas.ctl.infra.bind import BindError, bind_session, flavour_spec_of
 from mas.ctl.infra.identities import agency_ids, declared_entry_id
 from mas.ctl.infra.resolve import resolve_infra_refs
+from mas.ctl.manifest.agency_groups import group_members
 from mas.ctl.paths import OverlayRefEntry, resolve_overlay_ref_entries
 from mas.ctl.session.bootstrap import InstantiationOptions, hitl_contract_for_mode, instantiate_runtime
 from mas.ctl.session.controller import ConversationConfig, SessionController, close_observability
@@ -110,10 +111,10 @@ def _memory_seeds_from_run_input(
 
 
 def _manifest_kind_on_disk(spec_path: Path) -> str:
-    from mas.runtime.spec.source import load_yaml_mapping
+    from mas.runtime.secrets import load_checked_document
 
     try:
-        doc = load_yaml_mapping(spec_path)
+        doc = load_checked_document(spec_path)
     except (FileNotFoundError, OSError):
         return ""
     return manifest_kind(doc or {})
@@ -137,6 +138,9 @@ def bench_obs_config(
 
     agent_id = agent_manifest_label(manifest, manifest_path)
     entry_id = declared_entry_id(mas_config) if mas_config else agent_id
+    groups = None
+    if mas_config:
+        groups = group_members(mas_config)
     obs_cfg = resolve_observability_config(
         events=True,
         events_file=str(events_path),
@@ -147,6 +151,7 @@ def bench_obs_config(
         manifest=manifest,
         flavour_spec=flavour_spec_of(flavour) if flavour else None,
         entry_id=entry_id,
+        groups=groups,
     )
     return events_path, obs_cfg
 
@@ -264,6 +269,7 @@ class MasBenchRunner:
         ri: RunInput | None = run_input if isinstance(run_input, RunInput) else None
 
         queries = ri.scripted_queries() if ri else ([prompt] if prompt else [])
+        turns = ri.scripted_turns() if ri else list(queries)
         if not queries:
             return RunResult(content="", status="error", error="no user messages in run input")
 
@@ -284,6 +290,7 @@ class MasBenchRunner:
         experiment_default_model = kwargs.get("experiment_default_model")
         experiment_model_slots = kwargs.get("experiment_model_slots")
         controls = list(kwargs.get("controls") or ())
+        run_overrides = list(kwargs.get("overrides") or ())
         batch_cache = kwargs.get("batch_cache")
         if not experiment_default_model and isinstance(experiment_model_slots, dict):
             from mas.runtime.spec.model_ref import SLOT_MAIN, slot_model
@@ -316,6 +323,7 @@ class MasBenchRunner:
                     tool_fixtures=tool_fixtures,
                     run_params=run_params,
                     controls=controls,
+                    overrides=run_overrides,
                     batch_cache=batch_cache,
                 )
             except ChainStartError as exc:
@@ -325,6 +333,17 @@ class MasBenchRunner:
             if isinstance(resolved, RunResult):
                 return self._with_bench_metadata(resolved, run_seed=run_seed)
 
+            if ri is not None and ri.media_blobs:
+                from mas.ctl.media import DirectoryMediaStore, media_directory
+                from mas.runtime.contracts.content_types import media_parts
+
+                store_dir = DirectoryMediaStore(media_directory(output_dir))
+                for msg in list(ri.user) + list(ri.hitl):
+                    for part in media_parts(msg.get("content")):
+                        blob = ri.media_blobs.get(str(part.get("sha256") or ""))
+                        if blob is not None:
+                            store_dir.put(blob, str(part.get("media_type") or ""), str(part.get("name") or ""))
+
             try:
                 result = self._run_controller_turns(
                     instance=resolved.instance,
@@ -333,6 +352,7 @@ class MasBenchRunner:
                     spec_path=resolved.manifest_path,
                     output_dir=output_dir,
                     queries=queries,
+                    turns=turns,
                     memory_seeds=memory_seeds,
                     checkpoint_save=checkpoint_save,
                     checkpoint_path=checkpoint_path,
@@ -345,6 +365,7 @@ class MasBenchRunner:
                     scoped_recorders=resolved.scoped_recorders,
                     flavour=flavour,
                     turn_guard=resolved.turn_guard,
+                    chains=resolved.chains,
                 )
             finally:
                 resolved.chains.close()
@@ -393,6 +414,7 @@ class MasBenchRunner:
         tool_fixtures: Any = None,
         run_params: dict[str, Any] | None = None,
         controls: Sequence[str] = (),
+        overrides: Sequence[str] = (),
         batch_cache: Any = None,
     ) -> RunResult | _ControllerTarget:
         entry_manifest = config
@@ -467,6 +489,7 @@ class MasBenchRunner:
                 workspace_root=workspace_root,
                 overlay_paths=overlay_paths,
                 infra_refs=infra_refs,
+                overrides=list(overrides),
                 validate=False,
                 cache=batch_cache,
             )
@@ -479,7 +502,9 @@ class MasBenchRunner:
                 controls=controls,
                 search_dirs=control_search_dirs(workspace_root, resolved_mas_path.parent, spec_path.parent, Path.cwd()),
             )
-            compose.resolved_infra = bind_session(compose.resolved_infra, flavour, agent_ids=ids)
+            compose.resolved_infra = bind_session(
+                compose.resolved_infra, flavour, agent_ids=ids, groups=group_members(compose.mas_config)
+            )
         except (BindError, ControlError) as exc:
             return RunResult(content="", status="error", error=str(exc))
         compose.bind.flavour_spec = flavour_spec_of(flavour)
@@ -518,10 +543,13 @@ class MasBenchRunner:
                     experiment_model_slots=experiment_model_slots,
                     hitl_contract=hitl_contract_for_mode("auto"),
                     events_file=str(output_dir / "traces" / "events.jsonl"),
+                    run_dir=output_dir,
                     flavour_spec=flavour_spec_of(flavour),
                     obs_config=obs_cfg,
                     obs_from_cli=True,
                     obs_binding_override=obs_config_to_binding(obs_cfg),
+                    parent_spec=compose.mas_config,
+                    entry_id=entry,
                 ),
             )
             _attach_tool_fixtures([instance], tool_fixtures, run_params)
@@ -565,9 +593,8 @@ class MasBenchRunner:
                 materialized.stack_handles.close()
                 return RunResult(content="", status="error", error=str(exc))
 
+            # The checkpoint is loaded once, with its plugin maps, by the session manager in ``_run_controller_turns``.
             store = self._checkpoint_store(checkpoint_dir, checkpoint_path)
-            if checkpoint_path is not None and checkpoint_path.is_file() and store is not None:
-                prepared.instance.load_checkpoint(store.load(checkpoint_path))
 
             # Wire every materialized agent (moderator + specialists), not just the
             # entry instance, onto one shared events sink — otherwise delegated
@@ -659,6 +686,7 @@ class MasBenchRunner:
                 experiment_model_slots=experiment_model_slots,
                 hitl_contract=hitl_contract_for_mode("auto"),
                 events_file=str(events_path),
+                run_dir=output_dir,
                 flavour_spec=flavour_spec_of(flavour),
                 obs_config=obs_cfg,
                 obs_from_cli=True,
@@ -768,6 +796,7 @@ class MasBenchRunner:
         spec_path: Path,
         output_dir: Path,
         queries: list[str],
+        turns: list[Any] | None = None,
         memory_seeds: list[MemorySeed],
         checkpoint_save: bool | str,
         checkpoint_path: Path | None,
@@ -780,6 +809,7 @@ class MasBenchRunner:
         scoped_recorders: Any = (),
         flavour: Any = None,
         turn_guard: Any = None,
+        chains: ChainHandles | None = None,
     ) -> RunResult:
         from mas.ctl.session.observability import setup_observability
         from mas.ctl.ui.stdout import StdoutConversationDisplay
@@ -824,20 +854,33 @@ class MasBenchRunner:
                 manifest_content=config,
             )
         controller.managed_session = managed_session
+        contents = list(turns) if turns is not None else list(queries)
+        if len(contents) < len(queries):
+            contents.extend(queries[len(contents) :])
         try:
-            results = [controller.run_turn(q) for q in queries]
-        finally:
-            close_observability(controller)
-            for recorder in scoped_recorders:
-                recorder.close()
-            if obs_pipeline is not None:
-                obs_pipeline.close()
-            ensure_live_otel_span_files(events_path, obs_cfg)
+            try:
+                results = [
+                    controller.run_turn(q, content=content if content != q else None)
+                    for q, content in zip(queries, contents, strict=False)
+                ]
+                if chains is not None:
+                    chains.drain()  # an async inbox may still hold work when the entry has answered
+            finally:
+                close_observability(controller)
+                for recorder in scoped_recorders:
+                    recorder.close()
+                if obs_pipeline is not None:
+                    obs_pipeline.close()
+                ensure_live_otel_span_files(events_path, obs_cfg)
 
-        if checkpoint_save and store is not None:
-            label = checkpoint_save if isinstance(checkpoint_save, str) else "final"
-            final_path = session_manager.checkpoint(managed_session.session_id, label=label)
-            logger.info("Saved final checkpoint: %s", final_path)
+            if checkpoint_save and store is not None:
+                label = checkpoint_save if isinstance(checkpoint_save, str) else "final"
+                final_path = session_manager.checkpoint(managed_session.session_id, label=label)
+                logger.info("Saved final checkpoint: %s", final_path)
+        finally:
+            # The run is over: its tool connections end with it, not with the process. A fixture the run reached stops
+            # next, and a connection left open would retry against a server that is gone.
+            instance.stop()
 
         text = results[-1].text if results else ""
 

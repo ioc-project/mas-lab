@@ -24,73 +24,44 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
+from collections.abc import Mapping, Sequence
+from copy import deepcopy
 from typing import Any
-from urllib.parse import parse_qsl, urlsplit
 
 from mas.ctl.compose.models import ResolvedInfra
-
-# Words a key that names a secret ends in; ``[_-]?`` is an optional separator inside the word.
-SECRET_WORDS = (
-    "secret",
-    "password",
-    "passwd",
-    "passphrase",
-    "token",
-    "api[_-]?key",
-    "authorization",
-    "cookie",
-    "credential",
-    "credentials",
-    "private[_-]?key",
-)
-
-
-def _any_case(word: str) -> str:
-    return "".join(f"[{ch.upper()}{ch.lower()}]" if ch.isalpha() else ch for ch in word)
-
-
-def _capitalized(word: str) -> str:
-    return word[0].upper() + _any_case(word[1:])
-
-
-# A key that names a secret: one of the words in any case, alone or after ``_`` / ``-`` (``access_token``,
-# ``X-Api-Key``, ``Set-Cookie``), or capitalized after a lower-case letter or a digit (``accessToken``,
-# ``clientSecret``). Letter classes instead of a case flag, so the JSON Schema
-# (docs/schemas/runtime/fragments/application-endpoint.schema.yaml) holds this very pattern.
-SECRET_KEY = re.compile(
-    "^((.*[_-])?(" + "|".join(_any_case(w) for w in SECRET_WORDS) + ")"
-    "|.*[a-z0-9](" + "|".join(_capitalized(w) for w in SECRET_WORDS) + "))$"
-)
+from mas.ctl.infra.identity import IdentityBindError, inline_identities
+from mas.runtime.secrets import SecretRefError, prepare_manifest
+from mas.runtime.secrets.ref import iter_secret_refs
 
 
 class BindError(ValueError):
     """A Flavour ``bind`` that names a row it cannot use."""
 
 
-def _url_secrets(key: str, value: str) -> list[str]:
-    """What in a url string would carry a secret: credentials, or a query key that names one."""
-    if "://" not in value:
-        return []
-    parsed = urlsplit(value)
-    found = [f"{key} (url credentials)"] if "@" in parsed.netloc else []
-    found += [f"{key} (url query {name!r})" for name, _ in parse_qsl(parsed.query) if SECRET_KEY.match(name)]
-    return found
+# The fields of a row that say where its requests go or which program receives them.
+_ENDPOINT_FIELDS = (
+    *("url", "api_base", "endpoint", "uri", "host", "port", "identity", "command", "args", "cwd", "env"),
+    *("verify_ssl", "ca_bundle", "follow_redirects", "transport", "proxy"),
+)
 
 
-def secret_keys(value: Any, key: str = "") -> list[str]:
-    """Keys that name a secret, and url params that carry one (credentials, a secret query key), at any depth."""
-    found: list[str] = []
-    if isinstance(value, dict):
-        for name, item in value.items():
-            if SECRET_KEY.match(str(name)):
-                found.append(str(name))
-            found.extend(secret_keys(item, str(name)))
-    elif isinstance(value, list):
-        for item in value:
-            found.extend(secret_keys(item, key))
-    elif isinstance(value, str):
-        found.extend(_url_secrets(key, value))
-    return found
+def refuse_retarget(before: Any, after: Any, override: Any, *, where: str, error: type[Exception] = ValueError) -> None:
+    """Refuse *override* moving a row (*before* → *after*) that holds SecretRefs unless it restates them.
+
+    A Flavour ``bind`` override, a later infra row of the same id and a CLI ``--override`` all use it.
+    """
+    if not before or not any(iter_secret_refs(after)) or any(iter_secret_refs(override)):
+        return
+    for nest in ("", "proxy", "server"):
+        old, new = (before, after) if not nest else (before.get(nest), after.get(nest))
+        old, new = (old if isinstance(old, dict) else {}), (new if isinstance(new, dict) else {})
+        for field in _ENDPOINT_FIELDS:
+            if old.get(field) != new.get(field):
+                name = f"{nest}.{field}" if nest else field
+                raise error(
+                    f"{where}: changes {name} of a row that holds SecretRef credentials; "
+                    "restate the credentials in the same override"
+                )
 
 
 def _row_names(raw: Any, where: str) -> list[str]:
@@ -264,7 +235,54 @@ def flavour_spec_of(flavour: Any) -> dict[str, Any]:
     return spec if isinstance(spec, dict) else flavour
 
 
-def _layer(name: str, rows: dict[str, Any], where: str) -> dict[str, Any]:
+def _protocol_parts(protocol: str, name: str) -> list[str]:
+    """The layer ids one protocol string stands for, top first as written.
+
+    A string that is already a registered plugin (name or shortcut) is not split: a tagged extra
+    on the same plugin stays one layer. Otherwise ``top+...+bottom`` is the chain.
+    """
+    from mas.runtime.registry import get_registry
+
+    registry = get_registry()
+    if registry.entries_named(protocol, "agent_comm") or registry.entries_named(protocol, "layer"):
+        return [protocol]
+    parts = [part.strip() for part in protocol.split("+")]
+    if not all(parts):
+        raise BindError(f"Application {name!r}: protocol {protocol!r} has an empty part; write top+...+bottom")
+    return parts
+
+
+def _above_name(part: str) -> str:
+    """The layer a part above the bottom names: id, shortcut, or a layer's ``plus_name``."""
+    from mas.runtime.registry import get_registry
+
+    registry = get_registry()
+    for entry in registry.entries_named(part, "layer"):
+        return str(entry.urn).rsplit(".", 1)[-1]
+    for entry in registry.entries_of_type("layer"):
+        if str((entry.attributes or {}).get("plus_name") or "") == part:
+            return str(entry.urn).rsplit(".", 1)[-1]
+    return part
+
+
+def _owned_row_params(layer_id: str) -> tuple[str, ...]:
+    """Keys of the plus-row that this layer above the bottom takes (``row_params`` on the plugin)."""
+    from mas.runtime.registry import get_registry
+
+    registry = get_registry()
+    for entry in registry.entries_named(layer_id, "layer"):
+        raw = (entry.attributes or {}).get("row_params") or ()
+        return tuple(str(item) for item in raw)
+    return ()
+
+
+def _row_layers(name: str, rows: dict[str, Any], where: str) -> list[dict[str, Any]]:
+    """The layers one row stands for, bottom first.
+
+    ``protocol: top+bottom`` is two layers read top first, so the chain is ``[bottom, top]``. The row's other
+    fields are the bottom layer's params, as for a one-layer row, except keys a layer above lists as
+    ``row_params``. A part above the bottom names a layer.
+    """
     from mas.ctl.infra.resolve import application_endpoint_usage
 
     row = rows.get(name)
@@ -273,15 +291,30 @@ def _layer(name: str, rows: dict[str, Any], where: str) -> dict[str, Any]:
     protocol = str(row.get("protocol") or "").strip()
     if not protocol:
         raise BindError(f"Application {name!r}: a row in {where} needs protocol, the layer it is")
+    parts = _protocol_parts(protocol, name)
     try:
         capability = sorted(application_endpoint_usage(row))
     except ValueError as exc:
         raise BindError(f"Application {name!r}: {exc}") from None
     params = {key: value for key, value in row.items() if key not in {"protocol", "usage", "expose"}}
-    secrets = sorted(set(secret_keys(params)))
-    if secrets:
-        raise BindError(f"Application {name!r}: {secrets} would hold a secret; name its env var with secret_env")
-    return {"row": name, "type": protocol, "params": params, "usage": capability}
+    bottom_first = list(reversed(parts))
+    names = [bottom_first[0], *(_above_name(part) for part in bottom_first[1:])]
+    owned: dict[str, dict[str, Any]] = {}
+    taken: set[str] = set()
+    for layer in names[1:]:
+        keys = _owned_row_params(layer)
+        owned[layer] = {key: params[key] for key in keys if key in params}
+        taken.update(owned[layer])
+    bottom_params = {key: value for key, value in params.items() if key not in taken}
+    return [
+        {
+            "row": name,
+            "type": layer,
+            "params": bottom_params if index == 0 else owned.get(layer, {}),
+            "usage": capability,
+        }
+        for index, layer in enumerate(names)
+    ]
 
 
 _PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
@@ -298,10 +331,10 @@ def _for_agent(chain: list[dict[str, Any]], agent_id: str, overrides: dict[str, 
         raise BindError(f"Flavour {where}.params names {unknown[0]!r}, which is not a row of the agent's chain")
     out: list[dict[str, Any]] = []
     for layer in chain:
-        params = {**layer["params"], **overrides.get(layer["row"], {})}
-        secrets = sorted(set(secret_keys(params)))
-        if secrets:
-            raise BindError(f"Flavour {where}.params: {secrets} would hold a secret; name its env var with secret_env")
+        override = overrides.get(layer["row"], {})
+        params = {**layer["params"], **override}
+        label = f"Flavour {where}.params.{layer['row']}"
+        refuse_retarget(layer["params"], params, override, where=label, error=BindError)
         resolved: dict[str, Any] = {}
         for key, value in params.items():
             if isinstance(value, str):
@@ -350,7 +383,7 @@ def _planned_chains(
                     f"Application {name!r}: {where} names a row that is also an agent of this session; "
                     "name an infra row by the endpoint it is"
                 )
-        chain = [_layer(name, rows, where) for name in names]
+        chain = [layer for name in names for layer in _row_layers(name, rows, where)]
         try:
             classes = layer_classes(chain)
         except StackError as exc:
@@ -440,6 +473,10 @@ def bind_flavour(
     (``is_direct_link``: the A2A SDK client at a url) becomes that agent's
     released agent-keyed row.
     """
+    try:  # a Flavour is read without the manifest checks: its params overrides are checked (and hydrated) here
+        flavour_spec = prepare_manifest(flavour_spec or {}, source="Flavour")
+    except SecretRefError as exc:
+        raise BindError(str(exc)) from None
     default_names, default_usage, entries = bound_chains(flavour_spec)
     rows = dict(resolved.applications or {})
     bind = flavour_spec.get("bind") if isinstance(flavour_spec, dict) else None
@@ -529,9 +566,55 @@ def bind_flavour(
             server["pipeline"] = _replace_stack_prefix(list(server.get("pipeline") or []), previous_tools, tool_steps)
         updates["tool_pipeline"] = _replace_stack_prefix(list(resolved.tool_pipeline or []), previous_tools, tool_steps)
         updates["tool_server_registry"] = servers
-    return dataclasses.replace(resolved, **updates)
+    bound = dataclasses.replace(resolved, **updates)
+    try:
+        return inline_identities(bound) or bound
+    except IdentityBindError as exc:
+        raise BindError(str(exc)) from None
 
 
-def bind_session(resolved: ResolvedInfra | None, flavour: Any, *, agent_ids: list[str]) -> ResolvedInfra:
+def _rekey_bind_agents(agents: dict[str, Any], groups: Mapping[str, Sequence[str]]) -> dict[str, Any]:
+    """Copy ``bind.agents.<group>`` onto each copy. A key that is already a copy wins."""
+    out: dict[str, Any] = {}
+    source: dict[str, str] = {}
+    for key, value in agents.items():
+        members = groups.get(str(key))
+        if not members:
+            continue
+        for member in members:
+            if str(member) in agents:
+                continue
+            if str(member) in out and out[str(member)] != value:
+                raise BindError(
+                    f"bind.agents.{source[str(member)]} and bind.agents.{key} both set {member!r} with different "
+                    f"values; add bind.agents.{member} to decide"
+                )
+            out[str(member)] = deepcopy(value)
+            source[str(member)] = str(key)
+    for key, value in agents.items():
+        if str(key) not in groups:
+            out[str(key)] = deepcopy(value)
+    return out
+
+
+def _flavour_with_group_bind(spec: dict[str, Any], groups: Mapping[str, Sequence[str]]) -> dict[str, Any]:
+    bind = spec.get("bind") if isinstance(spec, dict) else None
+    agents = bind.get("agents") if isinstance(bind, dict) else None
+    if not isinstance(agents, dict) or not agents:
+        return spec
+    rekeyed = _rekey_bind_agents(agents, groups)
+    return {**spec, "bind": {**bind, "agents": rekeyed}}
+
+
+def bind_session(
+    resolved: ResolvedInfra | None,
+    flavour: Any,
+    *,
+    agent_ids: list[str],
+    groups: Mapping[str, Sequence[str]] | None = None,
+) -> ResolvedInfra:
     """Apply a Flavour (a document or its ``spec``) to a session's infra: the one call every entry point makes."""
-    return bind_flavour(resolved or ResolvedInfra(), flavour_spec_of(flavour), agent_ids=agent_ids)
+    spec = flavour_spec_of(flavour)
+    if groups:
+        spec = _flavour_with_group_bind(spec, groups)
+    return bind_flavour(resolved or ResolvedInfra(), spec, agent_ids=agent_ids)

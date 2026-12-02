@@ -18,6 +18,8 @@ from mas.ctl.executor.mas_session import (
     wire_peer_delegation,
 )
 from mas.ctl.executor.stacks import ChainStartError
+from mas.ctl.manifest.agency_groups import group_members
+from mas.runtime.boundary.agentcomm.protocol import AgentCommError
 
 if TYPE_CHECKING:
     from mas.runtime.boundary.obs.plugins import ObsPluginSet
@@ -44,7 +46,6 @@ class _EntrySession:
 
     entry: str
     declared: str
-    delegates: list[str]
     runtime_params: Any
     flavour_spec: dict
     session_interactive: bool
@@ -105,12 +106,14 @@ def open_entry_session(materialized: Any, args: _EntrySession, *, display: Any) 
     for agent_instance in materialized.materialized.instances.values():
         apply_runtime_params_to_instance(args.runtime_params, agent_instance)
     # The entry agent's governance as the Controls give it (warnings print once, at instantiation).
+
+    mas = getattr(getattr(materialized, "compose", None), "mas_config", None)
     apply_flavour_controls(
         prepared.enriched_manifest,
         args.flavour_spec,
         agent_id=args.entry,
         entry_id=args.declared,
-        delegate_ids=args.delegates,
+        groups=group_members(mas) if isinstance(mas, dict) else None,
         warn=False,
     )
     hitl_responder, _ = resolve_hitl_from_manifest(
@@ -119,7 +122,7 @@ def open_entry_session(materialized: Any, args: _EntrySession, *, display: Any) 
         flavour_spec=args.flavour_spec,
         agent_id=args.entry,
         entry_id=args.declared,
-        delegate_ids=args.delegates,
+        groups=group_members(mas) if isinstance(mas, dict) else None,
     )
     if hitl_responder is not None:
         prepared.instance.driver.hitl = hitl_responder
@@ -156,6 +159,7 @@ def execute_run_mas(
     trace_summary: bool = False,
     trace_color: bool = False,
     flavour_spec: dict | None = None,
+    model_override: str | None = None,
 ) -> int:
     """Compose → materialize → SessionController on entry agent.
 
@@ -182,17 +186,17 @@ def execute_run_mas(
     )
     result = compose_run(req)
     from mas.ctl.infra.bind import BindError, bind_session
-    from mas.ctl.infra.identities import agency_ids, declared_entry_id, peers_of
+    from mas.ctl.infra.identities import agency_ids, declared_entry_id
     from mas.ctl.session.flavour_control import ControlError, attach_overlay_controls
 
     ids = agency_ids(result.mas_config)
     declared = declared_entry_id(result.mas_config)
-    delegates = list(peers_of(result.mas_config, ids).get(declared) or [])
+    groups = group_members(result.mas_config)
     if not isinstance(flavour_spec, dict):
         flavour_spec = {}
     try:
         attach_overlay_controls(flavour_spec, overlay_paths or [])
-        result.resolved_infra = bind_session(result.resolved_infra, flavour_spec, agent_ids=ids)
+        result.resolved_infra = bind_session(result.resolved_infra, flavour_spec, agent_ids=ids, groups=groups)
         result.bind.flavour_spec = flavour_spec
     except (BindError, ControlError) as exc:
         logger.error("%s", exc)
@@ -202,9 +206,9 @@ def execute_run_mas(
 
         deployment_doc = None
         if deployment_path is not None:
-            import yaml
+            from mas.runtime.secrets.manifest import load_checked_document
 
-            deployment_doc = yaml.safe_load(Path(deployment_path).read_text(encoding="utf-8"))
+            deployment_doc = load_checked_document(Path(deployment_path))
         obs_config = resolve_observability_config(
             events=events,
             events_file=events_file,
@@ -216,9 +220,11 @@ def execute_run_mas(
             flavour_spec=flavour_spec,
             resolved_infra=result.resolved_infra,
             entry_id=declared,
+            groups=groups,
         )
     result.bind.hitl_mode = "auto" if (auto_hitl and not interactive) else "block"
     result.bind.obs_config = obs_config
+    result.bind.model_override = model_override
     from mas.ctl.session.params_sidecar import params_from_mas_config
 
     runtime_params = params_from_mas_config(result.mas_config)
@@ -246,7 +252,6 @@ def execute_run_mas(
     session_args = _EntrySession(
         entry=entry,
         declared=declared,
-        delegates=delegates,
         runtime_params=runtime_params,
         flavour_spec=flavour_spec,
         session_interactive=interactive or not auto_hitl,
@@ -352,6 +357,12 @@ def execute_run_mas(
             interactive=interactive or not auto_hitl,
             scripted=scripted,
         )
+        try:
+            materialized.stack_handles.drain()
+        except AgentCommError as exc:
+            logger.error("%s", exc)
+            if exit_code == 0:
+                exit_code = 1
         close_observability(controller)
         for recorder in scoped_recorders:
             recorder.close()

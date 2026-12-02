@@ -10,6 +10,8 @@ from typing import Any
 from mas.library.skills.lib.registry import SkillRecord, SkillRegistry
 from mas.library.skills.plugins.plugin_skills_native import NativeSkillPlugin
 from mas.library.skills.plugins.sk_shell import RunSkillScriptPlugin
+from mas.library.skills.plugins.system_tools import RunSkillScriptSystemPlugin
+from mas.runtime.system_plugins import SessionContext
 
 
 def _registry_with_scripts(tmp_path: Path, name: str = "my-skill") -> SkillRegistry:
@@ -33,7 +35,8 @@ def _registry_with_scripts(tmp_path: Path, name: str = "my-skill") -> SkillRegis
 
 
 class _FakeCtx:
-    def __init__(self, registry: SkillRegistry | None = None):
+    def __init__(self, registry: SkillRegistry | None = None, session_id: str = "sess-1"):
+        self.session_id = session_id
         if registry is not None:
             self.skill_registry = registry
 
@@ -364,20 +367,81 @@ def test_extra_env_rejects_denylisted_overrides(tmp_path: Path):
     assert env_in_script["LD_PRELOAD"] == "MISSING"
 
 
-def test_cwd_is_skill_base_dir(tmp_path: Path):
-    """Script's working directory is the skill's base directory."""
+def test_script_runs_in_session_state_dir_not_skill_folder(tmp_path: Path):
+    """cwd is <state_dir>/<session id>; the script sees the state and skill folders in its environment."""
+    import json
+
     reg = _registry_with_scripts(tmp_path)
     scripts_dir = tmp_path / "my-skill" / "scripts"
-    (scripts_dir / "show_cwd.py").write_text("import os; print(os.getcwd())\n", encoding="utf-8")
-    plugin = RunSkillScriptPlugin()
+    (scripts_dir / "show_cwd.py").write_text(
+        "import json, os\n"
+        "print(json.dumps({'cwd': os.getcwd(), 'state': os.environ.get('MAS_SKILL_STATE_DIR'),"
+        " 'skill': os.environ.get('MAS_SKILL_DIR')}))\n",
+        encoding="utf-8",
+    )
+    state_root = tmp_path / "state"
+    plugin = RunSkillScriptPlugin(state_dir=state_root)
     result = plugin.on_execute_tool(
         "run_skill_script",
         {"skill": "my-skill", "script": "show_cwd.py"},
-        ctx=_FakeCtx(reg),
+        ctx=_FakeCtx(reg, session_id="sess-1"),
     )
     assert result["ok"] is True
-    skill_base = str((tmp_path / "my-skill").resolve())
-    assert skill_base in result["stdout"].strip()
+    seen = json.loads(result["stdout"])
+    session_dir = (state_root / "sess-1").resolve()
+    assert seen["cwd"] == str(session_dir)
+    assert seen["state"] == str(session_dir)
+    assert seen["skill"] == str((tmp_path / "my-skill").resolve())
+    assert session_dir.is_dir()
+
+
+def test_script_accepts_scripts_prefix_and_plain_name(tmp_path: Path):
+    reg = _registry_with_scripts(tmp_path)
+    plugin = RunSkillScriptPlugin(state_dir=tmp_path / "state")
+    for script in ("hello.py", "scripts/hello.py"):
+        result = plugin.on_execute_tool(
+            "run_skill_script",
+            {"skill": "my-skill", "script": script, "args": ["x"]},
+            ctx=_FakeCtx(reg),
+        )
+        assert result["ok"] is True, script
+        assert "hello x" in result["stdout"]
+
+
+def test_traversal_and_nested_paths_still_refused(tmp_path: Path):
+    reg = _registry_with_scripts(tmp_path)
+    scripts_dir = tmp_path / "my-skill" / "scripts"
+    (scripts_dir / "a").mkdir()
+    (scripts_dir / "a" / "b.py").write_text("print('nested ran')\n", encoding="utf-8")
+    (tmp_path / "my-skill" / "outside.py").write_text("print('outside ran')\n", encoding="utf-8")
+    plugin = RunSkillScriptPlugin(state_dir=tmp_path / "state")
+    for script in ("../outside.py", "a/b.py", "scripts/a/b.py", "scripts/../outside.py"):
+        result = plugin.on_execute_tool(
+            "run_skill_script",
+            {"skill": "my-skill", "script": script},
+            ctx=_FakeCtx(reg),
+        )
+        assert "error" in result, script
+        assert "Invalid script name" in result["error"], script
+        assert "ran" not in result.get("stdout", ""), script
+
+
+def test_two_sessions_get_two_directories(tmp_path: Path):
+    reg = _registry_with_scripts(tmp_path)
+    scripts_dir = tmp_path / "my-skill" / "scripts"
+    (scripts_dir / "show_cwd.py").write_text("import os; print(os.getcwd())\n", encoding="utf-8")
+    plugin = RunSkillScriptPlugin(state_dir=tmp_path / "state")
+    cwds = []
+    for session in ("sess-a", "sess-b"):
+        result = plugin.on_execute_tool(
+            "run_skill_script",
+            {"skill": "my-skill", "script": "show_cwd.py"},
+            ctx=_FakeCtx(reg, session_id=session),
+        )
+        assert result["ok"] is True
+        cwds.append(result["stdout"].strip())
+    assert cwds[0] != cwds[1]
+    assert cwds[0].endswith("sess-a") and cwds[1].endswith("sess-b")
 
 
 # ---------------------------------------------------------------------------
@@ -489,22 +553,24 @@ def test_posix_set_limits_is_callable():
 # ---------------------------------------------------------------------------
 
 
-def test_one_off_command_runs_in_skill_dir(tmp_path: Path, monkeypatch):
+def test_one_off_command_runs_in_session_state_dir(tmp_path: Path, monkeypatch):
     reg = _registry_with_scripts(tmp_path)
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     uvx = fake_bin / "uvx"
-    uvx.write_text('#!/bin/sh\necho "$PWD|$*"\n')
+    uvx.write_text('#!/bin/sh\necho "$PWD|$MAS_SKILL_DIR|$*"\n')
     uvx.chmod(0o755)
     monkeypatch.setenv("PATH", f"{fake_bin}:/usr/bin:/bin")
-    result = RunSkillScriptPlugin().on_execute_tool(
+    state_root = tmp_path / "state"
+    result = RunSkillScriptPlugin(state_dir=state_root).on_execute_tool(
         "run_skill_script",
         {"skill": "my-skill", "command": ["uvx", "ruff@0.8.0", "check", "."]},
         ctx=_FakeCtx(reg),
     )
     assert result["ok"] is True
-    cwd, _, argv = result["stdout"].strip().partition("|")
-    assert Path(cwd).resolve() == (tmp_path / "my-skill").resolve()
+    cwd, skill_dir, argv = result["stdout"].strip().split("|")
+    assert Path(cwd).resolve().parent == state_root.resolve()
+    assert Path(skill_dir).resolve() == (tmp_path / "my-skill").resolve()
     assert argv == "ruff@0.8.0 check ."
 
 
@@ -565,3 +631,10 @@ def test_one_off_command_sandbox_error_is_reported(tmp_path: Path, monkeypatch):
     )
     assert "Cannot run command" in result["error"]
     assert "boom" in result["error"]
+
+
+def test_session_state_dir_reaches_plugin_through_system_plugin(tmp_path: Path):
+    """The infra skills_state_dir travels SessionContext -> system plugin -> RunSkillScriptPlugin."""
+    session = SessionContext(skills_state_dir=tmp_path / "state")
+    plugin = RunSkillScriptSystemPlugin().make_instance(session)
+    assert plugin._state_root == (tmp_path / "state").resolve()

@@ -73,7 +73,7 @@ Extension properties (`x-*`) are allowed and ignored by the runtime.
 | `context` | `object` | no | — | Named chunks injected into the system prompt. You choose the keys (`role`, `intent`, ...). See [`ContextChunk`](#contextchunk). |
 | `params` | `object` | no | `{}` | Free-form string key/value params forwarded to infra middleware. The kernel does not consume them. |
 | `models` | `ModelEntry[]` | no | `[]` | Preferred models for this agent. See [`ModelEntry`](#modelentry). |
-| `communication` | object | no | — | Next hops: `peers` is a list of ids or `{id, enabled}`. mas-ctl writes it from the MAS workflow, or you write it for an agent run alone; the Flavour binds each peer to infra. See [Delegation](#delegation). |
+| `communication` | object | no | — | Next hops: `peers` is a list of ids or `{id, enabled, delegate}` (`delegate: false` keeps a peer reachable with no `delegate_to_<id>` tool). mas-ctl writes it from the MAS workflow, or you write it for an agent run alone; the Flavour binds each peer to infra. See [Delegation](#delegation). |
 | `design_pattern` | object \| null | no | `react` | Reasoning strategy. See [`DesignPattern`](#designpattern). |
 | `context_manager` | object | no | `summarising` | Keeps history inside the context window (the model's maximum input size). See [`ContextManager`](#contextmanager). |
 | `assembler` | string \| object \| null | no | `assembler` | Builds the LLM `messages[]` from context. |
@@ -90,6 +90,7 @@ Extension properties (`x-*`) are allowed and ignored by the runtime.
 | `hitl_contract` | string \| object | no | `registry` | Human-in-the-loop (HITL) approval plugin. A plugin binding: a name or `{type, ref, params}`. An instance from the embedding host overrides it, which keeps interactive CLI adapters working. Shipped: `registry`, `auto_resolve`. |
 | `user_io_contract` | string \| object | no | `registry` | Plugin that sends progress updates to the user. The host overrides it the same way as `hitl_contract`. |
 | `loop` | string \| object | no | the kernel main loop | Who runs this agent's tasks: an `agent_loop` plugin binding, a name or `{type, params}`. Named, a task goes to that loop instead of the kernel loop, for example `a2a-harness` (a remote A2A agent) or `stdio-harness` (a command on stdin and stdout). MAS Lab keeps the boundary (transports, identity, Controls, observability); what the harness does inside is its own. See [Agent loop](../references/agent-loop.md). |
+| `activation` | string \| object | no | `on-delegation` | What wakes this agent's design pattern: an `activation` plugin binding, a name or `{type, params}`. Compile fills `{type: on-delegation, params: {when_busy: queue}}` when the key is absent. `inbox` wakes on a waiting message; `hybrid` adds a filter; `tool` lets the model read the inbox (`when_busy` is `queue` only). See [Inbox](../references/inbox.md). |
 | `llm` | `LlmBinding` | no | `{}` | **Deprecated** engine overrides (model, temperature, ...). Prefer `spec.models[]`. See [`LlmBinding`](#llmbinding). |
 | `budget` | object | no | `{}` | **Deprecated.** Call-count ceilings the engine still enforces; use the `budget` governance plugin in a Control. See [`Budget`](#budget). |
 | `control` | `ControlBinding` | no | `{}` | **Deprecated.** `retry` and `circuit_breaker` still apply and move to the infra pipeline; `budget` and `rate_limiter` are read by nothing. See [`ControlBinding`](#controlbinding). |
@@ -175,7 +176,7 @@ _Used by:_ `spec.models[]`
 
 | Field | Type | Required | Default | Description |
 | ------- | ------ | ---------- | --------- | ------------- |
-| `model` | `string` | **yes** | — | LiteLLM-style model string, such as `vertex_ai/gemini-3-pro-preview`. Use `any` to inherit the MAS, experiment, or workspace default model. |
+| `model` | `string` | **yes** | — | LiteLLM-style model string, such as `vertex_ai/gemini-3-pro-preview`. Use `any` to inherit the MAS, experiment, infra, or workspace default model. See [mas.md](mas.md#modelentry). |
 | `id` | `string` | no | `"main"` | Logical model ID within this agent. Use `main` for the primary model. |
 | `kind` | `string` | no | — | Wire-protocol plugin for model calls (`openai`, `anthropic`, `gemini`, `azure`, `bedrock`, `vertex`, `openresponses`, `groq`, …). |
 | `temperature` | `number` [0.0–2.0] | no | `0.7` | Sampling temperature. |
@@ -189,7 +190,7 @@ _Used by:_ `spec.models[]`
 A row also accepts these static Chat Completions sampling fields: `top_p`, `top_k`, `min_p`, `min_tokens`, `presence_penalty`, `frequency_penalty`, `repetition_penalty`, `seed`, `n`, `stop`, `logit_bias`, `logprobs`, `top_logprobs`, `parallel_tool_calls`, `response_format`, `verbosity`, `service_tier`, `store`, `metadata`, `modalities`, `prediction`, `prompt_cache_key`, `prompt_cache_retention`, `prompt_cache_breakpoints`, and `user`. The schema is [`llm-sampling.schema.yaml`](../schemas/runtime/fragments/llm-sampling.schema.yaml).
 The [model catalog](llm-model-catalog.md) records which fields each model honours. The three `prompt_cache_*` fields are explained in [llm-prompt-cache.md](llm-prompt-cache.md); how each protocol maps these fields is in [llm-providers.md](llm-providers.md).
 
-Do **not** put `api_base` or `api_key_env` here. They belong in the flavour or infra manifest.
+Do **not** put `api_base` or `api_key` here. They belong in the flavour or infra manifest (`api_key` is a SecretRef).
 
 **Example:**
 
@@ -226,7 +227,7 @@ Selects the agent's reasoning strategy. It defaults to `react` when absent. The 
 
 | Field | Type | Required | Description |
 | ------- | ------ | ---------- | ------------- |
-| `type` | `string` | mutually exclusive with `ref` | Registered plugin name. Shipped: `react`, `cot`, `single_pass`, `introspection`, `plan_execute`, `tree_of_thoughts`, `deterministic_single`, `deterministic_linear`, `deterministic_parallel`, `state_machine` ([below](#state_machine)), `moderated_rounds` ([below](#moderated_rounds)), plus aliases (`analyst`, `planner`, `linear`, `reflection`, `tot`, `plan-execute`). |
+| `type` | `string` | mutually exclusive with `ref` | Registered plugin name. Shipped: `react`, `cot`, `single_pass`, `introspection`, `plan_execute`, `tree_of_thoughts`, `deterministic_single`, `deterministic_linear`, `deterministic_parallel`, `deterministic_voting`, `deterministic_staged_debate`, `deterministic_adversarial_debate`, `deterministic_orchestrated_rounds`, `deterministic_supervised`, `deterministic_verifier` ([below](#deterministic-patterns)), `state_machine` ([below](#state_machine)), `moderated_rounds` ([below](#moderated_rounds)), plus aliases (`analyst`, `planner`, `linear`, `reflection`, `tot`, `plan-execute`). |
 | `ref` | `string` | mutually exclusive with `type` | Same lookup as `type` (name, alias, or plugin URN such as `mas.dp.react`). File paths and `module://` / `oci://` locators are not resolved in this release. |
 | `params` | `object` | no | Plugin parameters. Common keys: `max_steps` (dispatch-loop cap, default none), `max_cot_pass` (default `1`), `parallel` (parallel tool calls, default `true`). See [plugin-bindings.md](plugin-bindings.md#design_pattern-default-react). |
 | `config` | `object` | no | Alias for `params` (overlay compatibility); `params` wins when both are set. |
@@ -245,6 +246,103 @@ design_pattern:
   params:
     max_steps: 10
 ```
+
+#### Deterministic patterns
+
+`deterministic_single`, `deterministic_linear`, `deterministic_parallel`, `deterministic_voting`,
+`deterministic_staged_debate`, `deterministic_adversarial_debate`, `deterministic_orchestrated_rounds`,
+`deterministic_supervised` and `deterministic_verifier`
+run no model: they delegate to the agent's peers (`spec.communication.peers`, in that order, without the peers the
+spec or the running spec marks `enabled: false`) and build the answer from the replies. The number of agents is
+whoever that list names: the pattern does not take a count.
+
+- A reply is read by the agent that sent it, never by its position, with the outcome the kernel recorded: an
+  answer, a failure (the call ran and failed) or a refusal (governance or a human did not let it run). Several
+  replies are returned as `=== <agent> ===` blocks; a failure or refusal says so in its heading
+  (`=== billing (failure) ===`). Only answers vote.
+- A vote compares answers case-folded, with whitespace collapsed; a tie goes to the answer seen first.
+- The turn state is kept in the kernel's state, so a checkpoint restores a turn in progress.
+- An unknown param, or a placeholder a prompt param does not have, ends the turn with `PLUGIN_ERROR`. Write a
+  literal brace as `{{` or `}}`.
+
+| Pattern | Params |
+| --- | --- |
+| `deterministic_linear` | `handoff`: the message to each peer after the first (`{task}`, `{previous}`: the previous peer, `{answer}`: its answer). A peer that fails or is refused ends the chain. |
+| `deterministic_staged_debate` | Du et al. 2023 simultaneous debate (`gsm/gen_gsm.py`). `rounds` (default `2`: one independent call, then one debate); `first_prompt` (`{task}`, `{rounds}`); `debate_prompt` (`{round}`, `{rounds}`, `{task}`, `{peers}`: the other peers' **full** previous replies; `{own}`: this peer's full previous reply); `peer_block` (one other peer's reply: `{agent}`, `{reply}`, `{prev}`: the round it came from); `peer_join` (between blocks, default empty); `no_peers` (the `{peers}` text when no other peer answered, default empty); `answer` (a regular expression with one group, e.g. `FINAL ANSWER:\s*(.+)`: used **only for the vote** after the last round; debate prompts still carry the whole replies); `answer_format` (a sentence appended to every prompt, default empty). |
+| `deterministic_adversarial_debate` | Liang et al. 2023 MAD (two or more debaters and a moderator). `debaters` (list of agent names, at least two; the first is the affirmative side, the others the negative side) and `judge` (agent name); without them the judge is the last peer and the debaters are the others; `{neg_answer}` is the replies of all the negative debaters; `rounds` (default `3`, at most `10`); prompts `base_prompt` (`{task}`), `player_meta_prompt` and `moderator_meta_prompt` (`{task}`), `affirmative_prompt` (`{task}`, `{base_answer}`), `negative_prompt` (`{task}`, `{aff_answer}`), `debate_prompt` (`{task}`, `{oppo_answer}`), `moderator_prompt` (`{task}`, `{round}`: `first`, `second`, ...; `{aff_answer}`, `{neg_answer}`), `judge_prompt_last1` (`{task}`, `{aff_answer}`, `{neg_answer}`), `judge_prompt_last2` (`{task}`). |
+| `deterministic_orchestrated_rounds` | The Centralized architecture of Kim et al. 2025 (agent-scaling). `lead` (the peer that plans, coordinates and synthesises; default: the first peer; every other peer is a worker, and there must be one); `max_rounds` (default `5`); prompts `lead_prompt` (`{task}`, put before every lead call), `plan_prompt` (`{num_agents}`, `{task}`), `plan_retry_prompt` (`{error}`, `{output}`), `coordination_prompt` (`{task}`, `{round}`, `{agent_id}`, `{objective}`, `{focus}`, `{progress}`, `{team}`), `stop_prompt` (`{task}`, `{round}`, `{total_findings}`, `{total_agents}`, `{summary}`, `{findings}`), `synthesis_prompt` (`{task}`, `{findings}`), `worker_prompt` (`{task}`, `{objective}`, `{guidance}`). |
+| `deterministic_supervised` | `supervisor` (the peer that reviews, every other peer is a worker; default: the last peer); `review_prompt` (`{count}`, `{task}`, `{outputs}`). |
+| `deterministic_verifier` | `verifier` (default: the second peer); `proposer` (default: the first peer, or the one other peer when `verifier` is named); `verify_prompt` (`{task}`, `{proposer}`, `{proposal}`); `result` (`{proposer}`, `{proposal}`, `{verifier}`, `{verdict}`; the default returns the proposal and the verdict). |
+
+```yaml
+design_pattern:
+  type: deterministic_verifier
+  params: {verifier: schedule_agent}
+```
+
+`deterministic_staged_debate` follows Du et al., *Improving Factuality and Reasoning in Language Models through Multiagent Debate* (arXiv:2305.14325), and their `gsm/gen_gsm.py` ([reference code](https://github.com/composable-models/llm_multiagent_debate)). Every peer of the entry agent answers; in each later round every peer gets one message with the **full** previous-round replies of the other peers (anonymous fences, simultaneous: a reply of this round is never shown in this round); after the last round the answers are voted on (ties: first seen). The number of agents is never a param: it is `spec.communication.peers`. A peer keeps its conversation across rounds in its working memory; a peer with `working_memory.persistent: false` needs `{own}` in `debate_prompt`. Deviations from the reference:
+
+- Round 1 sends the task as given, not the reference's "Can you solve ..." wording.
+- The default prompts say "question" rather than "math problem" and leave the `\boxed{}` sentence to `answer_format`.
+- A tie goes to the answer seen first.
+- The vote compares answers case-folded with whitespace collapsed; a peer that failed does not vote.
+- A single peer gets an empty `{peers}` (`no_peers`).
+- The paper's summarisation for five or more agents is not implemented.
+
+Liang et al., *Encouraging Divergent Thinking in Large Language Models through Multi-Agent Debate* (arXiv:2305.19118, [code](https://github.com/Skytliang/Multi-Agents-Debate)), is `deterministic_adversarial_debate`, not a rename of the Du plugin. The debaters are named by `debaters` (at least two, the first is the affirmative side) and the moderator by `judge`; without them the judge is the last peer and the debaters are the others. Flow: the affirmative answers the task (the base answer); each round the debaters speak in turn, then the moderator (the judge) answers a JSON verdict. Each debater after the first answers the one before it, and from round 2 on the affirmative answers the last debater. The reference has two debaters (the flow is then exactly its own); with more, every debater but the first takes the negative side, and the moderator sees all their replies. A non-empty `answer` field ends the debate (as in the reference, the `answer` field is tested, not the preference flag). After `rounds` rounds without one, the judge is asked for the candidates (`judge_prompt_last1`) and then for the final JSON (`judge_prompt_last2`). Deviations: the prompts are task-neutral and the JSON field is `answer`; each role keeps its own chat across calls through its working memory, and its meta prompt is prefixed to its first debate message; the base answer comes from the affirmative peer, not a separate baseline agent, and the judge keeps its history; a moderator reply that is not valid JSON counts as no preference (the reference crashes); a peer whose call fails or is refused ends the turn with that failure; at most 10 rounds.
+
+`deterministic_orchestrated_rounds` is the Centralized architecture of agent-scaling (below). The lead peer is asked for a plan of JSON subtasks (up to three attempts, the error fed back), then each round it writes one guidance message per worker and the workers run as one parallel batch. Stop rules: round 1 always continues; in rounds 2 and 3 the round continues when no finding is longer than 20 characters; otherwise the lead answers `STOP` or `CONTINUE`; the rounds end after `max_rounds`. One synthesis call to the lead over all findings is the answer. `max_rounds` defaults to 5, the paper's value; the configuration shipped with agent-scaling sets 10. Deviations: `STOP` must be the first word of the lead's reply (the reference matches the substring anywhere); the stop prompt names the task; the coordination prompt carries the real round number; there is no `min_iterations`; a guidance reply of 10 characters or less gives "Continue working on: <objective>"; the stop question is not asked after the last round; a lead that does not answer the stop question means `CONTINUE`, and one that does not answer the synthesis gives the findings as the answer; tool-use benchmark parts (environment success, auto submit, the worker tool loop, per-worker environments, the wall-clock limit and the round timeout) are dropped.
+
+##### agent-scaling architectures in MAS Lab
+
+Kim et al., *Towards a Science of Scaling Agent Systems* (arXiv:2512.08296, [agent-scaling](https://github.com/ybkim95/agent-scaling)) names four MAS architectures. They are the same plugins plus the MAS spec, not a second toolkit:
+
+| Architecture | In MAS Lab |
+| --- | --- |
+| Independent | `deterministic_parallel`: every peer answers the task; the replies are concatenated as `=== <id> ===` blocks, with no vote. |
+| Decentralized | `deterministic_staged_debate` with the preset below. |
+| Centralized | `deterministic_orchestrated_rounds`. |
+| Hybrid | Centralized plus worker-to-worker links: `spec.communication.peers` of the workers. |
+
+The Decentralized preset is a parameter set, not a separate plugin. Name the peers `agent_1` to `agent_3` to match the labels:
+
+```yaml
+design_pattern:
+  type: deterministic_staged_debate
+  params:
+    rounds: 10
+    first_prompt: "Round 1: produce your best candidate answer to the task independently. Use the available tools and submit your final answer when ready.\n\nTask: {task}"
+    debate_prompt: "Debate round {round} of {rounds}.\n\nBelow are your peers' answers from the previous round. Read them carefully. Identify points where you agree, points where they erred, and points where you missed something. Then produce your updated final answer for this round. You may defend your previous answer, refine it, or replace it.\n\n{peers}\n\nProduce your updated final answer now."
+    peer_block: "--- Peer response from {agent} (round {prev}) ---\n{reply}"
+    peer_join: "\n\n"
+    no_peers: "(no peer responses available from the previous round)"
+```
+
+Deviations from agent-scaling: the task is appended to the first prompt; votes compare normalised text; a peer that fails in the last round does not vote.
+
+Hybrid is not a pattern or a flag. It is the Centralized pattern with links between the workers, written in the agents' own `spec.communication.peers`; dropping the workers' `peers` gives Centralized:
+
+```yaml
+# entry agent
+spec:
+  design_pattern:
+    type: deterministic_orchestrated_rounds
+    params: {lead: lead, max_rounds: 5}
+  communication:
+    peers: [lead, w1, w2, w3]
+---
+# lead
+spec:
+  communication:
+    peers: []
+---
+# w1 (w2 lists [w1, w3], w3 lists [w1, w2])
+spec:
+  communication:
+    peers: [w2, w3]
+```
+
+In agent-scaling's code the Hybrid is one extra worker round after the lead's synthesis, which cannot change the final answer; the peer links reproduce the paper's Hybrid, not that code path.
 
 #### state_machine
 
@@ -300,7 +398,7 @@ design_pattern:
 | `react` | Short for `run: pattern` with `pattern: react`. | `input`, `instructions` |
 | `parallel` | Regions that advance together, then join. See below. | `regions`, `join` |
 | `tool` | Calls one tool. | `tool`, `args` |
-| `end` | Ends the turn; `result` is the reply (a mapping is returned as JSON). | `result` |
+| `end` | Ends the turn; `result` is the reply (a mapping is returned as JSON). With `fail: true` the run ends as failed: as a child or a region its outcome has `ok: false` and `detail` is the result. | `result`, `fail` |
 
 Every other state has `on`: a list of transitions, tried in order.
 
@@ -348,7 +446,7 @@ list needs quotes: `read: {word: ["yes", "no"]}`. The table check says so.
 
 **Transitions.** `{when: {...}, set: {...}, goto: state}`. `when` maps a path
 (`out.action`, `round`) to a value, or to operators: `eq`, `ne`, `in`,
-`not_in`, `gt`, `gte`, `lt`, `lte`, `exists`. All entries must hold. A
+`not_in`, `gt`, `gte`, `lt`, `lte`, `exists`, `matches` (a regular expression found anywhere in the text: `{matches: "(?i)stop"}`). All entries must hold. A
 path that is not defined reads as null, and null is not greater or smaller than
 anything (`gt`, `gte`, `lt`, `lte` are false). `in` and `not_in` take a list.
 `set` updates variables in order: a value, `{literal: text}` (kept as written,
@@ -917,9 +1015,10 @@ llm:
 _Used by:_ `spec.budget`
 
 **Deprecated.** Call ceilings are the `budget` governance plugin (same two fields), named in a [Control](control.md)
-`spec.governance`. A leftover `spec.budget` is still enforced as before, and `mas-ctl validate` warns once.
+`spec.governance`. A leftover `spec.budget` becomes a `budget@v1` entry at load with the same ceilings, and `mas-ctl validate` warns once.
+The runtime holds no budget logic. See the `budget` row in [governance.md](governance.md).
 
-Call-count ceilings that the runtime engine (`LiveLlmEngine`, `BudgetTracker`) enforces during a run. Omit a field, or the whole object, for no limit. That is the default.
+Call-count ceilings for a run. Omit a field, or the whole object, for no limit. That is the default.
 
 | Field | Type | Required | Default | Description |
 | ------- | ------ | ---------- | --------- | ------------- |
@@ -1011,7 +1110,8 @@ observability:
 | `native` | `path`, `events_file` | Output directory and file name for `events.jsonl`. |
 | `native` | `categories` | Filters which record categories (`control`, `tool`, `model`, `execution`) are written: a list of prefixes, or `{include, exclude, enable, disable}`. Sinks still receive every event. |
 | `otel` | `output_path`, `otel_file` | Where span JSONL is written (default next to `events.jsonl`). |
-| `otel` | `otlp_endpoint_env` | Environment variable holding the OTLP endpoint (default `OTEL_EXPORTER_OTLP_ENDPOINT`); unset means file export only. |
+| `otel` | `otlp_endpoint` | Plain overlay URL for the OTLP collector; omit for file export only. |
+| `otel` | `headers` | Headers for every OTLP export request: name to a string or a SecretRef (`Authorization: {secret: {name: otlp, prefix: "Bearer "}}`). A credential header (`Authorization`, `X-Api-Key`, `Cookie`, ...) must be a SecretRef; a plain string there is refused. Revealed when the exporter is built, so a rotated secret reaches the next run. `OTEL_EXPORTER_OTLP_HEADERS` is not read: entry points drop it (and `OTEL_EXPORTER_OTLP_{TRACES,LOGS}_HEADERS`) from the process. The OpenTelemetry SDK merges those variables into every export, so a program that embeds the plugin without a MAS Lab entry point must not set them. |
 | `otel` | `app_name` / `mas_id` | Declared MAS name, used as the service identity (not a path). `service_name` is ignored. |
 | `otel` | `converter_profile`, `realtime`, `extensions` | Span conversion profile (default `observe_sdk`), live incremental export (default `false`), and MAS span extensions. |
 

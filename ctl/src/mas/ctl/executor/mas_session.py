@@ -6,18 +6,17 @@ from __future__ import annotations
 
 import logging
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import yaml
 from mas.ctl.compose.models import EffectiveBindManifest, ResolvedInfra
 from mas.ctl.compose.pattern_registry import resolve_design_pattern_registry_id
 from mas.ctl.compose.placement_registry import get_placement_backend
 from mas.ctl.compose.runner import ComposeResult
 from mas.ctl.executor.stacks import ChainHandles, chain_links
-from mas.ctl.infra.identities import agency_ids, has_chain, peers_of
+from mas.ctl.infra.identities import agency_ids, agency_row_id, has_chain, peers_of
 from mas.ctl.infra.identities import entry_agent_id as entry_agent_id
 from mas.ctl.infra.resolve import application_endpoint_is_used
 from mas.ctl.manifest.mas_agent_merge import enrich_entry_agent_for_delegation, wire_entry_engine_delegation
@@ -25,9 +24,12 @@ from mas.ctl.session.controller import ConversationConfig, SessionController
 from mas.ctl.ui.turn_result import turn_failed, turn_failure_message
 from mas.library.standard.lib.stack.handle import RunTurnFn as RunTurnFn
 from mas.runtime.agent_defaults import default_pattern_plugin_id
+from mas.runtime.boundary.agentcomm.protocol import inbound_send
 from mas.runtime.boundary.agentcomm.routing import AgentCommRoute, build_agent_comm_routes
 from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
-from mas.runtime.boundary.delegation.policy import communication_peers, delegation_targets
+from mas.runtime.boundary.delegation.policy import communication_peers, reachable_peers
+from mas.runtime.driver.instance import RuntimeInstance
+from mas.runtime.secrets import load_checked_document
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +47,12 @@ class _SessionComm:
 
 
 def _session_comm(
-    materialized: MaterializedMas, registry: Any, *, run_turn: RunTurnFn, local_ids: list[str]
+    materialized: MaterializedMas,
+    registry: Any,
+    *,
+    run_turn: RunTurnFn,
+    local_ids: list[str],
+    session_id: str = "",
 ) -> _SessionComm:
     """The library default ``agent_comm`` link, plus each agent's links on the Flavour's chains."""
     compose = materialized.compose
@@ -56,7 +63,31 @@ def _session_comm(
         run_turn=run_turn,
         local_ids=local_ids,
         handles=materialized.stack_handles,
+        registries=session_registries(materialized.materialized.instances),
+        session_id=session_id,
     )
+
+
+def _bind_activation(materialized: MaterializedMas, agent_id: str, manifest: dict[str, Any], session_id: str) -> None:
+    """The activation plugin the agent spec names, and a worker when that plugin wakes on enqueue."""
+    host = getattr(materialized.stack_handles, "host", None)
+    if host is None:
+        return
+    from mas.ctl.session.activation import activation_from_spec
+
+    plugin = activation_from_spec(manifest)
+    host.set_plugin(agent_id, plugin)
+    if getattr(plugin, "wakes_on_enqueue", False):
+        host.start_worker(agent_id, session_id)
+
+
+def session_registries(instances: dict[str, Any]) -> dict[str, Any]:
+    """Each running agent's session state registry, by agent id; a stand-in that is no runtime instance has none."""
+    return {
+        agent_id: instance.kernel.config.state
+        for agent_id, instance in instances.items()
+        if isinstance(instance, RuntimeInstance)
+    }
 
 
 def open_session_comm(
@@ -68,6 +99,8 @@ def open_session_comm(
     local_ids: list[str],
     handles: ChainHandles,
     peers: dict[str, set[str]] | None = None,
+    registries: dict[str, Any] | None = None,
+    session_id: str = "",
 ) -> _SessionComm:
     """The links every entry point (run-mas, chat, tui, benchmark runs) gives its local agents.
 
@@ -75,7 +108,13 @@ def open_session_comm(
     ``peers`` names each agent's next hops when there is no MAS to read them from (an agent run alone
     reads them from its own spec).
     """
-    local = registry.create("agent_comm", binding=None, run_turn=run_turn)
+    session = str(session_id or "")
+    host = handles.inbox_host(run_turn, session)
+    local = registry.create("agent_comm", binding=None, run_turn=run_turn, host=host, session=session)
+    for session_state in (registries or {}).values():
+        if session_state is not None:
+            host.declare_state(session_state)
+            break
     if not has_chain(resolved):
         return _SessionComm(local, {}, {})
     agent_ids = list(dict.fromkeys([*local_ids, *agency_ids(mas_config)]))
@@ -86,6 +125,7 @@ def open_session_comm(
         local_ids=local_ids,
         handles=handles,
         peers=peers if peers is not None else peers_of(mas_config, agent_ids),
+        registries=registries,
     )
     return _SessionComm(local, handlers, routes)
 
@@ -152,6 +192,8 @@ def open_single_agent_chains(
             local_ids=[agent_id],
             handles=handles,
             peers={agent_id: set(declared)} if declared else {},
+            registries=session_registries({agent_id: instance}),
+            session_id=str(getattr(instance, "session_id", "") or ""),
         )
         routes = {**direct, **(comms.chain_routes.get(agent_id) or {})}
         reachable = [peer for peer in declared if peer in routes]
@@ -245,9 +287,7 @@ def load_agent_manifest_from_bind(bind: EffectiveBindManifest, agent_id: str) ->
     mp = agent_manifest_path(bind, agent_id)
     if mp is None or not mp.is_file():
         return None
-    doc = yaml.safe_load(mp.read_text(encoding="utf-8"))
-    if not isinstance(doc, dict):
-        return None
+    doc = load_checked_document(mp)
     composed = bind.composed_application
     if composed is None:
         return doc
@@ -282,7 +322,10 @@ def resolve_entry_pattern_plugin_id(
 
 def materialize_mas_compose(compose: ComposeResult, *, mas_base_dir: Path | None = None) -> MaterializedMas:
     base = mas_base_dir or compose.bind.mas_base_dir or Path.cwd()
-    materialized = get_placement_backend(compose.plan.strategy).materialize(compose.bind, compose.plan)
+    # The agents are built from the infra the session bound (a Flavour's stacks, an Identity row's records), not from
+    # the infra the compose step resolved before any Flavour was applied.
+    bind = replace(compose.bind, resolved_infra=compose.resolved_infra)
+    materialized = get_placement_backend(compose.plan.strategy).materialize(bind, compose.plan)
     return MaterializedMas(compose=compose, materialized=materialized, mas_base_dir=base)
 
 
@@ -362,8 +405,10 @@ def prepare_delegation_entry_session(
         trace_summary=trace_summary,
         trace_color=trace_color,
     )
-    comms = _session_comm(materialized, registry, run_turn=run_turn, local_ids=[entry_id])
-    peers = delegation_targets(enriched, agent_id=entry_id)
+    comms = _session_comm(
+        materialized, registry, run_turn=run_turn, local_ids=[entry_id], session_id=resolved_session_id
+    )
+    peers = reachable_peers(enriched, agent_id=entry_id)
     wire_entry_engine_delegation(
         getattr(getattr(instance, "driver", None), "engine", None),
         enriched,
@@ -390,7 +435,6 @@ def prepare_delegation_entry_session(
         flavour_spec=compose.bind.flavour_spec,
         parent_spec=compose.mas_config,
         entry_id=entry_id,
-        delegate_ids=tuple(peers or ()),
     )
     return PreparedEntrySession(
         instance=instance,
@@ -427,7 +471,7 @@ def wire_peer_delegation(
     further delegate (``delegate_to_concierge_agent``), the call falls
     through to the manifest tool-provider path and fails outright with
     ``ToolExecutionError``: nested/multi-level delegation silently doesn't
-    work today. ``delegation_targets`` (runtime's delegation policy) already
+    work today. ``reachable_peers`` (runtime's delegation policy) already
     supports resolving peers for *any* agent_id in the workflow topology —
     only the wiring here was hardcoded to the entry agent.
 
@@ -441,7 +485,7 @@ def wire_peer_delegation(
 
     Returns the list of agent_ids newly wired (for logging/testing).
     """
-    from mas.runtime.boundary.delegation.policy import delegation_targets
+    from mas.runtime.boundary.delegation.policy import reachable_peers
 
     compose = materialized.compose
     wired: set[str] = set(already_wired or ())
@@ -465,12 +509,12 @@ def wire_peer_delegation(
     registry = get_registry()
     resolved = compose.resolved_infra or ResolvedInfra()
     local_ids = list(materialized.materialized.instances)
-    comms = _session_comm(materialized, registry, run_turn=run_turn, local_ids=local_ids)
+    comms = _session_comm(materialized, registry, run_turn=run_turn, local_ids=local_ids, session_id=session_id)
     peer_names = []
     for peer in agency_agents:
         if not isinstance(peer, dict):
             continue
-        name = str(peer.get("name") or peer.get("id") or "").strip()
+        name = agency_row_id(peer)
         if not name:
             raise ValueError("spec.agency.agents entries require id")
         peer_names.append(name)
@@ -481,7 +525,7 @@ def wire_peer_delegation(
         str(target)
         for node in ((spec.get("workflow") or {}).get("nodes") or [])
         if isinstance(node, dict)
-        for target in (node.get("delegates_to") or [])
+        for target in [*(node.get("delegates_to") or []), *(node.get("peers") or [])]
         if str(target).strip()
     }
     # Every agent can reach the in-process agents and the peers it names; a chain route replaces the
@@ -558,7 +602,8 @@ def wire_peer_delegation(
             parent_spec=compose.mas_config,
             entry_id=entry_id,
         )
-        peers = delegation_targets(enriched, agent_id=agent_id)
+        _bind_activation(materialized, agent_id, enriched, session_id)
+        peers = reachable_peers(enriched, agent_id=agent_id)
         if not peers:
             continue
         wire_entry_engine_delegation(
@@ -628,7 +673,7 @@ def make_workflow_send(
             from mas.runtime.schema.egress import InvokeEngineIo
 
             state["correlation_id"] += 1
-            bus.send(
+            await bus.asend(
                 from_agent=prev_agent,
                 to_agent=agent_id,
                 intent=InvokeEngineIo(correlation_id=state["correlation_id"], op="TRANSPORT_MSG"),
@@ -682,7 +727,18 @@ def make_workflow_send(
             controller.caller_agent_id = caller_agent_id
             controller.working_memory_key = memory_key
             controller.display = sub_display
-        result = await controller.arun_turn(prompt, turn_id=turn_id, parent_call_id=parent_call_id)
+        # What the link received is what the turn starts from: sender, intent and id come from the item the
+        # inbox host bound, never from the text.
+        item = inbound_send()
+        result = await controller.arun_turn(
+            prompt,
+            turn_id=turn_id,
+            parent_call_id=parent_call_id,
+            upstream_correlation_id=delegate_correlation_id or None,
+            sender=item.sender if item is not None else "",
+            intent=item.intent if item is not None else "",
+            message_id=item.id if item is not None else "",
+        )
         if controller.obs_recorder is not None:
             from mas.ctl.session.controller import close_observability
 

@@ -28,8 +28,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from mas.runtime import hostenv
-
 # ObservabilityBinding and GovernanceBinding now live in the runtime — import
 # and re-export so all existing ctl importers continue to work unchanged.
 from mas.runtime.boundary.obs.binding import ObservabilityBinding
@@ -57,13 +55,10 @@ def normalize_obs_plugin(name: str) -> str:
 
 
 def resolve_manifest_cfg_value(cfg: dict[str, Any], key: str, *, default: str = "") -> str:
-    """Resolve a manifest config value from inline field or ``{key}_env`` reference."""
+    """Return the inline manifest config value. Secrets are SecretRef objects, not env names."""
     direct = cfg.get(key)
     if direct is not None and str(direct).strip():
         return str(direct).strip()
-    env_key = cfg.get(f"{key}_env")
-    if env_key:
-        return hostenv.get(str(env_key), default).strip()
     return default
 
 
@@ -200,6 +195,38 @@ def parse_loop(raw: Any) -> None:
         raise SpecBindingError(f"spec.loop: {name!r} is not a registered agent_loop plugin")
 
 
+_ACTIVATION_PARAMS = {
+    "when_busy": frozenset({"queue", "busy", "inject", "drop"}),
+    "overflow": frozenset({"reject", "drop_oldest", "drop_newest"}),
+    "merge": frozenset({"concat", "per_message", "latest"}),
+}
+
+
+def parse_activation(raw: Any) -> None:
+    """Validate ``spec.activation``: ``type`` names a registered activation plugin, ``params`` its arguments."""
+    if raw is None:
+        return
+    if isinstance(raw, dict):
+        _reject_unknown_keys(raw, allowed=frozenset({"type", "params"}), field="spec.activation")
+    parse_contract_binding(raw, field="spec.activation")
+    name = (raw if isinstance(raw, str) else str(raw.get("type") or "")).strip()
+    from mas.runtime.registry import get_registry
+
+    if get_registry().resolve_by_type("activation", name) is None:
+        raise SpecBindingError(f"spec.activation: {name!r} is not a registered activation plugin")
+    params = raw.get("params") if isinstance(raw, dict) else None
+    if not isinstance(params, dict):
+        return
+    allowed_busy = _ACTIVATION_PARAMS["when_busy"]
+    info = get_registry().resolve_by_type("activation", name)
+    if info is not None:
+        allowed_busy = getattr(info.load_class(), "when_busy_allowed", allowed_busy)
+    for key, allowed in _ACTIVATION_PARAMS.items():
+        chosen = allowed_busy if key == "when_busy" else allowed
+        if key in params and params[key] not in chosen:
+            raise SpecBindingError(f"spec.activation.params.{key}: unknown value {params[key]!r}")
+
+
 def parse_execution(raw: Any) -> None:
     if raw is None:
         return
@@ -317,6 +344,8 @@ def validate_agent_spec_bindings(spec: Any) -> None:
         parse_control(spec["control"])
     if "loop" in spec:
         parse_loop(spec["loop"])
+    if "activation" in spec:
+        parse_activation(spec["activation"])
     if "design_pattern" in spec:
         parse_design_pattern(spec["design_pattern"])
     if "context_manager" in spec:

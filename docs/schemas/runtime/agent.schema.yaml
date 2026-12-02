@@ -102,7 +102,7 @@ properties:
         description: >
           Preferred model(s) for this agent. ``kind`` selects the wire-protocol
           plugin for model calls.
-          Connection fields (api_base, api_key_env) belong on infra, not here.
+          Connection fields (api_base, api_key) belong on infra, not here.
           Static sampling/reasoning live on each row; per-call dynamic fields
           are LLMProvider.chat_completion kwargs. Capabilities:
           docs/manifests/llm-model-catalog.md.
@@ -144,6 +144,13 @@ properties:
                       type: boolean
                     disabled_by:
                       type: string
+                    delegate:
+                      type: boolean
+                      default: true
+                      description: >
+                        false keeps the peer reachable (send path, governance) without offering a
+                        delegate_to_<id> tool for it. mas-ctl writes it for links a topology gives that
+                        delegates_to does not name.
                     probe:
                       type: boolean
                       description: >
@@ -1005,6 +1012,26 @@ properties:
           Controls) and observability stay with MAS Lab at the boundary; the harness decides what it does
           inside, so per-tool governance does not apply there. The agent then needs no model, tools or
           context of its own. Plugin ids are hyphenated.
+        x-merge:
+          strategy: plugin_binding_merge
+        oneOf:
+          - type: string
+            minLength: 1
+          - type: object
+            additionalProperties: false
+            required: [type]
+            properties:
+              type: { type: string, minLength: 1 }
+              params: { type: object, additionalProperties: true }
+
+      activation:
+        description: >
+          What wakes this agent's design pattern. Absent, a delegation or user turn starts it
+          (on-delegation): a second call waits in the inbox instead of failing busy. Compile fills
+          ``{type: on-delegation, params: {when_busy: queue}}``. Named, an activation plugin:
+          ``inbox`` (a waiting message starts a turn), ``hybrid`` (on-delegation plus a filter), or
+          ``tool`` (the model reads the inbox; ``when_busy`` is ``queue`` only). Plugin ids are
+          hyphenated.
         x-merge:
           strategy: plugin_binding_merge
         oneOf:

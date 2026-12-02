@@ -284,7 +284,9 @@ class BidirectionalPipelineEngine(Lifecycle):
             target="LLM_CALL",
         )
         out = chain.backward_reply(ctx, {"content": ret.text})
-        new_text = str(out.get("content") or ret.text)
+        from mas.runtime.contracts.content_types import text_of
+
+        new_text = text_of(out.get("content")) or str(ret.text)
         if new_text == ret.text:
             return ret
         return ret.model_copy(update={"text": new_text})
@@ -370,14 +372,15 @@ class PipedLLMProvider(Lifecycle):
     kind: str = ""
     provider_id: str = ""
     api_base: str = ""
-    api_key_env: str = ""
+    api_key: object = None
 
     def __post_init__(self) -> None:
         inner = self.inner
         self.kind = str(getattr(inner, "kind", None) or getattr(inner, "provider_id", None) or self.kind or "")
         self.provider_id = str(getattr(inner, "provider_id", None) or self.kind)
         self.api_base = str(getattr(inner, "api_base", None) or self.api_base or "")
-        self.api_key_env = str(getattr(inner, "api_key_env", None) or self.api_key_env or "")
+        inner_key = getattr(inner, "api_key", None)
+        self.api_key = inner_key if inner_key is not None else (self.api_key if self.api_key is not None else "")
         self._leaf = _ProviderCallEngine(
             inner=inner,
             api_base=self.api_base,
@@ -445,7 +448,9 @@ def _provider_result_return(io: InvokeEngineIo, payload: dict[str, Any], result:
     try:
         text = json.dumps(result, default=str)
     except TypeError:
-        text = str(result.get("content") or "")
+        from mas.runtime.contracts.content_types import text_of
+
+        text = text_of(result.get("content"))
     usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
     return EngineIoReturn(
         correlation_id=io.correlation_id,

@@ -14,16 +14,24 @@ from mas.runtime.boundary.gov.error_recovery import (
 )
 from mas.runtime.boundary.gov.ingress_plugin import IngressGovDecision, IngressIntentView
 from mas.runtime.kernel.config import KernelConfig
+from mas.runtime.state.fields import PluginState, Stateful, state_field
 
 
 @dataclass
-class BacktrackOnErrorPlugin:
+class BacktrackOnErrorState(PluginState):
+    """Repeat signature and count that decide when to request a rollback."""
+
+    last_signature: str = state_field("")
+    repeat_count: int = state_field(0)
+
+
+@dataclass
+class BacktrackOnErrorPlugin(Stateful):
     """Retry a repeated engine error until its signature reaches a threshold."""
 
     repeat_threshold: int = 2
     plugin_id: str = "backtrack_on_error@v1"
-    _last_signature: str = field(default="", init=False, repr=False)
-    _repeat_count: int = field(default=0, init=False, repr=False)
+    state: BacktrackOnErrorState = field(default_factory=BacktrackOnErrorState, init=False, repr=False)
 
     def __post_init__(self) -> None:
         if (
@@ -36,13 +44,13 @@ class BacktrackOnErrorPlugin:
     def decide(self, ctx: IngressErrorContext) -> ErrorRecoveryDecision:
         """Retry first failures and request rollback after repeated identical errors."""
         signature = ctx.error_text
-        if ctx.retry_count == 0 or signature != self._last_signature:
-            self._last_signature = signature
-            self._repeat_count = 1
+        if ctx.retry_count == 0 or signature != self.state.last_signature:
+            self.state.last_signature = signature
+            self.state.repeat_count = 1
         else:
-            self._repeat_count += 1
+            self.state.repeat_count += 1
 
-        if self._repeat_count >= self.repeat_threshold:
+        if self.state.repeat_count >= self.repeat_threshold:
             return ErrorRecoveryDecision(
                 action=ErrorRecoveryAction.BACKTRACK,
                 recoverable=True,
@@ -52,9 +60,7 @@ class BacktrackOnErrorPlugin:
             return ErrorRecoveryDecision(action=ErrorRecoveryAction.RETRY, recoverable=True)
         return ErrorRecoveryDecision(action=ErrorRecoveryAction.ALLOW, recoverable=True)
 
-    def evaluate_ingress(
-        self, intent: IngressIntentView, *, config: KernelConfig
-    ) -> IngressGovDecision:
+    def evaluate_ingress(self, intent: IngressIntentView, *, config: KernelConfig) -> IngressGovDecision:
         decision = self.decide(
             IngressErrorContext(
                 response_kind=intent.response_kind,

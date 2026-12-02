@@ -79,13 +79,7 @@ leader (`start_new_session`). Stop = SIGTERM to the group, wait
 A leftover whose command digest still matches is reaped on the next
 `benchmark run`.
 
-The fixture library reads no environment variable itself: `mas-lab benchmark run` reads the environment of its shell and sends it with the run (`fixture_env`; it is not shown in the worker listing). A process fixture does not inherit a variable of it when a word of its name (split on `_`) ends in
-`KEY`, `TOKEN`, `SECRET`, `PASSWORD` or `CREDENTIAL`, or is `AUTH`, `COOKIE`, `SESSION`, `PAT`,
-`PASS`, `BEARER` or `JWT`, or when its value is a URL that carries a password (`scheme://user:pw@host`);
-`SSH_AUTH_SOCK` and `XDG_SESSION_*` are kept. This is a deny list: a secret under another name and
-without a URL shape still gets through, so use `passthrough` and `env` deliberately. `passthrough: [NAME]` keeps one, `env: {NAME: value}`
-sets one. `env_mode: minimal` inverts the rule: only `PATH`, `HOME`, `LANG`, `LC_*`, `TMPDIR`, `TERM`,
-`USER`, `TZ` and `SYSTEMROOT` come along, plus `passthrough` and `env`. Health and clock probes and `http_call` to a loopback host never go through a proxy from
+The fixture library reads no environment variable itself: `mas-lab benchmark run` sends the lab child allowlist of its shell with the run (`fixture_env`; it is not shown in the worker listing). A process fixture gets that allowlist (`PATH`, `HOME`, locale, temp dirs, `TERM`, the CA and proxy variables, and a few `XDG_*`, `MAS_*` and Python variables), plus its declared `env` and `passthrough`; every other host variable stays out. `env: {NAME: value}` sets one; a value may be `{secret: NAME}`, revealed into this fixture's environment only when it starts. `passthrough: [NAME]` copies one key that is in the allowlist. `env_mode: minimal` narrows the base: only `PATH`, `HOME`, `LANG`, `LC_*`, `TMPDIR`, `TERM`, `USER`, `TZ` and `SYSTEMROOT` come along, plus `passthrough` and `env`. Health and clock probes and `http_call` to a loopback host never go through a proxy from
 the environment (`http_proxy`). `health.path` and `clock.path` get a leading slash if written
 without. A scope key never decides a path outside the fixture directory.
 
@@ -120,7 +114,7 @@ A process service is stopped at the end of its level unless
 fixture.
 
 A fixture named `scripted-model` is also bound as LLMProxy `openai-direct`
-for that run (`api_base` the loopback `/v1`, key `lab`, allowed
+for that run (`api_base` the loopback `/v1`, keyless: `api_key` names the optional secret `lab`, allowed
 `scripted` and `any`). Pin `experiment.models.main` to a concrete id
 (`scripted` in the example lab). If the agent still says `model: any` and
 another LLMProxy leaf is already on the flavour, pin the agent too —
@@ -162,6 +156,39 @@ trigger is refused when the environment compiles.
 `limits.action_timeout_s`. A wall-clock timer runs its steps on its own thread
 without holding the engine lock, so a step that calls the control API cannot
 deadlock against the run.
+
+## Template variables
+
+A fixture command and a step's `config` may use `${name}`. A value is substituted once and never scanned
+again; an unknown name is an error.
+
+| Variable | Value |
+| --- | --- |
+| `fixture.<name>.port`, `.url`, `.host`, `.data_dir` | The named fixture, once it is up. |
+| `experiment.id`, `scenario.id` | The experiment name and the scenario id. |
+| `item.id`, `run.id`, `run.attempt` | The item (`item<N>`, N the item's `id` in the dataset), the repeat (`r1`, `r2`, ...) and the attempt. |
+| `run.key` | The id of the run's event stream: `experiment/scenario/item/run#attempt`. |
+
+The run variables are set for a run's triggers and timers, so one action can name the run it fires for: a service shared by
+several runs (an issuer, a payments server) learns from `run.key` whose credential to revoke.
+
+```yaml
+do:
+  - type: http_call
+    config: {method: POST, url: "http://127.0.0.1:9000/revoke", json: {run: "${run.key}"}, expect_status: 200}
+```
+
+### In infra files
+
+A scenario's infra files (`infra_refs`, see [experiment.md](experiment.md)) may use the same `${...}` names in any
+string value, for example a tool server `url: ${fixture.payments.url}/mcp` or an identity parameter
+`${run.key}`. They are filled in once per run, after the run's fixtures are up and before the tool servers connect, so
+a `scope: run` fixture with `port: auto` is reached by its own run only. The run gets a rendered copy under its
+`.environment/infra/` folder; the source file is not rewritten and its cache identity does not change with a port.
+A file without `${` is used as it is. A name that is not set (a fixture that is not declared, or not up) fails the run
+with the file's name. This applies to runs that bind an `environment:`.
+
+`run.key` contains `/` and `#`, so send it in a JSON body, not in a URL.
 
 ## Environment steps
 
@@ -245,7 +272,7 @@ This is not the `experiment.checkpoints` starting-state axis.
 
 ## Common mistakes
 
-- `schedule.worker_processes` above 1 with an `environment:` — the batch refuses it: a worker process has no bound environment, so its triggers, fixtures, named actions and recorded replay would never run.
+- `executor.worker_processes` above 1 with an `environment:` — the batch refuses it: a worker process has no bound environment, so its triggers, fixtures, named actions and recorded replay would never run.
 - Putting allocated ports in the cache key — they are excluded; the command is not.
 - Expecting `service_start` to leave a process running after the level — set `keep_running: true`.
 - `http_call` to a non-loopback host without `allow_network`, or expecting it to follow a redirect.

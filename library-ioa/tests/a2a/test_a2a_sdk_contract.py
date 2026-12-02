@@ -753,3 +753,26 @@ def test_grpc_maps_an_unsupported_version_to_failed_precondition() -> None:
             await server.stop(grace=0)
 
     asyncio.run(_run())
+
+
+async def test_on_message_send_does_not_call_the_sdk_bool_flag() -> None:
+    """a2a-sdk 1.4.0 stores validate_required_extensions as a bool on the handler."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    from a2a.server.request_handlers import DefaultRequestHandler
+    from library_ioa.plugins.a2a.server.app import _A2ARequestHandler
+
+    handler = _A2ARequestHandler.__new__(_A2ARequestHandler)
+    handler._validate_required_extensions = False
+    handler._agent_card = SimpleNamespace(
+        capabilities=SimpleNamespace(extensions=[]),
+        default_input_modes=["text/plain"],
+        skills=[],
+        name="worker",
+    )
+    message = SimpleNamespace(parts=[], context_id="c", task_id="", message_id="m", metadata=None)
+    params = SimpleNamespace(message=message)
+    context = SimpleNamespace(requested_extensions=set())
+    with patch.object(DefaultRequestHandler, "on_message_send", AsyncMock(return_value="ok")):
+        assert await handler.on_message_send(params, context) == "ok"

@@ -89,7 +89,7 @@ def model_context_window(
     warning_key = model or "<unspecified>"
     if warning_key not in _WARNED_CONTEXT_MODELS:
         _WARNED_CONTEXT_MODELS.add(warning_key)
-        _log.warning(
+        _log.info(
             "Unable to resolve context window for model %s; using fallback %d. "
             "Set spec.models[].context_window or infra generation.context_window.",
             model or "<unspecified>",
@@ -257,9 +257,7 @@ def context_manager_history_budget_hint(
         - max(0, int(fixed_context_tokens)),
     )
     soft_summary_budget = (
-        max(1, int(hard_history_budget / (1.0 + ratio)))
-        if _is_summarising_type(cm_type)
-        else hard_history_budget
+        max(1, int(hard_history_budget / (1.0 + ratio))) if _is_summarising_type(cm_type) else hard_history_budget
     )
     threshold = cm_params.get("summary_threshold") if isinstance(cm_params, dict) else None
     if threshold is not None:

@@ -115,17 +115,15 @@ spec:
     agents:
       $entry:            # workflow.entry after this overlay's workflow patch
         design_pattern: { type: cot, params: { max_steps: 10 } }
-      $not-entry:        # every agency agent except $entry
+      worker:            # one agent id
         skills: { "$op": { add: [answer-formatting] } }
-      $delegates:        # workflow.nodes[$entry].delegates_to
-        skills: { "$op": { add: [peer-note] } }
       broker:
         tools: { "$op": { remove: [web-search] } }
     params:              # MAS spec.params: free-form string values
       region: eu-west-1
 ```
 
-`delegates_to` on `patch.workflow.nodes[]` is deprecated, still supported, no removal date. Empty lists do not warn. `$delegates` still names that list; the selector itself is not deprecated.
+`delegates_to` on `patch.workflow.nodes[]` is deprecated, still supported, no removal date. Empty lists do not warn.
 
 `spec.tools` (outside `patch`) is a separate, scenario-level tool injection field. It is a list of semantic tool names or `{ref: path}` objects, merged onto the target agents.
 
@@ -171,7 +169,7 @@ What each target can patch:
 - **Flavour** overlays cannot select models or API keys. They change the Flavour's `bind`, `control` refs, and leftover keys only.
 - **Agent** overlays can patch every Agent `spec` field. That includes `models[]` rows (sampling, `reasoning`, `extra`), `description`, `behavior`, and `tools_ref`.
 - `spec.models[]` deep-merges by `id`, then `model`, then `main`.
-- Access fields (`api_base`, `api_key_env`) stay on infra.
+- Access fields (`api_base`, `api_key`) stay on infra.
 
 Examples: [llm-reasoning.yaml](../schemas/examples/overlays/llm-reasoning.yaml), [llm-sampling.yaml](../schemas/examples/overlays/llm-sampling.yaml).
 
@@ -205,19 +203,18 @@ On a MAS overlay, reserved `patch.agents` keys expand onto agency ids after this
 | --- | --- |
 | `$entry` | `spec.workflow.entry` |
 | `$all` | every `spec.agency.agents` id |
-| `$not-entry` | every agency id except `$entry` |
-| `$delegates` | `workflow.nodes[$entry].delegates_to` (that field is deprecated, still supported, no removal date; the selector is not) |
 
 The keys compose in that order. Then a named id wins. These cases are errors:
 
 - `$entry` and the same id as a key.
-- `$entry` or `$not-entry` without `spec.workflow.entry`.
+- `$entry` without `spec.workflow.entry`.
+- `$not-entry` or `$delegates`: both were removed; name the agents by id.
 - An unknown `$entry` id.
 - A missing entry.
 
 `$entry` lets a design-pattern overlay avoid naming the entry agent.
 
-`patch.agents.$op` also edits the participant list at `spec.agency.agents`. `add` and `replace` entries are `{id, ref}` agent references. `remove` is a list of agent ids. `clear: true` empties the list:
+`patch.agents.$op` also edits the participant list at `spec.agency.agents`. `add` and `replace` entries are `{id, ref}` agent references (optional `count`). `remove` is a list of agent ids. `clear: true` empties the list:
 
 ```yaml
 target:
@@ -233,6 +230,27 @@ patch:
 
 The former `agents_add` and `agents_remove` patch fields are not supported. Use `patch.agents.$op`.
 
+#### Setting `count` on agency entries
+
+`patch.agents.$op.count` maps an agency id to a count. It sets `count` on each named entry and leaves the other entries unchanged. An id that is not in `spec.agency.agents` is an error. The value must be an integer from 1 to 256.
+
+```yaml
+target:
+  kind: MAS
+patch:
+  agents:
+    $op:
+      count: {worker: 2}
+```
+
+The same count from the command line, with the entry's id or its position in `spec.agency.agents`:
+
+```bash
+mas-ctl run-mas mas.yaml --override '.mas.spec.agency.agents[id=worker].count=2'
+```
+
+An entry that had no count becomes a group. Its id changes from `worker` to `worker-1` and `worker-2`. Declare `count` in the base manifest for a sweep, so the ids stay the same. Per-agent overlay keys are the authored agency id (the group id). Expansion copies that patch onto every copy. A compiled copy id such as `worker-1` is not an overlay target. See [Groups of agents with `count`](mas.md#groups-of-agents-with-count).
+
 ### Agent overlays applied to a MAS
 
 A `target.kind: Agent` overlay applied to a MAS selects nested agency rows: `spec.agency.agents[]`, or `spec.agents[]` when agency is absent.
@@ -244,7 +262,7 @@ This is how labs reuse an Agent overlay such as `with-guardrail` on trip-planner
 - Patch `governance` and `observability` on `target.kind: Control`. Both are sets: a raw list replaces, `$op.add` unions by plugin id (a later config for the same id wins), and `[]` or `$op.replace` / `$op.clear` clears. Governance order on a transition is each plugin's `priority`, not overlay order.
 - `skills` and `tools` follow one rule. A `{"$op": {"add": [...]}}` value appends to what the agent YAML declares. A raw list replaces it, and `[]` clears it.
 
-A base MAS cannot declare skills, tools, or context on an agency row. Those fields live in the agent manifest. To change them per agent in a scenario, target the agent with `$entry`, `$all`, `$not-entry`, `$delegates`, or a named id.
+A base MAS cannot declare skills, tools, or context on an agency row. Those fields live in the agent manifest. To change them per agent in a scenario, target the agent with `$entry`, `$all`, or a named id.
 `spec.models` on the MAS is the one attribute that agents inherit from the MAS. An unresolved `any` comes from the experiment, the workspace, or the CLI, never from a silent package default.
 
 Lab and bench MAS runs already attach a shared native sink. A fanned-out default `native` list joins that sink and does not open a second `events.jsonl`. Custom observability paths stay per agent.
