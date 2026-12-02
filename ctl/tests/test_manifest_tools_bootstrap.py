@@ -163,3 +163,23 @@ def test_unknown_semantic_backend_reports_the_missing_plugin():
         open_semantic_backend({"types": [layer]})
     assert open_semantic_backend({"enabled": False, "types": [layer]}) is None
     assert open_semantic_backend("semantic") is None
+
+
+@pytest.mark.parametrize(
+    ("layers", "field"),
+    [
+        (None, "spec.memory.types"),
+        ("semantic", "spec.memory.types"),
+        ([{"name": "working"}, None], "spec.memory.types[1]"),
+        ([{"name": "semantic", "backend": 42}], "spec.memory.types[0].backend"),
+        ([{"name": "semantic", "backend": "semantic", "params": None}], "spec.memory.types[0].params"),
+        ([{"name": "semantic", "params": ["invalid"]}], "spec.memory.types[0].params"),
+        ([{"name": "semantic", "params": {1: "invalid"}}], "spec.memory.types[0].params"),
+    ],
+)
+def test_invalid_semantic_backend_reports_the_manifest_field(layers, field):
+    from mas.runtime.registry.semantic_memory import open_semantic_backend
+
+    with pytest.raises(ValueError) as exc:
+        open_semantic_backend({"types": layers})
+    assert str(exc.value).startswith(f"{field} must be ")
