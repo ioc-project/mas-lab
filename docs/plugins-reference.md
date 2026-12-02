@@ -31,6 +31,15 @@ practical examples.
 
 ## Plugins by Category
 
+### Activation
+
+| Class          | Full module path                                        | Library            |
+| -------------- | ------------------------------------------------------- | ------------------ |
+| `Hybrid`       | `mas.library.standard.plugins.activation.hybrid`        | `library-standard` |
+| `Inbox`        | `mas.library.standard.plugins.activation.inbox`         | `library-standard` |
+| `OnDelegation` | `mas.library.standard.plugins.activation.on_delegation` | `library-standard` |
+| `Tool`         | `mas.library.standard.plugins.activation.tool`          | `library-standard` |
+
 ### Agent_Comm
 
 | Class                 | Full module path                                       | Library            |
@@ -312,6 +321,7 @@ practical examples.
 | ---------------------------- | --------------------------------------------------------------- | ------------------ |
 | `ActivateSkillPlugin`        | `mas.library.skills.plugins.system_tools`                       | `library-skills`   |
 | `IdentityPlugin`             | `mas.library.standard.plugins.system_tools.identity`            | `library-standard` |
+| `InboxPlugin`                | `mas.library.standard.plugins.system_tools.inbox`               | `library-standard` |
 | `InformUserPlugin`           | `mas.library.standard.plugins.system_tools.inform_user`         | `library-standard` |
 | `PauseSessionPlugin`         | `mas.library.standard.plugins.system_tools.control`             | `library-standard` |
 | `RequestHumanInputPlugin`    | `mas.library.standard.plugins.system_tools.request_human_input` | `library-standard` |
@@ -426,11 +436,14 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `HttpLayer`                             | layer                | `library-ioa`       |
 | `HuggingFaceLLMProvider`                | llm_provider         | `library-standard`  |
 | `HuggingFaceLLMProvider`                | layer                | `library-standard`  |
+| `Hybrid`                                | activation           | `library-standard`  |
 | `HybridCheckpointStore`                 | checkpoint_store     | `library-standard`  |
 | `IdentityGate`                          | governance           | `library-standard`  |
 | `IdentityGuard`                         | governance           | `library-standard`  |
 | `IdentityLayer`                         | layer                | `library-standard`  |
 | `IdentityPlugin`                        | system_plugin        | `library-standard`  |
+| `Inbox`                                 | activation           | `library-standard`  |
+| `InboxPlugin`                           | system_plugin        | `library-standard`  |
 | `InformUserPlugin`                      | system_plugin        | `library-standard`  |
 | `InMemoryCheckpointStore`               | checkpoint_store     | `library-standard`  |
 | `IntrospectionPlugin`                   | design_pattern       | `library-standard`  |
@@ -461,6 +474,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `NormalizeOtelStep`                     | step                 | `library-kg`        |
 | `NoUndeclaredPeerPlugin`                | governance           | `library-standard`  |
 | `NoUndeclaredToolPlugin`                | governance           | `library-standard`  |
+| `OnDelegation`                          | activation           | `library-standard`  |
 | `OpenAILLMProvider`                     | llm_provider         | `library-standard`  |
 | `OpenAILLMProvider`                     | layer                | `library-standard`  |
 | `OpenResponsesLLMProvider`              | llm_provider         | `library-standard`  |
@@ -499,6 +513,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `SubagentSpawner`                       | engine_tool_provider | `library-standard`  |
 | `SubagentsPlugin`                       | system_plugin        | `library-standard`  |
 | `SummarizingConversation`               | context_manager      | `library-standard`  |
+| `Tool`                                  | activation           | `library-standard`  |
 | `ToyEchoMetric`                         | eval_metric          | `library-eval`      |
 | `TraceContextLayer`                     | agent_comm           | `library-standard`  |
 | `TreeOfThoughtsPlugin`                  | design_pattern       | `library-standard`  |

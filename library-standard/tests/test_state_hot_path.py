@@ -22,14 +22,15 @@ def _ack(task: str, **_kw: object) -> str:
 
 
 def _group(n_peers: int = 1) -> tuple[KernelConfig, LocalGroupAgentComm, LocalGroupAgentComm]:
-    fabric = LocalGroupFabric(deterministic=True, history_limit=10_000, inbox_limit=10_000)
+    fabric = LocalGroupFabric(deterministic=True, history_limit=10_000)
     config = KernelConfig(agent_id="desk")
     a = LocalGroupAgentComm(name="acme/lab/mas/a", fabric=fabric, on_request=_ack)
     b = LocalGroupAgentComm(name="acme/lab/mas/b", fabric=fabric, on_request=_ack)
-    b.declare_state(config.state, agent_id="desk")
+    a.declare_state(config.state, agent_id="desk")
     a.start()
     b.start()
     a.create_channel("room", members=["b"])
+    b.subscribe(lambda _msg: None)
     return config, a, b
 
 
@@ -38,19 +39,16 @@ def test_group_traffic_copies_no_envelope_until_a_checkpoint(monkeypatch: pytest
     copies = {"n": 0}
     real = local_group._to_wire
 
-    def counting(envelope: dict) -> dict:
+    def counting(envelope: object) -> dict:
         copies["n"] += 1
         return real(envelope)
 
     monkeypatch.setattr(local_group, "_to_wire", counting)
     for _ in range(300):
         a.publish("room", "x" * 50)
-    while b.receive() is not None:
-        pass
-    assert copies["n"] == 0  # 300 publishes and 300 receives: not one copy of the fabric
-    a.publish("room", "last")
+    assert copies["n"] == 0  # 300 publishes: not one copy of the fabric
     config.state.snapshot()
-    assert copies["n"] == 1  # the checkpoint copies what is queued, once
+    assert copies["n"] == 300  # the checkpoint copies channel history, once per message
 
 
 def test_semantic_memory_copies_no_row_until_a_checkpoint(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -75,38 +73,34 @@ def test_semantic_memory_copies_no_row_until_a_checkpoint(monkeypatch: pytest.Mo
 
 
 def test_an_envelope_round_trips_exactly_through_json() -> None:
-    cases = [
-        {
-            "id": "00000001",
-            "sender": "a",
-            "channel": "room",
-            "kind": "message",
-            "payload": "hi",
-            "intent": "publish",
-            "headers": {"x": "1"},
-            "to": None,
-        },
-        {
-            "sender": "a",
-            "task": "t",
-            "intent": "task",
-            "headers": {},
-            "correlation_id": 7,
-            "caller_call_id": "",
-            "context_id": "",
-        },
-        {"id": "9", "sender": "a"},  # nothing else: no key appears that was not there
-    ]
-    for envelope in cases:
-        wire = json.loads(json.dumps(local_group._to_wire(envelope)))
-        assert local_group._from_wire(wire) == envelope
+    from mas.runtime.boundary.activation import Envelope
+
+    envelope = Envelope(
+        id="00000001",
+        session="s1",
+        sender="a",
+        recipient="b",
+        sent_at=1.5,
+        body="hi",
+        fields={"channel": "room", "intent": "publish"},
+        headers={"x": "1"},
+    )
+    wire = json.loads(json.dumps(local_group._to_wire(envelope)))
+    assert local_group._from_wire(wire) == envelope
 
 
 def test_credential_headers_never_reach_a_checkpoint() -> None:
-    envelope = {
-        "sender": "a",
-        "headers": {"Authorization": "Bearer s3cret", "x-api-key": "k", "traceparent": "00-abc", "Cookie": "c=1"},
-    }
+    from mas.runtime.boundary.activation import Envelope
+
+    envelope = Envelope(
+        id="1",
+        session="",
+        sender="a",
+        recipient="b",
+        sent_at=0,
+        body="",
+        headers={"Authorization": "Bearer s3cret", "x-api-key": "k", "traceparent": "00-abc", "Cookie": "c=1"},
+    )
     assert local_group._to_wire(envelope)["headers"] == {"traceparent": "00-abc"}
 
 

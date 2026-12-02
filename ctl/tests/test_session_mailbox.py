@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 from concurrent.futures import ThreadPoolExecutor
 
-from mas.ctl.session.mailbox import SessionTurnMailbox
+from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 
 
 def test_two_callers_same_session_run_fifo() -> None:

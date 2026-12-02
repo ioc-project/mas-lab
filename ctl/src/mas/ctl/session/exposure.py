@@ -29,7 +29,7 @@ from typing import Any, Iterable, Iterator
 
 from mas.ctl.infra.resolve import application_endpoint_is_deployed
 from mas.ctl.session.loop import KernelLoop, handler_result
-from mas.ctl.session.mailbox import SessionTurnMailbox
+from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 from mas.runtime.boundary.loop import AgentLoop, LoopTask
 
 logger = logging.getLogger(__name__)
@@ -179,6 +179,7 @@ def make_runtime_handler(
                     text=prompt,
                     session_id=session_key(caller, context_id),
                     task_id=turn_id or "",
+                    caller=caller,
                     parent_call_id=parent_call_id or "",
                     upstream_correlation_id=upstream_correlation_id,
                 )

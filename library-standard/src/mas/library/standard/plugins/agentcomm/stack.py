@@ -150,7 +150,9 @@ class StackAgentComm(LinkIdentity):
         return self._layers[0].agent_id
 
     def _stamp(self, headers: dict[str, str] | None, context: SendContext | None) -> SendContext:
-        return merge_send_context(headers, context, sender=self._link_sender())
+        link = self._layers[0]
+        session = str(getattr(link, "session", None) or getattr(link, "session_id", "") or "")
+        return merge_send_context(headers, context, sender=self._link_sender(), session=session)
 
     def _envelope(
         self,

@@ -365,6 +365,7 @@ class MasBenchRunner:
                     scoped_recorders=resolved.scoped_recorders,
                     flavour=flavour,
                     turn_guard=resolved.turn_guard,
+                    chains=resolved.chains,
                 )
             finally:
                 resolved.chains.close()
@@ -808,6 +809,7 @@ class MasBenchRunner:
         scoped_recorders: Any = (),
         flavour: Any = None,
         turn_guard: Any = None,
+        chains: ChainHandles | None = None,
     ) -> RunResult:
         from mas.ctl.session.observability import setup_observability
         from mas.ctl.ui.stdout import StdoutConversationDisplay
@@ -861,6 +863,8 @@ class MasBenchRunner:
                     controller.run_turn(q, content=content if content != q else None)
                     for q, content in zip(queries, contents, strict=False)
                 ]
+                if chains is not None:
+                    chains.drain()  # an async inbox may still hold work when the entry has answered
             finally:
                 close_observability(controller)
                 for recorder in scoped_recorders:

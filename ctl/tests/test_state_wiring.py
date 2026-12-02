@@ -209,6 +209,12 @@ def _link_of(handle: Any, agent: str) -> Any:
     return handle.link(agent)._layers[0].link
 
 
+def _inbox_item(chains: Any, agent: str) -> Any:
+    handle = next(iter(chains.values()))
+    link = _link_of(handle, agent)
+    return chains.host.mailbox.queue.pop(link.session_id or "", agent_id=link.instance)
+
+
 def test_a_queued_group_message_is_delivered_after_a_load(tmp_path: Path) -> None:
     manifest = _manifest()
     resolved = _group_infra()
@@ -232,8 +238,8 @@ def test_a_queued_group_message_is_delivered_after_a_load(tmp_path: Path) -> Non
     chains2 = open_single_agent_chains(instance2, AGENT, resolved, manifest=manifest)
     try:
         (handle2,) = chains2.values()
-        item = _link_of(handle2, AGENT).receive()
-        assert item is not None and "hold this" in item["payload"]
+        item = _inbox_item(chains2, AGENT)
+        assert item is not None and item.envelope is not None and "hold this" in item.envelope.body
     finally:
         chains2.close()
 
@@ -351,13 +357,13 @@ def test_a_backtrack_keeps_group_messages_that_arrived_after_the_checkpoint(tmp_
     chains = open_single_agent_chains(instance, AGENT, resolved, manifest=manifest)
     try:
         (handle,) = chains.values()
-        peer, mine = _link_of(handle, "peer"), _link_of(handle, AGENT)
+        peer = _link_of(handle, "peer")
         peer.create_channel("room", members=[AGENT])
         _save(manager, session)
         peer.publish("room", "arrived after the checkpoint")
         session.backtrack(manager.checkpoint_store, steps=1)
-        item = mine.receive()
-        assert item is not None and "arrived after the checkpoint" in item["payload"]
+        item = _inbox_item(chains, AGENT)
+        assert item is not None and item.envelope is not None and "arrived after the checkpoint" in item.envelope.body
     finally:
         chains.close()
 
@@ -372,13 +378,13 @@ def test_a_backtrack_does_not_deliver_a_group_message_twice(tmp_path: Path) -> N
     chains = open_single_agent_chains(instance, AGENT, resolved, manifest=manifest)
     try:
         (handle,) = chains.values()
-        peer, mine = _link_of(handle, "peer"), _link_of(handle, AGENT)
+        peer = _link_of(handle, "peer")
         peer.create_channel("room", members=[AGENT])
         peer.publish("room", "m1")
         _save(manager, session)
-        assert mine.receive() is not None
+        assert _inbox_item(chains, AGENT) is not None
         session.backtrack(manager.checkpoint_store, steps=1)
-        assert mine.receive() is None
+        assert _inbox_item(chains, AGENT) is None
     finally:
         chains.close()
 

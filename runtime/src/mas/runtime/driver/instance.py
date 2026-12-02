@@ -108,6 +108,7 @@ class RuntimeInstance(Lifecycle):
         source: str = "",
         sender: str = "",
         intent: str = "",
+        message_id: str = "",
         content: Any = None,
     ) -> UserInputReceived:
         kwargs: dict[str, Any] = {
@@ -117,6 +118,7 @@ class RuntimeInstance(Lifecycle):
             "source": source,
             "sender": sender,
             "intent": intent,
+            "message_id": message_id,
         }
         if session_id:
             kwargs["session_id"] = session_id
@@ -311,6 +313,7 @@ class RuntimeInstance(Lifecycle):
         source: str = "",
         sender: str = "",
         intent: str = "",
+        message_id: str = "",
         content: Any = None,
     ) -> DriverTrace:
         """``session_id`` empty means "no one has one yet" — a genuinely new
@@ -330,6 +333,7 @@ class RuntimeInstance(Lifecycle):
                 source=source,
                 sender=sender,
                 intent=intent,
+                message_id=message_id,
                 content=content,
             )
         )
@@ -350,6 +354,7 @@ class RuntimeInstance(Lifecycle):
         source: str = "",
         sender: str = "",
         intent: str = "",
+        message_id: str = "",
         content: Any = None,
     ) -> DriverTrace:
         """Async twin of :meth:`run_user_text` — awaits ``driver.afeed``."""
@@ -363,6 +368,7 @@ class RuntimeInstance(Lifecycle):
                 source=source,
                 sender=sender,
                 intent=intent,
+                message_id=message_id,
                 content=content,
             )
         )

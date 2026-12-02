@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -1554,38 +1556,43 @@ async def test_a_served_agent_answers_one_request_at_a_time_and_waits_for_the_us
         assert sorted(replies) == ["b:a", "b:c"]
         assert peak[0] == 1
 
-        # the user's own turn on b holds the same guard: a request over the chain waits for it to end
-        order: list[str] = []
-
-        async def late() -> None:
-            order.append(await routes["a"]["b"].handler.asend("b", "late"))
-
-        guard = handles.turn_lock("b")
-        pending = None
-        async with guard.ahold():
-            # a request from another call chain does not share the user's turn
-            pending = asyncio.get_running_loop().run_in_executor(None, lambda: asyncio.run(late()))
-            await asyncio.sleep(0.2)
-            order.append("user turn ended")
-        await pending
-        assert order == ["user turn ended", "b:late"]
     finally:
         handles.close()
 
 
-async def test_a_request_that_waits_too_long_for_a_busy_agent_fails() -> None:
-    from mas.ctl.executor.stacks import ChainHandles
-    from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+async def test_a_busy_peer_raises_peer_busy_when_the_plugin_says_so() -> None:
+    from mas.library.standard.lib.comm.activation_host import ActivationHost
+    from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
+    from mas.library.standard.plugins.activation.on_delegation import OnDelegation
+    from mas.runtime.boundary.activation import Envelope
+    from mas.runtime.boundary.agentcomm.protocol import PeerBusy
 
-    handles = ChainHandles(turn_wait_s=0.1)
-    turn = handles.serialized(lambda agent_id, task, *_: asyncio.sleep(0, f"{agent_id}:{task}"))
-    lock = handles.turn_lock("b")
-    lock._lock.acquire()
-    try:
-        with pytest.raises(AgentCommError, match="did not become free"):
-            await turn("b", "late", 0, "", "")
-    finally:
-        lock._lock.release()
+    busy = threading.Event()
+    release = threading.Event()
+
+    def run(text: str) -> str:
+        if text == "first":
+            busy.set()
+            assert release.wait(2)
+        return text
+
+    host = ActivationHost(SessionTurnMailbox(), plugin=OnDelegation(when_busy="busy"))
+    host.bind("b", "s1", run)
+
+    def first() -> str:
+        return host.put(Envelope(id="1", session="s1", sender="a", recipient="b", sent_at=1.0, body="first"))
+
+    def second() -> str:
+        return host.put(Envelope(id="2", session="s1", sender="c", recipient="b", sent_at=1.0, body="late"))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a = pool.submit(first)
+        assert busy.wait(2)
+        b = pool.submit(second)
+        with pytest.raises(PeerBusy):
+            b.result(timeout=3)
+        release.set()
+        assert a.result(timeout=3) == "first"
 
 
 async def test_a_connect_only_link_answers_no_request(fake_node) -> None:

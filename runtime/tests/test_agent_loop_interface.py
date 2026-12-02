@@ -26,6 +26,13 @@ def test_agent_loop_is_a_library_type_not_a_boundary_slot() -> None:
         assert_boundary_slot("agent_loop")
 
 
+def test_activation_is_a_library_type_not_a_boundary_slot() -> None:
+    assert classify_plugin_type("activation") == "library"
+    assert "activation" not in BOUNDARY_SLOTS
+    with pytest.raises(UnknownBoundarySlotError):
+        assert_boundary_slot("activation")
+
+
 def test_a_task_is_immutable_and_its_headers_are_a_copy() -> None:
     headers = {"traceparent": "00-aa-bb-01"}
     task = LoopTask(text="x", headers=headers)

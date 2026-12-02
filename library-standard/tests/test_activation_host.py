@@ -1,0 +1,763 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+"""Host checks I3 (session) and I4 (link-set identity) before any plugin runs."""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from mas.library.standard.lib.comm.activation_host import ActivationHost, SessionRefused, admit_envelope, check_session
+from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
+from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
+from mas.runtime.boundary.activation import Envelope
+from mas.runtime.boundary.agentcomm.protocol import AgentCommError, inbound_send
+
+
+def _env(**overrides: object) -> Envelope:
+    values: dict[str, object] = {
+        "id": "1",
+        "session": "s1",
+        "sender": "a",
+        "recipient": "b",
+        "sent_at": 1.0,
+        "body": "hi",
+        "fields": {},
+        "headers": {},
+    }
+    values.update(overrides)
+    return Envelope(**values)  # type: ignore[arg-type]
+
+
+def test_a_foreign_session_is_refused() -> None:
+    env = _env(session="s-other")
+    with pytest.raises(SessionRefused, match="s-other"):
+        check_session(env, open_sessions={"s1"})
+
+
+def test_an_open_session_is_accepted() -> None:
+    check_session(_env(), open_sessions={"s1", "s2"})
+
+
+def test_a_server_may_open_a_new_session() -> None:
+    check_session(_env(session="new"), open_sessions={"s1"}, server=True)
+
+
+def test_link_set_fields_win_and_caller_names_are_dropped() -> None:
+    env = _env(fields={"sender": "evil", "session": "forged", "intent": "task", "x.ring.token": "t"})
+    checked = admit_envelope(
+        env,
+        sender="a",
+        recipient="b",
+        session="s1",
+        open_sessions={"s1"},
+    )
+    assert checked.envelope.sender == "a"
+    assert checked.envelope.session == "s1"
+    assert "sender" in checked.ignored_fields
+    assert "session" in checked.ignored_fields
+    assert checked.envelope.fields == {"intent": "task", "x.ring.token": "t"}
+
+
+def test_admit_rewrites_a_forged_sender_attribute() -> None:
+    env = _env(sender="evil", session="s-forged")
+    checked = admit_envelope(
+        env,
+        sender="a",
+        recipient="b",
+        session="s1",
+        open_sessions={"s1"},
+    )
+    assert checked.envelope.sender == "a"
+    assert checked.envelope.session == "s1"
+
+
+def test_two_sessions_do_not_cross() -> None:
+    incoming = _env(session="s1")
+    with pytest.raises(SessionRefused):
+        admit_envelope(
+            incoming,
+            sender="a",
+            recipient="b",
+            session="s1",
+            open_sessions={"s2"},
+        )
+
+
+def test_two_agents_in_one_session_have_separate_queues() -> None:
+    mailbox = SessionTurnMailbox()
+    host = ActivationHost(mailbox)
+    seen: list[str] = []
+    host.bind("backend", "s1", lambda text: seen.append(f"backend:{text}") or text)
+    host.bind("db", "s1", lambda text: seen.append(f"db:{text}") or text)
+    assert host.put(_env(recipient="backend", body="one", session="s1")) == "one"
+    assert host.put(_env(recipient="db", body="two", session="s1")) == "two"
+    assert seen == ["backend:one", "db:two"]
+    assert mailbox.queue.peek("s1", agent_id="backend") == []
+    assert mailbox.queue.peek("s1", agent_id="db") == []
+
+
+def test_a_second_put_waits_instead_of_busy() -> None:
+    mailbox = SessionTurnMailbox()
+    host = ActivationHost(mailbox)
+    busy = threading.Event()
+    release = threading.Event()
+    seen: list[str] = []
+    inflight = threading.Lock()
+
+    def run(text: str) -> str:
+        if not inflight.acquire(blocking=False):
+            raise AssertionError("two turns of one agent overlapped")
+        try:
+            seen.append(text)
+            if text == "first":
+                busy.set()
+                assert release.wait(2)
+            return f"ok:{text}"
+        finally:
+            inflight.release()
+
+    host.bind("backend", "s1", run)
+
+    def first() -> str:
+        return host.put(_env(id="f1", recipient="backend", body="first", session="s1"))
+
+    def second() -> str:
+        assert busy.wait(2)
+        return host.put(_env(id="f2", recipient="backend", body="second", session="s1"))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a = pool.submit(first)
+        b = pool.submit(second)
+        assert busy.wait(2)
+        release.set()
+        assert {a.result(timeout=3), b.result(timeout=3)} == {"ok:first", "ok:second"}
+    assert seen == ["first", "second"]
+
+
+def test_put_refuses_a_session_that_is_not_open() -> None:
+    host = ActivationHost(SessionTurnMailbox(), open_sessions={"s1"})
+    host.bind("backend", "s1", lambda text: text)
+    with pytest.raises(SessionRefused):
+        host.put(_env(recipient="backend", body="x", session="s-other"))
+
+
+def test_put_needs_a_bound_agent() -> None:
+    host = ActivationHost(SessionTurnMailbox())
+    host.bind("backend", "s1", lambda text: text)
+    with pytest.raises(AgentCommError, match="no inbox"):
+        host.put(_env(recipient="db", body="x", session="s1"))
+
+
+def test_put_binds_inbound_send_from_the_envelope() -> None:
+    mailbox = SessionTurnMailbox()
+    host = ActivationHost(mailbox)
+    seen: list[object] = []
+
+    def run(text: str) -> str:
+        seen.append(inbound_send())
+        return text
+
+    host.bind("backend", "s1", run)
+    host.put(_env(id="m9", recipient="backend", sender="sre", body="hi", session="s1"))
+    record = seen[0]
+    assert record is not None
+    assert record.sender == "sre"
+    assert record.session == "s1"
+    assert record.id == "m9"
+
+
+def test_local_link_delivers_through_the_host() -> None:
+    mailbox = SessionTurnMailbox()
+    host = ActivationHost(mailbox)
+    host.bind("worker", "s1", lambda text: f"ok:{text}")
+    comm = LocalAgentComm(lambda *_: "unused", agent_id="mod", session="s1", host=host)
+    assert asyncio.run(comm.asend("worker", "hi")) == "ok:hi"
+
+
+def test_conservation_counts_every_put() -> None:
+    host = ActivationHost(SessionTurnMailbox())
+    host.bind("b", "s1", lambda text: text)
+    host.put(_env(recipient="b", body="one"))
+    from mas.library.standard.plugins.activation.doubles import Lossy
+
+    host.set_plugin("b", Lossy())
+    assert host.put(_env(id="2", recipient="b", body="drop")) == "dropped"
+    with pytest.raises(AgentCommError):
+        host.put(_env(id="3", recipient="missing", session="s1", body="x"))
+    c = host.counts
+    assert c.enqueued == c.delivered + c.dropped + c.refused + c.pending
+
+
+def test_busy_returns_peer_busy() -> None:
+    from mas.library.standard.plugins.activation.on_delegation import OnDelegation
+    from mas.runtime.boundary.agentcomm.protocol import PeerBusy
+
+    busy = threading.Event()
+    release = threading.Event()
+
+    def run(text: str) -> str:
+        if text == "first":
+            busy.set()
+            assert release.wait(2)
+        return text
+
+    host = ActivationHost(SessionTurnMailbox(), plugin=OnDelegation(when_busy="busy"))
+    host.bind("b", "s1", run)
+
+    def first() -> str:
+        return host.put(_env(recipient="b", body="first"))
+
+    def second() -> str:
+        return host.put(_env(id="2", recipient="b", body="late"))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a = pool.submit(first)
+        assert busy.wait(2)
+        b = pool.submit(second)
+        with pytest.raises(PeerBusy):
+            b.result(timeout=3)
+        release.set()
+        assert a.result(timeout=3) == "first"
+
+
+def test_circular_wait_fails_at_once() -> None:
+    host = ActivationHost(SessionTurnMailbox())
+    started = threading.Event()
+    release = threading.Event()
+
+    def run_b(text: str) -> str:
+        started.set()
+        assert release.wait(2)
+        return text
+
+    host.bind("b", "s1", run_b)
+    host.bind("a", "s1", lambda text: host.put(_env(id="2", sender="b", recipient="a", body=text)))
+
+    def first() -> str:
+        return host.put(_env(recipient="b", sender="a", body="go", fields={"intent": "task"}))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = pool.submit(first)
+        assert started.wait(2)
+        with pytest.raises(AgentCommError, match="circular wait"):
+            host.put(_env(id="3", sender="b", recipient="a", body="back", fields={"intent": "task"}))
+        release.set()
+        assert pending.result(timeout=3) == "go"
+
+
+def test_forging_plugin_cannot_change_sender() -> None:
+    from mas.library.standard.plugins.activation.doubles import Forging
+
+    seen: list[str] = []
+    host = ActivationHost(SessionTurnMailbox(), plugin=Forging())
+    host.bind("b", "s1", lambda text: seen.append(inbound_send().sender) or text)
+    host.put(_env(recipient="b", sender="a", body="hi"))
+    assert seen == ["a"]
+
+
+def test_oversized_render_is_refused() -> None:
+    from mas.library.standard.plugins.activation.doubles import OversizedRender
+
+    host = ActivationHost(SessionTurnMailbox(), plugin=OversizedRender())
+    host.bind("b", "s1", lambda text: text)
+    with pytest.raises(AgentCommError, match="render exceeds max size"):
+        host.put(_env(recipient="b", body="x"))
+    assert host.counts.refused >= 1
+
+
+def test_restore_keeps_a_queued_item_once() -> None:
+    host = ActivationHost(SessionTurnMailbox(), server=True)
+    host.bind("b", "s1", lambda text: text)
+    host.put(_env(recipient="b", body="held", fields={"intent": "publish"}))
+    rows = host.snapshot("s1", "b")
+    assert len(rows) == 1
+    other = ActivationHost(SessionTurnMailbox(), server=True)
+    other.restore("s1", "b", rows)
+    again = other.snapshot("s1", "b")
+    assert [row["body"] for row in again] == ["held"]
+    other.restore("s1", "b", rows)
+    assert [row["body"] for row in other.snapshot("s1", "b")] == ["held"]
+
+
+def test_tool_plugin_never_starts_a_turn() -> None:
+    from mas.library.standard.plugins.activation.tool import Tool
+
+    ran: list[str] = []
+    host = ActivationHost(SessionTurnMailbox(), plugin=Tool())
+    host.bind("b", "s1", lambda text: ran.append(text) or text)
+    assert host.put(_env(recipient="b", body="wait"))
+    assert ran == []
+    assert host.view("b", "s1").depth == 1
+
+
+def test_inbox_plugin_wakes_one_turn_per_message() -> None:
+    from mas.library.standard.plugins.activation.inbox import Inbox
+
+    ran: list[str] = []
+    host = ActivationHost(SessionTurnMailbox(), plugin=Inbox(merge="per_message"))
+    host.bind("b", "s1", lambda text: ran.append(text) or text)
+    host.start_worker("b", "s1")
+    host.put(_env(recipient="b", body="one", fields={"intent": "inform"}))
+    deadline = time.time() + 2
+    while not ran and time.time() < deadline:
+        time.sleep(0.02)
+    host.close()
+    assert ran == ["one"]
+
+
+def test_inbox_queues_inform_while_busy_even_when_when_busy_is_busy() -> None:
+    from mas.library.standard.plugins.activation.inbox import Inbox
+    from mas.runtime.boundary.agentcomm.protocol import PeerBusy
+
+    busy = threading.Event()
+    release = threading.Event()
+
+    def run(text: str) -> str:
+        if text == "first":
+            busy.set()
+            assert release.wait(2)
+        return text
+
+    host = ActivationHost(SessionTurnMailbox(), plugin=Inbox(when_busy="busy"))
+    host.bind("b", "s1", run)
+
+    def first() -> str:
+        return host.put(_env(recipient="b", body="first", fields={"intent": "task"}))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = pool.submit(first)
+        assert busy.wait(2)
+        assert host.put(_env(id="2", recipient="b", body="note", fields={"intent": "inform"}))
+        assert host.view("b", "s1").depth == 1
+        with pytest.raises(PeerBusy):
+            host.put(_env(id="3", recipient="b", body="late", fields={"intent": "task"}))
+        release.set()
+        assert pending.result(timeout=3) == "first"
+    host.close()
+
+
+def test_quiet_when_empty() -> None:
+    host = ActivationHost(SessionTurnMailbox())
+    host.bind("b", "s1", lambda text: text)
+    assert host.quiet()
+    host.put(_env(recipient="b", body="x"))
+    assert host.quiet()
+
+
+def test_i2_holds_after_lossy_and_queue() -> None:
+    host = ActivationHost(SessionTurnMailbox())
+    host.bind("b", "s1", lambda text: text)
+    for i in range(3):
+        host.put(_env(id=str(i), recipient="b", body=str(i)))
+    c = host.counts
+    assert c.enqueued == c.delivered + c.dropped + c.refused + c.pending
+    assert host.events
+
+
+def test_idle_inform_runs_a_turn_on_on_delegation() -> None:
+    seen: list[str] = []
+    host = ActivationHost(SessionTurnMailbox())
+    host.bind("b", "s1", lambda text: seen.append(text) or text)
+    assert host.put(_env(id="i1", recipient="b", body="note", fields={"intent": "inform"})) == "note"
+    assert seen == ["note"]
+
+
+def test_queued_inform_is_concatenated_onto_the_next_task() -> None:
+    seen: list[str] = []
+    started = threading.Event()
+    release = threading.Event()
+    host = ActivationHost(SessionTurnMailbox())
+
+    def run(text: str) -> str:
+        seen.append(text)
+        if text == "first":
+            started.set()
+            assert release.wait(2)
+        return text
+
+    host.bind("b", "s1", run)
+
+    def first() -> str:
+        return host.put(_env(recipient="b", body="first"))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = pool.submit(first)
+        assert started.wait(2)
+        host.put(_env(id="i1", recipient="b", body="note", fields={"intent": "inform"}))
+        release.set()
+        assert pending.result(timeout=3) == "first"
+    assert host.put(_env(id="t1", recipient="b", body="go")) == "note\ngo"
+    assert seen == ["first", "note\ngo"]
+    assert host.view("b", "s1").depth == 0
+
+
+def test_two_session_inboxes_do_not_mix() -> None:
+    host = ActivationHost(SessionTurnMailbox(), server=True)
+    host.bind("b", "s1", lambda text: text)
+    host.bind("b", "s2", lambda text: text)
+    host.put(_env(recipient="b", session="s1", body="one", fields={"intent": "publish"}))
+    assert host.view("b", "s1").depth == 1
+    assert host.view("b", "s2").depth == 0
+
+
+def test_batch_window_takes_messages_that_arrived_together() -> None:
+    from mas.library.standard.plugins.activation.inbox import Inbox
+
+    ran: list[str] = []
+    host = ActivationHost(SessionTurnMailbox(), plugin=Inbox(batch_window_s=10, merge="concat"))
+    host.bind("b", "s1", lambda text: ran.append(text) or text)
+    now = time.time()
+    for i in range(5):
+        host.put(_env(id=str(i), recipient="b", body=str(i), sent_at=now, fields={"intent": "inform"}))
+    host.start_worker("b", "s1")
+    deadline = time.time() + 2
+    while len(ran) < 1 and time.time() < deadline:
+        time.sleep(0.02)
+    host.close()
+    assert ran == ["0\n1\n2\n3\n4"]
+
+
+def test_hybrid_wakes_only_on_a_matching_field() -> None:
+    from mas.library.standard.plugins.activation.hybrid import Hybrid
+
+    ran: list[str] = []
+    host = ActivationHost(SessionTurnMailbox(), plugin=Hybrid(field="x.ring.token"))
+    host.bind("b", "s1", lambda text: ran.append(text) or text)
+    host.start_worker("b", "s1")
+    host.put(_env(id="1", recipient="b", body="skip", fields={"intent": "inform"}))
+    time.sleep(0.15)
+    assert ran == []
+    host.put(_env(id="2", recipient="b", body="token", fields={"intent": "inform", "x.ring.token": "1"}))
+    deadline = time.time() + 2
+    while not ran and time.time() < deadline:
+        time.sleep(0.02)
+    host.close()
+    assert ran[-1].endswith("token")
+    assert "skip" not in ran[-1]
+
+
+def test_inform_during_a_turn_does_not_start_a_second_turn() -> None:
+    peak = [0]
+    n = 0
+    started = threading.Event()
+    release = threading.Event()
+    lock = threading.Lock()
+
+    def run(text: str) -> str:
+        nonlocal n
+        with lock:
+            n += 1
+            peak[0] = max(peak[0], n)
+        if text == "first":
+            started.set()
+            assert release.wait(2)
+        with lock:
+            n -= 1
+        return text
+
+    host = ActivationHost(SessionTurnMailbox())
+    host.bind("b", "s1", run)
+
+    def first() -> str:
+        return host.put(_env(recipient="b", body="first"))
+
+    def second() -> str:
+        assert started.wait(2)
+        host.put(_env(id="i1", recipient="b", body="note", fields={"intent": "inform"}))
+        return host.put(_env(id="t1", recipient="b", body="go"))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a = pool.submit(first)
+        b = pool.submit(second)
+        assert started.wait(2)
+        release.set()
+        a.result(timeout=3)
+        b.result(timeout=3)
+    assert peak[0] == 1
+
+
+def test_wait_quiet_does_not_wait_for_on_delegation_inform() -> None:
+    host = ActivationHost(SessionTurnMailbox())
+    host.bind("b", "s1", lambda text: text)
+    host.put(_env(recipient="b", body="held", fields={"intent": "publish"}))
+    assert host.wait_quiet(timeout_s=0.2) is True
+    assert host.view("b", "s1").depth == 1
+    assert not any(event.kind == "run.quiet" for event in host.events)
+
+
+def test_wait_quiet_raises_when_inbox_never_drains() -> None:
+    from mas.library.standard.plugins.activation.doubles import NeverActivates
+
+    host = ActivationHost(SessionTurnMailbox(), plugin=NeverActivates())
+    host.bind("b", "s1", lambda text: text)
+    host.start_worker("b", "s1")
+    host.put(_env(recipient="b", body="held", fields={"intent": "inform"}))
+    with pytest.raises(AgentCommError, match="did not drain"):
+        host.wait_quiet(timeout_s=0.15)
+    host.close()
+
+
+def test_wait_quiet_drains_inbox_then_emits_run_quiet() -> None:
+    from mas.library.standard.plugins.activation.inbox import Inbox
+
+    ran: list[str] = []
+    host = ActivationHost(SessionTurnMailbox(), plugin=Inbox(merge="per_message"))
+    host.bind("b", "s1", lambda text: ran.append(text) or text)
+    host.start_worker("b", "s1")
+    host.put(_env(recipient="b", body="one", fields={"intent": "inform"}))
+    assert host.wait_quiet(timeout_s=2) is True
+    host.close()
+    assert ran == ["one"]
+    assert host.events[-1].kind == "run.quiet"
+
+
+def test_local_link_without_a_host_still_serializes() -> None:
+    peak = [0]
+    n = 0
+    started = threading.Event()
+    release = threading.Event()
+    lock = threading.Lock()
+
+    def run(*_args: object) -> str:
+        nonlocal n
+        with lock:
+            n += 1
+            peak[0] = max(peak[0], n)
+        started.set()
+        assert release.wait(2)
+        with lock:
+            n -= 1
+        return "ok"
+
+    comm = LocalAgentComm(run, agent_id="mod")
+
+    def first() -> str:
+        return asyncio.run(comm.asend("w", "first"))
+
+    def second() -> str:
+        assert started.wait(2)
+        return asyncio.run(comm.asend("w", "second"))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a = pool.submit(first)
+        b = pool.submit(second)
+        assert started.wait(2)
+        release.set()
+        assert a.result(timeout=3) == "ok"
+        assert b.result(timeout=3) == "ok"
+    assert peak[0] == 1
+
+
+def test_never_activates_does_not_wake() -> None:
+    from mas.library.standard.plugins.activation.doubles import NeverActivates
+
+    ran: list[str] = []
+    host = ActivationHost(SessionTurnMailbox(), plugin=NeverActivates())
+    host.bind("b", "s1", lambda text: ran.append(text) or text)
+    host.start_worker("b", "s1")
+    host.put(_env(recipient="b", body="held", fields={"intent": "inform"}))
+    time.sleep(0.15)
+    host.close()
+    assert ran == []
+    assert host.view("b", "s1").depth == 1
+
+
+def test_a_failed_turn_does_not_kill_the_worker() -> None:
+    from mas.library.standard.plugins.activation.inbox import Inbox
+
+    ran: list[str] = []
+
+    def turn(text: str) -> str:
+        ran.append(text)
+        if text == "boom":
+            raise RuntimeError("turn failed")
+        return text
+
+    host = ActivationHost(SessionTurnMailbox(), plugin=Inbox())
+    host.bind("b", "s1", turn)
+    host.start_worker("b", "s1")
+    for i, body in enumerate(["boom", "after"]):
+        host.put(_env(id=str(i), body=body, fields={"intent": "inform"}))
+        deadline = time.time() + 2
+        while len(ran) <= i and time.time() < deadline:
+            time.sleep(0.02)
+    host.close()
+    assert ran == ["boom", "after"]
+    assert host.counts.refused == 1 and host.counts.delivered == 1 and host.counts.pending == 0
+
+
+def test_an_idle_worker_does_not_poll() -> None:
+    from mas.library.standard.plugins.activation.inbox import Inbox
+
+    class Counting(Inbox):
+        looks = 0
+
+        def activate(self, view, agent):  # type: ignore[no-untyped-def]
+            type(self).looks += 1
+            return super().activate(view, agent)
+
+    host = ActivationHost(SessionTurnMailbox(), plugin=Counting())
+    host.bind("b", "s1", lambda text: text)
+    host.start_worker("b", "s1")
+    time.sleep(0.7)
+    host.close()
+    assert Counting.looks <= 1
+
+
+def test_a_put_with_no_bound_agent_keeps_the_counts_balanced() -> None:
+    host = ActivationHost(SessionTurnMailbox(), open_sessions={"s1"})
+    with pytest.raises(AgentCommError):
+        host.put(_env())
+    assert host.counts.pending == 0 and host.counts.refused == 1
+
+
+def test_one_sender_waiting_on_two_peers_is_still_seen_in_a_cycle() -> None:
+    host = ActivationHost(SessionTurnMailbox())
+    assert host._wait_on("a", "b") and host._wait_on("a", "c")
+    host._stop_waiting("a", "b")
+    assert not host._wait_on("c", "a")  # a still waits for c: c waiting for a closes a cycle
+    host._stop_waiting("a", "c")
+    assert host._wait_on("c", "a")
+
+
+def test_two_holds_on_one_agent_stay_busy_until_both_leave() -> None:
+    host = ActivationHost(SessionTurnMailbox())
+    key = ("b", "s1")
+    host._enter(key)
+    host._enter(key)
+    host._leave(key)
+    assert key in host._inflight
+    host._leave(key)
+    assert key not in host._inflight
+
+
+def test_the_event_log_is_bounded() -> None:
+    host = ActivationHost(SessionTurnMailbox(), open_sessions={"s1"})
+    host.bind("b", "s1", lambda text: text)
+    assert host.events.maxlen
+
+
+def test_inject_without_a_steer_path_keeps_the_message() -> None:
+    from mas.library.standard.plugins.activation.inbox import Inbox
+
+    host = ActivationHost(SessionTurnMailbox(), open_sessions={"s1"}, plugin=Inbox(when_busy="inject"))
+    host.bind("b", "s1", lambda text: text)
+    host.put(_env(fields={"intent": "inform"}))
+    assert host.counts.dropped == 0 and host.counts.pending == 1
+    assert [item.envelope.id for item in host.mailbox.queue.pending("s1", agent_id="b")] == ["1"]
+
+
+def test_a_call_to_an_agent_on_the_wait_path_is_refused_across_hosts() -> None:
+    """The path rides on the message, so a receiver in another process refuses a call that could never be answered."""
+    host = ActivationHost(SessionTurnMailbox())
+    host.bind("a", "s1", lambda text: text)
+    with pytest.raises(AgentCommError, match="circular wait"):
+        host.put(_env(sender="c", recipient="a", fields={"intent": "task"}, wait_path=("a", "b", "c")))
+    assert host.counts.refused == 1
+
+
+def test_a_turn_binds_the_wait_path_for_its_own_sends() -> None:
+    from mas.library.standard.lib.comm.message import message_envelope
+
+    host = ActivationHost(SessionTurnMailbox())
+    seen: list[tuple[str, ...]] = []
+
+    def run_b(text: str) -> str:
+        env, _ = message_envelope(sender="b", recipient="c", body="x", session="s1")
+        seen.append(env.wait_path)
+        return text
+
+    host.bind("b", "s1", run_b)
+    host.put(_env(sender="a", recipient="b", fields={"intent": "task"}, wait_path=("a",)))
+    assert seen == [("a", "b")]
+
+
+def test_a_foreign_session_is_refused_by_a_bound_host() -> None:
+    host = ActivationHost(SessionTurnMailbox(), open_sessions={"s1"}, server=False)
+    host.bind("b", "s1", lambda text: text)
+    with pytest.raises(SessionRefused):
+        host.put(_env(session="s-other"))
+
+
+def test_a_resent_async_message_is_delivered_once() -> None:
+    host = ActivationHost(SessionTurnMailbox())
+    host.bind("b", "s1", lambda text: text)
+    first = host.put(_env(id="m1", fields={"intent": "inform"}))
+    assert host.put(_env(id="m1", fields={"intent": "inform"})) == first
+    assert host.counts.enqueued == 1
+
+
+def test_a_resent_call_gets_the_first_reply_and_runs_no_second_turn() -> None:
+    host = ActivationHost(SessionTurnMailbox())
+    runs: list[str] = []
+    host.bind("b", "s1", lambda text: runs.append(text) or f"ran {len(runs)}")
+    assert host.put(_env(id="c1", fields={"intent": "task"})) == "ran 1"
+    assert host.put(_env(id="c1", fields={"intent": "task"})) == "ran 1"
+    assert len(runs) == 1
+
+
+def test_quiet_across_needs_every_sent_message_to_have_arrived() -> None:
+    from mas.library.standard.lib.comm.activation_host import quiet_across
+
+    a = ActivationHost(SessionTurnMailbox())
+    b = ActivationHost(SessionTurnMailbox())
+    a.note_sent()
+    assert not quiet_across([a.stats(), b.stats()])  # on the wire
+    b.note_received()
+    assert quiet_across([a.stats(), b.stats()])
+
+
+def test_a_resend_while_the_first_runs_waits_for_it_and_shares_its_reply() -> None:
+    host = ActivationHost(SessionTurnMailbox())
+    started = threading.Event()
+    release = threading.Event()
+    runs: list[str] = []
+
+    def run(text: str) -> str:
+        runs.append(text)
+        started.set()
+        assert release.wait(2)
+        return "once"
+
+    host.bind("b", "s1", run)
+    call = _env(id="c1", fields={"intent": "task"})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(host.put, call)
+        assert started.wait(2)
+        again = pool.submit(host.put, call)
+        time.sleep(0.05)
+        assert not again.done()  # it waits for the first, it does not start a turn of its own
+        release.set()
+        assert first.result(timeout=3) == again.result(timeout=3) == "once"
+    assert len(runs) == 1
+
+
+def test_a_failed_message_is_forgotten_so_its_retry_runs() -> None:
+    host = ActivationHost(SessionTurnMailbox())
+    attempts: list[str] = []
+
+    def run(text: str) -> str:
+        attempts.append(text)
+        if len(attempts) == 1:
+            raise RuntimeError("first attempt fails")
+        return "ok"
+
+    host.bind("b", "s1", run)
+    call = _env(id="c2", fields={"intent": "task"})
+    with pytest.raises(RuntimeError):
+        host.put(call)
+    assert host.put(call) == "ok"
+    assert len(attempts) == 2
+
+
+def test_messages_without_an_id_are_never_treated_as_resends() -> None:
+    host = ActivationHost(SessionTurnMailbox())
+    runs: list[str] = []
+    host.bind("b", "s1", lambda text: runs.append(text) or "ok")
+    host.put(_env(id="", fields={"intent": "task"}))
+    host.put(_env(id="", fields={"intent": "task"}))
+    assert len(runs) == 2

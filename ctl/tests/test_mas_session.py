@@ -234,8 +234,9 @@ def test_wire_peer_delegation_does_not_load_a2a_without_explicit_protocol(tmp_pa
             with patch("mas.runtime.registry.get_registry", return_value=SimpleNamespace(create=_create)):
                 wire_peer_delegation(materialized, entry_id="moderator", already_wired=set())
 
-    assert all((binding or {}).get("type") != "a2a" for _, binding in created)
-    assert any(binding in (None, {}) for _, binding in created)
+    links = [(key, binding) for key, binding in created if key == "agent_comm"]
+    assert all((binding or {}).get("type") != "a2a" for _, binding in links)
+    assert any(binding in (None, {}) for _, binding in links)
 
 
 def test_wire_peer_delegation_uses_the_library_default_link_not_mas_agent_comm(tmp_path: Path):
@@ -262,7 +263,7 @@ def test_wire_peer_delegation_uses_the_library_default_link_not_mas_agent_comm(t
             with patch("mas.runtime.registry.get_registry", return_value=SimpleNamespace(create=_create)):
                 wire_peer_delegation(materialized, entry_id="moderator", already_wired=set())
 
-    assert created == [("agent_comm", None)]
+    assert [item for item in created if item[0] == "agent_comm"] == [("agent_comm", None)]
     assert wired_comms == [probe, probe]
 
 
@@ -369,7 +370,7 @@ async def test_send_gives_each_delegation_invocation_a_unique_turn_id():
         text = "ok"
         awaiting_hitl = False
 
-    async def _fake_run_turn(self, prompt, *, turn_id=None, parent_call_id="", auto_hitl=True):
+    async def _fake_run_turn(self, prompt, *, turn_id=None, parent_call_id="", auto_hitl=True, **_):
         captured_turn_ids.append(turn_id)
         return _FakeResult()
 
@@ -405,7 +406,7 @@ async def test_send_reuses_session_controller_so_trace_plugins_do_not_stack():
         text = "ok"
         awaiting_hitl = False
 
-    async def _fake_run_turn(self, prompt, *, turn_id=None, parent_call_id="", auto_hitl=True):
+    async def _fake_run_turn(self, prompt, *, turn_id=None, parent_call_id="", auto_hitl=True, **_):
         return _FakeResult()
 
     with patch.object(RealController, "__init__", _counting_init):
@@ -432,7 +433,7 @@ async def test_send_sequential_workflow_calls_without_caller_call_id_still_get_u
         text = "ok"
         awaiting_hitl = False
 
-    async def _fake_run_turn(self, prompt, *, turn_id=None, parent_call_id="", auto_hitl=True):
+    async def _fake_run_turn(self, prompt, *, turn_id=None, parent_call_id="", auto_hitl=True, **_):
         captured_turn_ids.append(turn_id)
         return _FakeResult()
 
@@ -464,7 +465,7 @@ def _capturing_run_turn(captured_session_ids: list[str]):
         text = "ok"
         awaiting_hitl = False
 
-    async def _fake_run_turn(self, prompt, *, turn_id=None, parent_call_id="", auto_hitl=True):
+    async def _fake_run_turn(self, prompt, *, turn_id=None, parent_call_id="", auto_hitl=True, **_):
         captured_session_ids.append(self.session_id)
         return _FakeResult()
 
@@ -546,7 +547,7 @@ def _capturing_working_memory_key_run_turn(captured: list[str]):
     test_session_controller_working_memory.py -- this file only needs to
     prove make_workflow_send resolves and passes the right key through."""
 
-    async def _fake_run_turn(self, prompt, *, turn_id=None, parent_call_id="", auto_hitl=True):
+    async def _fake_run_turn(self, prompt, *, turn_id=None, parent_call_id="", auto_hitl=True, **_):
         captured.append(self._working_memory_key())
         return SimpleNamespace(text="ok", awaiting_hitl=False)
 
@@ -606,7 +607,7 @@ async def test_workflow_send_closures_own_distinct_working_memory_registries():
         bus=None,
     )
 
-    async def capture_registry(self, _prompt, *, turn_id=None, parent_call_id="", auto_hitl=True):
+    async def capture_registry(self, _prompt, *, turn_id=None, parent_call_id="", auto_hitl=True, **_):
         registries.append(self.working_memory_registry)
         return SimpleNamespace(text="ok", awaiting_hitl=False)
 

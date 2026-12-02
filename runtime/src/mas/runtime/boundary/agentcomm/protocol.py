@@ -10,12 +10,14 @@ from typing import Any, Protocol, runtime_checkable
 
 @dataclass(frozen=True)
 class SendContext:
-    """Per-send envelope. The caller may set headers, intent, and steer mode; only the link sets sender.
+    """Per-send envelope. The caller may set headers, intent, and steer mode; only the link sets sender and session.
 
     ``metadata`` is protocol-level data a link may carry next to the message (A2A message metadata): namespaced
     keys, set by a layer on the way down, never by a caller. ``session_hook`` is an opaque object a layer hands to
     the link so it can take part in the peer's session setup (the library's ``SessionHook``); the runtime never
     reads it. ``message_id`` is the id of the message a layer above fixed, so a resent message keeps it.
+    ``session`` is the sender's MAS session; only the link sets it. ``fields`` is the caller's open key/value
+    map for the inbox envelope (reserved keys and ``x.<owner>.<name>``); the link drops every other name.
     """
 
     headers: Mapping[str, str] = field(default_factory=dict)
@@ -25,9 +27,12 @@ class SendContext:
     metadata: Mapping[str, Any] = field(default_factory=dict)
     session_hook: Any = None
     message_id: str = ""
+    session: str = ""
+    fields: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "headers", MappingProxyType(dict(self.headers)))
+        object.__setattr__(self, "fields", MappingProxyType(dict(self.fields)))
         object.__setattr__(self, "metadata", MappingProxyType(dict(self.metadata)))
 
     def __deepcopy__(self, memo: dict[int, Any]) -> SendContext:
@@ -39,15 +44,29 @@ class SendContext:
             metadata=dict(self.metadata),
             session_hook=self.session_hook,
             message_id=self.message_id,
+            session=self.session,
+            fields=dict(self.fields),
         )
         memo[id(self)] = copied
         return copied
 
-    def __reduce__(self) -> tuple[type[SendContext], tuple[dict[str, str], str, str, str, dict[str, Any], None, str]]:
+    def __reduce__(
+        self,
+    ) -> tuple[type[SendContext], tuple[dict[str, str], str, str, str, dict[str, Any], None, str, str, dict[str, str]]]:
         # a session hook belongs to one live send and does not travel
         return (
             type(self),
-            (dict(self.headers), self.intent, self.sender, self.mode, dict(self.metadata), None, self.message_id),
+            (
+                dict(self.headers),
+                self.intent,
+                self.sender,
+                self.mode,
+                dict(self.metadata),
+                None,
+                self.message_id,
+                self.session,
+                dict(self.fields),
+            ),
         )
 
 
@@ -71,6 +90,14 @@ class AgentCommError(RuntimeError):
     """Raised when an agent communication plugin cannot complete a send."""
 
 
+class PeerBusy(AgentCommError):
+    """The peer's activation plugin chose ``when_busy: busy``; the message was not queued."""
+
+    def __init__(self, agent_id: str) -> None:
+        super().__init__(f"peer {agent_id!r} is busy")
+        self.agent_id = agent_id
+
+
 class LayerRefusal(AgentCommError):
     """A layer refused a call before anything was sent. The text is a value-free code and is the whole story: a
     caller reports it as it is, with no traceback."""
@@ -82,9 +109,20 @@ class InboundSend:
 
     sender: str
     intent: str
+    session: str = ""
+    channel: str = ""
+    id: str = ""
+    reply_to: str = ""
+    fields: Mapping[str, str] = field(default_factory=dict)
+    wait_path: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "fields", MappingProxyType(dict(self.fields)))
 
 
 _inbound: ContextVar[InboundSend | None] = ContextVar("mas_inbound_send", default=None)
+_current_session: ContextVar[str] = ContextVar("mas_envelope_session", default="")
+_wait_path: ContextVar[tuple[str, ...]] = ContextVar("mas_wait_path", default=())
 
 
 def inbound_send() -> InboundSend | None:
@@ -92,9 +130,57 @@ def inbound_send() -> InboundSend | None:
     return _inbound.get()
 
 
+def current_session() -> str:
+    """The MAS session the host bound around this turn. Empty outside a turn."""
+    return _current_session.get()
+
+
+def current_wait_path() -> tuple[str, ...]:
+    """The agents whose turns wait on this one, innermost last. Empty outside a turn the inbox host started."""
+    return _wait_path.get()
+
+
 @contextmanager
-def bound_inbound(*, sender: str, intent: str) -> Iterator[InboundSend]:
-    record = InboundSend(sender=str(sender or ""), intent=str(intent or ""))
+def bound_wait_path(path: tuple[str, ...]) -> Iterator[tuple[str, ...]]:
+    token: Token[tuple[str, ...]] = _wait_path.set(tuple(path))
+    try:
+        yield tuple(path)
+    finally:
+        _wait_path.reset(token)
+
+
+@contextmanager
+def bound_session(session: str) -> Iterator[str]:
+    value = str(session or "")
+    token: Token[str] = _current_session.set(value)
+    try:
+        yield value
+    finally:
+        _current_session.reset(token)
+
+
+@contextmanager
+def bound_inbound(
+    *,
+    sender: str,
+    intent: str = "",
+    session: str = "",
+    channel: str = "",
+    id: str = "",
+    reply_to: str = "",
+    fields: Mapping[str, str] | None = None,
+    wait_path: tuple[str, ...] = (),
+) -> Iterator[InboundSend]:
+    record = InboundSend(
+        sender=str(sender or ""),
+        intent=str(intent or ""),
+        session=str(session or ""),
+        channel=str(channel or ""),
+        id=str(id or ""),
+        reply_to=str(reply_to or ""),
+        fields=dict(fields or {}),
+        wait_path=tuple(wait_path),
+    )
     token: Token[InboundSend | None] = _inbound.set(record)
     try:
         yield record

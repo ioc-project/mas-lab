@@ -9,6 +9,7 @@ import datetime
 import json
 import logging
 import threading
+import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, ClassVar
 
@@ -18,14 +19,20 @@ from mas.library.standard.lib.comm.names import instance_name, namespace_of, par
 from mas.library.standard.lib.comm.payload import (
     INFORM_ASK_INTENTS,
     MAX_MESSAGE_SIZE,
+    PUBLISH_INTENT,
     check_message_size,
-    inbound_payload,
     require_honoured_intent,
     send_result,
 )
 from mas.library.standard.lib.comm.send_context import align_send
 from mas.library.standard.lib.stack.layer import ChainMember
-from mas.runtime.boundary.agentcomm.protocol import AgentCommContract, AgentCommError, SendContext
+from mas.runtime.boundary.agentcomm.protocol import (
+    AgentCommContract,
+    AgentCommError,
+    SendContext,
+    current_session,
+    current_wait_path,
+)
 
 from library_ioa.plugins.slim.actor import SlimBindingError, binding_failure, raise_clean
 from library_ioa.plugins.slim.endpoint import assert_endpoint_allowed
@@ -105,6 +112,9 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         name: str,
         service: SlimService,
         agent_id: str = "",
+        session: str = "",
+        session_id: str = "",
+        host: Any = None,
     ) -> None:
         if not isinstance(service, SlimService):
             raise AgentCommError("slim link requires the stack's shared service")
@@ -116,6 +126,9 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         self.agent_id = parts[3]
         _refuse_dots(parts)
         self.local_agent_id = slim_local_id(self.name, agent_id)
+        self.session = str(session or session_id or "")
+        self._host = host
+        self._bridged: set[asyncio.Future[Any]] = set()
         self._actor = actor
         self._serve_handler: Callable[[Any], Awaitable[Any]] | None = None
         self.endpoint = actor.endpoint
@@ -390,18 +403,21 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         # a name part is letters, digits, '.', '_' and '-': nothing else reaches a node name
         parse_name(target_agent_id)
         check_message_size(task, max_size=self.max_message_size)
-        headers, context = align_send(headers, context, sender=self.name)
+        headers, context = align_send(headers, context, sender=self.name, session=self.session)
         kind = require_honoured_intent(self, context.intent)
-        labelled = inbound_payload(task, sender=context.sender, intent=kind)
         raw = json.dumps(
             {
                 "kind": "request",
-                "task": labelled,
+                "task": task,
                 "intent": kind,
                 "headers": merge_headers(headers),
                 "correlation_id": correlation_id,
                 "caller_call_id": caller_call_id,
                 "context_id": context_id,
+                "session": context.session,
+                "fields": dict(context.fields),
+                "wait_path": list(current_wait_path()),
+                "id": context.message_id or str(uuid.uuid4()),
             }
         ).encode("utf-8")
         # One request at a time per target: they share a session, so a second request's reply would
@@ -417,6 +433,7 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
                 session = await self._p2p_session(target_agent_id)
                 try:
                     await self._wait_handle(session.publish_async(raw, None, None))
+                    self._count_sent()
                     reply = await self._call(
                         session.get_message_async(timeout=datetime.timedelta(seconds=self.reply_timeout_s))
                     )
@@ -572,8 +589,12 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
             "payload": payload,
             "headers": merge_headers(headers),
             "to": to,
+            "intent": PUBLISH_INTENT,
+            "session": current_session(),
+            "id": str(uuid.uuid4()),
         }
         await self._wait_handle(session.publish_async(json.dumps(envelope).encode("utf-8"), None, None))
+        self._count_sent()
 
     def subscribe(self, callback: Callable[[dict[str, Any]], None]) -> None:
         self._subscribers.append(callback)

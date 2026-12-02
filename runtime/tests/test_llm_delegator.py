@@ -105,10 +105,8 @@ async def test_llm_delegator_passes_caller_call_id_through_to_run_turn():
     assert seen == ["tool-call-abc"]
 
 
-async def test_llm_delegator_passes_context_id_through_to_run_turn():
-    """An explicit context_id tool argument reaches run_turn unchanged, and
-    picking a different context_id for the same task bypasses the
-    already-consulted-this-session dedupe cache."""
+async def test_llm_delegator_ignores_a_context_id_the_model_chooses():
+    """The model does not pick the conversation a send joins: ``context_id`` in its arguments is not passed on."""
     seen: list[str] = []
 
     async def run_turn(agent_id: str, prompt: str, correlation_id: int, caller_call_id: str, context_id: str) -> str:
@@ -116,8 +114,6 @@ async def test_llm_delegator_passes_context_id_through_to_run_turn():
         return f"ok:{context_id}"
 
     delegator = _delegator(run_turn, allowed_peers=["a"])
-    out_a = await delegator.acall_delegate_tool("delegate_to_a", {"task": "t1", "context_id": "ctx-a"})
-    out_b = await delegator.acall_delegate_tool("delegate_to_a", {"task": "t1", "context_id": "ctx-b"})
-    assert seen == ["ctx-a", "ctx-b"]
-    assert out_a == "ok:ctx-a"
-    assert out_b == "ok:ctx-b"  # not the "already consulted" cache hit
+    out = await delegator.acall_delegate_tool("delegate_to_a", {"task": "t1", "context_id": "ctx-a"})
+    assert seen == [""]
+    assert out == "ok:"

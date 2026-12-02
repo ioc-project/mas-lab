@@ -40,6 +40,7 @@ types:
   - control_protocol
   - checkpoint_store
   - agent_loop
+  - activation
   - runtime
   - secret_store
   - identity_scheme
@@ -972,6 +973,47 @@ plugins:
     shortcuts:
       - auto-deny
       - auto_deny
+  - type: activation
+    name: on-delegation
+    urn: mas.activation.on-delegation
+    module: mas.library.standard.plugins.activation.on_delegation
+    class: OnDelegation
+    description: >
+      A delegation or user turn starts the pattern. Messages that arrive meanwhile wait and are
+      concatenated onto the next received message.
+    shortcuts:
+      - on-delegation
+      - on_delegation
+  - type: activation
+    name: inbox
+    urn: mas.activation.inbox
+    module: mas.library.standard.plugins.activation.inbox
+    class: Inbox
+    description: A waiting message starts a turn. The agent worker drains the inbox until it is empty.
+    shortcuts:
+      - inbox
+  - type: activation
+    name: hybrid
+    urn: mas.activation.hybrid
+    module: mas.library.standard.plugins.activation.hybrid
+    class: Hybrid
+    description: On-delegation plus a wake on queued messages that match a channel, intent, or field.
+    shortcuts:
+      - hybrid
+  - type: activation
+    name: tool
+    urn: mas.activation.tool
+    module: mas.library.standard.plugins.activation.tool
+    class: Tool
+    description: Never starts a turn. The model reads the inbox with read_inbox and peek_inbox.
+    shortcuts:
+      - tool
+  - type: system_plugin
+    name: inbox
+    urn: mas.system_plugin.inbox
+    module: mas.library.standard.plugins.system_tools.inbox
+    class: InboxPlugin
+    attributes: {default_enabled: false, semantic: agent_comm.inbox, capability: inbox}
   - type: agent_loop
     name: stdio-harness
     urn: mas.agent_loop.stdio-harness

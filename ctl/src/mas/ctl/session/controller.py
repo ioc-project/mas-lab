@@ -21,6 +21,7 @@ from mas.ctl.session.exchange_log import (
 from mas.ctl.session.turn_guard import TurnGuard
 from mas.ctl.ui.display import ConversationDisplay
 from mas.runtime.aio import settle
+from mas.runtime.boundary.agentcomm.protocol import bound_session
 from mas.runtime.boundary.context.working_memory_registry import (
     WorkingMemoryRegistry,
     get_working_memory_registry,
@@ -407,6 +408,9 @@ class SessionController:
         upstream_correlation_id: int | None = None,
         dequeued: bool = False,
         content: Any = None,
+        sender: str = "",
+        intent: str = "",
+        message_id: str = "",
     ) -> TurnResult:
         """Sync entry for callers that are not async: :meth:`arun_turn` on this controller's own loop.
 
@@ -422,6 +426,9 @@ class SessionController:
                 upstream_correlation_id=upstream_correlation_id,
                 dequeued=dequeued,
                 content=content,
+                sender=sender,
+                intent=intent,
+                message_id=message_id,
             )
         )
 
@@ -490,6 +497,9 @@ class SessionController:
         upstream_correlation_id: int | None = None,
         dequeued: bool = False,
         content: Any = None,
+        sender: str = "",
+        intent: str = "",
+        message_id: str = "",
     ) -> TurnResult:
         """Run one user turn. One session runs one turn at a time: a second one raises ``SessionBusy``.
 
@@ -499,15 +509,19 @@ class SessionController:
         """
         guard = self.turn_guard.ahold() if self.turn_guard is not None else nullcontext()
         async with guard:
-            return await self._arun_turn_guarded(
-                text,
-                turn_id=turn_id,
-                auto_hitl=auto_hitl,
-                parent_call_id=parent_call_id,
-                upstream_correlation_id=upstream_correlation_id,
-                dequeued=dequeued,
-                content=content,
-            )
+            with bound_session(self.session_id or ""):
+                return await self._arun_turn_guarded(
+                    text,
+                    turn_id=turn_id,
+                    auto_hitl=auto_hitl,
+                    parent_call_id=parent_call_id,
+                    upstream_correlation_id=upstream_correlation_id,
+                    dequeued=dequeued,
+                    content=content,
+                    sender=sender,
+                    intent=intent,
+                    message_id=message_id,
+                )
 
     async def _arun_turn_guarded(
         self,
@@ -519,6 +533,9 @@ class SessionController:
         upstream_correlation_id: int | None = None,
         dequeued: bool = False,
         content: Any = None,
+        sender: str = "",
+        intent: str = "",
+        message_id: str = "",
     ) -> TurnResult:
         if text.strip().lower() == "/backtrack" or text.strip().lower().startswith("/backtrack "):
             return self._handle_backtrack(text)
@@ -553,6 +570,9 @@ class SessionController:
                 parent_call_id=parent_call_id,
                 upstream_correlation_id=upstream_correlation_id,
                 content=content,
+                sender=sender,
+                intent=intent,
+                message_id=message_id,
             )
         finally:
             with self._turn_lock:
@@ -593,6 +613,9 @@ class SessionController:
         parent_call_id: str = "",
         upstream_correlation_id: int | None = None,
         content: Any = None,
+        sender: str = "",
+        intent: str = "",
+        message_id: str = "",
     ) -> TurnResult:
         from mas.ctl.manifest.mas_agent_merge import reset_engine_delegation
 
@@ -625,8 +648,9 @@ class SessionController:
             session_id=self.session_id,
             upstream_correlation_id=upstream_correlation_id,
             source=queued_source,
-            sender=queued_actor,
-            intent="steer" if queued_source == "peer" else "",
+            sender=sender or queued_actor,
+            intent=intent or ("steer" if queued_source == "peer" else ""),
+            message_id=message_id,
             content=content,
         )
         end_working = getattr(self.display, "end_working", None)
