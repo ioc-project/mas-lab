@@ -32,6 +32,24 @@ The agent in that key is the MAS agent id. The host refuses a message whose
 session is not open, except a server agent which may open a conversation.
 In-process peers on one fabric share that host; two fabrics do not.
 
+## Where the sender comes from
+
+The structured `sender` is what the transport knows, never what the body says. A label
+the sender wrote in the text is stripped and rebuilt from the structured sender.
+
+| Path | Sender | Message id |
+| --- | --- | --- |
+| in-process, local group | the sending link's agent id | the send's `message_id`, else minted by the sender |
+| SLIM, point to point and channel | the source of the frame as the SLIM node reports it (the `sender` key of the frame is ignored) | the frame's `id` (set by `message_id`, else a fresh one) |
+| A2A over HTTP | the admitted caller (the table name for its token, or the verified owner); none without admission | the A2A `message_id` of the request |
+
+The agent's inbox item carries `sender`, `intent`, `id`, `session`, `channel`, `fields` and the
+correlation ids; the turn that starts from it sees them through the session ingress.
+
+A bridge (A2A to SLIM, local group to SLIM) is an agent: it receives the message and sends a
+new one under its own identity. The next agent sees the bridge as `sender`, and the original
+sender, message id and intent are lost unless the bridge copies them into the body.
+
 ## Activation
 
 | Plugin | What wakes the pattern |
@@ -93,8 +111,10 @@ as one frame carrying the envelope: `session`, `id`, `fields`, `headers` and
 - **Resends.** A message whose id the host already took (same session, sender and
   recipient) is not delivered again: it gets the first one's result (a call's
   reply, an acknowledgement for an asynchronous message) and waits for it when the
-  first is still running. A message that failed is forgotten, so its retry runs; one
-  with no id is never a resend. The last 4096 ids are kept, in memory only.
+  first is still running. A message that failed is forgotten, so its retry runs. The
+  window is the last 4096 ids, in memory only. A message with no id is not
+  deduplicated: every delivery of it runs (an id a link mints per send does not make a resend recognizable; the caller fixes `message_id` to retry). A2A over HTTP applies the same rule to
+  its `message_id`, per caller and conversation.
 - **Quiet.** `host.stats()` gives `quiet`, `sent` and `received`; `quiet_across`
   is true when every host is idle and every message put on a transport has
   arrived.
