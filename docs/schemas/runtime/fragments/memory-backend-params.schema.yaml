@@ -5,7 +5,7 @@ $id: "mas/v1#memory-backend-params"
 title: MemoryBackendParams
 description: MemoryProvider backend constructor kwargs.
 type: object
-additionalProperties: false
+additionalProperties: true
 properties:
   path:
     type: string
@@ -19,3 +19,5 @@ properties:
     type: integer
   database:
     type: string
+  api_key:
+    $ref: "./secret-ref.schema.yaml"

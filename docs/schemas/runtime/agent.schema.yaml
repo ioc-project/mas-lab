@@ -320,15 +320,18 @@ properties:
             properties:
               enabled:
                 type: boolean
-                description: "Master switch.  false = no memory plugins loaded."
+                description: Set false to skip the configured memory backends.
                 default: true
+              seed_in_context:
+                type: boolean
+                default: true
+                description: Include agent seeds in the prompt. Set false for tool-only retrieval of those seeds.
 
               types:
                 type: array
                 description: >
-                  Ordered list of memory layers to activate.  The runtime instantiates
-                  one MemoryProviderPlugin per entry.  When absent, the flavour
-                  decides which layers to activate.
+                  Ordered list of memory layers. The seed loader and sample memory tools
+                  select the first semantic layer and default to the agent’s SQLite store.
                 default: []
                 items:
                   type: object
@@ -342,7 +345,7 @@ properties:
                     backend:
                       type: string
                       description: >
-                        Backend implementation: in-memory | file | sqlite-vec | redis | remote_tool.
+                        Backend implementation: in-memory | file | sqlite-vec | redis | remote_tool, or an installed memory plugin.
                       default: "in-memory"
                     params:
                       $ref: "./fragments/memory-backend-params.schema.yaml"

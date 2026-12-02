@@ -420,3 +420,27 @@ def test_a_removed_agent_leaves_its_groups() -> None:
 
     assert [a["id"] for a in config["agents"]] == ["worker-1"]
     assert config["groups"] == {"worker": ["worker-1"]}
+
+
+@pytest.mark.parametrize("wrapped", [False, True], ids=["direct", "wrapped"])
+def test_agent_memory_survives_single_and_stacked_overlays(tmp_path: Path, wrapped: bool) -> None:
+    import yaml
+    from mas.lab.lab.config.scenario_loading import load_scenario_config
+
+    memory = {"types": [{"name": "semantic", "backend": "test-store"}]}
+    patch = {"memory": memory}
+    if wrapped:
+        patch = {"spec": patch}
+    overlay = {
+        "apiVersion": "mas/v1",
+        "kind": "Overlay",
+        "metadata": {"name": "memory"},
+        "spec": {"target": {"kind": "MAS"}, "patch": {"agents": {"moderator": patch}}},
+    }
+    _write(tmp_path, "memory.yaml", yaml.safe_dump(overlay))
+    single, _ = load_scenario_config(tmp_path, "memory", mas_yaml=MAS)
+    stacked, _ = load_stacked_config(MAS, ["memory"], overlays_dir=tmp_path, base_dir=tmp_path)
+    for config in (single, stacked):
+        agents = {agent["id"]: agent for agent in config["agents"]}
+        assert agents["moderator"]["memory"] == memory
+        assert "memory" not in agents["schedule_agent"]
