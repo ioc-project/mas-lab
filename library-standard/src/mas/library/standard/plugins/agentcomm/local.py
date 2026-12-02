@@ -6,12 +6,12 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 
-from mas.library.standard.lib.comm.headers import _bound_validated, merge_headers
+from mas.library.standard.lib.comm.activation_host import ensure_activation_host
 from mas.library.standard.lib.comm.local_link import LocalLinkBase
+from mas.library.standard.lib.comm.message import message_envelope
 from mas.library.standard.lib.comm.payload import (
     MAX_MESSAGE_SIZE,
     STEER_INTENT,
-    bound_inbound,
     check_message_size,
     dispatch_steer,
     inbound_payload,
@@ -19,7 +19,7 @@ from mas.library.standard.lib.comm.payload import (
     send_result,
 )
 from mas.library.standard.lib.comm.send_context import align_send
-from mas.runtime.aio import acall
+from mas.runtime.boundary.activation import InboxHost
 from mas.runtime.boundary.agentcomm.protocol import AgentCommContract, SendContext
 from mas.runtime.boundary.control.contract import ControlContract
 
@@ -46,13 +46,17 @@ class LocalAgentComm(LocalLinkBase, AgentCommContract):
         run_turn: RunTurnFn,
         *,
         agent_id: str = "",
+        session: str = "",
         max_message_size: int = MAX_MESSAGE_SIZE,
         control: ControlContract | None = None,
         steer_peers: Mapping[str, str] | Sequence[str] | None = None,
+        host: InboxHost | None = None,
     ) -> None:
         super().__init__(agent_id=agent_id, control=control, steer_peers=steer_peers)
         self._run_turn = run_turn
         self._max_message_size = max_message_size
+        self.session = str(session or "")
+        self._host = host
 
     def close(self) -> None:
         return None
@@ -62,12 +66,12 @@ class LocalAgentComm(LocalLinkBase, AgentCommContract):
         task: str,
         headers: dict[str, str] | None,
         context: SendContext | None,
-    ) -> tuple[dict[str, str], str, str, str, str]:
+    ) -> tuple[dict[str, str], str, str, str, str, str, str, Mapping[str, str]]:
         check_message_size(task, max_size=self._max_message_size)
-        headers, context = align_send(headers, context, sender=self.agent_id)
+        headers, context = align_send(headers, context, sender=self.agent_id, session=self.session)
         kind = require_honoured_intent(self, context.intent)
         payload = inbound_payload(task, sender=context.sender, intent=kind)
-        return headers, kind, payload, context.sender, context.mode
+        return headers, kind, payload, context.sender, context.mode, context.session, context.message_id, context.fields
 
     def _steer(self, target_agent_id: str, text: str, *, mode: str) -> str:
         name = str(target_agent_id)
@@ -92,16 +96,29 @@ class LocalAgentComm(LocalLinkBase, AgentCommContract):
         correlation_id: int,
         caller_call_id: str,
         context_id: str,
+        session: str,
+        message_id: str,
+        fields: Mapping[str, str],
     ) -> str:
-        with bound_inbound(sender=sender, intent=kind), _bound_validated(merge_headers(headers)):
-            result = await acall(
-                self._run_turn,
-                target_agent_id,
-                payload,
-                correlation_id,
-                caller_call_id,
-                context_id,
-            )
+        env, _ignored = message_envelope(
+            sender=sender,
+            recipient=str(target_agent_id),
+            body=payload,
+            session=session,
+            intent=kind,
+            headers=headers,
+            fields=fields,
+            message_id=message_id,
+        )
+        host = ensure_activation_host(self._host, self._run_turn)
+        assert host is not None
+        self._host = host
+        result = await host.aput(
+            env,
+            correlation_id=correlation_id,
+            caller_call_id=caller_call_id,
+            context_id=context_id,
+        )
         return send_result(kind, result)
 
     async def asend(
@@ -115,7 +132,7 @@ class LocalAgentComm(LocalLinkBase, AgentCommContract):
         headers: dict[str, str] | None = None,
         context: SendContext | None = None,
     ) -> str:
-        headers, kind, payload, sender, mode = self._plan(task, headers, context)
+        headers, kind, payload, sender, mode, session, message_id, fields = self._plan(task, headers, context)
         if kind == STEER_INTENT:
             return self._steer(target_agent_id, task, mode=mode)
         return await self._deliver(
@@ -127,4 +144,7 @@ class LocalAgentComm(LocalLinkBase, AgentCommContract):
             correlation_id=correlation_id,
             caller_call_id=caller_call_id,
             context_id=context_id,
+            session=session,
+            message_id=message_id,
+            fields=fields,
         )

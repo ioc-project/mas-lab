@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from mas.ctl.adapters.checkpoint import JsonCheckpointStore
-from mas.ctl.session.turn_queue import TurnInputQueue
+from mas.library.standard.lib.comm.turn_queue import TurnInputQueue
 from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
 from mas.runtime.boundary.control.contract import ControlCapability, ControlEvent
 from mas.runtime.session import ManifestRef, Session, SessionLineage, SessionStatus

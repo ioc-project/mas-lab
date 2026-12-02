@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+import pytest
 from mas.ctl.session.controller import ConversationConfig, SessionController
+from mas.runtime.boundary.control.contract import SessionBusy
 from mas.runtime.boundary.gov.transition import GovTransition
 from mas.runtime.driver.instance import RuntimeInstance
 from mas.runtime.engine.simulated import SimulatedEngine
@@ -65,6 +67,20 @@ def test_session_id_defaults_to_a_fresh_uuid_when_not_given() -> None:
     import uuid
 
     uuid.UUID(controller.session_id)
+
+
+def test_a_second_user_turn_still_raises_session_busy() -> None:
+    instance = RuntimeInstance.from_parts(engine=_engine())
+    instance.capture_session_baseline()
+    controller = SessionController(
+        instance=instance,
+        display=_SilentDisplay(),
+        config=ConversationConfig(single_turn=False),
+        session_id="fixed-session-id",
+    )
+    controller.inflight = True
+    with pytest.raises(SessionBusy):
+        controller.run_turn("second", auto_hitl=False)
 
 
 def test_explicit_session_id_is_kept_verbatim() -> None:

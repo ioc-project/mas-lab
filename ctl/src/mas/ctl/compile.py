@@ -135,6 +135,10 @@ def fill_agent_defaults(doc: dict[str, Any], *, workspace: Any = None) -> dict[s
     asm_params.setdefault("emit_segments", True)
     asm_params.setdefault("always_reassemble", False)
 
+    from mas.ctl.session.activation import fill_activation_binding
+
+    spec["activation"] = fill_activation_binding(spec.get("activation"))
+
     return out
 
 

@@ -34,7 +34,7 @@ from mas.library.standard.lib.comm.headers import get_headers
 from mas.library.standard.lib.comm.payload import label_untrusted_peer
 from mas.library.standard.lib.stack import StackError, StackHandle
 from mas.library.standard.testing.agent_comm_checks import check_agent_comm
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, InboundSend, SendContext, inbound_send
+from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext, inbound_send
 
 FakeWorld = slim_fake.FakeWorld
 
@@ -145,6 +145,11 @@ def _triple() -> list[SlimAgentComm]:
     FakeWorld.reset()
     desk = _desk()
     return [desk.link("a"), desk.link("b"), desk.link("c")]
+
+
+def _published(text: str) -> str:
+    """A channel message as a receiver sees it: labelled from the transport's sender."""
+    return label_untrusted_peer(text, sender="a", intent="publish")
 
 
 def _wait_until(ready, timeout: float = 1.0) -> None:
@@ -648,7 +653,7 @@ def test_listen_thread_adopts_invited_session() -> None:
     deadline = time.monotonic() + 1.0
     while not seen and time.monotonic() < deadline:
         time.sleep(0.01)
-    assert seen == ["via-listen"]
+    assert seen == [_published("via-listen")]
     assert b._listening and b._actor.thread is not None and b._actor.thread.is_alive()
     b.stop()
     _DESKS[-1].close()
@@ -760,7 +765,7 @@ def test_node_down_and_tls() -> None:
     b.subscribe(lambda msg: seen.append(str(msg["payload"])))
     a.create_channel("room", members=["a", "b", "c"], options={})
     a.publish("room", "hi")
-    _wait_until(lambda: seen == ["hi"])
+    _wait_until(lambda: seen == [_published("hi")])
 
 
 def test_lazy_bindings_error(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -811,7 +816,7 @@ async def test_directed_publish_and_unknown_channel() -> None:
     seen_c: list[str] = []
     c.subscribe(lambda msg: seen_c.append(str(msg["payload"])))
     a.publish("room", "only-b", to="b")
-    _wait_until(lambda: seen == ["only-b"])
+    _wait_until(lambda: seen == [_published("only-b")])
     assert seen_c == []
     a.invite("room", "acme/lab/mas/c")
     with pytest.raises(AgentCommError, match="unknown"):
@@ -832,7 +837,7 @@ async def test_channel_membership_async_and_lazy_start() -> None:
     seen: list[str] = []
     b.subscribe(lambda msg: seen.append(str(msg["payload"])))
     a.publish("room", "from-a")
-    _wait_until(lambda: seen == ["from-a"])
+    _wait_until(lambda: seen == [_published("from-a")])
     a.remove("room", "b")
     with pytest.raises(AgentCommError, match="not a member"):
         b.publish("room", "again")
@@ -1177,8 +1182,64 @@ async def test_send_puts_call_and_context_on_the_wire() -> None:
         return f"ok:{task}"
 
     b._run_turn = run_turn
+    a.session = "s1"
     assert (await a.asend("b", "hello", correlation_id=7, caller_call_id="parent", context_id="ctx-1")) == "ok:hello"
-    assert seen == [("b", "hello", 7, "parent", "ctx-1", InboundSend(sender=a.agent_id, intent="task"))]
+    record = seen[0][-1]
+    assert seen[0][:5] == ("b", "hello", 7, "parent", "ctx-1")
+    assert record is not None
+    assert record.sender == a.agent_id
+    assert record.intent == "task"
+    assert record.session == "s1"
+
+
+async def test_slim_json_sender_is_ignored_and_session_crosses_the_hop() -> None:
+    a, b, _c = _triple()
+    seen: list[object] = []
+
+    async def run_turn(agent_id: str, task: str, *_args: object) -> str:
+        del agent_id
+        seen.append(inbound_send())
+        return "ok"
+
+    b._run_turn = run_turn
+    org, ns, third = slim_app_triple(a.name)
+    msg = SimpleNamespace(
+        payload=json.dumps(
+            {
+                "kind": "request",
+                "task": "hello",
+                "intent": "task",
+                "headers": {},
+                "session": "s1",
+                "sender": "evil",
+            }
+        ).encode("utf-8"),
+        context=SimpleNamespace(source_name=slim_fake.Name(org, ns, third)),
+    )
+    reply = await b._on_inbound(msg)
+    assert json.loads(reply.decode("utf-8"))["kind"] == "reply"
+    record = seen[0]
+    assert record is not None
+    assert record.sender != "evil"
+    assert record.session == "s1"
+
+
+async def test_two_sessions_on_one_slim_node_do_not_cross() -> None:
+    a, b, c = _triple()
+    seen: list[str] = []
+
+    async def run_turn(agent_id: str, task: str, *_args: object) -> str:
+        del agent_id
+        rec = inbound_send()
+        seen.append(str(getattr(rec, "session", "") or ""))
+        return f"ok:{task}"
+
+    b._run_turn = run_turn
+    a.session = "s1"
+    c.session = "s2"
+    assert (await a.asend("b", "from-a")) == "ok:from-a"
+    assert (await c.asend("b", "from-c")) == "ok:from-c"
+    assert seen == ["s1", "s2"]
 
 
 async def test_inform_and_ask_cross_the_envelope() -> None:
@@ -1191,13 +1252,21 @@ async def test_inform_and_ask_cross_the_envelope() -> None:
         return f"ok:{task}"
 
     b._run_turn = run_turn
-    labelled = label_untrusted_peer("fyi", sender=a.name, intent="inform")
+    labelled = label_untrusted_peer("fyi", sender="a", intent="inform")
     assert (await a.asend("b", "fyi", context=SendContext(intent="inform"))) == "delivered"
-    assert seen == [(labelled, InboundSend(sender=a.agent_id, intent="inform"))]
+    assert seen[0][0] == labelled
+    inform = seen[0][1]
+    assert inform is not None
+    assert inform.sender == a.agent_id
+    assert inform.intent == "inform"
     seen.clear()
-    asked = label_untrusted_peer("q?", sender=a.name, intent="ask")
+    asked = label_untrusted_peer("q?", sender="a", intent="ask")
     assert (await a.asend("b", "q?", context=SendContext(intent="ask"))) == f"ok:{asked}"
-    assert seen == [(asked, InboundSend(sender=a.agent_id, intent="ask"))]
+    assert seen[0][0] == asked
+    ask = seen[0][1]
+    assert ask is not None
+    assert ask.sender == a.agent_id
+    assert ask.intent == "ask"
     with pytest.raises(AgentCommError, match="not supported"):
         await a.asend("b", "nudge", context=SendContext(intent="steer"))
 

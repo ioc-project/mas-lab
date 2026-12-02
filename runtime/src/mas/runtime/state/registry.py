@@ -37,6 +37,7 @@ STATEFUL_KINDS: frozenset[str] = frozenset(
         "identity_scheme",
         "engine_tool_provider",
         "tool",
+        "activation",
     }
 )
 KERNEL_KIND = "kernel"

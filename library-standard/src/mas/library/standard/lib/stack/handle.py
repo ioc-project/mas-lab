@@ -208,6 +208,8 @@ class StackHandle:
         layers: Sequence[Any],
         run_turn: RunTurnFn | None = None,
         registry: Any = None,
+        host: Any = None,
+        session_id: str = "",
     ) -> None:
         self.name = str(name)
         self.layers = normalize_layers(layers)
@@ -215,6 +217,8 @@ class StackHandle:
         self._classes = layer_classes(self.layers, registry)
         self.layers, self._classes = _order_by_priority(self.layers, self._classes)
         self._run_turn = run_turn
+        self._host = host
+        self._session_id = str(session_id or "")
         self.plugin_id = str(self.layers[0]["type"])
         self.fabric_id = uuid.uuid4().int  # not id(self): an id can be reused once the object is freed
         self._services: list[Any] = [None] * len(self.layers)
@@ -263,6 +267,8 @@ class StackHandle:
                 "name": agent_name(cls, layer["params"], key),
                 "run_turn": turn,
                 "agent_id": key,
+                "host": self._host,
+                "session_id": self._session_id,
             }
             kwargs = dict(layer["params"])
             if service is not None:

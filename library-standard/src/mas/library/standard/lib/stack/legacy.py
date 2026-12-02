@@ -83,6 +83,11 @@ class LinkLayer(Layer):
     def agent_id(self) -> str:  # type: ignore[override]
         return str(_probe(self.link, "agent_id", "") or "")
 
+    @property
+    def session(self) -> str:
+        """The MAS session the wrapped link was built for, if it has one."""
+        return str(_probe(self.link, "session", None) or _probe(self.link, "session_id", "") or "")
+
     def bind(self, lower: Layer) -> None:
         super().bind(lower)
         fn = _method(self.link, "bind")

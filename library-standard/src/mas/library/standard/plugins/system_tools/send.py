@@ -395,7 +395,8 @@ class SendTool:
             context_id=context_id,
         )
 
-    def _args_to_send(self, tool_name: str, arguments: dict[str, Any] | None) -> tuple[str, str, str, str] | str:
+    def _args_to_send(self, tool_name: str, arguments: dict[str, Any] | None) -> tuple[str, str, str] | str:
+        """(target, message, intent). The model does not choose ``context_id``: the session's own ids are used."""
         args = dict(arguments or {})
         named = parse_delegate_tool_name(tool_name)
         if named:
@@ -409,7 +410,6 @@ class SendTool:
                 named,
                 str(raw or "").strip(),
                 "task",
-                str(args.get("context_id") or "").strip(),
             )
         raw = args.get("message")
         if raw is None:
@@ -420,7 +420,6 @@ class SendTool:
             str(args.get("target") or "").strip(),
             str(raw or "").strip(),
             str(args.get("intent") or "task").strip().lower() or "task",
-            str(args.get("context_id") or "").strip(),
         )
 
     async def acall_delegate_tool(
@@ -437,14 +436,13 @@ class SendTool:
         parsed = self._args_to_send(tool_name, arguments)
         if isinstance(parsed, str):
             return parsed
-        target, message, intent, context_id = parsed
+        target, message, intent = parsed
         return await self.asend(
             target,
             message,
             intent=intent,
             correlation_id=correlation_id,
             caller_call_id=caller_call_id,
-            context_id=context_id,
             ctx=ctx,
         )
 

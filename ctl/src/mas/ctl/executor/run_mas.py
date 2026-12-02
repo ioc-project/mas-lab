@@ -19,6 +19,7 @@ from mas.ctl.executor.mas_session import (
 )
 from mas.ctl.executor.stacks import ChainStartError
 from mas.ctl.manifest.agency_groups import group_members
+from mas.runtime.boundary.agentcomm.protocol import AgentCommError
 
 if TYPE_CHECKING:
     from mas.runtime.boundary.obs.plugins import ObsPluginSet
@@ -361,6 +362,12 @@ def execute_run_mas(
             interactive=interactive or not auto_hitl,
             scripted=scripted,
         )
+        try:
+            materialized.stack_handles.drain()
+        except AgentCommError as exc:
+            logger.error("%s", exc)
+            if exit_code == 0:
+                exit_code = 1
         close_observability(controller)
         for recorder in scoped_recorders:
             recorder.close()

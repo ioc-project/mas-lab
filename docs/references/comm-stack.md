@@ -323,7 +323,7 @@ wheel. Pass `on_request` to install a handler. The expected reply is
 `local-group` is a link, so it sits at the bottom of a stack. Each agent
 has its own link and a four-part name `org/ns/service/instance`. A chain
 whose bottom row is `local-group` creates one `LocalGroupFabric` (its
-shared service, with the layer's `inbox_limit`, `history_limit`,
+shared service, with the layer's `history_limit`,
 `overflow`, `max_message_size`, `seed` and `deterministic`) and passes it
 to every agent. From Python you can construct one fabric and pass it into
 every link yourself. A binding with only `params.name` gets a private
@@ -334,7 +334,7 @@ named registry: a string fabric name is an error.
 `correlation_id`, `caller_call_id`, and `context_id`. `asend` uses
 `run_turn.asend` when that exists. A send to a link with no handler
 raises; it does not invent an `ack:`. `stop` unregisters the link, removes
-channels it moderated, drains its inbox, and rejects later sends. A new
+channels it moderated, and rejects later sends. A new
 link may reuse the name after that and does not inherit the old channels.
 
 Unicast is request/reply. Three-part names are seedable anycast that stick
@@ -343,18 +343,19 @@ channel that already exists raises unless you are that moderator. Channel
 names are validated like agent names; they cannot shadow an agent or sit
 in another namespace. Members are stored as the full four-part name.
 `publish(to=...)` requires that target to be a member. A subscriber
-callback consumes the message. With no subscriber, the message waits in
-the inbox until `receive` or `drain`. Fan-out checks every waiting inbox
+callback consumes the message. With no subscriber, the message goes to the
+recipient's inbox host (`put`). Fan-out checks every waiting inbox
 first, then delivers, so a full inbox fails the whole publish. History is
 appended before subscribers run, so a reply is recorded after the original
 message. One subscriber raising does not stop the others.
 
-Inboxes and history are bounded (`inbox_limit`, `history_limit`,
-`overflow`, `max_message_size`). The plugin claims `unicast`, `anycast`,
+History is bounded (`history_limit`, `overflow`, `max_message_size`). The
+agent inbox (queue limit, overflow) is the activation host, not this link.
+The plugin claims `unicast`, `anycast`,
 `group`, `ordered`, and `isolation`. It does not claim `reliable`, `e2e`,
 or `persistent_groups`. `local` stays the session turn bus. Delegation in
 a MAS still uses short agent ids on `local`; four-part names are only for
-this opt-in link.
+this opt-in link. See [Inbox](inbox.md).
 
 ## Send tool
 
@@ -387,3 +388,20 @@ Traces and the knowledge graph treat a handoff as a recorded
 `concept=agent_comm` tool, or a legacy `delegate_to_<id>` name. A user
 tool named `send`, or a tool that only has a `target` argument, is not a
 handoff.
+
+## What a received message carries
+
+A message that reaches an agent becomes one inbox item, and the turn starts from that item: the structured
+`sender` (from the transport or the verified caller, never from the body), `intent`, `message_id`, the
+`correlation_id` and the hop headers. The session ingress event (`UserInputReceived`) records `sender`,
+`intent` and `message_id`. A SLIM receiver strips any peer label the frame's text already carries and labels it
+again from the transport's sender; the HTTP A2A caller is the sender of its turn. A resend with the same
+message id (same session, sender and recipient) runs no second turn: it gets the first reply, or just an
+acknowledgement for an asynchronous message.
+
+The model does not choose a send's `context_id`: the session's own ids are used.
+
+**Known loss: bridges.** A bridge (A2A to SLIM, local group to SLIM) re-sends as its own identity, so the
+receiver sees the bridge as sender and the second hop's message id; the original sender, id and intent are not
+carried. `test_bridges_re_send_as_the_bridge_and_lose_the_original_sender` records this.
+

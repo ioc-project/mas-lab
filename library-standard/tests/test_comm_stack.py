@@ -303,11 +303,12 @@ async def test_send_context_sender_comes_from_the_link() -> None:
             return await super().asend(target, task, **kwargs)
 
     stack = StackAgentComm(layers=[links[0], Capture()])
-    fake = SendContext(headers={"k": "v"}, sender="evil")
+    fake = SendContext(headers={"k": "v"}, sender="evil", session="forged")
     assert (await stack.asend("b", "x", context=fake)) == "ack:x"
     stamped = seen[-1]
     assert stamped is not None
     assert stamped.sender == "a"
+    assert stamped.session != "forged"
     assert stamped.headers["k"] == "v"
     with pytest.raises(FrozenInstanceError):
         stamped.sender = "evil"  # type: ignore[misc]
@@ -321,13 +322,14 @@ async def test_local_link_stamps_sender() -> None:
             seen.append(kwargs.get("context"))  # type: ignore[arg-type]
             return await super().asend(target, task, **kwargs)
 
-    comm = LocalAgentComm(lambda *_: asyncio.sleep(0, "ok"), agent_id="alice")
+    comm = LocalAgentComm(lambda *_: asyncio.sleep(0, "ok"), agent_id="alice", session="s1")
     stack = StackAgentComm(layers=[comm, Capture()])
-    fake = SendContext(headers={"k": "v"}, sender="evil")
+    fake = SendContext(headers={"k": "v"}, sender="evil", session="forged")
     assert (await stack.asend("b", "t", context=fake)) == "ok"
     stamped = seen[-1]
     assert stamped is not None
     assert stamped.sender == "alice"
+    assert stamped.session == "s1"
     assert stamped.headers["k"] == "v"
 
 

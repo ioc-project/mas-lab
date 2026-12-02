@@ -30,7 +30,7 @@ def _ack(task: str, **_kw: object) -> str:
 
 
 def _pair() -> tuple[LocalGroupFabric, LocalGroupAgentComm, LocalGroupAgentComm]:
-    fabric = LocalGroupFabric(deterministic=True, history_limit=100, inbox_limit=100)
+    fabric = LocalGroupFabric(deterministic=True, history_limit=100)
     a = LocalGroupAgentComm(name="acme/lab/mas/a", fabric=fabric, on_request=_ack)
     b = LocalGroupAgentComm(name="acme/lab/mas/b", fabric=fabric, on_request=_ack)
     a.start()
@@ -38,7 +38,7 @@ def _pair() -> tuple[LocalGroupFabric, LocalGroupAgentComm, LocalGroupAgentComm]
     return fabric, a, b
 
 
-def test_a_load_puts_the_inbox_and_the_channels_back_and_a_backtrack_leaves_the_live_inbox() -> None:
+def test_a_load_puts_the_channels_back() -> None:
     _, a, b = _pair()
     config = KernelConfig(agent_id="desk")
     a.declare_state(config.state, agent_id="desk")
@@ -50,14 +50,8 @@ def test_a_load_puts_the_inbox_and_the_channels_back_and_a_backtrack_leaves_the_
     fresh_fabric, a2, _ = _pair()
     config2 = KernelConfig(agent_id="desk")
     a2.declare_state(config2.state, agent_id="desk")
-    config2.state.restore(blob, in_process=False)  # a load: a new process takes the checkpoint
+    config2.state.restore(blob, in_process=False)
     assert [key for key in fresh_fabric.channels if fresh_fabric.channels[key].moderator == a2.name]
-    assert len(a2._inbox) == len(a._inbox) > 0
-
-    a._inbox.clear()
-    a._inbox.append({"id": "live"})
-    config.state.restore(blob, in_process=True)  # a backtrack of the session that took the checkpoint
-    assert [item.get("id") for item in a._inbox] == ["live"]
 
 
 def test_a_stack_hands_the_registry_to_the_layers_that_keep_state() -> None:

@@ -8,20 +8,20 @@ import asyncio
 import logging
 import random
 import uuid
-from collections import deque
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, ClassVar
 
+from mas.library.standard.lib.comm.activation_host import bind_host_loop, ensure_activation_host
 from mas.library.standard.lib.comm.capabilities import capability_set
 from mas.library.standard.lib.comm.headers import bound_headers, merge_headers
 from mas.library.standard.lib.comm.local_link import LocalLinkBase
+from mas.library.standard.lib.comm.message import bound_envelope, message_envelope
 from mas.library.standard.lib.comm.names import instance_name, namespace_of, parse_name, require_instance_name
 from mas.library.standard.lib.comm.payload import (
     MAX_MESSAGE_SIZE,
     PUBLISH_INTENT,
     STEER_INTENT,
-    bound_inbound,
     check_message_size,
     dispatch_steer,
     inbound_payload,
@@ -32,6 +32,7 @@ from mas.library.standard.lib.comm.payload import (
 from mas.library.standard.lib.comm.send_context import align_send
 from mas.library.standard.lib.stack.layer import ChainMember
 from mas.runtime.aio import acall
+from mas.runtime.boundary.activation import Envelope, InboxHost
 from mas.runtime.boundary.agentcomm.protocol import AgentCommContract, AgentCommError, SendContext
 from mas.runtime.boundary.control.contract import ControlContract
 from mas.runtime.state.fields import PluginState, Stateful, state_field
@@ -43,11 +44,6 @@ RunTurnFn = Callable[[str, str, int, str, str], Awaitable[str]]
 _log = logging.getLogger(__name__)
 
 
-def _copy(envelope: dict[str, Any]) -> dict[str, Any]:
-    """Per-receiver copy of an envelope; headers travel in it, not in shared state."""
-    return {**envelope, "headers": dict(envelope.get("headers") or {})}
-
-
 @dataclass
 class _Channel:
     name: str
@@ -56,10 +52,10 @@ class _Channel:
     members: set[str]
     moderator: str
     closed: bool = False
-    history: list[dict[str, Any]] = field(default_factory=list)
+    history: list[Envelope] = field(default_factory=list)
 
 
-Wire = dict[str, str | int | None | dict[str, str]]
+Wire = dict[str, str | int | float | None | dict[str, str]]
 """An envelope as a checkpoint holds it: its scalar fields and its headers, as the link keeps them."""
 
 # Headers that carry a credential. A checkpoint is a file people copy: these are not written into it.
@@ -68,25 +64,37 @@ _CREDENTIAL_HEADERS = frozenset(
 )
 
 
-def _to_wire(envelope: dict[str, Any]) -> Wire:
-    """An envelope as plain data: same keys and values, no credential header, anything unexpected as text."""
-    out: Wire = {}
-    for key, value in envelope.items():
-        if key == "headers":
-            out[key] = {
-                str(name): str(item)
-                for name, item in (value or {}).items()
-                if str(name).lower() not in _CREDENTIAL_HEADERS
-            }
-        elif value is None or isinstance(value, (str, int)):
-            out[str(key)] = None if value is None else (int(value) if isinstance(value, bool) else value)
-        else:
-            out[str(key)] = str(value)
-    return out
+def _to_wire(envelope: Envelope) -> Wire:
+    """An envelope as plain data: no credential header."""
+    return {
+        "id": envelope.id,
+        "session": envelope.session,
+        "sender": envelope.sender,
+        "recipient": envelope.recipient,
+        "sent_at": envelope.sent_at,
+        "body": envelope.body,
+        "fields": {str(key): str(value) for key, value in envelope.fields.items()},
+        "headers": {
+            str(name): str(item)
+            for name, item in envelope.headers.items()
+            if str(name).lower() not in _CREDENTIAL_HEADERS
+        },
+    }
 
 
-def _from_wire(wire: Wire) -> dict[str, Any]:
-    return {key: (dict(value) if isinstance(value, dict) else value) for key, value in wire.items()}
+def _from_wire(wire: Wire) -> Envelope:
+    headers = wire.get("headers") or {}
+    fields = wire.get("fields") or {}
+    return Envelope(
+        id=str(wire.get("id") or ""),
+        session=str(wire.get("session") or ""),
+        sender=str(wire.get("sender") or ""),
+        recipient=str(wire.get("recipient") or ""),
+        sent_at=float(wire.get("sent_at") or 0),
+        body=str(wire.get("body") or ""),
+        fields=dict(fields) if isinstance(fields, dict) else {},
+        headers=dict(headers) if isinstance(headers, dict) else {},
+    )
 
 
 @dataclass
@@ -102,18 +110,15 @@ class _ChannelRow:
 
 @dataclass
 class LinkState(PluginState):
-    """What one link holds that a restart would lose: its undelivered inbox, its anycast stickiness, the channels it
+    """What one link holds that a restart would lose: its anycast stickiness, the channels it
     moderates (members and history) and the fabric's id counter.
 
     Filled from the live link when a checkpoint is taken and applied to it after a load (the hot path writes nothing).
-    ``seq`` never goes back: ids stay unique on a fabric other sessions keep using. The live inbox is kept on a
-    backtrack (it neither drops a message that arrived after the checkpoint nor hands a consumed one back) and taken
-    from the checkpoint only on a load: ``origin``, the link that wrote the checkpoint, tells a load from a backtrack.
+    ``seq`` never goes back: ids stay unique on a fabric other sessions keep using.
     """
 
     seq: int = state_field(0, cumulative=True, merge="max")
     origin: str = state_field("")
-    inbox: list[Wire] = state_field(default_factory=list)
     sticky: dict[str, str] = state_field(default_factory=dict)
     channels: dict[str, _ChannelRow] = state_field(default_factory=dict)
     link: Any = field(default=None, repr=False, compare=False)
@@ -123,7 +128,6 @@ class LinkState(PluginState):
         link = self.link
         self.seq = link.fabric._seq
         self.origin = self.own_origin
-        self.inbox = [_to_wire(item) for item in link._inbox]
         self.sticky = dict(link._sticky)
         self.channels = {
             key: _ChannelRow(
@@ -143,9 +147,6 @@ class LinkState(PluginState):
         link = self.link
         fabric = link.fabric
         fabric._seq = max(fabric._seq, self.seq)
-        if self.origin != self.own_origin:  # a load: a backtrack leaves the live inbox as it is
-            link._inbox.clear()
-            link._inbox.extend(_from_wire(item) for item in self.inbox)
         link._sticky = dict(self.sticky)
         for key in [key for key, channel in fabric.channels.items() if channel.moderator == link.name]:
             del fabric.channels[key]
@@ -172,7 +173,6 @@ class LocalGroupFabric:
     def __init__(
         self,
         *,
-        inbox_limit: int = 64,
         history_limit: int = 4096,
         overflow: str = "reject",
         max_message_size: int = MAX_MESSAGE_SIZE,
@@ -181,13 +181,13 @@ class LocalGroupFabric:
     ) -> None:
         if overflow not in {"reject", "drop_oldest"}:
             raise ValueError(f"unknown overflow policy {overflow!r}")
-        self.inbox_limit = inbox_limit
         self.history_limit = history_limit
         self.overflow = overflow
         self.max_message_size = max_message_size
         self.deterministic = deterministic
         self.nodes: dict[str, LocalGroupAgentComm] = {}
         self.channels: dict[str, _Channel] = {}
+        self.host: Any = None
         self._seq = 0
         self._rng = random.Random(seed if deterministic else None)
 
@@ -195,9 +195,10 @@ class LocalGroupFabric:
         """Nothing to open: the fabric is in-process. Present so a stack can own it as a shared service."""
 
     def close(self) -> None:
-        """Forget every link and channel still registered."""
+        """Forget every link, channel, and inbox still registered."""
         self.nodes.clear()
         self.channels.clear()
+        self.host = None
 
     def register(self, link: LocalGroupAgentComm) -> None:
         if link.name in self.nodes:
@@ -220,6 +221,27 @@ class LocalGroupFabric:
         ordered = sorted(names)
         return ordered[self._rng.randrange(len(ordered))]
 
+    def dispatch_turn(
+        self,
+        agent_id: str,
+        text: str,
+        correlation_id: int = 0,
+        caller_call_id: str = "",
+        context_id: str = "",
+    ) -> Any:
+        """The bound turn of the named peer. Short and long names both resolve."""
+        key = str(agent_id)
+        peer = self.nodes.get(key)
+        if peer is None:
+            for node in self.nodes.values():
+                if node.instance == key:
+                    peer = node
+                    break
+        run = getattr(peer, "_run_turn", None) if peer is not None else None
+        if not callable(run):
+            raise AgentCommError(f"no handler for {key!r}")
+        return run(peer.name, text, correlation_id, caller_call_id, context_id)
+
 
 class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Stateful):
     """L7 local-group link: unicast, seedable anycast, moderator channels.
@@ -227,16 +249,15 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
     Pass a shared ``LocalGroupFabric`` from Python, or put ``local-group`` at
     the bottom of a stack: the stack creates one fabric (``shared_service``)
     and hands it to every agent, named ``<identity>/<agent_id>``. ``stop`` unregisters this
-    link, removes channels it moderated, drains its inbox, and rejects later
-    sends. Unicast with no handler raises. Capabilities do not claim
-    ``reliable``: inboxes are bounded and can drop or reject.
+    link, removes channels it moderated, and rejects later
+    sends. Unicast with no handler raises. Group posts go to the recipient
+    inbox host. Capabilities do not claim ``reliable``.
     """
 
     CAPABILITIES: ClassVar[dict[str, bool]] = capability_set(
         unicast=True, anycast=True, group=True, ordered=True, isolation=True
     )
     _FABRIC_PARAMS: ClassVar[tuple[str, ...]] = (
-        "inbox_limit",
         "history_limit",
         "overflow",
         "max_message_size",
@@ -263,7 +284,6 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
         service: LocalGroupFabric | None = None,
         on_request: OnRequestFn | None = None,
         seed: int | None = 0,
-        inbox_limit: int = 64,
         history_limit: int = 4096,
         overflow: str = "reject",
         max_message_size: int = MAX_MESSAGE_SIZE,
@@ -271,6 +291,7 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
         reply_timeout_s: float = 120.0,
         control: ControlContract | None = None,
         session_id: str = "",
+        host: InboxHost | None = None,
         steer_peers: Mapping[str, str] | Sequence[str] | None = None,
     ) -> None:
         parts = require_instance_name(name)
@@ -286,7 +307,6 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
         if fabric is None:
             self.fabric = LocalGroupFabric(
                 seed=seed,
-                inbox_limit=inbox_limit,
                 history_limit=history_limit,
                 overflow=overflow,
                 max_message_size=max_message_size,
@@ -296,8 +316,10 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
             self.fabric = fabric
         else:
             raise AgentCommError("local-group fabric must be a LocalGroupFabric; the session injects it")
-        self._inbox: deque[dict[str, Any]] = deque()
-        self._subscribers: list[Callable[[dict[str, Any]], None]] = []
+        self._host = host
+        if host is not None and self.fabric.host is None:
+            self.fabric.host = host
+        self._subscribers: list[Callable[[Envelope], None]] = []
         self._sticky: dict[str, str] = {}
         self._started = False
         self._stopped = False
@@ -306,8 +328,13 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
         self.state = LinkState(link=self)
         self.fabric.register(self)
 
+    @property
+    def session(self) -> str:
+        """The MAS session this link was built for. Same value as ``session_id``."""
+        return self.session_id
+
     def declare_state(self, registry: Any, *, agent_id: str = "") -> None:
-        """Keep this link's inbox and channels in the session's checkpoints (one map per link, named by the link)."""
+        """Keep this link's channels in the session's checkpoints (one map per link, named by the link)."""
         self.declare_into(
             registry,
             name=plugin_map_name("local-group", agent_id=agent_id, instance=self.name),
@@ -350,22 +377,7 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
             return
         self._stopped = True
         self.fabric.unregister(self)
-        self._inbox.clear()
         self._subscribers.clear()
-
-    def receive(self) -> dict[str, Any] | None:
-        """Pop the next queued publish, or ``None`` if the inbox is empty."""
-        self._require_live()
-        if not self._inbox:
-            return None
-        return self._inbox.popleft()
-
-    def drain(self) -> list[dict[str, Any]]:
-        """Pop every queued publish."""
-        self._require_live()
-        items = list(self._inbox)
-        self._inbox.clear()
-        return items
 
     def _require_live(self) -> None:
         if self._stopped:
@@ -408,7 +420,7 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
         headers: dict[str, str] | None,
         context: SendContext | None,
     ) -> str | None:
-        _headers, aligned = align_send(headers, context, sender=self.agent_id)
+        _headers, aligned = align_send(headers, context, sender=self.agent_id, session=self.session_id)
         del _headers
         if normalize_send_intent(aligned.intent) != STEER_INTENT:
             return None
@@ -431,20 +443,36 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
     ) -> tuple[LocalGroupAgentComm, dict[str, Any]]:
         self._require_live()
         self._check_size(task)
-        headers, context = align_send(headers, context, sender=self.agent_id)
+        headers, context = align_send(headers, context, sender=self.agent_id, session=self.session_id)
         kind = require_honoured_intent(self, context.intent)
         peer = self._resolve(target_agent_id)
         payload = inbound_payload(task, sender=context.sender, intent=kind)
+        env, _ignored = message_envelope(
+            sender=context.sender,
+            recipient=peer.name,
+            body=payload,
+            session=context.session,
+            intent=kind,
+            headers=merge_headers(headers),
+            fields=context.fields,
+            message_id=context.message_id,
+        )
         envelope = {
-            "sender": self.agent_id,
+            "sender": env.sender,
             "task": payload,
             "intent": kind,
-            "headers": merge_headers(headers),
+            "headers": dict(env.headers),
             "correlation_id": correlation_id,
             "caller_call_id": caller_call_id,
             "context_id": context_id,
+            "session": env.session,
+            "fields": dict(env.fields),
+            "wait_path": list(env.wait_path),
+            "id": env.id,
+            "sent_at": env.sent_at,
+            "recipient": env.recipient,
         }
-        return peer, _copy(envelope)
+        return peer, envelope
 
     def _handler_kwargs(self, envelope: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -456,10 +484,22 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
             "context_id": envelope.get("context_id", ""),
         }
 
-    def _inbound(self, envelope: dict[str, Any]):
-        return bound_inbound(
-            sender=str(envelope.get("sender") or ""),
-            intent=str(envelope.get("intent") or ""),
+    def _inbound(self, envelope: dict[str, Any] | Envelope):
+        if isinstance(envelope, Envelope):
+            return bound_envelope(envelope)
+        return bound_envelope(
+            message_envelope(
+                sender=str(envelope.get("sender") or ""),
+                recipient=str(envelope.get("recipient") or self.name),
+                body=str(envelope.get("task") or envelope.get("body") or ""),
+                session=str(envelope.get("session") or ""),
+                intent=str(envelope.get("intent") or ""),
+                headers=envelope.get("headers") or {},
+                fields=envelope.get("fields") or {},
+                message_id=str(envelope.get("id") or ""),
+                sent_at=float(envelope["sent_at"]) if envelope.get("sent_at") is not None else None,
+                wait_path=tuple(envelope.get("wait_path") or ()),
+            )[0]
         )
 
     async def _areceive_request(self, envelope: dict[str, Any]) -> str:
@@ -467,16 +507,33 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
         with self._inbound(envelope), bound_headers(envelope.get("headers")):
             if self._on_request is not None:
                 return await acall(self._on_request, str(envelope["task"]), **self._handler_kwargs(envelope))
-            if self._run_turn is not None:
-                return await acall(
-                    self._run_turn,
-                    self.agent_id,
-                    str(envelope["task"]),
-                    int(envelope.get("correlation_id") or 0),
-                    str(envelope.get("caller_call_id") or ""),
-                    str(envelope.get("context_id") or ""),
+            host = self._inbox_host()
+            if host is not None:
+                env, _ignored = message_envelope(
+                    sender=self._inbox_id(str(envelope.get("sender") or "")),
+                    recipient=self.instance,
+                    body=str(envelope.get("task") or envelope.get("body") or ""),
+                    session=str(envelope.get("session") or self.session_id or ""),
+                    intent=str(envelope.get("intent") or "task"),
+                    headers=envelope.get("headers") or {},
+                    fields=envelope.get("fields") or {},
+                    message_id=str(envelope.get("id") or ""),
+                    sent_at=float(envelope["sent_at"]) if envelope.get("sent_at") is not None else None,
+                    wait_path=tuple(envelope.get("wait_path") or ()),
+                )
+                return await host.aput(
+                    env,
+                    correlation_id=int(envelope.get("correlation_id") or 0),
+                    caller_call_id=str(envelope.get("caller_call_id") or ""),
+                    context_id=str(envelope.get("context_id") or ""),
                 )
         raise AgentCommError(f"no handler for {self.name}")
+
+    def member_channels(self) -> list[str]:
+        """Names of the channels this link is a member of: the groups the topology declared for its agent."""
+        return sorted(
+            state.name for state in self.fabric.channels.values() if self.name in state.members and not state.closed
+        )
 
     def create_channel(self, name: str, members: list[str], options: dict[str, Any] | None = None) -> str:
         self._require_live()
@@ -525,6 +582,7 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
         to: str | None = None,
         headers: dict[str, str] | None = None,
         context: SendContext | None = None,
+        fields: dict[str, str] | None = None,
     ) -> dict[str, str]:
         self._require_live()
         self._check_size(payload)
@@ -533,33 +591,44 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
             raise AgentCommError(f"channel {channel!r} is closed")
         if self.name not in state.members:
             raise AgentCommError(f"{self.name!r} is not a member of {channel!r}")
-        headers, context = align_send(headers, context, sender=self.agent_id)
+        headers, context = align_send(headers, context, sender=self.agent_id, session=self.session_id)
         labelled = inbound_payload(payload, sender=context.sender, intent=PUBLISH_INTENT)
-        envelope = {
-            "id": self.fabric.next_id(),
-            "sender": self.agent_id,
-            "channel": channel,
-            "kind": "message",
-            "payload": labelled,
-            "intent": PUBLISH_INTENT,
-            "headers": merge_headers(headers),
-            "to": to,
-        }
         targets = self._publish_targets(state, to)
+        recipient = targets[0].name if to is not None and targets else ""
+        env, _ignored = message_envelope(
+            sender=context.sender,
+            recipient=recipient,
+            body=labelled,
+            session=context.session,
+            intent=PUBLISH_INTENT,
+            channel=channel,
+            headers=merge_headers(headers),
+            fields={**context.fields, **dict(fields or {})},
+            message_id=context.message_id or self.fabric.next_id(),
+        )
         self._assert_history_room(state)
         queued = [peer for peer in targets if not peer._subscribers]
         for peer in queued:
-            peer._assert_inbox_room()
-        state.history.append(envelope)
-        copies = [_copy(envelope) for _ in targets]
-        for peer, item in zip(targets, copies, strict=True):
+            peer._assert_host_room(env.session or peer.session_id)
+        state.history.append(env)
+        refused: list[str] = []
+        for peer in targets:
+            item = replace(env, recipient=peer.name)
             if peer._subscribers:
                 peer._notify(item)
-            else:
-                peer._enqueue(item)
-        return {"channel": channel, "sender": self.agent_id, "id": str(envelope["id"])}
+                continue
+            host = peer._inbox_host()
+            if host is None:
+                continue
+            try:
+                host.put(replace(item, sender=self.instance, recipient=peer.instance))
+            except AgentCommError as exc:  # one member refusing must not hide the message from the others
+                refused.append(f"{peer.instance}: {exc}")
+        if refused:
+            raise AgentCommError(f"channel {channel!r}: delivered to the others; refused by " + "; ".join(refused))
+        return {"channel": channel, "sender": self.agent_id, "id": env.id}
 
-    def subscribe(self, callback: Callable[[dict[str, Any]], None]) -> None:
+    def subscribe(self, callback: Callable[[Envelope], None]) -> None:
         self._require_live()
         self._subscribers.append(callback)
 
@@ -589,23 +658,46 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
             return
         raise AgentCommError("history overflow")
 
-    def _assert_inbox_room(self) -> None:
-        if len(self._inbox) < self.fabric.inbox_limit:
-            return
-        if self.fabric.overflow == "drop_oldest" and self._inbox:
-            return
-        raise AgentCommError("inbox overflow")
+    def _inbox_id(self, name: str) -> str:
+        """The MAS agent id the inbox keys on: the instance, not the four-part link name."""
+        key = str(name or "").strip()
+        peer = self.fabric.nodes.get(key)
+        if peer is not None:
+            return peer.instance
+        parts = parse_name(key) if key else ()
+        if len(parts) == 4:
+            return parts[3]
+        if len(parts) == 1:
+            return parts[0]
+        return self.instance
 
-    def _enqueue(self, envelope: dict[str, Any]) -> None:
-        if len(self._inbox) >= self.fabric.inbox_limit:
-            if self.fabric.overflow == "drop_oldest" and self._inbox:
-                self._inbox.popleft()
-            else:
-                raise AgentCommError("inbox overflow")
-        self._inbox.append(envelope)
+    def _inbox_host(self) -> Any:
+        """The fabric's inbox. A forgotten ``host=`` on one peer still shares it."""
+        host = self._host or self.fabric.host
+        if host is None:
+            if self._run_turn is None:
+                return None
+            host = ensure_activation_host(None, self.fabric.dispatch_turn)
+        self._host = host
+        if self.fabric.host is None:
+            self.fabric.host = host
+        bind_host_loop(host)
+        return host
 
-    def _notify(self, envelope: dict[str, Any]) -> None:
-        with self._inbound(envelope), bound_headers(envelope.get("headers")):
+    def _assert_host_room(self, session: str) -> None:
+        host = self._host or self.fabric.host
+        if host is None:
+            return
+        plugin = host.plugin_for(self.instance)
+        overflow = str(getattr(plugin, "overflow", "reject") or "reject")
+        if overflow != "reject":
+            return
+        limit = int(getattr(plugin, "limit", 64) or 64)
+        if host.view(self.instance, session).depth >= limit:
+            raise AgentCommError("inbox overflow")
+
+    def _notify(self, envelope: Envelope) -> None:
+        with self._inbound(envelope), bound_headers(envelope.headers):
             for callback in list(self._subscribers):
                 try:
                     callback(envelope)

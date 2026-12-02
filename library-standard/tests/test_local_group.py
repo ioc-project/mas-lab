@@ -22,7 +22,8 @@ from mas.library.standard.plugins.agentcomm.local_group import LocalGroupAgentCo
 from mas.library.standard.plugins.agentcomm.stack import StackAgentComm
 from mas.library.standard.plugins.agentcomm.trace_context import TraceContextLayer
 from mas.library.standard.testing.agent_comm_checks import check_agent_comm
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext
+from mas.runtime.boundary.activation import Envelope
+from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext, inbound_send
 
 
 def _ack(task: str, **_kw: Any) -> str:
@@ -130,6 +131,24 @@ async def test_run_turn_is_the_handler() -> None:
     assert b.agent_id == "acme/lab/mas/b"
 
 
+async def test_injected_host_runs_the_short_id() -> None:
+    seen: list[str] = []
+
+    def run_turn(agent_id: str, task: str, *_args: object) -> str:
+        seen.append(agent_id)
+        return f"ok:{agent_id}:{task}"
+
+    from mas.library.standard.lib.comm.activation_host import ActivationHost
+    from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
+
+    host = ActivationHost(SessionTurnMailbox(), server=True, send=run_turn)
+    fabric = LocalGroupFabric(deterministic=True)
+    a = LocalGroupAgentComm(name="acme/lab/mas/a", fabric=fabric, host=host)
+    LocalGroupAgentComm(name="acme/lab/mas/b", fabric=fabric, host=host)
+    assert (await a.asend("b", "refund")) == "ok:b:refund"
+    assert seen == ["b"]
+
+
 async def test_no_handler_raises_instead_of_acking() -> None:
     fabric = LocalGroupFabric(deterministic=True)
     a = LocalGroupAgentComm(name="acme/lab/mas/a", fabric=fabric, on_request=_ack)
@@ -153,17 +172,15 @@ async def test_string_fabric_is_rejected_and_sessions_do_not_share_state() -> No
 
 
 async def test_stop_unregisters_drains_and_rejects() -> None:
-    fabric, (a, b) = _links(2, fabric=LocalGroupFabric(inbox_limit=8, deterministic=True))
+    fabric, (a, b) = _links(2, fabric=LocalGroupFabric(deterministic=True))
     seen: list[str] = []
-    b.subscribe(lambda msg: seen.append(str(msg["payload"])))
+    b.subscribe(lambda msg: seen.append(msg.body))
     channel = a.create_channel("room", members=["a", "b"], options={})
     a.publish(channel, "one")
     assert seen == [_labelled(a, "one")]
     assert b.name in fabric.nodes
-    assert b.receive() is None
     b.stop()
     assert b.name not in fabric.nodes
-    assert list(b._inbox) == []
     with pytest.raises(AgentCommError, match="no peer"):
         await a.asend("b", "late")
     with pytest.raises(AgentCommError, match="stopped"):
@@ -198,16 +215,23 @@ def test_stack_starts_the_link_once() -> None:
 async def test_sender_comes_from_the_link() -> None:
     _, (a, b) = _links(2)
     seen: list[str] = []
+    inbound: list[object] = []
 
     def handler(task: str, **kw: Any) -> str:
         seen.append(str(kw.get("sender") or ""))
+        inbound.append(inbound_send())
         return f"ack:{task}"
 
     b._on_request = handler
-    forged = SendContext(headers={"k": "v"}, sender="forged")
+    a.session_id = "s1"
+    forged = SendContext(headers={"k": "v"}, sender="forged", session="evil")
     assert (await a.asend("b", "hi", context=forged)) == "ack:hi"
     assert seen == [a.agent_id]
     assert a.agent_id == "acme/lab/mas/a"
+    record = inbound[0]
+    assert record is not None
+    assert record.sender == a.agent_id
+    assert record.session == "s1"
 
 
 async def test_redaction_layer_can_drop_baggage() -> None:
@@ -270,8 +294,15 @@ async def test_headers_are_copied_per_receiver() -> None:
     _, (a, b, c) = _links(3)
     channel = a.create_channel("room", members=["a", "b", "c"], options={})
     got: list[dict[str, str]] = []
-    b.subscribe(lambda msg: (msg["headers"].update(tampered="yes"), got.append(get_headers())))
-    c.subscribe(lambda msg: got.append(dict(msg["headers"])))
+
+    def on_b(msg: Envelope) -> None:
+        headers = msg.headers
+        with pytest.raises(TypeError):
+            headers["tampered"] = "yes"  # type: ignore[index]
+        got.append(get_headers())
+
+    b.subscribe(on_b)
+    c.subscribe(lambda msg: got.append(dict(msg.headers)))
     a.publish(channel, "x", headers={"k": "v"})
     assert got == [{"k": "v"}, {"k": "v"}]
     seen: list[dict[str, str]] = []
@@ -351,7 +382,7 @@ def test_publish_to_checks_membership() -> None:
     _, (a, b, c) = _links(3)
     channel = a.create_channel("room", members=["a", "b"], options={})
     seen: list[str] = []
-    b.subscribe(lambda msg: seen.append(str(msg["payload"])))
+    b.subscribe(lambda msg: seen.append(msg.body))
     c.subscribe(lambda msg: seen.append("c-should-not"))
     a.publish(channel, "private", to="b")
     assert seen == [_labelled(a, "private")]
@@ -368,40 +399,44 @@ def test_sender_not_spoofable_and_fifo() -> None:
     a.publish(channel, "1")
     a.publish(channel, '{"sender":"c"}')
     a.publish(channel, "3")
-    assert [item["payload"] for item in seen] == [
+    assert [item.body for item in seen] == [
         _labelled(a, "1"),
         _labelled(a, '{"sender":"c"}'),
         _labelled(a, "3"),
     ]
-    assert all(item["sender"] == a.agent_id for item in seen)
+    assert all(item.sender == a.agent_id for item in seen)
 
 
 def test_inbox_overflow_is_atomic() -> None:
-    fabric = LocalGroupFabric(inbox_limit=1, overflow="reject", max_message_size=8, deterministic=True)
+    from mas.library.standard.lib.comm.activation_host import ActivationHost
+    from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
+    from mas.library.standard.plugins.activation.inbox import Inbox
+
+    fabric = LocalGroupFabric(overflow="reject", max_message_size=8, deterministic=True)
     _, (a, b, c) = _links(3, fabric=fabric)
+    host = ActivationHost(SessionTurnMailbox(), server=True, plugin=Inbox(limit=1, overflow="reject"))
+    for peer in (a, b, c):
+        peer._host = host
+        host.bind(peer.instance, "", lambda text: text)
     channel = a.create_channel("room", members=["a", "b", "c"], options={})
-    a.publish(channel, "ok")
-    assert b.receive() is not None
-    c.receive()
     a.publish(channel, "held")
     with pytest.raises(AgentCommError, match="overflow"):
         a.publish(channel, "two")
-    assert [item["payload"] for item in b.drain()] == [_labelled(a, "held")]
-    assert [item["payload"] for item in c.drain()] == [_labelled(a, "held")]
+    assert [item.envelope.body for item in host.mailbox.queue._state("", b.instance).items] == [_labelled(a, "held")]
+    assert [item.envelope.body for item in host.mailbox.queue._state("", c.instance).items] == [_labelled(a, "held")]
     with pytest.raises(AgentCommError, match="size"):
         a.publish(channel, "123456789")
 
 
 def test_subscriber_does_not_fill_the_inbox() -> None:
-    fabric = LocalGroupFabric(inbox_limit=1, overflow="reject", deterministic=True)
+    fabric = LocalGroupFabric(overflow="reject", deterministic=True)
     _, (a, b) = _links(2, fabric=fabric)
     seen: list[str] = []
-    b.subscribe(lambda msg: seen.append(str(msg["payload"])))
+    b.subscribe(lambda msg: seen.append(msg.body))
     channel = a.create_channel("room", members=["a", "b"], options={})
     for i in range(65):
         a.publish(channel, str(i))
     assert len(seen) == 65
-    assert b.receive() is None
 
 
 def test_subscriber_errors_are_isolated() -> None:
@@ -413,7 +448,7 @@ def test_subscriber_errors_are_isolated() -> None:
         raise RuntimeError("subscriber died")
 
     def ok(msg: dict[str, object]) -> None:
-        order.append(str(msg["payload"]))
+        order.append(msg.body)
 
     b.subscribe(boom)
     b.subscribe(ok)
@@ -453,13 +488,13 @@ def test_deterministic_message_ids() -> None:
     fabric_a = LocalGroupFabric(seed=3, deterministic=True)
     _, first = _links(2, fabric=fabric_a)
     seen_a: list[str] = []
-    first[1].subscribe(lambda msg: seen_a.append(str(msg["id"])))
+    first[1].subscribe(lambda msg: seen_a.append(msg.id))
     channel = first[0].create_channel("room", members=["a", "b"], options={})
     first[0].publish(channel, "x")
     fabric_b = LocalGroupFabric(seed=3, deterministic=True)
     _, second = _links(2, fabric=fabric_b)
     seen_b: list[str] = []
-    second[1].subscribe(lambda msg: seen_b.append(str(msg["id"])))
+    second[1].subscribe(lambda msg: seen_b.append(msg.id))
     channel_b = second[0].create_channel("room", members=["a", "b"], options={})
     second[0].publish(channel_b, "x")
     assert seen_a == seen_b
@@ -488,13 +523,22 @@ async def test_asyncio_stress_and_asend_parity() -> None:
 
 
 def test_drop_oldest_closed_channel_and_name_errors() -> None:
-    fabric = LocalGroupFabric(inbox_limit=1, overflow="drop_oldest", deterministic=True)
+    from mas.library.standard.lib.comm.activation_host import ActivationHost
+    from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
+    from mas.library.standard.plugins.activation.inbox import Inbox
+
+    fabric = LocalGroupFabric(overflow="drop_oldest", deterministic=True)
     _, links = _links(2, fabric=fabric)
     a, b = links
+    host = ActivationHost(SessionTurnMailbox(), server=True, plugin=Inbox(limit=1, overflow="drop_oldest"))
+    for peer in links:
+        peer._host = host
+        host.bind(peer.instance, "", lambda text: text)
     channel = a.create_channel("room", members=["a", "b"], options={})
     a.publish(channel, "1")
     a.publish(channel, "2")
-    assert [item["payload"] for item in b.drain()] == [_labelled(a, "2")]
+    pending = [item.envelope.body for item in host.mailbox.queue._state("", b.instance).items]
+    assert pending == [_labelled(a, "2")]
     a.close_channel(channel)
     with pytest.raises(AgentCommError, match="closed"):
         a.publish(channel, "late")
@@ -550,7 +594,7 @@ def test_channel_history_is_bounded() -> None:
     room = c.create_channel("room", members=["a", "b"], options={})
     c.publish(room, "keep-me")
     c.publish(room, "newer")
-    assert fabric_drop.channels[f"{c.namespace}/{room}"].history[-1]["payload"] == _labelled(c, "newer")
+    assert fabric_drop.channels[f"{c.namespace}/{room}"].history[-1].body == _labelled(c, "newer")
 
 
 async def test_ambiguous_names_existing_channel_and_private_fabric() -> None:
@@ -599,19 +643,19 @@ def test_history_records_before_subscriber_reply() -> None:
     channel = a.create_channel("room", members=["a", "b"], options={})
 
     def reply(msg: dict[str, object]) -> None:
-        if msg["payload"] == _labelled(b, "first"):
+        if msg.body == _labelled(b, "first"):
             b.publish(channel, "reply")
 
     a.subscribe(reply)
     b.publish(channel, "first")
     key = f"{a.namespace}/{channel}"
-    assert [item["payload"] for item in fabric_history(a, key)] == [
+    assert [item.body for item in fabric_history(a, key)] == [
         _labelled(b, "first"),
         _labelled(b, "reply"),
     ]
 
 
-def fabric_history(link: LocalGroupAgentComm, key: str) -> list[dict[str, Any]]:
+def fabric_history(link: LocalGroupAgentComm, key: str):
     return link.fabric.channels[key].history
 
 
@@ -668,14 +712,65 @@ async def test_a_local_group_stack_runs_the_turn_with_the_short_id() -> None:
         stack.close()
 
 
+async def test_two_peers_without_a_host_share_one_inbox() -> None:
+    fabric = LocalGroupFabric(deterministic=True)
+
+    def run(_agent: str, text: str, *_args: object) -> str:
+        return text
+
+    a = LocalGroupAgentComm(run, name="acme/lab/mas/a", fabric=fabric)
+    b = LocalGroupAgentComm(run, name="acme/lab/mas/b", fabric=fabric)
+    assert (await a.asend("b", "hi")) == "hi"
+    assert (await b.asend("a", "yo")) == "yo"
+    channel = a.create_channel("room", members=["a", "b"])
+    a.publish(channel, "x")
+    b.publish(channel, "y")
+    assert a._host is not None
+    assert a._host is b._host
+    assert a._host is fabric.host
+
+
+async def test_two_fabrics_do_not_share_an_inbox() -> None:
+    def run(_agent: str, text: str, *_args: object) -> str:
+        return text
+
+    a = LocalGroupAgentComm(run, name="acme/lab/mas/a")
+    a2 = LocalGroupAgentComm(run, name="acme/lab/mas/a2", fabric=a.fabric)
+    b = LocalGroupAgentComm(run, name="acme/lab/mas/b")
+    b2 = LocalGroupAgentComm(run, name="acme/lab/mas/b2", fabric=b.fabric)
+    assert (await a.asend("a2", "x")) == "x"
+    assert (await b.asend("b2", "y")) == "y"
+    assert a.fabric.host is not None
+    assert b.fabric.host is not None
+    assert a.fabric.host is not b.fabric.host
+    assert a2._host is a.fabric.host
+    assert b2._host is b.fabric.host
+
+
+async def test_two_stack_links_share_one_inbox() -> None:
+    from mas.library.standard.lib.stack import StackHandle
+
+    async def run_turn(agent_id: str, task: str, *_args: object) -> str:
+        return f"{agent_id}:{task}"
+
+    stack = StackHandle("room", [{"type": "local-group", "params": {"identity": "acme/lab/mas"}}], run_turn)
+    try:
+        a, b = stack.link("a"), stack.link("b")
+        assert await a.asend("b", "hi") == "b:hi"
+        assert await b.asend("a", "yo") == "a:yo"
+        assert a._layers[0].link._host is b._layers[0].link._host
+    finally:
+        stack.close()
+
+
 def test_a_local_group_stack_shares_one_fabric_and_closes_it() -> None:
     from mas.library.standard.lib.stack import StackHandle
 
-    stack = StackHandle("room", [{"type": "local-group", "params": {"identity": "acme/lab/mas", "inbox_limit": 3}}])
+    stack = StackHandle("room", [{"type": "local-group", "params": {"identity": "acme/lab/mas", "history_limit": 3}}])
     a, b = stack.link("a"), stack.link("b")
     fabric = a._layers[0].link.fabric
     assert fabric is b._layers[0].link.fabric
-    assert fabric.inbox_limit == 3
+    assert fabric.history_limit == 3
     assert sorted(fabric.nodes) == ["acme/lab/mas/a", "acme/lab/mas/b"]
     stack.close()
     assert fabric.nodes == {}

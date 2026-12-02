@@ -54,6 +54,8 @@ class UserInputReceived(BaseModel):
     source: str = ""
     sender: str = ""
     intent: str = ""
+    # The id of the message this turn answers, from the link that received it; empty for a user's own input.
+    message_id: str = ""
 
 
 class LifecyclePause(BaseModel):

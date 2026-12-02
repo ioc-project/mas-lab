@@ -54,6 +54,7 @@ def test_related_state_sandbox_are_library_not_boundary() -> None:
     assert "scenario_generator" in LIBRARY_TYPES
     assert "scheduler" in LIBRARY_TYPES
     assert {"executor", "retrier", "analyzer"} <= LIBRARY_TYPES
+    assert "activation" in LIBRARY_TYPES
     assert classify_plugin_type("related_state") == "library"
     assert classify_plugin_type("execute_sandbox") == "library"
     assert classify_plugin_type("circuit_breaker") == "library"

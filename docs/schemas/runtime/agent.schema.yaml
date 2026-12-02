@@ -1017,6 +1017,26 @@ properties:
               type: { type: string, minLength: 1 }
               params: { type: object, additionalProperties: true }
 
+      activation:
+        description: >
+          What wakes this agent's design pattern. Absent, a delegation or user turn starts it
+          (on-delegation): a second call waits in the inbox instead of failing busy. Compile fills
+          ``{type: on-delegation, params: {when_busy: queue}}``. Named, an activation plugin:
+          ``inbox`` (a waiting message starts a turn), ``hybrid`` (on-delegation plus a filter), or
+          ``tool`` (the model reads the inbox; ``when_busy`` is ``queue`` only). Plugin ids are
+          hyphenated.
+        x-merge:
+          strategy: plugin_binding_merge
+        oneOf:
+          - type: string
+            minLength: 1
+          - type: object
+            additionalProperties: false
+            required: [type]
+            properties:
+              type: { type: string, minLength: 1 }
+              params: { type: object, additionalProperties: true }
+
       llm:
         $ref: "./fragments/llm-binding.schema.yaml"
         description: >

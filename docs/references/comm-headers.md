@@ -14,8 +14,9 @@ identity or authorization. A later design will authenticate the sender on the
 link. A header is the wrong carrier unless a trusted layer sets it.
 
 `SendContext` is the per-send envelope that can carry this map plus an
-intent. The caller may set those; only the link sets `sender`. See
-[Communication stack](comm-stack.md).
+intent. The caller may set those; only the link sets `sender`. The inbox
+`session` rides as a first-class JSON field on the message, not as a header.
+See [Communication stack](comm-stack.md) and [Inbox](inbox.md).
 
 The in-process `local` link carries the map. The `a2a` HTTP link sends it too:
 `A2AAgentComm.asend` validates it (a framing header such as `host` or

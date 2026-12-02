@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from mas.ctl.session.controller import SessionController
 from mas.ctl.session.manager import SessionManager
-from mas.ctl.session.turn_queue import TurnInputQueue
+from mas.library.standard.lib.comm.turn_queue import TurnInputQueue
 from mas.runtime.boundary.control.contract import (
     ControlCapability,
     ControlDenied,
