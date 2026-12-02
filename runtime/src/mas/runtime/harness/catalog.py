@@ -85,6 +85,7 @@ LIBRARY_TYPES = frozenset(
         "scheduler",
         "executor",
         "retrier",
+        "run_selector",
         "analyzer",
     }
 )

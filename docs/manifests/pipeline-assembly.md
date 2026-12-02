@@ -69,7 +69,7 @@ The inner round's `run.post` names the modes: `extract_trace_stats` is
 scores and complete traces only. Incomplete runs never reach evaluation.
 A live stage feeds a batch stage only through that gate.
 
-`next_runs` strategies:
+`next_runs` strategies are [run selector](run-selector.md) plugins; the builtin ones:
 
 - `remaining` — runs whose `result.json` is missing or not `ok`
 - `successive_halving` — keep the strongest scenarios by score

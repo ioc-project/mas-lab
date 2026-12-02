@@ -3,12 +3,13 @@
 apiVersion: mas/v1
 kind: Library
 name: role_plugins_lib
-description: Test library that ships a scenario generator, a scheduler, and a retrier.
+description: Test library that ships a scenario generator, a scheduler, a retrier, and a run selector.
 
 types:
   - scenario_generator
   - scheduler
   - retrier
+  - run_selector
 
 plugins:
   - type: scenario_generator
@@ -23,3 +24,7 @@ plugins:
     name: never
     module: role_plugins_lib.never
     class: NeverRetrier
+  - type: run_selector
+    name: top_scenario
+    module: role_plugins_lib.top_scenario
+    class: TopScenarioSelector

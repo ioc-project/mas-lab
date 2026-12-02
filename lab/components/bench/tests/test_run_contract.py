@@ -228,6 +228,33 @@ def test_halving_ranks_every_scenario_of_the_batch_not_only_unfinished(tmp_path:
     assert [c.scenario_id for c in next_runs(handle=handle)] == ["s3"]
 
 
+def test_next_runs_names_a_registered_selector() -> None:
+    with pytest.raises(ValueError, match=r"unknown run selector 'nope'; registered:"):
+        next_runs(runs=_runs(2, 1), strategy="nope")
+    with pytest.raises(ValueError, match="needs runs or a batch"):
+        next_runs()
+
+
+def test_next_runs_old_names_and_settings_still_work() -> None:
+    runs = _runs(4, 1)
+    scores = {"s0": 4.0, "s1": 3.0, "s2": 2.0, "s3": 1.0}
+    assert next_runs(runs=runs) == runs
+    assert next_runs(runs=runs, strategy="incomplete") == runs
+    # the legacy keep_* settings reach only a selector that takes them
+    assert next_runs(runs=runs, strategy="remaining", keep_n=1, keep_fraction=0.1) == runs
+    assert {r.scenario_id for r in next_runs(runs=runs, scores=scores, strategy="score")} == {"s0", "s1"}
+    halved = next_runs(runs=runs, scores=scores, strategy="successive_halving", params={"keep_n": 1})
+    assert {r.scenario_id for r in halved} == {"s0"}
+
+
+def test_third_party_selector_from_test_library(role_plugins_lib) -> None:
+    runs = _runs(3, 1)
+    kept = next_runs(runs=runs, scores={"s0": 1, "s1": 9, "s2": 5}, strategy="top_scenario")
+    assert [r.scenario_id for r in kept] == ["s1"]
+    with pytest.raises(ValueError, match="unknown key"):
+        next_runs(runs=runs, scores={}, strategy="top_scenario", params={"x": 1})
+
+
 def test_incomplete_runs_use_the_scenario_directory_name(tmp_path: Path) -> None:
     from mas.lab.benchmark.control import incomplete_runs
 

@@ -244,6 +244,7 @@ nav:
           - Schedulers: manifests/scheduler.md
           - Executors: manifests/executor.md
           - Retriers: manifests/retrier.md
+          - Run selectors: manifests/run-selector.md
           - Analyzers: manifests/analyzer.md
           - Run runs in CI: manifests/ci-sharding.md
           - Completeness: manifests/completeness.md

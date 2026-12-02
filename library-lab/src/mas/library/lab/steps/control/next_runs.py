@@ -1,11 +1,12 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Ask the lab API for the next runs (halving, leftover errors, score-driven)."""
+"""Ask the lab API for the next runs, chosen by a ``run_selector`` plugin."""
 
 from __future__ import annotations
 
 from mas.lab.benchmark.control import get_batch, next_runs
 from mas.lab.benchmark.execution.planner import plan_experiment, write_plan_for
+from mas.lab.benchmark.execution.roles import resolve_run_selector
 from mas.lab.benchmark.pipeline import PipelineStep, StepOutput
 from mas.lab.benchmark.pipeline.executor import ExecutionContext
 from mas.lab.benchmark.pipeline.models import ConfigParam
@@ -21,16 +22,23 @@ class NextRunsStep(PipelineStep):
 
     PARAMS = [
         ConfigParam(
-            "strategy",
+            "plugin",
             str,
-            default="remaining",
-            description="remaining | successive_halving | score_driven.",
+            default=None,
+            description="Name of a registered run_selector plugin; unset, the default selector.",
+        ),
+        ConfigParam("strategy", str, default=None, description="Older spelling of `plugin`."),
+        ConfigParam(
+            "params",
+            dict,
+            default=None,
+            description="Params of the selector plugin.",
         ),
         ConfigParam(
             "keep_fraction",
             float,
-            default=0.5,
-            description="Fraction of scenarios to keep (halving).",
+            default=None,
+            description="Fraction of scenarios to keep (halving); same as params.keep_fraction.",
         ),
         ConfigParam(
             "keep_n",
@@ -66,7 +74,8 @@ class NextRunsStep(PipelineStep):
     ]
 
     async def execute(self, ctx: ExecutionContext) -> StepOutput:
-        strategy = str(self.config.get("strategy") or "remaining")
+        requested = self.config.get("plugin") or self.config.get("strategy")
+        selected = resolve_run_selector(requested).plugin_id
         scores = load_scores(self, ctx)
         batch_id = setting(ctx, self, "batch_id")
         handle = get_batch(batch_id) if batch_id else None
@@ -77,14 +86,14 @@ class NextRunsStep(PipelineStep):
             pool = pool or planned
         if handle is None and not pool:
             raise ValueError(f"step {self.name!r}: next_runs needs a batch, upstream runs, or config.experiment")
-        keep_fraction = self.config.get("keep_fraction")
         runs = next_runs(
             handle=handle,
             runs=pool,
             scores=scores.scenarios,
-            strategy=strategy,
-            keep_fraction=0.5 if keep_fraction is None else float(keep_fraction),
+            strategy=requested,
+            keep_fraction=None if self.config.get("keep_fraction") is None else float(self.config["keep_fraction"]),
             keep_n=self.config.get("keep_n"),
+            params=self.config.get("params"),
         )
         plan_file = ""
         if self.config.get("plan_path"):
@@ -96,9 +105,9 @@ class NextRunsStep(PipelineStep):
                 "runs": runs,
                 "run_rows": [run.row() for run in runs],
                 "n_runs": len(runs),
-                "strategy": strategy,
+                "strategy": selected,
                 "plan_file": plan_file,
                 "scores": scores.scenarios,
             },
-            metadata={"n_runs": len(runs), "strategy": strategy},
+            metadata={"n_runs": len(runs), "strategy": selected},
         )
