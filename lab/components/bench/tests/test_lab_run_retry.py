@@ -208,3 +208,10 @@ async def test_collated_peer_failure_fails_the_run_through_the_executor() -> Non
 
     out = await run_with_retrier(resolve_executor("native"), _retrier(max_attempts=3, backoff_s=0), once_miss)
     assert (out.status, out.attempts, calls["n"]) == ("ok", 1, 1)
+
+
+def test_write_run_result_records_the_runs_answer_for_steps_that_read_the_run_folder(tmp_path) -> None:
+    from mas.lab.benchmark.cache.trace_store import write_run_result
+
+    write_run_result(tmp_path, "ok", 5.0, "", output="what reply told the user")
+    assert json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))["output"] == "what reply told the user"

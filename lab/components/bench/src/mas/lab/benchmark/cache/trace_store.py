@@ -481,11 +481,13 @@ def write_run_result(
     elapsed_ms: float,
     error: str,
     attempts: int = 1,
+    output: str = "",
 ) -> None:
     """Write execution results to the global cache entry.
 
     ``result.json`` records what the run *produced* — status, wall-clock
-    timing, error message.  Unlike ``run.json`` (immutable inputs), this is
+    timing, error message, and the run's answer (``output``: the text the lab
+    scores, what ``reply`` told the user when the agents used it).  Unlike ``run.json`` (immutable inputs), this is
     written after execution completes.
 
     Written once for a successful run. An ``status=error`` file is replaced
@@ -509,6 +511,7 @@ def write_run_result(
         "elapsed_ms": round(elapsed_ms, 1),
         "error": error,
         "attempts": int(attempts),
+        "output": output,
         "executed_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     }
     result_path.write_text(json.dumps(result, indent=2))

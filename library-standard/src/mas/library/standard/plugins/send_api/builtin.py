@@ -236,12 +236,18 @@ class Roster(SendBase):
 
 class Reply(SendBase):
     """A ``reply(message)`` tool: answer whoever sent the message that started this turn, with no address to give
-    (a socket bound to its sender). A user over a multiparty channel is answered at their own address; a turn nobody
+    (a socket bound to its sender); with ``to: [user]`` it always answers the run's user, whoever started the turn.
+    A user over a multiparty channel is answered at their own address; a turn nobody
     started with a message answers the run's mailbox. A turn a message started has no caller waiting, so this is how a
     multi-turn run reports its result."""
 
     kind: ClassVar[str] = "reply"
     standalone: ClassVar[bool] = True
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.patterns not in (None, (USER_ADDRESS,)):
+            raise SendApiError("api 'reply': `to` is absent (answer the sender) or [user] (answer the run's user)")
 
     def tools(self, view: AddressView, manifest: Mapping[str, Any] | None) -> list[dict[str, Any]]:
         return [
@@ -264,4 +270,4 @@ class Reply(SendBase):
         message = arguments.get("message")
         if not isinstance(message, str) or not message.strip():
             return "[reply] message must be a non-empty string"
-        return Call(SENDER, message.strip(), "publish")
+        return Call(USER_ADDRESS if self.patterns else SENDER, message.strip(), "publish")

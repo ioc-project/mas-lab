@@ -457,7 +457,7 @@ Variable names the engine fills in (`task`, `out`, `last`, `steps`, `state`,
 **The message that started the turn.** `{inbound.sender}`, `{inbound.intent}`, `{inbound.id}`,
 `{inbound.channel}` and `{inbound.fields.<name>}` (dots in a field name become `_`:
 `x.ring.token` is `fields.x_ring_token`) are filled from what the link recorded, empty for a
-turn the user started. `{inbound.text}` is the last waiting message without its peer label, and `{inbound.messages}` is the list of all of them (a turn can carry several messages that arrived while the agent was busy). A `run: tool` state with `tool: send` publishes to a group or a peer
+turn the user started (there `{inbound.text}` is the task and `{inbound.messages}` is the task alone). `{inbound.text}` is the last waiting message without its peer label, and `{inbound.messages}` is the list of all of them (a turn can carry several messages that arrived while the agent was busy). A `run: tool` state with `tool: send` publishes to a group or a peer
 without a model call.
 
 **Templates.** `{name}` fills in a variable, `{out.text}` a path. A string that
@@ -978,7 +978,7 @@ A peer is declared in `spec.communication.peers`, which mas-ctl compiles from th
 | `send` | one `send(to, message, intent)` whose `to` is any peer or group of the view | chosen by the model among `intents` (default `task`, `inform`, `publish`; the whole vocabulary is `task`, `ask`, `inform`, `steer`, `publish`) |
 | `send_to` | one `send_to_<id>` per address of the view: the model picks a tool, never an address | fixed by `intent` (default `task`) |
 | `roster` | `list_addresses(match?)`: the addresses you can send to now, with their descriptions | none: it sends nothing |
-| `reply` | `reply(message)`: answer the sender of the message that started the turn, with no address; works from any turn, also one nobody waits for; needs no peer | `publish` to the sender (a peer, or the user's mailbox) |
+| `reply` | `reply(message)`: answer the sender of the message that started the turn, with no address; works from any turn, also one nobody waits for; needs no peer | `publish` to the sender (a peer, or the user's mailbox); with `to: [user]` always to the run's user, whoever started the turn (a guest that ends a multi-agent run answers the user, not the host that handed it the task) |
 
 `reply` is how a run that spans several turns reports its result. Sockets are *bound* or *unbound*: a bound one fixes the address, so the model writes none (`delegate_to_<id>` and `send_to_<id>` name the peer, `reply` is bound to the sender of the message that started the turn, and a `send` over a view of one address is bound to it and its `to` is optional); an unbound one (`send` over several addresses) takes `to`. A `send` with no `to` over several addresses is refused. `reply` answers a peer over its own link; a sender that is not a peer is a user of a multiparty channel and is answered in the run's mailbox at `user:<sender>`; a turn no message started answers `user`. `mas-ctl run-mas` prints the mailbox when the run ends, after the inboxes have emptied, in the order it was said (`[user:<id>]` before the text for a named user). A design pattern can send to `user` too (`run: tool`, `tool: send`, `to: user`).
 

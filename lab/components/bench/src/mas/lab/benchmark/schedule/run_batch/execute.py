@@ -1188,7 +1188,9 @@ async def _execute_batch(
         _term = "ok" if status == "ok" else "failed"
         # The result is on disk before the run is announced as terminal, so whoever reacts to the event
         # (a live stage, a post step) finds result.json.
-        write_run_result(_global_run_dir, status, elapsed_ms, error or "", attempts=_attempts_used)
+        write_run_result(
+            _global_run_dir, status, elapsed_ms, error or "", attempts=_attempts_used, output=str(output or "")
+        )
         _mirror_result(_global_run_dir, run_output_dir)
         terminal_run(_v2_key, _term)
         if _live_post is not None:

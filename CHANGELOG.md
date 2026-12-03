@@ -12,6 +12,9 @@ reconciling the release notes with the code and docs currently on that branch.
 
 ### Added
 
+- `result.json` of a lab run records the run's answer as `output` (what `reply` told the user, else the last turn), so a step that reads only the run folder can score it.
+- `reply` takes `to: [user]`: it answers the run's user whoever started the turn, so a guest that ends a multi-agent run is not answered to the host.
+- `{inbound.text}` and `{inbound.messages}` are defined on a turn the user started (the task, as one message).
 - A `state_machine` or `moderated_rounds` agent (and every deterministic pattern) now gets its own protocol lines in the prompt: the registry resolves `<pattern>@v1` for all built-in design patterns, so the `input` and `instructions` of a `react` child state reach the model.
 - The pattern of an agent made by `count`, or patched by an overlay, is the one it runs: compose reads the patched agent spec, not the agent file.
 - An inbox turn of the entry agent no longer fails in a lab run (no display); the failure no longer comes back to the sender as `[failed]`.
