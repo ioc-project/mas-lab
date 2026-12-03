@@ -125,6 +125,32 @@ and `mcp://`.
 on a one-layer `slim` chain. They read the secret from standard input or
 `--secret-file`, never from the environment.
 
+Declared groups and the Channel Manager. A spec declares groups (`communication.groups`); the word channel
+only exists inside a link. `reconcile` (`mas.library.standard.lib.comm.group_control`) is the client of the
+group control plane: it reads the channels and members the link or the Channel Manager reports and creates the
+missing groups, invites and removes the difference and closes the dropped ones, keeping no copy, so a resume runs
+it again from the spec alone and a second run changes nothing. The control plane is one small interface
+(`create_channel`, `invite`, `remove`, `close_channel`, `members`, `channels`); `SlimAgentComm` has it.
+Two backends do the same job at different moments, and they are different things:
+
+- The **file backend** (`StaticChannelManager`, `mas-slim group-config --identity org/ns/svc --secret-file F
+  --groups groups.yaml`) works offline, before the Channel Manager starts. `--groups` is a mapping of group to
+  members or a MAS spec (its `spec.agency.groups`). It writes the manager's startup config (one channel per group,
+  participants, `mls-enabled`, the secret as a `${file:F}` reference the manager reads byte for byte, so `F`
+  holds no trailing newline) for `channel-manager --config-file`, and the manager creates the groups itself on
+  startup, as unowned channels.
+  The manager invites every participant before it serves and exits if one is not reachable, so it starts after
+  the agents are on the node. It then refuses write calls: to change a group, regenerate the file and restart it.
+  No command is sent and nothing is signed.
+- The **`slimctl` backend** (`SlimctlChannelManager`, `mas-slim group-sync --identity org/ns/svc --groups
+  groups.yaml --key admin.pem --audience org/ns/channel-manager`) sends commands to a Channel Manager that is
+  already running without a `channels` list, for online updates, through the `slimctl channel-manager`
+  subprocess. slimctl signs every change, so it needs the key and the audience and makes owned channels. It
+  sends one command per participant and has no batch: a failure part way leaves the groups half applied, and the
+  next `group-sync` finishes them. `--prune` also deletes the channels of the namespace the groups do not name.
+
+A plaintext Channel Manager API off loopback is refused; give a CA file (`--ca-file`) to reach one over TLS.
+
 To start a local node in Docker, see
 [tutorial 7, step 3](../../../../../docs/tutorials/07-slim-link/README.md#step-3-swap-the-medium-for-a-slim-node).
 

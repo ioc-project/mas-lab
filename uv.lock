@@ -3211,6 +3211,7 @@ dependencies = [
     { name = "mas-lab-library-standard" },
     { name = "mas-lab-runtime" },
     { name = "mcp" },
+    { name = "pyyaml" },
     { name = "uvicorn" },
 ]
 
@@ -3238,6 +3239,7 @@ requires-dist = [
     { name = "mcp", specifier = ">=2.2" },
     { name = "mcp", extras = ["cli"], marker = "extra == 'all'" },
     { name = "mcp", extras = ["cli"], marker = "extra == 'cli'" },
+    { name = "pyyaml", specifier = ">=6.0" },
     { name = "slim-bindings", marker = "extra == 'slim'", specifier = ">=3.3.6,<4" },
     { name = "slima2a", marker = "extra == 'slim'", specifier = "==0.9.3" },
     { name = "uvicorn", specifier = ">=0.30" },

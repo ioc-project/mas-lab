@@ -43,3 +43,13 @@ def local_id(name: str, agent_id: str = "") -> str:
     if len(parts) >= 4:
         return parts[3]
     return parts[-1] if parts else ""
+
+
+def participant_name(service: str, agent_id: str) -> str:
+    """The name the Channel Manager invites for an agent: the node's ``org/ns/app`` triple."""
+    return "/".join(slim_app_triple(agent_id if agent_id.count("/") >= 3 else f"{service}/{agent_id}"))
+
+
+def agent_of(participant: str) -> str:
+    """The agent id inside a participant name (the third component is ``<service>.<agent>``)."""
+    return participant.rsplit("/", 1)[-1].split(".", 1)[-1]

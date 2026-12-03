@@ -10,6 +10,9 @@ agent, sends one request, and prints the reply. Each command runs a
 one-layer stack (``slim``), the same stack a Flavour binds to a ``slim``
 infra row. Both read the shared secret from standard input (``--secret-file -``,
 the default) or from a file. Neither reads the environment.
+
+``group-config`` prints the Channel Manager startup config for the declared groups; ``group-sync`` brings a
+running Channel Manager to them through ``slimctl``. A rerun of ``group-sync`` finishes a half-applied one.
 """
 
 from __future__ import annotations
@@ -22,9 +25,14 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TextIO
 
+from mas.library.standard.lib.comm.group_control import reconcile
 from mas.library.standard.lib.stack import StackError, StackHandle
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError
 from mas.runtime.entrypoint import install_host_environment
+from mas.runtime.spec.yaml_errors import YamlLoadError, safe_yaml_load
+
+from library_ioa.plugins.slim.cm_client import DEFAULT_API, SlimctlChannelManager
+from library_ioa.plugins.slim.cm_config import DEFAULT_NODE, channel_manager_config
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -45,6 +53,33 @@ def _parser() -> argparse.ArgumentParser:
     send.add_argument("--as", dest="sender", required=True, help="agent id to join as")
     send.add_argument("target", help="an agent id, or the identity for anycast")
     send.add_argument("task", help="the request text")
+    groups = argparse.ArgumentParser(add_help=False)
+    groups.add_argument("--identity", required=True, help="org/ns/service, as on the slim infra row")
+    groups.add_argument(
+        "--groups",
+        default="-",
+        help="YAML of group name to members, or a MAS spec (its spec.agency.groups); '-' is stdin",
+    )
+    groups.add_argument("--no-mls", action="store_true", help="create the channels without MLS")
+    config = sub.add_parser(
+        "group-config", parents=[groups], help="write the Channel Manager startup config for declared groups"
+    )
+    config.add_argument(
+        "--secret-file",
+        required=True,
+        help="file with the node's shared secret, no trailing newline; only its path is written",
+    )
+    config.add_argument("--node", default=DEFAULT_NODE, help="the SLIM node URL")
+    config.add_argument("--api", default=DEFAULT_API, help="where the manager serves its API")
+    sync = sub.add_parser(
+        "group-sync", parents=[groups], help="bring a running Channel Manager to the declared groups (slimctl)"
+    )
+    sync.add_argument("--server", default=DEFAULT_API, help="the Channel Manager API")
+    sync.add_argument("--key", default="", help="the Ed25519 key slimctl signs changes with (PKCS#8 PEM file)")
+    sync.add_argument("--audience", default="", help="the Channel Manager's audience (its local-name by default)")
+    sync.add_argument("--slimctl", default="slimctl", help="the slimctl binary")
+    sync.add_argument("--ca-file", default="", help="CA of a TLS Channel Manager API")
+    sync.add_argument("--prune", action="store_true", help="also delete channels of the namespace not declared")
     return parser
 
 
@@ -75,12 +110,75 @@ def main(argv: Sequence[str] | None = None, *, stop: threading.Event | None = No
     args = _parser().parse_args(argv)
     source = stdin if stdin is not None else sys.stdin
     try:
+        if args.command == "group-config":
+            return _group_config(args, source)
+        if args.command == "group-sync":
+            return _group_sync(args, source)
         if args.command == "listen":
             return _listen(args, stop or threading.Event(), source)
         return _send(args, source)
     except (AgentCommError, StackError) as exc:
         print(f"mas-slim: {exc}", file=sys.stderr)
         return 1
+
+
+def _groups(path: str, stdin: TextIO) -> dict[str, list[str]]:
+    try:
+        text = stdin.read() if path == "-" else Path(path).expanduser().read_text(encoding="utf-8")
+        groups = safe_yaml_load(text, source="the groups")
+    except OSError as exc:
+        raise AgentCommError(f"cannot read the groups: {exc.strerror or 'failed'}") from None
+    except YamlLoadError:
+        raise AgentCommError("the groups are not valid YAML") from None
+    if isinstance(groups, dict) and isinstance(groups.get("spec"), dict):
+        groups = (groups["spec"].get("agency") or {}).get("groups") or {}
+    if not isinstance(groups, dict) or not all(isinstance(m, list) for m in groups.values()):
+        raise AgentCommError("the groups are a mapping of a group name to a list of members")
+    return {str(name): [str(m) for m in members] for name, members in groups.items()}
+
+
+def _namespace(identity: str) -> str:
+    parts = [p for p in identity.split("/") if p]
+    if len(parts) != 3:
+        raise AgentCommError(f"identity {identity!r} must be org/ns/service")
+    return "/".join(parts[:2])
+
+
+def _group_config(args: argparse.Namespace, stdin: TextIO) -> int:
+    print(
+        channel_manager_config(
+            _groups(args.groups, stdin),
+            identity=args.identity,
+            secret_file=args.secret_file,
+            mls=not args.no_mls,
+            node=args.node,
+            api=args.api,
+        ),
+        end="",
+    )
+    return 0
+
+
+def _group_sync(args: argparse.Namespace, stdin: TextIO) -> int:
+    manager = SlimctlChannelManager(
+        _namespace(args.identity),
+        args.identity,
+        endpoint=args.server,
+        binary=args.slimctl,
+        key_file=args.key,
+        audience=args.audience,
+        mls=not args.no_mls,
+        ca_file=args.ca_file,
+    )
+    done = reconcile(manager, _groups(args.groups, stdin), prune=args.prune)
+    for name in done.created:
+        print(f"created {name}")
+    for verb, pairs in (("invited", done.invited), ("removed", done.removed)):
+        for name, member in pairs:
+            print(f"{verb} {member} in {name}")
+    for name in done.closed:
+        print(f"deleted {name}")
+    return 0
 
 
 def _listen(args: argparse.Namespace, stop: threading.Event, stdin: TextIO) -> int:

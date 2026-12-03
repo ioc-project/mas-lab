@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 import slim_node_fake as slim_fake
+import yaml
 from library_ioa.plugins.slim.actor import ConnectionActor
 from library_ioa.plugins.slim.cli import main
 
@@ -115,3 +116,47 @@ def test_timeout_bounds_the_wait_for_a_reply_too() -> None:
         assert actor.timeout_s == 7.0 and actor.reply_timeout_s == 7.0
     finally:
         stack.close()
+
+
+def test_group_config_writes_the_manager_startup_config(capsys: pytest.CaptureFixture[str]) -> None:
+    groups = "worker: [worker-1, worker-2]\nleads: [boss, worker-1]\n"
+    argv = ["group-config", *_NS, "--secret-file", "/run/s", "--groups", "-"]
+    assert main(argv, stdin=_stdin(groups)) == 0
+    cm = yaml.safe_load(capsys.readouterr().out)["channel-manager"]
+    assert [c["name"] for c in cm["channels"]] == ["acme/lab/leads", "acme/lab/worker"]
+    assert cm["auth"]["secret"] == "${file:/run/s}"
+    assert main(argv, stdin=_stdin("[1, 2]")) == 1
+    assert "mapping" in capsys.readouterr().err
+
+
+def test_group_config_reads_the_groups_of_a_mas_spec(capsys: pytest.CaptureFixture[str]) -> None:
+    spec = "kind: MAS\nspec:\n  agency:\n    agents: [a, b]\n    groups: {pair: [a, b]}\n"
+    assert main(["group-config", *_NS, "--secret-file", "/run/s"], stdin=_stdin(spec)) == 0
+    cm = yaml.safe_load(capsys.readouterr().out)["channel-manager"]
+    assert cm["channels"][0] == {
+        "name": "acme/lab/pair",
+        "participants": ["acme/lab/desk.a", "acme/lab/desk.b"],
+        "mls-enabled": True,
+    }
+
+
+def test_group_sync_reports_each_change(monkeypatch, capsys: pytest.CaptureFixture[str]) -> None:
+    sent: list[list[str]] = []
+
+    def slimctl(cmd, **_kw):
+        sent.append(list(cmd))
+        out = "Channels (1):\n  - acme/lab/old\n" if "list-channels" in cmd else ""
+        return type("Done", (), {"returncode": 0, "stdout": out, "stderr": ""})()
+
+    monkeypatch.setattr("library_ioa.plugins.slim.cm_client.shutil.which", lambda _n: "/bin/slimctl")
+    monkeypatch.setattr("library_ioa.plugins.slim.cm_client.subprocess.run", slimctl)
+    argv = ["group-sync", *_NS, "--key", "k.pem", "--audience", "acme/lab/channel-manager", "--prune"]
+    assert main(argv, stdin=_stdin("pair: [a, b]\n")) == 0
+    assert capsys.readouterr().out.splitlines() == ["created pair", "deleted old"]
+    assert [c[6] for c in sent] == [
+        "list-channels",
+        "create-channel",
+        "add-participant",
+        "add-participant",
+        "delete-channel",
+    ]

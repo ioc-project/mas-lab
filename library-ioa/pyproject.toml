@@ -17,6 +17,7 @@ dependencies = [
     "mas-lab-library-standard",
     "a2a-sdk[http-server,sqlite]>=1.1.5",
     "uvicorn>=0.30",
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]
