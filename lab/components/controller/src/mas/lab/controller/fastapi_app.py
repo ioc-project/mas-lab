@@ -154,6 +154,10 @@ def create_app(settings: ControllerSettings | None = None) -> FastAPI:
             reset_workspace_library()
 
     register_routes(application)
+    # The demo UI stream (/ws, /api/commands, the gallery at /) goes last: its catch-all GET yields to every API route.
+    from mas.lab.controller.ui_stream import mount_ui_stream
+
+    mount_ui_stream(application)
     return application
 
 

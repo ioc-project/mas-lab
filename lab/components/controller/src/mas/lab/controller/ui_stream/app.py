@@ -16,7 +16,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, Response
-from mas.lab.controller.ui_stream.auth import authorize_http, authorize_ws, security_headers
+from mas.lab.controller.ui_stream.auth import authorize_http, authorize_ws, origin_allowed, security_headers
 from mas.lab.controller.ui_stream.bus import EventBus
 from mas.lab.controller.ui_stream.governance import GovernanceStore
 from mas.lab.controller.ui_stream.ingest import NativeIngest
@@ -1087,6 +1087,9 @@ async def _commands(body: CommandBody) -> dict[str, Any]:
 
 @router.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket) -> None:
+    if not origin_allowed(ws):
+        await ws.close(code=4403)
+        return
     await ws.accept()
     sub = None
     try:
@@ -2099,7 +2102,7 @@ async def serve_demo_ui(request: Request, path: str) -> Response:
 
 
 def mount_ui_stream(app: FastAPI) -> None:
-    app.include_router(router)
+    app.include_router(router, include_in_schema=False)  # the committed OpenAPI spec is the controller API
 
     @app.middleware("http")
     async def demo_ui_security_headers(request: Request, call_next):

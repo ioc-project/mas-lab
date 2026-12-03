@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hmac
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request, WebSocket
 from mas.lab.ui_ingest import ui_ingest_token
@@ -83,16 +84,26 @@ def check_token(provided: str, expected: str) -> bool:
     return hmac.compare_digest(str(provided or ""), str(expected))
 
 
+def _expected_tokens(app: Any) -> list[str]:
+    """Tokens that open the stream plane: the ``ui-ingest`` secret and the controller's own bearer."""
+    controller_token = getattr(getattr(getattr(app, "state", None), "settings", None), "token", None)
+    return [t for t in (ui_ingest_token(), controller_token) if t]
+
+
+def _matches_any(provided: str, expected: list[str]) -> bool:
+    return any([check_token(provided, e) for e in expected])
+
+
 def authorize_http(request: Request) -> None:
-    expected = ui_ingest_token()
+    expected = _expected_tokens(request.app)
     if not expected:
         return
-    if not check_token(token_from_request(request), expected):
+    if not _matches_any(token_from_request(request), expected):
         raise HTTPException(status_code=401, detail="unauthorized")
 
 
 def authorize_ws(ws: WebSocket, hello: dict[str, Any] | None = None) -> None:
-    expected = ui_ingest_token()
+    expected = _expected_tokens(ws.app)
     if not expected:
         return
     query = str(ws.query_params.get("token") or "").strip()
@@ -101,8 +112,19 @@ def authorize_ws(ws: WebSocket, hello: dict[str, Any] | None = None) -> None:
         provided = str(hello.get("token") or hello.get("authorization") or "").strip()
         if provided.lower().startswith("bearer "):
             provided = provided[7:].strip()
-    if not check_token(provided, expected):
+    if not _matches_any(provided, expected):
         raise HTTPException(status_code=401, detail="unauthorized")
+
+
+def origin_allowed(ws: WebSocket) -> bool:
+    """Refuse a page from another site: a browser sends ``Origin`` on a socket, and no CORS check applies."""
+    origin = str(ws.headers.get("origin") or "").strip()
+    if not origin:
+        return True  # not a browser page (a script or the CLI)
+    if urlsplit(origin).netloc == str(ws.headers.get("host") or ""):
+        return True
+    allowed = getattr(getattr(getattr(ws.app, "state", None), "settings", None), "cors_allow_origins", None) or []
+    return origin in allowed
 
 
 def path_is_protected(path: str) -> bool:
