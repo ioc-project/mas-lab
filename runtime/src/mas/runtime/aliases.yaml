@@ -27,6 +27,17 @@ spec:
     single_pass@v1: mas.dp.single_pass
     tree_of_thoughts: mas.dp.tree_of_thoughts
     tree_of_thoughts@v1: mas.dp.tree_of_thoughts
+    deterministic_single@v1: mas.dp.deterministic_single
+    deterministic_linear@v1: mas.dp.deterministic_linear
+    deterministic_parallel@v1: mas.dp.deterministic_parallel
+    deterministic_voting@v1: mas.dp.deterministic_voting
+    deterministic_staged_debate@v1: mas.dp.deterministic_staged_debate
+    deterministic_adversarial_debate@v1: mas.dp.deterministic_adversarial_debate
+    deterministic_orchestrated_rounds@v1: mas.dp.deterministic_orchestrated_rounds
+    deterministic_supervised@v1: mas.dp.deterministic_supervised
+    deterministic_verifier@v1: mas.dp.deterministic_verifier
+    state_machine@v1: mas.dp.state_machine
+    moderated_rounds@v1: mas.dp.moderated_rounds
     gov_no_undeclared_tool: mas.gov.no_undeclared_tool
     gov_no_undeclared_tool@v1: mas.gov.no_undeclared_tool
     budget@v1: mas.gov.budget

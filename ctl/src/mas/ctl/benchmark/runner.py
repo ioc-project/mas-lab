@@ -882,7 +882,7 @@ class MasBenchRunner:
             # next, and a connection left open would retry against a server that is gone.
             instance.stop()
 
-        text = results[-1].text if results else ""
+        text = run_answer(results[-1].text if results else "", chains)
 
         meta: dict[str, Any] = {"run_seed": run_seed, "turns": len(queries)}
         if topology:
@@ -894,6 +894,12 @@ class MasBenchRunner:
             artifacts=_events_artifacts(events_path, config, spec_path),
             metadata={**meta, "session_id": managed_session.session_id},
         )
+
+
+def run_answer(last_text: str, chains: ChainHandles | None) -> str:
+    """What ``reply`` told the user, in order (``mas-ctl run-mas`` prints the same), else the last turn's text."""
+    said = [text for to, _sender, text in chains.answers if to == "user"] if chains is not None else []
+    return "\n\n".join(said) if said else last_text
 
 
 def select_mas_runner(*, runtime_id: str | None = None) -> MasBenchRunner:

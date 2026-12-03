@@ -55,6 +55,8 @@ A key appears only when set. Schema: [`tool.schema.yaml`](../schemas/runtime/too
 | `get_semantics()` / `spec.semantics` | `semantics` |
 | `get_timeout_seconds()` / `spec.timeout_seconds` | `timeout_seconds` |
 
+`meta: {model_visible: false}` keeps a tool out of the list the model is offered; a `state_machine` state (`run: tool`) still calls it. For a tool that is a step of a pipeline, not a choice for the model.
+
 When `idempotent`, `read_only`, `destructive`, or `open_world` is set, the entry also carries MCP-style `annotations`: `idempotentHint`, `readOnlyHint`, `destructiveHint`, `openWorldHint`.
 
 ## Optional `call_tool` kwargs

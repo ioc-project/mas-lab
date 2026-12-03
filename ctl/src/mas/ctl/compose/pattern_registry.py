@@ -48,8 +48,12 @@ def pattern_for_agent(
     agent_id: str,
     *,
     mas_base_dir: Path | None = None,
+    agent_patches: dict[str, Any] | None = None,
 ) -> str:
-    """Read design_pattern from MAS entry or referenced agent manifest."""
+    """Read design_pattern from the MAS entry, or from the agent manifest with the overlay patches applied.
+
+    ``agent_patches`` are the compose step's per-agent patches (keyed by concrete id, so a ``count`` member has its
+    own): the pattern named is the one the agent runs, not the one its file declares."""
     spec = mas_config.get("spec", mas_config)
     entries = spec.get("agents") or (spec.get("agency") or {}).get("agents") or []
     for entry in entries:
@@ -64,9 +68,16 @@ def pattern_for_agent(
         if ref and mas_base_dir:
             agent_path = (mas_base_dir / ref).resolve()
             if agent_path.is_file():
+                from mas.ctl.manifest.mas_agent_merge import apply_loaded_agent_patch
                 from mas.runtime.secrets import load_checked_document
 
-                dp = (load_checked_document(agent_path).get("spec") or {}).get("design_pattern")
+                doc = apply_loaded_agent_patch(
+                    load_checked_document(agent_path),
+                    agent_id=agent_id,
+                    agent_patches=agent_patches,
+                    mas_config=mas_config,
+                )
+                dp = (doc.get("spec") or {}).get("design_pattern")
                 return resolve_design_pattern_registry_id(dp)
         return default_pattern_plugin_id()
     return default_pattern_plugin_id()

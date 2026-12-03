@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import inspect
+import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -85,6 +86,14 @@ def strip_peer_label(text: str) -> str:
             break
         text = rest
     return text
+
+
+def peer_messages(text: str) -> list[str]:
+    """The bodies of the labelled messages in one turn text, in order: a turn can carry several waiting messages,
+    each under its own label. Text with no label is one message."""
+    parts = re.split(r"(?m)^\[untrusted peer message from [^\]\n]*\]\n", text)
+    bodies = [part.strip("\n") for part in parts[1:]] if len(parts) > 1 else [text]
+    return bodies or [text]
 
 
 def inbound_payload(text: str, *, sender: str, intent: str) -> str:

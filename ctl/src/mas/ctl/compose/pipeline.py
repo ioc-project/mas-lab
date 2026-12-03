@@ -99,7 +99,12 @@ def compose_effective_bind(
         agents.append(
             AgentBindSlice(
                 agent_id=placement.agent_id,
-                pattern_plugin_id=pattern_for_agent(composed.config, placement.agent_id, mas_base_dir=mas_base_dir),
+                pattern_plugin_id=pattern_for_agent(
+                    composed.config,
+                    placement.agent_id,
+                    mas_base_dir=mas_base_dir,
+                    agent_patches=composed.agent_patches,
+                ),
                 manifest_path=placement.manifest_path or _manifest_path_for_agent(composed.config, placement.agent_id),
                 bind_address=placement.bind_address or f"inproc://{placement.agent_id}",
                 framework_adapter=placement.framework_adapter,

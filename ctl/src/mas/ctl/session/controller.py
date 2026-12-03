@@ -745,6 +745,8 @@ class SessionController:
         return trace
 
     def _present_trace(self, trace: DriverTrace) -> None:
+        if self.display is None:  # a lab or inbox-started turn: nobody to show it to
+            return
         # HITL already drained in _drain_hitl; do not re-print pending requests.
         if not self.trace:
             for resp in trace.client_responses:
