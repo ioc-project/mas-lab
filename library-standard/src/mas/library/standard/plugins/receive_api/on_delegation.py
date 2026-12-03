@@ -1,14 +1,14 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Default activation: a delegation or user turn starts the pattern; queued mail waits."""
+"""Default receive API: a delegation or user turn starts the pattern; queued mail waits."""
 
 from __future__ import annotations
 
-from mas.library.standard.plugins.activation.base import ActivationBase
-from mas.runtime.boundary.activation import AgentView, Envelope, InboxView
+from mas.library.standard.plugins.receive_api.base import ReceiveBase
+from mas.runtime.boundary.receive_api import AgentView, Envelope, InboxView
 
 
-class OnDelegation(ActivationBase):
+class OnDelegation(ReceiveBase):
     plugin_id = "on-delegation"
 
     def waits(self, env: Envelope, *, busy: bool) -> bool:

@@ -8,8 +8,8 @@ import time
 import uuid
 from collections.abc import Mapping
 
-from mas.runtime.boundary.activation import Envelope, split_fields
 from mas.runtime.boundary.agentcomm.protocol import bound_inbound, current_wait_path
+from mas.runtime.boundary.receive_api import Envelope, split_fields
 
 
 def message_envelope(

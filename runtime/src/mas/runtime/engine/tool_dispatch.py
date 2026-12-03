@@ -68,7 +68,9 @@ class _DelegationEngineTool:
     ) -> str:
         acall = getattr(self.delegation, "acall_delegate_tool", None)
         if callable(acall):
-            return await acall(tool_name, arguments, correlation_id=correlation_id, caller_call_id=caller_call_id)
+            return await acall(
+                tool_name, arguments, correlation_id=correlation_id, caller_call_id=caller_call_id, ctx=ctx
+            )
         warn_sync_plugin(self.delegation, "call_delegate_tool", "acall_delegate_tool")
         return await run_sync(
             self.delegation.call_delegate_tool,

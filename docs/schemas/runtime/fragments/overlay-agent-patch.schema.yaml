@@ -123,5 +123,5 @@ properties:
     $ref: "../agent.schema.yaml#/properties/spec/properties/user_io_contract"
   loop:
     $ref: "../agent.schema.yaml#/properties/spec/properties/loop"
-  activation:
-    $ref: "../agent.schema.yaml#/properties/spec/properties/activation"
+  communication:
+    $ref: "../agent.schema.yaml#/properties/spec/properties/communication"

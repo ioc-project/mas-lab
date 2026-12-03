@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import yaml
-from mas.runtime.boundary.delegation import openai_delegation_tools
 
 logger = logging.getLogger(__name__)
 
@@ -143,17 +142,20 @@ def openai_tools(
     agent_id: str | None = None,
     tool_provider: ManifestToolProvider | None = None,
     peer_descriptions: dict[str, str] | None = None,
+    delegation: Any = None,
     ctx: Any = None,
 ) -> list[dict[str, Any]]:
-    """Build OpenAI ``tools`` from loaded manifest tools and MAS delegation topology.
+    """Build OpenAI ``tools`` from loaded manifest tools and the tools of the delegation plugin's apis.
 
     ``ctx`` is forwarded to ``tool_provider.list_openai_tools()`` so tools
     whose valid-argument set is only known at runtime can build an accurate
     schema (see ManifestToolProvider.list_tools's docstring).
     """
     aid = _manifest_agent_id(manifest, agent_id)
-    out: list[dict[str, Any]] = list(
-        openai_delegation_tools(manifest, agent_id=aid, peer_descriptions=peer_descriptions)
+    out: list[dict[str, Any]] = (
+        list(delegation.collect_openai_tools(manifest, agent_id=aid, peer_descriptions=peer_descriptions))
+        if delegation is not None
+        else []
     )
     seen = {t["function"]["name"] for t in out if t.get("function")}
     if tool_provider is not None:
@@ -167,7 +169,8 @@ def openai_tools(
 
 SPAWN_SUBAGENT_TOOL = "spawn_subagent"
 CREATE_SUBAGENT_TOOL = "create_subagent"
-SPAWN_SUBAGENT_NAMES = frozenset({SPAWN_SUBAGENT_TOOL, CREATE_SUBAGENT_TOOL})
+STOP_SUBAGENT_TOOL = "stop_subagent"
+SPAWN_SUBAGENT_NAMES = frozenset({SPAWN_SUBAGENT_TOOL, CREATE_SUBAGENT_TOOL, STOP_SUBAGENT_TOOL})
 CONTROL_TOOLS = frozenset(
     {
         "pause_session",

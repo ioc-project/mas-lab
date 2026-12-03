@@ -1348,3 +1348,27 @@ def test_an_end_with_fail_fails_its_region() -> None:
     table = _fan(r=_region("billing"))
     table["states"]["end"] = {"run": "end", "result": "x", "fail": "yes"}
     assert any("fail must be true or false" in p for p in validate_definition(table))
+
+
+def test_a_turn_a_message_started_reads_who_sent_it_and_its_fields() -> None:
+    from mas.runtime.boundary.agentcomm.protocol import bound_inbound
+
+    table = {
+        "start": "note",
+        "states": {
+            "note": {
+                "run": "tool",
+                "tool": "log",
+                "args": {"who": "{inbound.sender}", "how": "{inbound.intent}", "tok": "{inbound.fields.x_ring_token}"},
+                "on": [{"goto": "z"}],
+            },
+            "z": {"run": "end", "result": "{inbound.sender}"},
+        },
+    }
+    engine = _Engine()
+    with bound_inbound(sender="alice", intent="publish", id="m1", fields={"x.ring.token": "t7"}):
+        assert _run(engine, **table) == "alice"
+    assert engine.calls[0][1] == {"who": "alice", "how": "publish", "tok": "t7"}
+    bare = {**table, "states": {**table["states"], "note": {**table["states"]["note"], "args": {}}}}
+    bare["states"]["z"] = {"run": "end", "result": "{task}"}
+    assert _run(_Engine(), **bare) == "My invoice is wrong"  # no inbound message: the scope is empty

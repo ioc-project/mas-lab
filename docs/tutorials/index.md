@@ -41,6 +41,7 @@ credentials, and a check that everything works. The CLI and web UI share it.
 | 14 | [Governance and HITL](14-governance-hitl/README.md) | Require human or policy approval (human in the loop, HITL) before a tool call runs |
 | 15 | [World events and fixtures](15-world-events-and-fixtures/README.md) | Experiment fixtures, per-item triggers, `environment.jsonl`, and the timeline lane |
 | 16 | [Identity](16-identity/README.md) | Put an identity on a tool server, check it, and gate a call on what the identity covers |
+| 18 | [Send and receive](18-send-and-receive/README.md) | Give the model one `send` tool and queue what the receiver gets by priority |
 
 After Tutorial 14, reproduce the paper results in three labs: [Paper](../paper/index.md).
 

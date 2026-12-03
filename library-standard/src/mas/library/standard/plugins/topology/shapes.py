@@ -27,6 +27,12 @@ class FullMesh(Topology):
     """Every agent reaches every other, one channel per pair."""
 
     kind: ClassVar[str] = "full_mesh"
+    allowed: ClassVar[frozenset[str]] = frozenset({"group"})
+
+    def groups(self, agents: Sequence[str], params: Mapping[str, Any]) -> dict[str, list[str]]:
+        """With ``group: <name>``, publish every agent under that name so one send reaches all the others."""
+        name = params.get("group")
+        return {str(name): list(agents)} if name and len(agents) > 1 else {}
 
     def channels(self, agents: Sequence[str], params: Mapping[str, Any]) -> list[Channel]:
         return [Channel(a, b) for i, a in enumerate(agents) for b in agents[i + 1 :]]
@@ -75,6 +81,9 @@ class Ring(Topology):
         if n == 2:
             return [Channel(agents[0], agents[1])]
         return [Channel(agents[i], agents[(i + 1) % n]) for i in range(n)]
+
+    def entry(self, agents: Sequence[str], params: Mapping[str, Any]) -> str | None:
+        return agents[0] if agents else None
 
 
 class Pipeline(Topology):

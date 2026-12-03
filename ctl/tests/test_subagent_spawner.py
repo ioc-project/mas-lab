@@ -1,5 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -487,3 +488,131 @@ def test_template_loader_refuses_a_template_with_a_credential(tmp_path: Path, pa
         load_subagent_templates(agent, lab)
     assert str(reviewer) in str(caught.value) and "spec.params." in str(caught.value)
     assert _CANARY not in str(caught.value)
+
+
+async def test_a_named_subagent_stays_alive_as_an_address_until_it_is_stopped(tmp_path: Path):
+    from mas.ctl.executor.subagent_spawner import link_live_subagents
+    from mas.library.standard.plugins.system_tools.send import SendTool
+    from mas.runtime.boundary.send_api import build_send_api
+
+    instances: dict = {}
+    materialized = SimpleNamespace(instances=instances, bus=InProcessCommBus())
+    template = SubagentTemplate("worker", "Review code", tmp_path / "w.yaml", {"apiVersion": "mas/v1", "kind": "Agent"})
+    turns: list[tuple[str, str]] = []
+
+    def factory(_template, child_id):
+        return SimpleNamespace(
+            driver=SimpleNamespace(agent_id="", ctx=SimpleNamespace(session_id="", agent_id="")), obs_plugin_set=None
+        )
+
+    class Controller:
+        def __init__(self, **kwargs):
+            self.agent = kwargs["agent_id"]
+
+        async def arun_turn(self, task, *, turn_id, parent_call_id):
+            turns.append((self.agent, task))
+            return TurnResult(trace=DriverTrace(), responses=[EmitClientResponse(content="ok")])
+
+    spawner = make_subagent_spawner(
+        materialized=materialized,
+        parent_agent_id="root",
+        session_id="session",
+        templates={"worker": template},
+        ledger=SpawnLedger(max_depth=2, max_spawns=3),
+        working_memory_registry=WorkingMemoryRegistry(),
+        instance_factory=factory,
+        controller_factory=Controller,
+    )
+    send = SendTool(
+        allowed_peers=[], apis=build_send_api({"communication": {"send_api": ["send", "delegate_to", "roster"]}})
+    )
+    link_live_subagents(SimpleNamespace(delegation=send), spawner)
+    manifest = {"metadata": {"name": "root"}, "spec": {"communication": {"peers": []}}}
+
+    def offered() -> list[str]:
+        return [t["name"] for t in send.collect_tool_specs(manifest, agent_id="root")]
+
+    assert "list_addresses" in offered() and "delegate_to_root-review" not in offered()
+    out = await spawner.acall("create_subagent", {"template": "worker", "task": "look", "name": "review"})
+    assert out.startswith("ok") and "root-review kept" in out
+    assert "root-review" in instances and spawner.live_addresses() == {"root-review": "Review code"}
+    assert {"send", "delegate_to_root-review"} <= set(offered())
+    ctx = SimpleNamespace(manifest=manifest, agent_id="root")
+    listing = await send.acall_delegate_tool("list_addresses", {}, ctx=ctx)
+    assert "root-review: Review code" in listing and "subagents" in listing
+    assert send._outside_view("root-review", ctx) == "" and send._outside_view("subagents", ctx) == ""
+    assert "not an address" in send._outside_view("root.other", ctx)
+    assert send.offers("delegate_to_root-review")
+
+    assert "exists" in await spawner.acall("create_subagent", {"template": "worker", "task": "x", "name": "review"})
+    assert "letters" in await spawner.acall("create_subagent", {"template": "worker", "task": "x", "name": "a b"})
+    assert "not a subagent you keep" in await spawner.acall("stop_subagent", {"id": "root.nope"})
+    assert "stopped" in await spawner.acall("stop_subagent", {"id": "root-review"})
+    assert instances == {} and spawner.live_addresses() == {} and "delegate_to_root-review" not in offered()
+    assert turns == [("root-review", "look")]
+
+
+def test_the_context_delivers_through_the_session_and_ignores_a_session_without_one():
+    from mas.ctl.executor.engine_tool_context import MaterializedEngineToolContext
+
+    got: list[tuple[str, str, str]] = []
+    bare = MaterializedEngineToolContext(materialized=SimpleNamespace(instances={}, bus=None))
+    bare.deliver("p", "p.c", "x")  # no session delivery: nothing happens
+    wired = MaterializedEngineToolContext(
+        materialized=SimpleNamespace(instances={}, bus=None, deliver=lambda *a: got.append(a))
+    )
+    wired.deliver("p", "p.c", "answer")
+    assert got == [("p", "p.c", "answer")]
+
+
+async def test_closing_the_session_ends_every_kept_subagent_and_the_ones_they_keep(tmp_path: Path):
+    from mas.ctl.executor.subagent_spawner import close_subagents
+
+    ended: list[str] = []
+
+    class Grandchildren:  # what a kept child keeps itself
+        def live_addresses(self):
+            return {"w-gc": "x"}
+
+        def close(self):
+            ended.append("grandchildren")
+
+    instances: dict = {}
+    materialized = SimpleNamespace(instances=instances, bus=InProcessCommBus())
+    template = SubagentTemplate("worker", "Work", tmp_path / "w.yaml", {"apiVersion": "mas/v1", "kind": "Agent"})
+    gate = asyncio.Event()
+
+    def factory(_template, child_id):
+        engine = SimpleNamespace(engine_tool_contracts=[Grandchildren()])
+        return SimpleNamespace(
+            driver=SimpleNamespace(agent_id="", ctx=SimpleNamespace(session_id="", agent_id=""), engine=engine),
+            obs_plugin_set=None,
+        )
+
+    class Controller:
+        def __init__(self, **kwargs):
+            pass
+
+        async def arun_turn(self, task, *, turn_id, parent_call_id):
+            if task == "slow":
+                await gate.wait()  # a background run still going when the session ends
+            return TurnResult(trace=DriverTrace(), responses=[EmitClientResponse(content="ok")])
+
+    spawner = make_subagent_spawner(
+        materialized=materialized,
+        parent_agent_id="root",
+        session_id="session",
+        templates={"worker": template},
+        ledger=SpawnLedger(max_depth=2, max_spawns=5),
+        working_memory_registry=WorkingMemoryRegistry(),
+        instance_factory=factory,
+        controller_factory=Controller,
+    )
+    materialized._spawners = [spawner]
+    await spawner.acall("create_subagent", {"template": "worker", "task": "look", "name": "a"})
+    await spawner.acall("create_subagent", {"template": "worker", "task": "slow", "name": "b", "background": True})
+    assert sorted(spawner.live_addresses()) == ["root-a", "root-b"]
+    close_subagents(materialized)
+    await asyncio.sleep(0)
+    assert spawner.live_addresses() == {} and instances == {} and not spawner._tasks
+    assert ended == ["grandchildren", "grandchildren"]

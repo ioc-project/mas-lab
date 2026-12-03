@@ -90,11 +90,19 @@ class AgentCommError(RuntimeError):
     """Raised when an agent communication plugin cannot complete a send."""
 
 
-class PeerBusy(AgentCommError):
-    """The peer's activation plugin chose ``when_busy: busy``; the message was not queued."""
+class Declined(AgentCommError):
+    """The receiver's receive API plugin declined the message (``Decision("decline", reason=...)``)."""
+
+    def __init__(self, reason: str, message: str = "") -> None:
+        super().__init__(message or reason)
+        self.reason = reason
+
+
+class PeerBusy(Declined):
+    """The peer's receive API plugin chose ``when_busy: busy``; the message was not queued."""
 
     def __init__(self, agent_id: str) -> None:
-        super().__init__(f"peer {agent_id!r} is busy")
+        super().__init__("busy", f"peer {agent_id!r} is busy")
         self.agent_id = agent_id
 
 

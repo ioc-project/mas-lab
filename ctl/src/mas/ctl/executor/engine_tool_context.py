@@ -63,11 +63,14 @@ class MaterializedEngineToolContext:
         *,
         template_id: str,
         manifest_dir: Path | None = None,
+        name: str = "",
     ) -> str:
-        """Materialize one child and return its minted id."""
+        """Materialize one child and return its id: ``<parent>-<name>`` when named, else a minted one."""
         if not self.ledger.allow_spawn(self.session_id, self.parent_agent_id):
             raise EngineToolBudgetExceeded("depth or spawn-count budget exceeded")
-        child_id = self.ledger.mint_agent_id(self.parent_agent_id, template_id)
+        child_id = (
+            f"{self.parent_agent_id}-{name}" if name else self.ledger.mint_agent_id(self.parent_agent_id, template_id)
+        )
         instances = self.materialized.instances
         if child_id in instances:
             raise RuntimeError(f"subagent id collision: {child_id}")
@@ -129,6 +132,16 @@ class MaterializedEngineToolContext:
                     driver_ctx.current_spec = spec_log.current_spec(self.session_id)
         return child_id
 
+    def can_keep(self) -> bool:
+        """Kept subagents are addresses: they need the session's comm bus (a lone chat has none)."""
+        return getattr(self.materialized, "bus", None) is not None
+
+    def deliver(self, recipient: str, sender: str, text: str) -> None:
+        """Put ``text`` in ``recipient``'s inbox as a ``publish`` from ``sender``; the session's ``deliver`` does it."""
+        send = getattr(self.materialized, "deliver", None)
+        if callable(send):
+            send(recipient, sender, text)
+
     async def arun_turn(
         self,
         agent_id: str,
@@ -167,6 +180,11 @@ class MaterializedEngineToolContext:
         child = self._children.pop(agent_id, None)
         if child is None:
             return
+        from mas.ctl.executor.subagent_spawner import spawner_of
+
+        kept = spawner_of(getattr(getattr(child.instance, "driver", None), "engine", None))
+        if kept is not None:
+            kept.close()  # a child that keeps subagents of its own ends them with it
         bus = getattr(self.materialized, "bus", None)
         unregister = getattr(bus, "unregister", None) if bus is not None else None
         if callable(unregister):

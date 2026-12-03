@@ -45,6 +45,8 @@ Each call takes two arguments:
 | `templates[].description` | no | `""` | Shown to the model next to the template ID. |
 | `max_spawns` | no | `8` | Child runs allowed per session. |
 | `max_depth` | no | `3` | Maximum nesting depth. A child that itself declares the tool can spawn. |
+| `keep` | no | `false` | Also offer kept subagents: `create_subagent` takes `name`, `keep`, `group`, `background`, and `stop_subagent` is advertised. Without it a call runs one template for one turn. |
+| `group` | no | `subagents` | Group a kept subagent joins when the call names none (`create_subagent` `keep`, `name`, `background`; see [Subagents are addresses](agent.md#subagents-are-addresses)). |
 
 At least one template is required.
 An empty list fails when the agent starts.

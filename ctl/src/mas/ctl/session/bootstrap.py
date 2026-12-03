@@ -468,6 +468,20 @@ def instantiate_runtime(
                 options.resolved_infra,
             ),
         )
+    if options.agent_manifest and not options.parent_spec:
+        from mas.ctl.manifest.mas_agent_merge import has_standalone_send_api, wire_entry_engine_delegation
+        from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
+
+        if has_standalone_send_api(options.agent_manifest):
+            # an agent served alone has no peers, but ``reply`` needs none; the server sets where it lands
+            wire_entry_engine_delegation(
+                instance.driver.engine,
+                options.agent_manifest,
+                options.manifest_dir or Path.cwd(),
+                comm=LocalAgentComm(_no_peer_turn),
+                entry_agent_id=agent_id,
+                peers=[],
+            )
     if rebuild is not None:
 
         def _new_conversation(
@@ -486,6 +500,10 @@ def instantiate_runtime(
 
         instance.conversation_factory = _new_conversation
     return instance, store
+
+
+async def _no_peer_turn(*_args: Any, **_kwargs: Any) -> str:
+    raise RuntimeError("an agent served alone has no peers")
 
 
 def _arm_transport_before_tools(

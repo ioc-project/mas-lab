@@ -37,9 +37,9 @@ ROWS = [
         {},
         {"boss": ["a", "c"], "a": ["boss", "b"], "b": ["a", "c"], "c": ["b", "boss"]},
         {},
-        None,
+        "boss",
     ),
-    (Ring, {"directed": True}, {"boss": ["a"], "a": ["b"], "b": ["c"], "c": ["boss"]}, {}, None),
+    (Ring, {"directed": True}, {"boss": ["a"], "a": ["b"], "b": ["c"], "c": ["boss"]}, {}, "boss"),
     (
         Pipeline,
         {"order": ["c", "a", "boss", "b"]},

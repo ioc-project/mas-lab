@@ -153,12 +153,12 @@ class SlimInbound:
         """The inbox host of this link's agent: the one it was given, else one built on its turn function."""
         host = self._host
         if host is None and self._run_turn is not None:
-            from mas.library.standard.lib.comm.activation_host import ensure_activation_host
+            from mas.library.standard.lib.comm.receive_host import ensure_receive_host
 
             def turn(*args: Any) -> Any:  # looked up per call: the link's turn function may be replaced
                 return self._run_turn(*args)
 
-            host = ensure_activation_host(None, turn, session=self.session)
+            host = ensure_receive_host(None, turn, session=self.session)
             self._host = host
         return host
 
@@ -170,7 +170,7 @@ class SlimInbound:
     def _bridge_group_message(
         self, message: dict[str, Any], *, session: str, fields: Mapping[str, str], mid: str
     ) -> None:
-        """A channel message also enters this agent's inbox, so a queueing activation sees group traffic."""
+        """A channel message also enters this agent's inbox, so a queueing receive API sees group traffic."""
         host = self._inbox_host()
         if host is None or not self.local_agent_id:
             return

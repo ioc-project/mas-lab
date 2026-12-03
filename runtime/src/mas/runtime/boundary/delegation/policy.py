@@ -30,28 +30,12 @@ from typing import Any
 DELEGATE_TOOL_PREFIX = "delegate_to_"
 SEND_TOOL_NAME = "send"
 INTENT_HEADER = "mas.intent"
-SEND_INTENTS = frozenset({"task", "inform", "ask", "steer"})
+SEND_INTENTS = frozenset({"task", "inform", "ask", "steer", "publish"})
 SEND_SEMANTICS = {
     "concept": "agent_comm",
     "op": "send",
     "subject_arg": "target",
     "intent_arg": "intent",
-}
-_DELEGATE_PARAMS = {
-    "type": "object",
-    "properties": {
-        "task": {"type": "string", "description": "Task for the delegate agent."},
-        "context_id": {
-            "type": "string",
-            "description": (
-                "Optional: continue a specific prior working-memory context with this "
-                "peer instead of the current session's default one — e.g. to run two "
-                "independent conversations with the same specialist in one session. "
-                "Omit to use the session's default context for this peer."
-            ),
-        },
-    },
-    "required": ["task"],
 }
 
 
@@ -166,28 +150,3 @@ def parse_delegate_tool_name(tool_name: str) -> str | None:
         return None
     target = tool_name[len(DELEGATE_TOOL_PREFIX) :].strip()
     return target or None
-
-
-def openai_delegation_tools(
-    manifest: dict | None,
-    *,
-    agent_id: str | None = None,
-    peer_descriptions: dict[str, str] | None = None,
-) -> list[dict[str, Any]]:
-    if not advertise_delegate_tools(manifest):
-        return []
-    descriptions: dict[str, str] = {}
-    if peer_descriptions:
-        descriptions.update({str(k): str(v) for k, v in peer_descriptions.items() if v})
-    return [
-        {
-            "type": "function",
-            "function": {
-                "name": delegate_tool_name(peer),
-                "description": descriptions.get(peer) or f"Delegate a sub-task to agent {peer}.",
-                "parameters": _DELEGATE_PARAMS,
-            },
-        }
-        for peer in delegation_targets(manifest, agent_id=agent_id)
-        if peer not in unavailable_peers((manifest or {}).get("spec"))
-    ]

@@ -174,7 +174,7 @@ async def test_send_intents_are_the_ones_every_layer_honours() -> None:
             return frozenset({"task"})
 
     handle = _room()
-    assert handle.link("a").honoured_send_intents() == frozenset({"task", "inform", "ask"})
+    assert handle.link("a").honoured_send_intents() == frozenset({"task", "inform", "ask", "publish"})
     handle.close()
     fabric = LocalGroupFabric()
     comm = StackAgentComm([LocalGroupAgentComm(name="acme/lab/mas/a", fabric=fabric), TaskOnly()])

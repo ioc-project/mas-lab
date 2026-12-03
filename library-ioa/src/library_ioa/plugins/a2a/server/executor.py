@@ -40,8 +40,9 @@ class MasLabAgentExecutor(AgentExecutor):
     def __init__(self, handler: Callable[..., Any] | None = None) -> None:
         self._handler = handler or (lambda *args, **kwargs: {"text": ""})
         self._active_executions: dict[str, _ActiveExecution] = {}
+        self._noted: set[str] = set()  # tasks that got a note before their result: the result is a status update
 
-    async def _invoke_handler(self, context: RequestContext, *, message: str) -> Any:
+    async def _invoke_handler(self, context: RequestContext, event_queue: EventQueue, *, message: str) -> Any:
         task_id = context.task_id or ""
         cancel_event = Event()
         execution_task = asyncio.current_task()
@@ -49,12 +50,23 @@ class MasLabAgentExecutor(AgentExecutor):
             raise RuntimeError("A2A handler must run inside an asyncio task")
         if task_id:
             self._active_executions[task_id] = _ActiveExecution(execution_task, cancel_event)
+        loop = asyncio.get_running_loop()
+
+        def notify(text: str) -> None:
+            """What the handler tells the caller while the turn runs: a status update on the task, sent at once."""
+            # a caller that went away must not fail or stall the turn: a note that cannot be sent is dropped
+            try:
+                asyncio.run_coroutine_threadsafe(self._emit_note(context, event_queue, text), loop).result(timeout=10)
+            except Exception:
+                logger.warning("A2A note not delivered for task %s", task_id, exc_info=True)
+
         try:
             response = await asyncio.to_thread(
                 self._call_handler,
                 message,
                 context,
                 cancel_event,
+                notify,
             )
             if inspect.isawaitable(response):
                 response = await response
@@ -68,6 +80,7 @@ class MasLabAgentExecutor(AgentExecutor):
         message: str,
         context: RequestContext,
         cancel_event: Event,
+        notify: Callable[[str], None],
     ) -> Any:
         kwargs: dict[str, Any] = {"context": context}
         try:
@@ -78,12 +91,14 @@ class MasLabAgentExecutor(AgentExecutor):
             parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
         ):
             kwargs["cancel_event"] = cancel_event
+        if "notify" in parameters:  # only a handler that names it: a ``**kwargs`` one may forward it to a strict callee
+            kwargs["notify"] = notify
         return self._handler(message, **kwargs)
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
         try:
             message = context.get_user_input()
-            result = await self._invoke_handler(context, message=message)
+            result = await self._invoke_handler(context, event_queue, message=message)
             if result is None:
                 return
             is_stream = hasattr(result, "__aiter__") or (
@@ -102,6 +117,8 @@ class MasLabAgentExecutor(AgentExecutor):
         except Exception:
             logger.exception("A2A agent execution failed")
             await self._emit_failure(context, event_queue)
+        finally:
+            self._noted.discard(context.task_id or "")
 
     async def _emit_auth_required(
         self, context: RequestContext, event_queue: EventQueue, refused: PeerChallenge
@@ -144,6 +161,26 @@ class MasLabAgentExecutor(AgentExecutor):
             )
         )
 
+    async def _emit_note(self, context: RequestContext, event_queue: EventQueue, text: str) -> None:
+        task_id = context.task_id or ""
+        if context.current_task is None and task_id not in self._noted:
+            await event_queue.enqueue_event(
+                Task(
+                    id=task_id,
+                    context_id=context.context_id or "",
+                    status=TaskStatus(state=TaskState.TASK_STATE_SUBMITTED),
+                )
+            )
+        self._noted.add(task_id)
+        await event_queue.enqueue_event(
+            new_text_status_update_event(
+                task_id=task_id,
+                context_id=context.current_task.context_id if context.current_task else context.context_id or "",
+                state=TaskState.TASK_STATE_WORKING,
+                text=text,
+            )
+        )
+
     async def _emit_failure(self, context: RequestContext, event_queue: EventQueue) -> None:
         current_task = context.current_task
         if current_task is None:
@@ -165,13 +202,14 @@ class MasLabAgentExecutor(AgentExecutor):
         )
 
     async def _emit_stream(self, context: RequestContext, event_queue: EventQueue, stream: Any) -> None:
-        await event_queue.enqueue_event(
-            Task(
-                id=context.task_id or "",
-                context_id=context.context_id or "",
-                status=TaskStatus(state=TaskState.TASK_STATE_SUBMITTED),
+        if (context.task_id or "") not in self._noted:
+            await event_queue.enqueue_event(
+                Task(
+                    id=context.task_id or "",
+                    context_id=context.context_id or "",
+                    status=TaskStatus(state=TaskState.TASK_STATE_SUBMITTED),
+                )
             )
-        )
         await event_queue.enqueue_event(
             new_text_status_update_event(
                 task_id=context.task_id or "",
@@ -231,6 +269,8 @@ class MasLabAgentExecutor(AgentExecutor):
         else:
             context_id = str(result.get("context_id") or "") if isinstance(result, dict) else ""
             context_id = context_id or context.context_id or ""
+        has_task = context.current_task is not None or (context.task_id or "") in self._noted
+        task_context = context.current_task.context_id if context.current_task is not None else context_id
         if artifacts:
             for index, artifact in enumerate(artifacts):
                 if not isinstance(artifact, dict):
@@ -273,7 +313,7 @@ class MasLabAgentExecutor(AgentExecutor):
             state = self._task_state(task_state)
             if state is None:
                 raise ValueError(f"Unsupported A2A task state: {task_state!r}")
-            if context.current_task is None:
+            if not has_task:
                 configuration = getattr(context, "configuration", None)
                 if state == TaskState.TASK_STATE_COMPLETED and getattr(configuration, "return_immediately", False):
                     state = TaskState.TASK_STATE_WORKING
@@ -288,17 +328,17 @@ class MasLabAgentExecutor(AgentExecutor):
                 await event_queue.enqueue_event(
                     new_text_status_update_event(
                         task_id=context.task_id or "",
-                        context_id=context.current_task.context_id,
+                        context_id=task_context,
                         state=state,
                         text=str(text or ""),
                     )
                 )
             return
-        if context.current_task is not None:
+        if has_task:
             await event_queue.enqueue_event(
                 new_text_status_update_event(
                     task_id=context.task_id,
-                    context_id=context.current_task.context_id,
+                    context_id=task_context,
                     state=TaskState.TASK_STATE_COMPLETED,
                     text=str(text or ""),
                 )

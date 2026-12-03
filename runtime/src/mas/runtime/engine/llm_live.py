@@ -879,6 +879,7 @@ class LiveLlmEngine(Lifecycle):
             base_dir=self.manifest_dir,
             tool_provider=self.tool_provider,
             peer_descriptions=self.delegation_peer_descriptions,
+            delegation=getattr(self, "delegation", None),
             ctx=self.ctx,
         )
         self._offered_tool_names = tool_def_names(tool_defs)

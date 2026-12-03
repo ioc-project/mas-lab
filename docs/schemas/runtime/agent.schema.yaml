@@ -159,10 +159,9 @@ properties:
           groups:
             type: object
             description: >
-              Groups this agent can send or post to: a group id and its members. mas-ctl writes it from the MAS
+              Groups this agent can send to: a group id and its members. mas-ctl writes it from the MAS
               groups whose members are all peers of this agent, and the ones it is a member of. A send whose
-              target is a group goes to the members the address policy picks, when the send happens; the post
-              tool publishes to the groups the agent is a member of.
+              target is a group goes to the members the address policy picks, when the send happens.
             additionalProperties:
               type: array
               items:
@@ -188,6 +187,43 @@ properties:
                       type: object
                     seed:
                       type: integer
+          send_api:
+            type: array
+            description: >
+              What the model gets of the communication layer: send_api plugins (delegate_to, send, send_to, roster),
+              each a name or {type, ...params} (params: `to` selects addresses, `intents`, `name`, `roster`).
+              Default: delegate_to (one delegate_to_<id> tool per peer; none when behavior.delegation_style is
+              none), or `send` in a MAS with `topology`. In a MAS this list replaces the MAS `spec.send_api` rows
+              that apply to the agent; "$add" keeps them, at its position.
+            items:
+              oneOf:
+                - type: string
+                  minLength: 1
+                - type: object
+                  required: [type]
+                  properties:
+                    type:
+                      type: string
+                      minLength: 1
+          receive_api:
+            description: >
+              What wakes this agent's design pattern. Absent, a delegation or user turn starts it
+              (on-delegation): a second call waits in the inbox instead of failing busy. Compile fills
+              ``{type: on-delegation, params: {when_busy: queue}}``. Named, a receive API plugin:
+              ``inbox`` (a waiting message starts a turn), ``hybrid`` (on-delegation plus a filter), or
+              ``tool`` (the model reads the inbox; ``when_busy`` is ``queue`` only). Plugin ids are
+              hyphenated.
+            x-merge:
+              strategy: plugin_binding_merge
+            oneOf:
+              - type: string
+                minLength: 1
+              - type: object
+                additionalProperties: false
+                required: [type]
+                properties:
+                  type: { type: string, minLength: 1 }
+                  params: { type: object, additionalProperties: true }
 
       design_pattern:
         description: >
@@ -1044,26 +1080,6 @@ properties:
           Controls) and observability stay with MAS Lab at the boundary; the harness decides what it does
           inside, so per-tool governance does not apply there. The agent then needs no model, tools or
           context of its own. Plugin ids are hyphenated.
-        x-merge:
-          strategy: plugin_binding_merge
-        oneOf:
-          - type: string
-            minLength: 1
-          - type: object
-            additionalProperties: false
-            required: [type]
-            properties:
-              type: { type: string, minLength: 1 }
-              params: { type: object, additionalProperties: true }
-
-      activation:
-        description: >
-          What wakes this agent's design pattern. Absent, a delegation or user turn starts it
-          (on-delegation): a second call waits in the inbox instead of failing busy. Compile fills
-          ``{type: on-delegation, params: {when_busy: queue}}``. Named, an activation plugin:
-          ``inbox`` (a waiting message starts a turn), ``hybrid`` (on-delegation plus a filter), or
-          ``tool`` (the model reads the inbox; ``when_busy`` is ``queue`` only). Plugin ids are
-          hyphenated.
         x-merge:
           strategy: plugin_binding_merge
         oneOf:

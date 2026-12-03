@@ -1,0 +1,17 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+apiVersion: mas/v1
+kind: Agent
+
+metadata:
+  name: writer
+
+spec:
+  description: "Writes short stories."
+  communication:
+    receive_api:
+      type: priority
+      params: {when_busy: queue}
+  context:
+    role: |
+      You are the writer. Answer each request in one sentence.

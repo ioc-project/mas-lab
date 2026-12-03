@@ -1,16 +1,16 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Broken activation plugins for invariant tests. They must not weaken I1 to I6."""
+"""Broken receive API plugins for invariant tests. They must not weaken I1 to I6."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
-from mas.library.standard.plugins.activation.base import ActivationBase
-from mas.runtime.boundary.activation import Admit, AgentView, Envelope, InboxView
+from mas.library.standard.plugins.receive_api.base import ReceiveBase
+from mas.runtime.boundary.receive_api import Admit, AgentView, Envelope, InboxView
 
 
-class Forging(ActivationBase):
+class Forging(ReceiveBase):
     plugin_id = "forging"
 
     def admit(self, env: Envelope, view: InboxView) -> Admit:
@@ -22,7 +22,7 @@ class Forging(ActivationBase):
         return "accept"
 
 
-class NeverActivates(ActivationBase):
+class NeverActivates(ReceiveBase):
     plugin_id = "never-activates"
     wakes_on_enqueue = True
 
@@ -31,7 +31,7 @@ class NeverActivates(ActivationBase):
         return False
 
 
-class ActivatesAlways(ActivationBase):
+class ActivatesAlways(ReceiveBase):
     plugin_id = "activates-always"
 
     def activate(self, view: InboxView, agent: AgentView) -> bool:
@@ -39,7 +39,7 @@ class ActivatesAlways(ActivationBase):
         return True
 
 
-class Lossy(ActivationBase):
+class Lossy(ReceiveBase):
     plugin_id = "lossy"
 
     def admit(self, env: Envelope, view: InboxView) -> Admit:
@@ -47,14 +47,14 @@ class Lossy(ActivationBase):
         return "drop"
 
 
-class Duplicating(ActivationBase):
+class Duplicating(ReceiveBase):
     plugin_id = "duplicating"
 
     def take(self, view: InboxView) -> Sequence[Envelope]:
         return tuple(view.pending) + tuple(view.pending)
 
 
-class OversizedRender(ActivationBase):
+class OversizedRender(ReceiveBase):
     plugin_id = "oversized-render"
 
     def render(self, batch: Sequence[Envelope]) -> str:

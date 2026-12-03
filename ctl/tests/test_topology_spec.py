@@ -165,8 +165,10 @@ def test_a_star_reaches_its_leaves_but_delegates_only_to_what_the_manifest_write
     next hop skips it; the send path still reaches it."""
     from mas.ctl.manifest.mas_agent_merge import enrich_entry_agent_for_delegation
     from mas.library.standard.plugins.design_patterns.linear import DeterministicLinearPlugin
-    from mas.runtime.boundary.delegation import delegation_targets, openai_delegation_tools
+    from mas.library.standard.plugins.send_api.builtin import DelegateTo
+    from mas.runtime.boundary.delegation import delegation_targets
     from mas.runtime.boundary.delegation.policy import reachable_peers
+    from mas.runtime.boundary.send_api import neighbors
 
     workflow = {"nodes": [{"id": "boss", "delegates_to": ["worker-1"]}]}
     doc = _mas(STAR, workflow=workflow)
@@ -179,7 +181,7 @@ def test_a_star_reaches_its_leaves_but_delegates_only_to_what_the_manifest_write
     manifest = enrich_entry_agent_for_delegation(boss, compiled.mas, agent_id="boss")
     peers = manifest["spec"]["communication"]["peers"]
     assert peers == [{"id": "worker-1"}, {"id": "worker-2", "delegate": False}, {"id": "worker-3", "delegate": False}]
-    tools = [t["function"]["name"] for t in openai_delegation_tools(manifest, agent_id="boss")]
+    tools = [t["name"] for t in DelegateTo().tools(neighbors(manifest, agent_id="boss"), manifest)]
     assert tools == ["delegate_to_worker-1"]
     config = SimpleNamespace(agent_spec=manifest["spec"], agent_id="boss")
     assert DeterministicLinearPlugin()._participants_from_spec(config) == ["worker-1"]
@@ -234,3 +236,16 @@ def test_a_bad_member_name_is_refused() -> None:
         mas["spec"]["agency"]["agents"][1]["member_name"] = bad
         with pytest.raises(AgencyGroupError, match="member_name"):
             expand_agency_groups(mas)
+
+
+def test_a_full_mesh_can_publish_one_group_with_every_agent() -> None:
+    out = expand_agency_groups(_mas({"kind": "full_mesh", "params": {"group": "all"}}, workers=2))
+    assert group_members(out)["all"] == ["boss", "worker-1", "worker-2"]
+    assert "all" not in group_members(expand_agency_groups(_mas("full_mesh")))
+
+
+def test_a_ring_enters_at_its_first_agent() -> None:
+    from mas.library.standard.plugins.topology.shapes import Ring
+
+    assert Ring().entry(["a", "b", "c"], {}) == "a"
+    assert Ring().entry([], {}) is None

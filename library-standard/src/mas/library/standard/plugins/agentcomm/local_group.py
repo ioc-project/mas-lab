@@ -12,7 +12,6 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, ClassVar
 
-from mas.library.standard.lib.comm.activation_host import bind_host_loop, ensure_activation_host
 from mas.library.standard.lib.comm.capabilities import capability_set
 from mas.library.standard.lib.comm.headers import bound_headers, merge_headers
 from mas.library.standard.lib.comm.local_link import LocalLinkBase
@@ -29,12 +28,13 @@ from mas.library.standard.lib.comm.payload import (
     require_honoured_intent,
     send_result,
 )
+from mas.library.standard.lib.comm.receive_host import bind_host_loop, ensure_receive_host
 from mas.library.standard.lib.comm.send_context import align_send
 from mas.library.standard.lib.stack.layer import ChainMember
 from mas.runtime.aio import acall
-from mas.runtime.boundary.activation import Envelope, InboxHost
 from mas.runtime.boundary.agentcomm.protocol import AgentCommContract, AgentCommError, SendContext
 from mas.runtime.boundary.control.contract import ControlContract
+from mas.runtime.boundary.receive_api import Envelope, InboxHost
 from mas.runtime.state.fields import PluginState, Stateful, state_field
 from mas.runtime.state.registry import plugin_map_name
 
@@ -677,7 +677,7 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
         if host is None:
             if self._run_turn is None:
                 return None
-            host = ensure_activation_host(None, self.fabric.dispatch_turn)
+            host = ensure_receive_host(None, self.fabric.dispatch_turn)
         self._host = host
         if self.fabric.host is None:
             self.fabric.host = host

@@ -1,9 +1,10 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Inbox message and activation seam: types only.
+"""Inbox message and receive API seam: types only.
 
-The host owns the queue. An activation plugin says when a turn starts. This module
-names the message and the reserved field keys. It adds nothing to the kernel.
+The host owns the queue and the invariants. A receive API plugin decides what to do with each incoming message,
+as one action of a closed set (:class:`Decision`), and says when a queued message starts a turn. This module names
+the message, the decision and the reserved field keys. It adds nothing to the kernel.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Literal, Protocol
+from typing import Literal, Protocol, get_args
 
 RESERVED_FIELDS = frozenset({"channel", "intent", "reply_to", "in_reply_to", "ttl_s"})
 LINK_SET_NAMES = frozenset(
@@ -104,12 +105,39 @@ class AgentView:
     turn_count: int = 0
 
 
-class Activation(Protocol):
-    """When a turn starts. The host owns the queue and the invariants; this plugin does not."""
+Action = Literal["drop", "decline", "queue", "start", "steer", "forward"]
+ACTIONS: frozenset[str] = frozenset(get_args(Action))
+
+
+@dataclass(frozen=True)
+class Decision:
+    """What a receive API plugin does with one incoming message. One action of a closed set:
+
+    ``drop`` (not for me, silently), ``decline`` (refuse with ``reason``; the caller is told), ``queue`` (wait in the
+    inbox at ``at``: ``tail``, ``head`` or an index), ``start`` (run a turn now, in a new context, or in the
+    context ``context`` when the plugin found it by id), ``steer`` (inject into the running turn) and ``forward``
+    (pass to the agent ``address``).
+    """
+
+    action: Action
+    at: str | int = "tail"
+    reason: str = ""
+    address: str = ""
+    context: str = ""
+
+    def __post_init__(self) -> None:
+        if self.action not in ACTIONS:
+            raise ValueError(f"unknown receive action {self.action!r}")
+        if self.action == "forward" and not self.address:
+            raise ValueError("forward needs an address")
+
+
+class ReceiveApi(Protocol):
+    """What happens to a received message. The host owns the queue and the invariants; this plugin does not."""
 
     plugin_id: str
 
-    def admit(self, env: Envelope, view: InboxView) -> Admit: ...
+    def decide(self, env: Envelope, view: InboxView, agent: AgentView) -> Decision: ...
 
     def activate(self, view: InboxView, agent: AgentView) -> bool: ...
 

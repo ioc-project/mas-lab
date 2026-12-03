@@ -14,7 +14,6 @@ from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
 from mas.library.standard.plugins.system_tools.send import SendTool, SendToolContext
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext
 from mas.runtime.boundary.agentcomm.routing import AgentCommRoute
-from mas.runtime.boundary.delegation.policy import openai_delegation_tools
 
 
 def _ctx(**fields: object) -> SimpleNamespace:
@@ -74,10 +73,10 @@ def _two_level_hierarchy_manifest(agent_id: str = "A") -> dict:
     }
 
 
-def test_delegate_to_schemas_match_openai_delegation_tools() -> None:
+def test_delegate_to_lists_one_tool_per_peer_of_the_view() -> None:
     manifest = _legacy_manifest()
-    advertised = SendTool.collect_openai_tools(manifest, agent_id="moderator")
-    assert advertised == openai_delegation_tools(manifest, agent_id="moderator")
+    advertised = SendTool().collect_openai_tools(manifest, agent_id="moderator")
+    assert [t["function"]["name"] for t in advertised] == ["delegate_to_worker"]
     params = advertised[0]["function"]["parameters"]
     assert params == {
         "type": "object",
@@ -107,7 +106,6 @@ async def test_list_tools_empty_when_delegation_style_is_none() -> None:
     }
     tool = SendTool(comm=LocalAgentComm(_RunTurn()), allowed_peers=["worker"])
     assert tool.list_tools(manifest=manifest) == []
-    assert openai_delegation_tools(manifest, agent_id="moderator") == []
     assert (await tool.asend("worker", "hello")) == "ok:worker:hello"
     assert tool.offers("delegate_to_worker")
     assert not tool.offers("delegate_to_stranger")
@@ -176,7 +174,7 @@ async def test_send_delivers_even_when_dest_is_not_offered() -> None:
     assert stranger.calls == [("stranger", "no", 0, "", "")]
     assert run.calls == []
     assert (await tool.asend("worker", "yes")) == "ok:worker:yes"
-    assert (await tool.acall_send_tool("send", {"target": "evil", "message": "no"})) == "ok:evil:no"
+    assert (await tool.acall_send_tool("send", {"to": "evil", "message": "no"})) == "ok:evil:no"
 
 
 async def test_unknown_intent_is_an_error() -> None:
@@ -184,8 +182,8 @@ async def test_unknown_intent_is_an_error() -> None:
     tool = SendTool(comm=LocalAgentComm(run), allowed_peers=["worker"])
     assert (await tool.asend("worker", "x", intent="nope")) == "[send] unknown intent 'nope'"
     assert run.calls == []
-    assert (await tool.acall_send_tool("send", {"target": "worker", "message": "x", "intent": "nope"})) == (
-        "[send] unknown intent 'nope'"
+    assert (await tool.acall_send_tool("send", {"to": "worker", "message": "x", "intent": "nope"})) == (
+        "[send] intent 'nope' is not offered here"
     )
 
 

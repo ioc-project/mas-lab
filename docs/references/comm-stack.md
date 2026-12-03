@@ -350,7 +350,7 @@ appended before subscribers run, so a reply is recorded after the original
 message. One subscriber raising does not stop the others.
 
 History is bounded (`history_limit`, `overflow`, `max_message_size`). The
-agent inbox (queue limit, overflow) is the activation host, not this link.
+agent inbox (queue limit, overflow) is the receive host, not this link.
 The plugin claims `unicast`, `anycast`,
 `group`, `ordered`, and `isolation`. It does not claim `reliable`, `e2e`,
 or `persistent_groups`. `local` stays the session turn bus. Delegation in

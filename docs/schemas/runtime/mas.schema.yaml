@@ -303,6 +303,51 @@ properties:
             items:
               $ref: "./fragments/workflow-node.schema.yaml"
 
+      send_api:
+        description: >
+          The send APIs the agents get (what the model sees of `send`): a list of rows `{type, agents, ...params}`.
+          `agents` (names or `*` patterns, default every agent) says who gets the row; `type` is an installed
+          `send_api` plugin (`delegate_to`, `send`, `send_to`, `roster`) and the other keys are its parameters
+          (`to`, `intents`, `name`, `roster`). An agent's own `communication.send_api` replaces the rows that
+          apply to it; `"$add"` in its list keeps them, at that position. Absent, a MAS with `topology` gives
+          `send` (with `delegate_to` for agents that have `delegates_to` links) and one without keeps
+          `delegate_to`. Compile writes the result into each agent's `communication.send_api`.
+        type: array
+        items:
+          type: object
+          required: [type]
+          properties:
+            type:
+              type: string
+            agents:
+              type: array
+              minItems: 1
+              items:
+                type: string
+          additionalProperties: true
+
+      receive_api:
+        description: >
+          What happens to a message that arrives, per agent: rows `{type, agents, params}` naming a `receive_api`
+          plugin (`on-delegation`, `inbox`, `priority`, `hybrid`, `tool`, `forward`). `agents` (names or `*`
+          patterns, default every agent) says who gets the row. An agent has one receive API: its own
+          `communication.receive_api` wins, else the first row that names it.
+        type: array
+        items:
+          type: object
+          required: [type]
+          properties:
+            type:
+              type: string
+            agents:
+              type: array
+              minItems: 1
+              items:
+                type: string
+            params:
+              type: object
+          additionalProperties: false
+
       topology:
         description: >
           Who may reach whom, as a named shape instead of a list of links. A topology plugin expands it over

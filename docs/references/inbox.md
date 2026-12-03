@@ -4,10 +4,11 @@
 -->
 # The agent inbox
 
-The **inbox** is the host queue of messages waiting for an agent. **Activation**
-is the agent-spec attribute that says what wakes the design pattern. The
-default is `on-delegation`: a call starts a turn, and a second call waits
-instead of failing busy. `inbox`, `hybrid`, and `tool` are the other plugins.
+The **inbox** is the host queue of messages waiting for an agent. The **receive API** is the plugin, named by
+`spec.communication.receive_api`, that decides what happens to each message that arrives: it is the receiving
+half of the [send API](../manifests/agent.md#send-api). The default is `on-delegation`: a call starts a turn, and
+a second call waits instead of failing busy. `inbox`, `priority`, `hybrid`, `tool` and `forward` are the other
+plugins.
 
 The kernel stays a Mealy machine. The inbox sits in front of
 `UserInputReceived` and `OperatorSteerReceived`. It adds no kernel symbol.
@@ -31,7 +32,7 @@ The session is part of the message and of the inbox key `(agent, session)`.
 The agent in that key is the MAS agent id. The host refuses a message whose
 session is not open, except a server agent which may open a conversation.
 Each agent owns its host: one per agent and session, made with the agent, and its queue, resend window,
-activation plugin and checkpointed state are the agent's own. A sender's link finds the recipient's host and
+receive API plugin and checkpointed state are the agent's own. A sender's link finds the recipient's host and
 puts the message there; nothing is queued in a host shared by the session.
 
 ## Where the sender comes from
@@ -52,29 +53,51 @@ A bridge (A2A to SLIM, local group to SLIM) is an agent: it receives the message
 new one under its own identity. The next agent sees the bridge as `sender`, and the original
 sender, message id and intent are lost unless the bridge copies them into the body.
 
-## Activation
+## Receive API
 
-| Plugin | What wakes the pattern |
+Each incoming message gets one **decision** from the plugin (`decide(envelope, inbox, agent)`), an action of a
+closed set. The host applies it and keeps the invariants below whatever the plugin chooses.
+
+| Action | Effect |
+| --- | --- |
+| `drop` | not for this agent; the sender gets `dropped` |
+| `decline(reason)` | refused; the sender gets a `Declined` error with the reason (a group task shows `[send] declined: <reason>`) |
+| `queue(at)` | wait in the inbox at `tail` (default), `head` or an index |
+| `start` | run a turn in a new context now; the caller of a task waits for the reply |
+| `steer` | inject into the running turn (when none runs, the message starts a turn) |
+| `forward(address)` | pass to another agent, as sent by its own sender; the caller gets that agent's answer. A message is passed on at most 8 times |
+
+The intent of the message is advisory: the plugin may follow it, ignore it or decide by anything in the envelope.
+The default decision (`ReceiveBase.decide`) follows the intent as the plugins below always did, from small hooks:
+`admit` (drop or refuse), `waits` (does a caller wait), `place` (where a waiting message goes) and `when_busy`.
+A plugin overrides either the hooks or `decide`.
+
+| Plugin | What it does |
 | --- | --- |
 | `on-delegation` (default) | a delegation, user turn, or idle inform (the old in-process send). Mail that arrives during a turn waits and is concatenated onto the next received message |
 | `inbox` | a waiting message. A worker takes a batch, runs one turn, loops until empty |
+| `priority` | `inbox` with a priority queue: a waiting message goes ahead of the ones with a lower `x.priority` (`field` param; equal ranks keep arrival order) |
+| `forward` | a dispatcher without a model: passes what arrives (or the `intents` it names) to the agent `to` |
 | `hybrid` | on-delegation plus a wake on queued messages matching `channel`, `intent`, or a field |
 | `tool` | never. The model reads with `read_inbox` and `peek_inbox` |
 
 Options: `limit` (64), `overflow` (`reject`, `drop_oldest`, `drop_newest`),
 `merge` (`concat`, `per_message`, `latest`), `batch_window_s`, `when_busy`
-(`queue`, `busy` raises `PeerBusy`, `inject`, `drop`). Unknown values fail
+(`queue`, `busy` raises `PeerBusy`, `inject`, `drop`), `max_chain` (32: the most turns along one chain of messages,
+each started by the last, before the next message is refused; this ends an echo between agents). A queued message
+whose turn fails is reported to its sending agent as an `inform` that starts with `[failed]`. Unknown values fail
 `mas-ctl validate`.
 
 ```yaml
 spec:
   design_pattern: react
-  activation:
-    type: inbox
-    params: {merge: concat, limit: 64, when_busy: queue}
+  communication:
+    receive_api:
+      type: inbox
+      params: {merge: concat, limit: 64, when_busy: queue}
 ```
 
-Absent `activation:` is the registered `on-delegation` plugin. Compile always writes
+Absent `communication.receive_api` is the registered `on-delegation` plugin. Compile always writes
 `{type: on-delegation, params: {when_busy: queue}}`. `inbox` and `hybrid` fill
 the same `when_busy: queue`. `tool` only accepts `queue` (the model must be able
 to read). `when_busy: busy` answers a waiting call with `PeerBusy`; an inform
@@ -135,24 +158,28 @@ The inbox is a place, a message a token, a turn a transition that consumes a
 batch (`take`) and produces sends. `peek_inbox` is a read arc. Several agents
 run at once; one turn at a time is per agent.
 
-A token ring is an activation plugin whose `activate` requires
+A token ring is a receive API plugin whose `activate` requires
 `fields["x.ring.token"]` and whose turn ends by sending the token to the next
 address:
 
 ```yaml
 spec:
-  activation:
-    type: hybrid
-    params: {field: x.ring.token}
+  communication:
+    receive_api:
+      type: hybrid
+      params: {field: x.ring.token}
 ```
 
 ## Tools
 
-`delegate_to_<id>` is unchanged. `post(group, text, fields?)` and `reply(text)`
-are listed only when the agent names `inbox`, `hybrid` or `tool`: with
-`on-delegation` (the default) the model gets no new tool. They reach declared groups only: the groups in the agent's `spec.communication.groups` that it is a member of (the same list a `send` to a group name uses; `mas-ctl` writes it from `spec.agency.groups`, `count` groups and topology groups, see [agent.md](../manifests/agent.md#sending-to-a-group)). `post` puts one item in the inbox of every other member, whatever the link. `fields` from
-a model is limited to `x.*` keys. With `activation: tool`, the model also gets
-`read_inbox(n)` and `peek_inbox()`.
+`delegate_to_<id>` is unchanged. `reply(text)` is listed only when the agent names `inbox`, `hybrid` or
+`tool`: with `on-delegation` (the default) the model gets no new tool. With `receive_api: tool`, the model
+also gets `read_inbox(n)` and `peek_inbox()`.
+
+To tell a group something, the agent sends to the group name with intent `publish` (the `send` send API, see
+[Send API](../manifests/agent.md#send-api)): the message goes through the same link as any send, and puts one
+item in the inbox of each member the agent can reach. A `publish` is queued and does not start a turn; the
+receiver's receive API plugin decides when the agent reads it.
 
 A run with `inbox` or `hybrid` ends when those inboxes are quiet (no pending
 message, no turn running). If they never drain, the run fails. On-delegation

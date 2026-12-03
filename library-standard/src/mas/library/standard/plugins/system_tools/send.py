@@ -1,16 +1,16 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""One code path for ``delegate_to_<id>`` and a Python ``send`` call.
+"""One code path for what the model calls and for a Python ``send`` call.
 
-The model still sees only ``delegate_to_<id>``. This class executes those
-calls. The target comes from the tool name; extra ``target`` or
-``intent`` arguments are rejected.
+The tools the model gets come from the agent's *send APIs* (``spec.communication.send_api``, plugin type
+``send_api``): ``delegate_to_<id>`` per peer, one generic ``send``, or others. Each send API turns a call of its
+tools into the same ``send``, which this class executes.
 """
 
 from __future__ import annotations
 
 import inspect
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 from weakref import WeakKeyDictionary
@@ -20,17 +20,24 @@ from mas.library.standard.lib.comm.headers import merge_headers
 from mas.library.standard.lib.comm.payload import intents_honoured_by
 from mas.library.standard.lib.comm.send_async import asend_via
 from mas.library.standard.lib.stack.layer import LinkIdentity
-from mas.runtime.boundary.agentcomm.protocol import AgentCommContract, AgentCommError, SendContext
+from mas.library.standard.plugins.send_api.builtin import USER_ADDRESS, USER_PREFIX, DelegateTo, Send, is_user_address
+from mas.runtime.boundary.agentcomm.protocol import (
+    AgentCommContract,
+    AgentCommError,
+    Declined,
+    PeerBusy,
+    SendContext,
+    inbound_send,
+)
 from mas.runtime.boundary.agentcomm.routing import AgentCommRoute
 from mas.runtime.boundary.delegation.policy import (
     SEND_INTENTS,
-    SEND_SEMANTICS,
     SEND_TOOL_NAME,
-    openai_delegation_tools,
     parse_delegate_tool_name,
     reachable_peers,
     unavailable_peers,
 )
+from mas.runtime.boundary.send_api import ONLY, SENDER, AddressView, Call, SendApi, build_send_api, neighbors
 from mas.runtime.engine.tools import current_spec_for_advertise
 from mas.runtime.system_plugins import CallContext, InstanceSystemPlugin, SessionContext, UnknownSystemToolError
 
@@ -78,15 +85,15 @@ class _SendCtx:
     def of(cls, ctx: SendToolContext | None) -> "_SendCtx":
         if ctx is None:
             return cls()
-        descriptions = ctx.delegation_peer_descriptions
+        descriptions = getattr(ctx, "delegation_peer_descriptions", None)
         if descriptions is None:
-            descriptions = ctx.send_peer_descriptions
-        raw = ctx.manifest
-        routes = ctx.agent_comm_routes
+            descriptions = getattr(ctx, "send_peer_descriptions", None)
+        raw = getattr(ctx, "manifest", None)
+        routes = getattr(ctx, "agent_comm_routes", None)
         return cls(
-            agent_id=str(ctx.agent_id or ""),
+            agent_id=str(getattr(ctx, "agent_id", "") or ""),
             manifest=raw if isinstance(raw, dict) else None,
-            comm=ctx.agent_comm,
+            comm=getattr(ctx, "agent_comm", None),
             routes=routes if isinstance(routes, dict) else None,
             peer_descriptions=descriptions if isinstance(descriptions, dict) else None,
         )
@@ -135,10 +142,17 @@ class SendTool:
         comm: AgentCommContract | None = None,
         routes: dict[str, AgentCommRoute] | None = None,
         allowed_peers: Sequence[str] | None = None,
+        apis: Sequence[SendApi] | None = None,
     ) -> None:
         self._comm = comm
         self._routes = dict(routes or {})
         self._allowed = frozenset(str(peer) for peer in (allowed_peers or ()) if str(peer).strip())
+        self._apis = list(apis) if apis is not None else None
+        self._default: list[SendApi] | None = None
+        self._descriptions: dict[str, str] = {}
+        self.live: Callable[[], Mapping[str, str]] | None = None  # live subagent ids -> description, set by the host
+        self.live_groups: Callable[[], Mapping[str, Sequence[str]]] | None = None  # group -> live subagent ids
+        self.answers: Callable[[str, str, str], None] | None = None  # (to, sender, text) put in the run's user mailbox
         self._accepted: WeakKeyDictionary[Any, dict[str, frozenset[str]]] = WeakKeyDictionary()
         self._groups = GroupSend()
 
@@ -151,63 +165,97 @@ class SendTool:
         comm: AgentCommContract | None,
         routes: dict[str, AgentCommRoute] | None,
         allowed_peers: Sequence[str] | None,
+        apis: Sequence[SendApi] | None = None,
     ) -> None:
-        """Wire the link, routes and leftover ``delegate_to_*`` names into an instance built before they were known."""
+        """Wire the link, routes, peers and send APIs into an instance built before they were known."""
         self._comm = comm
         self._routes = dict(routes or {})
         self._allowed = frozenset(str(peer) for peer in (allowed_peers or ()) if str(peer).strip())
+        self._apis = list(apis) if apis is not None else None
 
     def adopt_wiring(self, other: SendTool) -> None:
         """Take the wiring of another send tool, so one instance serves the engine and the plugin."""
-        self.configure(comm=other._comm, routes=other._routes, allowed_peers=other._allowed)
+        self.configure(comm=other._comm, routes=other._routes, allowed_peers=other._allowed, apis=other._apis)
+        self.live = other._live  # read lazily: the spawner may be wired after this copy
+        self.live_groups = other._live_groups
+        self.answers = other.answers
+
+    def _live(self) -> Mapping[str, str]:
+        return dict(self.live()) if self.live is not None else {}
+
+    def _live_groups(self) -> dict[str, tuple[str, ...]]:
+        return {g: tuple(m) for g, m in (self.live_groups() if self.live_groups is not None else {}).items() if m}
+
+    def _view(
+        self, manifest: Mapping[str, Any] | None, agent_id: str, descriptions: Mapping[str, str] | None = None
+    ) -> AddressView:
+        """The agent's address view: its neighbors, and the subagents it keeps alive (an address each, one group)."""
+        if descriptions:  # given when the tools are listed; a call later has none: ``roster`` answers with these
+            self._descriptions = dict(descriptions)
+        base = neighbors(manifest, agent_id=agent_id, descriptions=descriptions or self._descriptions)
+        live = self._live()
+        if not live:
+            return base
+        groups = dict(base.groups)
+        for group, members in self._live_groups().items():
+            groups.setdefault(group, members)
+        peers = (*base.peers, *(a for a in live if a not in base.peers))
+        return AddressView(peers, groups, {**base.descriptions, **live})
 
     def offers(self, tool_name: str) -> bool:
-        """True for leftover ``delegate_to_<peer>`` names this instance lists.
+        """True for the tool names this instance lists: a send API owns the name (and a delegate_to names a peer).
 
         That is ``list_tools`` / claims, not an execute lock. ``send`` still
         delivers if a pattern or Python calls it with another dest.
         """
         target = parse_delegate_tool_name(tool_name)
-        return bool(target) and target in self._allowed
+        if target is not None and target not in self._allowed and target not in self._live():
+            return False
+        return any(api.owns(tool_name) for api in self._send_api_for(None))
+
+    def _send_api_for(self, manifest: dict | None) -> list[SendApi]:
+        """The wired send APIs; before any were wired, the ones the manifest's spec names."""
+        if self._apis is not None and (self._apis or manifest is not None):
+            return self._apis
+        if manifest is None:  # a name to look up with no spec at hand: the default send API, which a
+            # pattern calls even when ``delegation_style: none`` lists no tool to the model
+            if self._default is None:
+                self._default = build_send_api(None)
+            return self._default
+        return build_send_api(manifest.get("spec"))
 
     def reset_session(self) -> None:
         self._groups.reset()
 
-    @classmethod
     def collect_tool_specs(
-        cls,
+        self,
+        manifest: dict | None,
+        *,
+        agent_id: str | None = None,
+        peer_descriptions: dict[str, str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """The tools the apis offer for this agent's address view."""
+        view = self._view(manifest, agent_id or "", peer_descriptions)
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for api in self._send_api_for(manifest):
+            for spec in api.tools(view, manifest):
+                if spec["name"] not in seen:
+                    seen.add(spec["name"])
+                    out.append(spec)
+        return out
+
+    def collect_openai_tools(
+        self,
         manifest: dict | None,
         *,
         agent_id: str | None = None,
         peer_descriptions: dict[str, str] | None = None,
     ) -> list[dict[str, Any]]:
         return [
-            {
-                "name": spec["function"]["name"],
-                "description": spec["function"]["description"],
-                "parameters": spec["function"]["parameters"],
-                "semantics": dict(SEND_SEMANTICS),
-            }
-            for spec in openai_delegation_tools(
-                manifest,
-                agent_id=agent_id,
-                peer_descriptions=peer_descriptions,
-            )
+            {"type": "function", "function": {k: v for k, v in spec.items() if k != "semantics"}}
+            for spec in self.collect_tool_specs(manifest, agent_id=agent_id, peer_descriptions=peer_descriptions)
         ]
-
-    @classmethod
-    def collect_openai_tools(
-        cls,
-        manifest: dict | None,
-        *,
-        agent_id: str | None = None,
-        peer_descriptions: dict[str, str] | None = None,
-    ) -> list[dict[str, Any]]:
-        return openai_delegation_tools(
-            manifest,
-            agent_id=agent_id,
-            peer_descriptions=peer_descriptions,
-        )
 
     def list_tools(
         self,
@@ -234,11 +282,22 @@ class SendTool:
     def is_delegate_tool(self, tool_name: str) -> bool:
         return parse_delegate_tool_name(tool_name) is not None
 
+    def _pattern_api(self, tool_name: str) -> SendApi | None:
+        """The call a design pattern makes (``delegate_to_<id>`` or ``send``), offered to the model or not."""
+        for api in (DelegateTo(), Send()):
+            if api.owns(tool_name):
+                return api
+        return None
+
     def is_send_tool(self, tool_name: str) -> bool:
-        return tool_name == SEND_TOOL_NAME or self.is_delegate_tool(tool_name)
+        return (
+            tool_name == SEND_TOOL_NAME
+            or any(api.owns(tool_name) for api in self._send_api_for(None))
+            or self._pattern_api(tool_name) is not None
+        )
 
     def claims(self, tool_name: str, *, ctx: Any = None) -> bool:
-        return self.is_delegate_tool(tool_name)
+        return any(api.owns(tool_name) for api in self._send_api_for(None))
 
     def _resolve(
         self,
@@ -317,6 +376,7 @@ class SendTool:
         headers: dict[str, str] | None,
         intent: str,
         mode: str = "",
+        sender: str = "",
     ) -> dict[str, Any]:
         accepted = self._inspect(communication)[method]
         extra: dict[str, Any] = {}
@@ -328,7 +388,7 @@ class SendTool:
         if "context_id" in accepted:
             extra["context_id"] = context_id
         if "context" in accepted:
-            extra["context"] = SendContext(intent=intent, headers=outgoing, mode=mode)
+            extra["context"] = SendContext(intent=intent, headers=outgoing, mode=mode, sender=sender)
         if "headers" in accepted:
             extra["headers"] = outgoing
         return extra
@@ -349,9 +409,22 @@ class SendTool:
         """Send to a peer, or to a group name: the sender's communication pattern decides who receives it."""
         target = str(target_agent_id or "").strip()
         view = _SendCtx.of(ctx)
+        if is_user_address(target):
+            if self.answers is None:
+                return "[send] there is no user mailbox in this run"
+            self.answers(target, view.agent_id, message)
+            return "delivered"
         fallback = (view.manifest or {}).get("spec") if view.manifest else None
         spec = current_spec_for_advertise(ctx, fallback if isinstance(fallback, dict) else None)
-        if target not in reachable_peers({"spec": spec}):
+        live = self._live()
+        comm = spec.get("communication") or {}
+        declared = comm.get("groups") or {}
+        added = {g: list(m) for g, m in self._live_groups().items() if g not in declared}
+        if added:  # kept subagents are reachable peers of this send, and their groups are groups of it
+            known = {str(p.get("id")) if isinstance(p, Mapping) else str(p) for p in comm.get("peers") or []}
+            peers = [*(comm.get("peers") or []), *({"id": m} for m in live if m not in known)]
+            spec = {**spec, "communication": {**comm, "peers": peers, "groups": {**declared, **added}}}
+        if target not in reachable_peers({"spec": spec}) and target not in live:
             members = self._groups.members(spec, target)
             if members is not None:
 
@@ -383,9 +456,14 @@ class SendTool:
             headers=headers,
             intent=kind,
             mode=mode,
+            sender=view.agent_id,
         )
         try:
             result = await asend_via(communication, target_agent_id, payload, **extra)
+        except Declined as exc:
+            if isinstance(exc, PeerBusy):  # the text a busy peer always had
+                return f"[send] agent {target_agent_id!r} via {protocol} failed: {exc}"
+            return f"[send] declined: {exc.reason}"
         except AgentCommError as exc:
             return f"[send] agent {target_agent_id!r} via {protocol} failed: {exc}"
         except KeyError:
@@ -421,32 +499,56 @@ class SendTool:
             context_id=context_id,
         )
 
-    def _args_to_send(self, tool_name: str, arguments: dict[str, Any] | None) -> tuple[str, str, str] | str:
-        """(target, message, intent). The model does not choose ``context_id``: the session's own ids are used."""
+    def _args_to_send(self, tool_name: str, arguments: dict[str, Any] | None) -> Call | str:
+        """The send a tool call stands for. The model does not choose ``context_id``: the session's own ids are used."""
         args = dict(arguments or {})
-        named = parse_delegate_tool_name(tool_name)
-        if named:
-            extra = [key for key in ("target", "intent") if key in args]
-            if extra:
-                return f"[send] extra arguments {extra} not allowed on {tool_name!r}"
-            raw = args.get("task")
-            if raw is not None and not isinstance(raw, str):
-                return "[send] message must be a string"
-            return (
-                named,
-                str(raw or "").strip(),
-                "task",
-            )
-        raw = args.get("message")
-        if raw is None:
-            raw = args.get("task")
-        if raw is not None and not isinstance(raw, str):
-            return "[send] message must be a string"
-        return (
-            str(args.get("target") or "").strip(),
-            str(raw or "").strip(),
-            str(args.get("intent") or "task").strip().lower() or "task",
-        )
+        for api in self._send_api_for(None):
+            if api.owns(tool_name):
+                return api.resolve(tool_name, args)
+        pattern = self._pattern_api(tool_name)
+        if pattern is not None:  # a pattern's call: not offered to the model, so not limited by its entries
+            return pattern.resolve(tool_name, args)
+        return f"[send] not a send tool: {tool_name!r}"
+
+    def _bind(self, kind: str, tool_name: str, ctx: SendToolContext | None) -> str:
+        """The address a bound socket stands for, or a ``[send]`` refusal.
+
+        ``ONLY``: the one address of the view the send API offers (a point-to-point channel). ``SENDER``: whoever sent
+        the message that started this turn; an agent outside the view is answered at the run's user; any other sender
+        is a user of a multiparty channel, answered in the run's mailbox at ``user:<sender>`` so each user gets their
+        own reply; with no inbound message the mailbox is ``user``.
+        """
+        view = _SendCtx.of(ctx)
+        manifest = view.manifest
+        running = current_spec_for_advertise(ctx)
+        if manifest is not None and running:
+            manifest = {**manifest, "spec": running}
+        addresses = self._view(manifest, view.agent_id, view.peer_descriptions)
+        if kind == ONLY:
+            api = next((a for a in self._send_api_for(None) if a.owns(tool_name)), None)
+            shown = (api.select(addresses) if api is not None else addresses).addresses
+            return shown[0] if len(shown) == 1 else "[send] more than one address: name one in `to`"
+        record = inbound_send()
+        who = record.sender if record is not None else ""
+        if who in addresses.addresses:
+            return who
+        if who in self._routes:  # an agent this one cannot address answers the run's user, not "user:<agent>"
+            return USER_ADDRESS
+        return f"{USER_PREFIX}{who}" if who else USER_ADDRESS  # always prefixed: a name like ``user:bob`` is not bob
+
+    def offers_api_tool(self, tool_name: str) -> bool:
+        return any(api.owns(tool_name) for api in self._send_api_for(None))
+
+    def _outside_view(self, target: str, ctx: SendToolContext | None) -> str:
+        """Refuse a model-chosen address that is not in the agent's view (its peers and groups), whatever it wrote."""
+        manifest = getattr(ctx, "manifest", None)
+        if manifest:
+            known = set(self._view(manifest, getattr(ctx, "agent_id", "") or "").addresses)
+        elif self._allowed:
+            known = set(self._allowed) | set(self._live())
+        else:
+            return ""
+        return "" if target in known else f"[send] {target!r} is not an address this agent can send to"
 
     async def acall_delegate_tool(
         self,
@@ -459,14 +561,36 @@ class SendTool:
     ) -> str:
         if not self.is_send_tool(tool_name):
             return f"[send] not a send tool: {tool_name!r}"
+        for api in self._send_api_for(None):
+            if api.owns(tool_name):
+                view = _SendCtx.of(ctx)
+                manifest = view.manifest
+                running = current_spec_for_advertise(ctx)
+                if manifest is not None and running:
+                    manifest = {**manifest, "spec": running}
+                answered = api.answer(
+                    tool_name, dict(arguments or {}), self._view(manifest, view.agent_id, view.peer_descriptions)
+                )
+                if answered is not None:
+                    return answered
+                break
         parsed = self._args_to_send(tool_name, arguments)
         if isinstance(parsed, str):
             return parsed
-        target, message, intent = parsed
+        bound = parsed.target in (SENDER, ONLY)
+        if bound:
+            resolved = self._bind(parsed.target, tool_name, ctx)
+            if resolved.startswith("[send]"):
+                return resolved
+            parsed = Call(resolved, parsed.message, parsed.intent)
+        offered = self.offers_api_tool(tool_name) and not bound and not is_user_address(parsed.target)
+        refused = self._outside_view(parsed.target, ctx) if offered else ""
+        if refused:
+            return refused
         return await self.asend(
-            target,
-            message,
-            intent=intent,
+            parsed.target,
+            parsed.message,
+            intent=parsed.intent,
             correlation_id=correlation_id,
             caller_call_id=caller_call_id,
             ctx=ctx,

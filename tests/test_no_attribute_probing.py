@@ -73,6 +73,38 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
         1,
         "a link may offer aprobe: one that does not is skipped by the health probe, not reported failing",
     ),
+    (f"{STD}/plugins/system_tools/send.py", "_SendCtx.of", "getattr"): (
+        6,
+        "the tool-call context is whatever the engine passes: each field a send reads is optional",
+    ),
+    (f"{STD}/plugins/system_tools/send.py", "SendTool._outside_view", "getattr"): (
+        2,
+        "the same optional tool-call context fields: manifest and agent id",
+    ),
+    ("ctl/src/mas/ctl/executor/stacks.py", "ChainHandles.drain", "getattr"): (
+        2,
+        "the inbox hosts are whatever the stack built: one without quiet or wait_quiet has nothing to wait for",
+    ),
+    ("ctl/src/mas/ctl/executor/stacks.py", "ChainHandles.close", "getattr"): (
+        1,
+        "the same hosts: one without close has nothing to release",
+    ),
+    ("ctl/src/mas/ctl/executor/stacks.py", "inbox_turn.turn", "getattr"): (
+        1,
+        "the same hosts: the fallback session name is optional",
+    ),
+    (f"{STD}/plugins/agentcomm/local_group.py", "LocalGroupAgentComm._assert_host_room", "getattr"): (
+        2,
+        "the receive plugin is whatever the spec names: overflow and limit are optional on it",
+    ),
+    (f"{STD}/plugins/agentcomm/local_group.py", "LocalGroupFabric.dispatch_turn", "getattr"): (
+        1,
+        "a registered peer may be any object that runs turns: one without _run_turn is not reachable",
+    ),
+    (f"{STD}/plugins/agentcomm/stack.py", "StackAgentComm._stamp", "getattr"): (
+        2,
+        "the lower link is whatever the stack wraps: it may name its session or not",
+    ),
     (f"{IOA}/a2a/agent_comm.py", "A2AAgentComm.asend", "getattr"): (
         1,
         f"{_RELEASED}: reads the optional SendContext intent",

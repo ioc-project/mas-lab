@@ -25,6 +25,7 @@ from mas.library.standard.plugins.system_tools.wrappers import (
     SystemToolWrapperBase,
 )
 from mas.library.standard.plugins.tools.local import LocalToolProvider, _wrap_legacy_communication
+from mas.runtime.registry.provider_protocol import ManifestToolLoadError
 from mas.runtime.system_plugins import (
     CallContext,
     SessionContext,
@@ -184,8 +185,15 @@ async def test_subagents_plugin_advertises_and_fails_closed_without_a_spawner() 
     state = plugin.bind(SessionContext())
     assert isinstance(state, SubagentsState)
     assert state.ledger.max_spawns == 2
-    [definition] = plugin.tools()
+    (definition,) = plugin.tools()
     assert definition.name == "create_subagent" and "w: worker" in definition.description
+    assert set(definition.parameters["properties"]) == {"template", "task"}
+    keeper = SubagentsPlugin(templates=_TEMPLATES, keep=True)
+    definition, stop = keeper.tools()
+    assert {"name", "keep", "group", "background"} <= set(definition.parameters["properties"])
+    assert stop.name == "stop_subagent"
+    with pytest.raises(ManifestToolLoadError):
+        SubagentsPlugin(templates=_TEMPLATES, keep="yes")
     assert SubagentsPlugin().tools() == ()
     out = await plugin.acall("create_subagent", {"template": "w", "task": "t"}, state=state, context=CallContext())
     assert "unavailable" in out
@@ -194,6 +202,10 @@ async def test_subagents_plugin_advertises_and_fails_closed_without_a_spawner() 
     assert SpawnSubagentTool().on_execute_tool("other", {}).startswith("[spawn_subagent] unsupported")
     ctx = SimpleNamespace(allow_subagent_spawning=True, subagent_templates=_TEMPLATES)
     assert [s["name"] for s in SpawnSubagentTool().on_collect_tools(ctx=ctx)] == ["create_subagent"]
+    assert [s["name"] for s in SpawnSubagentTool(keep=True).on_collect_tools(ctx=ctx)] == [
+        "create_subagent",
+        "stop_subagent",
+    ]
     assert SpawnSubagentTool().on_collect_tools(ctx=SimpleNamespace()) == []
 
 

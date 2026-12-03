@@ -8,7 +8,12 @@ from collections.abc import Mapping, Sequence
 from typing import ClassVar
 
 from mas.library.standard.lib.comm.capabilities import capability_set, read_capabilities
-from mas.library.standard.lib.comm.payload import INFORM_ASK_INTENTS, STEER_INTENT, steer_peer_sessions
+from mas.library.standard.lib.comm.payload import (
+    INFORM_ASK_INTENTS,
+    PUBLISH_INTENT,
+    STEER_INTENT,
+    steer_peer_sessions,
+)
 from mas.runtime.boundary.control.contract import ControlContract
 
 
@@ -16,7 +21,7 @@ class LocalLinkBase:
     """Steer sessions, honoured intents, and declared capability flags."""
 
     CAPABILITIES: ClassVar[dict[str, bool]] = capability_set(unicast=True)
-    HONOURED_SEND_INTENTS = INFORM_ASK_INTENTS
+    HONOURED_SEND_INTENTS = INFORM_ASK_INTENTS | {PUBLISH_INTENT}
 
     def __init__(
         self,

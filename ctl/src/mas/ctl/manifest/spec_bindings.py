@@ -195,36 +195,36 @@ def parse_loop(raw: Any) -> None:
         raise SpecBindingError(f"spec.loop: {name!r} is not a registered agent_loop plugin")
 
 
-_ACTIVATION_PARAMS = {
+_RECEIVE_PARAMS = {
     "when_busy": frozenset({"queue", "busy", "inject", "drop"}),
     "overflow": frozenset({"reject", "drop_oldest", "drop_newest"}),
     "merge": frozenset({"concat", "per_message", "latest"}),
 }
 
 
-def parse_activation(raw: Any) -> None:
-    """Validate ``spec.activation``: ``type`` names a registered activation plugin, ``params`` its arguments."""
+def parse_receive_api(raw: Any) -> None:
+    """Validate ``spec.communication.receive_api``: ``type`` names a registered plugin, ``params`` its arguments."""
     if raw is None:
         return
     if isinstance(raw, dict):
-        _reject_unknown_keys(raw, allowed=frozenset({"type", "params"}), field="spec.activation")
-    parse_contract_binding(raw, field="spec.activation")
+        _reject_unknown_keys(raw, allowed=frozenset({"type", "params"}), field="spec.communication.receive_api")
+    parse_contract_binding(raw, field="spec.communication.receive_api")
     name = (raw if isinstance(raw, str) else str(raw.get("type") or "")).strip()
     from mas.runtime.registry import get_registry
 
-    if get_registry().resolve_by_type("activation", name) is None:
-        raise SpecBindingError(f"spec.activation: {name!r} is not a registered activation plugin")
+    if get_registry().resolve_by_type("receive_api", name) is None:
+        raise SpecBindingError(f"spec.communication.receive_api: {name!r} is not a registered receive API plugin")
     params = raw.get("params") if isinstance(raw, dict) else None
     if not isinstance(params, dict):
         return
-    allowed_busy = _ACTIVATION_PARAMS["when_busy"]
-    info = get_registry().resolve_by_type("activation", name)
+    allowed_busy = _RECEIVE_PARAMS["when_busy"]
+    info = get_registry().resolve_by_type("receive_api", name)
     if info is not None:
         allowed_busy = getattr(info.load_class(), "when_busy_allowed", allowed_busy)
-    for key, allowed in _ACTIVATION_PARAMS.items():
+    for key, allowed in _RECEIVE_PARAMS.items():
         chosen = allowed_busy if key == "when_busy" else allowed
         if key in params and params[key] not in chosen:
-            raise SpecBindingError(f"spec.activation.params.{key}: unknown value {params[key]!r}")
+            raise SpecBindingError(f"spec.communication.receive_api.params.{key}: unknown value {params[key]!r}")
 
 
 def parse_execution(raw: Any) -> None:
@@ -344,8 +344,9 @@ def validate_agent_spec_bindings(spec: Any) -> None:
         parse_control(spec["control"])
     if "loop" in spec:
         parse_loop(spec["loop"])
-    if "activation" in spec:
-        parse_activation(spec["activation"])
+    communication = spec.get("communication")
+    if isinstance(communication, dict) and "receive_api" in communication:
+        parse_receive_api(communication["receive_api"])
     if "design_pattern" in spec:
         parse_design_pattern(spec["design_pattern"])
     if "context_manager" in spec:
@@ -364,8 +365,10 @@ def parse_spawn_subagent_params(raw: Any) -> dict[str, Any] | None:
     """
     if raw is None:
         return None
-    if not isinstance(raw, dict) or set(raw) - {"templates", "max_spawns", "max_depth"}:
-        raise SpecBindingError("spawn_subagent params must contain only templates, max_spawns, and max_depth")
+    if not isinstance(raw, dict) or set(raw) - {"templates", "max_spawns", "max_depth", "keep", "group"}:
+        raise SpecBindingError(
+            "spawn_subagent params must contain only templates, max_spawns, max_depth, keep, and group"
+        )
     templates = parse_subagent_templates(raw.get("templates"))
     if not templates:
         raise SpecBindingError("spawn_subagent params.templates must declare at least one template")

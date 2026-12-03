@@ -6,6 +6,7 @@ import socket
 import subprocess
 import sys
 import threading
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -370,7 +371,7 @@ def test_a2a_exposure_maps_protocol_identity_to_runtime_ids() -> None:
     def runtime_handler(
         prompt: str, *, turn_id: str | None = None, session_id: str | None = None, **kwargs: Any
     ) -> dict[str, str]:
-        calls.append((prompt, turn_id, session_id, kwargs))
+        calls.append((prompt, turn_id, session_id, {k: v for k, v in kwargs.items() if k != "notify"}))
         return {"text": "runtime response"}
 
     exposed_app = A2AExposure().build_app(
@@ -776,3 +777,99 @@ async def test_on_message_send_does_not_call_the_sdk_bool_flag() -> None:
     context = SimpleNamespace(requested_extensions=set())
     with patch.object(DefaultRequestHandler, "on_message_send", AsyncMock(return_value="ok")):
         assert await handler.on_message_send(params, context) == "ok"
+
+
+def test_a_note_sent_while_the_turn_runs_reaches_the_caller_before_the_answer() -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    events: list[object] = []
+
+    class _Queue:
+        async def enqueue_event(self, event: object) -> None:
+            events.append(event)
+
+    def handler(prompt: str, *, notify: object = None, **_: object) -> dict[str, str]:
+        notify("working on it")  # type: ignore[operator]
+        return {"text": f"done:{prompt}"}
+
+    context = SimpleNamespace(
+        task_id="t1",
+        context_id="c1",
+        current_task=None,
+        call_context=None,
+        message=None,
+        configuration=None,
+        get_user_input=lambda: "hi",
+    )
+    executor = MasLabAgentExecutor(handler)
+    asyncio.run(executor.execute(context, _Queue()))  # type: ignore[arg-type]
+    kinds = [type(event).__name__ for event in events]
+    assert kinds == ["Task", "TaskStatusUpdateEvent", "TaskStatusUpdateEvent"]
+    working, final = events[1], events[2]
+    assert "working on it" in str(working) and "done:hi" in str(final)
+    assert "TASK_STATE_COMPLETED" in str(final) and not executor._noted
+
+
+def test_a_note_reaches_a_real_sdk_caller_on_send_and_on_stream() -> None:
+    def handler(prompt: str, *, notify: object = None, **_: object) -> dict[str, str]:
+        notify("working on it")  # type: ignore[operator]
+        return {"text": f"done:{prompt}"}
+
+    app = build_app(
+        {
+            "name": "demo-agent",
+            "description": "Demo agent",
+            "url": "http://127.0.0.1:9003",
+            "version": "1.0.0",
+            "capabilities": {"streaming": True},
+            "defaultInputModes": ["text/plain"],
+            "defaultOutputModes": ["text/plain"],
+            "skills": [],
+        },
+        MasLabAgentExecutor(handler),
+    )
+    message = {"role": "ROLE_USER", "parts": [{"text": "hi"}], "messageId": "message-1"}
+    with TestClient(app) as client:
+        sent = client.post(
+            "/",
+            json={"jsonrpc": "2.0", "id": 1, "method": "SendMessage", "params": {"message": message}},
+            headers={"A2A-Version": "1.0"},
+        )
+        streamed = client.post(
+            "/",
+            json={
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "SendStreamingMessage",
+                "params": {"message": {**message, "messageId": "message-2"}},
+            },
+            headers={"A2A-Version": "1.0"},
+        )
+    assert sent.status_code == 200 and "done:hi" in sent.text and "error" not in sent.json()
+    assert streamed.status_code == 200
+    assert streamed.text.index("working on it") < streamed.text.index("done:hi")
+
+
+def test_a_resent_message_id_is_told_again_what_the_first_run_told_its_caller() -> None:
+    from library_ioa.plugins.a2a.exposure import A2AExposure
+
+    runs: list[str] = []
+
+    def handler(prompt: str, *, notify: object = None, **_: object) -> dict[str, str]:
+        runs.append(prompt)
+        notify("working on it")  # type: ignore[operator]
+        return {"text": "done"}
+
+    invoke = A2AExposure._adapt_runtime_handler(handler)
+    context = SimpleNamespace(
+        message=SimpleNamespace(message_id="m1", metadata={}),
+        call_context=None,
+        context_id="c1",
+        task_id="t1",
+        current_task=None,
+    )
+    heard: list[str] = []
+    first = invoke("hi", context=context, notify=heard.append)
+    again = invoke("hi", context=context, notify=heard.append)
+    assert runs == ["hi"] and first == again and heard == ["working on it", "working on it"]

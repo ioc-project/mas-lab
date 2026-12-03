@@ -7,10 +7,10 @@
 | Field | Value |
 |-------|--------|
 | **ID** | `hybrid` |
-| **Type** | `activation` |
-| **URN** | `mas.activation.hybrid` |
-| **Implementation** | `Hybrid` in `mas.library.standard.plugins.activation.hybrid` |
-| **Manifest** | `spec.activation: {type: hybrid, params: {...}}` on an Agent |
+| **Type** | `receive_api` |
+| **URN** | `mas.receive_api.hybrid` |
+| **Implementation** | `Hybrid` in `mas.library.standard.plugins.receive_api.hybrid` |
+| **Manifest** | `spec.communication.receive_api: {type: hybrid, params: {...}}` on an Agent |
 
 A delegation starts a turn, and so does a queued message that matches `channel`,
 `intent`, or a named field.
@@ -27,9 +27,10 @@ A delegation starts a turn, and so does a queued message that matches `channel`,
 
 ```yaml
 spec:
-  activation:
-    type: hybrid
-    params: {channel: alerts, intent: inform}
+  communication:
+    receive_api:
+      type: hybrid
+      params: {channel: alerts, intent: inform}
 ```
 
 [Inbox](../../../../../../../docs/references/inbox.md).

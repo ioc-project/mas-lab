@@ -20,7 +20,6 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Literal
 
-from mas.runtime.boundary.activation import Envelope
 from mas.runtime.boundary.control.contract import (
     QueueAt,
     QueueConflict,
@@ -28,6 +27,7 @@ from mas.runtime.boundary.control.contract import (
     QueueItemGone,
     QueueView,
 )
+from mas.runtime.boundary.receive_api import Envelope
 
 QueuedAction = Literal["turn", "steer"]
 

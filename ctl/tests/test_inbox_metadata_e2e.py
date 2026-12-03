@@ -15,8 +15,8 @@ from types import SimpleNamespace
 from typing import Any
 
 from library_ioa.plugins.slim.inbound import SlimInbound
-from mas.library.standard.lib.comm.activation_host import ActivationHost
 from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
+from mas.library.standard.lib.comm.receive_host import ReceiveHost
 from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
 from mas.library.standard.plugins.agentcomm.local_group import LocalGroupAgentComm, LocalGroupFabric
 from mas.runtime.boundary.agentcomm.protocol import SendContext, inbound_send
@@ -28,7 +28,7 @@ class _B:
     """B's side: the host, the turns it ran, and what each saw."""
 
     def __init__(self, agent: str = "b", session: str = "s1") -> None:
-        self.host = ActivationHost(SessionTurnMailbox(), open_sessions={session})
+        self.host = ReceiveHost(SessionTurnMailbox(), open_sessions={session})
         self.seen: list[dict[str, Any]] = []
         self.host.bind(agent, session, self._turn)
 
@@ -69,7 +69,7 @@ def test_local_group_turn_sees_sender_intent_and_id() -> None:
 
 
 class _SlimStub(SlimInbound):
-    def __init__(self, host: ActivationHost) -> None:
+    def __init__(self, host: ReceiveHost) -> None:
         self._host = host
         self._run_turn = lambda *a: "unused"
         self._serve_handler = None
@@ -121,7 +121,7 @@ def test_slim_group_message_enters_the_inbox_with_publish_intent_and_id() -> Non
         await asyncio.gather(*link._bridged)
 
     asyncio.run(go())
-    # the default activation does not start a turn for channel traffic: the item waits in the inbox
+    # the default receive API does not start a turn for channel traffic: the item waits in the inbox
     (item,) = b.host.mailbox.queue.pending("s1", agent_id="b")
     env = item.envelope
     assert (env.sender, env.intent, env.id, env.channel) == ("a", "publish", "g1", "room")
@@ -291,3 +291,82 @@ def test_slim_request_frame_carries_the_message_id_the_layer_fixed() -> None:
 
     asyncio.run(_Link()._asend_impl("acme/lab/mas/b", "hi", context=_ctx(message_id="m7")))
     assert [frame["id"] for frame in sent] == ["m7"]
+
+
+def test_each_caller_gets_only_what_the_agent_told_them_with_reply() -> None:
+    """Two callers on one served agent: ``reply`` goes to ``user:<caller>`` and comes back with that caller's answer."""
+    from unittest.mock import patch
+
+    from mas.ctl.executor.mas_session import make_workflow_send
+    from mas.ctl.executor.stacks import ChainHandles
+    from mas.runtime.boundary.agentcomm.protocol import bound_inbound
+
+    handles = ChainHandles()
+
+    async def fake_turn(self: Any, prompt: str, **kwargs: Any) -> Any:
+        who = kwargs["sender"]
+        handles.answer(f"user:{who}", "b", f"working for {who}")  # the agent's ``reply`` tool, mid-turn
+        handles.answer("user", "b", "for the run")  # a send to the run's own mailbox stays there
+        return SimpleNamespace(text=f"done {who}", awaiting_hitl=False)
+
+    materialized = SimpleNamespace(instances={"b": SimpleNamespace(driver=SimpleNamespace())}, bus=None)
+    send = make_workflow_send(materialized, display=None, verbose=0, session_id="s1", mailbox=handles.mailbox)
+    with (
+        patch("mas.ctl.session.controller.SessionController.arun_turn", fake_turn),
+        patch("mas.ctl.executor.mas_session.turn_failed", return_value=False),
+    ):
+        outs = []
+        for who in ("alice", "bob"):
+            with bound_inbound(sender=who, intent="task", session="s1", id=f"m-{who}"):
+                outs.append(asyncio.run(send("b", "hi")))
+    assert outs == ["working for alice\n\ndone alice", "working for bob\n\ndone bob"]
+    assert handles.answers == [("user", "b", "for the run"), ("user", "b", "for the run")]
+
+
+def test_a_served_agent_tells_its_caller_live_what_reply_said() -> None:
+    """The served handler lets ``reply`` reach the caller through ``notify`` while the turn runs; others wait."""
+    from unittest.mock import patch
+
+    from mas.ctl.session.exposure import make_runtime_handler
+    from mas.runtime.boundary.loop import LoopReply
+
+    delegation = SimpleNamespace(answers=None)
+    leaf = SimpleNamespace(delegation=delegation)
+    instance = SimpleNamespace(driver=SimpleNamespace(engine=leaf), conversation_factory=None)
+    manifest = {"spec": {"communication": {"send_api": ["reply"]}}}
+
+    def fake_run(self: Any, task: Any) -> LoopReply:
+        self._ensure_session(task.session_id)  # opens the conversation: the server wires ``reply`` to its mailbox
+        delegation.answers(f"user:{task.caller}", "w", f"working for {task.caller}")  # the ``reply`` tool
+        delegation.answers("user:other", "w", "not for the caller")
+        return LoopReply(text="done", context_id="c")
+
+    handle = make_runtime_handler(instance, manifest=manifest)
+    heard: list[str] = []
+    with (
+        patch("mas.ctl.session.loop.KernelLoop.run", fake_run),
+        patch("mas.ctl.session.manager.SessionManager.create"),
+        patch("mas.ctl.session.manager.SessionManager.get"),
+        patch("mas.ctl.session.controller.SessionController"),
+    ):
+        handle("hi", session_id="c", caller="alice", notify=heard.append)
+    assert heard == ["working for alice"]
+
+
+def test_a_caller_named_like_a_peer_is_refused_not_answered_as_that_peer() -> None:
+    import pytest
+    from mas.ctl.session.exposure import make_runtime_handler
+
+    manifest = {"spec": {"communication": {"peers": [{"id": "writer"}], "send_api": ["delegate_to", "reply"]}}}
+    handle = make_runtime_handler(SimpleNamespace(driver=SimpleNamespace(engine=None)), manifest=manifest)
+    with pytest.raises(PermissionError, match="named like a peer"):
+        handle("hi", session_id="c", caller="writer")
+    # without `reply` nothing answers a caller by name: a peer calling over A2A is let through
+    plain = {"spec": {"communication": {"peers": [{"id": "writer"}]}}}
+    handle = make_runtime_handler(SimpleNamespace(driver=SimpleNamespace(engine=None)), manifest=plain)
+    try:
+        handle("hi", session_id="c", caller="writer")
+    except PermissionError:  # pragma: no cover
+        raise AssertionError("a verified peer was refused") from None
+    except Exception:
+        pass  # the stub instance cannot run a turn

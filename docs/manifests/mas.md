@@ -83,6 +83,8 @@ No fields are required; an empty `spec: {}` is valid.
 | `agents` | array | `[]` | Short-form agent references or inline Agent definitions. Same effect as `agency.agents` on a base manifest. In a MAS overlay, `spec.patch.agents` accepts per-agent patches or `$op` collection operations. |
 | `workflow` | object | — | Entry point and delegation graph. See [`Workflow`](#workflow). |
 | `topology` | object | — | Who may reach whom, as a named shape. See [`Topology`](#topology). |
+| `send_api` | array | — | What the model gets of `send`: rows `{type, agents, ...params}`. See [Send API](#send-api). |
+| `receive_api` | array | — | What happens to a message that arrives, per agent: rows `{type, agents, params}`; the first row naming an agent is used, the agent's own `communication.receive_api` wins. See [Send API](#send-api). |
 | `transport` | object | — | Communication protocol config (not read at run time in this release). See [`Transport`](#transport). |
 | `framework` | object | — | Framework surface adapter. See [`Framework`](#framework). |
 | `tools_ref` | `string` \| null | `null` | MAS-level logical tool-set name (lowercase id, no paths or extensions) for an infra `ToolRegistry`. Validated only; this release does not load tools from it. Declare tools on each agent's `spec.tools`. |
@@ -357,6 +359,20 @@ A shape instead of a list of links. `kind` names an installed `topology` plugin 
 
 A topology says who can reach whom and in which direction. It never says who owns a task, who decides or when to stop.
 
+### Send API
+
+`spec.send_api` lists the send APIs the agents get (what the model sees of `send`: tools `delegate_to_<id>`, `send`, `send_to_<id>`, `list_addresses`; see [Send API](agent.md#send-api)). A row is `{type, agents, ...params}`: `agents` (names or `*` patterns, default every agent) says who gets it, the other keys are the plugin's parameters (`to`, `intents`, `name`, `roster`). mas-ctl writes the result into each agent's `communication.send_api`. An agent's own list replaces the rows that apply to it; `"$add"` in its list keeps them, at that position. With no row, a MAS with `topology` gives `send` (plus `delegate_to` to agents with `delegates_to` links) and one without keeps `delegate_to`.
+
+An agent has one receive API, so `spec.receive_api` rows are not merged: an agent's own `communication.receive_api` wins, else the first row whose `agents` names it (`receive_api: [{type: inbox, agents: [guest*]}]`). An overlay agent patch may set `communication.send_api` and `communication.receive_api` on one agent.
+
+```yaml
+spec:
+  topology: {kind: star, params: {hub: editor}}
+  send_api:
+    - {type: send, agents: [editor], intents: [task, publish]}
+    - {type: roster, agents: [editor]}
+```
+
 ```yaml
 spec:
   agency:
@@ -372,9 +388,9 @@ Change `count` and the same topology covers any size. Name agents and groups, no
 
 | `kind` | Channels | `params` | Groups it publishes | Entry |
 | --- | --- | --- | --- | --- |
-| `full_mesh` | every pair of agents, both ways | none | none | none |
+| `full_mesh` | every pair of agents, both ways | `group` (a name: publish every agent under it, so one send reaches all the others; default none) | that group, when named | none |
 | `star` | the hub reaches each other agent | `hub` (default: first agent), `directed` (default `true`; `false` lets leaves answer) | `hub`, `leaves` | the hub |
-| `ring` | each agent to its two neighbours, the last joined to the first | `directed` (default `false`; `true` makes a one-way loop: each agent reaches only the next) | none | none |
+| `ring` | each agent to its two neighbours, the last joined to the first | `directed` (default `false`; `true` makes a one-way loop: each agent reaches only the next) | none | the first |
 | `pipeline` | a path, each agent hands over to the next | `order` (default: roster order), `directed` (default `true`) | `first`, `last` | the first |
 | `custom` | the pairs you list | `links` (`[from, to]` pairs), `directed` (default `false`) | none | none |
 
@@ -383,7 +399,7 @@ A shape with no parameter is one line: `topology: ring`.
 Rules:
 
 - An unknown `params` key, a `directed` that is not `true` or `false`, a parameter that does not fit the roster (a `hub` that is not an agent), an empty roster and an unknown `kind` are errors that `mas-ctl validate` reports.
-- The groups a shape publishes (`hub`, `leaves`, `first`, `last`) are names for selecting agents, nothing more: not a shared channel and not a conversation. In a `star`, `leaves` names the leaf agents, and the leaves cannot reach each other. A published group cannot share an id with an agent or differ from a group of the same name in `spec.agency.groups`. Use them wherever a selector takes a group id, such as a Control or Flavour `agents:`.
+- The groups a shape publishes (`hub`, `leaves`, `first`, `last`, and `all` for a `full_mesh` with `group: all`) are names for selecting agents, nothing more: not a shared channel and not a conversation. In a `star`, `leaves` names the leaf agents, and the leaves cannot reach each other. A published group cannot share an id with an agent or differ from a group of the same name in `spec.agency.groups`. Use them wherever a selector takes a group id, such as a Control or Flavour `agents:`.
 - An overlay that sets `topology` replaces it whole, so a sweep over shapes is one overlay value per shape.
 - Expanding twice gives the same result.
 - Write a new shape by subclassing `mas.library.standard.lib.topology.Topology` (set `kind` and `allowed`, return the channels from `channels`; `groups` and `entry` are optional) and registering it under type `topology` in a `library.yaml`.
