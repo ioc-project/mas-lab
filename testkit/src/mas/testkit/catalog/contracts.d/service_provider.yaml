@@ -1,0 +1,19 @@
+spec:
+  kinds:
+    service:
+      category: service
+      resource: one kind of service the ctl service engine runs (a process, a compose project), started, probed and stopped
+      contract: mas.ctl.service.spec:ServiceProvider
+      machine: state
+      slots: []
+      checks: service_provider
+      kit: {module: service_provider, subject: ServiceProviderSubject, kernel: ["pkg:mas.ctl.service"]}
+      properties:
+        - {id: refuses_unrunnable, class: safety, tier: sanity, severity: medium, composes: true, invariants: [SP-01], statement: "prepare refuses a spec with nothing to run, before anything starts."}
+        - {id: built_without_arguments, class: structure, tier: sanity, severity: low, composes: true, invariants: [SP-02], statement: "A provider is made with no constructor arguments, as the plugin registry makes it."}
+        - {id: becomes_healthy, class: liveness, tier: contract, severity: high, composes: true, invariants: [SP-03], statement: "After start, health becomes true for a service with an HTTP health URL."}
+        - {id: status_follows_life, class: safety, tier: contract, severity: medium, composes: true, invariants: [SP-04], statement: "status is true while the service runs and false after stop."}
+        - {id: stop_idempotent, class: resilience, tier: contract, severity: medium, composes: true, invariants: [SP-05], statement: "stop twice does not raise, and each stop returns a bool (True when it had to be forced)."}
+        - {id: stop_whole_group, class: isolation, tier: contract, severity: high, composes: true, invariants: [SP-06], statement: "stop ends the whole process group, so no child of the service is left running."}
+        - {id: early_exit_raised, class: liveness, tier: invariant, severity: high, composes: true, invariants: [SP-07], statement: "A service that exits before it is ready makes health raise EarlyExit, so a caller never waits out the timeout on a dead process."}
+        - {id: no_leak, class: security, tier: contract, severity: high, composes: true, invariants: [SP-08], statement: "A secret in the service's environment is never written to its log file or to an error text."}

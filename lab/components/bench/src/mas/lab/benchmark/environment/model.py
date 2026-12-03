@@ -213,7 +213,7 @@ def compile_fixture(raw: Mapping[str, Any]) -> FixtureSpec:
     env_mode = str(raw.get("env_mode") or "inherit").strip().lower()
     if env_mode not in {"inherit", "minimal"}:
         raise ValueError(f"fixture {name!r}: env_mode must be inherit or minimal, got {raw.get('env_mode')!r}")
-    from mas.lab.benchmark.environment.declared_env import compile_env
+    from mas.ctl.service.env import compile_env
 
     env = compile_env(raw.get("env") or {}, where=f"fixture {name!r}")
     passthrough = raw.get("passthrough") or ()

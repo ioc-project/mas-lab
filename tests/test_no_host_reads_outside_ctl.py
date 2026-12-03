@@ -33,8 +33,7 @@ _STEPS = "library-lab/src/mas/library/lab/steps/"
 # A path ending in ``/`` lists a whole directory.
 SPAWNS = {
     "testkit/src/mas/testkit/ctl/": "test support: runs a command in the developer's own shell",
-    f"{_LAB}benchmark/environment/fixtures.py": "_fixture_env filters the CLI's child_env(lab=True) base",
-    f"{_LAB}benchmark/service_manager.py": "_compose_env: child_env plus the service's own declared env",
+    "ctl/src/mas/ctl/service/providers.py": "build_env's CHILD_KEYS of the caller's base env, plus its own env",
     f"{_CTRL}jobs.py": "run_job's env is child_env(..., lab=True), built by submit",
     f"{_STEPS}environment/shell_action.py": "the CHILD_KEYS of the CLI's child_env base",
     "library-skills/src/sandbox/runner.py": "the sandbox process's own _SAFE_ENV_KEYS allowlist",
@@ -92,7 +91,7 @@ HTTP_SENDERS = {
     f"{_LAB}benchmark/pipeline/ws.py": "the demo UI's own stream token",
     f"{_CTRL}ui_stream/auth.py": "the demo UI's own ingest token",
     f"{_CTRL}ui_stream/replay_cli.py": "ingest_headers() of ui_stream/auth.py",
-    f"{_LAB}benchmark/environment/fixtures.py": "loopback fixture clock push, Content-Type only",
+    "ctl/src/mas/ctl/service/engine.py": "loopback service clock push, Content-Type only",
     "lab/components/core/src/mas/lab/connections.py": "the local MAS Lab API, Content-Type only",
     "lab/components/core/src/mas/lab/tools/experiment_designer_tools.py": "a localhost API, Content-Type only",
     f"{_STEPS}environment/http_call.py": "a loopback or allow-listed URL, Content-Type and declared headers",

@@ -76,8 +76,24 @@ leader (`start_new_session`). Stop = SIGTERM to the group, wait
 `stop_grace_s`, then SIGKILL. Pidfiles live under
 `<output>/.environment/fixtures/<scope-key>/`. Two runs that both declare
 `scope: run` get two processes, even when the fixture name is the same.
-A leftover whose command digest still matches is reaped on the next
-`benchmark run`.
+A run stops its services when it ends: at a normal exit, after an uncaught
+error, on Ctrl-C, and on SIGTERM or SIGHUP (`keep_running` is for the end of a
+level, so those go too when the process ends). A kill (SIGKILL, a power cut)
+cannot be caught: its services stay up, and the next `benchmark run` reaps them
+when it starts, or you do it by hand (below). A record names the run that
+started it (`owner_pid`); while that run is alive its services are not leftovers
+for another run. A leftover process whose command digest still matches is
+killed; a compose project is taken down by its name (`docker compose -p
+<project> down`), and its record stays if docker will not do it. That covers the
+processes of pipeline services too (their records are under the `.services`
+scope, and the older `<output>/.services/<name>.pid` records are still read
+for one release).
+
+```bash
+mas-ctl service list results/my-experiment            # what is recorded, and whether it still runs
+mas-ctl service reap results/my-experiment            # stop the leftovers of runs that are gone
+mas-ctl service reap results/my-experiment --force db # also a service whose run is still going
+```
 
 The fixture library reads no environment variable itself: `mas-lab benchmark run` sends the lab child allowlist of its shell with the run (`fixture_env`; it is not shown in the worker listing). A process fixture gets that allowlist (`PATH`, `HOME`, locale, temp dirs, `TERM`, the CA and proxy variables, and a few `XDG_*`, `MAS_*` and Python variables), plus its declared `env` and `passthrough`; every other host variable stays out. `env: {NAME: value}` sets one; a value may be `{secret: NAME}`, revealed into this fixture's environment only when it starts. `passthrough: [NAME]` copies one key that is in the allowlist. `env_mode: minimal` narrows the base: only `PATH`, `HOME`, `LANG`, `LC_*`, `TMPDIR`, `TERM`, `USER`, `TZ` and `SYSTEMROOT` come along, plus `passthrough` and `env`. Health and clock probes and `http_call` to a loopback host never go through a proxy from
 the environment (`http_proxy`). `health.path` and `clock.path` get a leading slash if written
@@ -111,7 +127,10 @@ in-process. Both are required.
 `service_start` uses the same batch-scoped ServiceManager as `service_stop`.
 A process service is stopped at the end of its level unless
 `keep_running: true`. That pair is pipeline infra, not an environment
-fixture.
+fixture. Both run on the same service engine as the fixtures: one pidfile
+layout, the output of a process service in `fixture.log` next to its pidfile,
+one reaper. A `kind: service` fixture finds its `infra/<name>.yaml` the way
+`service_start` does: the experiment's `infra/` folder, then the workspace's.
 
 A fixture named `scripted-model` is also bound as LLMProxy `openai-direct`
 for that run (`api_base` the loopback `/v1`, keyless: `api_key` names the optional secret `lab`, allowed

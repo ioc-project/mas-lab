@@ -12,7 +12,8 @@ import time
 from pathlib import Path
 
 import pytest
-from mas.lab.benchmark.environment.fixtures import FixtureRegistry, command_digest, reap_stale_fixtures
+from mas.ctl.service.procs import command_digest
+from mas.lab.benchmark.environment.fixtures import FixtureRegistry, reap_stale_fixtures
 from mas.lab.benchmark.environment.model import compile_fixture
 
 SERVER = textwrap.dedent(

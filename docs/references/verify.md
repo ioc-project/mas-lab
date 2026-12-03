@@ -162,6 +162,7 @@ properties a spec can be guaranteed (checked by an invariant) and gaps (named, w
 | `secret_generator` | 7 (GE-01 to GE-07) | 6 | 0 | the value of a secret that mas-ctl writes into the file store when it is missing |
 | `secret_store` | 13 (SS-01 to SS-13) | 12 | 0 | the values behind the secret refs of a manifest |
 | `send_api` | 11 (SN-01 to SN-11) | 8 | 0 | the tools an agent is given to send and delegate to other agents, restricted to the peers |
+| `service` | 8 (SP-01 to SP-08) | 8 | 0 | one kind of service the ctl service engine runs (a process, a compose project), started, p |
 | `skill_catalog` | 10 (KC-01 to KC-10) | 10 | 0 | the list of skills the model is told it may activate (name and when-to-use only) |
 | `skill_impl` | 16 (KI-01 to KI-16) | 11 | 0 | the engine that finds, activates, reads and runs the skills |
 | `skill_shell` | 13 (KS-01 to KS-13) | 9 | 0 | the tool that runs a script or a command launcher of a skill |

@@ -105,6 +105,7 @@ def test_capture_and_apply_round_trip_for_a_spawned_worker() -> None:
 
 
 def test_service_children_start_from_the_host_environment() -> None:
+    from mas.ctl.service.env import build_env
     from mas.lab.benchmark import service_manager as sm
     from mas.runtime import hostenv
 
@@ -114,7 +115,7 @@ def test_service_children_start_from_the_host_environment() -> None:
             # Allowlist (PATH) plus declared extras. KEEP and overlay keys stay out.
             mgr = sm.ServiceManager(Path("/nonexistent/services.yaml"))
             svc = sm.ServiceDef(name="s", env={"A": "b"})
-            assert mgr._compose_env(svc) == {"PATH": "/bin", "A": "b"}
+            assert build_env(mgr._spec(svc), mgr.base_env) == {"PATH": "/bin", "A": "b"}
     finally:
         hostenv.install(os.environ)
 

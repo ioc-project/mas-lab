@@ -424,6 +424,13 @@ mas-ctl identity describe desk-badge mas.yaml --infra-ref infra/identity.yaml
 reads facts from a scheme that has no `describe`. An agent that holds a record but has no `identity-gate` in its governance
 is a warning, and an error with `--require-gate`. See [Identity](../references/identity.md).
 
+### `mas-ctl service`
+
+`mas-ctl service list [OUTPUT_DIR]` shows the services a run recorded under its output folder: a process (pid, running or
+gone), a compose project, and the run that started it. `mas-ctl service reap [OUTPUT_DIR] [NAMES…] [--force]` stops what
+a run that is gone left behind; `--force` also stops services of a run still going. A run stops its own services when
+it ends, on a signal or an error; this is for a run that was killed. See [Environment](../manifests/environment.md).
+
 ### `mas-ctl control`
 
 `control` attaches to a running `chat` or `serve` session by its session id. The session id is the A2A `contextId`, printed when the session starts.

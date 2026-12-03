@@ -466,11 +466,11 @@ def test_clock_push_is_scoped_to_this_run(tmp_path: Path) -> None:
 def test_stop_group_never_signals_own_group() -> None:
     import os
 
-    from mas.lab.benchmark.environment.fixtures import _stop_group
+    from mas.ctl.service.procs import stop_group
 
-    assert _stop_group(os.getpgrp(), 0.1) is False
-    assert _stop_group(0, 0.1) is False
-    assert _stop_group(1, 0.1) is False
+    assert stop_group(os.getpgrp(), 0.1) is False
+    assert stop_group(0, 0.1) is False
+    assert stop_group(1, 0.1) is False
     assert asyncio  # keep import used for the loop-bound steps above
 
 
@@ -521,6 +521,7 @@ def test_published_checkpoint_is_whole_or_absent(tmp_path: Path) -> None:
 
 
 def test_service_stop_does_not_signal_a_recycled_pid(tmp_path: Path) -> None:
+    from mas.ctl.service.pidfiles import write_pidfile
     from mas.lab.benchmark.service_manager import ServiceManager
 
     services = tmp_path / "services.yaml"
@@ -528,13 +529,13 @@ def test_service_stop_does_not_signal_a_recycled_pid(tmp_path: Path) -> None:
     bystander = subprocess.Popen(["sleep", "32"], start_new_session=True)
     try:
         mgr = ServiceManager(services, template_vars={"output_dir": str(tmp_path)})
-        svc = mgr._services["svc"]
+        pidfile = mgr._engine().root / ".services" / "svc.json"
         # A stale record that now names an unrelated live process.
-        mgr._write_pidfile(svc, bystander.pid)
-        assert mgr._process_stop(svc) is True
+        write_pidfile(pidfile, name="svc", pid=bystander.pid, pgid=bystander.pid, command=("sleep", "31"))
+        assert mgr.stop("svc") is True
         time.sleep(0.2)
         assert bystander.poll() is None
-        assert not mgr._pidfile(svc).exists()
+        assert not pidfile.exists()
     finally:
         bystander.kill()
         bystander.wait()
@@ -676,11 +677,14 @@ def test_pidfile_stays_where_it_was_written_when_the_output_dir_changes(tmp_path
     services.write_text("services:\n  svc:\n    backend: process\n    command: [sleep, '33']\n", encoding="utf-8")
     first, second = tmp_path / "first", tmp_path / "second"
     mgr = ServiceManager(services, template_vars={"output_dir": str(first)})
-    svc = mgr._services["svc"]
-    mgr._write_pidfile(svc, 999999)
-    written = mgr._pidfile(svc)
+    assert mgr.start("svc")
+    written = mgr._handles["svc"].pidfile
     mgr._template_vars["output_dir"] = str(second)
-    assert mgr._pidfile(svc) == written and written.parent.parent == first
+    try:
+        assert written.is_file() and first in written.parents and mgr._handles["svc"].pidfile == written
+    finally:
+        assert mgr.stop("svc")
+    assert not written.exists()
 
 
 def test_editing_a_fixture_script_changes_the_run_digest(tmp_path: Path) -> None:
@@ -984,12 +988,12 @@ def test_fixture_does_not_inherit_secrets_from_our_environment(monkeypatch) -> N
 
 
 def test_scope_keys_cannot_escape_the_fixture_directory(tmp_path: Path) -> None:
-    from mas.lab.benchmark.environment.fixtures import _safe_scope
+    from mas.ctl.service.procs import safe_scope
 
     for hostile in ("../../etc", "a/../../b", "/abs/path", "x/./y"):
-        safe = _safe_scope(hostile)
+        safe = safe_scope(hostile)
         assert ".." not in safe.split("/") and not safe.startswith("/")
-    assert _safe_scope("scenario/item1/r1") == "scenario/item1/r1"
+    assert safe_scope("scenario/item1/r1") == "scenario/item1/r1"
     reg = _registry(tmp_path)
     spec = compile_fixture({"name": "svc", "command": ["sleep", "36"]})
     reg.start(spec, scope_key="../../escape")
@@ -1155,22 +1159,23 @@ def test_reopening_an_open_or_unknown_stream_is_a_no_op() -> None:
 
 
 def test_same_command_ignores_the_resolved_program_name() -> None:
-    from mas.lab.benchmark.environment.fixtures import _same_command
+    from mas.ctl.service.procs import same_command
 
     rec = ("python3", "fixtures/issuer.py", "--port", "58895")
     live = ["/opt/homebrew/Frameworks/Python.app/Contents/MacOS/Python", "fixtures/issuer.py", "--port", "58895"]
-    assert _same_command(live, rec)
-    assert not _same_command([live[0], "fixtures/issuer.py", "--port", "1"], rec)  # other arguments
-    assert not _same_command(["/usr/bin/vim", "notes.txt"], rec)
-    assert _same_command(["/bin/sleep"], ("sleep",)) and not _same_command(["/bin/cat"], ("sleep",))
-    assert not _same_command([], rec) and not _same_command(live, ())
+    assert same_command(live, rec)
+    assert not same_command([live[0], "fixtures/issuer.py", "--port", "1"], rec)  # other arguments
+    assert not same_command(["/usr/bin/vim", "notes.txt"], rec)
+    assert same_command(["/bin/sleep"], ("sleep",)) and not same_command(["/bin/cat"], ("sleep",))
+    assert not same_command([], rec) and not same_command(live, ())
 
 
 def test_an_orphan_started_through_python3_is_reaped_after_the_runner_dies(tmp_path: Path) -> None:
     """A hard kill of the runner leaves its fixtures running; the next batch must reap them."""
     import json
 
-    from mas.lab.benchmark.environment.fixtures import command_digest, reap_stale_fixtures
+    from mas.ctl.service.procs import command_digest
+    from mas.lab.benchmark.environment.fixtures import reap_stale_fixtures
 
     command = ("python3", "-c", "import time; time.sleep(41)", "orphan-marker")
     proc = subprocess.Popen(list(command), start_new_session=True)
@@ -1189,10 +1194,10 @@ def test_an_orphan_started_through_python3_is_reaped_after_the_runner_dies(tmp_p
             ),
             encoding="utf-8",
         )
-        from mas.lab.benchmark.environment.fixtures import _command_of
+        from mas.ctl.service.procs import command_of
 
         deadline = time.monotonic() + 10
-        while "orphan-marker" not in " ".join(_command_of(proc.pid)) and time.monotonic() < deadline:
+        while "orphan-marker" not in " ".join(command_of(proc.pid)) and time.monotonic() < deadline:
             time.sleep(0.05)  # until the child has exec'd: before that ps shows our own command line
         assert reap_stale_fixtures(tmp_path) == ["orphan"]
         assert proc.wait(timeout=5) is not None
