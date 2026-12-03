@@ -244,9 +244,10 @@ practical examples.
 
 ### Memory
 
-| Class                  | Full module path                                      | Library            |
-| ---------------------- | ----------------------------------------------------- | ------------------ |
-| `SemanticMemoryPlugin` | `mas.library.standard.plugins.memory.memory_semantic` | `library-standard` |
+| Class                   | Full module path                                      | Library            |
+| ----------------------- | ----------------------------------------------------- | ------------------ |
+| `GoodMemMemoryProvider` | `mas.library.standard.plugins.memory.goodmem`         | `library-standard` |
+| `SemanticMemoryPlugin`  | `mas.library.standard.plugins.memory.memory_semantic` | `library-standard` |
 
 ### Observability
 
@@ -449,6 +450,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `GeminiLLMProvider`                     | llm_provider         | `library-standard`  |
 | `GeminiLLMProvider`                     | layer                | `library-standard`  |
 | `GitWorktreeRelatedState`               | related_state        | `library-standard`  |
+| `GoodMemMemoryProvider`                 | memory               | `library-standard`  |
 | `GroqLLMProvider`                       | llm_provider         | `library-standard`  |
 | `GroqLLMProvider`                       | layer                | `library-standard`  |
 | `HardeningProfilePlugin`                | governance           | `library-standard`  |

@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-
 from mas.runtime.driver.instance import RuntimeInstance
 
 logger = logging.getLogger(__name__)
@@ -20,6 +19,14 @@ logger = logging.getLogger(__name__)
 class MemorySeed:
     key: str
     content: str
+    source: str = ""
+
+    def as_payload(self) -> dict[str, str]:
+        """Build a write payload, leaving an unspecified source to the backend."""
+        payload = {"key": self.key, "content": self.content}
+        if self.source:
+            payload["source"] = self.source
+        return payload
 
 
 class MemorySeedLoader:
@@ -41,15 +48,10 @@ class MemorySeedLoader:
         out: list[MemorySeed] = []
         for entry in entries:
             if isinstance(entry, dict):
-                key = str(
-                    entry.get("key")
-                    or entry.get("id")
-                    or entry.get("source")
-                    or "seed"
-                )
+                key = str(entry.get("key") or entry.get("id") or entry.get("source") or "seed")
                 content = str(entry.get("content") or entry.get("text") or "")
                 if content:
-                    out.append(MemorySeed(key=key, content=content))
+                    out.append(MemorySeed(key=key, content=content, source=str(entry.get("source") or "")))
         return out
 
 
@@ -76,11 +78,18 @@ def index_seeds_in_semantic_memory(
     *,
     agent_id: str = "default",
     db_path: str | None = None,
+    memory: Any = None,
 ) -> None:
     """Index memory_seed entries into the registered semantic memory plugin."""
     if not seeds:
         return
+    from mas.library.standard.plugins.memory.goodmem import goodmem_from_config
     from mas.runtime.registry import get_registry
+
+    remote = goodmem_from_config(memory)
+    if remote is not None:
+        remote.write_many(seed.as_payload() for seed in seeds)
+        return
 
     try:
         mem_cls = get_registry().resolve_by_type("memory", "semantic")

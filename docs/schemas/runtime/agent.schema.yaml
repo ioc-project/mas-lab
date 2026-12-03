@@ -361,6 +361,10 @@ properties:
                 type: boolean
                 description: "Master switch.  false = no memory plugins loaded."
                 default: true
+              seed_in_context:
+                type: boolean
+                default: true
+                description: Also include memory seeds in the prompt. Set false for tool-only retrieval.
 
               types:
                 type: array
@@ -381,7 +385,7 @@ properties:
                     backend:
                       type: string
                       description: >
-                        Backend implementation: in-memory | file | sqlite-vec | redis | remote_tool.
+                        Backend implementation: in-memory | file | sqlite-vec | redis | remote_tool | goodmem.
                       default: "in-memory"
                     params:
                       $ref: "./fragments/memory-backend-params.schema.yaml"

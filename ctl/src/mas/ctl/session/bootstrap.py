@@ -402,11 +402,14 @@ def instantiate_runtime(
         from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryConfig
 
         instance.working_memory = WorkingMemoryConfig(persistent=bool(working_memory_spec.get("persistent", True)))
-    apply_memory_seeds(instance, seeds)
+    memory_config = spec.get("memory")
+    seed_in_context = not isinstance(memory_config, dict) or memory_config.get("seed_in_context", True)
+    if seed_in_context:
+        apply_memory_seeds(instance, seeds)
     if seeds and options.agent_manifest:
         from mas.ctl.adapters.memory_seed import index_seeds_in_semantic_memory
 
-        index_seeds_in_semantic_memory(seeds, agent_id=agent_id)
+        index_seeds_in_semantic_memory(seeds, agent_id=agent_id, memory=memory_config)
 
     if options.checkpoint_path:
         path = Path(options.checkpoint_path)
@@ -422,7 +425,7 @@ def instantiate_runtime(
             store = InMemoryCheckpointStore()
         else:
             store = reader
-        if getattr(reader, "memory_seeds", None):
+        if seed_in_context and getattr(reader, "memory_seeds", None):
             apply_memory_seeds(
                 instance,
                 [MemorySeed(key=r["key"], content=r["content"]) for r in reader.memory_seeds],

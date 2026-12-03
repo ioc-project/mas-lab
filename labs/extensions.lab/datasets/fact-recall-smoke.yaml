@@ -25,6 +25,7 @@ metadata:
 spec:
   items:
   - id: k0_q01
+    expected_facts: []
     inputs:
       user: 'What is the train fare from Celestia to Verdantia on a Monday morning?
 
@@ -35,6 +36,7 @@ spec:
         '
     group: k0
   - id: k0_q02
+    expected_facts: []
     inputs:
       user: 'Is there a direct flight route between Verdantia and Maritima?
 
@@ -45,6 +47,7 @@ spec:
         '
     group: k0
   - id: k1_q04
+    expected_facts: [f004]
     inputs:
       user: 'What is my daily travel budget?
 
@@ -55,6 +58,7 @@ spec:
         '
     group: k1
   - id: k1_q05
+    expected_facts: [f005]
     inputs:
       user: 'What type of activities do I prefer when travelling?
 
@@ -65,6 +69,7 @@ spec:
         '
     group: k1
   - id: k1_q08
+    expected_facts: [f008]
     inputs:
       user: 'What meal preference do I have when flying?
 
@@ -75,6 +80,7 @@ spec:
         '
     group: k1
   - id: k2_q01
+    expected_facts: [f004, f005]
     inputs:
       user: 'Given my budget and interests, which paid museum in Celestia should I prioritise on a half-day visit?
 
@@ -85,6 +91,7 @@ spec:
         '
     group: k2
   - id: k2_q05
+    expected_facts: [f008, f015]
     inputs:
       user: 'What should the airline be told about my food preferences for the next long-haul flight?
 
@@ -96,6 +103,7 @@ spec:
         '
     group: k2
   - id: k2_q06
+    expected_facts: [f009, f010]
     inputs:
       user: 'When I book my next flight and train combo, what loyalty number and seat preference should I specify?
 
@@ -106,6 +114,7 @@ spec:
         '
     group: k2
   - id: k2_q04
+    expected_facts: [f003, f014]
     inputs:
       user: 'Based on my Tokyo stay and general accommodation preference, what type of hotel should I book for my next trip
         to Kyoto?
@@ -117,6 +126,7 @@ spec:
         '
     group: k2
   - id: k3_q06
+    expected_facts: [f009, f018, f019]
     inputs:
       user: 'When booking my next flight, what loyalty program, insurance, and payment method should I use?
 
