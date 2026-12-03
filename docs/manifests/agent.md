@@ -73,7 +73,7 @@ Extension properties (`x-*`) are allowed and ignored by the runtime.
 | `context` | `object` | no | — | Named chunks injected into the system prompt. You choose the keys (`role`, `intent`, ...). See [`ContextChunk`](#contextchunk). |
 | `params` | `object` | no | `{}` | Free-form string key/value params forwarded to infra middleware. The kernel does not consume them. |
 | `models` | `ModelEntry[]` | no | `[]` | Preferred models for this agent. See [`ModelEntry`](#modelentry). |
-| `communication` | object | no | — | Next hops: `peers` is a list of ids or `{id, enabled, delegate}` (`delegate: false` keeps a peer reachable with no `delegate_to_<id>` tool). mas-ctl writes it from the MAS workflow, or you write it for an agent run alone; the Flavour binds each peer to infra. See [Delegation](#delegation). |
+| `communication` | object | no | — | What the agent says to and hears from others. `send_api` and `receive_api` pick the plugins for the two halves ([Send API](#send-api), [Receive API](#receive-api)). Next hops: `peers` is a list of ids or `{id, enabled, delegate}` (`delegate: false` keeps a peer reachable with no `delegate_to_<id>` tool). mas-ctl writes it from the MAS workflow, or you write it for an agent run alone; the Flavour binds each peer to infra. See [Delegation](#delegation). |
 | `design_pattern` | object \| null | no | `react` | Reasoning strategy. See [`DesignPattern`](#designpattern). |
 | `context_manager` | object | no | `summarising` | Keeps history inside the context window (the model's maximum input size). See [`ContextManager`](#contextmanager). |
 | `assembler` | string \| object \| null | no | `assembler` | Builds the LLM `messages[]` from context. |
@@ -90,7 +90,6 @@ Extension properties (`x-*`) are allowed and ignored by the runtime.
 | `hitl_contract` | string \| object | no | `registry` | Human-in-the-loop (HITL) approval plugin. A plugin binding: a name or `{type, ref, params}`. An instance from the embedding host overrides it, which keeps interactive CLI adapters working. Shipped: `registry`, `auto_resolve`. |
 | `user_io_contract` | string \| object | no | `registry` | Plugin that sends progress updates to the user. The host overrides it the same way as `hitl_contract`. |
 | `loop` | string \| object | no | the kernel main loop | Who runs this agent's tasks: an `agent_loop` plugin binding, a name or `{type, params}`. Named, a task goes to that loop instead of the kernel loop, for example `a2a-harness` (a remote A2A agent) or `stdio-harness` (a command on stdin and stdout). MAS Lab keeps the boundary (transports, identity, Controls, observability); what the harness does inside is its own. See [Agent loop](../references/agent-loop.md). |
-| `activation` | string \| object | no | `on-delegation` | What wakes this agent's design pattern: an `activation` plugin binding, a name or `{type, params}`. Compile fills `{type: on-delegation, params: {when_busy: queue}}` when the key is absent. `inbox` wakes on a waiting message; `hybrid` adds a filter; `tool` lets the model read the inbox (`when_busy` is `queue` only). See [Inbox](../references/inbox.md). |
 | `llm` | `LlmBinding` | no | `{}` | **Deprecated** engine overrides (model, temperature, ...). Prefer `spec.models[]`. See [`LlmBinding`](#llmbinding). |
 | `budget` | object | no | `{}` | **Deprecated.** Call-count ceilings the engine still enforces; use the `budget` governance plugin in a Control. See [`Budget`](#budget). |
 | `control` | `ControlBinding` | no | `{}` | **Deprecated.** `retry` and `circuit_breaker` still apply and move to the infra pipeline; `budget` and `rate_limiter` are read by nothing. See [`ControlBinding`](#controlbinding). |
@@ -453,7 +452,13 @@ anything (`gt`, `gte`, `lt`, `lte` are false). `in` and `not_in` take a list.
 braces and all), `{add: n}`, `{append: x}`, or `{extend: list, as: item_template}`.
 Variable names the engine fills in (`task`, `out`, `last`, `steps`, `state`,
 `elapsed`, `transcript`, `transcript_rows`, `signal`, `item`, `agent`, `error`,
-`regions`) cannot be used in `vars`.
+`regions`, `inbound`) cannot be used in `vars`.
+
+**The message that started the turn.** `{inbound.sender}`, `{inbound.intent}`, `{inbound.id}`,
+`{inbound.channel}` and `{inbound.fields.<name>}` (dots in a field name become `_`:
+`x.ring.token` is `fields.x_ring_token`) are filled from what the link recorded, empty for a
+turn the user started. A `run: tool` state with `tool: send` publishes to a group or a peer
+without a model call.
 
 **Templates.** `{name}` fills in a variable, `{out.text}` a path. A string that
 is exactly one placeholder keeps the value's type (a list stays a list); inside
@@ -963,11 +968,56 @@ Delegation means one agent hands a task to a peer through a tool call. In a MAS,
 
 A peer is declared in `spec.communication.peers`, which mas-ctl compiles from the MAS workflow ([what each agent receives](mas.md#what-each-agent-receives)). The running spec can mark a declared peer unavailable (`enabled: false`); the model is then not offered its tool and governance blocks a call to it as *unavailable*. A peer that is not declared is blocked as *undeclared*.
 
+#### Send API
+
+`send` is one call for Python, patterns and plugins. A **send API** is what the model gets of it as tools: a plugin (type `send_api`) listed in `spec.communication.send_api`, each a name or `{type, ...params}`. The api lists tools from the agent's *address view*: the peers it declares that are available now, and the groups it can address (its neighbors). A tool offers only addresses of that view.
+
+| SendApi | Tools | Intent |
+|---------|-------|--------|
+| `delegate_to` (default) | one `delegate_to_<id>` per peer | always `task`: the peer runs the work in a context of its own and answers |
+| `send` | one `send(to, message, intent)` whose `to` is any peer or group of the view | chosen by the model among `intents` (default `task`, `inform`, `publish`; the whole vocabulary is `task`, `ask`, `inform`, `steer`, `publish`) |
+| `send_to` | one `send_to_<id>` per address of the view: the model picks a tool, never an address | fixed by `intent` (default `task`) |
+| `roster` | `list_addresses(match?)`: the addresses you can send to now, with their descriptions | none: it sends nothing |
+| `reply` | `reply(message)`: answer the sender of the message that started the turn, with no address; works from any turn, also one nobody waits for; needs no peer | `publish` to the sender (a peer, or the user's mailbox) |
+
+`reply` is how a run that spans several turns reports its result. Sockets are *bound* or *unbound*: a bound one fixes the address, so the model writes none (`delegate_to_<id>` and `send_to_<id>` name the peer, `reply` is bound to the sender of the message that started the turn, and a `send` over a view of one address is bound to it and its `to` is optional); an unbound one (`send` over several addresses) takes `to`. A `send` with no `to` over several addresses is refused. `reply` answers a peer over its own link; a sender that is not a peer is a user of a multiparty channel and is answered in the run's mailbox at `user:<sender>`; a turn no message started answers `user`. `mas-ctl run-mas` prints the mailbox when the run ends, after the inboxes have emptied, in the order it was said (`[user:<id>]` before the text for a named user). A design pattern can send to `user` too (`run: tool`, `tool: send`, `to: user`).
+
+Every entry takes `to`: the addresses it offers, names or `*` patterns (`to: [team, "reviewer*"]`); absent, all of the view. `send` also takes `name` (the tool name, default `send`; two `send` entries need two names) and `roster` (`inline`, the default, lists the addresses in the tool description; `none` leaves the list out, for a large MAS, and the model reads it with a `roster` entry). Several entries can be listed, each restricted to some addresses, intents or tool names.
+
+```yaml
+spec:
+  communication:
+    send_api:
+      - {type: send, to: [team], intents: [publish], name: tell}
+      - {type: send_to, to: ["reviewer*"]}
+      - {type: send, roster: none}
+      - roster
+```
+
+With no `send_api` the agent gets `delegate_to`, and none when `behavior.delegation_style` is `none`. In a MAS that declares `spec.topology` the default is `send` (and `delegate_to` for an agent that has `delegates_to` links, which is deprecated). `send_api: []` offers the model no tool. A send API is checked when the MAS is compiled: an unknown name or a parameter it does not read is refused. The intent travels with the message and the receiving agent's receive API plugin acts on it: the vocabulary is `task`, `ask`, `inform`, `steer` and `publish`. With the default receive API a `task` or `ask` runs a turn and answers, an `inform` runs one when the agent is idle and waits in the inbox when it is busy, a `publish` always waits in the inbox, and a `steer` joins the running turn.
+
+A MAS can give send APIs to its agents in one place: `spec.send_api`, rows `{type, agents, ...params}` (see [MAS](mas.md#send-api)). An agent's own list replaces the rows that apply to it; `"$add"` in the list keeps them at that position.
+
+#### Subagents are addresses
+
+`create_subagent(template, task)` runs a template for one turn and removes it. With `keep: true` on the `subagents` plugin it takes optional arguments:
+
+| Argument | Effect |
+|----------|--------|
+| `keep` | keep the subagent alive after its turn; the result states its address |
+| `name` | the address is `<you>-<name>`; absent, an id is generated (`<you>-<template>-<n>`) and returned in the result. Implies `keep` |
+| `group` | the group a kept subagent joins; absent, the manifest's `group` setting of the `subagents` plugin (default `subagents`) |
+| `background` | return at once; the answer arrives in your inbox as a `publish` from the subagent. Implies `keep` |
+
+A kept subagent is in your address view and in its group, so it appears in `list_addresses`, gets a `delegate_to_<id>` or `send_to_<id>` tool or answers `send(to=id)` like a peer, and sending to the group reaches every member. Sending to it continues its conversation; `stop_subagent(id)` releases it (and cancels a background run) and ends the subagents it keeps itself. When the run ends every kept subagent is ended the same way. Spawn count and depth budgets apply as before. Addresses of kept subagents need the MAS communication stack (`mas-ctl run-mas`).
+
+#### Receive API
+
+The receiving half is a plugin too (type `receive_api`, `spec.communication.receive_api`, a name or `{type, params}`). It decides what happens to each message that arrives, as one action of a closed set: `drop`, `decline`, `queue` (at the head, the tail or an index), `start` a turn (in a new context, or in the one the plugin found by id), `steer` the running turn or `forward` to another agent. The intent of the message is advisory: the plugin may follow it or not. Absent, compile fills `{type: on-delegation, params: {when_busy: queue}}`: a call starts a turn, a second call waits in the inbox instead of failing busy. Installed: `on-delegation`, `inbox` (a waiting message starts a turn), `priority` (`inbox` with a queue ordered by `x.priority`), `hybrid` (on-delegation plus a filter), `tool` (the model reads the inbox; `when_busy` is `queue` only) and `forward` (a dispatcher without a model). See [Inbox](../references/inbox.md).
+
 #### Sending to a group
 
-A pattern or a Python `send` call can name a **group** instead of one peer. The group is resolved when the send happens, from the running spec: a member that is not a declared peer, or that was taken away (`enabled: false`), is skipped. A group cannot have the name of an agent or of one of its peers (`mas-ctl` refuses it). The model is not offered a group: `delegate_to_<id>` stays one tool per peer.
-
-The `post` tool of an agent with an inbox uses the same list. `mas-ctl` writes `communication.groups` from `spec.agency.groups`, the `count` groups and the groups a topology publishes: every group whose members are all the agent's peers, and every group the agent is a member of. A send to a group name reaches the members that are its peers. `post(group, text)` puts one `publish` item, with the agent as sender, in the inbox of every other member of a group the agent belongs to; a group the agent is not a member of, or that is not in its `communication.groups`, is refused as not declared.
+A pattern or a Python `send` call can name a **group** instead of one peer. The group is resolved when the send happens, from the running spec: a member that is not a declared peer, or that was taken away (`enabled: false`), is skipped. A group cannot have the name of an agent or of one of its peers (`mas-ctl` refuses it). `delegate_to_<id>` stays one tool per peer; the `send` send API ([above](#send-api)) offers the groups to the model. `mas-ctl` writes `communication.groups` from `spec.agency.groups`, the `count` groups and the groups a topology publishes: every group whose members are all the agent's peers, and every group the agent is a member of. A send to a group name reaches the members that are its peers. With intent `publish` the message is queued in each member's inbox and no turn waits for it.
 
 ```yaml
 spec:
@@ -975,7 +1025,7 @@ spec:
     peers: [worker-1, worker-2, worker-3]
     groups: {worker: [worker-1, worker-2, worker-3]}   # written by mas-ctl: groups it reaches whole or belongs to
     address:                                           # this sender's policy, per group
-      worker: round_robin                              # or {kind: round_robin, params: {}, seed: 0}
+      worker: round_robin                              # or {kind: round_robin, params: {}, seed: 0, deadline_s: 30}
 ```
 
 `address` names a `comm_pattern` plugin, per group. The policy is the sender's: one group can be broadcast to by one agent and given to one member at a time by another. Default `all`.
@@ -985,7 +1035,7 @@ spec:
 | `all` | every member |
 | `round_robin` | one member per send, in turn: the n-th send to the group in the session goes to member `n mod size`. The count is part of the checkpoint, so a restored run goes on where it was. |
 
-The reply is one `[member] reply` line per member that received the send, in group order, also for one member. A member whose send fails gives `[member] [send] failed: ...`. If the send is cancelled, the sender stops waiting for the other members; a message the inbox already admitted keeps its turn to the end. `address` that names no installed pattern, or has a `params` that is not a mapping or a `seed` that is not an integer, is an error in `mas-ctl`, and a `[send] group ...: ...` reply at send time.
+A group **task** returns one line per member of the expected set (the members the policy picks), in group order, so the caller always knows who answered and who did not: `[member] <reply>`; `[member] dropped` (its receive API dropped it); `[member] [send] declined: <reason>` (its receive API declined); `[member] [send] no answer within Ns` (the policy's `deadline_s` passed; no deadline when absent); `[member] [send] failed: ...`. Channel-style delivery that cannot tell who received the message is `publish`, which needs no answer. If the send is cancelled, the sender stops waiting for the other members; a message the inbox already admitted keeps its turn to the end. `address` that names no installed pattern, has a `params` that is not a mapping, a `seed` that is not an integer or a `deadline_s` that is not a positive number, is an error in `mas-ctl`, and a `[send] group ...: ...` reply at send time.
 
 A pattern is a pure function of the group, the key (`context_id`, else the message), the seed and the count of sends so far. To write one, subclass `CommPattern` from `mas.library.standard.lib.comm_pattern`, set `kind` and `allowed` (the parameters it reads), return a `Selection` from `choose`, and register it as a `comm_pattern` in your library's `library.yaml`.
 

@@ -15,8 +15,8 @@ from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
 from mas.library.standard.plugins.agentcomm.local_group import LocalGroupAgentComm, LocalGroupFabric
 from mas.library.standard.plugins.agentcomm.stack import StackAgentComm
 from mas.library.standard.plugins.system_tools.send import SendTool
-from mas.runtime.boundary.activation import Envelope
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext, bound_session
+from mas.runtime.boundary.receive_api import Envelope
 
 
 class _RunTurn:

@@ -73,7 +73,7 @@ def test_semantic_memory_copies_no_row_until_a_checkpoint(monkeypatch: pytest.Mo
 
 
 def test_an_envelope_round_trips_exactly_through_json() -> None:
-    from mas.runtime.boundary.activation import Envelope
+    from mas.runtime.boundary.receive_api import Envelope
 
     envelope = Envelope(
         id="00000001",
@@ -90,7 +90,7 @@ def test_an_envelope_round_trips_exactly_through_json() -> None:
 
 
 def test_credential_headers_never_reach_a_checkpoint() -> None:
-    from mas.runtime.boundary.activation import Envelope
+    from mas.runtime.boundary.receive_api import Envelope
 
     envelope = Envelope(
         id="1",

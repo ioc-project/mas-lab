@@ -58,7 +58,7 @@ def test_enrich_entry_agent_compiles_its_own_peers(tmp_path: Path):
         mas_config=mas,
         mas_base_dir=tmp_path,
     )
-    tools = openai_tools(enriched, agent_id="entry")
+    tools = openai_tools(enriched, agent_id="entry", delegation=engine.delegation)
     by_name_generic = {t["function"]["name"]: t for t in tools}
     assert by_name_generic["delegate_to_alpha"]["function"]["description"].startswith(
         "Delegate a sub-task to agent alpha."
@@ -67,6 +67,7 @@ def test_enrich_entry_agent_compiles_its_own_peers(tmp_path: Path):
         enriched,
         agent_id="entry",
         peer_descriptions=engine.delegation_peer_descriptions,
+        delegation=engine.delegation,
     )
     by_name = {t["function"]["name"]: t for t in tools}
     assert "delegate_to_alpha" in by_name
@@ -235,7 +236,7 @@ async def test_a_pattern_on_a_non_entry_agent_calls_its_own_peers():
         entry_agent_id="flights",
     )
     assert engine.delegation is not None
-    names = {t["function"]["name"] for t in openai_tools(manifest, agent_id="flights")}
+    names = {t["function"]["name"] for t in openai_tools(manifest, agent_id="flights", delegation=engine.delegation)}
     assert names == {"delegate_to_hotels"}
     assert delegation_targets(manifest, agent_id="flights") == ["hotels"]
     assert (

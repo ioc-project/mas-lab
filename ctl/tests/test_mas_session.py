@@ -318,7 +318,8 @@ def test_prepare_delegation_entry_session_uses_the_library_default_link(tmp_path
                         entry_manifest=entry_manifest,
                     )
 
-    assert created == [("agent_comm", None)]
+    # the entry agent's receive API is bound too, so a message sent back to it starts a turn
+    assert created == [("agent_comm", None), ("receive_api", {"type": "on-delegation", "params": {}})]
     assert wired_comms == [probe]
 
 

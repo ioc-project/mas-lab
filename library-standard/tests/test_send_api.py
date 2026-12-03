@@ -1,0 +1,208 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+"""Send API: the tools the model gets for ``send``, built from the agent's address view."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
+from mas.library.standard.plugins.send_api.builtin import DelegateTo, Reply, Send
+from mas.library.standard.plugins.system_tools.send import SendTool
+from mas.runtime.boundary.agentcomm.routing import AgentCommRoute
+from mas.runtime.boundary.send_api import (
+    AddressView,
+    Call,
+    SendApiError,
+    build_send_api,
+    neighbors,
+    parse_send_api,
+)
+
+
+def _manifest(**spec: Any) -> dict[str, Any]:
+    communication = {"peers": ["b", "c"], "groups": {"team": ["b", "c", "x"], "solo": ["x"]}}
+    communication.update(spec.pop("communication", {}))
+    return {"metadata": {"name": "a"}, "spec": {"communication": communication, **spec}}
+
+
+def test_without_surfaces_the_agent_gets_delegate_to_unless_delegation_is_off() -> None:
+    assert parse_send_api({}) == [("delegate_to", {})]
+    assert parse_send_api({"behavior": {"delegation_style": "none"}}) == []
+
+
+def test_surfaces_are_names_or_typed_rows() -> None:
+    spec = {"communication": {"send_api": ["delegate_to", {"type": "send", "intents": ["task"]}]}}
+    assert parse_send_api(spec) == [("delegate_to", {}), ("send", {"intents": ["task"]})]
+    assert [type(s) for s in build_send_api(spec)] == [DelegateTo, Send]
+
+
+@pytest.mark.parametrize("bad", ["send", [3], [{"intents": []}], [""], [{"type": ""}]])
+def test_a_malformed_surface_list_is_refused(bad: object) -> None:
+    with pytest.raises(SendApiError):
+        parse_send_api({"communication": {"send_api": bad}})
+
+
+def test_an_unknown_surface_and_a_parameter_it_does_not_read_are_refused() -> None:
+    with pytest.raises(SendApiError, match="not an installed send_api"):
+        build_send_api({"communication": {"send_api": ["nope"]}})
+    with pytest.raises(SendApiError, match="unknown parameter"):
+        build_send_api({"communication": {"send_api": [{"type": "delegate_to", "x": 1}]}})
+    with pytest.raises(SendApiError, match="intents"):
+        build_send_api({"communication": {"send_api": [{"type": "send", "intents": ["shout"]}]}})
+
+
+def test_the_view_holds_available_peers_and_the_groups_made_of_peers() -> None:
+    manifest = _manifest(communication={"peers": ["b", "c", {"id": "d", "enabled": False}]})
+    view = neighbors(manifest, agent_id="a", descriptions={"b": "the b agent"})
+    assert view.peers == ("b", "c")  # d is declared but taken away
+    assert dict(view.groups) == {"team": ("b", "c")}  # x is no peer; a group left with no peer is dropped
+    assert view.addresses == ("b", "c", "team")
+    assert view.descriptions == {"b": "the b agent"}
+
+
+def test_send_offers_one_tool_whose_address_is_any_peer_or_group() -> None:
+    view = neighbors(_manifest(), agent_id="a", descriptions={"b": "numbers"})
+    (tool,) = Send({}).tools(view, _manifest())
+    props = tool["parameters"]["properties"]
+    assert tool["name"] == "send" and props["to"]["enum"] == ["b", "c", "team"]
+    assert props["intent"]["enum"] == ["task", "inform", "publish"]
+    assert "b: numbers" in tool["description"]
+    assert tool["semantics"]["subject_arg"] == "to"
+    assert Send({}).tools(AddressView(), None) == []  # nobody to address, no tool
+
+
+def test_send_resolves_a_call_and_refuses_what_it_does_not_offer() -> None:
+    send = Send({"intents": ["task", "publish"]})
+    assert send.resolve("send", {"to": "team", "message": " hi "}) == Call("team", "hi", "task")
+    assert send.resolve("send", {"to": "b", "message": "x", "intent": "PUBLISH"}) == Call("b", "x", "publish")
+    assert "not offered" in str(send.resolve("send", {"to": "b", "message": "x", "intent": "inform"}))
+    assert "must be a string" in str(send.resolve("send", {"to": "b", "message": 3}))
+    assert send.owns("send") and not send.owns("delegate_to_b")
+
+
+def test_delegate_to_is_one_tool_per_peer_and_the_intent_is_a_task() -> None:
+    manifest = _manifest()
+    view = neighbors(manifest, agent_id="a")
+    assert [t["name"] for t in DelegateTo({}).tools(view, manifest)] == ["delegate_to_b", "delegate_to_c"]
+    api = DelegateTo({})
+    assert api.resolve("delegate_to_b", {"task": " go "}) == Call("b", "go", "task")
+    assert "not allowed" in str(api.resolve("delegate_to_b", {"task": "x", "intent": "publish"}))
+    assert "must be a string" in str(api.resolve("delegate_to_b", {"task": 1}))
+    assert api.owns("delegate_to_b") and not api.owns("send")
+
+
+def _run(agent: str, task: str, *_: object) -> str:
+    return f"ok:{agent}:{task}"
+
+
+def test_the_send_tool_lists_what_its_surfaces_offer() -> None:
+    manifest = _manifest()
+    both = SendTool(
+        allowed_peers=["b", "c"], apis=build_send_api({"communication": {"send_api": ["delegate_to", "send"]}})
+    )
+    assert [t["function"]["name"] for t in both.collect_openai_tools(manifest, agent_id="a")] == [
+        "delegate_to_b",
+        "delegate_to_c",
+        "send",
+    ]
+    only_send = SendTool(allowed_peers=["b", "c"], apis=[Send({})])
+    assert [t["function"]["name"] for t in only_send.collect_openai_tools(manifest, agent_id="a")] == ["send"]
+    assert only_send.offers("send") and not only_send.offers("delegate_to_b")
+    assert SendTool(allowed_peers=["b"]).offers("delegate_to_b")  # no api wired: the default one
+    hidden = SendTool(allowed_peers=["b"], apis=[])  # delegation_style none: the model gets no tool ...
+    assert hidden.collect_openai_tools(manifest, agent_id="a") == []
+    assert hidden.claims("delegate_to_b")  # ... and a pattern still calls the peer
+
+
+async def test_a_call_of_the_send_tool_delivers_to_the_address_it_names() -> None:
+    tool = SendTool(comm=LocalAgentComm(_run), allowed_peers=["b"], apis=[Send({})])
+    assert await tool.acall_delegate_tool("send", {"to": "b", "message": "hi"}) == "ok:b:hi"
+    assert await tool.acall_delegate_tool("send", {"to": "b", "message": "hi", "intent": "publish"}) == "delivered"
+    assert "not offered" in await tool.acall_delegate_tool("send", {"to": "b", "message": "hi", "intent": "steer"})
+
+
+async def test_an_address_outside_the_view_is_refused_whatever_the_model_writes() -> None:
+    tool = SendTool(comm=LocalAgentComm(_run), allowed_peers=["b"], apis=[Send({})])
+    assert "not an address" in await tool.acall_delegate_tool("send", {"to": "zed", "message": "hi"})
+
+    class _Ctx:
+        agent_id = "a"
+        manifest = _manifest()
+        agent_comm = None
+
+    assert await tool.acall_delegate_tool("send", {"to": "b", "message": "hi"}, ctx=_Ctx()) == "ok:b:hi"
+    assert "not an address" in await tool.acall_delegate_tool("send", {"to": "zed", "message": "hi"}, ctx=_Ctx())
+
+
+def test_the_default_receive_follows_the_intent_of_a_publish() -> None:
+    """A published message is queued for the agent; no turn runs for it."""
+    from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
+    from mas.library.standard.lib.comm.message import message_envelope
+    from mas.library.standard.lib.comm.receive_host import ReceiveHost
+
+    ran: list[str] = []
+    host = ReceiveHost(SessionTurnMailbox(), server=True)
+    host.bind("b", "s1", lambda text: ran.append(text) or text)
+    env, _ = message_envelope(sender="a", recipient="b", body="news", session="s1", intent="publish")
+    host.put(env)
+    assert ran == [] and [i.envelope.body for i in host.mailbox.queue.pending("s1", agent_id="b")] == ["news"]
+
+
+async def test_a_group_task_reports_each_member_as_a_reply_a_drop_a_decline_a_failure_or_no_answer() -> None:
+    import asyncio
+
+    from mas.library.standard.lib.comm.group_send import GroupSend
+    from mas.runtime.boundary.agentcomm.protocol import Declined
+
+    async def send_one(member: str) -> str:
+        if member == "c":
+            raise RuntimeError("down")
+        if member == "d":
+            raise Declined("desk is closed")
+        if member == "e":
+            await asyncio.sleep(5)
+        return "dropped" if member == "b" else f"done by {member}"
+
+    spec = {"communication": {"address": {"team": {"kind": "all", "deadline_s": 0.05}}}}
+    out = await GroupSend().send("team", ["a", "b", "c", "d", "e"], spec, send_one, key="k")
+    assert out.splitlines() == [
+        "[a] done by a",
+        "[b] dropped",
+        "[c] [send] failed: down",
+        "[d] [send] declined: desk is closed",
+        "[e] [send] no answer within 0.05s",
+    ]
+    assert "no available member" in await GroupSend().send("team", [], {}, send_one, key="k")
+    bad = {"communication": {"address": {"team": {"kind": "all", "deadline_s": -1}}}}
+    assert "deadline_s" in await GroupSend().send("team", ["a"], bad, send_one, key="k")
+
+
+async def test_a_busy_peer_keeps_its_old_error_text() -> None:
+    from mas.runtime.boundary.agentcomm.protocol import PeerBusy
+
+    def _busy(*_a: Any, **_k: Any) -> str:
+        raise PeerBusy("b")
+
+    tool = SendTool(comm=LocalAgentComm(_busy), allowed_peers=["b"])
+    out = await tool.acall_delegate_tool("delegate_to_b", {"task": "hi"})
+    assert out.endswith("failed: peer 'b' is busy"), out
+
+
+async def test_reply_to_an_agent_outside_the_view_is_the_run_user_not_user_colon_agent() -> None:
+    from mas.runtime.boundary.agentcomm.protocol import bound_inbound
+
+    answers: list[tuple[str, str]] = []
+    comm = LocalAgentComm(_run)
+    tool = SendTool(
+        comm=comm,
+        routes={"c": AgentCommRoute("c", "local", comm)},
+        allowed_peers=["b"],
+        apis=[Reply({})],
+    )
+    tool.answers = lambda to, sender, text: answers.append((to, text))
+    with bound_inbound(sender="c", intent="publish"):
+        out = await tool.acall_delegate_tool("reply", {"message": "back"})
+    assert out == "delivered"
+    assert answers == [("user", "back")]

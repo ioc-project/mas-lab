@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,8 +20,13 @@ from mas.ctl.executor.stacks import ChainHandles, chain_links
 from mas.ctl.infra.identities import agency_ids, agency_row_id, has_chain, peers_of
 from mas.ctl.infra.identities import entry_agent_id as entry_agent_id
 from mas.ctl.infra.resolve import application_endpoint_is_used
-from mas.ctl.manifest.mas_agent_merge import enrich_entry_agent_for_delegation, wire_entry_engine_delegation
+from mas.ctl.manifest.mas_agent_merge import (
+    enrich_entry_agent_for_delegation,
+    has_standalone_send_api,
+    wire_entry_engine_delegation,
+)
 from mas.ctl.session.controller import ConversationConfig, SessionController
+from mas.ctl.session.user_mailbox import UserMailbox
 from mas.ctl.ui.turn_result import turn_failed, turn_failure_message
 from mas.library.standard.lib.stack.handle import RunTurnFn as RunTurnFn
 from mas.runtime.agent_defaults import default_pattern_plugin_id
@@ -68,15 +74,23 @@ def _session_comm(
     )
 
 
-def _bind_activation(materialized: MaterializedMas, agent_id: str, manifest: dict[str, Any], session_id: str) -> None:
-    """The activation plugin the agent spec names, and a worker when that plugin wakes on enqueue."""
+def _bind_receive(
+    materialized: MaterializedMas,
+    agent_id: str,
+    manifest: dict[str, Any],
+    session_id: str,
+    run_turn: RunTurnFn | None = None,
+) -> None:
+    """The receive API plugin the agent spec names, and a worker when that plugin wakes on enqueue."""
     handles = materialized.stack_handles
+    if run_turn is not None and handles.run_turn is None:
+        handles.inbox_host(agent_id, run_turn, session_id)  # the entry agent's turn is known before any link asks
     if handles.run_turn is None:
         return
     host = handles.host_of(agent_id)
-    from mas.ctl.session.activation import activation_from_spec
+    from mas.ctl.session.receive_api import receive_from_spec
 
-    plugin = activation_from_spec(manifest)
+    plugin = receive_from_spec(manifest)
     host.set_plugin(agent_id, plugin)
     if getattr(plugin, "wakes_on_enqueue", False):
         host.start_worker(agent_id, session_id)
@@ -182,7 +196,10 @@ def open_single_agent_chains(
     if not has_chain(resolved) and not direct:
         return handles
     run_turn = make_workflow_send(
-        SimpleNamespace(instances={agent_id: instance}, bus=None), display=display, verbose=verbose
+        SimpleNamespace(instances={agent_id: instance}, bus=None),
+        display=display,
+        verbose=verbose,
+        mailbox=handles.mailbox,
     )
     try:
         comms = open_session_comm(
@@ -215,6 +232,7 @@ def open_single_agent_chains(
                 entry_agent_id=agent_id,
                 routes=routes,
                 peers=reachable,
+                answers=handles.answer,
             )
     except Exception:
         handles.close()
@@ -405,6 +423,7 @@ def prepare_delegation_entry_session(
         trace_engine=trace_engine,
         trace_summary=trace_summary,
         trace_color=trace_color,
+        mailbox=materialized.stack_handles.mailbox,
     )
     comms = _session_comm(
         materialized, registry, run_turn=run_turn, local_ids=[entry_id], session_id=resolved_session_id
@@ -420,9 +439,25 @@ def prepare_delegation_entry_session(
         mas_base_dir=materialized.mas_base_dir,
         routes=comms.chain_routes.get(entry_id),
         peers=peers or None,
+        answers=materialized.stack_handles.answer,
     )
+    # the entry agent has a receive API too: a message sent back to it starts a turn
+    _bind_receive(materialized, entry_id, enriched, resolved_session_id, run_turn)
     from mas.ctl.executor.subagent_spawner import wire_subagent_spawning
 
+    def deliver(recipient: str, sender: str, text: str) -> None:
+        """A background subagent's answer: a ``publish`` in the parent's inbox."""
+        import time
+        import uuid
+
+        from mas.runtime.boundary.receive_api import Envelope
+
+        env = Envelope(
+            uuid.uuid4().hex, resolved_session_id, sender, recipient, time.time(), text, {"intent": "publish"}
+        )
+        materialized.stack_handles.host_of(recipient).put(env)
+
+    materialized.materialized.deliver = deliver
     wire_subagent_spawning(
         getattr(instance.driver, "engine", None),
         materialized=materialized.materialized,
@@ -502,6 +537,7 @@ def wire_peer_delegation(
         trace_engine=trace_engine,
         trace_summary=trace_summary,
         trace_color=trace_color,
+        mailbox=materialized.stack_handles.mailbox,
     )
     spec = compose.mas_config.get("spec") or compose.mas_config
     agency_agents = (spec.get("agency") or {}).get("agents") or []
@@ -603,9 +639,9 @@ def wire_peer_delegation(
             parent_spec=compose.mas_config,
             entry_id=entry_id,
         )
-        _bind_activation(materialized, agent_id, enriched, session_id)
+        _bind_receive(materialized, agent_id, enriched, session_id)
         peers = reachable_peers(enriched, agent_id=agent_id)
-        if not peers:
+        if not peers and not has_standalone_send_api(enriched):
             continue
         wire_entry_engine_delegation(
             getattr(getattr(instance, "driver", None), "engine", None),
@@ -617,6 +653,7 @@ def wire_peer_delegation(
             mas_base_dir=materialized.mas_base_dir,
             routes=routes_for(agent_id),
             peers=peers,
+            answers=materialized.stack_handles.answer,
         )
         wired.add(agent_id)
         newly_wired.append(agent_id)
@@ -636,8 +673,12 @@ def make_workflow_send(
     trace_engine: bool = False,
     trace_summary: bool = False,
     trace_color: bool = False,
+    mailbox: UserMailbox | None = None,
 ) -> RunTurnFn:
     """Run one agent turn inside a multi-agent workflow (sequential or delegation).
+
+    With a ``mailbox``, what the agent says to the sender of the message that started the turn (``reply``, a user of a
+    channel at ``user:<sender>``) is collected while the turn runs and goes back in front of its answer.
 
     The returned coroutine function holds mutable routing state and is **not reentrant**; use one per
     workflow run.
@@ -731,15 +772,21 @@ def make_workflow_send(
         # What the link received is what the turn starts from: sender, intent and id come from the item the
         # inbox host bound, never from the text.
         item = inbound_send()
-        result = await controller.arun_turn(
-            prompt,
-            turn_id=turn_id,
-            parent_call_id=parent_call_id,
-            upstream_correlation_id=delegate_correlation_id or None,
-            sender=item.sender if item is not None else "",
-            intent=item.intent if item is not None else "",
-            message_id=item.id if item is not None else "",
-        )
+        who = item.sender if item is not None else ""
+        told: list[str] = []
+        # only a caller that waits for the answer (a ``task``) gets it with the answer; otherwise the run's mailbox
+        waits = mailbox is not None and bool(who) and item is not None and item.intent == "task"
+        listening = mailbox.listen(f"user:{who}", told.append) if waits else nullcontext()
+        with listening:
+            result = await controller.arun_turn(
+                prompt,
+                turn_id=turn_id,
+                parent_call_id=parent_call_id,
+                upstream_correlation_id=delegate_correlation_id or None,
+                sender=item.sender if item is not None else "",
+                intent=item.intent if item is not None else "",
+                message_id=item.id if item is not None else "",
+            )
         if controller.obs_recorder is not None:
             from mas.ctl.session.controller import close_observability
 
@@ -755,6 +802,6 @@ def make_workflow_send(
             if registry.has_pending(state["session_id"], agent_id):
                 state.setdefault("pending_hitl_agents", set()).add(agent_id)
 
-        return result.text
+        return "\n\n".join([*told, result.text]) if told else result.text
 
     return send

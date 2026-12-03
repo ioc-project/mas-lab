@@ -73,7 +73,7 @@ class CommPattern:
 
 
 def parse_policy(raw: Any) -> tuple[str, dict[str, Any], int]:
-    """``(kind, params, seed)`` from an address policy: a pattern name or ``{kind, params, seed}``.
+    """``(kind, params, seed)`` from an address policy: a pattern name or ``{kind, params, seed, deadline_s}``.
 
     Raises :class:`CommPatternError` for anything else, so a bad manifest fails the same way in mas-ctl and at
     send time.
@@ -82,16 +82,29 @@ def parse_policy(raw: Any) -> tuple[str, dict[str, Any], int]:
         return "all", {}, 0
     if isinstance(raw, str):
         if not raw.strip():
-            raise CommPatternError("an address policy is a communication pattern name or {kind, params, seed}")
+            raise CommPatternError(
+                "an address policy is a communication pattern name or {kind, params, seed, deadline_s}"
+            )
         return raw.strip(), {}, 0
     if not isinstance(raw, Mapping) or not isinstance(raw.get("kind"), str) or not raw["kind"].strip():
-        raise CommPatternError("an address policy is a communication pattern name or {kind, params, seed}")
+        raise CommPatternError("an address policy is a communication pattern name or {kind, params, seed, deadline_s}")
     params, seed = raw.get("params") or {}, raw.get("seed", 0)
+    policy_deadline(raw)
     if not isinstance(params, Mapping):
         raise CommPatternError(f"address params must be a mapping, got {type(params).__name__}")
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise CommPatternError(f"address seed must be an integer, got {seed!r}")
     return raw["kind"].strip(), dict(params), seed
+
+
+def policy_deadline(raw: Any) -> float | None:
+    """Seconds a group ``task`` waits for its members, from ``deadline_s`` of an address policy; None: no deadline."""
+    value = raw.get("deadline_s") if isinstance(raw, Mapping) else None
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        raise CommPatternError(f"address deadline_s must be a positive number, got {value!r}")
+    return float(value)
 
 
 def build_pattern(raw: Any) -> tuple[CommPattern, int]:

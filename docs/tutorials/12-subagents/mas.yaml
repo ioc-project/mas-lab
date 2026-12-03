@@ -1,0 +1,18 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+apiVersion: mas/v1
+kind: MAS
+
+metadata:
+  name: bounded-review
+  version: "0.1.0"
+
+intent:
+  summary: >
+    One agent that keeps a named reviewer alive, continues it by sending to its address, and stops it.
+
+spec:
+  agency:
+    agents:
+      - id: bounded-reviewer
+        ref: agent.yaml

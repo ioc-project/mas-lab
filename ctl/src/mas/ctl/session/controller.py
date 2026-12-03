@@ -641,18 +641,22 @@ class SessionController:
         self._setup_exchange_tracing()
         queued_source = self._queued_source
         queued_actor = self._queued_actor
-        trace = await self.instance.arun_user_text(
-            text,
-            turn_id=tid,
-            parent_call_id=parent_call_id,
-            session_id=self.session_id,
-            upstream_correlation_id=upstream_correlation_id,
-            source=queued_source,
-            sender=sender or queued_actor,
-            intent=intent or ("steer" if queued_source == "peer" else ""),
-            message_id=message_id,
-            content=content,
-        )
+        from mas.runtime.boundary.agentcomm.protocol import bound_wait_path, current_wait_path
+
+        # a user turn waits like a served one: a call that comes back to this agent is a circular wait
+        with bound_wait_path(current_wait_path() or (self.agent_id,)):
+            trace = await self.instance.arun_user_text(
+                text,
+                turn_id=tid,
+                parent_call_id=parent_call_id,
+                session_id=self.session_id,
+                upstream_correlation_id=upstream_correlation_id,
+                source=queued_source,
+                sender=sender or queued_actor,
+                intent=intent or ("steer" if queued_source == "peer" else ""),
+                message_id=message_id,
+                content=content,
+            )
         end_working = getattr(self.display, "end_working", None)
         if callable(end_working):
             end_working()

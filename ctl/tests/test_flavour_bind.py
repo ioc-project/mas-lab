@@ -1561,11 +1561,11 @@ async def test_a_served_agent_answers_one_request_at_a_time_and_waits_for_the_us
 
 
 async def test_a_busy_peer_raises_peer_busy_when_the_plugin_says_so() -> None:
-    from mas.library.standard.lib.comm.activation_host import ActivationHost
     from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
-    from mas.library.standard.plugins.activation.on_delegation import OnDelegation
-    from mas.runtime.boundary.activation import Envelope
+    from mas.library.standard.lib.comm.receive_host import ReceiveHost
+    from mas.library.standard.plugins.receive_api.on_delegation import OnDelegation
     from mas.runtime.boundary.agentcomm.protocol import PeerBusy
+    from mas.runtime.boundary.receive_api import Envelope
 
     busy = threading.Event()
     release = threading.Event()
@@ -1576,7 +1576,7 @@ async def test_a_busy_peer_raises_peer_busy_when_the_plugin_says_so() -> None:
             assert release.wait(2)
         return text
 
-    host = ActivationHost(SessionTurnMailbox(), plugin=OnDelegation(when_busy="busy"))
+    host = ReceiveHost(SessionTurnMailbox(), plugin=OnDelegation(when_busy="busy"))
     host.bind("b", "s1", run)
 
     def first() -> str:

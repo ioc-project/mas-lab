@@ -135,9 +135,12 @@ def fill_agent_defaults(doc: dict[str, Any], *, workspace: Any = None) -> dict[s
     asm_params.setdefault("emit_segments", True)
     asm_params.setdefault("always_reassemble", False)
 
-    from mas.ctl.session.activation import fill_activation_binding
+    from mas.ctl.session.receive_api import fill_receive_binding
 
-    spec["activation"] = fill_activation_binding(spec.get("activation"))
+    communication = spec.get("communication")
+    if not isinstance(communication, dict):
+        communication = spec["communication"] = {}
+    communication["receive_api"] = fill_receive_binding(communication.get("receive_api"))
 
     return out
 

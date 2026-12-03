@@ -66,7 +66,7 @@ LIBRARY_TYPES = frozenset(
         "artifact",
         "agent_expose",
         "agent_loop",
-        "activation",
+        "receive_api",
         "webserver",
         "harness",
         "related_state",

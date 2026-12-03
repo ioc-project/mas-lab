@@ -23,6 +23,13 @@ def test_participants_follow_this_agents_delegates_to() -> None:
     assert _participants(spec) == ["flights", "hotels", "verifier"]  # the spec is the agent's own
 
 
+def test_a_topology_neighbour_is_a_participant_when_nothing_is_delegated_to() -> None:
+    topology_only = {"communication": {"peers": [{"id": "a", "delegate": False}, {"id": "b", "delegate": False}]}}
+    assert _participants(topology_only, agent_id="orch") == ["a", "b"]
+    mixed = {"communication": {"peers": [{"id": "a"}, {"id": "b", "delegate": False}]}}
+    assert _participants(mixed, agent_id="orch") == ["a"]  # delegation targets still win
+
+
 def test_empty_delegates_to_is_nobody_not_participants_or_other_nodes() -> None:
     assert _participants({"communication": {"peers": []}}) == []
 
@@ -141,7 +148,7 @@ def test_deterministic_parallel_addresses_a_group_with_one_send_to_its_name() ->
     plugin._start(q, plugin._participants_from_spec(cfg), "question")
     plugin.evaluate_next(q, RunLedger(), config=cfg)
     # the sender's communication pattern for the group decides who receives it; the pattern only names the group
-    assert (q.pending_tool_name, q.pending_tool_args) == ("send", {"target": "workers", "message": "question"})
+    assert (q.pending_tool_name, q.pending_tool_args) == ("send", {"to": "workers", "message": "question"})
 
 
 def test_without_a_group_the_task_still_goes_to_every_peer_and_an_unaddressable_group_is_nobody() -> None:

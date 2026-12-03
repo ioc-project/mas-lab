@@ -7,10 +7,10 @@
 | Field | Value |
 |-------|--------|
 | **ID** | `inbox` |
-| **Type** | `activation` |
-| **URN** | `mas.activation.inbox` |
-| **Implementation** | `Inbox` in `mas.library.standard.plugins.activation.inbox` |
-| **Manifest** | `spec.activation: {type: inbox, params: {...}}` on an Agent |
+| **Type** | `receive_api` |
+| **URN** | `mas.receive_api.inbox` |
+| **Implementation** | `Inbox` in `mas.library.standard.plugins.receive_api.inbox` |
+| **Manifest** | `spec.communication.receive_api: {type: inbox, params: {...}}` on an Agent |
 
 A waiting message starts a turn. The agent worker wakes on enqueue, takes a
 batch, runs one turn, and loops until the inbox is empty.
@@ -25,9 +25,10 @@ batch, runs one turn, and loops until the inbox is empty.
 
 ```yaml
 spec:
-  activation:
-    type: inbox
-    params: {merge: concat, limit: 64, when_busy: queue}
+  communication:
+    receive_api:
+      type: inbox
+      params: {merge: concat, limit: 64, when_busy: queue}
 ```
 
 [Inbox](../../../../../../../docs/references/inbox.md).

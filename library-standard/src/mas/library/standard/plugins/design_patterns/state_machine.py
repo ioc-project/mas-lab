@@ -47,7 +47,9 @@ checkpoint carries it, a restored kernel continues the run, and the kernel's
 rollback of a failed step undoes it. The task text of the current child is there
 too, for the prompt (``protocol_lines``, which also adds the child's own lines).
 
-Templates see the run's variables, ``task`` (the user's text), ``transcript``,
+Templates see the run's variables, ``task`` (the user's text), ``inbound`` (``sender``, ``intent``, ``id``,
+``channel`` and ``fields`` of the message that started the turn, when a peer's message did; a field ``x.ring.token`` is
+``inbound.fields.x_ring_token``), ``transcript``,
 ``steps``, ``out`` (the outcome of the state that just ended; in ``on`` only) and
 ``last`` (that outcome, in the next state's templates).
 
@@ -98,6 +100,7 @@ RESERVED_NAMES = frozenset(
         "agent",
         "error",
         "regions",
+        "inbound",
     }
 )
 # What an agent's reply may not overwrite in an outcome.
@@ -664,6 +667,25 @@ class _OneRow:
         return self.events[0] if self.events else None
 
 
+def _inbound_scope() -> dict[str, Any]:
+    """Who sent the message that started this turn, as the link bound it: ``sender``, ``intent``, ``id``, ``channel``
+    and ``fields`` (a field ``x.ring.token`` is ``fields.x_ring_token``: a name has no dots in a template). Empty for
+    a turn the user or a host started."""
+    from mas.runtime.boundary.agentcomm.protocol import inbound_send
+
+    record = inbound_send()
+    if record is None:
+        return {}
+    fields = {str(k).replace(".", "_"): str(v) for k, v in record.fields.items()}
+    return {
+        "sender": record.sender,
+        "intent": record.intent,
+        "id": record.id,
+        "channel": record.channel,
+        "fields": fields,
+    }
+
+
 @dataclass
 class _MachineState(_TurnState):
     """One run of a machine. Plain data in ``q.dp_data``, like every deterministic pattern's turn state."""
@@ -686,6 +708,7 @@ class _MachineState(_TurnState):
     regions: dict[str, dict[str, Any]] = field(default_factory=dict)  # region name -> that region's own dp_data
     batch: list[list[Any]] = field(default_factory=list)  # [region, correlation id or None] in flight
     turn: int = 0  # how many rounds of regions have been dispatched
+    inbound: dict[str, Any] = field(default_factory=dict)  # sender, intent and fields of the message that started it
     steer: dict[str, Any] | None = None  # a steer that arrived during the run, until a signal or a restart takes it
     vars_from_parent: dict[str, Any] = field(default_factory=dict)  # a child or region starts with these variables
     table: dict[str, Any] | None = None  # set when this machine is one region of a parallel state
@@ -771,6 +794,7 @@ class StateMachinePlugin(_DeterministicBase):
                 return f"state_machine: pattern {name!r} is not a registered design pattern."
         st.current = ""
         st.started = self._clock()
+        st.inbound = _inbound_scope()
         st.configured = True
         return None
 
@@ -810,6 +834,8 @@ class StateMachinePlugin(_DeterministicBase):
             scope["out"] = out
         if st.steer is not None:
             scope["signal"] = st.steer
+        if st.inbound:
+            scope["inbound"] = st.inbound
         return scope
 
     # --- driver ---

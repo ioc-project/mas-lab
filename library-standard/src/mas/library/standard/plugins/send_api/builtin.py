@@ -1,0 +1,267 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+"""Built-in send APIs: ``delegate_to`` (one tool per peer, a call), ``send`` (one tool for every address),
+``send_to`` (one ``send_to_<id>`` tool per address), ``roster`` (a tool that lists the addresses) and ``reply``
+(a tool that answers the user, from any turn, including one a message started)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from fnmatch import fnmatchcase
+from typing import Any, ClassVar
+
+from mas.library.standard.lib.send_api import SendBase
+from mas.runtime.boundary.delegation.policy import (
+    SEND_INTENTS,
+    SEND_SEMANTICS,
+    SEND_TOOL_NAME,
+    advertise_delegate_tools,
+    communication_peers,
+    delegate_tool_name,
+    parse_delegate_tool_name,
+)
+from mas.runtime.boundary.send_api import ONLY, SENDER, AddressView, Call, SendApiError
+
+_DELEGATE_PARAMS = {
+    "type": "object",
+    "properties": {
+        "task": {"type": "string", "description": "Task for the delegate agent."},
+        "context_id": {
+            "type": "string",
+            "description": (
+                "Optional: continue a specific prior working-memory context with this "
+                "peer instead of the current session's default one — e.g. to run two "
+                "independent conversations with the same specialist in one session. "
+                "Omit to use the session's default context for this peer."
+            ),
+        },
+    },
+    "required": ["task"],
+}
+_DEFAULT_INTENTS = ("task", "inform", "publish")
+SEND_TO_PREFIX = "send_to_"
+ROSTER_TOOL_NAME = "list_addresses"
+REPLY_TOOL_NAME = "reply"
+USER_ADDRESS = "user"  # the run's own mailbox: what the user (or the run's starter) reads
+USER_PREFIX = "user:"  # one user among several on a multiparty channel: ``user:<id>``
+
+
+def is_user_address(address: str) -> bool:
+    return address == USER_ADDRESS or address.startswith(USER_PREFIX)
+
+
+def _roster_lines(view: AddressView) -> list[str]:
+    return [f"{a}: {view.descriptions[a]}" if a in view.descriptions else a for a in view.addresses]
+
+
+class DelegateTo(SendBase):
+    """One ``delegate_to_<id>`` tool per peer. The intent is ``task``: the peer runs the work in a context of its
+    own and answers, as a call does. The model chooses neither the intent nor a context."""
+
+    kind: ClassVar[str] = "delegate_to"
+
+    def tools(self, view: AddressView, manifest: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+        if not advertise_delegate_tools(dict(manifest or {})):
+            return []
+        not_delegated = {
+            str(p["id"]) for p in communication_peers(dict(manifest or {})) or [] if p.get("delegate") is False
+        }
+        return [
+            {
+                "name": delegate_tool_name(peer),
+                "description": view.descriptions.get(peer) or f"Delegate a sub-task to agent {peer}.",
+                "parameters": _DELEGATE_PARAMS,
+                "semantics": dict(SEND_SEMANTICS),
+            }
+            for peer in view.peers
+            if peer not in not_delegated and self.selects(peer)
+        ]
+
+    def owns(self, name: str) -> bool:
+        return parse_delegate_tool_name(name) is not None
+
+    def resolve(self, name: str, arguments: Mapping[str, Any]) -> Call | str:
+        extra = [key for key in ("target", "intent") if key in arguments]
+        if extra:
+            return f"[send] extra arguments {extra} not allowed on {name!r}"
+        raw = arguments.get("task")
+        if raw is not None and not isinstance(raw, str):
+            return "[send] message must be a string"
+        target = parse_delegate_tool_name(name) or ""
+        if not self.selects(target):
+            return f"[send] {target!r} is not an address this send API offers"
+        return Call(target, str(raw or "").strip(), "task")
+
+
+class Send(SendBase):
+    """One ``send(to, message, intent)`` tool whose ``to`` is any address of the view: a peer or a group.
+
+    ``intents`` (default ``task``, ``inform``, ``publish``) are the ones the model may choose. ``name`` is the tool
+    name (default ``send``; two ``send`` entries need two names). ``roster`` is ``inline`` (the addresses are in the
+    tool description, the default) or ``none`` (the model gets them from a ``roster`` tool, for a large MAS).
+    """
+
+    kind: ClassVar[str] = "send"
+    allowed: ClassVar[frozenset[str]] = frozenset({"intents", "name", "roster"})
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        intents = self.params.get("intents", _DEFAULT_INTENTS)
+        if not isinstance(intents, (list, tuple)) or not intents or not set(map(str, intents)) <= SEND_INTENTS:
+            raise SendApiError(f"api 'send': intents is a non-empty list of {sorted(SEND_INTENTS)}")
+        self.intents = tuple(map(str, intents))
+        self.tool_name = str(self.params.get("name") or SEND_TOOL_NAME)
+        self.roster = str(self.params.get("roster", "inline"))
+        if self.roster not in {"inline", "none"}:
+            raise SendApiError("api 'send': roster is 'inline' or 'none'")
+
+    def tools(self, view: AddressView, manifest: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+        view = self.select(view)
+        if not view.addresses:
+            return []
+        inline = self.roster == "inline"
+        listing = "Addresses: " + "; ".join(_roster_lines(view)) if inline else f"Addresses: see {ROSTER_TOOL_NAME}."
+        return [
+            {
+                "name": self.tool_name,
+                "description": (
+                    "Send a message to a peer or to a group (with one address, `to` is optional). "
+                    "intent 'task' hands over work and returns the answer, "
+                    "'inform' and 'publish' deliver without waiting for work. " + listing
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "to": {"type": "string", **({"enum": list(view.addresses)} if inline else {})},
+                        "message": {"type": "string"},
+                        "intent": {"type": "string", "enum": list(self.intents), "default": self.intents[0]},
+                    },
+                    "required": ["message"] if len(view.addresses) == 1 else ["to", "message"],
+                },
+                "semantics": {**SEND_SEMANTICS, "subject_arg": "to"},
+            }
+        ]
+
+    def owns(self, name: str) -> bool:
+        return name == self.tool_name
+
+    def resolve(self, name: str, arguments: Mapping[str, Any]) -> Call | str:
+        message = arguments.get("message")
+        if message is not None and not isinstance(message, str):
+            return "[send] message must be a string"
+        intent = str(arguments.get("intent") or self.intents[0]).strip().lower()
+        if intent not in self.intents:
+            return f"[send] intent {intent!r} is not offered here"
+        target = str(arguments.get("to") or "").strip()
+        if not target:  # a point-to-point view: the socket is bound to its one address
+            return Call(ONLY, str(message or "").strip(), intent)
+        if not self.selects(target):
+            return f"[send] {target!r} is not an address this send API offers"
+        return Call(target, str(message or "").strip(), intent)
+
+
+class SendTo(SendBase):
+    """One ``send_to_<id>`` tool per address: the model picks a tool, never an address. ``intent`` (default ``task``)
+    is fixed per entry."""
+
+    kind: ClassVar[str] = "send_to"
+    allowed: ClassVar[frozenset[str]] = frozenset({"intent"})
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        self.intent = str(self.params.get("intent", "task"))
+        if self.intent not in SEND_INTENTS:
+            raise SendApiError(f"api 'send_to': intent is one of {sorted(SEND_INTENTS)}")
+
+    def tools(self, view: AddressView, manifest: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+        return [
+            {
+                "name": f"{SEND_TO_PREFIX}{address}",
+                "description": f"Send a message to {address} (intent {self.intent})."
+                + (f" {view.descriptions[address]}" if address in view.descriptions else ""),
+                "parameters": {
+                    "type": "object",
+                    "properties": {"message": {"type": "string"}},
+                    "required": ["message"],
+                },
+                "semantics": dict(SEND_SEMANTICS),
+            }
+            for address in self.select(view).addresses
+        ]
+
+    def owns(self, name: str) -> bool:
+        return name.startswith(SEND_TO_PREFIX) and len(name) > len(SEND_TO_PREFIX)
+
+    def resolve(self, name: str, arguments: Mapping[str, Any]) -> Call | str:
+        message = arguments.get("message")
+        if message is not None and not isinstance(message, str):
+            return "[send] message must be a string"
+        target = name[len(SEND_TO_PREFIX) :]
+        if not self.selects(target):
+            return f"[send] {target!r} is not an address this send API offers"
+        return Call(target, str(message or "").strip(), self.intent)
+
+
+class Roster(SendBase):
+    """A ``list_addresses`` tool: the addresses the agent can send to now, with their descriptions. ``match`` (a
+    ``*`` pattern) narrows the list. Reads the live view, so subagents appear as they are created."""
+
+    kind: ClassVar[str] = "roster"
+
+    def tools(self, view: AddressView, manifest: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+        return [
+            {
+                "name": ROSTER_TOOL_NAME,
+                "description": "List the addresses (peers, groups, subagents) you can send to now.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"match": {"type": "string", "description": "Optional * pattern."}},
+                },
+                "semantics": dict(SEND_SEMANTICS),
+            }
+        ]
+
+    def owns(self, name: str) -> bool:
+        return name == ROSTER_TOOL_NAME
+
+    def resolve(self, name: str, arguments: Mapping[str, Any]) -> Call | str:
+        return "[send] roster reads the view"
+
+    def answer(self, name: str, arguments: Mapping[str, Any], view: AddressView) -> str | None:
+        shown = self.select(view)
+        match = str(arguments.get("match") or "*")
+        lines = [line for a, line in zip(shown.addresses, _roster_lines(shown), strict=True) if fnmatchcase(a, match)]
+        return "\n".join(lines) or "(no address)"
+
+
+class Reply(SendBase):
+    """A ``reply(message)`` tool: answer whoever sent the message that started this turn, with no address to give
+    (a socket bound to its sender). A user over a multiparty channel is answered at their own address; a turn nobody
+    started with a message answers the run's mailbox. A turn a message started has no caller waiting, so this is how a
+    multi-turn run reports its result."""
+
+    kind: ClassVar[str] = "reply"
+    standalone: ClassVar[bool] = True
+
+    def tools(self, view: AddressView, manifest: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+        return [
+            {
+                "name": REPLY_TOOL_NAME,
+                "description": "Answer the sender of the message you are working on (the result or a progress report).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"message": {"type": "string"}},
+                    "required": ["message"],
+                },
+                "semantics": dict(SEND_SEMANTICS),
+            }
+        ]
+
+    def owns(self, name: str) -> bool:
+        return name == REPLY_TOOL_NAME
+
+    def resolve(self, name: str, arguments: Mapping[str, Any]) -> Call | str:
+        message = arguments.get("message")
+        if not isinstance(message, str) or not message.strip():
+            return "[reply] message must be a non-empty string"
+        return Call(SENDER, message.strip(), "publish")

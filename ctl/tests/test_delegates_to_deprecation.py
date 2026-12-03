@@ -351,6 +351,7 @@ def test_delegates_to_still_wires_the_same_tools(tmp_path: Path) -> None:
         enriched,
         agent_id="entry",
         peer_descriptions=engine.delegation_peer_descriptions,
+        delegation=engine.delegation,
     )
     by_name = {item["function"]["name"]: item for item in tools}
     assert "delegate_to_alpha" in by_name

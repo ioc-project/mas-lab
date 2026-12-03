@@ -40,3 +40,20 @@ def test_mailbox_submit_does_not_amend_inflight() -> None:
     finally:
         inflight_llm.clear("s1")
         inflight_llm.pop_preempt("s1")
+
+
+def test_the_user_mailbox_hands_an_answer_to_its_listener_and_keeps_the_rest() -> None:
+    from mas.ctl.session.user_mailbox import UserMailbox
+
+    box = UserMailbox()
+    heard: list[str] = []
+    with box.listen("user:alice", heard.append):
+        box.say("user:alice", "w", "to alice")
+        box.say("user:bob", "w", "to bob")
+    box.say("user:alice", "w", "late")
+    assert heard == ["to alice"]
+    assert box.answers == [("user:bob", "w", "to bob"), ("user:alice", "w", "late")]
+    bounded = UserMailbox(limit=2)
+    for n in range(4):
+        bounded.say("user", "w", str(n))
+    assert [text for _to, _agent, text in bounded.answers] == ["2", "3"]

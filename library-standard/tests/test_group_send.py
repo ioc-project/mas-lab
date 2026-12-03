@@ -12,6 +12,7 @@ import pytest
 from mas.library.standard.lib.comm_pattern import CommPatternError, build_pattern
 from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
 from mas.library.standard.plugins.system_tools.send import SendPlugin, SendTool
+from mas.runtime.boundary.send_api import build_send_api
 
 MEMBERS = ["w1", "w2", "w3"]
 
@@ -64,7 +65,7 @@ def _ctx(
 ) -> SimpleNamespace:
     communication: dict[str, Any] = {
         "peers": [{"id": m, **({"enabled": False} if m in away else {})} for m in (peers or MEMBERS)],
-        "groups": groups or {"workers": MEMBERS},
+        "groups": groups if groups is not None else {"workers": MEMBERS},
     }
     if address is not None:
         communication["address"] = {"workers": address}
@@ -189,3 +190,85 @@ async def test_an_address_policy_that_does_not_fit_is_a_reply_not_a_crash() -> N
 def test_building_a_pattern_raises_only_comm_pattern_error(bad: Any) -> None:
     with pytest.raises(CommPatternError):
         build_pattern(bad)
+
+
+async def test_a_send_to_the_group_of_kept_subagents_reaches_each_of_them_and_keeps_declared_groups() -> None:
+    workers = _Workers()
+    tool = _tool(workers)
+    tool.live = lambda: {"boss-a": "first", "boss-b": "second"}
+    tool.live_groups = lambda: {"crew": ("boss-a", "boss-b"), "workers": ("boss-a",)}  # a declared name wins
+    ctx = _ctx()
+    reply = await tool.asend("crew", "go", ctx=ctx)
+    assert reply.splitlines() == ["[boss-a] boss-a:go", "[boss-b] boss-b:go"]
+    assert sorted((await tool.asend("workers", "go", ctx=ctx)).splitlines()) == [
+        "[w1] w1:go",
+        "[w2] w2:go",
+        "[w3] w3:go",
+    ]
+
+
+async def test_a_pattern_publishes_to_a_group_and_calls_a_peer_through_the_send_tool() -> None:
+    class _Link:
+        HONOURED_SEND_INTENTS = frozenset({"task", "publish"})
+
+        def __init__(self) -> None:
+            self.sent: list[tuple[str, str]] = []
+
+        async def asend(self, agent_id: str, text: str, *, context: Any = None) -> str:
+            self.sent.append((agent_id, context.intent))
+            return "ok"
+
+    link = _Link()
+    tool = SendTool(comm=link)  # type: ignore[arg-type]
+    ctx = _ctx()
+    # the calls a design pattern makes: not offered to the model, not limited by the agent's entries
+    await tool.acall("send", {"to": "workers", "message": "go", "intent": "publish"}, ctx=ctx)
+    assert sorted(a for a, _ in link.sent) == MEMBERS
+    assert {i for _, i in link.sent} == {"publish"}
+    link.sent.clear()
+    await tool.acall("delegate_to_w1", {"task": "do"}, ctx=ctx)
+    assert link.sent == [("w1", "task")]
+
+
+async def test_a_send_to_the_user_lands_in_the_run_mailbox_or_is_refused_without_one() -> None:
+    tool = _tool(_Workers())
+    ctx = _ctx()
+    assert "no user mailbox" in await tool.asend("user", "hi", ctx=ctx)
+    said: list[tuple[str, str, str]] = []
+    tool.answers = lambda to, sender, text: said.append((to, sender, text))
+    assert await tool.asend("user", "hi", ctx=ctx) == "delivered"
+    assert said == [("user", "boss", "hi")]
+
+
+async def test_a_reply_goes_to_whoever_sent_the_message_and_a_send_over_one_address_needs_no_to() -> None:
+    from mas.runtime.boundary.agentcomm.protocol import bound_inbound
+
+    workers = _Workers()
+    tool = _tool(workers)
+    said: list[tuple[str, str, str]] = []
+    tool.answers = lambda to, sender, text: said.append((to, sender, text))
+    tool.configure(
+        comm=LocalAgentComm(workers),
+        routes=None,
+        allowed_peers=None,
+        apis=[*build_send_api(None), *build_send_api({"communication": {"send_api": ["reply", "send"]}})],
+    )
+    ctx = _ctx(peers=["w1"], groups={})
+    with bound_inbound(sender="w1", intent="task"):  # a peer wrote: answered over its own link
+        await tool.acall("reply", {"message": "ok"}, ctx=ctx)
+    assert said == []  # not the mailbox
+    with bound_inbound(sender="alice", intent="task"):  # not a peer: a user of a multiparty channel
+        await tool.acall("reply", {"message": "hi alice"}, ctx=ctx)
+    with bound_inbound(sender="user:bob", intent="task"):  # a caller named like another user's address is not that user
+        await tool.acall("reply", {"message": "hi imposter"}, ctx=ctx)
+    await tool.acall("reply", {"message": "hi"}, ctx=ctx)  # no message started the turn: the run's mailbox
+    assert said == [
+        ("user:alice", "boss", "hi alice"),
+        ("user:user:bob", "boss", "hi imposter"),
+        ("user", "boss", "hi"),
+    ]
+    got = await tool.acall("send", {"message": "x"}, ctx=ctx)  # one address: bound, no `to`
+    assert workers.received == ["w1"], got
+    assert workers.received == ["w1"]
+    many = _ctx()
+    assert "more than one address" in await tool.acall("send", {"message": "x"}, ctx=many)

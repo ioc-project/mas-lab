@@ -7,10 +7,10 @@
 | Field | Value |
 |-------|--------|
 | **ID** | `tool` |
-| **Type** | `activation` |
-| **URN** | `mas.activation.tool` |
-| **Implementation** | `Tool` in `mas.library.standard.plugins.activation.tool` |
-| **Manifest** | `spec.activation: tool` on an Agent |
+| **Type** | `receive_api` |
+| **URN** | `mas.receive_api.tool` |
+| **Implementation** | `Tool` in `mas.library.standard.plugins.receive_api.tool` |
+| **Manifest** | `spec.communication.receive_api: tool` on an Agent |
 
 This plugin never starts a turn. The model gets `read_inbox(n)` and
 `peek_inbox()` and reads when it chooses. `post` and `reply` are the same tools
@@ -19,7 +19,7 @@ as with `inbox` and `hybrid` (not offered with `on-delegation`), limited to decl
 
 ```yaml
 spec:
-  activation: tool
+  communication: {receive_api: tool}
 ```
 
 [Inbox](../../../../../../../docs/references/inbox.md).

@@ -40,12 +40,13 @@ types:
   - control_protocol
   - checkpoint_store
   - agent_loop
-  - activation
+  - receive_api
   - runtime
   - secret_store
   - identity_scheme
   - topology
   - comm_pattern
+  - send_api
 
 plugins:
   - type: engine_tool_provider
@@ -975,10 +976,10 @@ plugins:
     shortcuts:
       - auto-deny
       - auto_deny
-  - type: activation
+  - type: receive_api
     name: on-delegation
-    urn: mas.activation.on-delegation
-    module: mas.library.standard.plugins.activation.on_delegation
+    urn: mas.receive_api.on-delegation
+    module: mas.library.standard.plugins.receive_api.on_delegation
     class: OnDelegation
     description: >
       A delegation or user turn starts the pattern. Messages that arrive meanwhile wait and are
@@ -986,26 +987,42 @@ plugins:
     shortcuts:
       - on-delegation
       - on_delegation
-  - type: activation
+  - type: receive_api
     name: inbox
-    urn: mas.activation.inbox
-    module: mas.library.standard.plugins.activation.inbox
+    urn: mas.receive_api.inbox
+    module: mas.library.standard.plugins.receive_api.inbox
     class: Inbox
     description: A waiting message starts a turn. The agent worker drains the inbox until it is empty.
     shortcuts:
       - inbox
-  - type: activation
+  - type: receive_api
+    name: priority
+    urn: mas.receive_api.priority
+    module: mas.library.standard.plugins.receive_api.priority
+    class: Priority
+    description: Like inbox, with a priority queue; a message that waits is placed by the integer in its field (default x.priority), higher first.
+    shortcuts:
+      - priority
+  - type: receive_api
+    name: forward
+    urn: mas.receive_api.forward
+    module: mas.library.standard.plugins.receive_api.forward
+    class: Forward
+    description: A dispatcher without a model; passes what arrives (or the intents it names) to another agent.
+    shortcuts:
+      - forward
+  - type: receive_api
     name: hybrid
-    urn: mas.activation.hybrid
-    module: mas.library.standard.plugins.activation.hybrid
+    urn: mas.receive_api.hybrid
+    module: mas.library.standard.plugins.receive_api.hybrid
     class: Hybrid
     description: On-delegation plus a wake on queued messages that match a channel, intent, or field.
     shortcuts:
       - hybrid
-  - type: activation
+  - type: receive_api
     name: tool
-    urn: mas.activation.tool
-    module: mas.library.standard.plugins.activation.tool
+    urn: mas.receive_api.tool
+    module: mas.library.standard.plugins.receive_api.tool
     class: Tool
     description: Never starts a turn. The model reads the inbox with read_inbox and peek_inbox.
     shortcuts:
@@ -1153,6 +1170,46 @@ plugins:
     shortcuts:
       - round_robin
     description: One member per send, in turn.
+  - type: send_api
+    name: delegate_to
+    urn: mas.send_api.delegate_to
+    module: mas.library.standard.plugins.send_api.builtin
+    class: DelegateTo
+    shortcuts:
+      - delegate_to
+    description: One delegate_to_<id> tool per peer; the peer runs the task in a context of its own and answers. The default.
+  - type: send_api
+    name: send
+    urn: mas.send_api.send
+    module: mas.library.standard.plugins.send_api.builtin
+    class: Send
+    shortcuts:
+      - send
+    description: One send(to, message, intent) tool for every peer and group the agent can address.
+  - type: send_api
+    name: send_to
+    urn: mas.send_api.send_to
+    module: mas.library.standard.plugins.send_api.builtin
+    class: SendTo
+    shortcuts:
+      - send_to
+    description: One send_to_<id> tool per address, with a fixed intent. The model picks a tool, not an address.
+  - type: send_api
+    name: roster
+    urn: mas.send_api.roster
+    module: mas.library.standard.plugins.send_api.builtin
+    class: Roster
+    shortcuts:
+      - roster
+    description: A list_addresses tool that returns the addresses the agent can send to now (peers, groups, subagents).
+  - type: send_api
+    name: reply
+    urn: mas.send_api.reply
+    module: mas.library.standard.plugins.send_api.builtin
+    class: Reply
+    shortcuts:
+      - reply
+    description: A reply(message) tool that answers the user (the run's mailbox) from any turn, including one a message started.
 
 defaults:
   tool_provider: local

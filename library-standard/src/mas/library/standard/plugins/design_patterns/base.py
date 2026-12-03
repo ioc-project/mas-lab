@@ -21,6 +21,7 @@ from mas.runtime.boundary.delegation.policy import (
     delegate_tool_name,
     delegation_targets,
     parse_delegate_tool_name,
+    reachable_peers,
     unavailable_peers,
 )
 from mas.runtime.kernel.config import KernelConfig
@@ -272,8 +273,11 @@ class _DeterministicBase(DesignPatternPlugin):
     # --- Participant resolution ---
 
     def _participants_from_spec(self, config: KernelConfig, q: QProduct | None = None) -> list[str]:
-        """This agent's declared peers, without those the spec or the running spec made unavailable."""
+        """This agent's declared delegation targets (else its reachable peers), without the unavailable ones."""
         spec = config.agent_spec if isinstance(config.agent_spec, dict) else {}
         agent_id = str(config.agent_id or "").strip() or None
         away = unavailable_peers(spec) | unavailable_peers(q.running_spec if q is not None else None)
-        return [p for p in delegation_targets({"spec": spec}, agent_id=agent_id) if p not in away]
+        targets = delegation_targets({"spec": spec}, agent_id=agent_id)
+        if not targets:  # a topology writes its neighbours as peers that are not delegation targets: they count
+            targets = reachable_peers({"spec": spec}, agent_id=agent_id)
+        return [p for p in targets if p not in away]

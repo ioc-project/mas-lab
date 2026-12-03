@@ -6,7 +6,7 @@
 
 A **plugin binding** is how an Agent manifest names a plugin and passes it parameters.
 A *plugin* is a class that a library manifest (`library.yaml`) registers under a type. The slot name is that type.
-Use a binding to pick a non-default plugin for `design_pattern`, `context_manager`, `assembler`, `hitl_contract`, `user_io_contract`, `loop` (an `agent_loop` plugin: see [Agent loop](../references/agent-loop.md)), or `activation` (when a turn starts: see [Inbox](../references/inbox.md)). Use it also for the list slots `governance`, `observability`, and `context_sources`.
+Use a binding to pick a non-default plugin for `design_pattern`, `context_manager`, `assembler`, `hitl_contract`, `user_io_contract`, `loop` (an `agent_loop` plugin: see [Agent loop](../references/agent-loop.md)), or `communication.receive_api` (what happens to a received message: see [Inbox](../references/inbox.md)). Use it also for the list slots `governance`, `observability`, and `context_sources`.
 [plugins-reference.md](../plugins-reference.md) lists the registered plugins.
 
 Minimal working bindings, in shorthand:
@@ -29,7 +29,7 @@ Three forms behave the same at run time: omit the slot, write the plugin name, o
 
 ### 1. Singleton slot (one plugin)
 
-The spec key is the role (`design_pattern`, `context_manager`, `assembler`, `activation`). The value is the plugin name, optionally with parameters.
+The spec key is the role (`design_pattern`, `context_manager`, `assembler`, `communication.receive_api`). The value is the plugin name, optionally with parameters.
 String shorthand and object form are equivalent:
 
 ```yaml
@@ -37,7 +37,7 @@ spec:
   design_pattern: cot          # same as {type: cot}
   context_manager: summarising
   assembler: assembler
-  activation: on-delegation
+  communication: {receive_api: on-delegation}
 ```
 
 Spec keys have no `_plugin` suffix. Registry type names match the slot. A sub-plugin (today only `context_manager.params.summarizer`) uses the same shorthand: `summarizer: llm` is the same as `{type: llm}`.
@@ -119,16 +119,17 @@ spec:
 
 The assembler builds the LLM `messages[]` from context. One assembler ships (`ContextAssemblerPlugin`). History policy is not an assembler param. It lives on `spec.context_manager`.
 
-### `activation` (default `on-delegation`)
+### `communication.receive_api` (default `on-delegation`)
 
-Omit the field, write `activation: on-delegation`, or:
+Omit the field, write `communication: {receive_api: on-delegation}`, or:
 
 ```yaml
 spec:
-  activation:
-    type: on-delegation
-    params:
-      when_busy: queue
+  communication:
+    receive_api:
+      type: on-delegation
+      params:
+        when_busy: queue
 ```
 
 Compile writes that object. `when_busy` comes from the named plugin: `on-delegation`, `inbox`, and `hybrid` default to `queue` and also accept `busy`, `inject`, and `drop`. `tool` accepts only `queue`.

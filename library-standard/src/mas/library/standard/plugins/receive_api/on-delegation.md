@@ -7,10 +7,10 @@
 | Field | Value |
 |-------|--------|
 | **ID** | `on-delegation` |
-| **Type** | `activation` |
-| **URN** | `mas.activation.on-delegation` |
-| **Implementation** | `OnDelegation` in `mas.library.standard.plugins.activation.on_delegation` |
-| **Manifest** | `spec.activation: on-delegation` on an Agent (the default; compile writes this binding) |
+| **Type** | `receive_api` |
+| **URN** | `mas.receive_api.on-delegation` |
+| **Implementation** | `OnDelegation` in `mas.library.standard.plugins.receive_api.on_delegation` |
+| **Manifest** | `spec.communication.receive_api: on-delegation` on an Agent (the default; compile writes this binding) |
 
 A delegation or user turn starts the design pattern. A second call waits in the
 inbox instead of failing busy. Messages that arrive meanwhile wait and are
@@ -27,7 +27,7 @@ concatenated onto the next received message.
 ```yaml
 spec:
   design_pattern: react
-  activation: on-delegation
+  communication: {receive_api: on-delegation}
 ```
 
 [Inbox](../../../../../../../docs/references/inbox.md).

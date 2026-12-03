@@ -183,3 +183,68 @@ def test_llm_reasoning_unknown_field_is_rejected(tmp_path: Path):
         kind="overlay",
     )
     assert not result.ok
+
+
+def test_an_overlay_can_set_send_and_receive_api_on_one_agent(tmp_path: Path):
+    patch = {"communication": {"send_api": ["send", "$add"], "receive_api": {"type": "inbox"}}}
+    result = validate_file(_write(tmp_path, patch), kind="overlay")
+    assert result.ok, result.issues
+    assert not validate_file(_write(tmp_path, {"communication": {"bogus": 1}}), kind="overlay").ok
+
+
+def _mas_overlay(tmp_path: Path, agents: dict) -> Path:
+    p = tmp_path / "mas-overlay.yaml"
+    p.write_text(
+        yaml.safe_dump(
+            {
+                "kind": "Overlay",
+                "apiVersion": "mas/v1",
+                "metadata": {"name": "t"},
+                "spec": {"target": {"kind": "MAS"}, "patch": {"agents": agents}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return p
+
+
+def test_a_mas_overlay_patches_an_agent_communication_block(tmp_path: Path):
+    """``patch.agents.<id>.communication`` (send and receive APIs) validates on a whole MAS Overlay."""
+    agents = {"guest": {"communication": {"receive_api": "inbox", "send_api": ["reply", {"type": "send"}]}}}
+    result = validate_file(_mas_overlay(tmp_path, agents), kind="overlay")
+    assert result.ok, result.issues
+
+
+def test_a_mas_overlay_rejects_an_unknown_communication_key(tmp_path: Path):
+    result = validate_file(_mas_overlay(tmp_path, {"guest": {"communication": {"bogus": 1}}}), kind="overlay")
+    assert not result.ok
+
+
+def test_a_mas_overlay_communication_patch_reaches_the_compiled_agent(tmp_path: Path):
+    """Validating is not enough: compiling tutorial 18 with the overlay gives the writer the patched receive API."""
+    from mas.ctl.compile import compile_manifest
+
+    root = Path(__file__).resolve().parents[2] / "docs" / "tutorials" / "18-send-and-receive"
+    overlay = _mas_overlay(tmp_path, {"writer": {"communication": {"receive_api": "inbox"}}})
+    compiled = compile_manifest(root / "mas.yaml", [overlay])
+    assert compiled.agents["writer"]["spec"]["communication"]["receive_api"]["type"] == "inbox"
+
+
+def test_a_mas_overlay_can_patch_an_agent_receive_api(tmp_path: Path):
+    """A whole MAS overlay validates with ``communication.receive_api`` on an agent (string or bound plugin)."""
+    for receive in ("inbox", {"type": "inbox", "params": {"when_busy": "queue"}}):
+        patch = {"agents": {"guest": {"communication": {"receive_api": receive}}}}
+        path = tmp_path / "overlay.yaml"
+        path.write_text(
+            yaml.safe_dump(
+                {
+                    "kind": "Overlay",
+                    "apiVersion": "mas/v1",
+                    "metadata": {"name": "t"},
+                    "spec": {"target": {"kind": "MAS"}, "patch": patch},
+                }
+            ),
+            encoding="utf-8",
+        )
+        result = validate_file(path, kind="overlay")
+        assert result.ok, result.issues

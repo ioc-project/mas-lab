@@ -18,7 +18,7 @@ from a2a.server.tasks import (
 from a2a.types.a2a_pb2 import TaskPushNotificationConfig
 from a2a.utils.proto_utils import to_stream_response
 from google.protobuf.json_format import MessageToDict
-from mas.library.standard.lib.comm.activation_host import run_once
+from mas.library.standard.lib.comm.receive_host import run_once
 from mas.library.standard.lib.stack import Handler, conversation_id
 from mas.runtime.boundary.webserver import WebServerContract, WebServerHandle
 from mas.runtime.spec.endpoint_usage import usage_listens
@@ -190,6 +190,7 @@ class A2AExposure:
             *,
             context: Any = None,
             cancel_event: Any = None,
+            notify: Any = None,
             **kwargs: Any,
         ) -> Any:
             message = getattr(context, "message", None)
@@ -234,16 +235,31 @@ class A2AExposure:
                 runtime_kwargs["caller"] = caller
             message_id = str(getattr(message, "message_id", "") or "")
 
+            ran: list[bool] = []
+
             def run() -> Any:
-                return handler(
+                ran.append(True)
+                told: list[str] = []
+
+                def tell(text: str) -> None:
+                    told.append(text)
+                    notify(text)
+
+                kwargs_ = {**runtime_kwargs, "notify": tell} if notify is not None else runtime_kwargs
+                result = handler(
                     prompt,
                     turn_id=(message_id or getattr(context, "task_id", "") or "u1"),
                     session_id=session_id,
-                    **runtime_kwargs,
+                    **kwargs_,
                 )
+                return result, told
 
-            # a repeat of a message id from the same caller in the same conversation is the first one's result
-            result = run_once(seen, lock, (session_id, caller, message_id), run) if message_id else run()
+            # a repeat of a message id from the same caller in the same conversation is the first one's result, and
+            # the caller is told again what the first run told its caller while it ran
+            result, told = run_once(seen, lock, (session_id, caller, message_id), run) if message_id else run()
+            if not ran and notify is not None:
+                for text in told:
+                    notify(text)
             if isinstance(result, dict) and not result.get("context_id"):
                 result = dict(result)
                 result["context_id"] = session_id

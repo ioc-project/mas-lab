@@ -18,6 +18,7 @@ from mas.ctl.executor.mas_session import (
     wire_peer_delegation,
 )
 from mas.ctl.executor.stacks import ChainStartError
+from mas.ctl.executor.subagent_spawner import close_subagents
 from mas.ctl.manifest.agency_groups import group_members
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError
 
@@ -363,6 +364,8 @@ def execute_run_mas(
             logger.error("%s", exc)
             if exit_code == 0:
                 exit_code = 1
+        for to, _sender, text in materialized.stack_handles.answers:  # what ``reply`` told the users, in order
+            display.on_agent(text if to == "user" else f"[{to}] {text}")
         close_observability(controller)
         for recorder in scoped_recorders:
             recorder.close()
@@ -370,5 +373,6 @@ def execute_run_mas(
             _log_obs_output_paths(plugin_set)
         return exit_code
     finally:
+        close_subagents(materialized.materialized)
         close_exposures(a2a_handles)
         materialized.stack_handles.close()

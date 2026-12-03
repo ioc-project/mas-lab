@@ -145,7 +145,63 @@ def _delegate_script(body):
     return tool_call("create_subagent", {"template": "reviewer", "task": "Check `def add(a, b): return a + b`."})
 
 
+def _keep_script(body):
+    """Parent keeps a named reviewer, continues it by sending to its address, stops it."""
+    if "create_subagent" not in offered_tools(body):
+        return text("LGTM, the function is correct.")
+    done = sum(1 for m in body["messages"] if m["role"] == "tool")
+    if done == 0:
+        return tool_call("create_subagent", {"template": "reviewer", "task": "Check add().", "name": "rev"})
+    if done == 1:
+        assert "delegate_to_bounded-reviewer-rev" in offered_tools(body)  # the kept subagent is an address
+        return tool_call("delegate_to_bounded-reviewer-rev", {"task": "And subtract()?"})
+    if done == 2:
+        return tool_call("stop_subagent", {"id": "bounded-reviewer-rev"})
+    assert "delegate_to_bounded-reviewer-rev" not in offered_tools(body)  # stopped: gone from the view
+    return text("Done.")
+
+
+def _background_script(body):
+    """Parent starts an unnamed background subagent, reads its generated id from the result, talks to it."""
+    if "create_subagent" not in offered_tools(body):
+        return text("LGTM, the function is correct.")
+    done = [m["content"] for m in body["messages"] if m["role"] == "tool"]
+    if not done:
+        return tool_call(
+            "create_subagent",
+            {"template": "reviewer", "task": "Check add().", "background": True, "group": "reviewers"},
+        )
+    assert "bounded-reviewer-reviewer-1" in done[0] and "group reviewers" in done[0]  # id generated and returned
+    if len(done) == 1:
+        return tool_call("delegate_to_bounded-reviewer-reviewer-1", {"task": "And subtract()?"})
+    return text("Done.")
+
+
 class TestSubagentChat:
+    def test_a_background_subagent_gets_a_generated_id_and_a_group(self, tmp_path):
+        with FakeOpenAI(_background_script) as fake:
+            r = run_cli(
+                ["mas-ctl", "run-mas", "mas.yaml", "-q", "Review in the background."],
+                cwd=tutorial_copy(T12, tmp_path),
+                timeout=120,
+                extra_env=fake.env(),
+            )
+        assert r.returncode == 0, r.stderr
+        assert "Done." in r.stdout
+
+    def test_a_named_subagent_is_continued_by_sending_to_it_and_then_stopped(self, tmp_path):
+        with FakeOpenAI(_keep_script) as fake:
+            r = run_cli(
+                ["mas-ctl", "run-mas", "mas.yaml", "-q", "Review twice."],
+                cwd=tutorial_copy(T12, tmp_path),
+                timeout=120,
+                extra_env=fake.env(),
+            )
+        assert r.returncode == 0, r.stderr
+        tool_results = [str(b["messages"][-1]["content"]) for b in fake.bodies if last_role(b) == "tool"]
+        assert "kept" in tool_results[0] and "LGTM" in tool_results[1] and "stopped" in tool_results[2]
+        assert "Done." in r.stdout
+
     def test_chat_offers_create_subagent_to_the_model(self, tmp_path):
         """A grant in ``spec.system_plugins`` alone (no ``spec.tools``) puts the tool in the model request."""
         with FakeOpenAI(lambda _body: text("Nothing to review.")) as fake:

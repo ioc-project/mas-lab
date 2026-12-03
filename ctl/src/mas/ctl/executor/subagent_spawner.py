@@ -112,6 +112,7 @@ def make_subagent_spawner(
     parent_spec: dict[str, Any] | None = None,
     entry_id: str = "",
     model_override: str | None = None,
+    group: str = "subagents",
 ) -> Any:
     """Build EngineToolContext, then instantiate the registered spawn plugin."""
     templates = dict(templates)
@@ -136,6 +137,7 @@ def make_subagent_spawner(
         session_id=session_id,
         templates=templates,
         context=context,
+        group=group,
     )
 
 
@@ -153,7 +155,54 @@ def _adapt_instance_factory(
     return factory
 
 
-def wire_subagent_spawning(
+def spawner_of(engine: Any) -> Any | None:
+    """The spawner contract that keeps this engine's subagents, if it has one."""
+    from mas.runtime.engine.leaf import leaf_engine
+
+    if engine is None:
+        return None
+    spawner = getattr(subagents_state_from_engine(engine), "spawner", None)
+    for contract in () if spawner is not None else getattr(leaf_engine(engine), "engine_tool_contracts", ()) or ():
+        if callable(getattr(contract, "live_addresses", None)):
+            spawner = contract
+    return spawner if callable(getattr(spawner, "live_addresses", None)) else None
+
+
+def link_live_subagents(engine: Any, spawner: Any | None = None) -> None:
+    """Let the engine's send tool see the subagents this agent keeps alive, as addresses of its view."""
+    from mas.runtime.engine.leaf import leaf_engine
+
+    if engine is None:
+        return
+    spawner = spawner or spawner_of(engine)
+    send = getattr(leaf_engine(engine), "delegation", None)
+    if spawner is not None and send is not None:
+        send.live = spawner.live_addresses
+        send.live_groups = spawner.live_groups
+
+
+def close_subagents(materialized: Any) -> None:
+    """End every subagent kept alive in this run (each ends its own first). Called when the session ends."""
+    for spawner in list(getattr(materialized, "_spawners", ()) or ()):
+        spawner.close()
+
+
+def wire_subagent_spawning(engine: Any, **kwargs: Any) -> Any | None:
+    """Attach the spawner contract only when the tools entry declares it, and show its subagents to the send tool."""
+    spawner = _wire_subagent_spawning(engine, **kwargs)
+    if spawner is not None:
+        link_live_subagents(engine, spawner)
+        owner = kwargs.get("materialized")
+        if owner is not None:
+            spawners = getattr(owner, "_spawners", None)
+            if spawners is None:
+                spawners = owner._spawners = []
+            if spawner not in spawners:
+                spawners.append(spawner)
+    return spawner
+
+
+def _wire_subagent_spawning(
     engine: Any,
     *,
     materialized: Any,
@@ -232,6 +281,7 @@ def wire_subagent_spawning(
         parent_spec=parent_spec,
         entry_id=entry_id,
         model_override=model_override,
+        group=str(params.get("group") or "subagents"),
     )
     if state is not None:
         state.spawner = spawner

@@ -20,7 +20,7 @@ from typing import Any, Callable
 from mas.library.standard.lib.comm.headers import _bound_validated, merge_headers
 from mas.library.standard.lib.comm.message import bound_envelope
 from mas.library.standard.lib.comm.turn_queue import TurnInputQueue
-from mas.runtime.boundary.activation import Envelope
+from mas.runtime.boundary.receive_api import Envelope
 
 
 class SessionTurnMailbox:

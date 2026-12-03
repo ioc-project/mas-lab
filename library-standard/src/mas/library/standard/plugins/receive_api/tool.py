@@ -4,11 +4,11 @@
 
 from __future__ import annotations
 
-from mas.library.standard.plugins.activation.base import ActivationBase
-from mas.runtime.boundary.activation import AgentView, Envelope, InboxView
+from mas.library.standard.plugins.receive_api.base import ReceiveBase
+from mas.runtime.boundary.receive_api import AgentView, Envelope, InboxView
 
 
-class Tool(ActivationBase):
+class Tool(ReceiveBase):
     plugin_id = "tool"
     when_busy_allowed = frozenset({"queue"})
 

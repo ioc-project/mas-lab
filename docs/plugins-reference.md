@@ -31,15 +31,6 @@ practical examples.
 
 ## Plugins by Category
 
-### Activation
-
-| Class          | Full module path                                        | Library            |
-| -------------- | ------------------------------------------------------- | ------------------ |
-| `Hybrid`       | `mas.library.standard.plugins.activation.hybrid`        | `library-standard` |
-| `Inbox`        | `mas.library.standard.plugins.activation.inbox`         | `library-standard` |
-| `OnDelegation` | `mas.library.standard.plugins.activation.on_delegation` | `library-standard` |
-| `Tool`         | `mas.library.standard.plugins.activation.tool`          | `library-standard` |
-
 ### Agent_Comm
 
 | Class                 | Full module path                                       | Library            |
@@ -255,6 +246,17 @@ practical examples.
 | `NativeObservabilityPlugin` | `mas.library.standard.plugins.observability.native_plugin` | `library-standard`  |
 | `OtelObservabilityPlugin`   | `mas.library.telemetry.plugins.otel_plugin`                | `library-telemetry` |
 
+### Receive_Api
+
+| Class          | Full module path                                         | Library            |
+| -------------- | -------------------------------------------------------- | ------------------ |
+| `Forward`      | `mas.library.standard.plugins.receive_api.forward`       | `library-standard` |
+| `Hybrid`       | `mas.library.standard.plugins.receive_api.hybrid`        | `library-standard` |
+| `Inbox`        | `mas.library.standard.plugins.receive_api.inbox`         | `library-standard` |
+| `OnDelegation` | `mas.library.standard.plugins.receive_api.on_delegation` | `library-standard` |
+| `Priority`     | `mas.library.standard.plugins.receive_api.priority`      | `library-standard` |
+| `Tool`         | `mas.library.standard.plugins.receive_api.tool`          | `library-standard` |
+
 ### Related_State
 
 | Class                     | Full module path                                          | Library            |
@@ -268,6 +270,16 @@ practical examples.
 | ----------------- | ------------------------------------------------- | ------------------ |
 | `EnvSecretStore`  | `mas.library.standard.plugins.secrets.env_store`  | `library-standard` |
 | `FileSecretStore` | `mas.library.standard.plugins.secrets.file_store` | `library-standard` |
+
+### Send_Api
+
+| Class        | Full module path                                | Library            |
+| ------------ | ----------------------------------------------- | ------------------ |
+| `DelegateTo` | `mas.library.standard.plugins.send_api.builtin` | `library-standard` |
+| `Reply`      | `mas.library.standard.plugins.send_api.builtin` | `library-standard` |
+| `Roster`     | `mas.library.standard.plugins.send_api.builtin` | `library-standard` |
+| `Send`       | `mas.library.standard.plugins.send_api.builtin` | `library-standard` |
+| `SendTo`     | `mas.library.standard.plugins.send_api.builtin` | `library-standard` |
 
 ### Skill_Catalog
 
@@ -426,6 +438,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `DatabricksLLMProvider`                 | layer                | `library-standard`  |
 | `DebugScriptPlugin`                     | governance           | `library-standard`  |
 | `DelayLayer`                            | layer                | `library-standard`  |
+| `DelegateTo`                            | send_api             | `library-standard`  |
 | `DeterministicAdversarialDebatePlugin`  | design_pattern       | `library-standard`  |
 | `DeterministicLinearPlugin`             | design_pattern       | `library-standard`  |
 | `DeterministicOrchestratedRoundsPlugin` | design_pattern       | `library-standard`  |
@@ -445,6 +458,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `FailLayer`                             | layer                | `library-standard`  |
 | `FaultInjectMiddleware`                 | layer                | `library-standard`  |
 | `FileSecretStore`                       | secret_store         | `library-standard`  |
+| `Forward`                               | receive_api          | `library-standard`  |
 | `FullMesh`                              | topology             | `library-standard`  |
 | `GeminiLLMProvider`                     | llm_provider         | `library-standard`  |
 | `GeminiLLMProvider`                     | layer                | `library-standard`  |
@@ -456,13 +470,13 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `HttpLayer`                             | layer                | `library-ioa`       |
 | `HuggingFaceLLMProvider`                | llm_provider         | `library-standard`  |
 | `HuggingFaceLLMProvider`                | layer                | `library-standard`  |
-| `Hybrid`                                | activation           | `library-standard`  |
+| `Hybrid`                                | receive_api          | `library-standard`  |
 | `HybridCheckpointStore`                 | checkpoint_store     | `library-standard`  |
 | `IdentityGate`                          | governance           | `library-standard`  |
 | `IdentityGuard`                         | governance           | `library-standard`  |
 | `IdentityLayer`                         | layer                | `library-standard`  |
 | `IdentityPlugin`                        | system_plugin        | `library-standard`  |
-| `Inbox`                                 | activation           | `library-standard`  |
+| `Inbox`                                 | receive_api          | `library-standard`  |
 | `InboxPlugin`                           | system_plugin        | `library-standard`  |
 | `InformUserPlugin`                      | system_plugin        | `library-standard`  |
 | `InMemoryCheckpointStore`               | checkpoint_store     | `library-standard`  |
@@ -494,7 +508,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `NormalizeOtelStep`                     | step                 | `library-kg`        |
 | `NoUndeclaredPeerPlugin`                | governance           | `library-standard`  |
 | `NoUndeclaredToolPlugin`                | governance           | `library-standard`  |
-| `OnDelegation`                          | activation           | `library-standard`  |
+| `OnDelegation`                          | receive_api          | `library-standard`  |
 | `OpenAILLMProvider`                     | llm_provider         | `library-standard`  |
 | `OpenAILLMProvider`                     | layer                | `library-standard`  |
 | `OpenResponsesLLMProvider`              | llm_provider         | `library-standard`  |
@@ -506,20 +520,25 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `Pipeline`                              | topology             | `library-standard`  |
 | `PlanExecutePlugin`                     | design_pattern       | `library-standard`  |
 | `PlotMultilevelTrajectoryKGStep`        | step                 | `library-kg`        |
+| `Priority`                              | receive_api          | `library-standard`  |
 | `ReactPlugin`                           | design_pattern       | `library-standard`  |
 | `RegistryHitlContract`                  | hitl_contract        | `library-standard`  |
 | `RegistryUserIOContract`                | user_io_contract     | `library-standard`  |
 | `ReplayLayer`                           | layer                | `library-standard`  |
+| `Reply`                                 | send_api             | `library-standard`  |
 | `RequestHumanInputPlugin`               | system_plugin        | `library-standard`  |
 | `RetryLayer`                            | layer                | `library-standard`  |
 | `RetryOnErrorPlugin`                    | governance           | `library-standard`  |
 | `Ring`                                  | topology             | `library-standard`  |
+| `Roster`                                | send_api             | `library-standard`  |
 | `RoundRobin`                            | comm_pattern         | `library-standard`  |
 | `RunSkillScriptPlugin`                  | skill_shell          | `library-skills`    |
 | `RunSkillScriptSystemPlugin`            | system_plugin        | `library-skills`    |
 | `SampleGovernancePlugin`                | governance           | `library-standard`  |
 | `SemanticMemoryPlugin`                  | memory               | `library-standard`  |
+| `Send`                                  | send_api             | `library-standard`  |
 | `SendPlugin`                            | system_plugin        | `library-standard`  |
+| `SendTo`                                | send_api             | `library-standard`  |
 | `SendTool`                              | engine_tool_provider | `library-standard`  |
 | `SignedBadge`                           | identity_scheme      | `library-standard`  |
 | `SinglePassPlugin`                      | design_pattern       | `library-standard`  |
@@ -537,7 +556,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `SubagentSpawner`                       | engine_tool_provider | `library-standard`  |
 | `SubagentsPlugin`                       | system_plugin        | `library-standard`  |
 | `SummarizingConversation`               | context_manager      | `library-standard`  |
-| `Tool`                                  | activation           | `library-standard`  |
+| `Tool`                                  | receive_api          | `library-standard`  |
 | `ToyEchoMetric`                         | eval_metric          | `library-eval`      |
 | `TraceContextLayer`                     | agent_comm           | `library-standard`  |
 | `TreeOfThoughtsPlugin`                  | design_pattern       | `library-standard`  |

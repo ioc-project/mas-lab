@@ -1,19 +1,20 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Shared options of an activation plugin: limit, overflow, merge, window, when_busy."""
+"""Base of the receive API plugins: the options (limit, overflow, merge, window, when_busy) and the default decision."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
-from mas.runtime.boundary.activation import Admit, AgentView, Envelope, InboxView
+from mas.library.standard.lib.comm.turn_queue import QueueAt
+from mas.runtime.boundary.receive_api import Admit, AgentView, Decision, Envelope, InboxView
 
 WHEN_BUSY = frozenset({"queue", "busy", "inject", "drop"})
 OVERFLOW = frozenset({"reject", "drop_oldest", "drop_newest"})
 MERGE = frozenset({"concat", "per_message", "latest"})
 
 
-class ActivationBase:
+class ReceiveBase:
     """Default hooks. Subclasses set ``plugin_id`` and override ``activate``."""
 
     plugin_id = ""
@@ -29,9 +30,11 @@ class ActivationBase:
         merge: str = "concat",
         batch_window_s: float = 0,
         when_busy: str | None = None,
+        max_chain: int = 32,
         **_ignored: object,
     ) -> None:
         self.limit = int(limit)
+        self.max_chain = max(1, int(max_chain))  # turns along one chain of messages before one is refused
         self.overflow = overflow if overflow in OVERFLOW else "reject"
         self.merge = merge if merge in MERGE else "concat"
         self.batch_window_s = float(batch_window_s or 0)
@@ -42,10 +45,38 @@ class ActivationBase:
             raise ValueError(f"when_busy {chosen!r} is not valid for {type(self).plugin_id or type(self).__name__}")
         self.when_busy = chosen
 
+    def decide(self, env: Envelope, view: InboxView, agent: AgentView) -> Decision:
+        """The default decision, from the small hooks below. Override it to choose any action of the closed set.
+
+        ``admit`` can drop or refuse; a message nobody waits for is queued at ``place``; one a caller waits for
+        starts a turn, or, when the agent is busy, follows ``when_busy`` (queue behind the turn, decline as busy,
+        drop, or steer the running turn).
+        """
+        verdict = self.admit(env, view)
+        if verdict == "drop":
+            return Decision("drop")
+        if verdict == "refuse":
+            return Decision("decline", reason="receive API refused the message")
+        busy = agent.status == "running"
+        if not self.waits(env, busy=busy):
+            return Decision("queue", at=self.place(env, view))
+        if busy and self.when_busy == "busy":
+            return Decision("decline", reason="busy")
+        if busy and self.when_busy == "drop":
+            return Decision("drop")
+        if busy and self.when_busy == "inject":
+            return Decision("steer")
+        return Decision("start")
+
     def waits(self, env: Envelope, *, busy: bool) -> bool:
         """Call-and-return waits for a task or ask. Subclasses add idle inform."""
         del busy
         return env.intent in {"", "task", "ask"}
+
+    def place(self, env: Envelope, view: InboxView) -> QueueAt:
+        """Where a message that waits goes in the queue: ``tail`` (the default), ``head`` or an index."""
+        del env, view
+        return "tail"
 
     def admit(self, env: Envelope, view: InboxView) -> Admit:
         del env, view

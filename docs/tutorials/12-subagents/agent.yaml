@@ -13,4 +13,5 @@ spec:
             ref: ./reviewer.yaml
             description: Review a proposed change.
         max_spawns: 8
+        keep: true
         max_depth: 3

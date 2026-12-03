@@ -6,11 +6,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from mas.library.standard.plugins.activation.base import ActivationBase
-from mas.runtime.boundary.activation import AgentView, Envelope, InboxView
+from mas.library.standard.plugins.receive_api.base import ReceiveBase
+from mas.runtime.boundary.receive_api import AgentView, Envelope, InboxView
 
 
-class Hybrid(ActivationBase):
+class Hybrid(ReceiveBase):
     plugin_id = "hybrid"
     wakes_on_enqueue = True
 

@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import pytest
-from mas.runtime.boundary.activation import RESERVED_FIELDS, Envelope, split_fields
+from mas.runtime.boundary.receive_api import RESERVED_FIELDS, Envelope, split_fields
 
 
 def test_envelope_headers_and_fields_are_a_copy() -> None:

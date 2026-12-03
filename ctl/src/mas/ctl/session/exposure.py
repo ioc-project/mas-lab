@@ -22,15 +22,19 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from hashlib import sha256
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
 from mas.ctl.infra.resolve import application_endpoint_is_deployed
+from mas.ctl.manifest.mas_agent_merge import has_standalone_send_api
 from mas.ctl.session.loop import KernelLoop, handler_result
+from mas.ctl.session.user_mailbox import UserMailbox
 from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
+from mas.runtime.boundary.delegation.policy import reachable_peers
 from mas.runtime.boundary.loop import AgentLoop, LoopTask
+from mas.runtime.engine.leaf import leaf_engine
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +63,13 @@ class _SilentDisplay:
 
 MAX_CONVERSATIONS = 1024
 _KEYED = re.compile(r"^[0-9a-f]{16}~")
+
+
+def _answers_by_name(manifest: Mapping[str, Any]) -> bool:
+    """True when the agent lists the ``reply`` send API, which answers a caller by its name."""
+    from mas.runtime.boundary.send_api import parse_send_api
+
+    return any(kind == "reply" for kind, _ in parse_send_api(manifest.get("spec")))
 
 
 def session_key(caller: str, context_id: str) -> str:
@@ -112,6 +123,7 @@ def make_runtime_handler(
 
     manager = SessionManager(checkpoint_store=InMemoryCheckpointStore())
     mailbox = SessionTurnMailbox(queue=manager.turn_queue)
+    user_mailbox = UserMailbox(limit=1000)
     host: ControlDirectoryHost | None = None
     exchange_hub = None
     if control_dir is not None:
@@ -148,6 +160,10 @@ def make_runtime_handler(
                     f"{max_conversations} conversations are open; reuse a contextId or restart the listener"
                 )
             live = _instance_for_session()
+            if manifest and has_standalone_send_api(manifest):  # ``reply`` lands in the user mailbox
+                delegation = leaf_engine(live.driver.engine).delegation
+                if delegation is not None:
+                    delegation.answers = user_mailbox.say
             opened.append(live)
             controller = SessionController(
                 instance=live,
@@ -170,11 +186,17 @@ def make_runtime_handler(
         parent_call_id: str | None = None,
         upstream_correlation_id: int | None = None,
         caller: str = "",
+        notify: Callable[[str], None] | None = None,
         **_: Any,
     ) -> Any:
+        if caller and manifest and caller in reachable_peers(manifest) and _answers_by_name(manifest):
+            # ``reply`` tells a caller from a peer by its name, so one named like a peer would be answered as that peer
+            raise PermissionError(f"the caller {caller!r} is named like a peer of this agent")
         context_id = mailbox.resolve_session_id(session_id)
-        result = handler_result(
-            loop.run(
+        # what the agent says to this caller with ``reply`` goes out while the turn runs
+        listening = user_mailbox.listen(f"user:{caller}" if caller else "user", notify) if notify else nullcontext()
+        with listening:
+            reply = loop.run(
                 LoopTask(
                     text=prompt,
                     session_id=session_key(caller, context_id),
@@ -184,7 +206,7 @@ def make_runtime_handler(
                     upstream_correlation_id=upstream_correlation_id,
                 )
             )
-        )
+        result = handler_result(reply)
         if isinstance(result, dict):
             result["context_id"] = context_id
         return result

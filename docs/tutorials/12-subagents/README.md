@@ -31,13 +31,15 @@ spec:
             ref: ./reviewer.yaml
             description: Check a proposed change for defects.
         max_spawns: 8
+        keep: true
         max_depth: 3
 ```
 
 `reviewer.yaml` is a normal Agent manifest with the child's prompt, model,
 tools and skills. The parent LLM chooses the template and writes the task.
 `max_spawns` is the total number of children. `max_depth` is how deep
-children can spawn children.
+children can spawn children. `keep: true` (step 4) also offers kept subagents; leave it out and
+`create_subagent` runs one template for one turn.
 
 ## Step 2 — Run and inspect
 
@@ -71,12 +73,26 @@ exchange. The reviewer runs as its own instance for this one call.
   each child gets its own working-memory registry. A child can spawn only if
   its own manifest allows it.
 
+## Step 4 — Keep a subagent and talk to it
+
+With `keep: true` on the plugin, then `keep`, `name` or `background` on the call, `create_subagent` keeps the child alive. It becomes an address in the
+parent's address view (`<parent>-<name>`, or a generated id the result states) and joins a `group` (default
+`subagents`, set by `group:` on the `subagents` plugin or per call). With `background` the call returns at once and
+the answer arrives in the parent's inbox. The parent reaches the child by sending to it (`delegate_to_<id>` by default, or `send`, or
+`send_to_<id>`, or the `list_addresses` roster for the ids) and ends it with `stop_subagent`. This needs the
+agent's communication stack, so run it as a MAS:
+
+```bash
+mas-ctl run-mas docs/tutorials/12-subagents/mas.yaml -q "Review twice."
+```
+
 ## What you learned
 
 1. `create_subagent` plus a template list gives the parent a bounded "ask a
    specialist" capability with no tool code.
 2. A template is an ordinary Agent manifest.
 3. The harness, not the model, enforces budgets and template paths.
+4. A named subagent is an address like any peer: continue it by sending, stop it when done.
 
 ## Next
 

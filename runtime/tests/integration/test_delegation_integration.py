@@ -4,7 +4,6 @@
 
 from mas.runtime.boundary.delegation import (
     delegation_targets,
-    openai_delegation_tools,
     parse_delegate_tool_name,
     uses_llm_peer_delegation,
 )
@@ -24,12 +23,6 @@ def test_delegation_without_collaboration_block():
         "spec": {"communication": {"peers": ["alpha", "beta", "gamma"]}},
     }
     assert delegation_targets(manifest, agent_id="entry") == ["alpha", "beta", "gamma"]
-    tools = openai_delegation_tools(manifest, agent_id="entry")
-    assert [t["function"]["name"] for t in tools] == [
-        "delegate_to_alpha",
-        "delegate_to_beta",
-        "delegate_to_gamma",
-    ]
 
 
 def test_topology_only_workflow_allows_delegate_tools_when_style_is_typed():
@@ -50,18 +43,6 @@ def test_topology_without_delegates_uses_capability_contract():
     }
     assert uses_llm_peer_delegation(manifest)
     assert delegation_targets(manifest) == []
-
-
-def test_openai_delegation_tools_shape():
-    manifest = {
-        "spec": {
-            "communication": {"peers": ["worker"]},
-        }
-    }
-    tools = openai_delegation_tools(manifest, agent_id="lead")
-    assert len(tools) == 1
-    assert tools[0]["function"]["name"] == "delegate_to_worker"
-    assert "task" in tools[0]["function"]["parameters"]["properties"]
 
 
 def test_delegation_targets_unknown_agent_id_returns_empty():

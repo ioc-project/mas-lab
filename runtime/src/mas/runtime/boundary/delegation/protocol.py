@@ -12,6 +12,16 @@ class DelegationContract(Protocol):
 
     def is_delegate_tool(self, tool_name: str) -> bool: ...
 
+    def collect_openai_tools(
+        self,
+        manifest: dict[str, Any] | None,
+        *,
+        agent_id: str | None = None,
+        peer_descriptions: dict[str, str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """The OpenAI ``tools`` the plugin's send APIs offer this agent: the runtime lists, the plugin decides."""
+        ...
+
     async def adelegate(
         self,
         target_agent_id: str,
@@ -29,4 +39,5 @@ class DelegationContract(Protocol):
         *,
         correlation_id: int = 0,
         caller_call_id: str = "",
+        ctx: Any = None,
     ) -> str: ...

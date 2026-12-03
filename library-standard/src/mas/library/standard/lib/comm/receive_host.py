@@ -1,8 +1,8 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Host of the agent inbox: queue, envelope checks, and the activation plugin.
+"""Host of the agent inbox: queue, envelope checks, and the receive API plugin.
 
-The activation plugin (when one is named) runs after these checks. The host
+The receive API plugin (when one is named) runs after these checks. The host
 enforces I1 to I6 whatever the plugin does.
 """
 
@@ -12,6 +12,7 @@ import asyncio
 import contextvars
 import inspect
 import logging
+import sys
 import threading
 import time
 import uuid
@@ -25,24 +26,38 @@ from mas.library.standard.lib.comm.headers import _bound_validated, merge_header
 from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 from mas.library.standard.lib.comm.message import bound_envelope
 from mas.library.standard.lib.comm.payload import MAX_MESSAGE_SIZE
-from mas.library.standard.plugins.activation.on_delegation import OnDelegation
+from mas.library.standard.plugins.receive_api.on_delegation import OnDelegation
 from mas.runtime.aio import await_on_loop, new_thread
-from mas.runtime.boundary.activation import (
-    Activation,
+from mas.runtime.boundary.agentcomm.protocol import AgentCommError, Declined, PeerBusy, bound_wait_path
+from mas.runtime.boundary.receive_api import (
     AgentView,
+    Decision,
     Envelope,
     InboxView,
+    ReceiveApi,
     split_fields,
 )
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, PeerBusy, bound_wait_path
+from mas.runtime.schema.transport import (
+    INTERNAL,
+    MESSAGE_COMPLETED,
+    MESSAGE_RECEIVED,
+    MESSAGE_SENT,
+    SOURCE_HOOK,
+    TransportEvent,
+)
 from mas.runtime.state.fields import PluginState, Stateful, state_field
 from mas.runtime.state.registry import plugin_map_name
+from mas.runtime.transport.emit import emit_transport, is_enabled
 
 WHEN_BUSY = frozenset({"queue", "busy", "inject", "drop"})
 FIELD_COUNT = 32
 FIELD_KEY = 128
 FIELD_VALUE = 4096
 SEEN_LIMIT = 4096  # resend ids kept per host
+HOPS = "x-forward-hops"
+FORWARD_LIMIT = 8  # hops of one message across receive APIs
+FAILURE_NOTICE = "x-mas-failure"  # headers of the inform that tells a sender its queued message failed
+MAX_CHAIN = 32  # turns one inside the other, or one started by the last, along one chain of messages
 _CALLER_INTENTS = frozenset({"", "task", "ask"})
 EVENT_LIMIT = 4096
 logger = logging.getLogger(__name__)
@@ -53,7 +68,7 @@ _CALLER_LOOP: contextvars.ContextVar[asyncio.AbstractEventLoop | None] = context
 )
 
 
-def _wakes_on_enqueue(plugin: Activation) -> bool:
+def _wakes_on_enqueue(plugin: ReceiveApi) -> bool:
     return bool(getattr(plugin, "wakes_on_enqueue", False))
 
 
@@ -63,7 +78,7 @@ def bind_host_loop(host: Any) -> None:
         binder()
 
 
-def ensure_activation_host(host: Any, run_turn: Callable[..., Any] | None, *, session: str = "") -> Any:
+def ensure_receive_host(host: Any, run_turn: Callable[..., Any] | None, *, session: str = "") -> Any:
     """One inbox path. A forgotten ``host=`` still queues; it does not skip to ``run_turn``.
 
     A link bound to one ``session`` refuses messages of any other (I3); with none it serves any (a server)."""
@@ -74,10 +89,10 @@ def ensure_activation_host(host: Any, run_turn: Callable[..., Any] | None, *, se
     from mas.runtime.registry import get_registry
 
     try:
-        plugin = get_registry().create("activation", binding={"type": "on-delegation", "params": {}})
+        plugin = get_registry().create("receive_api", binding={"type": "on-delegation", "params": {}})
     except KeyError:
         plugin = OnDelegation()
-    return ActivationHost(
+    return ReceiveHost(
         SessionTurnMailbox(),
         open_sessions={session} if session else None,
         server=not session,
@@ -248,10 +263,10 @@ class InboxState(PluginState):
             host.restore(row.session, row.agent, row.items)
 
 
-class ActivationHost(Stateful):
+class ReceiveHost(Stateful):
     """Owns the inbox. Links call ``put``; this host starts the turn through the mailbox."""
 
-    plugin_id = "activation"
+    plugin_id = "receive_api"
 
     def __init__(
         self,
@@ -259,16 +274,18 @@ class ActivationHost(Stateful):
         *,
         open_sessions: Collection[str] | None = None,
         server: bool = False,
-        plugin: Activation | None = None,
+        plugin: ReceiveApi | None = None,
         send: Callable[..., Any] | None = None,
+        forward: Callable[..., Any] | None = None,
     ) -> None:
         self.mailbox = mailbox
         self.open_sessions: set[str] = set(open_sessions or ())
         self.server = server
-        self.plugin: Activation = plugin or OnDelegation()
+        self.plugin: ReceiveApi = plugin or OnDelegation()
         self.fallback_session = ""
-        self._plugins: dict[str, Activation] = {}
+        self._plugins: dict[str, ReceiveApi] = {}
         self._send = send
+        self._forward = forward
         self._runs: dict[tuple[str, str], Callable[[str], Any]] = {}
         self._waiting: dict[str, list[str]] = {}
         self._seen: OrderedDict[tuple[str, str, str, str], Future[Any]] = OrderedDict()
@@ -290,9 +307,9 @@ class ActivationHost(Stateful):
         """Keep pending envelopes in the session's checkpoints."""
         self.declare_into(
             registry,
-            name=plugin_map_name("activation", agent_id=agent_id or "inbox"),
-            owner="ActivationHost",
-            kind="activation",
+            name=plugin_map_name("receive_api", agent_id=agent_id or "inbox"),
+            owner="ReceiveHost",
+            kind="receive_api",
         )
 
     def bind(self, agent_id: str, session: str, run: Callable[[str], Any]) -> None:
@@ -381,45 +398,61 @@ class ActivationHost(Stateful):
         if checked.ignored_fields:
             self._event("ignored_fields", env)
         plugin = self.plugin_for(env.recipient)
+        chain = int(getattr(plugin, "max_chain", MAX_CHAIN) or MAX_CHAIN)
+        depth = max(len(env.wait_path), int(env.headers.get(FAILURE_NOTICE) or 0))
+        if depth >= chain:
+            # each message started a turn that sent the next: nothing waits, so nothing else would end an echo
+            self._refuse(env)
+            raise AgentCommError(f"message chain longer than {chain} turns: {' > '.join(env.wait_path[-4:])}")
         try:
             self._bounds(env, plugin)
         except AgentCommError:
             self._refuse(env)
             raise
         sender, recipient, session, mid, sent_at = env.sender, env.recipient, env.session, env.id, env.sent_at
-        decision = plugin.admit(env, self.view(env.recipient, env.session))
-        env = replace(env, sender=sender, recipient=recipient, session=session, id=mid, sent_at=sent_at)
-        if decision == "drop":
-            self._drop(env)
-            return "dropped"
-        if decision == "refuse":
-            self._refuse(env)
-            raise AgentCommError("activation refused the message")
-        dropped = self._apply_overflow(env, plugin)
-        if dropped is not None:
-            return dropped
+        view = self.view(env.recipient, env.session)
         key = (env.recipient, env.session)
-        when_busy = str(getattr(plugin, "when_busy", "queue") or "queue")
-        if when_busy not in WHEN_BUSY or (when_busy == "inject" and self._steer is None):
-            when_busy = "queue"  # no steer path is wired for this host: keep the message rather than lose it
         with self._lock:
             busy = key in self._inflight
-            wait = bool(plugin.waits(env, busy=busy))
-            if wait and not (busy and when_busy in {"busy", "drop", "inject"}):
+            agent = AgentView(status="running" if busy else "idle", turn_count=self._turns.get(key, 0))
+            decision = plugin.decide(env, view, agent)
+            if decision.action == "steer" and not (busy and self._steer is not None):
+                decision = Decision("start")  # no running turn to steer here: the message takes a turn of its own
+            starts = decision.action == "start"
+            if starts:
                 self._inflight[key] = self._inflight.get(key, 0) + 1
-        if wait and busy and when_busy == "busy":
-            self._refuse(env)
-            raise PeerBusy(env.recipient)
-        if wait and busy and when_busy == "drop":
+        env = replace(env, sender=sender, recipient=recipient, session=session, id=mid, sent_at=sent_at)
+        if decision.action == "drop":
             self._drop(env)
             return "dropped"
-        if when_busy == "inject" and busy:
+        if decision.action == "decline":
+            self._refuse(env)
+            if decision.reason == "busy":
+                raise PeerBusy(env.recipient)
+            raise Declined(decision.reason or "declined")
+        if decision.action == "forward":
+            return self._forward_to(decision.address, env, correlation_id, caller_call_id, context_id)
+        try:
+            dropped = self._apply_overflow(env, plugin)
+        except Exception:
+            if starts:
+                self._leave(key)
+            raise
+        if dropped is not None:
+            if starts:
+                self._leave(key)
+            return dropped
+        if decision.action == "steer":
             self._inject(env)
             return "injected"
-        if not wait:
-            self._enqueue_only(env, correlation_id=correlation_id, caller_call_id=caller_call_id, context_id=context_id)
+        if decision.action == "queue":
+            self._enqueue_only(
+                env, decision.at, correlation_id=correlation_id, caller_call_id=caller_call_id, context_id=context_id
+            )
             self._wake(env.recipient, env.session)
             return env.id
+        if decision.action == "start" and decision.context:
+            context_id = decision.context
         calls = env.intent in {"task", "ask", "inform"}
         if calls and not self._wait_on(env.sender, env.recipient):
             self._leave(key)
@@ -462,10 +495,10 @@ class ActivationHost(Stateful):
         finally:
             _CALLER_LOOP.reset(token)
 
-    def plugin_for(self, agent_id: str) -> Activation:
+    def plugin_for(self, agent_id: str) -> ReceiveApi:
         return self._plugins.get(str(agent_id), self.plugin)
 
-    def set_plugin(self, agent_id: str, plugin: Activation) -> None:
+    def set_plugin(self, agent_id: str, plugin: ReceiveApi) -> None:
         self._plugins[str(agent_id)] = plugin
 
     def quiet(self) -> bool:
@@ -556,7 +589,7 @@ class ActivationHost(Stateful):
     def _submit(
         self,
         env: Envelope,
-        plugin: Activation,
+        plugin: ReceiveApi,
         key: tuple[str, str],
         correlation_id: int,
         caller_call_id: str,
@@ -579,7 +612,7 @@ class ActivationHost(Stateful):
             context_id=context_id,
         )
 
-    def _fold_waiting(self, env: Envelope, plugin: Activation, text: str) -> str:
+    def _fold_waiting(self, env: Envelope, plugin: ReceiveApi, text: str) -> str:
         """Concat queued inform/publish onto this turn when the plugin merges that way."""
         merge = str(getattr(plugin, "merge", "concat") or "concat")
         items = self.mailbox.queue.pending(env.session, agent_id=env.recipient)
@@ -611,6 +644,7 @@ class ActivationHost(Stateful):
     def _enqueue_only(
         self,
         env: Envelope,
+        at: str | int,
         *,
         correlation_id: int,
         caller_call_id: str,
@@ -621,6 +655,7 @@ class ActivationHost(Stateful):
             env.session,
             env.body,
             source="channel" if env.channel else "peer",
+            at=at,
             actor=env.sender,
             agent_id=env.recipient,
             envelope=env,
@@ -629,7 +664,23 @@ class ActivationHost(Stateful):
             context_id=context_id,
         )
 
-    def _apply_overflow(self, env: Envelope, plugin: Activation) -> str | None:
+    def _forward_to(
+        self, address: str, env: Envelope, correlation_id: int, caller_call_id: str, context_id: str
+    ) -> Any:
+        """Pass the message to the agent ``address``, as sent by its own sender; the caller gets that agent's answer."""
+        try:
+            hops = max(0, int(env.headers.get(HOPS, "0")))
+        except (TypeError, ValueError):
+            hops = 0
+        if hops >= FORWARD_LIMIT:
+            self._refuse(env)
+            raise AgentCommError(f"forwarded {FORWARD_LIMIT} times: {env.recipient} -> {address}")
+        self._event("forward", env)
+        hop = replace(env, id=f"{env.id}>{address}", recipient=address, headers={**env.headers, HOPS: str(hops + 1)})
+        put = self._forward or self.put
+        return put(hop, correlation_id=correlation_id, caller_call_id=caller_call_id, context_id=context_id)
+
+    def _apply_overflow(self, env: Envelope, plugin: ReceiveApi) -> str | None:
         limit = int(getattr(plugin, "limit", 64) or 64)
         overflow = str(getattr(plugin, "overflow", "reject") or "reject")
         depth = self.view(env.recipient, env.session).depth
@@ -724,7 +775,7 @@ class ActivationHost(Stateful):
             while not self._stop.is_set() and await asyncio.to_thread(self._serve_one, key, plugin):
                 pass
 
-    def _serve_one(self, key: tuple[str, str], plugin: Activation) -> bool:
+    def _serve_one(self, key: tuple[str, str], plugin: ReceiveApi) -> bool:
         """Run one batch for ``key`` if the plugin says so. False when there is nothing more to do now."""
         agent_id, session = key
         if key in self._inflight:
@@ -779,10 +830,38 @@ class ActivationHost(Stateful):
                 for env in batch:
                     self.counts.refused += 1
                     self._event("refuse", env)
+                    self._tell_failed(env, sys.exc_info()[1])
             finally:
                 _CALLER_LOOP.reset(token)
                 self._leave(key)
         return True
+
+    def _tell_failed(self, env: Envelope, exc: BaseException | None) -> None:
+        """Tell the agent that sent a queued message the turn it started failed (an ``inform`` in its inbox).
+
+        A call has its caller waiting, which gets the error; a queued message has nobody. A notice about a notice
+        is never sent, and the user is not an agent with an inbox."""
+        if (
+            env.headers.get(FAILURE_NOTICE)
+            or env.sender in {"", "user", env.recipient}
+            or env.sender.startswith("user")
+        ):
+            return
+        depth = len(env.wait_path) + 1
+        notice = replace(
+            env,
+            id=f"{env.id}!failed",
+            sender=env.recipient,
+            recipient=env.sender,
+            body=f"[failed] {env.recipient} could not handle your message {env.id}: {exc}",
+            fields={"intent": "inform"},
+            headers={FAILURE_NOTICE: str(depth)},  # the chain goes on: a sender that answers by resending is cut off
+            wait_path=(),
+        )
+        try:
+            (self._forward or self.put)(notice)
+        except Exception:  # the sender may have no inbox left to tell
+            logger.debug("failure notice to %s not delivered", env.sender, exc_info=True)
 
     def _enter(self, key: tuple[str, str]) -> None:
         with self._lock:
@@ -870,7 +949,7 @@ class ActivationHost(Stateful):
 
         return wrapped
 
-    def _bounds(self, env: Envelope, plugin: Activation | None = None) -> None:
+    def _bounds(self, env: Envelope, plugin: ReceiveApi | None = None) -> None:
         if len(env.body) > MAX_MESSAGE_SIZE:
             raise AgentCommError("message exceeds max size")
         _field_bounds(env.fields)
@@ -892,6 +971,8 @@ class ActivationHost(Stateful):
         self._event("refuse", env)
 
     def _event(self, kind: str, env: Envelope) -> None:
+        depth = self.view(env.recipient, env.session).depth
+        plugin = str(getattr(self.plugin_for(env.recipient), "plugin_id", "") or "")
         self.events.append(
             InboxEvent(
                 kind=kind,
@@ -900,10 +981,47 @@ class ActivationHost(Stateful):
                 sender=env.sender,
                 recipient=env.recipient,
                 channel=env.channel,
-                depth=self.view(env.recipient, env.session).depth,
-                plugin=str(getattr(self.plugin_for(env.recipient), "plugin_id", "") or ""),
+                depth=depth,
+                plugin=plugin,
             )
         )
+        _emit_transport(kind, env, depth=depth, plugin=plugin)
+
+
+_TRANSPORT_KIND = {"put": MESSAGE_SENT, "take": MESSAGE_RECEIVED, "deliver": MESSAGE_COMPLETED}
+
+
+def _emit_transport(kind: str, env: Envelope, *, depth: int, plugin: str) -> None:
+    """A host decision as a transport event (``local`` protocol), when transport observability is on.
+
+    ``put`` is the send, ``take`` the start of the turn, ``deliver`` its end; a drop, refusal, decline, queue or
+    forward is an internal event with the decision in ``event``. Off is a no-op."""
+    if not is_enabled():
+        return
+    try:
+        emit_transport(
+            TransportEvent(
+                kind=_TRANSPORT_KIND.get(kind, INTERNAL),
+                protocol="local",
+                side="client" if kind == "put" else "server",
+                correlation_key=env.id,
+                source=SOURCE_HOOK,
+                timestamp=time.time(),
+                session_id=env.session,
+                agent_id=env.sender if kind == "put" else env.recipient,
+                attributes={
+                    "source": env.sender,
+                    "target": env.recipient,
+                    "intent": env.intent,
+                    "channel": env.channel,
+                    "event": kind,
+                    "depth": depth,
+                    "plugin": plugin,
+                },
+            )
+        )
+    except Exception:  # observing never fails a message
+        logger.debug("local transport emit failed", exc_info=True)
 
 
 async def _as_coroutine(awaitable: Any) -> Any:

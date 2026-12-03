@@ -94,7 +94,7 @@ def inbound_payload(text: str, *, sender: str, intent: str) -> str:
 
 
 def send_result(intent: str, result: str) -> str:
-    return "delivered" if intent == "inform" else result
+    return "delivered" if intent in {"inform", PUBLISH_INTENT} else result
 
 
 def normalize_steer_mode(raw: object) -> str:

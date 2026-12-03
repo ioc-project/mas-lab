@@ -48,7 +48,7 @@ class DeterministicParallelPlugin(_DeterministicBase):
         if st.next_idx == 0:
             st.next_idx = 1
             if group:
-                send = ToolCallSpec(tool_name="send", tool_arguments={"target": group, "message": st.original_task})
+                send = ToolCallSpec(tool_name="send", tool_arguments={"to": group, "message": st.original_task})
                 return schedule_parallel_tools_egress(q, run, config, [send])
             return dispatch_parallel(self, q, run, config, {p: st.original_task for p in st.participants})
         if group:

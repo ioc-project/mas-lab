@@ -1,14 +1,14 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Async activation: a waiting message starts a turn."""
+"""Async receive API: a waiting message starts a turn."""
 
 from __future__ import annotations
 
-from mas.library.standard.plugins.activation.base import ActivationBase
-from mas.runtime.boundary.activation import AgentView, InboxView
+from mas.library.standard.plugins.receive_api.base import ReceiveBase
+from mas.runtime.boundary.receive_api import AgentView, InboxView
 
 
-class Inbox(ActivationBase):
+class Inbox(ReceiveBase):
     plugin_id = "inbox"
     wakes_on_enqueue = True
 

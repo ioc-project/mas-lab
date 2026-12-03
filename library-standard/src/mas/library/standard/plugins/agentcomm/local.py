@@ -6,7 +6,6 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 
-from mas.library.standard.lib.comm.activation_host import ensure_activation_host
 from mas.library.standard.lib.comm.local_link import LocalLinkBase
 from mas.library.standard.lib.comm.message import message_envelope
 from mas.library.standard.lib.comm.payload import (
@@ -18,10 +17,11 @@ from mas.library.standard.lib.comm.payload import (
     require_honoured_intent,
     send_result,
 )
+from mas.library.standard.lib.comm.receive_host import ensure_receive_host
 from mas.library.standard.lib.comm.send_context import align_send
-from mas.runtime.boundary.activation import InboxHost
 from mas.runtime.boundary.agentcomm.protocol import AgentCommContract, SendContext
 from mas.runtime.boundary.control.contract import ControlContract
+from mas.runtime.boundary.receive_api import InboxHost
 
 RunTurnFn = Callable[[str, str, int, str, str], Awaitable[str]]
 
@@ -69,7 +69,7 @@ class LocalAgentComm(LocalLinkBase, AgentCommContract):
         context: SendContext | None,
     ) -> tuple[dict[str, str], str, str, str, str, str, str, Mapping[str, str]]:
         check_message_size(task, max_size=self._max_message_size)
-        headers, context = align_send(headers, context, sender=self.agent_id, session=self.session)
+        headers, context = align_send(headers, context, sender=self.agent_id or None, session=self.session)
         kind = require_honoured_intent(self, context.intent)
         payload = inbound_payload(task, sender=context.sender, intent=kind)
         return headers, kind, payload, context.sender, context.mode, context.session, context.message_id, context.fields
@@ -79,7 +79,7 @@ class LocalAgentComm(LocalLinkBase, AgentCommContract):
         if self._inbox_of is not None:
             return self._inbox_of(str(agent_id))
         if self._fallback is None:
-            self._fallback = ensure_activation_host(None, self._run_turn)
+            self._fallback = ensure_receive_host(None, self._run_turn)
         assert self._fallback is not None
         return self._fallback
 

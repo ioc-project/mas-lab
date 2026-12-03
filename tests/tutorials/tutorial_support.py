@@ -34,6 +34,7 @@ T12 = TUTORIALS / "12-subagents"
 T13 = TUTORIALS / "13-control-and-debug"
 T14 = TUTORIALS / "14-governance-hitl"
 T16 = TUTORIALS / "16-identity"
+T18 = TUTORIALS / "18-send-and-receive"
 
 
 # ---------------------------------------------------------------------------

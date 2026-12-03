@@ -9,13 +9,13 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from mas.library.standard.lib.comm.activation_host import ActivationHost, ensure_activation_host
 from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
-from mas.library.standard.plugins.activation.doubles import Lossy
-from mas.library.standard.plugins.activation.inbox import Inbox
-from mas.library.standard.plugins.activation.tool import Tool
-from mas.runtime.boundary.activation import Envelope
+from mas.library.standard.lib.comm.receive_host import ReceiveHost, ensure_receive_host
+from mas.library.standard.plugins.receive_api.doubles import Lossy
+from mas.library.standard.plugins.receive_api.inbox import Inbox
+from mas.library.standard.plugins.receive_api.tool import Tool
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError, PeerBusy
+from mas.runtime.boundary.receive_api import Envelope
 from mas.runtime.state.registry import StateRegistry
 
 
@@ -35,7 +35,7 @@ def _env(**over: object) -> Envelope:
 
 
 def test_too_many_or_too_long_fields_are_refused() -> None:
-    host = ActivationHost(SessionTurnMailbox())
+    host = ReceiveHost(SessionTurnMailbox())
     host.bind("b", "s1", lambda text: text)
     many = {f"x.k.{i}": "v" for i in range(200)}
     with pytest.raises(AgentCommError, match="too many"):
@@ -46,7 +46,7 @@ def test_too_many_or_too_long_fields_are_refused() -> None:
 
 
 def test_an_oversized_body_is_refused() -> None:
-    host = ActivationHost(SessionTurnMailbox())
+    host = ReceiveHost(SessionTurnMailbox())
     host.bind("b", "s1", lambda text: text)
     with pytest.raises(AgentCommError, match="max size"):
         host.put(_env(body="x" * (2 << 20)))
@@ -57,7 +57,7 @@ def test_a_plugin_that_refuses_ends_the_put_as_refused() -> None:
         def admit(self, env, view):  # noqa: ANN001, ANN201
             return "refuse"
 
-    host = ActivationHost(SessionTurnMailbox(), server=True, plugin=Refuse())
+    host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Refuse())
     with pytest.raises(AgentCommError, match="refused"):
         host.put(_env())
     assert host.counts.refused == 1
@@ -65,31 +65,31 @@ def test_a_plugin_that_refuses_ends_the_put_as_refused() -> None:
 
 
 def test_a_plugin_that_drops_ends_the_put_as_dropped() -> None:
-    host = ActivationHost(SessionTurnMailbox(), server=True, plugin=Lossy())
+    host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Lossy())
     assert host.put(_env()) == "dropped"
     assert host.counts.dropped == 1
 
 
 def test_overflow_rules() -> None:
-    newest = ActivationHost(SessionTurnMailbox(), server=True, plugin=Tool(limit=1, overflow="drop_newest"))
+    newest = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Tool(limit=1, overflow="drop_newest"))
     newest.put(_env(id="1"))
     assert newest.put(_env(id="2")) == "dropped"
     assert newest.view("b", "s1").depth == 1
 
-    oldest = ActivationHost(SessionTurnMailbox(), server=True, plugin=Tool(limit=1, overflow="drop_oldest"))
+    oldest = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Tool(limit=1, overflow="drop_oldest"))
     oldest.put(_env(id="1", body="old"))
     oldest.put(_env(id="2", body="new"))
     (item,) = oldest.mailbox.queue.pending("s1", agent_id="b")
     assert item.envelope is not None and item.envelope.body == "new"
     assert oldest.counts.dropped == 1
 
-    reject = ActivationHost(SessionTurnMailbox(), server=True, plugin=Tool(limit=1, overflow="reject"))
+    reject = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Tool(limit=1, overflow="reject"))
     reject.put(_env(id="1"))
     with pytest.raises(AgentCommError, match="overflow"):
         reject.put(_env(id="2"))
 
 
-def _hold(host: ActivationHost) -> tuple[threading.Event, threading.Event]:
+def _hold(host: ReceiveHost) -> tuple[threading.Event, threading.Event]:
     started, release = threading.Event(), threading.Event()
 
     def run(text: str) -> str:
@@ -103,7 +103,7 @@ def _hold(host: ActivationHost) -> tuple[threading.Event, threading.Event]:
 
 @pytest.mark.parametrize(("when_busy", "outcome"), [("drop", "dropped"), ("busy", PeerBusy)])
 def test_a_second_call_on_a_busy_agent_follows_when_busy(when_busy: str, outcome: object) -> None:
-    host = ActivationHost(SessionTurnMailbox(), server=True, plugin=Inbox(when_busy=when_busy))
+    host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Inbox(when_busy=when_busy))
     started, release = _hold(host)
     call = {"intent": "task"}
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -119,7 +119,7 @@ def test_a_second_call_on_a_busy_agent_follows_when_busy(when_busy: str, outcome
 
 
 def test_inject_without_a_steer_path_keeps_the_message() -> None:
-    host = ActivationHost(SessionTurnMailbox(), server=True, plugin=Inbox(when_busy="inject"))
+    host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Inbox(when_busy="inject"))
     started, release = _hold(host)
     call = {"intent": "task"}
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -134,7 +134,7 @@ def test_inject_without_a_steer_path_keeps_the_message() -> None:
 
 
 def test_a_checkpoint_round_trips_pending_messages_into_a_fresh_host() -> None:
-    source = ActivationHost(SessionTurnMailbox(), server=True, plugin=Tool())
+    source = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Tool())
     source.put(_env(id="1", body="one", fields={"x.k.a": "v"}))
     registry = StateRegistry()
     source.declare_state(registry, agent_id="b")
@@ -142,7 +142,7 @@ def test_a_checkpoint_round_trips_pending_messages_into_a_fresh_host() -> None:
     saved = source.snapshot("s1", "b")
     assert saved and saved[0]["body"] == "one"
 
-    fresh = ActivationHost(SessionTurnMailbox(), server=True, plugin=Tool())
+    fresh = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Tool())
     fresh.restore("s1", "b", saved)
     (item,) = fresh.mailbox.queue.pending("s1", agent_id="b")
     assert item.envelope is not None
@@ -156,7 +156,7 @@ def test_a_checkpoint_round_trips_pending_messages_into_a_fresh_host() -> None:
 
 
 def test_wait_quiet_drains_a_worker_and_times_out_on_a_stuck_one() -> None:
-    host = ActivationHost(SessionTurnMailbox(), server=True, plugin=Inbox())
+    host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Inbox())
     ran: list[str] = []
     host.bind("b", "s1", lambda text: ran.append(text) or text)
     host.start_worker("b", "s1")
@@ -165,7 +165,7 @@ def test_wait_quiet_drains_a_worker_and_times_out_on_a_stuck_one() -> None:
     assert ran
     host.close()
 
-    stuck = ActivationHost(SessionTurnMailbox(), server=True, plugin=Tool())
+    stuck = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Tool())
     stuck.bind("b", "s1", lambda text: text)
     stuck.start_worker("b", "s1")
     stuck.put(_env(id="2", fields={"intent": "inform"}))
@@ -175,19 +175,19 @@ def test_wait_quiet_drains_a_worker_and_times_out_on_a_stuck_one() -> None:
 
 
 def test_a_forgotten_host_gets_its_default_inbox() -> None:
-    assert ensure_activation_host(None, None) is None
-    host = ensure_activation_host(None, lambda *a: "ran", session="s1")
+    assert ensure_receive_host(None, None) is None
+    host = ensure_receive_host(None, lambda *a: "ran", session="s1")
     assert host.open_sessions == {"s1"} and host.server is False
-    served = ensure_activation_host(None, lambda *a: "ran")
+    served = ensure_receive_host(None, lambda *a: "ran")
     assert served.server is True
-    assert ensure_activation_host(host, None) is host
+    assert ensure_receive_host(host, None) is host
 
 
 def test_the_seen_map_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
-    import mas.library.standard.lib.comm.activation_host as module
+    import mas.library.standard.lib.comm.receive_host as module
 
     monkeypatch.setattr(module, "SEEN_LIMIT", 3)
-    host = ActivationHost(SessionTurnMailbox())
+    host = ReceiveHost(SessionTurnMailbox())
     host.bind("b", "s1", lambda text: text)
     for i in range(10):
         host.put(_env(id=f"m{i}", fields={"intent": "task"}))
@@ -195,7 +195,7 @@ def test_the_seen_map_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_events_are_bounded_and_counts_balance() -> None:
-    host = ActivationHost(SessionTurnMailbox())
+    host = ReceiveHost(SessionTurnMailbox())
     host.bind("b", "s1", lambda text: text)
     for i in range(5):
         host.put(_env(id=f"e{i}", fields={"intent": "task"}))
@@ -208,21 +208,21 @@ def test_the_default_plugin_falls_back_when_the_registry_has_none(monkeypatch: p
 
     class _Empty:
         def create(self, *_a: object, **_k: object) -> object:
-            raise KeyError("activation")
+            raise KeyError("receive_api")
 
     monkeypatch.setattr(registry, "get_registry", lambda: _Empty())
-    host = ensure_activation_host(None, lambda *a: "ran")
+    host = ensure_receive_host(None, lambda *a: "ran")
     assert host.plugin.plugin_id == "on-delegation"
 
 
 def test_forged_field_names_are_noted_and_dropped() -> None:
-    host = ActivationHost(SessionTurnMailbox(), server=True, plugin=Tool())
+    host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Tool())
     host.put(_env(fields={"sender": "mallory", "x.k.a": "v"}))
     assert any(event.kind == "ignored_fields" for event in host.events)
 
 
 def test_a_backtrack_inside_the_process_leaves_the_live_inbox_alone() -> None:
-    host = ActivationHost(SessionTurnMailbox(), server=True, plugin=Tool())
+    host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Tool())
     host.put(_env(body="live"))
     host.state.before_snapshot()
     host.state.after_restore()
@@ -231,12 +231,12 @@ def test_a_backtrack_inside_the_process_leaves_the_live_inbox_alone() -> None:
 
 
 def test_wait_quiet_without_workers_and_with_a_worker_that_cannot_drain() -> None:
-    plain = ActivationHost(SessionTurnMailbox())
+    plain = ReceiveHost(SessionTurnMailbox())
     assert plain.wait_quiet(0.1)
     assert plain.wait_quiet(0.1)  # a second call does not repeat the marker
     assert [event.kind for event in plain.events].count("run.quiet") == 1
 
-    stuck = ActivationHost(SessionTurnMailbox(), server=True, plugin=Inbox())
+    stuck = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Inbox())
     stuck.start_worker("b", "s1")  # no turn is bound: nothing can run
     stuck.put(_env(id="1", fields={"intent": "inform"}))
     with pytest.raises(AgentCommError, match="did not drain"):
@@ -246,7 +246,7 @@ def test_wait_quiet_without_workers_and_with_a_worker_that_cannot_drain() -> Non
 
 def test_a_worker_runs_a_rendered_batch() -> None:
     ran: list[str] = []
-    host = ActivationHost(SessionTurnMailbox(), server=True, plugin=Inbox(), send=lambda a, t, *r: ran.append(t) or t)
+    host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Inbox(), send=lambda a, t, *r: ran.append(t) or t)
     host.start_worker("b", "s1")
     host.put(_env(id="1", fields={"intent": "inform"}, body="first"))
     assert host.wait_quiet(3.0)
@@ -256,7 +256,7 @@ def test_a_worker_runs_a_rendered_batch() -> None:
 
 
 def test_a_cycle_between_two_waiting_calls_is_found() -> None:
-    host = ActivationHost(SessionTurnMailbox())
+    host = ReceiveHost(SessionTurnMailbox())
     assert host._wait_on("a", "b")  # noqa: SLF001
     assert host._wait_on("b", "c")  # noqa: SLF001
     assert not host._wait_on("c", "a")  # noqa: SLF001

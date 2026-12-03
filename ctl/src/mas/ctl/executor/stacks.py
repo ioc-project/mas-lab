@@ -18,6 +18,7 @@ from mas.ctl.infra.identities import (
     has_chain,
 )
 from mas.ctl.session.turn_guard import TurnGuard
+from mas.ctl.session.user_mailbox import UserMailbox
 from mas.library.standard.lib.comm.message import message_envelope
 from mas.library.standard.lib.stack import StackHandle
 from mas.library.standard.lib.stack.handle import RunTurnFn
@@ -52,6 +53,15 @@ class ChainHandles(Mapping[str, StackHandle]):
         self.hosts: dict[str, Any] = {}
         self.run_turn: Any = None
         self.session_id: str = ""
+        self.mailbox = UserMailbox()
+
+    def answer(self, to: str, sender: str, text: str) -> None:
+        """The user mailbox: what an agent said to a user (``user`` or ``user:<id>``) from any turn."""
+        self.mailbox.say(to, sender, text)
+
+    @property
+    def answers(self) -> list[tuple[str, str, str]]:
+        return self.mailbox.answers
 
     def turn_lock(self, agent_id: str) -> TurnGuard:
         """The guard every turn of ``agent_id`` in this session holds: the session turn is not reentrant.
@@ -69,15 +79,16 @@ class ChainHandles(Mapping[str, StackHandle]):
             host = self.hosts.get(key)
             if host is not None:
                 return host
-            from mas.library.standard.lib.comm.activation_host import ActivationHost
             from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
+            from mas.library.standard.lib.comm.receive_host import ReceiveHost
 
             name = str(session or self.session_id or "")
-            host = ActivationHost(
+            host = ReceiveHost(
                 SessionTurnMailbox(),
                 open_sessions={name} if name else set(),
                 server=not name,
                 send=run_turn,
+                forward=lambda env, **kw: self.host_of(env.recipient).put(env, **kw),
             )
             host.fallback_session = name
             self.hosts[key] = host
@@ -149,18 +160,18 @@ def inbox_turn(host: Any, run_turn: RunTurnFn) -> RunTurnFn:
     ) -> str:
         rec = inbound_send()
         session = str(
-            getattr(rec, "session", None) or current_session() or getattr(host, "fallback_session", "") or "session"
+            (rec.session if rec else "") or current_session() or getattr(host, "fallback_session", "") or "session"
         )
         env, _ignored = message_envelope(
-            sender=str(getattr(rec, "sender", "") or ""),
+            sender=rec.sender if rec else "",
             recipient=str(agent_id),
             body=str(task),
             session=session,
-            intent=str(getattr(rec, "intent", None) or "task"),
-            channel=str(getattr(rec, "channel", None) or ""),
-            fields=rec.fields if rec is not None else None,
-            wait_path=rec.wait_path if rec is not None else (),
-            message_id=str(getattr(rec, "id", None) or ""),
+            intent=(rec.intent if rec else "") or "task",
+            channel=rec.channel if rec else "",
+            fields=rec.fields if rec else None,
+            wait_path=rec.wait_path if rec else (),
+            message_id=rec.id if rec else "",
         )
         return await host.aput(
             env,
@@ -225,7 +236,7 @@ def chain_links(
 
     An agent served here (``listen``) gets a link on its own chain and is
     reached on it: requests that arrive go through the session inbox
-    (``ActivationHost.put``). A sender gets a link on the chain of each
+    (``ReceiveHost.put``). A sender gets a link on the chain of each
     target it delegates to that is reached over a chain (``connect``), and
     routes that target through it; that link has no turn, so a request that
     reaches it is refused. An agent that neither serves nor sends keeps the

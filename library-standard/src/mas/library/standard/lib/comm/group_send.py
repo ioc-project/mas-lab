@@ -15,7 +15,8 @@ import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
-from mas.library.standard.lib.comm_pattern import CommPatternError, build_pattern
+from mas.library.standard.lib.comm_pattern import CommPatternError, build_pattern, policy_deadline
+from mas.runtime.boundary.agentcomm.protocol import Declined, PeerBusy
 from mas.runtime.boundary.delegation.policy import reachable_peers, unavailable_peers
 
 FAILED = "[send]"
@@ -55,15 +56,18 @@ class GroupSend:
     ) -> str:
         """Send to the members the sender's pattern picks, all at once; one ``[member] reply`` line each.
 
-        A member whose send fails is tagged ``[member] [send] failed: ...``. The lines are in group order. If the
-        caller is cancelled or a send raises, every other send is cancelled before this returns.
+        Each member of the expected set gets one line, in group order: its reply, ``dropped``, ``[send] declined:
+        <reason>`` (its receive API refused), ``[send] no answer within Ns`` (the policy's ``deadline_s`` passed) or
+        ``[send] failed: ...``. If the caller is cancelled, every other send is cancelled before this returns.
         """
         if not members:
             return f"{FAILED} group {name!r} has no available member"
         communication = spec.get("communication")
         table = communication.get("address") if isinstance(communication, Mapping) else None
+        policy = table.get(name) if isinstance(table, Mapping) else None
         try:
-            pattern, seed = build_pattern(table.get(name) if isinstance(table, Mapping) else None)
+            deadline = policy_deadline(policy)
+            pattern, seed = build_pattern(policy)
             chosen = pattern.select(members, key=key, state={"sent": self.sent.get(name, 0)}, seed=seed).members
         except CommPatternError as exc:
             return f"{FAILED} group {name!r}: {exc}"
@@ -71,7 +75,11 @@ class GroupSend:
 
         async def one(member: str) -> str:
             try:
-                return await send_one(member)
+                return await asyncio.wait_for(send_one(member), deadline)
+            except TimeoutError as exc:
+                return f"{FAILED} no answer within {deadline:g}s" if deadline else f"{FAILED} failed: {exc}"
+            except Declined as exc:
+                return f"{FAILED} failed: {exc}" if isinstance(exc, PeerBusy) else f"{FAILED} declined: {exc.reason}"
             except Exception as exc:  # one member's failure is its own line, not the group's
                 return f"{FAILED} failed: {exc}"
 

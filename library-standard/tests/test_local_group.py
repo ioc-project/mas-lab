@@ -22,8 +22,8 @@ from mas.library.standard.plugins.agentcomm.local_group import LocalGroupAgentCo
 from mas.library.standard.plugins.agentcomm.stack import StackAgentComm
 from mas.library.standard.plugins.agentcomm.trace_context import TraceContextLayer
 from mas.library.standard.testing.agent_comm_checks import check_agent_comm
-from mas.runtime.boundary.activation import Envelope
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext, inbound_send
+from mas.runtime.boundary.receive_api import Envelope
 
 
 def _ack(task: str, **_kw: Any) -> str:
@@ -138,10 +138,10 @@ async def test_injected_host_runs_the_short_id() -> None:
         seen.append(agent_id)
         return f"ok:{agent_id}:{task}"
 
-    from mas.library.standard.lib.comm.activation_host import ActivationHost
     from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
+    from mas.library.standard.lib.comm.receive_host import ReceiveHost
 
-    host = ActivationHost(SessionTurnMailbox(), server=True, send=run_turn)
+    host = ReceiveHost(SessionTurnMailbox(), server=True, send=run_turn)
     fabric = LocalGroupFabric(deterministic=True)
     a = LocalGroupAgentComm(name="acme/lab/mas/a", fabric=fabric, host=host)
     LocalGroupAgentComm(name="acme/lab/mas/b", fabric=fabric, host=host)
@@ -408,13 +408,13 @@ def test_sender_not_spoofable_and_fifo() -> None:
 
 
 def test_inbox_overflow_is_atomic() -> None:
-    from mas.library.standard.lib.comm.activation_host import ActivationHost
     from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
-    from mas.library.standard.plugins.activation.inbox import Inbox
+    from mas.library.standard.lib.comm.receive_host import ReceiveHost
+    from mas.library.standard.plugins.receive_api.inbox import Inbox
 
     fabric = LocalGroupFabric(overflow="reject", max_message_size=8, deterministic=True)
     _, (a, b, c) = _links(3, fabric=fabric)
-    host = ActivationHost(SessionTurnMailbox(), server=True, plugin=Inbox(limit=1, overflow="reject"))
+    host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Inbox(limit=1, overflow="reject"))
     for peer in (a, b, c):
         peer._host = host
         host.bind(peer.instance, "", lambda text: text)
@@ -523,14 +523,14 @@ async def test_asyncio_stress_and_asend_parity() -> None:
 
 
 def test_drop_oldest_closed_channel_and_name_errors() -> None:
-    from mas.library.standard.lib.comm.activation_host import ActivationHost
     from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
-    from mas.library.standard.plugins.activation.inbox import Inbox
+    from mas.library.standard.lib.comm.receive_host import ReceiveHost
+    from mas.library.standard.plugins.receive_api.inbox import Inbox
 
     fabric = LocalGroupFabric(overflow="drop_oldest", deterministic=True)
     _, links = _links(2, fabric=fabric)
     a, b = links
-    host = ActivationHost(SessionTurnMailbox(), server=True, plugin=Inbox(limit=1, overflow="drop_oldest"))
+    host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Inbox(limit=1, overflow="drop_oldest"))
     for peer in links:
         peer._host = host
         host.bind(peer.instance, "", lambda text: text)
