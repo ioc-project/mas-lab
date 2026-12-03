@@ -90,3 +90,12 @@ def test_bridge_forwards_to_exchange_listener_even_when_trace_is_off():
     bridge.on_exchange(record)
 
     assert received == [record]
+
+
+def test_a_turn_without_a_display_is_not_presented():
+    """A lab or inbox-started turn has no display: presenting its answer must not touch it."""
+    from types import SimpleNamespace
+
+    controller = SessionController(instance=_FakeInstance(), display=None, config=ConversationConfig(), trace=False)
+    reply = SimpleNamespace(content="hello", finish_reason="stop")
+    controller._present_trace(SimpleNamespace(client_responses=[reply], boundary_errors=[SimpleNamespace(code="x")]))

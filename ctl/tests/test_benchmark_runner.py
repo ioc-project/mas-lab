@@ -656,3 +656,29 @@ def test_agent_kind_on_disk_with_whitespace_is_still_an_agent(tmp_path: Path):
 def test_kindless_mas_dot_name_is_refused_not_run_as_an_agent(tmp_path: Path):
     with pytest.raises(UnrecognisedManifestError):
         mas_manifest_path({"agents": []}, tmp_path / "mas.v2.yaml")
+
+
+def test_run_answer_is_what_reply_told_the_user_else_the_last_turn():
+    from mas.ctl.benchmark.runner import run_answer
+    from mas.ctl.executor.stacks import ChainHandles
+
+    chains = ChainHandles()
+    assert run_answer("last turn", chains) == "last turn"
+    assert run_answer("last turn", None) == "last turn"
+    chains.answer("user:other", "b", "not for the run")
+    chains.answer("user", "a", "first")
+    chains.answer("user", "b", "second")
+    assert run_answer("last turn", chains) == "first\n\nsecond"
+
+
+def test_a_loaded_mas_runs_whatever_its_file_is_named(tmp_path: Path):
+    """The runtime dict of a loaded MAS carries no ``kind``: the file on disk says it is a MAS, not its name."""
+    from mas.ctl.benchmark.runner_dispatch import mas_manifest_path
+    from mas.lab.manifest.load import LOADED_MAS_RAW_KEY
+
+    named = tmp_path / "mas-v2.yaml"
+    named.write_text("kind: MAS\nmetadata:\n  name: m\nspec: {}\n", encoding="utf-8")
+    assert mas_manifest_path({LOADED_MAS_RAW_KEY: True, "agents": []}, named) == named
+    agent = tmp_path / "agent.yaml"
+    agent.write_text("kind: Agent\nmetadata:\n  name: a\n", encoding="utf-8")
+    assert mas_manifest_path({LOADED_MAS_RAW_KEY: True, "agents": []}, agent) is None

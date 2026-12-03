@@ -457,7 +457,7 @@ Variable names the engine fills in (`task`, `out`, `last`, `steps`, `state`,
 **The message that started the turn.** `{inbound.sender}`, `{inbound.intent}`, `{inbound.id}`,
 `{inbound.channel}` and `{inbound.fields.<name>}` (dots in a field name become `_`:
 `x.ring.token` is `fields.x_ring_token`) are filled from what the link recorded, empty for a
-turn the user started. A `run: tool` state with `tool: send` publishes to a group or a peer
+turn the user started. `{inbound.text}` is the last waiting message without its peer label, and `{inbound.messages}` is the list of all of them (a turn can carry several messages that arrived while the agent was busy). A `run: tool` state with `tool: send` publishes to a group or a peer
 without a model call.
 
 **Templates.** `{name}` fills in a variable, `{out.text}` a path. A string that

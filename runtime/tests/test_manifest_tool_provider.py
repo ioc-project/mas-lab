@@ -790,3 +790,13 @@ class PingTool:
         workspace_root=workspace,
     )
     assert (await provider.acall_tool("ping", {})) == {"pong": True}
+
+
+async def test_a_tool_with_model_visible_false_is_not_offered_but_still_callable(calculator_tool_tree: Path):
+    doc = yaml.safe_load((calculator_tool_tree / "tools/calculator.tool.yaml").read_text(encoding="utf-8"))
+    doc["spec"]["meta"] = {"model_visible": False}
+    (calculator_tool_tree / "tools/calculator.tool.yaml").write_text(yaml.safe_dump(doc), encoding="utf-8")
+    provider = build_manifest_tool_provider([{"ref": "tools/calculator.tool.yaml"}], calculator_tool_tree)
+    assert provider.list_openai_tools() == []
+    assert [t["name"] for t in provider.list_tools()] == ["calculator"]
+    assert (await provider.acall_tool("calculator", {"expression": "2**16"}))["result"] == 65536

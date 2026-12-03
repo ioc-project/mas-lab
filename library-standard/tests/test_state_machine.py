@@ -1372,3 +1372,22 @@ def test_a_turn_a_message_started_reads_who_sent_it_and_its_fields() -> None:
     bare = {**table, "states": {**table["states"], "note": {**table["states"]["note"], "args": {}}}}
     bare["states"]["z"] = {"run": "end", "result": "{task}"}
     assert _run(_Engine(), **bare) == "My invoice is wrong"  # no inbound message: the scope is empty
+
+
+def test_a_turn_with_several_waiting_messages_reads_each_without_its_label() -> None:
+    from mas.library.standard.lib.comm.payload import label_untrusted_peer
+    from mas.runtime.boundary.agentcomm.protocol import bound_inbound
+
+    table = {
+        "start": "z",
+        "states": {"z": {"run": "end", "result": "{inbound.text}|{inbound.messages}"}},
+    }
+    text = (
+        label_untrusted_peer("first", sender="a", intent="publish")
+        + "\n"
+        + label_untrusted_peer("second", sender="b", intent="publish")
+    )
+    with bound_inbound(sender="b", intent="publish", id="m2"):
+        assert _run(_Engine(), text, **table) == 'second|["first", "second"]'
+    with bound_inbound(sender="b", intent="publish", id="m3"):
+        assert _run(_Engine(), "plain", **table) == 'plain|["plain"]'

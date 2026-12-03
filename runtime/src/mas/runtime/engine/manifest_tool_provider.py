@@ -108,7 +108,7 @@ class ManifestToolProvider:
         out: list[dict[str, Any]] = []
         for spec in self.list_tools(ctx=ctx):
             name = str(spec.get("name") or "")
-            if not name:
+            if not name or (spec.get("meta") or {}).get("model_visible") is False:  # a tool for a state machine only
                 continue
             out.append(
                 {

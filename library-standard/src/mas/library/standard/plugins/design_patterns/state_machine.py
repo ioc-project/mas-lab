@@ -667,10 +667,12 @@ class _OneRow:
         return self.events[0] if self.events else None
 
 
-def _inbound_scope() -> dict[str, Any]:
+def _inbound_scope(task: str) -> dict[str, Any]:
     """Who sent the message that started this turn, as the link bound it: ``sender``, ``intent``, ``id``, ``channel``
-    and ``fields`` (a field ``x.ring.token`` is ``fields.x_ring_token``: a name has no dots in a template). Empty for
-    a turn the user or a host started."""
+    and ``fields`` (a field ``x.ring.token`` is ``fields.x_ring_token``: a name has no dots in a template), and the
+    text without its peer label: ``messages`` (one per waiting message, in order) and ``text`` (the last one). Empty
+    for a turn the user or a host started."""
+    from mas.library.standard.lib.comm.payload import peer_messages
     from mas.runtime.boundary.agentcomm.protocol import inbound_send
 
     record = inbound_send()
@@ -683,6 +685,8 @@ def _inbound_scope() -> dict[str, Any]:
         "id": record.id,
         "channel": record.channel,
         "fields": fields,
+        "messages": (messages := peer_messages(task)),
+        "text": messages[-1],
     }
 
 
@@ -794,7 +798,7 @@ class StateMachinePlugin(_DeterministicBase):
                 return f"state_machine: pattern {name!r} is not a registered design pattern."
         st.current = ""
         st.started = self._clock()
-        st.inbound = _inbound_scope()
+        st.inbound = _inbound_scope(st.original_task)
         st.configured = True
         return None
 
