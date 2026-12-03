@@ -248,3 +248,10 @@ def test_a_mas_overlay_can_patch_an_agent_receive_api(tmp_path: Path):
         )
         result = validate_file(path, kind="overlay")
         assert result.ok, result.issues
+
+
+def test_an_unquoted_on_key_in_a_state_machine_patch_loads_as_text(tmp_path: Path):
+    from mas.runtime.spec.yaml_errors import safe_yaml_load
+
+    doc = safe_yaml_load("states:\n  idle:\n    on: [go]\n    flag: on\n")
+    assert doc == {"states": {"idle": {"on": ["go"], "flag": True}}}
