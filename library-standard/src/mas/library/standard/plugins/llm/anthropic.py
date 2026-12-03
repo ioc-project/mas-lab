@@ -58,11 +58,12 @@ class AnthropicLLMProvider(HttpLlmProtocol):
     default_api_base = "https://api.anthropic.com/v1"
 
     @classmethod
-    def model_listing(cls, api_base: str, key: str, params: dict[str, Any]) -> ModelListing:
+    def model_listing(cls, api_base: str, params: dict[str, Any]) -> ModelListing:
         # The list is paged (20 by default): ask for the largest page.
         return ModelListing(
             url=f"{api_base.rstrip('/')}/models",
-            headers={**({"x-api-key": key} if key else {}), "anthropic-version": _ANTHROPIC_VERSION},
+            headers={"anthropic-version": _ANTHROPIC_VERSION},
+            key_header=("x-api-key", ""),
             query={"limit": "1000"},
         )
 

@@ -236,12 +236,12 @@ def discover_wildcard_leaves(leaves: dict[str, dict[str, Any]] | None) -> None:
             if key:
                 check_plain_http(base, what="API key")
             params = {**leaf, **(leaf.get("proxy") if isinstance(leaf.get("proxy"), dict) else {})}
-            listing = listing_for(base, key, params)
+            listing = listing_for(base, params)
         except (KeyError, ValueError, SecretError, ModelListingUnsupported) as exc:
             logger.warning("LLMProxy %r: model discovery skipped for %s: %s; using mappings only", name, base, exc)
             mark_discovery_failed(base)
             continue
-        discover_models(base, listing)
+        discover_models(base, listing, key=key)
 
 
 def advertised_models(leaf: dict[str, Any] | None) -> tuple[set[str], bool]:

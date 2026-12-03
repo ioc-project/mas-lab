@@ -70,10 +70,10 @@ class GeminiLLMProvider(HttpLlmProtocol):
     default_api_base = "https://generativelanguage.googleapis.com/v1beta"
 
     @classmethod
-    def model_listing(cls, api_base: str, key: str, params: dict[str, Any]) -> ModelListing:
+    def model_listing(cls, api_base: str, params: dict[str, Any]) -> ModelListing:
         return ModelListing(
             url=f"{api_base.rstrip('/')}/models",
-            headers={"x-goog-api-key": key} if key else {},
+            key_header=("x-goog-api-key", ""),
             query={"pageSize": "1000"},
             parse=_gemini_model_ids,
         )
