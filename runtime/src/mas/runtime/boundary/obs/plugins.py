@@ -135,6 +135,8 @@ class ObsPluginSet:
             plugin.close()
         for op in self._all_operators:
             op.shutdown_plugin_worker()
+            for plugin in self.plugins:
+                op.unsubscribe(plugin)
 
 
 def _transport_plugin_defaults() -> dict[str, ProtocolTransportConfig]:

@@ -2,9 +2,11 @@
 #  SPDX-License-Identifier: Apache-2.0
 """Value-free events at the identity boundary: one small vocabulary and the rulebook every event must pass.
 
-No new event kind is added to the kernel. The caller and the edge hooks publish plain dicts with ``publish_event`` (the
-process event stream a pipeline or a UI subscribes to) and ``emit_to_channel``. They are ordinary MAS Lab events:
-nothing here depends on OpenTelemetry.
+No new event kind is added to the kernel. The caller and the edge hooks publish plain dicts with ``publish_record``, the
+runtime's one input for records that are not kernel transitions: it puts the record on the live process stream (a
+pipeline or a UI subscribes there) and hands it to ``on_record`` of every observability plugin, so the native plugin
+writes it to ``events.jsonl`` with ``category: identity``. This library knows no plugin and nothing depends on
+OpenTelemetry.
 
 Kinds
 =====
@@ -48,7 +50,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from mas.library.standard.lib.identity.contract import GRANT_AXES, MAX_GRANT_SCOPES, Grant
-from mas.runtime.boundary.obs.event_stream import emit_to_channel, publish_event
+from mas.runtime.boundary.obs.records import publish_record
 
 KINDS = (
     "identity.present",
@@ -182,8 +184,7 @@ def emit(kind: str, *, grant: Grant | None = None, **fields: Any) -> dict[str, A
     summary = grant_summary(grant)
     if summary:
         event["grant"] = summary
-    publish_event(event)
-    emit_to_channel(event)
+    publish_record(event)  # live stream (a lab forwards it to its channel from there, once) and every obs plugin
     return event
 
 

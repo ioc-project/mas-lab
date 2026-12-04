@@ -86,8 +86,7 @@ def _clean() -> Any:
 @pytest.fixture
 def events(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     seen: list[dict[str, Any]] = []
-    monkeypatch.setattr(observe, "publish_event", seen.append)
-    monkeypatch.setattr(observe, "emit_to_channel", lambda event: None)
+    monkeypatch.setattr(observe, "publish_record", seen.append)
     return seen
 
 

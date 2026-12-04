@@ -128,6 +128,32 @@ class OtelObservabilityPlugin(ObservabilityPlugin):
         ):
             self.converter.process_event(rec)
 
+    def write_record(self, record: dict[str, Any]) -> None:
+        """A record a library published (an identity event) as one point span, whatever its kind.
+
+        ``Record`` is a generic boundary: the span carries the kind, the source and the record as JSON. Like every
+        generic kind it is exported under the ``observe_sdk`` profile only with ``extensions`` on.
+        """
+        if self.converter is None:
+            return
+        import json
+        import time
+
+        when = record.get("ts")
+        ts_ns = int(when) * 1_000_000 if isinstance(when, int) else time.time_ns()
+        kind = str(record.get("kind") or "record")
+        self.converter.point_span(
+            "Record",
+            {
+                "mas.boundary": "Record",
+                "mas.record.kind": kind,
+                "mas.record.source": str(record.get("source") or ""),
+                "mas.record.content": json.dumps(record, sort_keys=True, default=str),
+            },
+            ts_ns=ts_ns,
+            attach_to_root=True,
+        )
+
     def emit(self, event: TransportEvent) -> None:
         """Transport bus sink: observe-sdk aliases SCOPE's norm already reads."""
         cfg = protocol_config(event.protocol)

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -22,8 +23,43 @@ def controller_dir() -> Path:
     return Path(hostenv.get("MAS_CONTROLLER_DIR", mas_dir() / "controller"))
 
 
+#: Longest socket path the daemon binds. ``sun_path`` holds 104 bytes on macOS and 108 on Linux, with the NUL.
+UNIX_SOCKET_MAX = 100
+
+
 def socket_path() -> Path:
-    return Path(hostenv.get("MAS_CONTROLLER_SOCKET", mas_dir() / "controller.sock"))
+    """``MAS_CONTROLLER_SOCKET``, else ``<mas dir>/controller.sock``.
+
+    A long home directory (a path of more than :data:`UNIX_SOCKET_MAX` bytes) cannot hold a Unix socket, so the default
+    then moves to a short, per-user, hashed name under the temporary directory. The client and the daemon both read it
+    here, so they agree. An explicit ``MAS_CONTROLLER_SOCKET`` is used as given; ``check_socket_path`` says when it is
+    too long.
+    """
+    explicit = hostenv.get("MAS_CONTROLLER_SOCKET")
+    if explicit:
+        return Path(explicit)
+    path = mas_dir() / "controller.sock"
+    if len(os.fsencode(path)) <= UNIX_SOCKET_MAX:
+        return path
+    import hashlib
+    import tempfile
+
+    digest = hashlib.sha256(os.fsencode(path)).hexdigest()[:12]
+    user = 0 if sys.platform == "win32" else os.getuid()
+    for root in (Path(tempfile.gettempdir()), Path("/tmp")):
+        short = root / f"mas-{user}" / f"{digest}.sock"
+        if len(os.fsencode(short)) <= UNIX_SOCKET_MAX:
+            return short
+    return path  # nothing shorter fits: check_socket_path reports it
+
+
+def check_socket_path(path: Path) -> None:
+    """Raise a clear error when ``path`` is too long for a Unix socket (instead of ``AF_UNIX path too long``)."""
+    if len(os.fsencode(path)) > UNIX_SOCKET_MAX:
+        raise RuntimeError(
+            f"controller socket path is too long for a Unix socket ({len(os.fsencode(path))} bytes, "
+            f"limit {UNIX_SOCKET_MAX}): {path}\nSet MAS_CONTROLLER_SOCKET to a shorter path, for example /tmp/mas.sock."
+        )
 
 
 def pid_path() -> Path:

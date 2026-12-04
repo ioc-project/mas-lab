@@ -81,6 +81,7 @@ def _handle_request(payload: dict) -> dict:
 
 
 def _serve_socket(path: Path) -> None:
+    cfg.check_socket_path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         path.unlink()

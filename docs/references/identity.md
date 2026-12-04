@@ -257,6 +257,14 @@ is an event of the kind that was refused with `outcome: denied` and a `code`. Fi
 flight), `phase`, `direction`, `outcome`, `code`, `latency_ms` and a grant summary. No subject, session, nonce, header,
 claim or message text, not even as a digest. With no identity configured nothing publishes.
 
+Every event is published with `publish_record` (the observability contract's input for records that are not kernel
+transitions, see [Observability event model](event-model.md)): the live stream gets it, and `on_record` of every
+observability plugin bound for the run does. The identity library knows no plugin. The native plugin writes it to the
+run's `traces/events.jsonl`, one JSON line each,
+with `category: identity`, a `timestamp` (seconds), `run_id` and `mas_id` besides the fields above, so replay, the demo UI
+and `mas-lab telemetry` read them with the rest of the run (`mas-ctl run-mas` and `mas-ctl chat` record them too). A lab
+sends each event to its pipeline channel once, stamped with the scenario. A run without the native plugin has no `events.jsonl` line; the OTel plugin exports each as a `Record` span.
+
 ## Binding, the gate and the commands
 
 **Binding.** Identity is infra. An `Identity` row holds records (a scheme and its params), an `identity` layer on a stack or

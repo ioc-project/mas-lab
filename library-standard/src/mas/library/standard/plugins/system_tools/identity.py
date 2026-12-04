@@ -20,12 +20,8 @@ import json
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from mas.library.standard.lib.identity import permits
-from mas.library.standard.lib.identity.contract import IdentityError
-from mas.library.standard.lib.identity.holders import scope_of
-from mas.library.standard.lib.identity.surface import Surface
 from mas.runtime.registry.provider_protocol import ManifestToolLoadError
 from mas.runtime.system_plugins import (
     CallContext,
@@ -34,6 +30,13 @@ from mas.runtime.system_plugins import (
     ToolDefinition,
     UnknownSystemToolError,
 )
+
+if TYPE_CHECKING:
+    from mas.library.standard.lib.identity.contract import IdentityError
+    from mas.library.standard.lib.identity.surface import Surface
+
+# The identity library is imported where it is used, not here: the plugin registry imports this module to list the
+# plugin, and an app that names no identity must not load any identity code.
 
 #: Largest id, record or scope the tools accept.
 MAX_NAME = 256
@@ -112,10 +115,12 @@ _BY_NAME = {definition.name: definition for definition in DEFINITIONS}
 
 @dataclass
 class _State:
-    surface: Surface
+    surface: "Surface"
 
 
-def _invalid(reason: str) -> IdentityError:
+def _invalid(reason: str) -> "IdentityError":
+    from mas.library.standard.lib.identity.contract import IdentityError
+
     return IdentityError("invalid", reason)
 
 
@@ -173,6 +178,9 @@ class IdentityPlugin(SystemPluginBase):
         return tuple(definition for definition in DEFINITIONS if definition.name in self._names)
 
     def bind(self, session: SessionContext) -> object:
+        from mas.library.standard.lib.identity.holders import scope_of
+        from mas.library.standard.lib.identity.surface import Surface
+
         self._state = _State(Surface(session.agent_id, scope=session.bind_scope or scope_of(session.spec)))
         return self._state
 
@@ -184,6 +192,9 @@ class IdentityPlugin(SystemPluginBase):
     async def acall(self, tool: str, args: Mapping[str, Any], *, state: object, context: CallContext) -> str:
         if tool not in self._names:
             raise UnknownSystemToolError(tool)
+        from mas.library.standard.lib.identity import permits
+        from mas.library.standard.lib.identity.contract import IdentityError
+
         surface = state.surface  # type: ignore[attr-defined]
         try:
             given = _checked(tool, args)

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -81,6 +82,25 @@ class NativeObservabilityPlugin(ObservabilityPlugin):
         # The base context and every per-agent context share one registry.
         self.context.shared = self.shared
         bind_sink(self)
+
+    def write_record(self, record: dict) -> None:
+        """Write a record a library published (an identity event) to the run's JSONL, category from its source.
+
+        The live stream already has it: ``publish_record`` put it there.
+        """
+        event = record
+        try:
+            rec = {
+                **event,
+                "category": event.get("source") or "event",
+                "timestamp": event["ts"] / 1000 if isinstance(event.get("ts"), int) else time.time(),
+                "run_id": self.context.run_id,
+                "mas_id": self.mas_id,
+            }
+            if self._category_allowed(rec) and self._fanout is not None:
+                self._fanout.emit(rec)
+        except Exception:
+            _logger.debug("record write failed", exc_info=True)
 
     def emit(self, event: TransportEvent) -> None:
         """Transport bus sink: write one native record to JSONL and the stream."""

@@ -4,10 +4,14 @@
 
 from __future__ import annotations
 
-from typing import ClassVar
+import json
+import logging
+from typing import Any, ClassVar
 
 from mas.runtime.boundary.obs.transition import TransitionEvent
 from mas.runtime.contracts.base import CapabilityContract
+
+_logger = logging.getLogger(__name__)
 
 
 class ObservabilityPlugin(CapabilityContract):
@@ -23,6 +27,22 @@ class ObservabilityPlugin(CapabilityContract):
 
     def on_transition(self, event: TransitionEvent) -> None:
         """Handle one Mealy boundary transition. Override in subclasses."""
+
+    def on_record(self, record: dict[str, Any]) -> None:
+        """Handle one record that is not a kernel transition (published by a library with ``publish_record``).
+
+        Every observability plugin gets every record, so the default hands it to :meth:`write_record`: a plugin
+        needs no knowledge of what a library adds. Override for a specific treatment of a kind of record, and call
+        ``super().on_record(record)`` to keep the default dump too.
+        """
+        self.write_record(record)
+
+    def write_record(self, record: dict[str, Any]) -> None:
+        """The default dump of a record: one structured JSON line on this module's logger.
+
+        An exporter overrides this with its own serialization (a file line, a span, a log record).
+        """
+        _logger.info("%s", json.dumps(record, sort_keys=True, default=str))
 
     def flush(self) -> None:
         """Flush buffered export output (override in plugins that buffer)."""
