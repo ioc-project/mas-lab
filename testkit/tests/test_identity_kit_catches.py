@@ -7,9 +7,11 @@ One mutant per assumption of the contract. ``Lean`` and ``Sound`` are the sound 
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import time
+import uuid
 from collections.abc import Sequence
 from typing import Any
 
@@ -17,6 +19,7 @@ import pytest
 from identity_kit_bases import (
     AUD,
     MAIN,
+    MAIN_GRANT,
     AdvisoryServer,
     ChallengingVerifier,
     Lean,
@@ -35,6 +38,7 @@ from mas.library.standard.lib.identity.contract import (
     Evidence,
     IdentityError,
     IdentityInfo,
+    IdentityScheme,
     Inbound,
     PresentRequest,
     Verified,
@@ -42,7 +46,7 @@ from mas.library.standard.lib.identity.contract import (
 )
 from mas.runtime.secrets import current_resolver
 from mas.testkit.contracts.identity import SchemeConformance
-from mas.testkit.mocks.identity import CANARY, bound_secrets
+from mas.testkit.mocks.identity import CANARY, MOCK_NOW, bound_secrets
 
 
 def lean(name: str, **members: Any) -> type[Lean]:
@@ -293,6 +297,255 @@ async def _verify_always_challenges(self: Lean, inbound: Inbound) -> Verified:
     raise ChallengeRequired({"nonce": "n1", "audience": AUD})
 
 
+# --- mutants of the invariant checks --------------------------------------------------------------
+
+
+async def _entropy(self: Lean, req: PresentRequest) -> Evidence:
+    uuid.uuid4()  # a unique id drawn instead of derived from request_id and now
+    return self.own(req)
+
+
+async def _raises_on_odd_input(self: Lean, req: PresentRequest) -> Evidence:
+    if not req["audience"]["protocol"]:
+        raise ValueError("empty protocol")  # a bare exception for a well-typed request
+    return self.own(req)
+
+
+async def _absolute_expiry(self: Lean, req: PresentRequest) -> Evidence:
+    return Evidence(headers={"authorization": "Bearer t"}, valid_until=MOCK_NOW + 60, reusable=True)
+
+
+class _Stale(Lean):
+    held: Evidence | None = None
+
+    async def present(self, req: PresentRequest) -> Evidence:
+        if self.held is None:
+            self.held = self.own(req)
+        return self.held  # served for ever, whatever the clock says
+
+
+class _Drift(Lean):
+    uses = 0
+
+    def identities(self) -> Sequence[IdentityInfo]:
+        return [{**info, "labels": [f"u{self.uses}"]} for info in super().identities()]  # type: ignore[misc]
+
+    async def present(self, req: PresentRequest) -> Evidence:
+        self.uses += 1
+        return self.own(req)
+
+
+async def _peer_dependent(self: Lean, req: PresentRequest) -> Evidence:
+    ext = ",".join(req.get("peer", {}).get("extensions", []))
+    return Evidence(headers={"x-ext": ext or "-"}, valid_until=req["now"] + 60, reusable=True)
+
+
+async def _task_dependent(self: Lean, req: PresentRequest) -> Evidence:
+    return Evidence(headers={"x-task": req["task"]}, valid_until=req["now"] + 60, reusable=True, scope="audience")
+
+
+class _Racy(Lean):
+    """Reads the request, yields to the loop, then answers from what it kept: another request overwrites it."""
+
+    current = ""
+
+    async def present(self, req: PresentRequest) -> Evidence:
+        self.current = req["task"]
+        await asyncio.sleep(0)
+        return Evidence(headers={"x-task": self.current}, valid_until=req["now"] + 60, reusable=True)
+
+
+class _Memo(Lean):
+    def __init__(self) -> None:
+        super().__init__()
+        self.memo: dict[Any, Evidence] = {}
+
+    async def present(self, req: PresentRequest) -> Evidence:
+        key = (req["task"], req["now"], req["principal"].get("session"), req["audience"]["target"])
+        return self.memo.setdefault(key, self.own(req))
+
+
+async def _racy_verify(self: ChallengingVerifier, inbound: Inbound) -> Verified:
+    headers = inbound.get("headers", {})
+    if "n" not in headers:
+        return await ChallengingVerifier.verify(self, inbound)
+    if headers["n"] not in self.live:
+        raise IdentityError("refused", self.replay_reason)
+    await asyncio.sleep(0)  # checked, then spent: a second answer gets in between
+    self.live.pop(headers["n"], None)
+    return Verified(subject="u", claims={}, source="token")
+
+
+async def _payload_verifies(self: ChallengingVerifier, inbound: Inbound) -> Verified:
+    if "n" not in inbound.get("headers", {}) and inbound.get("payload"):
+        return Verified(subject="u", claims={}, source="token", payload="hello")
+    return await ChallengingVerifier.verify(self, inbound)
+
+
+async def _any_bearer(self: Server, inbound: Inbound) -> Verified:
+    if not inbound.get("headers", {}).get("authorization"):
+        raise IdentityError("refused", "no_credential")
+    if inbound.get("audience", {}).get("target") != AUD:
+        raise IdentityError("refused", "wrong_audience")
+    return Verified(subject="u", claims={}, source="token")  # any credential at all
+
+
+class _Poisoned(Server):
+    def __init__(self) -> None:
+        self.strikes = 0
+
+    async def verify(self, inbound: Inbound) -> Verified:
+        if self.strikes > 5:
+            raise IdentityError("refused", "locked")
+        try:
+            return await Server.verify(self, inbound)
+        except IdentityError:
+            self.strikes += 1  # an anonymous caller spends the real caller's budget
+            raise
+
+
+async def _verify_mutates(self: Server, inbound: Inbound) -> Verified:
+    out = await Server.verify(self, inbound)
+    inbound["session"] = "touched"  # type: ignore[typeddict-item]
+    return out
+
+
+async def _verify_keys_values(self: Server, inbound: Inbound) -> Verified:
+    out = await Server.verify(self, inbound)
+    out["credential_keys"] = ["authorization-not-carried"]
+    return out
+
+
+class MetaServer(Server):
+    """The credential rides nested in metadata (as on an A2A message), single use: the real one passes once."""
+
+    def __init__(self) -> None:
+        self.used: set[str] = set()
+
+    async def verify(self, inbound: Inbound) -> Verified:
+        token = inbound.get("meta", {}).get("a2a", {}).get("token")
+        if not isinstance(token, str) or not token:
+            raise IdentityError("refused", "no_credential")
+        if token != ACCEPTED_META or token in self.used:
+            raise IdentityError("refused", "invalid_token")
+        self.used.add(token)
+        if inbound.get("audience", {}).get("target") != AUD:
+            raise IdentityError("refused", "wrong_audience")
+        return Verified(subject="u", claims={}, source="token", credential_keys=["a2a"])
+
+
+class MetaAny(MetaServer):
+    """Accepts any token when only metadata carries the credential."""
+
+    async def verify(self, inbound: Inbound) -> Verified:
+        token = inbound.get("meta", {}).get("a2a", {}).get("token")
+        if not isinstance(token, str) or not token:
+            raise IdentityError("refused", "no_credential")
+        return Verified(subject="u", claims={}, source="token", credential_keys=["a2a"])
+
+
+ACCEPTED_META = "meta-token-1"
+
+
+def make_meta_kit(cls: type[MetaServer]) -> SchemeConformance:
+    class Kit(SchemeConformance):
+        def make_scheme(self) -> IdentityScheme:
+            return cls()
+
+        def good_params(self) -> dict[str, Any]:
+            return {"a": "x"}
+
+        def valid_inbound(self, scheme: IdentityScheme, audience: str | None = None) -> Inbound | None:
+            return Inbound(
+                direction="request",
+                protocol="a2a",
+                headers={},
+                meta={"a2a": {"token": ACCEPTED_META, "n": 1}},
+                audience={"protocol": "a2a", "target": audience or AUD},
+            )
+
+    return Kit()
+
+
+class _Toggle(Sound):
+    async def revoke(self, ref: str) -> None:
+        if ref in self.revoked_ids:
+            self.revoked_ids.discard(ref)  # revoking twice brings it back
+        else:
+            self.revoked_ids.add(ref)
+
+
+async def _revoke_ignores_ref(self: Sound, ref: str) -> None:
+    self.revoked_ids.add(MAIN)
+
+
+async def _describe_ignores_ref(self: Sound, ref: str) -> Any:
+    return {"facts": {"scheme": "sound"}}
+
+
+async def _delegate_loose(self: Sound, delegation: Delegation) -> IdentityInfo:
+    grant = delegation.get("grant", {})
+    if not set(grant.get("scopes", [])) <= set(MAIN_GRANT["scopes"]):  # type: ignore[arg-type]
+        raise IdentityError("refused", "delegation_widens")
+    info = IdentityInfo(  # the scopes are checked and nothing else: not the expiry, not the depth
+        id=f"d-{abs(hash(repr(sorted(grant.items())))) % 10**8}",
+        kind="delegated",
+        subject="",
+        labels=[],
+        status="active",
+        grant=dict(grant),
+        parent=delegation.get("identity", MAIN),
+    )
+    self.derived.setdefault(info["id"], info)
+    return info
+
+
+class ExpiringServer(Server):
+    """Accepts ``Bearer exp-<epoch>`` until that epoch, by the host's clock."""
+
+    ignore_clock = False
+
+    async def verify(self, inbound: Inbound) -> Verified:
+        token = inbound.get("headers", {}).get("authorization", "")
+        try:
+            until = int(token.removeprefix("Bearer exp-"))
+        except ValueError:
+            raise IdentityError("refused", "invalid_token") from None
+        if not token.startswith("Bearer exp-"):
+            raise IdentityError("refused", "invalid_token")
+        if inbound.get("audience", {}).get("target") != AUD:
+            raise IdentityError("refused", "wrong_audience")
+        if not self.ignore_clock and float(inbound.get("now", 0)) >= until:
+            raise IdentityError("expired")
+        return Verified(subject="u", claims={}, source="token")
+
+
+def make_expiring_kit(cls: type[ExpiringServer]) -> SchemeConformance:
+    until = int(MOCK_NOW) + 600
+
+    def made(target: str) -> Inbound:
+        return Inbound(
+            direction="request",
+            headers={"authorization": f"Bearer exp-{until}"},
+            audience={"protocol": "mcp", "target": target},
+        )
+
+    class Kit(SchemeConformance):
+        def make_scheme(self) -> IdentityScheme:
+            return cls()
+
+        def good_params(self) -> dict[str, Any]:
+            return {"a": "x"}
+
+        def valid_inbound(self, scheme: IdentityScheme, audience: str | None = None) -> Inbound:
+            return made(audience or AUD)
+
+        def expiry_probe(self, scheme: IdentityScheme) -> tuple[Inbound, float]:
+            return made(AUD), float(until)
+
+    return Kit()
+
+
 VerifiesEveryone = type(
     "VerifiesEveryone",
     (Lean, Verifier),
@@ -402,6 +655,76 @@ CASES: list[tuple[type, str, str]] = [
         "test_a_revoked_identity_refuses_everything",
         "listed as revoked",
     ),
+    # invariants
+    (lean("DrawsEntropy", present=_entropy), "test_nothing_draws_randomness_outside_verify", "drew randomness"),
+    (lean("RaisesOnOddInput", present=_raises_on_odd_input), "test_present_survives_hostile_requests", "ValueError"),
+    (lean("AbsoluteExpiry", present=_absolute_expiry), "test_present_survives_hostile_requests", "valid_until"),
+    (_Stale, "test_a_later_clock_never_gets_stale_evidence", "past due"),
+    (_Drift, "test_presenting_does_not_change_the_wallet", "changed the wallet"),
+    (lean("PeerDependent", present=_peer_dependent), "test_reusable_evidence_depends_only_on_its_cache_key", "peer"),
+    (lean("TaskDependent", present=_task_dependent), "test_reusable_evidence_depends_only_on_its_cache_key", "task"),
+    (_Racy, "test_concurrent_presentations_do_not_interfere", "one loop"),
+    (_Memo, "test_a_wallet_presents_in_bounded_memory", "bound the cache"),
+    (
+        verifier("RacyVerify", verify=_racy_verify),
+        "test_a_challenge_answer_is_accepted_once_under_concurrency",
+        "accepted 8 times",
+    ),
+    (
+        verifier("KeepsEveryNonce", bound_live=False),
+        "test_a_verifier_issues_challenges_in_bounded_memory",
+        "keeps every challenge",
+    ),
+    (
+        verifier("PayloadVerifies", verify=_payload_verifies),
+        "test_garbage_never_verifies_and_never_poisons_the_verifier",
+        "random text",
+    ),
+    (
+        type("AnyBearer", (Server,), {"__module__": __name__, "verify": _any_bearer}),
+        "test_a_tampered_credential_is_refused",
+        "altered",
+    ),
+    (
+        type("AnyBearerToo", (Server,), {"__module__": __name__, "verify": _any_bearer}),
+        "test_garbage_never_verifies_and_never_poisons_the_verifier",
+        "random text",
+    ),
+    (MetaAny, "test_a_tampered_credential_is_refused", "altered"),
+    (MetaAny, "test_garbage_never_verifies_and_never_poisons_the_verifier", "random text"),
+    (_Poisoned, "test_garbage_never_verifies_and_never_poisons_the_verifier", "valid caller"),
+    (
+        type("VerifyMutates", (Server,), {"__module__": __name__, "verify": _verify_mutates}),
+        "test_verify_leaves_its_input_alone_and_names_only_keys",
+        "mutated",
+    ),
+    (
+        type("KeysValues", (Server,), {"__module__": __name__, "verify": _verify_keys_values}),
+        "test_verify_leaves_its_input_alone_and_names_only_keys",
+        "credential_keys",
+    ),
+    (
+        type("IgnoresClock", (ExpiringServer,), {"__module__": __name__, "ignore_clock": True}),
+        "test_a_verifier_refuses_an_expired_credential",
+        "after its expiry",
+    ),
+    (_Toggle, "test_revocation_is_final_and_idempotent", "shown again"),
+    (
+        sound("RevokeIgnoresRef", revoke=_revoke_ignores_ref),
+        "test_revoke_names_its_identity",
+        "revoke ignores its ref",
+    ),
+    (
+        sound("DescribeIgnoresRef", describe=_describe_ignores_ref),
+        "test_describe_names_its_identity",
+        "describe ignores its ref",
+    ),
+    (sound("DelegatesLoosely", delegate=_delegate_loose), "test_a_delegation_that_would_widen_is_refused", "widens"),
+    (
+        sound("ChainWithoutCap", delegate=_delegate_loose),
+        "test_a_delegation_chain_stops_at_the_depth_cap",
+        "MAX_DELEGATION_DEPTH",
+    ),
 ]
 
 
@@ -410,6 +733,10 @@ def _kit_for(cls: type) -> SchemeConformance:
         return make_verifier_kit(cls)
     if issubclass(cls, AdvisoryServer):
         return make_advisory_kit(cls)
+    if issubclass(cls, ExpiringServer):
+        return make_expiring_kit(cls)
+    if issubclass(cls, MetaServer):
+        return make_meta_kit(cls)
     if issubclass(cls, Server):
         return make_server_kit(cls)
     return make_kit(cls)  # type: ignore[arg-type]
@@ -422,7 +749,7 @@ def test_a_broken_scheme_turns_its_check_red(cls: type, check: str, why: str) ->
         getattr(kit, check)()
 
 
-@pytest.mark.parametrize("cls", [Lean, Sound], ids=lambda c: c.__name__)
+@pytest.mark.parametrize("cls", [Lean, Sound, ExpiringServer, MetaServer], ids=lambda c: c.__name__)
 def test_the_sound_schemes_pass_every_check(cls: type) -> None:
     kit = _kit_for(cls)
     with bound_secrets(kit.secrets()):

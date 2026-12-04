@@ -518,7 +518,7 @@ async def test_a_handshake_asks_the_wallets_selected_identity_and_refuses_header
         await other.handshake(ctx)
     named = Caller("r", MockScripted(handshakes=[Evidence(meta={"a/b": 1})]))
     named.notify_revoked("badge")
-    assert (await named.handshake({**ctx, "identity": "someone-else"}))["meta"] == {"a/b": 1}
+    assert (await named.handshake({**ctx, "identity": IDENTITY_ID}))["meta"] == {"a/b": 1}
 
 
 async def test_a_malformed_challenge_from_a_verifier_is_denied_and_published(events: list[dict[str, Any]]) -> None:

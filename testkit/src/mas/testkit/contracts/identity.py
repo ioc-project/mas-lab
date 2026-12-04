@@ -55,7 +55,9 @@ The checks, each one an assumption of the formal model of the contract:
   derives from the parent (two different parents give two different evidences), only narrows, and a revoked parent
   takes what it derived with it;
 * no secret in an error, repr, public view, verified result, challenge, wire or grant, and none kept on the object;
-* capability honesty, both ways; ``from_spec`` rejects bad params; a revoked identity refuses everything.
+* capability honesty, both ways; ``from_spec`` rejects bad params; a revoked identity refuses everything;
+* the invariants of :mod:`mas.testkit.contracts.identity_invariants` (fuzzed, metamorphic and resource checks
+  that hold for any input), inherited with this class. ``expiry_probe`` is their one optional hook.
 """
 
 from __future__ import annotations
@@ -108,6 +110,7 @@ from mas.library.standard.lib.identity.rules import (
     validate,
 )
 from mas.library.standard.lib.identity.verifier_only import VerifierOnly
+from mas.testkit.contracts.identity_invariants import SchemeInvariants
 from mas.testkit.mocks.identity import CANARY, MOCK_NOW, bound_secrets, make_request
 
 _T = TypeVar("_T")
@@ -241,8 +244,9 @@ def _outcome(call: Callable[[], Any]) -> str:
         return f"{exc.code}:{exc.reason}"
 
 
-class SchemeConformance:
-    """Mixin of conformance checks. Every ``test_*`` method is one check."""
+class SchemeConformance(SchemeInvariants):
+    """Mixin of conformance checks. Every ``test_*`` method is one check; the invariant checks come from
+    :class:`~mas.testkit.contracts.identity_invariants.SchemeInvariants`."""
 
     canary: str = CANARY
     #: Does the scheme sign what the request names? False only for a mock that returns canned evidence.
@@ -675,7 +679,8 @@ class SchemeConformance:
         scheme = self.make_scheme()
         if CAP_DESCRIBE not in type(scheme).capabilities:
             return
-        view = check_public_view(run(cast(Describer, scheme).describe("id1")))
+        listed = scheme.identities()
+        view = check_public_view(run(cast(Describer, scheme).describe(listed[0]["id"] if listed else "id1")))
         assert not _leaks(self.canary, view), "describe shows a secret"
 
     def test_verify_denies_or_verifies_cleanly(self) -> None:

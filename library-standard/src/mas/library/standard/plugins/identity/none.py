@@ -67,4 +67,6 @@ class NoIdentity(IdentityScheme, Verifier, Describer):
         return Verified(subject=ANONYMOUS, claims={"anonymous": True}, source="other")
 
     async def describe(self, ref: str) -> PublicView:
+        if ref != ANONYMOUS:
+            raise IdentityError("no_credential")
         return PublicView(facts={"scheme": self.scheme, "anonymous": True})

@@ -118,6 +118,8 @@ class MockScripted(IdentityScheme, Handshaker, Verifier, Describer, Revoker):
         return self._next(self._queue)
 
     async def handshake(self, ctx: HandshakeContext) -> Evidence:
+        if ctx.get("identity") not in (None, *(info["id"] for info in self.identities())):
+            raise IdentityError("no_credential")
         self.handshake_contexts.append(ctx)
         return self._next(self._handshakes)
 
@@ -130,8 +132,12 @@ class MockScripted(IdentityScheme, Handshaker, Verifier, Describer, Revoker):
         return copy.deepcopy(self._verified)
 
     async def describe(self, ref: str) -> PublicView:
+        if ref not in {info["id"] for info in self.identities()}:
+            raise IdentityError("no_credential")
         return copy.deepcopy(self._view)
 
     async def revoke(self, ref: str) -> None:
+        if ref not in {info["id"] for info in self.identities()}:
+            raise IdentityError("no_credential")
         self.revoked.append(ref)
         self._is_revoked = True

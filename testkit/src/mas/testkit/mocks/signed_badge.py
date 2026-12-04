@@ -162,6 +162,8 @@ class MockSignedBadge(IdentityScheme, Verifier, Describer, Revoker):
         return Verified(subject=subject, claims=claims, source="badge")
 
     async def describe(self, ref: str) -> PublicView:
+        if ref != "badge":
+            raise IdentityError("no_credential")
         facts = {
             **self._claims,
             "subject": self._subject,
@@ -171,4 +173,6 @@ class MockSignedBadge(IdentityScheme, Verifier, Describer, Revoker):
         return PublicView(facts=facts, advertise={"signedbadge": {"requirements": list(self._requirements)}})
 
     async def revoke(self, ref: str) -> None:
+        if ref != "badge":
+            raise IdentityError("no_credential")
         self._revoked = True

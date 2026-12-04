@@ -24,7 +24,7 @@ server side; a *human principal* may be the subject.
 | `present(req)` | What do I show? As `req["identity"]`, or the selected one. Phases `initiate`, `challenge`, `sign`. | yes |
 
 A wallet of one identity is the common case: `identities()` lists one and `select` answers it. An identity is `active`,
-`expired` or `revoked`. `present` is deterministic under a fake clock and a fake endpoint: two fresh instances answer
+`expired` or `revoked`. `present` is deterministic under a mock clock and a mock endpoint: two fresh instances answer
 alike, one instance asked twice answers alike, the request is not mutated, and the clock is `req["now"]`, never the wall
 clock. State (a cache, a refresh token) may speed a call up; a real token endpoint may hand out a new token.
 
@@ -120,6 +120,11 @@ protocol and never `reusable`. A request-binding scheme (a DPoP proof, an HTTP s
 the method, URL, body digest and `RequestView.request_id` the host makes unique per request, so a unique value per
 request is derived from the id and the clock, never from randomness.
 
+`describe(ref)` and `revoke(ref)` are about the identity `ref` the wallet lists (the host passes ids from `identities()`):
+an id the wallet does not hold is refused (`no_credential`), never answered with, or applied to, the identity it does hold.
+`Evidence.reusable` is a promise that the evidence is a function of the host's cache key (identity, protocol, audience,
+task, actor, subject, session); `scope="audience"` adds that the task is no part of it.
+
 A verifier that unwraps message text sets `RETURNS_PAYLOAD = True`; one that verifies anyone on purpose sets
 `ANONYMOUS_OK = True`; one that tells a caller what to present without issuing anything (a `Bearer` realm, an RFC 9421
 `Accept-Signature`) sets `ADVISORY_CHALLENGE = True` and raises a static hint with no nonce. Any other challenge carries
@@ -137,6 +142,34 @@ capped; a delegating scheme delegates into its wallet, refuses without a parent 
 narrows and loses what it derived when the parent is revoked; no secret in any output or kept on the object (instance dict, slots and class attributes are scanned); a signing scheme's evidence changes when the request's body digest, url or request id does (`sign_binds_request = False` for a double that returns canned evidence); a holder never answers a challenge bound to another audience; capability
 honesty both ways; a revoked identity refuses everything. Most checks are proved by deliberately broken schemes that must
 turn them red.
+
+### Invariants
+
+On top of the example-based checks the kit holds a scheme to properties that must be true for *any* input. They run
+with no more hooks than above; fuzzed ones use `hypothesis` (derandomized, so a failure replays) and every one is proved
+by a broken mock in `testkit/tests/test_identity_kit_catches.py`.
+
+| Invariant | What the kit does |
+|---|---|
+| No randomness outside `verify` | `identities`, `select`, `present` and `delegate` run with `os.urandom`, `uuid4`, `secrets` and `random` refused for the scheme's own modules: a unique value comes from `request_id` and `now` |
+| Fail closed on any input | a well-typed request with hostile content (any text, any `peer` shape, any clock) gets valid evidence or an `IdentityError`, never another exception, a mutated request or a `valid_until` out of reach of `now` |
+| No stale evidence | asked again after its `valid_until`, a wallet renews or refuses |
+| Reuse is safe | `reusable` evidence does not vary with what the host's cache key leaves out (`peer`, `principal.chain`, `record`); `scope="audience"` evidence does not vary with the task |
+| Presenting is pure | `present`, `select` and `describe` leave `identities()` as it was |
+| Concurrency | sixteen requests answered together (one loop, several threads) equal the same requests one at a time; signed evidence for sixteen request ids is sixteen different pieces; a challenge answer sent eight times at once is accepted once |
+| A tampered credential is refused | the valid inbound with every credential string altered (flipped, cut, extended), in headers and nested in `meta`, is refused; random text shaped like the valid inbound (header names, meta keys and value types kept, every string replaced) never verifies, so a presentation carried in metadata cannot pass as a forgery; after the garbage the real caller still verifies |
+| `verify` leaves its input alone | the inbound is not mutated; `credential_keys` are names of carried keys, never values |
+| Expiry on the verifier | with `expiry_probe` (opt in), a credential is accepted before and refused an hour after its expiry |
+| Bounded memory | after three thousand and after twelve thousand asks (challenges for a verifier, distinct requests for a wallet) the object has not grown: nonces are capped or expire, caches are bounded |
+| Revocation is final | revoking again is accepted (or says `revoked`); no later or earlier clock shows the identity again |
+| Identities are named | `describe(ref)`, `revoke(ref)` and `handshake` as an identity the wallet does not hold refuse, and leave the wallet as it was |
+| Delegation only narrows | for any requested grant (more scopes, later expiry, missing or deeper axis, another audience) the scheme refuses a widening and derives only what the rulebook finds inside the parent; a chain of delegations stops at `MAX_DELEGATION_DEPTH` |
+
+`peer_variants()` is an optional hook: list the peer facts (an extension URI, a skill id) your scheme reacts to, so the
+reuse check presents with each.
+
+Two flags are for mocks that return canned answers: `present_is_scripted = True` (no clock, no renewal, any credential
+verifies) and `state_is_bounded = False` (it records every call by design). A real scheme sets neither.
 
 ## The host: caller and edge hooks
 

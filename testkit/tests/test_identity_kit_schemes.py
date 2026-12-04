@@ -49,6 +49,8 @@ class TestScriptedConformance(SchemeConformance):
     """The mock replays what it is given. It does not declare ``delegate``: it has no authority to narrow."""
 
     sign_binds_request = False  # canned evidence: it signs nothing
+    present_is_scripted = True  # canned evidence: no clock, no renewal, any credential verifies
+    state_is_bounded = False  # it records every call by design
 
     def valid_inbound(self, scheme: IdentityScheme, audience: str | None = None) -> Inbound:
         return _inbound(audience or AUD)

@@ -418,3 +418,11 @@ async def test_the_changing_tools_refuse_to_run_when_no_guard_decided_about_the_
     assert (
         await call(plugin, state, "identity_revoke", identity="badge") == "identity: refused:no_guard"
     )  # one permit, one call
+
+
+async def test_the_none_scheme_describes_only_the_anonymous_identity() -> None:
+    scheme = NoIdentity()
+    assert (await scheme.describe("anonymous"))["facts"]["anonymous"] is True
+    with pytest.raises(IdentityError) as refused:
+        await scheme.describe("someone-else")
+    assert refused.value.code == "no_credential"

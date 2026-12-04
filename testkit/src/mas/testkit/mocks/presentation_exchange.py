@@ -213,6 +213,8 @@ class MockPresentationExchange(IdentityScheme, Handshaker, Verifier, Describer, 
         )
 
     async def handshake(self, ctx: HandshakeContext) -> Evidence:
+        if ctx.get("identity", "exchange") != "exchange":
+            raise IdentityError("no_credential")
         if self._revoked:
             raise IdentityError("revoked")
         audience = ctx["audience"]["target"]
@@ -297,6 +299,8 @@ class MockPresentationExchange(IdentityScheme, Handshaker, Verifier, Describer, 
         return verified
 
     async def describe(self, ref: str) -> PublicView:
+        if ref != "exchange":
+            raise IdentityError("no_credential")
         return PublicView(
             facts={
                 **self._claims,
@@ -310,6 +314,8 @@ class MockPresentationExchange(IdentityScheme, Handshaker, Verifier, Describer, 
 
     async def revoke(self, ref: str) -> None:
         """No issuer to tell in this mock: the holder stops presenting, and its public view says so."""
+        if ref != "exchange":
+            raise IdentityError("no_credential")
         self._revoked = True
 
 
