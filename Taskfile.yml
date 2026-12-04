@@ -28,7 +28,7 @@ tasks:
       new dependencies. For all libraries + extras use: task install-all
     cmds:
       - test -d .venv || uv venv .venv
-      - uv pip install -e runtime -e ctl -e library-standard -e library-ioa -e library-skills -e library-eval -e library-lab -e library-telemetry -e library-kg -e lab/components/core -e lab/components/bench -e lab/components/controller -e .
+      - uv pip install -e testkit -e runtime -e ctl -e library-standard -e library-ioa -e library-skills -e library-eval -e library-lab -e library-telemetry -e library-kg -e lab/components/core -e lab/components/bench -e lab/components/controller -e .
       - .venv/bin/python -c "import mas.lab.controller; print('lab controller OK')"
 
   install-dev:
@@ -66,7 +66,7 @@ tasks:
     cmds:
       - test -f {{.LAB}}/requirements.txt || { echo "No {{.LAB}}/requirements.txt — this lab needs no extra deps, use the repo .venv" >&2; exit 1; }
       - uv venv {{.LAB_VENV}}
-      - VIRTUAL_ENV={{.LAB_VENV}} uv pip install -e runtime -e ctl -e library-standard -e library-skills -e library-eval -e library-lab -e library-samples -e lab/components/core -e lab/components/bench -e lab/components/controller -e .
+      - VIRTUAL_ENV={{.LAB_VENV}} uv pip install -e testkit -e runtime -e ctl -e library-standard -e library-skills -e library-eval -e library-lab -e library-samples -e lab/components/core -e lab/components/bench -e lab/components/controller -e .
       - VIRTUAL_ENV={{.LAB_VENV}} uv pip install -r {{.LAB}}/requirements.txt
       - echo "Lab env ready — run with {{.LAB_VENV}}/bin/mas-lab"
 
@@ -499,7 +499,7 @@ tasks:
       and the mas-lab meta-package.
       This is not a minimal setup — see docs/packages-reference.md for details.
     cmds:
-      - uv pip install -e runtime -e ctl -e library-standard -e library-ioa -e lab/components/core -e lab/components/bench -e lab/components/controller -e . -e library-eval -e library-lab -e library-samples -e library-telemetry -e library-kg
+      - uv pip install -e testkit -e runtime -e ctl -e library-standard -e library-ioa -e lab/components/core -e lab/components/bench -e lab/components/controller -e . -e library-eval -e library-lab -e library-samples -e library-telemetry -e library-kg
 
   docs-gen:
     desc: "Regenerate docs/packages-reference.md, docs/plugins-reference.md, and path snippets."

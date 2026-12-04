@@ -35,6 +35,7 @@ members = [
     "mas-lab-library-standard",
     "mas-lab-library-telemetry",
     "mas-lab-runtime",
+    "mas-lab-testkit",
 ]
 overrides = [
     { name = "a2a-sdk", specifier = ">=1.3,<2" },
@@ -2973,6 +2974,7 @@ dev = [
     { name = "hypothesis" },
     { name = "import-linter" },
     { name = "mas-lab-library-ioa", extra = ["slim"] },
+    { name = "mas-lab-testkit" },
     { name = "mypy" },
     { name = "pyarrow" },
     { name = "pytest" },
@@ -3005,6 +3007,7 @@ dev = [
     { name = "hypothesis", specifier = ">=6.0" },
     { name = "import-linter", specifier = ">=2.0" },
     { name = "mas-lab-library-ioa", extras = ["slim"], editable = "library-ioa" },
+    { name = "mas-lab-testkit", editable = "testkit" },
     { name = "mypy", specifier = ">=1.19.1" },
     { name = "pyarrow", specifier = ">=14.0" },
     { name = "pytest", specifier = ">=9.0.2" },
@@ -3527,6 +3530,25 @@ requires-dist = [
     { name = "truststore", specifier = ">=0.10" },
 ]
 provides-extras = ["dev"]
+
+[[package]]
+name = "mas-lab-testkit"
+version = "0.2.0"
+source = { editable = "testkit" }
+dependencies = [
+    { name = "mas-lab-library-standard" },
+    { name = "mas-lab-runtime" },
+    { name = "pytest" },
+    { name = "pyyaml" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "mas-lab-library-standard", editable = "library-standard" },
+    { name = "mas-lab-runtime", editable = "runtime" },
+    { name = "pytest", specifier = ">=8.0" },
+    { name = "pyyaml", specifier = ">=6.0" },
+]
 
 [[package]]
 name = "matplotlib"

@@ -22,10 +22,10 @@ from mas.library.standard.lib.identity.contract import (
     Verified,
     Verifier,
 )
-from mas.library.standard.testing.identity_presentation_exchange import PresentationExchange
-from mas.library.standard.testing.identity_scripted import Scripted
-from mas.library.standard.testing.identity_signed_badge import SignedBadge
 from mas.runtime.secrets import current_resolver
+from mas.testkit.mocks.presentation_exchange import MockPresentationExchange
+from mas.testkit.mocks.scripted import MockScripted
+from mas.testkit.mocks.signed_badge import MockSignedBadge
 
 FAR = 4102444800.0  # 2100-01-01
 
@@ -281,7 +281,7 @@ class AlwaysChallenge(OneIdentity, IdentityScheme, Verifier):
         raise ChallengeRequired({"nonce": f"n{len(self.VERIFIES)}", **_audience_of(inbound), "wiring/extra": "no"})
 
 
-class MisaudiencedExchange(PresentationExchange):
+class MisaudiencedExchange(MockPresentationExchange):
     """A presentation exchange whose verifier issues its challenges for another audience than the one asked."""
 
     scheme: ClassVar[str] = "wiring_pe_misaudience"
@@ -294,7 +294,7 @@ class MisaudiencedExchange(PresentationExchange):
         return asked
 
 
-class ReplayingExchange(PresentationExchange):
+class ReplayingExchange(MockPresentationExchange):
     """A holder that answers every challenge with the first presentation it made: a replay of an observed answer."""
 
     scheme: ClassVar[str] = "wiring_pe_replaying"
@@ -308,7 +308,7 @@ class ReplayingExchange(PresentationExchange):
         return await super().present(req)
 
 
-class McpSectionOnA2a(PresentationExchange):
+class McpSectionOnA2a(MockPresentationExchange):
     """The presentation-exchange reference declaring an MCP section where the adapter speaks A2A: it must be refused."""
 
     scheme: ClassVar[str] = "wiring_pe_mcp_section"
@@ -531,9 +531,9 @@ def _audience_of(inbound: Inbound) -> dict[str, str]:
 
 
 SCHEMES = {
-    "scripted": Scripted,
-    "signed_badge": SignedBadge,
-    "presentation_exchange": PresentationExchange,
+    "scripted": MockScripted,
+    "signed_badge": MockSignedBadge,
+    "presentation_exchange": MockPresentationExchange,
     "wiring_advisory_caller": AdvisoryCaller,
     "wiring_advisory": AdvisoryBearer,
     "wiring_data_answer": DataAnswer,

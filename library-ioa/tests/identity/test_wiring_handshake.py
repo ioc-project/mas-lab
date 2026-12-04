@@ -16,14 +16,14 @@ from a2a.server.events import EventQueue
 from a2a.types import Task, TaskState, TaskStatus, TaskStatusUpdateEvent
 from mas.library.standard.lib.identity.contract import ChallengeRequired, Inbound
 from mas.library.standard.lib.identity.principal import bind
-from mas.library.standard.testing.identity_presentation_exchange import (
+from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.testkit.mocks.presentation_exchange import (
     META_SESSION,
     PRESENTATION_HEADER,
     SUBMIT_METHOD,
-    PresentationExchange,
+    MockPresentationExchange,
     sign_presentation,
 )
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
 from wiring_builders import a2a_stack, close, envelope, identity_step, key_ref, mcp_provider
 from wiring_servers import FakeMcp, Refuse, Seen, serve_a2a
 
@@ -46,12 +46,12 @@ class PeerVerifier:
     and admits one submission per challenge. ``admitted`` lists the session ids it handed out."""
 
     def __init__(self) -> None:
-        self._by_audience: dict[str, PresentationExchange] = {}
+        self._by_audience: dict[str, MockPresentationExchange] = {}
         self.admitted: list[str] = []
 
-    def _verifier(self, audience: str) -> PresentationExchange:
+    def _verifier(self, audience: str) -> MockPresentationExchange:
         if audience not in self._by_audience:
-            self._by_audience[audience] = PresentationExchange.from_spec(
+            self._by_audience[audience] = MockPresentationExchange.from_spec(
                 {"key": key_ref(KEY), "subject": "peer", "requirements": ["tier"], "audience": audience}
             )
         return self._by_audience[audience]
@@ -275,7 +275,7 @@ async def test_mcp_presentation_exchange_handshake() -> None:
     server = FakeMcp(gate=gate, on_method={SUBMIT_METHOD: on_submit})
     box["server"] = server
     with server:
-        box["verifier"] = PresentationExchange.from_spec(
+        box["verifier"] = MockPresentationExchange.from_spec(
             {"key": key_ref(KEY), "subject": "verifier", "requirements": ["tier"], "audience": server.url}
         )
         # the verifier shows nothing yet: it answers with the challenge this session's submission must carry

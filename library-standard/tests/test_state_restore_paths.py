@@ -18,11 +18,11 @@ from mas.library.standard.plugins.agentcomm.stack import StackAgentComm
 from mas.library.standard.plugins.memory.memory_semantic import SemanticMemoryPlugin
 from mas.library.standard.plugins.system_tools.identity import IdentityPlugin
 from mas.library.standard.plugins.tools.local import LocalToolProvider
-from mas.library.standard.testing.identity_scripted import Scripted
 from mas.runtime.driver.mocks import AutoCtxAssembler
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.state.registry import StateRegistry
 from mas.runtime.system_plugins import CallContext, SessionContext
+from mas.testkit.mocks.scripted import MockScripted
 
 
 def _ack(task: str, **_kw: object) -> str:
@@ -113,7 +113,7 @@ def _clean_holders():
 
 
 def test_wallets_registered_before_the_registry_is_bound_are_declared_into_it(_clean_holders) -> None:
-    mine = Caller("rec", Scripted([Evidence(headers={}, valid_until=time.time() + 1000.0)], repeat_last=True))
+    mine = Caller("rec", MockScripted([Evidence(headers={}, valid_until=time.time() + 1000.0)], repeat_last=True))
     holders.register("desk", "rec", mine, "run-1")
     registry = StateRegistry()
     holders.bind_state("run-1", "desk", registry)

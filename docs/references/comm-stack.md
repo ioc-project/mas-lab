@@ -244,7 +244,7 @@ failed send like any other: the
 `delegate_to_<id>` tool returns
 `[send] agent '<id>' via <transport> failed: <message>` to the model.
 
-`mas.library.standard.testing.layer_conformance` holds the checks every
+`mas.testkit.contracts.layer` holds the checks every
 layer must pass. `check_layer` is for a layer above the bottom: unbound
 send fails, lifecycle is idempotent, capabilities only grow, a send reaches
 the layer below, sync and async agree (a protocol layer passes the framed
@@ -254,7 +254,7 @@ capability parts and not the stock helper. `check_transport` is for a bottom lay
 no layer below, start and stop are idempotent, its capability flags are the
 known set of booleans, a send reaches the peer once and returns its reply,
 and `asend` agrees. The SLIM link, `local-group` and `http` run it.
-`FailingLayer` is a layer above the bottom that fails sends to the targets
+`MockFailingLayer` is a layer above the bottom that fails sends to the targets
 it names, for tests of the error path. These helpers are test support and
 are not in the installed wheel.
 
@@ -313,9 +313,8 @@ works on the `Envelope` instead, with `with_` as above.
 
 ## Shared checks
 
-`mas.library.standard.testing.agent_comm_checks.check_agent_comm` takes
-real endpoints. That helper is test support and is not in the installed
-wheel. Pass `on_request` to install a handler. The expected reply is
+`mas.testkit.contracts.agent_comm.check_agent_comm` takes
+real endpoints. That helper is in `mas-lab-testkit`, a development dependency, not in any runtime package. Pass `on_request` to install a handler. The expected reply is
 `ack:` plus the ping string, unless you pass another prefix.
 
 ## Local group

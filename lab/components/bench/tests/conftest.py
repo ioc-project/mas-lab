@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-pytest_plugins = ["mas.runtime.hostenv_pytest", "lab_secret_state"]
+pytest_plugins = ["lab_secret_state"]
 
 _TESTS_DIR = Path(__file__).resolve().parent
 if str(_TESTS_DIR) not in sys.path:

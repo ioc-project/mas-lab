@@ -1063,14 +1063,6 @@ plugins:
     module: mas.library.standard.plugins.identity.none
     class: NoIdentity
     description: The explicit "no identity" scheme; presents nothing, verifies everyone as anonymous.
-  - type: identity_scheme
-    name: signed_badge
-    urn: mas.identity_scheme.signed_badge
-    module: mas.library.standard.testing.identity_signed_badge
-    class: SignedBadge
-    description: >
-      Reference double for tests and tutorials, not a production scheme. The holder presents claims and an HMAC in one
-      header, the verifier checks them offline; the claims are its public facts.
   - type: layer
     name: identity
     urn: mas.layer.identity

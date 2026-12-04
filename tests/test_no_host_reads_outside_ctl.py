@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 ENTRY_POINTS = {
     "runtime/src/mas/runtime/entrypoint.py": "what every console entry point calls first",
-    "runtime/src/mas/runtime/hostenv_pytest.py": "the test harness's host is os.environ",
+    "testkit/src/mas/testkit/hostenv.py": "the test harness's host is os.environ",
     "runtime/src/mas/third_party_otel.py": "pins third-party SDK flags, which they read only from os.environ",
 }
 _LAB = "lab/components/bench/src/mas/lab/"
@@ -32,7 +32,7 @@ _CTRL = "lab/components/controller/src/mas/lab/controller/"
 _STEPS = "library-lab/src/mas/library/lab/steps/"
 # A path ending in ``/`` lists a whole directory.
 SPAWNS = {
-    "ctl/src/mas/ctl/testing/": "test support outside the wheel: runs a command in the developer's own shell",
+    "testkit/src/mas/testkit/ctl/": "test support: runs a command in the developer's own shell",
     f"{_LAB}benchmark/environment/fixtures.py": "_fixture_env filters the CLI's child_env(lab=True) base",
     f"{_LAB}benchmark/service_manager.py": "_compose_env: child_env plus the service's own declared env",
     f"{_CTRL}jobs.py": "run_job's env is child_env(..., lab=True), built by submit",
@@ -48,7 +48,7 @@ YAML_READERS = dict.fromkeys(
         "ctl/src/mas/ctl/libraries/bundles.py",
         "ctl/src/mas/ctl/registry/catalog.py",
         "ctl/src/mas/ctl/session/flavour.py",
-        "ctl/src/mas/ctl/testing/",
+        "testkit/src/mas/testkit/ctl/",
         "ctl/src/mas/ctl/adapters/memory_seed.py",
         f"{_LAB}benchmark/pipeline/schema_validation.py",
         f"{_LAB}benchmark/pipeline/models.py",
@@ -98,7 +98,7 @@ HTTP_SENDERS = {
     f"{_STEPS}environment/http_call.py": "a loopback or allow-listed URL, Content-Type and declared headers",
     "library-telemetry/src/mas/library/telemetry/collector/otlp.py": "local collector export, Content-Type only",
     "library-ioa/src/library_ioa/plugins/a2a/exposure.py": "an A2A push: the credential its subscriber supplied",
-    "library-standard/src/mas/library/standard/testing/identity_conformance.py": (
+    "testkit/src/mas/testkit/contracts/identity.py": (
         "the identity kit builds a fake inbound and parent evidence carrying a canary credential; nothing is sent"
     ),
 }

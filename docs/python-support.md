@@ -57,7 +57,7 @@ Two properties make the check meaningful:
 | Component | 3.14t | Notes |
 | --------- | ----- | ----- |
 | `runtime` | yes | Passes with the GIL forced off. |
-| `ctl`, `library-standard`, `library-ioa` (with `slim`), `library-skills`, `library-telemetry`, `library-kg`, `library-samples`, `lab/components/core` | yes | Pass with the GIL forced off. A few test files need a component that does not install, and are left out (see below). |
+| `testkit`, `ctl`, `library-standard`, `library-ioa` (with `slim`), `library-skills`, `library-telemetry`, `library-kg`, `library-samples`, `lab/components/core` | yes | Pass with the GIL forced off. A few test files need a component that does not install, and are left out (see below). |
 | `library-eval` | no | Needs `deepeval`, which needs `grpcio`. `grpcio` has no free-threaded wheel yet. |
 | `library-lab`, `lab/components/bench`, `lab/components/controller` | no | They depend on `library-eval`. |
 | `library-telemetry[observe]` | no | The extra does not resolve: the SDK's OpenTelemetry pins conflict with the protobuf versions that have free-threaded wheels. |

@@ -12,8 +12,8 @@ import pytest
 from library_ioa.plugins.http_layer import HttpLayer
 from library_ioa.plugins.http_layer.transport import check_url
 from mas.library.standard.lib.stack import Envelope, StackHandle
-from mas.library.standard.testing.layer_conformance import check_transport
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.testkit.contracts.layer import check_transport
 
 _HANDLES: list[StackHandle] = []
 

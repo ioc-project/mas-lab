@@ -41,10 +41,6 @@ mas-ctl = "mas.ctl.cli.main:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mas"]
-# Test-support helpers (mas.ctl.testing) are used only by the repo test suite and
-# tutorial scenario scripts; they are not part of the public runtime surface and
-# are excluded from the published wheel.
-exclude = ["src/mas/ctl/testing/**"]
 
 # Package a copy of the canonical runtime/lab manifest schemas inside mas.ctl so
 # overlay merging and manifest validation still work when installed from PyPI,

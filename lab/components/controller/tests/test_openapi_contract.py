@@ -9,12 +9,24 @@ from pathlib import Path
 
 from mas.lab.controller.fastapi_app import create_app
 
+
+def _without_binary_format(node):
+    """Newer FastAPI adds `format: binary` next to `contentMediaType`; older ones do not."""
+    if isinstance(node, dict):
+        if "contentMediaType" in node and node.get("format") == "binary":
+            node = {k: v for k, v in node.items() if k != "format"}
+        return {k: _without_binary_format(v) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_without_binary_format(v) for v in node]
+    return node
+
+
 SPEC = Path(__file__).resolve().parents[4] / "docs" / "schemas" / "controller-openapi.json"
 
 
 def test_openapi_matches_committed_spec():
     app = create_app()
-    live = app.openapi()
+    live = _without_binary_format(app.openapi())
     # Drop volatile bits that change without a contract change.
     live.pop("servers", None)
     if not SPEC.is_file():

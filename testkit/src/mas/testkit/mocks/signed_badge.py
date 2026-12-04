@@ -1,15 +1,15 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""A reference signed-badge scheme: an in-process fake of a verifiable presentation carried in one header.
+"""A mock signed-badge scheme: an in-process mock of a verifiable presentation carried in one header.
 
 A real verifiable-presentation exchange asks the holder for proof with a one-time number and checks the signed
 answer once. That needs a reply on the same task, which a link that carries only headers (A2A over SLIM) cannot
-give. This fake keeps the part that fits a header: the holder presents ``subject``, the claims and an HMAC over
+give. This mock keeps the part that fits a header: the holder presents ``subject``, the claims and an HMAC over
 both, made with an issuer key; the verifier recomputes the HMAC offline and checks that every required claim is
-there. It also answers ``describe`` (the claims are public facts in this fake), can be ``revoke``-d, and can ask
+there. It also answers ``describe`` (the claims are public facts in this mock), can be ``revoke``-d, and can ask
 for a human step first (``pending_polls``), so a gate and a human-in-the-loop have something to exercise.
 
-This is a fake: the signature and the header exist to exercise the interfaces, not to interoperate with anything.
+This is a mock: the signature and the header exist to exercise the interfaces, not to interoperate with anything.
 A real implementation is a separate plugin that passes the same conformance kit.
 """
 
@@ -53,7 +53,7 @@ def sign_badge(key: str, subject: str, claims: Mapping[str, Any]) -> str:
     return base64.urlsafe_b64encode(body).decode() + "." + hmac.new(key.encode(), body, hashlib.sha256).hexdigest()
 
 
-class SignedBadge(IdentityScheme, Verifier, Describer, Revoker):
+class MockSignedBadge(IdentityScheme, Verifier, Describer, Revoker):
     """Holder (``present``) and verifier (``verify``) of a signed badge in the ``x-badge`` header."""
 
     scheme: ClassVar[str] = "signed_badge"
@@ -96,7 +96,7 @@ class SignedBadge(IdentityScheme, Verifier, Describer, Revoker):
         self._revoked = False
 
     @classmethod
-    def from_spec(cls, params: Mapping[str, Any]) -> SignedBadge:
+    def from_spec(cls, params: Mapping[str, Any]) -> MockSignedBadge:
         if validate(params, cls.PARAMS_SCHEMA):
             raise IdentityError("invalid", "params")
         return cls(
@@ -111,7 +111,7 @@ class SignedBadge(IdentityScheme, Verifier, Describer, Revoker):
         )
 
     def __repr__(self) -> str:
-        return f"SignedBadge(subject={self._subject!r})"
+        return f"MockSignedBadge(subject={self._subject!r})"
 
     def _reveal_key(self) -> str:
         return current_resolver().reveal(self._key_ref)

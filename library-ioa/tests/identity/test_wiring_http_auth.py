@@ -343,7 +343,7 @@ async def test_a_static_authorization_header_on_a_row_is_refused_and_nothing_is_
 
     with pytest.raises(SecretRefError):  # a literal credential header is refused when the row is built
         HttpCallTransport(url="http://a.test/mcp", headers={"Authorization": "Bearer static"})
-    from mas.library.standard.testing.identity_fakes import bound_secrets
+    from mas.testkit.mocks.identity import bound_secrets
 
     with FakeMcp() as server, bound_secrets({"row-auth": "Bearer static"}):
         transport = _signed_transport(server.url + "/mcp", {"Authorization": SecretRef(name="row-auth")})

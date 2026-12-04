@@ -40,9 +40,9 @@ from mas.library.standard.lib.identity.contract import (
     Verified,
     Verifier,
 )
-from mas.library.standard.testing.identity_conformance import SchemeConformance
-from mas.library.standard.testing.identity_fakes import CANARY, bound_secrets
 from mas.runtime.secrets import current_resolver
+from mas.testkit.contracts.identity import SchemeConformance
+from mas.testkit.mocks.identity import CANARY, bound_secrets
 
 
 def lean(name: str, **members: Any) -> type[Lean]:

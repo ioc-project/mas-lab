@@ -142,10 +142,10 @@ def _turn(
     from mas.library.standard.lib.identity import holders, observe
     from mas.library.standard.lib.identity.caller import Caller
     from mas.library.standard.plugins.identity.gate import IdentityGate
-    from mas.library.standard.testing.identity_fakes import bound_secrets
-    from mas.library.standard.testing.identity_signed_badge import SignedBadge
     from mas.runtime.boundary.obs.event_stream import EventStream, reset_event_stream, set_event_stream
     from mas.runtime.engine.simulated import SimulatedEngine
+    from mas.testkit.mocks.identity import bound_secrets
+    from mas.testkit.mocks.signed_badge import MockSignedBadge
     from overlay_support import load_agent_and_flavour
 
     gates: list[IdentityGate] = []
@@ -171,7 +171,7 @@ def _turn(
     from mas.runtime.secrets import SecretRef
 
     with bound_secrets({"desk-issuer-key": KEY}):
-        wallet = SignedBadge.from_spec(
+        wallet = MockSignedBadge.from_spec(
             {"key": SecretRef(name="desk-issuer-key"), "subject": "desk", "claims": {"group": group}}
         )
         caller = Caller("desk-badge", wallet)  # what the identity layer builds from the record, held by the agent

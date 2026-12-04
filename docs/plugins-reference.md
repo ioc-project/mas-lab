@@ -168,10 +168,9 @@ practical examples.
 
 ### Identity_Scheme
 
-| Class         | Full module path                                     | Library            |
-| ------------- | ---------------------------------------------------- | ------------------ |
-| `NoIdentity`  | `mas.library.standard.plugins.identity.none`         | `library-standard` |
-| `SignedBadge` | `mas.library.standard.testing.identity_signed_badge` | `library-standard` |
+| Class        | Full module path                             | Library            |
+| ------------ | -------------------------------------------- | ------------------ |
+| `NoIdentity` | `mas.library.standard.plugins.identity.none` | `library-standard` |
 
 ### Layer
 
@@ -540,7 +539,6 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `SendPlugin`                            | system_plugin        | `library-standard`  |
 | `SendTo`                                | send_api             | `library-standard`  |
 | `SendTool`                              | engine_tool_provider | `library-standard`  |
-| `SignedBadge`                           | identity_scheme      | `library-standard`  |
 | `SinglePassPlugin`                      | design_pattern       | `library-standard`  |
 | `SkillCatalogPlugin`                    | skill_catalog        | `library-skills`    |
 | `SkillToolsPlugin`                      | skill_tools          | `library-skills`    |

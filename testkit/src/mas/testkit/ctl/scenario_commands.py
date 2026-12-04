@@ -147,7 +147,6 @@ def mas_lab_runnable(lab_root: Path) -> str | None:
     if not lab_root.is_dir():
         return "MAS_LAB_ROOT not found"
     import subprocess
-    import sys
 
     if not (lab_root / "pyproject.toml").is_file():
         return "mas-lab pyproject.toml missing"

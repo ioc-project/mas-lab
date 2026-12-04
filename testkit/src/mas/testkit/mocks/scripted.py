@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 """A scripted scheme: a queue of evidence and errors, a record of every request.
 
-Deterministic and offline, so a run that uses it replays. It declares every capability but ``delegate`` (a double has
+Deterministic and offline, so a run that uses it replays. It declares every capability but ``delegate`` (a mock has
 no authority of its own to narrow) and answers each from its own script. Its wallet holds one identity (``scripted``).
 An empty queue raises ``no_credential``.
 """
@@ -37,7 +37,7 @@ ScriptedItem: TypeAlias = Evidence | Exception
 IDENTITY_ID = "scripted"
 
 
-class Scripted(IdentityScheme, Handshaker, Verifier, Describer, Revoker):
+class MockScripted(IdentityScheme, Handshaker, Verifier, Describer, Revoker):
     """Replays what it was given.
 
     * ``evidence``: consumed one per ``present``; ``repeat_last`` keeps the last one for ever.
@@ -48,7 +48,7 @@ class Scripted(IdentityScheme, Handshaker, Verifier, Describer, Revoker):
     """
 
     scheme: ClassVar[str] = "scripted"
-    ANONYMOUS_OK: ClassVar[bool] = True  # a double returns what it was given, whoever calls
+    ANONYMOUS_OK: ClassVar[bool] = True  # a mock returns what it was given, whoever calls
     capabilities: ClassVar[frozenset[str]] = CAPABILITIES - {CAP_DELEGATE}
     PARAMS_SCHEMA: ClassVar[Mapping[str, Any]] = {
         "type": "object",
@@ -83,7 +83,7 @@ class Scripted(IdentityScheme, Handshaker, Verifier, Describer, Revoker):
         self._is_revoked = False
 
     @classmethod
-    def from_spec(cls, params: Mapping[str, Any]) -> Scripted:
+    def from_spec(cls, params: Mapping[str, Any]) -> MockScripted:
         if validate(params, cls.PARAMS_SCHEMA):
             raise IdentityError("invalid", "params")
         return cls(

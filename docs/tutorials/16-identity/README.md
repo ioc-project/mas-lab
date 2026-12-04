@@ -22,12 +22,12 @@ Each kind of file owns one thing:
 
 ## What you need
 
-- **Packages:** `ctl/` and `library-standard/` (the standard install).
+- **Packages:** `ctl/` and `library-standard/` (the standard install), plus `testkit/` (`mas-lab-testkit`, which holds the mock `signed_badge` scheme).
 - **Prerequisite:** [Tutorial 4](../04-mcp-tools/README.md) (tool servers). No LLM key and no network: the issuer key is a
   throwaway entry of a local secret store, and the tests run the model as a script.
 - Run every command from the repository root. `pytest tests/tutorials/test_tutorial_16.py` runs this tutorial offline.
 
-**A stand-in, in plain words.** The scheme here, `signed_badge`, is a small fake with the shape of a real credential: the
+**A stand-in, in plain words.** The scheme here, `signed_badge`, is a small mock with the shape of a real credential: the
 holder presents a subject, some claims and a signature in one header, and its claims are what the gate may read. It
 interoperates with nothing. A real scheme is a separate plugin that passes the same conformance kit ([Identity](../../references/identity.md)).
 
