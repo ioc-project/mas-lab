@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Send API entries: ``to`` selectors, ``name``, ``roster``, ``send_to``, the roster tool, named subagents."""
+"""Send API entries: ``peers`` and ``groups``, ``name``, ``roster``, ``send_to``, the roster tool, subagents."""
 
 from __future__ import annotations
 
@@ -17,32 +17,34 @@ MANIFEST = {"metadata": {"name": "a"}, "spec": {"communication": {"peers": [{"id
 
 
 def test_a_selector_keeps_names_and_patterns_and_is_checked() -> None:
-    api = Send({"to": ["b", "te*"]})
+    api = Send({"peers": ["b"], "groups": ["te*"]})
     assert api.select(VIEW).addresses == ("b", "team")
     assert api.select(VIEW).descriptions == {"b": "the b agent"}
     assert api.resolve("send", {"to": "c", "message": "m"}) == "[send] 'c' is not an address this send API offers"
     assert api.resolve("send", {"to": "team", "message": "m"}) == Call("team", "m", "task")
     assert Send().select(VIEW) is VIEW
-    for bad in ("b", [], 3):
-        with pytest.raises(SendApiError, match="`to`"):
-            Send({"to": bad})
+    for bad in ("b", 3):
+        with pytest.raises(SendApiError, match="`peers`"):
+            Send({"peers": bad})
+    with pytest.raises(SendApiError, match="groups"):
+        Send({"groups": 3})
 
 
 def test_send_names_its_tool_and_can_leave_the_roster_out_of_the_description() -> None:
-    [spec] = Send({"name": "tell", "roster": "none"}).tools(VIEW, None)
+    [spec] = Send({"name": "tell", "roster": "tool"}).tools(VIEW, None)
     assert spec["name"] == "tell" and "list_addresses" in spec["description"]
     assert "enum" not in spec["parameters"]["properties"]["to"]
     [inline] = Send().tools(VIEW, None)
     assert inline["parameters"]["properties"]["to"]["enum"] == ["b", "c", "d", "team"]
     assert "b: the b agent" in inline["description"]
-    assert Send({"to": ["zzz"]}).tools(VIEW, None) == []
+    assert Send({"peers": ["zzz"], "groups": []}).tools(VIEW, None) == []
     assert Send({"name": "tell"}).owns("tell") and not Send({"name": "tell"}).owns("send")
     with pytest.raises(SendApiError, match="roster"):
         Send({"roster": "maybe"})
 
 
 def test_send_to_offers_one_tool_per_selected_address_with_a_fixed_intent() -> None:
-    api = SendTo({"to": ["b", "team"], "intent": "publish"})
+    api = SendTo({"peers": ["b"], "groups": ["team"], "intent": "publish"})
     assert [t["name"] for t in api.tools(VIEW, None)] == ["send_to_b", "send_to_team"]
     assert "the b agent" in api.tools(VIEW, None)[0]["description"]
     assert api.owns("send_to_b") and not api.owns("send_to_") and not api.owns("send")
@@ -54,7 +56,7 @@ def test_send_to_offers_one_tool_per_selected_address_with_a_fixed_intent() -> N
 
 
 def test_the_roster_answers_from_the_view_and_sends_nothing() -> None:
-    api = Roster({"to": ["b", "team", "d"]})
+    api = Roster({"peers": ["b", "d"], "groups": ["team"]})
     assert api.owns("list_addresses") and api.tools(VIEW, None)[0]["name"] == "list_addresses"
     assert api.answer("list_addresses", {}, VIEW).splitlines() == ["b: the b agent", "d", "team"]
     assert api.answer("list_addresses", {"match": "t*"}, VIEW) == "team"
@@ -64,7 +66,7 @@ def test_the_roster_answers_from_the_view_and_sends_nothing() -> None:
 
 
 def test_delegate_to_follows_the_selector_and_offers_peers_only_the_view_has() -> None:
-    api = DelegateTo({"to": ["b", "x*"]})
+    api = DelegateTo({"peers": ["b", "x*"]})
     assert "not an address" in api.resolve("delegate_to_c", {"task": "t"})
     assert api.resolve("delegate_to_b", {"task": "t"}) == Call("b", "t", "task")
     assert [t["name"] for t in api.tools(VIEW, MANIFEST)] == ["delegate_to_b"]
@@ -179,3 +181,27 @@ def test_the_roster_keeps_the_descriptions_it_was_listed_with() -> None:
     ] == ["list_addresses"]
     # a call has no descriptions at hand: the ones given when the tools were listed answer
     assert tool._view(MANIFEST, "a").descriptions.get("b") == "the b agent"
+
+
+def test_roster_none_shows_no_address_and_no_enum_but_still_sends() -> None:
+    [spec] = Send({"roster": "none"}).tools(VIEW, None)
+    assert "Addresses" not in spec["description"] and "b:" not in spec["description"]
+    assert "enum" not in spec["parameters"]["properties"]["to"]
+
+
+def test_peers_names_agents_that_are_not_peers() -> None:
+    view = AddressView(("b", "c"), {"team": ("b", "c")}, {"b": "the b agent"}, others=("x", "y"))
+    assert Send().select(view) is view  # the default: peers and declared groups, as before
+    assert Send({"peers": ["x", "b"]}).select(view).peers == ("b", "x")
+    assert Send({"peers": ["*"]}).select(view).peers == ("b", "c", "x", "y")
+    assert Send({"peers": [], "groups": []}).select(view).addresses == ()
+
+
+def test_a_group_a_count_or_shape_made_is_offered_only_when_asked() -> None:
+    view = AddressView(("b", "c"), {"crew": ("b", "c")}, {}, generated={"worker": ("b", "c")})
+    assert Send().select(view).addresses == ("b", "c", "crew")  # declared groups only, by default
+    assert Send({"groups": "all"}).select(view).addresses == ("b", "c", "crew", "worker")
+    assert Send({"groups": ["worker"]}).select(view).addresses == ("b", "c", "worker")
+    assert Send({"peers": ["b"], "groups": []}).select(view).addresses == ("b",)
+    with pytest.raises(SendApiError, match="groups"):
+        Send({"groups": "some"})

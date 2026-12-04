@@ -109,13 +109,13 @@ def _tools(apis: list[Any], peers: list[str] | None = None) -> list[str]:
     return [t["name"] for t in tool.collect_tool_specs(manifest, agent_id="a")]
 
 
-def test_to_restricts_an_entry_to_some_addresses() -> None:
-    assert _tools([{"type": "send_to", "to": ["b", "t*"]}]) == ["send_to_b", "send_to_team"]
-    assert _tools([{"type": "send_to", "to": ["b"]}]) == ["send_to_b"]
-    assert _tools([{"type": "send", "to": ["team"]}]) == ["send"]
-    assert _tools([{"type": "send", "to": ["zzz"]}]) == []
-    with pytest.raises(ValueError, match="to"):
-        _compile([{"type": "send", "to": "b"}])
+def test_peers_and_groups_restrict_an_entry_to_some_addresses() -> None:
+    assert _tools([{"type": "send_to", "peers": ["b"], "groups": ["t*"]}]) == ["send_to_b", "send_to_team"]
+    assert _tools([{"type": "send_to", "peers": ["b"], "groups": []}]) == ["send_to_b"]
+    assert _tools([{"type": "send", "peers": [], "groups": ["team"]}]) == ["send"]
+    assert _tools([{"type": "send", "peers": ["zzz"], "groups": []}]) == []
+    with pytest.raises(ValueError, match="peers"):
+        _compile([{"type": "send", "peers": "b"}])
 
 
 def test_two_send_entries_need_two_names() -> None:
@@ -134,7 +134,7 @@ def test_the_roster_lists_the_view_and_a_send_can_leave_it_out_of_its_descriptio
     }
     from mas.runtime.boundary.send_api import build_send_api
 
-    spec = {"communication": {"send_api": [{"type": "roster", "to": ["b", "team"]}]}}
+    spec = {"communication": {"send_api": [{"type": "roster", "peers": ["b"], "groups": ["team"]}]}}
     tool = SendTool(allowed_peers=["b", "c"], apis=build_send_api(spec))
     out = asyncio.run(
         tool.acall_delegate_tool(

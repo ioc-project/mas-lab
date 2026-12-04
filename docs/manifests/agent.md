@@ -982,15 +982,17 @@ A peer is declared in `spec.communication.peers`, which mas-ctl compiles from th
 
 `reply` is how a run that spans several turns reports its result. Sockets are *bound* or *unbound*: a bound one fixes the address, so the model writes none (`delegate_to_<id>` and `send_to_<id>` name the peer, `reply` is bound to the sender of the message that started the turn, and a `send` over a view of one address is bound to it and its `to` is optional); an unbound one (`send` over several addresses) takes `to`. A `send` with no `to` over several addresses is refused. `reply` answers a peer over its own link; a sender that is not a peer is a user of a multiparty channel and is answered in the run's mailbox at `user:<sender>`; a turn no message started answers `user`. `mas-ctl run-mas` prints the mailbox when the run ends, after the inboxes have emptied, in the order it was said (`[user:<id>]` before the text for a named user). A design pattern can send to `user` too (`run: tool`, `tool: send`, `to: user`).
 
-Every entry takes `to`: the addresses it offers, names or `*` patterns (`to: [team, "reviewer*"]`); absent, all of the view. `send` also takes `name` (the tool name, default `send`; two `send` entries need two names) and `roster` (`inline`, the default, lists the addresses in the tool description; `none` leaves the list out, for a large MAS, and the model reads it with a `roster` entry). Several entries can be listed, each restricted to some addresses, intents or tool names.
+Every entry takes `peers` (the agents it offers, names or `*` patterns; absent, the declared peers) and `groups` (`declared`, the default: the groups of `spec.agency.groups`; `all`: also the ones a `count` entry or a topology shape made; or a list of group names or patterns, exactly those). `reply` takes `to: [user]` instead. `send` also takes `name` (the tool name, default `send`; two `send` entries need two names) and `roster`: `inline` (the default) lists the addresses in the tool description, `tool` leaves the list to a `roster` entry (for a large MAS), `none` shows no list at all (the model learns the addresses from its task). Several entries can be listed, each restricted to some addresses, intents or tool names.
+
+A `peers` entry that names an agent which is not a peer offers it, and a send to it is delivered. The groups a `count` entry or a topology shape makes (`worker`, `hub`, `leaves`) are not offered unless the entry says `groups: all` or lists them; the agents' design patterns still use them. A send is refused when no entry offers its address. Several entries can be listed; a send is refused when no entry offers its address. A guardrail on top is a governance plugin, not a send option.
 
 ```yaml
 spec:
   communication:
     send_api:
-      - {type: send, to: [team], intents: [publish], name: tell}
-      - {type: send_to, to: ["reviewer*"]}
-      - {type: send, roster: none}
+      - {type: send, peers: [], groups: [team], intents: [publish], name: tell}
+      - {type: send_to, peers: ["reviewer*"], groups: []}
+      - {type: send, peers: ["guest-*"], groups: [], roster: none}
       - roster
 ```
 

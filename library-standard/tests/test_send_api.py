@@ -228,3 +228,23 @@ async def test_reply_with_to_user_answers_the_run_user_even_when_a_peer_started_
     assert answers == [("user", "final")] and sent == []
     with pytest.raises(SendApiError, match="answer the run's user"):
         Reply({"to": ["b"]})
+
+
+async def test_a_to_that_names_a_non_peer_lets_a_send_reach_it() -> None:
+    comm = LocalAgentComm(_run)
+
+    def tool(*apis: Any) -> SendTool:
+        routes = {name: AgentCommRoute(name, "local", comm) for name in ("b", "z")}
+        return SendTool(comm=comm, allowed_peers=["b"], apis=list(apis), routes=routes)
+
+    class _Ctx:
+        agent_id = "a"
+        manifest = _manifest(communication={"peers": ["b"]})
+        agent_comm = None
+
+    refused = await tool(Send({})).acall_delegate_tool("send", {"to": "z", "message": "hi"}, ctx=_Ctx())
+    assert "not an address this agent can send to" in refused  # no `peers`: the topology's peers and groups only
+    named = tool(Send({"peers": ["b", "z"]}))
+    assert await named.acall_delegate_tool("send", {"to": "z", "message": "hi"}, ctx=_Ctx()) == "ok:z:hi"
+    spec = named.collect_openai_tools(_Ctx.manifest, agent_id="a")[0]["function"]
+    assert spec["parameters"]["properties"]["to"]["enum"] == ["b", "z", "team"]  # and the declared group

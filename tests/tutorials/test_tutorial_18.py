@@ -51,7 +51,7 @@ def _roster_script(body: dict[str, Any]) -> dict[str, Any]:
         not in next(t for t in body["tools"] if t["function"]["name"] == "send")["function"]["parameters"][
             "properties"
         ]["to"]
-    )  # roster: none keeps the addresses out of the send tool
+    )  # roster: tool keeps the addresses out of the send tool
     results = [str(m["content"]) for m in body["messages"] if m["role"] == "tool"]
     if not results:
         return tool_call("list_addresses", {})
@@ -67,7 +67,7 @@ def test_the_roster_tool_lists_the_addresses_when_send_does_not(tmp_path: Path) 
     mas.write_text(
         mas.read_text().replace(
             "    - {type: send, agents: [editor], intents: [task, publish]}",
-            "    - {type: send, agents: [editor], roster: none}\n    - {type: roster, agents: [editor]}",
+            "    - {type: send, agents: [editor], roster: tool}\n    - {type: roster, agents: [editor]}",
         )
     )
     with FakeOpenAI(_roster_script) as fake:

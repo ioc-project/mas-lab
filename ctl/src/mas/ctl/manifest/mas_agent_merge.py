@@ -410,6 +410,11 @@ def _write_groups(communication: dict[str, Any], binding: Any, mas: dict[str, An
     addressable = {g: list(m) for g, m in groups.items() if set(m) - {self_id} and (set(m) <= reach or self_id in m)}
     if addressable:
         communication.setdefault("groups", addressable)
+        spec = mas.get("spec", mas)
+        made = (spec.get("agency") or {}).get("generated_groups") if isinstance(spec, dict) else None
+        generated = [g for g in addressable if g in (made or [])]
+        if generated:
+            communication.setdefault("generated_groups", generated)
     params = binding.get("params") if isinstance(binding, dict) else None
     if isinstance(params, dict) and isinstance(params.get("group"), str) and params.get("address") is not None:
         communication.setdefault("address", {}).setdefault(params["group"], params["address"])

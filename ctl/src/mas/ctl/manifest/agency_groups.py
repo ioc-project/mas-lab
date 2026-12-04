@@ -192,6 +192,9 @@ def _expand_groups(mas: dict[str, Any]) -> dict[str, Any]:
     _rewrite_references(out["spec"], groups)
     out["spec"]["agency"]["agents"] = new_rows
     out["spec"]["agency"]["groups"] = groups
+    generated = list(dict.fromkeys([*(agency.get("generated_groups") or []), *implicit]))
+    if generated:  # count groups: a send API entry shows them only when asked (``groups: all`` or a ``groups`` list)
+        out["spec"]["agency"]["generated_groups"] = generated
     return mas if out == mas else out
 
 

@@ -400,7 +400,7 @@ Rules:
 
 - An unknown `params` key, a `directed` that is not `true` or `false`, a parameter that does not fit the roster (a `hub` that is not an agent), an empty roster and an unknown `kind` are errors that `mas-ctl validate` reports.
 - The groups a shape publishes (`hub`, `leaves`, `first`, `last`, and `all` for a `full_mesh` with `group: all`) are names for selecting agents, nothing more: not a shared channel and not a conversation. In a `star`, `leaves` names the leaf agents, and the leaves cannot reach each other. A published group cannot share an id with an agent or differ from a group of the same name in `spec.agency.groups`. Use them wherever a selector takes a group id, such as a Control or Flavour `agents:`.
-- An overlay that sets `topology` replaces it whole, so a sweep over shapes is one overlay value per shape.
+- An overlay that sets `topology` replaces it whole, so a sweep over shapes is one overlay value per shape. An overlay that sets `send_api` merges its rows into the MAS's: a row replaces the one with the same `name`, else the same `type`, and any other is appended.
 - Expanding twice gives the same result.
 - Write a new shape by subclassing `mas.library.standard.lib.topology.Topology` (set `kind` and `allowed`, return the channels from `channels`; `groups` and `entry` are optional) and registering it under type `topology` in a `library.yaml`.
 

@@ -74,7 +74,7 @@ class DelegateTo(SendBase):
                 "semantics": dict(SEND_SEMANTICS),
             }
             for peer in view.peers
-            if peer not in not_delegated and self.selects(peer)
+            if peer not in not_delegated and self._peer_ok(peer)
         ]
 
     def owns(self, name: str) -> bool:
@@ -88,7 +88,7 @@ class DelegateTo(SendBase):
         if raw is not None and not isinstance(raw, str):
             return "[send] message must be a string"
         target = parse_delegate_tool_name(name) or ""
-        if not self.selects(target):
+        if not self._peer_ok(target):
             return f"[send] {target!r} is not an address this send API offers"
         return Call(target, str(raw or "").strip(), "task")
 
@@ -98,7 +98,8 @@ class Send(SendBase):
 
     ``intents`` (default ``task``, ``inform``, ``publish``) are the ones the model may choose. ``name`` is the tool
     name (default ``send``; two ``send`` entries need two names). ``roster`` is ``inline`` (the addresses are in the
-    tool description, the default) or ``none`` (the model gets them from a ``roster`` tool, for a large MAS).
+    tool description, the default), ``tool`` (the model gets them from a ``roster`` tool, for a large MAS) or ``none``
+    (no list: the model learns the addresses from its task).
     """
 
     kind: ClassVar[str] = "send"
@@ -112,15 +113,19 @@ class Send(SendBase):
         self.intents = tuple(map(str, intents))
         self.tool_name = str(self.params.get("name") or SEND_TOOL_NAME)
         self.roster = str(self.params.get("roster", "inline"))
-        if self.roster not in {"inline", "none"}:
-            raise SendApiError("api 'send': roster is 'inline' or 'none'")
+        if self.roster not in {"inline", "tool", "none"}:
+            raise SendApiError("api 'send': roster is 'inline', 'tool' or 'none'")
 
     def tools(self, view: AddressView, manifest: Mapping[str, Any] | None) -> list[dict[str, Any]]:
         view = self.select(view)
         if not view.addresses:
             return []
         inline = self.roster == "inline"
-        listing = "Addresses: " + "; ".join(_roster_lines(view)) if inline else f"Addresses: see {ROSTER_TOOL_NAME}."
+        listing = {
+            "inline": "Addresses: " + "; ".join(_roster_lines(view)),
+            "tool": f"Addresses: see {ROSTER_TOOL_NAME}.",
+            "none": "",
+        }[self.roster]
         return [
             {
                 "name": self.tool_name,
@@ -128,7 +133,7 @@ class Send(SendBase):
                     "Send a message to a peer or to a group (with one address, `to` is optional). "
                     "intent 'task' hands over work and returns the answer, "
                     "'inform' and 'publish' deliver without waiting for work. " + listing
-                ),
+                ).strip(),
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -242,10 +247,13 @@ class Reply(SendBase):
     multi-turn run reports its result."""
 
     kind: ClassVar[str] = "reply"
+    allowed: ClassVar[frozenset[str]] = frozenset({"to"})
     standalone: ClassVar[bool] = True
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        to = self.params.get("to")
+        self.patterns = None if to is None else tuple(map(str, to)) if isinstance(to, (list, tuple)) else (str(to),)
         if self.patterns not in (None, (USER_ADDRESS,)):
             raise SendApiError("api 'reply': `to` is absent (answer the sender) or [user] (answer the run's user)")
 
