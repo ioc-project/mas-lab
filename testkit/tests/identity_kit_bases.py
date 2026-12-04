@@ -45,6 +45,7 @@ from mas.testkit.mocks.identity import CANARY, MOCK_NOW, MockChannel, make_reque
 
 AUD = "https://tools.example"
 MAIN = "main"
+ACCEPTED = "Bearer an-accepted-token"
 MAIN_GRANT: Grant = {"scopes": ["read", "write"], "valid_until": MOCK_NOW + 3600.0, "depth": 0}
 SCHEMA: Mapping[str, Any] = {
     "type": "object",
@@ -130,7 +131,7 @@ class AdvisoryServer(VerifierOnly):
 
     async def verify(self, inbound: Inbound) -> Verified:
         headers = inbound.get("headers", {})
-        if headers.get("authorization") == "Bearer an-accepted-token":
+        if headers.get("authorization") == ACCEPTED:
             if inbound.get("audience", {}).get("target") != AUD:
                 raise IdentityError("refused", "wrong_audience")
             return Verified(subject="u", claims={}, source="token")
@@ -154,7 +155,7 @@ def _accepted(target: str) -> Inbound:
     return Inbound(
         direction="request",
         protocol="mcp",
-        headers={"authorization": "Bearer an-accepted-token"},
+        headers={"authorization": ACCEPTED},
         audience={"protocol": "mcp", "target": target},
     )
 
@@ -241,6 +242,8 @@ class Sound(Lean, Handshaker, Verifier, Describer, Revoker, Delegator):
         return self.derived[info["id"]]
 
     async def handshake(self, ctx: HandshakeContext) -> Evidence:
+        if ctx.get("identity", MAIN) != MAIN and ctx["identity"] not in self.derived:
+            raise IdentityError("no_credential")
         if MAIN in self.revoked_ids:
             raise IdentityError("revoked")
         return Evidence(meta={"x/session": "s1"})
@@ -248,14 +251,20 @@ class Sound(Lean, Handshaker, Verifier, Describer, Revoker, Delegator):
     async def verify(self, inbound: Inbound) -> Verified:
         if not inbound.get("headers"):
             raise IdentityError("refused", "no_credential")
+        if inbound["headers"].get("authorization") != ACCEPTED:
+            raise IdentityError("refused", "invalid_token")
         if inbound.get("audience", {}).get("target") != AUD:
             raise IdentityError("refused", "wrong_audience")
         return {"subject": "u", "claims": {}, "source": "token"}
 
     async def describe(self, ref: str) -> PublicView:
+        if ref != MAIN and ref not in self.derived:
+            raise IdentityError("no_credential")
         return PublicView(facts={"scheme": "sound"})
 
     async def revoke(self, ref: str) -> None:
+        if ref != MAIN and ref not in self.derived:
+            raise IdentityError("no_credential")
         self.revoked_ids.add(ref)
 
 
@@ -332,11 +341,12 @@ class ChallengingVerifier(VerifierOnly):
     carry_leak = False
     spend_nonce = True
     bind_audience = True
+    bound_live = True  # False: every issued nonce is kept for ever
     kit_hooks: bool | str = True  # False: no challenge hooks; "no_answer", "no_oversized": that one left out
 
     def __init__(self) -> None:
         self.count = 0
-        self.live: set[str] = set()
+        self.live: dict[str, None] = {}
 
     @classmethod
     def from_spec(cls, params: Mapping[str, Any]) -> ChallengingVerifier:
@@ -347,7 +357,7 @@ class ChallengingVerifier(VerifierOnly):
     async def verify(self, inbound: Inbound) -> Verified:
         headers = inbound.get("headers", {})
         if "n" not in headers:
-            if "payload" in inbound:
+            if str(inbound.get("payload", "")).startswith("[wrapper]"):
                 out = Verified(subject="u", claims={}, source="token")
                 out["payload"] = f"hello {CANARY}" if self.leak_payload else "hello"
                 if self.keep_wrapper:
@@ -355,7 +365,9 @@ class ChallengingVerifier(VerifierOnly):
                 return out
             self.count += 1
             nonce = "n1" if self.fixed_nonce else f"n{self.count}"
-            self.live.add(nonce)
+            self.live[nonce] = None
+            while self.live and len(self.live) > 64 and self.bound_live:
+                del self.live[next(iter(self.live))]
             carry = {"a2a.metadata_key": CANARY} if self.carry_leak else None
             raise (Echo if self.echo_wire else ChallengeRequired)(
                 {"nonce": nonce, "audience": AUD}, carry=carry, wire="WIRE-TEXT"
@@ -366,7 +378,7 @@ class ChallengingVerifier(VerifierOnly):
         if nonce not in self.live:
             raise IdentityError("refused", self.replay_reason)
         if self.spend_nonce:
-            self.live.discard(nonce)
+            self.live.pop(nonce, None)
         if self.bind_audience and headers["a"] != AUD:
             raise IdentityError("refused", self.audience_reason)
         return Verified(subject="u", claims={}, source="token")
@@ -442,6 +454,8 @@ class Server(VerifierOnly):
     async def verify(self, inbound: Inbound) -> Verified:
         if not inbound.get("headers", {}).get("authorization"):
             raise IdentityError("refused", "no_credential")
+        if inbound["headers"]["authorization"] != ACCEPTED:
+            raise IdentityError("refused", "invalid_token")
         if inbound.get("audience", {}).get("target") != AUD:
             raise IdentityError("refused", "wrong_audience")
         return Verified(subject="u", claims={}, source="token")
