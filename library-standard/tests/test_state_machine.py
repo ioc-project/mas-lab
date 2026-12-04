@@ -1391,3 +1391,11 @@ def test_a_turn_with_several_waiting_messages_reads_each_without_its_label() -> 
         assert _run(_Engine(), text, **table) == 'second|["first", "second"]'
     with bound_inbound(sender="b", intent="publish", id="m3"):
         assert _run(_Engine(), "plain", **table) == 'plain|["plain"]'
+
+
+def test_a_turn_the_user_started_reads_the_task_as_its_one_message() -> None:
+    table = {
+        "start": "z",
+        "states": {"z": {"run": "end", "result": "{inbound.text}|{inbound.messages}|[{inbound.sender}]"}},
+    }
+    assert _run(_Engine(), "hello", **table) == 'hello|["hello"]|[]'

@@ -670,14 +670,14 @@ class _OneRow:
 def _inbound_scope(task: str) -> dict[str, Any]:
     """Who sent the message that started this turn, as the link bound it: ``sender``, ``intent``, ``id``, ``channel``
     and ``fields`` (a field ``x.ring.token`` is ``fields.x_ring_token``: a name has no dots in a template), and the
-    text without its peer label: ``messages`` (one per waiting message, in order) and ``text`` (the last one). Empty
-    for a turn the user or a host started."""
+    text without its peer label: ``messages`` (one per waiting message, in order) and ``text`` (the last one). On a
+    turn the user started the sender, intent, id and channel are empty and the task is the one message."""
     from mas.library.standard.lib.comm.payload import peer_messages
     from mas.runtime.boundary.agentcomm.protocol import inbound_send
 
     record = inbound_send()
-    if record is None:
-        return {}
+    if record is None:  # the user's own turn: no sender, the task is the one message
+        return {"sender": "", "intent": "", "id": "", "channel": "", "fields": {}, "messages": [task], "text": task}
     fields = {str(k).replace(".", "_"): str(v) for k, v in record.fields.items()}
     return {
         "sender": record.sender,

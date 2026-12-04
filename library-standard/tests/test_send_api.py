@@ -206,3 +206,25 @@ async def test_reply_to_an_agent_outside_the_view_is_the_run_user_not_user_colon
         out = await tool.acall_delegate_tool("reply", {"message": "back"})
     assert out == "delivered"
     assert answers == [("user", "back")]
+
+
+async def test_reply_with_to_user_answers_the_run_user_even_when_a_peer_started_the_turn() -> None:
+    from mas.runtime.boundary.agentcomm.protocol import bound_inbound
+
+    answers: list[tuple[str, str]] = []
+    sent: list[tuple[str, str]] = []
+
+    def run(target: str, text: str, *_a: Any, **_k: Any) -> str:
+        sent.append((target, text))
+        return "ok"
+
+    comm = LocalAgentComm(run)
+    tool = SendTool(
+        comm=comm, routes={"b": AgentCommRoute("b", "local", comm)}, allowed_peers=["b"], apis=[Reply({"to": ["user"]})]
+    )
+    tool.answers = lambda to, sender, text: answers.append((to, text))
+    with bound_inbound(sender="b", intent="publish"):
+        assert await tool.acall_delegate_tool("reply", {"message": "final"}) == "delivered"
+    assert answers == [("user", "final")] and sent == []
+    with pytest.raises(SendApiError, match="answer the run's user"):
+        Reply({"to": ["b"]})
