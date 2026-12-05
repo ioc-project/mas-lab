@@ -673,7 +673,7 @@ The [context-manager parameter schemas](../schemas/runtime/fragments/context-man
 _Used by:_ `spec.memory_seed[]`
 
 Indexes a document into memory at startup. Use it for demos and tests that need pre-populated memory without a persistent store.
-The runtime writes seeds into the agent's semantic memory store, which the `memory-search` sample tool queries. Context assembly also receives them. Overlay `memory_seed` patches append to the agent's existing seeds.
+The runtime writes seeds into the agent's semantic memory store, which the `memory-search` sample tool queries. Context assembly also receives them by default. Overlay `memory_seed` patches append to the agent's existing seeds.
 
 | Field | Type | Required | Description |
 | ------- | ------ | ---------- | ------------- |
@@ -703,7 +703,7 @@ Memory is stored knowledge an agent can retrieve across turns.
 
 For working semantic memory today, use `spec.memory_seed` plus a memory tool (`memory-search` in `library-samples`).
 
-That tool keeps its store in `$XDG_DATA_HOME/mas/memory/semantic/<agent_id>.sqlite` (default `~/.local/share/mas/memory/semantic/`), so facts persist across runs. `db_path` is a `SemanticMemoryPlugin` constructor argument that no manifest sets today.
+By default, that tool keeps its store in `$XDG_DATA_HOME/mas/memory/semantic/<agent_id>.sqlite` (default `~/.local/share/mas/memory/semantic/`), so facts persist across runs.
 
 Three forms are accepted:
 
@@ -717,7 +717,8 @@ Three forms are accepted:
 
 | Field | Type | Default | Description |
 | ------- | ------ | --------- | ------------- |
-| `enabled` | `boolean` | `true` | Master switch. `false` loads no memory plugins. |
+| `enabled` | `boolean` | `true` | Set to `false` to skip selecting a backend from `types`. The sample tools then use their default SQLite store. |
+| `seed_in_context` | `boolean` | `true` | Include agent seed text in the prompt. Set to `false` for tool-only retrieval of agent seeds. Dataset seeds follow the dataset’s own rules. |
 | `types` | `MemoryType[]` | `[]` | Ordered list of memory layers. See [`MemoryType`](#memorytype). |
 | `persistence` | object | — | Session transcript persistence. See [`MemoryPersistence`](#memorypersistence). |
 | `search` | object | — | Semantic retrieval configuration. See [`MemorySearch`](#memorysearch). |
@@ -726,9 +727,9 @@ Three forms are accepted:
 | `overflow_retry` | object | — | Compaction retry on context overflow. See [`MemoryOverflowRetry`](#memoryoverflowretry). |
 | `qmd` | object | — | QMD (Qualitative Memory Database) backend. See [`MemoryQMD`](#memoryqmd). |
 
-#### Not used yet
+#### Semantic backend selection
 
-The schema accepts `spec.memory`, and `mas-ctl chat --memory` writes it. The runtime does not read it when it builds an agent, and it loads no memory plugin from this block. The defaults in the tables below are the schema's, not observed behaviour. This applies to every `Memory*` table on this page.
+The seed loader and sample tools use the first semantic layer in `types`. Set its `backend` to the name of an installed memory plugin. Both open the plugin with the same constructor `params` on each operation. An unknown third-party backend raises a configuration error. With no backend selected, the tools use the agent’s SQLite store. The other memory settings below describe schema defaults.
 
 #### MemoryType
 
@@ -737,17 +738,20 @@ _Used by:_ `spec.memory.types[]`
 | Field | Type | Required | Default | Description |
 | ------- | ------ | ---------- | --------- | ------------- |
 | `name` | `string` | **yes** | — | Layer name: `session` \| `episodic` \| `semantic` \| `working` \| `procedural`. |
-| `backend` | `string` | no | `"in-memory"` | Backend: `in-memory` \| `file` \| `sqlite-vec` \| `redis` \| `remote_tool`. |
+| `backend` | `string` | no | `"in-memory"` | Backend: `in-memory` \| `file` \| `sqlite-vec` \| `redis` \| `remote_tool`, or an installed memory plugin name. |
 | `params` | `MemoryBackendParams` | no | `{}` | Backend constructor kwargs. See [`MemoryBackendParams`](#memorybackendparams). |
 
 #### MemoryBackendParams
 
 _Used by:_ `spec.memory.types[].params`
 
+Additional fields are passed to the selected plugin’s constructor.
+
 | Field | Type | Description |
 | ------- | ------ | ------------- |
 | `path` | `string` | Filesystem path (file backend). |
 | `url` | `string` | Connection URL (redis, remote_tool). |
+| `api_key` | object | Credential reference, e.g. `{secret: memory-service}`. |
 | `collection` | `string` | Collection / table name. |
 | `host` | `string` | Hostname. |
 | `port` | `integer` | Port number. |
