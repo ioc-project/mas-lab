@@ -16,9 +16,12 @@ class OpenAICompatibleLLMProvider(OpenAILLMProvider):
     remap_max_completion_tokens: ClassVar[bool] = False
     # Most named hosts reject body fields they do not know; only these two are known to take the cache fields.
     forwards_prompt_cache_fields: ClassVar[bool] = False
+    seed_field: ClassVar[str] = "seed"  # the request field that takes the seed
 
     def _build_chat_request(self, **kwargs: Any) -> tuple[str, dict[str, Any], dict[str, str], dict[str, Any] | None]:
         url, payload, headers, query = super()._build_chat_request(**kwargs)
+        if self.seed_field != "seed" and "seed" in payload:
+            payload[self.seed_field] = payload.pop("seed")
         if self.remap_max_completion_tokens:
             if "max_completion_tokens" in payload and "max_tokens" not in payload:
                 payload["max_tokens"] = payload.pop("max_completion_tokens")
@@ -84,6 +87,7 @@ class MistralLLMProvider(OpenAICompatibleLLMProvider):
     default_api_base = "https://api.mistral.ai/v1"
     default_secret = SecretRef(name="mistral")
     remap_max_completion_tokens = True
+    seed_field = "random_seed"
 
 
 class VllmLLMProvider(OpenAICompatibleLLMProvider):

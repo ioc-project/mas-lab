@@ -116,6 +116,8 @@ class GeminiLLMProvider(HttpLlmProtocol):
                 generation["topP"] = sampled["top_p"]
             if sampled.get("top_k") is not None:
                 generation["topK"] = sampled["top_k"]
+            if sampled.get("seed") is not None:
+                generation["seed"] = sampled["seed"]
             if sampled.get("stop"):
                 generation["stopSequences"] = (
                     list(sampled["stop"]) if not isinstance(sampled["stop"], str) else [sampled["stop"]]

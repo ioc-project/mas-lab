@@ -84,6 +84,18 @@ def test_hosts_that_reject_max_completion_tokens_send_max_tokens(cls: type[OpenA
     assert "max_completion_tokens" not in body
 
 
+def test_mistral_sends_random_seed_others_send_seed() -> None:
+    for cls, field, other in ((MistralLLMProvider, "random_seed", "seed"), (GroqLLMProvider, "seed", "random_seed")):
+        transport = _Transport()
+        provider = cls.wrap(transport, {"api_base": "http://127.0.0.1:9/v1", "api_key": cls.default_secret})
+        asyncio.run(
+            provider.achat_completion(model="m", messages=[{"role": "user", "content": "q"}], sampling={"seed": 3})
+        )
+        body = json.loads(transport.requests[0].content)
+        assert body[field] == 3
+        assert other not in body
+
+
 def test_databricks_posts_invocations_path() -> None:
     transport = _Transport()
     provider = DatabricksLLMProvider.wrap(

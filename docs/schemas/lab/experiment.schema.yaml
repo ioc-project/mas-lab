@@ -68,6 +68,14 @@ properties:
           Runtime flavour name resolved via library-standard
           (mas.lab.flavour.resolve).
 
+      seed:
+        type: integer
+        description: >
+          Model seed of the experiment. Run r (0-based) calls the model with
+          seed + r, so every run has its own seed. Sent where the provider
+          takes one and part of the LLM cache key. Omitted: no seed is set and
+          the cache keys of earlier runs stay valid.
+
       model:
         type: string
         description: >

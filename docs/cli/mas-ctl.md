@@ -309,6 +309,7 @@ mas-ctl run-mas mas.yaml -q "Plan a trip from Celestia to Verdantia" --trace
 | `--single-turn` | off | Exit after the first reply. |
 | `--no-validate` | off | Skip manifest validation. |
 | `--model ID` | `spec.models`, infra `models.defaults.llm`, `MAS_CTL_MODEL`, or `MAS_LLM_MODEL` | Force the engine model for every agent in this run. |
+| `--seed N` | the model's own `seed` if set | One seed for every model call of this run. Sent where the provider takes one (OpenAI-style, Gemini, Mistral; Anthropic has none) and part of the LLM cache key, so a new seed is a new cache entry. |
 
 `run-mas` also takes the `--trace*` and `--events*` flags above.
 

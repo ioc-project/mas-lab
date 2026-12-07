@@ -358,3 +358,12 @@ def test_environment_fixture_env_and_timer_keys_validate() -> None:
     }
     warnings = validate_manifest(data, source="experiment.yaml", kind="experiment", strict=True, resolve_refs=False)
     assert warnings == []
+
+
+def test_experiment_seed_validates_and_must_be_an_integer() -> None:
+    data = _canonical()
+    data["experiment"]["seed"] = 7
+    assert validate_manifest(data, source="experiment.yaml", kind="experiment", strict=True, resolve_refs=False) == []
+    data["experiment"]["seed"] = "seven"
+    with pytest.raises(ManifestValidationError):
+        validate_manifest(data, source="experiment.yaml", kind="experiment", strict=True, resolve_refs=False)
