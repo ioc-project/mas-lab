@@ -16,7 +16,7 @@ This page lists what was built for agent-initiated HITL. HITL means human in the
 | `RegistryHitlContract`, `AutoResolveHitlContract`, `RegistryUserIOContract` | `library-standard/src/mas/library/standard/plugins/hitl/contracts.py` | Default and unattended contracts. |
 | `InteractiveHitlContract` | `ctl/src/mas/ctl/session/interactive_hitl_contract.py` | Terminal prompt for `mas-ctl chat -i`. |
 | `HitlResolverRegistry` | `runtime/src/mas/runtime/boundary/hitl/registry.py` | Thread-safe, in-process table of pending requests and user updates. |
-| Delegation tracking | `ctl/src/mas/ctl/executor/mas_session.py` | Records delegates with pending requests in `state["pending_hitl_agents"]`. |
+| Delegation tracking | `ctl/src/mas/ctl/executor/mas_session.py` | Lists a turn of another agent that stops on a governance hold in `ChainHandles.held`; the run's controller sends the operator's answer to it. |
 
 ## Example flow (default registry contract)
 

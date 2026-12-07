@@ -310,7 +310,7 @@ def test_each_caller_gets_only_what_the_agent_told_them_with_reply() -> None:
         return SimpleNamespace(text=f"done {who}", awaiting_hitl=False)
 
     materialized = SimpleNamespace(instances={"b": SimpleNamespace(driver=SimpleNamespace())}, bus=None)
-    send = make_workflow_send(materialized, display=None, verbose=0, session_id="s1", mailbox=handles.mailbox)
+    send = make_workflow_send(materialized, display=None, verbose=0, session_id="s1", handles=handles)
     with (
         patch("mas.ctl.session.controller.SessionController.arun_turn", fake_turn),
         patch("mas.ctl.executor.mas_session.turn_failed", return_value=False),

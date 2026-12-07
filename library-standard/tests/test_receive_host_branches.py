@@ -15,7 +15,7 @@ from mas.library.standard.plugins.receive_api.doubles import Lossy
 from mas.library.standard.plugins.receive_api.inbox import Inbox
 from mas.library.standard.plugins.receive_api.tool import Tool
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError, PeerBusy
-from mas.runtime.boundary.receive_api import Envelope
+from mas.runtime.boundary.receive_api import Decision, Envelope
 from mas.runtime.state.registry import StateRegistry
 
 
@@ -118,17 +118,36 @@ def test_a_second_call_on_a_busy_agent_follows_when_busy(when_busy: str, outcome
         first.result(timeout=3)
 
 
-def test_inject_without_a_steer_path_keeps_the_message() -> None:
+def test_a_second_message_with_when_busy_inject_reaches_the_running_turn() -> None:
     host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Inbox(when_busy="inject"))
     started, release = _hold(host)
+    steered: list[tuple[str, str, str]] = []
+    host._steer = lambda agent, body, when: steered.append((agent, body, when))  # noqa: SLF001
     call = {"intent": "task"}
     with ThreadPoolExecutor(max_workers=1) as pool:
         first = pool.submit(host.put, _env(id="1", fields=call))
         assert started.wait(2)
-        host._steer = lambda agent, body, when: steered.append((agent, body, when))  # noqa: SLF001
-        steered: list[tuple[str, str, str]] = []
         assert host.put(_env(id="2", body="now", fields=call)) == "injected"
         assert steered == [("b", "now", "after")]
+        assert host.view("b", "s1").depth == 0  # injected into the running turn, not queued behind it
+        release.set()
+        first.result(timeout=3)
+
+
+def test_a_steer_decision_on_a_running_turn_is_injected_and_never_queued() -> None:
+    class Steer(Inbox):
+        def decide(self, env: Envelope, view: object, agent: object) -> Decision:
+            return Decision("steer")
+
+    host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Steer())
+    started, release = _hold(host)
+    steered: list[str] = []
+    host._steer = lambda agent, body, when: steered.append(body)  # noqa: SLF001
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(host.put, _env(id="1", fields={"intent": "task"}))
+        assert started.wait(2)
+        assert host.put(_env(id="2", body="stop that", fields={"intent": "inform"})) == "injected"
+        assert steered == ["stop that"] and host.view("b", "s1").depth == 0
         release.set()
         first.result(timeout=3)
 

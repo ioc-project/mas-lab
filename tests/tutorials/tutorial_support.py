@@ -86,6 +86,9 @@ def run_cli(
         resolved_args = args
 
     env = {**os.environ, "MAS_MANIFEST_VALIDATE": "1"}
+    if env.get("PYTHONPATH"):
+        # the command runs in ``cwd``: a relative entry must still name the code this test imports
+        env["PYTHONPATH"] = os.pathsep.join(str(Path(p).absolute()) for p in env["PYTHONPATH"].split(os.pathsep) if p)
     if extra_env:
         env.update(extra_env)
         if cwd is not None and "MAS_INFRA_REFS" in extra_env and "XDG_CONFIG_HOME" not in extra_env:

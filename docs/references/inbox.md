@@ -119,6 +119,13 @@ The host enforces these whatever the plugin does:
 
 A plugin may still starve, duplicate, or garble content inside those counters.
 
+### A message while the agent is busy
+
+A message from another agent that arrives while the agent runs a turn follows `when_busy`: `queue` waits behind the
+running turn (the default), `inject` puts the text into the running turn, `busy` answers the caller with `PeerBusy`,
+`drop` discards it. The user's input to the entry agent does not go through `when_busy`: it waits for the running
+turn. A steer is not a request: it is injected into the running turn, or starts a turn when none runs.
+
 ## Across processes
 
 Each agent has its own host, in whatever process it runs; a message crosses over SLIM (or the local group)

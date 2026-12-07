@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from mas.ctl.infra.identities import agency_row_id, workflow_links
+from mas.ctl.infra.identities import agency_ids, agency_row_id, workflow_links, workflow_peers
 from mas.ctl.manifest.agency_groups import name_group_member
 from mas.ctl.overlay.merge import (
     _ops_dict,
@@ -306,6 +306,24 @@ def compile_agent_spec(
         _write_send_api(spec, communication, mas, self_id)
         _write_receive_api(communication, mas, self_id)
         _check_send_api(spec, self_id)
+        _check_turn_end(spec, mas, self_id)
+
+
+def mas_reach(mas: dict[str, Any]) -> dict[str, Any]:
+    """The address view of each agent of the MAS: the agents its workflow reaches."""
+    from mas.ctl.manifest.agency_groups import group_members
+    from mas.runtime.boundary.send_api import AddressView
+
+    groups = group_members(mas if "spec" in mas else {"spec": mas})
+    made = set(map(str, ((mas.get("spec", mas).get("agency") or {}).get("generated_groups")) or ()))  # not addresses
+    groups = {g: m for g, m in groups.items() if g not in made}
+    out: dict[str, Any] = {}
+    for agent in agency_ids(mas):
+        peers = tuple(workflow_peers(mas, agent))
+        # the groups the run offers the agent (see ``_write_groups``): the view counts them as addresses
+        shown = {g: tuple(m) for g, m in groups.items() if set(m) - {agent} and (set(m) <= set(peers) or agent in m)}
+        out[agent] = AddressView(peers, shown)
+    return out
 
 
 def _write_send_api(spec: dict[str, Any], communication: dict[str, Any], mas: dict[str, Any], self_id: str) -> None:
@@ -373,6 +391,15 @@ def _write_receive_api(communication: dict[str, Any], mas: dict[str, Any], self_
         if scope is None or any(fnmatchcase(self_id, str(pattern)) for pattern in scope):
             communication["receive_api"] = {k: v for k, v in row.items() if k != "agents"}
             return
+
+
+def _check_turn_end(spec: dict[str, Any], mas: dict[str, Any], self_id: str) -> None:
+    """The agent's ``turn_end`` must fit what every agent of the MAS reaches (a send with no ``to`` over several
+    addresses, a cycle with no bound)."""
+    if spec.get("turn_end") is not None:
+        from mas.runtime.boundary.turn_end import build_turn_end
+
+        build_turn_end(spec["turn_end"]).check(self_id, mas_reach(mas), spec)
 
 
 def _check_send_api(spec: dict[str, Any], self_id: str) -> None:

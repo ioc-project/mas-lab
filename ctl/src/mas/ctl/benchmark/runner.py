@@ -20,6 +20,7 @@ from mas.ctl.compose.runner import ComposeRequest, compose_run
 from mas.ctl.deployment.runtime_id import DEFAULT_RUNTIME_ID
 from mas.ctl.executor.mas_session import (
     agent_manifest_label,
+    bind_hitl_responders,
     entry_agent_id,
     materialize_mas_compose,
     open_single_agent_chains,
@@ -71,6 +72,8 @@ class _ControllerTarget:
     chains: ChainHandles = field(default_factory=ChainHandles)
     # The entry agent's turn lock in ``chains``: the run's turns and requests over a chain take it.
     turn_guard: Any = None
+    # The entry agent's inbox when its turn end is set: the user's input runs as a turn of it (a ring starts here).
+    turn_end_inbox: Any = None
 
 
 def _resolve_ref(ref: str | Path, anchor: Path) -> Path:
@@ -367,6 +370,7 @@ class MasBenchRunner:
                     scoped_recorders=resolved.scoped_recorders,
                     flavour=flavour,
                     turn_guard=resolved.turn_guard,
+                    turn_end_inbox=resolved.turn_end_inbox,
                     chains=resolved.chains,
                 )
             finally:
@@ -591,6 +595,15 @@ class MasBenchRunner:
                     session_id=prepared.session_id,
                     working_memory_registry=getattr(prepared, "working_memory_registry", None),
                 )
+                # unattended: nobody answers a hold of any agent, so each agent's governance does
+                bind_hitl_responders(
+                    materialized,
+                    prepared,
+                    entry_id=entry,
+                    declared=declared_entry_id(compose.mas_config),
+                    flavour_spec=compose.bind.flavour_spec,
+                    interactive=False,
+                )
             except KeyError as exc:
                 logger.error("Run failed: %s", exc, exc_info=True)
                 materialized.stack_handles.close()
@@ -632,6 +645,7 @@ class MasBenchRunner:
                 working_memory_registry=getattr(prepared, "working_memory_registry", None),
                 chains=materialized.stack_handles,
                 turn_guard=materialized.stack_handles.turn_lock(entry),
+                turn_end_inbox=materialized.stack_handles.host_of(entry),
             )
         except BaseException:
             # The chains opened while the session was prepared: whatever fails after that closes them.
@@ -812,6 +826,7 @@ class MasBenchRunner:
         scoped_recorders: Any = (),
         flavour: Any = None,
         turn_guard: Any = None,
+        turn_end_inbox: Any = None,
         chains: ChainHandles | None = None,
     ) -> RunResult:
         from mas.ctl.session.observability import setup_observability
@@ -839,6 +854,7 @@ class MasBenchRunner:
             session_id=session_id,
             working_memory_registry=working_memory_registry,
             turn_guard=turn_guard,
+            turn_end_inbox=turn_end_inbox,
         )
         from mas.ctl.session.manager import SessionManager
 

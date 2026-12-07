@@ -315,7 +315,7 @@ properties:
           The send APIs the agents get (what the model sees of `send`): a list of rows `{type, agents, ...params}`.
           `agents` (names or `*` patterns, default every agent) says who gets the row; `type` is an installed
           `send_api` plugin (`delegate_to`, `send`, `send_to`, `roster`) and the other keys are its parameters
-          (`peers`, `groups`, `intents`, `name`, `roster`). An agent's own `communication.send_api` replaces the rows that
+          (`peers`, `groups`, `intents`, `name`, `roster`, `mode`). An agent's own `communication.send_api` replaces the rows that
           apply to it; `"$add"` in its list keeps them, at that position. Absent, a MAS with `topology` gives
           `send` (with `delegate_to` for agents that have `delegates_to` links) and one without keeps
           `delegate_to`. Compile writes the result into each agent's `communication.send_api`. An overlay patch

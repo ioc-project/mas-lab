@@ -117,3 +117,20 @@ def test_an_interactive_session_still_has_no_in_process_responder() -> None:
 def test_an_agent_with_no_governance_has_no_responder() -> None:
     agent = {"apiVersion": "mas/v1", "kind": "Agent", "metadata": {"name": "a"}, "spec": {}}
     assert resolve_hitl_from_manifest(agent, session_interactive=False) == (None, None)
+
+
+def test_with_no_operator_every_agent_of_a_run_refuses_a_hold(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mas.ctl.executor import mas_session
+    from mas.library.standard.plugins.hitl.responders import AutoDenyResponder
+
+    agents = {name: SimpleNamespace(driver=SimpleNamespace(hitl=None)) for name in ("entry", "peer")}
+    monkeypatch.setattr(mas_session, "load_agent_manifest_from_bind", lambda bind, agent_id: _agent(hitl_on_tool=True))
+    run = SimpleNamespace(
+        compose=SimpleNamespace(mas_config={}, bind=None), materialized=SimpleNamespace(instances=agents)
+    )
+    entry = SimpleNamespace(instance=agents["entry"], enriched_manifest=_agent(hitl_on_tool=True))
+    for interactive, kind in ((True, type(None)), (False, AutoDenyResponder)):
+        mas_session.bind_hitl_responders(
+            run, entry, entry_id="entry", declared="entry", flavour_spec=None, interactive=interactive
+        )
+        assert [type(agent.driver.hitl) for agent in agents.values()] == [kind, kind]  # the peer's turn ends too

@@ -47,6 +47,7 @@ types:
   - topology
   - comm_pattern
   - send_api
+  - turn_end
 
 plugins:
   - type: engine_tool_provider
@@ -1027,6 +1028,14 @@ plugins:
     description: Never starts a turn. The model reads the inbox with read_inbox and peek_inbox.
     shortcuts:
       - tool
+  - type: turn_end
+    name: default
+    urn: mas.turn_end.default
+    module: mas.library.standard.plugins.turn_end.default
+    class: DefaultCall
+    description: The call a turn with no reply, no end send and no delegation answer makes, as written - end and error are each {call, with}, a tool of the agent's send APIs and its arguments (send, reply, ...). max_turns / max_s stop a request with a labelled reason and are a failure of the agent that goes the error path.
+    shortcuts:
+      - default
   - type: system_plugin
     name: inbox
     urn: mas.system_plugin.inbox
