@@ -675,11 +675,11 @@ Worked copies:
 
 | Field | Required | Meaning |
 |---|---|---|
-| `kind` | yes | `huggingface`, `jsonl`, `csv`, `glob`, or `pickle`. |
+| `kind` | yes | `huggingface`, `jsonl`, `json`, `csv`, `glob`, or `pickle`. |
 | `id` | huggingface | Hub id, for example `TIGER-Lab/MMLU-Pro`. |
 | `split` | no | HuggingFace split (default `validation`). Slice syntax passes through (`validation[:8]`). |
 | `config` / `name` | no | HuggingFace subset name. |
-| `path` | jsonl, csv, pickle, glob | File or glob, relative to the Dataset folder. |
+| `path` | jsonl, json, csv, pickle, glob | File or glob, relative to the Dataset folder. A `json` file holds one list of objects (one object per item). |
 | `map` | no | Column to envelope path. If omitted, `question`/`prompt`/`text`/`user` map to `inputs.user`, and `answer_index`/`answer`/`ground_truth`/`label` map to `expectations.ground_truth`. |
 | `limit` | no | Keep only the first N rows (CI, smoke tests). |
 

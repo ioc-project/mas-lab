@@ -4,6 +4,7 @@
 
 The Dataset YAML is a mapping, not a copy of the third-party corpus.
 """
+
 from __future__ import annotations
 
 import csv
@@ -27,6 +28,10 @@ def materialize_source(source: Dict[str, Any], *, base_path: Path) -> List[Dict[
 
 def _jsonl_source_loader(source: Dict[str, Any], base_path: Path) -> List[Dict[str, Any]]:
     return _load_jsonl(_resolve_path(source.get("path"), base_path))
+
+
+def _json_source_loader(source: Dict[str, Any], base_path: Path) -> List[Dict[str, Any]]:
+    return _load_json(_resolve_path(source.get("path"), base_path))
 
 
 def _csv_source_loader(source: Dict[str, Any], base_path: Path) -> List[Dict[str, Any]]:
@@ -54,6 +59,7 @@ def _huggingface_source_loader(source: Dict[str, Any], base_path: Path) -> List[
 # so tests can still monkeypatch e.g. ``_load_huggingface`` directly.
 SOURCE_LOADERS: Dict[str, Callable[[Dict[str, Any], Path], List[Dict[str, Any]]]] = {
     "jsonl": _jsonl_source_loader,
+    "json": _json_source_loader,
     "csv": _csv_source_loader,
     "glob": _glob_source_loader,
     "pickle": _pickle_source_loader,
@@ -89,6 +95,17 @@ def _load_jsonl(path: Path) -> List[Dict[str, Any]]:
         row = json.loads(line)
         if isinstance(row, dict):
             rows.append(row)
+    return rows
+
+
+def _load_json(path: Path) -> List[Dict[str, Any]]:
+    """A JSON file holding one list of objects (the shape many benchmarks ship)."""
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, list):
+        raise TypeError(f"json dataset {path} must be a list of objects, got {type(payload).__name__}")
+    rows = [row for row in payload if isinstance(row, dict)]
+    if len(rows) != len(payload):
+        raise TypeError(f"json dataset {path} must hold only objects")
     return rows
 
 
@@ -142,9 +159,7 @@ def _load_huggingface(source: Dict[str, Any]) -> List[Dict[str, Any]]:
     try:
         from datasets import load_dataset
     except ImportError as exc:
-        raise ImportError(
-            "spec.source.kind=huggingface requires the 'datasets' package"
-        ) from exc
+        raise ImportError("spec.source.kind=huggingface requires the 'datasets' package") from exc
     split = source.get("split") or "validation"
     config = source.get("config") or source.get("name")
     if config:
