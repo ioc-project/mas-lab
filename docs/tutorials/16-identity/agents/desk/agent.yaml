@@ -9,7 +9,7 @@ metadata:
 spec:
   description: "Look up fares."
   tools:
-    - ref: ../../tools/get_fares.tool.yaml
+    - ref: ./tools/get_fares.tool.yaml
   context:
     role: |
       You work on the fare desk. Use the fares tool and answer in two sentences at most.
