@@ -178,7 +178,7 @@ properties:
         properties:
           kind:
             type: string
-            enum: [huggingface, jsonl, csv, glob, pickle]
+            enum: [huggingface, jsonl, json, csv, glob, pickle]
           id:
             type: string
             description: HuggingFace dataset id (e.g. TIGER-Lab/MMLU-Pro).

@@ -47,6 +47,29 @@ def test_jsonl_mmlu_map(tmp_path: Path):
     assert items[0]["expectations"]["ground_truth"] == 1
 
 
+def test_json_list_source(tmp_path: Path):
+    rows = [{"id": "a", "target": "stick", "inventory": {"3": 1}}, {"id": "b", "target": "plank"}]
+    (tmp_path / "tasks.json").write_text(json.dumps(rows), encoding="utf-8")
+    items = materialize_source(
+        {
+            "kind": "json",
+            "path": "tasks.json",
+            "map": {"id": "id", "inputs.user": "Make {target}", "expectations.ground_truth": "target"},
+        },
+        base_path=tmp_path,
+    )
+    assert [i["id"] for i in items] == ["a", "b"]
+    assert items[0]["inputs"]["user"] == "Make stick"
+    assert items[1]["expectations"]["ground_truth"] == "plank"
+
+
+@pytest.mark.parametrize("payload", [{"items": []}, [1, 2], [{"id": "a"}, "x"]])
+def test_json_source_wants_a_list_of_objects(tmp_path: Path, payload):
+    (tmp_path / "bad.json").write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(TypeError):
+        materialize_source({"kind": "json", "path": "bad.json"}, base_path=tmp_path)
+
+
 def test_csv_source(tmp_path: Path):
     with (tmp_path / "q.csv").open("w", encoding="utf-8", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=["id", "question", "answer"])
