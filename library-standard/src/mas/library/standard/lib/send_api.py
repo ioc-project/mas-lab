@@ -11,12 +11,17 @@ from typing import Any, ClassVar
 
 from mas.runtime.boundary.send_api import AddressView, Call, SendApiError
 
+_COMMON = frozenset({"peers", "groups"})
+
 
 @dataclass
 class SendBase:
     """Base of the library's send APIs: checks the parameters. Set ``kind`` and ``allowed``, override the methods.
 
-    Every send API takes ``to``: the addresses (names or ``*`` patterns) of the view it offers. Absent, all of them.
+    Every send API takes ``peers`` (names or ``*`` patterns; absent: the declared peers; a name that is not a peer
+    offers that agent too) and ``groups`` (``declared``, the default: the groups declared in ``spec.agency.groups``;
+    ``all``: also the ones a ``count`` entry or a topology shape made; or a list of group names or patterns, exactly
+    those).
     """
 
     kind: ClassVar[str] = ""
@@ -26,32 +31,52 @@ class SendBase:
 
     def __post_init__(self) -> None:
         self.params = dict(self.params or {})
-        unknown = sorted(set(self.params) - self.allowed - {"to"})
+        unknown = sorted(set(self.params) - self.allowed - _COMMON)
         if unknown:
             raise SendApiError(
                 f"unknown parameter(s) {unknown} for send API {self.kind!r} (allowed: {sorted(self.allowed)})"
             )
 
-        patterns = self.params.get("to")
-        if patterns is not None and (
-            isinstance(patterns, str) or not isinstance(patterns, (list, tuple)) or not patterns
-        ):
-            raise SendApiError(f"send API {self.kind!r}: `to` is a non-empty list of addresses or patterns")
-        self.patterns = tuple(map(str, patterns)) if patterns is not None else None
+        peers = self.params.get("peers")
+        if peers is not None and (isinstance(peers, str) or not isinstance(peers, (list, tuple))):
+            raise SendApiError(f"send API {self.kind!r}: `peers` is a list of agent names or patterns")
+        self.peer_patterns = tuple(map(str, peers)) if peers is not None else None
+        groups = self.params.get("groups", "declared")
+        if groups in ("declared", "all"):
+            self.groups: str | tuple[str, ...] = groups
+        elif isinstance(groups, (list, tuple)):
+            self.groups = tuple(map(str, groups))
+        else:
+            raise SendApiError(
+                f"send API {self.kind!r}: groups is 'declared' (the default), 'all' or a list of group names"
+            )
+
+    def _peer_ok(self, address: str) -> bool:
+        return self.peer_patterns is None or any(fnmatchcase(address, p) for p in self.peer_patterns)
+
+    def _group_ok(self, address: str) -> bool:
+        return isinstance(self.groups, str) or any(fnmatchcase(address, p) for p in self.groups)
 
     def selects(self, address: str) -> bool:
-        """True when ``address`` is one this entry offers (``to``, names or ``*`` patterns; absent: all)."""
-        return self.patterns is None or any(fnmatchcase(address, pattern) for pattern in self.patterns)
+        """True when ``address`` may be one this entry offers (a peer or a group it lets through)."""
+        return self._peer_ok(address) or self._group_ok(address)
 
     def select(self, view: AddressView) -> AddressView:
-        """``view`` restricted to the addresses this entry offers."""
-        if self.patterns is None:
+        """``view`` as this entry offers it: its ``peers`` and its ``groups``."""
+        if self.peer_patterns is None and self.groups == "declared":
             return view
-        return AddressView(
-            tuple(p for p in view.peers if self.selects(p)),
-            {g: m for g, m in view.groups.items() if self.selects(g)},
-            {a: d for a, d in view.descriptions.items() if self.selects(a)},
+        peers = (
+            view.peers
+            if self.peer_patterns is None
+            else tuple(p for p in (*view.peers, *view.others) if self._peer_ok(p))
         )
+        groups = {**view.groups, **view.generated}
+        if self.groups == "declared":
+            groups = dict(view.groups)
+        elif self.groups != "all":
+            groups = {g: m for g, m in groups.items() if self._group_ok(g)}
+        shown = {*peers, *groups}
+        return AddressView(peers, groups, {a: d for a, d in view.descriptions.items() if a in shown}, view.others)
 
     def answer(self, name: str, arguments: Mapping[str, Any], view: AddressView) -> str | None:
         """A text answer for a call that reads the view and sends nothing (a roster); ``None`` for a send."""

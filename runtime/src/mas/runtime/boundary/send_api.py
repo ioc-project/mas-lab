@@ -49,11 +49,17 @@ class Call:
 
 @dataclass(frozen=True)
 class AddressView:
-    """The addresses of interest of one agent: its available neighbors and the groups it can address."""
+    """The addresses of interest of one agent: its available neighbors and the groups it can address.
+
+    ``others`` are the other agents of the run that are not peers and ``generated`` the groups a ``count`` entry or a
+    topology shape made: a send API entry offers them only when its ``peers`` or ``groups`` ask for them.
+    """
 
     peers: tuple[str, ...] = ()
     groups: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     descriptions: Mapping[str, str] = field(default_factory=dict)
+    others: tuple[str, ...] = ()
+    generated: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     @property
     def addresses(self) -> tuple[str, ...]:
@@ -69,12 +75,14 @@ def neighbors(
     peers = tuple(p for p in reachable_peers(manifest, agent_id=agent_id) if p not in gone)
     communication = spec.get("communication")
     declared = communication.get("groups") if isinstance(communication, Mapping) else None
-    groups = {
-        str(name): members
-        for name, raw in (declared if isinstance(declared, Mapping) else {}).items()
-        if (members := tuple(m for m in map(str, raw or ()) if m in peers))
-    }
-    return AddressView(peers, groups, {str(k): str(v) for k, v in (descriptions or {}).items() if v})
+    listed = communication.get("generated_groups") if isinstance(communication, Mapping) else None
+    made = {str(g) for g in listed or ()}
+    groups: dict[str, tuple[str, ...]] = {}
+    generated: dict[str, tuple[str, ...]] = {}
+    for name, raw in (declared if isinstance(declared, Mapping) else {}).items():
+        if members := tuple(m for m in map(str, raw or ()) if m in peers):
+            (generated if str(name) in made else groups)[str(name)] = members
+    return AddressView(peers, groups, {str(k): str(v) for k, v in (descriptions or {}).items() if v}, (), generated)
 
 
 class SendApi(Protocol):

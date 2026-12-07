@@ -156,6 +156,13 @@ properties:
                       description: >
                         Check this peer through its link on a schedule (the health_probe layer).
                         A link without a probe is skipped.
+          generated_groups:
+            type: array
+            description: >
+              The names, among `groups`, of the groups a `count` entry or a topology shape made. mas-ctl writes them;
+              a send API entry shows them only with `groups: all` or a `groups` list naming them.
+            items:
+              type: string
           groups:
             type: object
             description: >
@@ -191,7 +198,7 @@ properties:
             type: array
             description: >
               What the model gets of the communication layer: send_api plugins (delegate_to, send, send_to, roster),
-              each a name or {type, ...params} (params: `to` selects addresses, `intents`, `name`, `roster`).
+              each a name or {type, ...params} (params: `peers`, `groups`, `intents`, `name`, `roster`; `reply` takes `to`).
               Default: delegate_to (one delegate_to_<id> tool per peer; none when behavior.delegation_style is
               none), or `send` in a MAS with `topology`. In a MAS this list replaces the MAS `spec.send_api` rows
               that apply to the agent; "$add" keeps them, at its position.

@@ -459,21 +459,19 @@ def _merge_value_by_meta(existing: Any, incoming: Any, meta: dict[str, Any]) -> 
         return result
 
     if strategy == "named_list_merge":
-        identity = str(meta.get("identity") or "id")
+        identity = meta.get("identity") or "id"
+        fields = list(identity) if isinstance(identity, list) else [str(identity)]  # a list: the first one set
         existing_list = list(existing or []) if isinstance(existing, list) else []
 
         def _merge_key(item: Any) -> str:
             if isinstance(item, dict):
-                if identity == "id":
+                if fields == ["id"]:
                     return str(item.get("id") or item.get("model") or "main")
-                return str(item.get(identity) or item.get("id") or item.get("model") or "")
+                return str(next((item[f] for f in fields if item.get(f)), item.get("id") or item.get("model") or ""))
             return str(item)
 
         def _has_explicit_identity(item: Any) -> bool:
-            if not isinstance(item, dict):
-                return False
-            key = "id" if identity == "id" else identity
-            return bool(item.get(key))
+            return isinstance(item, dict) and any(item.get(f) for f in fields)
 
         if _ops_dict(incoming) is not None:
             try:

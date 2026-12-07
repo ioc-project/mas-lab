@@ -249,3 +249,50 @@ def test_a_ring_enters_at_its_first_agent() -> None:
 
     assert Ring().entry(["a", "b", "c"], {}) == "a"
     assert Ring().entry([], {}) is None
+
+
+def _overlay(folder: Path, name: str, patch: dict[str, Any]) -> Path:
+    doc = {
+        "apiVersion": "mas/v1",
+        "kind": "Overlay",
+        "metadata": {"name": name},
+        "spec": {"target": {"kind": "MAS"}, "patch": patch},
+    }
+    return _write(folder, f"{name}.yaml", doc)
+
+
+def test_an_overlay_patches_send_api_rows_by_name_else_by_type(folder: Path) -> None:
+    doc = _mas("full_mesh", workers=1)
+    doc["spec"]["send_api"] = [{"type": "send", "roster": "inline"}, {"type": "send", "name": "tell"}]
+    path = _write(folder, "mas.yaml", doc)
+    patched = compile_manifest(
+        path,
+        [
+            _overlay(
+                folder,
+                "quiet",
+                {"send_api": [{"type": "send", "roster": "none"}, {"type": "send", "name": "tell", "peers": ["b"]}]},
+            )
+        ],
+        fill_defaults=False,
+    )
+    assert patched.mas["spec"]["send_api"] == [
+        {"type": "send", "roster": "none"},
+        {"type": "send", "name": "tell", "peers": ["b"]},
+    ]
+    added = compile_manifest(path, [_overlay(folder, "more", {"send_api": [{"type": "roster"}]})], fill_defaults=False)
+    assert [r["type"] for r in added.mas["spec"]["send_api"]] == ["send", "send", "roster"]
+
+
+def test_the_groups_a_count_and_a_shape_make_are_marked_and_declared_ones_are_not(folder: Path) -> None:
+    from mas.ctl.manifest.mas_agent_merge import enrich_entry_agent_for_delegation
+
+    doc = _mas(STAR, workers=2)
+    doc["spec"]["agency"]["groups"] = {"crew": ["boss", "worker"]}
+    compiled = compile_manifest(_write(folder, "mas.yaml", doc), fill_defaults=False)
+    agency = compiled.mas["spec"]["agency"]
+    assert set(agency["generated_groups"]) == {"worker", "hub", "leaves"} and "crew" not in agency["generated_groups"]
+    base = {"metadata": {"name": "worker-1"}, "spec": {}}
+    comm = enrich_entry_agent_for_delegation(base, compiled.mas, agent_id="boss")["spec"]["communication"]
+    assert "worker" in comm["groups"] and "worker" in comm["generated_groups"]  # still addressable by patterns
+    assert "crew" not in comm.get("generated_groups", [])

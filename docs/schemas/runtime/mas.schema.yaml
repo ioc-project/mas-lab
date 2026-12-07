@@ -212,6 +212,13 @@ properties:
           strategy: replace
         additionalProperties: false
         properties:
+          generated_groups:
+            type: array
+            description: >
+              Written by mas-ctl, not authored: the groups a `count` entry or a topology shape made (the others are
+              declared in `groups`). An agent's send API entry shows them only with `groups: all` or a `groups` list naming them.
+            items:
+              type: string
           agents:
             type: array
             description: "Ordered list of agent participants and delegation targets."
@@ -308,10 +315,14 @@ properties:
           The send APIs the agents get (what the model sees of `send`): a list of rows `{type, agents, ...params}`.
           `agents` (names or `*` patterns, default every agent) says who gets the row; `type` is an installed
           `send_api` plugin (`delegate_to`, `send`, `send_to`, `roster`) and the other keys are its parameters
-          (`to`, `intents`, `name`, `roster`). An agent's own `communication.send_api` replaces the rows that
+          (`peers`, `groups`, `intents`, `name`, `roster`). An agent's own `communication.send_api` replaces the rows that
           apply to it; `"$add"` in its list keeps them, at that position. Absent, a MAS with `topology` gives
           `send` (with `delegate_to` for agents that have `delegates_to` links) and one without keeps
-          `delegate_to`. Compile writes the result into each agent's `communication.send_api`.
+          `delegate_to`. Compile writes the result into each agent's `communication.send_api`. An overlay patch
+          merges rows by `name`, else by `type`.
+        x-merge:
+          strategy: named_list_merge
+          identity: [name, type]
         type: array
         items:
           type: object

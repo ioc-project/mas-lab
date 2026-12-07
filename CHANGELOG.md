@@ -13,6 +13,9 @@ reconciling the release notes with the code and docs currently on that branch.
 ### Added
 
 - `spec.source.kind: json` reads a dataset from one JSON file holding a list of objects (the shape many benchmarks ship), with the same `map` as `jsonl`.
+- A send API entry takes `peers` (the agents it offers, which may be agents that are not peers; absent, the declared peers) and `groups` (`declared`, the default; `all`; or a list). It replaces `to` on `send`, `send_to`, `roster` and `delegate_to` (`reply` keeps `to`). The groups a `count` entry or a topology shape makes are no longer shown to the model unless the entry asks for them. `roster: none` shows no address list.
+- An overlay can patch `spec.send_api`: rows merge by `name`, else by `type`.
+- Renamed: `send` `roster: none` (list left to a `roster` entry) is now `roster: tool`.
 - `result.json` of a lab run records the run's answer as `output` (what `reply` told the user, else the last turn), so a step that reads only the run folder can score it.
 - `reply` takes `to: [user]`: it answers the run's user whoever started the turn, so a guest that ends a multi-agent run is not answered to the host.
 - `{inbound.text}` and `{inbound.messages}` are defined on a turn the user started (the task, as one message).

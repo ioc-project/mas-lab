@@ -37,7 +37,15 @@ from mas.runtime.boundary.delegation.policy import (
     reachable_peers,
     unavailable_peers,
 )
-from mas.runtime.boundary.send_api import ONLY, SENDER, AddressView, Call, SendApi, build_send_api, neighbors
+from mas.runtime.boundary.send_api import (
+    ONLY,
+    SENDER,
+    AddressView,
+    Call,
+    SendApi,
+    build_send_api,
+    neighbors,
+)
 from mas.runtime.engine.tools import current_spec_for_advertise
 from mas.runtime.system_plugins import CallContext, InstanceSystemPlugin, SessionContext, UnknownSystemToolError
 
@@ -194,13 +202,13 @@ class SendTool:
             self._descriptions = dict(descriptions)
         base = neighbors(manifest, agent_id=agent_id, descriptions=descriptions or self._descriptions)
         live = self._live()
-        if not live:
-            return base
         groups = dict(base.groups)
         for group, members in self._live_groups().items():
             groups.setdefault(group, members)
         peers = (*base.peers, *(a for a in live if a not in base.peers))
-        return AddressView(peers, groups, {**base.descriptions, **live})
+        # agents that are not peers: offered only by an entry's `peers`
+        others = tuple(a for a in self._routes if a != agent_id and a not in peers)
+        return AddressView(peers, groups, {**base.descriptions, **live}, others, base.generated)
 
     def offers(self, tool_name: str) -> bool:
         """True for the tool names this instance lists: a send API owns the name (and a delegate_to names a peer).
@@ -540,10 +548,12 @@ class SendTool:
         return any(api.owns(tool_name) for api in self._send_api_for(None))
 
     def _outside_view(self, target: str, ctx: SendToolContext | None) -> str:
-        """Refuse a model-chosen address that is not in the agent's view (its peers and groups), whatever it wrote."""
+        """Refuse a model-chosen address outside the agent's view (peers, groups) and not named by an entry's ``to``."""
         manifest = getattr(ctx, "manifest", None)
         if manifest:
-            known = set(self._view(manifest, getattr(ctx, "agent_id", "") or "").addresses)
+            view = self._view(manifest, getattr(ctx, "agent_id", "") or "")
+            offered = [api.select(view) for api in self._send_api_for(None) if hasattr(api, "select")]
+            known = set(view.addresses).union(*(v.addresses for v in offered))
         elif self._allowed:
             known = set(self._allowed) | set(self._live())
         else:

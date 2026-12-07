@@ -22,6 +22,8 @@ properties:
     $ref: "../mas.schema.yaml#/properties/spec/properties/workflow"
   topology:
     $ref: "../mas.schema.yaml#/properties/spec/properties/topology"
+  send_api:
+    $ref: "../mas.schema.yaml#/properties/spec/properties/send_api"
   telemetry:
     $ref: "../mas.schema.yaml#/properties/spec/properties/telemetry"
   params:

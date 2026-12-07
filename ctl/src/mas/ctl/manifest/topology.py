@@ -118,4 +118,5 @@ def expand_topology(mas: dict[str, Any]) -> dict[str, Any]:
         raise TopologySpecError(f"spec.topology {kind}: groups {clash} are also declared in spec.agency.groups")
     if plan.groups:
         agency["groups"] = {**existing, **plan.groups}
+        agency["generated_groups"] = list(dict.fromkeys([*(agency.get("generated_groups") or []), *plan.groups]))
     return out
