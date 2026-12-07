@@ -524,8 +524,7 @@ def test_aligned_ingest_shares_one_clock(client: TestClient) -> None:
     assert "activity" not in blob
 
 
-def test_get_plot_defaults_to_embedded(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("MAS_UI_PLOTS", "mas.library.lab.ui.series:SeriesPlots")
+def test_get_plot_defaults_to_embedded(client: TestClient) -> None:
     from mas.lab.plots.providers import load_plot_providers
 
     load_plot_providers(refresh=True)

@@ -8,6 +8,7 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
+from mas.lab.controller.ui_stream.artefact_bind import name_of_stream
 from mas.lab.controller.ui_stream.bus import EventBus
 from mas.lab.controller.ui_stream.governance import GovernanceStore, compact_context_record
 from mas.lab.controller.ui_stream.metrics import MetricsStore, coerce_timestamp
@@ -76,9 +77,7 @@ class NativeIngest:
         payload = self._plots.seed_spec(ref, snap)
         if not payload.get("nodes"):
             return
-        self.bus.publish(
-            envelope("custom.topology.snapshot", ref, "custom", payload, replay=replay, complete=False)
-        )
+        self.bus.publish(envelope("custom.topology.snapshot", ref, "custom", payload, replay=replay, complete=False))
 
     def ingest(self, ref: DataSourceRef, record: dict[str, Any], *, replay: bool = False) -> None:
         scoped = ref.merge(
@@ -123,28 +122,27 @@ class NativeIngest:
             self.bus.publish(
                 envelope("metric.snapshot", scoped, "metric", stats, replay=replay, ts=stamped, complete=False)
             )
-            self.bus.publish(
-                envelope("artifact.metric", scoped, "artifact", record, replay=replay, ts=stamped)
-            )
+            self.bus.publish(envelope("artifact.metric", scoped, "artifact", record, replay=replay, ts=stamped))
             return
         if kind.startswith("control."):
             self.bus.publish(
-                envelope(kind if kind.startswith("control.") else f"control.{kind}", scoped, "control", record, replay=replay, ts=stamped)
+                envelope(
+                    kind if kind.startswith("control.") else f"control.{kind}",
+                    scoped,
+                    "control",
+                    record,
+                    replay=replay,
+                    ts=stamped,
+                )
             )
             return
         if kind == "scope.progress":
-            self.bus.publish(
-                envelope("metric.scope", scoped, "metric", record, replay=replay, ts=stamped)
-            )
-            self.bus.publish(
-                envelope("job.progress", scoped, "job", record, replay=replay, ts=stamped)
-            )
+            self.bus.publish(envelope("metric.scope", scoped, "metric", record, replay=replay, ts=stamped))
+            self.bus.publish(envelope("job.progress", scoped, "job", record, replay=replay, ts=stamped))
             return
         if kind.startswith("artifact."):
             flag = record.get("complete") if isinstance(record.get("complete"), bool) else None
-            self.bus.publish(
-                envelope(kind, scoped, "artifact", record, replay=replay, ts=stamped, complete=flag)
-            )
+            self.bus.publish(envelope(kind, scoped, "artifact", record, replay=replay, ts=stamped, complete=flag))
             if kind.endswith(".sealed") or flag is True:
                 self.seal_artefacts(scoped)
             return
@@ -153,18 +151,18 @@ class NativeIngest:
             if record is None:
                 return
             flag = record.get("complete") if isinstance(record.get("complete"), bool) else None
-            self.bus.publish(
-                envelope(kind, scoped, "custom", record, replay=replay, ts=stamped, complete=flag)
-            )
+            self.bus.publish(envelope(kind, scoped, "custom", record, replay=replay, ts=stamped, complete=flag))
+            if flag is True:
+                self.seal_stream(scoped, name_of_stream(kind))
             return
         if kind.startswith("series."):
             record = live_tick(record)
             if record is None:
                 return
             flag = record.get("complete") if isinstance(record.get("complete"), bool) else None
-            self.bus.publish(
-                envelope(kind, scoped, "artifact", record, replay=replay, ts=stamped, complete=flag)
-            )
+            self.bus.publish(envelope(kind, scoped, "artifact", record, replay=replay, ts=stamped, complete=flag))
+            if flag is True:
+                self.seal_stream(scoped, name_of_stream(kind))
             return
         usage = self.metrics.apply_native(scoped, record, wall=not replay)
         updated = bool(usage.pop("_updated", None))
@@ -190,42 +188,34 @@ class NativeIngest:
                 )
                 if kind in _GOV_FLUSH_KINDS and scoped.session:
                     self._request_inspect("context", scoped)
+
         def _emit_plot(target: DataSourceRef, rec: dict[str, Any]) -> None:
             plot_kind = str(rec.get("kind") or "")
             source = "custom" if plot_kind.startswith("custom.") else "artifact"
-            self.bus.publish(
-                envelope(plot_kind, target, source, rec, replay=replay, ts=stamped, complete=False)
-            )
+            self.bus.publish(envelope(plot_kind, target, source, rec, replay=replay, ts=stamped, complete=False))
 
         self._plots.apply(_emit_plot, scoped, record, skip=self._skip_plots)
         if kind in _FLUSH_KINDS:
             self.seal_artefacts(scoped)
 
     def seal_artefacts(self, ref: DataSourceRef) -> None:
-        """Publish ``{stream}.sealed`` with ``complete=True`` for each produced fold."""
-        from mas.lab.controller.ui_stream.artefact_bind import LIVE_GRAPH, is_sealed_topic
+        """The run ended: publish ``{stream}.sealed`` for each stream the controller folds itself."""
+        from mas.lab.controller.ui_stream.artefact_bind import LIVE_GRAPH
 
         for name, node in LIVE_GRAPH.items():
-            if name == "events":
-                continue
-            stream = str(node.get("stream") or name)
-            ticks = self.bus.snapshot([stream, f"{stream}.*"], ref)
-            if not ticks:
-                continue
-            if any(is_sealed_topic(str(getattr(item, "topic", "") or "")) for item in ticks):
-                continue
-            last = ticks[-1]
-            payload = last.payload if isinstance(last.payload, dict) else {"kind": name}
-            self.bus.publish(
-                envelope(
-                    f"{stream}.sealed",
-                    ref,
-                    "artifact",
-                    payload,
-                    complete=True,
-                    artefact=name,
-                )
-            )
+            if name != "events":
+                self.seal_stream(ref, str(node.get("stream") or name), name)
+
+    def seal_stream(self, ref: DataSourceRef, stream: str, name: str = "") -> None:
+        """Publish ``{stream}.sealed`` (``complete=True``) once. The end marker of one stream of one run."""
+        from mas.lab.controller.ui_stream.artefact_bind import is_sealed_topic
+
+        ticks = self.bus.snapshot([stream, f"{stream}.*"], ref)
+        if not ticks or any(is_sealed_topic(str(getattr(item, "topic", "") or "")) for item in ticks):
+            return
+        last = ticks[-1]
+        payload = last.payload if isinstance(last.payload, dict) else {"kind": name or stream}
+        self.bus.publish(envelope(f"{stream}.sealed", ref, "artifact", payload, complete=True, artefact=name or stream))
 
     def flush_snapshot(self, ref: DataSourceRef, *, replay: bool = False, ts: str | None = None) -> None:
         self._publish_snapshot(ref, self.metrics.snapshot(ref), replay=replay, ts=ts)
@@ -285,16 +275,10 @@ class NativeIngest:
     def _publish_snapshot(
         self, ref: DataSourceRef, payload: dict[str, Any], *, replay: bool, ts: str | None = None
     ) -> None:
-        self.bus.publish(
-            envelope("metric.snapshot", ref, "metric", payload, replay=replay, ts=ts, complete=False)
-        )
-        self.bus.publish(
-            envelope("metric.usage", ref, "metric", payload, replay=replay, ts=ts, complete=False)
-        )
+        self.bus.publish(envelope("metric.snapshot", ref, "metric", payload, replay=replay, ts=ts, complete=False))
+        self.bus.publish(envelope("metric.usage", ref, "metric", payload, replay=replay, ts=ts, complete=False))
 
-    def _publish_gov(
-        self, ref: DataSourceRef, payload: dict[str, Any], *, replay: bool, ts: str | None = None
-    ) -> None:
+    def _publish_gov(self, ref: DataSourceRef, payload: dict[str, Any], *, replay: bool, ts: str | None = None) -> None:
         if not payload:
             return
         self.bus.publish(envelope("governance.context", ref, "governance", payload, replay=replay, ts=ts))
