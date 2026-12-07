@@ -18,7 +18,7 @@ from mas.library.standard.plugins.llm.http_protocol import (
     normalize_usage,
     sampling_value,
 )
-from mas.library.standard.plugins.llm.media import gemini_text, gemini_user_parts
+from mas.library.standard.plugins.llm.media import gemini_text, gemini_user_parts, refuse_tool_media
 from mas.library.standard.plugins.llm.structured import schema_from_format
 from mas.library.standard.plugins.llm.thinking import gemini_thinking_config
 from mas.runtime.contracts.content_types import MediaStore
@@ -295,6 +295,7 @@ def _contents(
 ) -> tuple[str, list[dict[str, Any]]]:
     system_parts: list[str] = []
     names: dict[str, str] = {}
+    refuse_tool_media(messages, layer="gemini")
     out: list[dict[str, Any]] = []
 
     def append(role: str, parts: list[dict[str, Any]]) -> None:

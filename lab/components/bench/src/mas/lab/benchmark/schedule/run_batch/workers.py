@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import base64
 import logging
 import multiprocessing
 import os
@@ -90,8 +91,23 @@ def _error_result(message: str) -> dict[str, Any]:
 
 
 def run_input_payload(run_input: Any) -> dict[str, Any]:
-    """The plain fields of a ``RunInput`` (a dataclass) for a job."""
-    return plain(asdict(run_input), "run_input")
+    """The plain fields of a ``RunInput`` (a dataclass) for a job. Media bytes travel as base64."""
+    fields = asdict(run_input)
+    blobs = fields.pop("media_blobs", None) or {}
+    out = plain(fields, "run_input")
+    if blobs:
+        out["media_blobs"] = {digest: base64.b64encode(data).decode("ascii") for digest, data in blobs.items()}
+    return out
+
+
+def run_input_from_payload(payload: dict[str, Any]) -> Any:
+    """The ``RunInput`` of a job made by :func:`run_input_payload`."""
+    from mas.lab.inputs import RunInput
+
+    fields = dict(payload or {})
+    blobs = fields.pop("media_blobs", None) or {}
+    fields["media_blobs"] = {digest: base64.b64decode(text) for digest, text in blobs.items()}
+    return RunInput(**fields)
 
 
 def require_worker_safe(specs: list[Any], *, base_dir: Path) -> None:
@@ -140,7 +156,6 @@ def _run_job(job: dict[str, Any], events: Any, batch_cache: Any | None = None) -
         time.sleep(pause_s)
     from mas.lab.benchmark.pipeline.channel import reset_stream_id, set_stream_id
     from mas.lab.emulation_resolver import resolve_emulation_plugins
-    from mas.lab.inputs import RunInput
     from mas.lab.lab.config import EmulationSpec
     from mas.lab.runners.context import RunContext
     from mas.lab.runners.invoke import invoke_runner
@@ -179,7 +194,7 @@ def _run_job(job: dict[str, Any], events: Any, batch_cache: Any | None = None) -
     cache_token = bind_batch_cache(cache)
     sid_token = set_stream_id(stream_id) if stream_id else None
     try:
-        run_input = RunInput(**dict(job.get("run_input") or {}))
+        run_input = run_input_from_payload(dict(job.get("run_input") or {}))
         emulation_raw = job.get("emulation")
         emulation = EmulationSpec.from_dict(emulation_raw) if isinstance(emulation_raw, dict) else None
         plugins = resolve_emulation_plugins(emulation, faults_config=job.get("faults"))

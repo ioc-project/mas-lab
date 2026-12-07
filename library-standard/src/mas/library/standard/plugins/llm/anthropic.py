@@ -28,7 +28,7 @@ from mas.library.standard.plugins.llm.thinking import (
     loop_replayable,
     thinking_off,
 )
-from mas.runtime.contracts.content_types import MediaStore
+from mas.runtime.contracts.content_types import MediaStore, has_media
 from mas.runtime.engine.llm_reasoning import ReasoningSettings, sanitize_assistant_message
 from mas.runtime.engine.llm_request import apply_sampling_payload, merge_extra_body, sampling_settings_from_entry
 from mas.runtime.registry.llm_model_discovery import ModelListing
@@ -248,9 +248,12 @@ def _messages(
                 "tool_use_id": str(raw.get("tool_call_id") or raw.get("id") or ""),
                 "content": anthropic_text(raw.get("content")),
             }
+            if has_media(raw.get("content")):
+                # a tool_result carries text and image blocks natively
+                result["content"] = anthropic_user_content(raw.get("content"), media_store, layer="anthropic")
             if raw.get("is_error"):
                 result["is_error"] = True
-                result["content"] = str(result["content"]).strip() or "(no output)"
+                result["content"] = anthropic_text(raw.get("content")).strip() or "(no output)"
             pending_tools.append(result)
             continue
         flush_tools()

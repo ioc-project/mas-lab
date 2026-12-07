@@ -24,7 +24,7 @@ from mas.library.standard.plugins.llm.http_protocol import (
     normalize_usage,
     sampling_value,
 )
-from mas.library.standard.plugins.llm.media import bedrock_text, bedrock_user_blocks
+from mas.library.standard.plugins.llm.media import bedrock_text, bedrock_user_blocks, refuse_tool_media
 from mas.library.standard.plugins.llm.thinking import (
     AnthropicThinking,
     anthropic_thinking,
@@ -273,6 +273,7 @@ def _messages(
     replay: bool = True,
     media_store: MediaStore | None = None,
 ) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    refuse_tool_media(messages, layer="bedrock")
     system: list[dict[str, str]] = []
     out: list[dict[str, Any]] = []
     pending: list[dict[str, Any]] = []

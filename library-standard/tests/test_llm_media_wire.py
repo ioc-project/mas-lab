@@ -500,3 +500,69 @@ def test_vendor_layers_leave_text_alone(cls: type, body: dict[str, Any], extra: 
     text_out = asyncio.run(provider.achat_completion(model="m", messages=[{"role": "user", "content": "hello"}]))
     assert "ok" in str(text_out.get("content") or "")
     assert len(transport.requests) == 1
+
+
+# --- images returned by a tool ---------------------------------------------------------------------------------
+
+_TOOL_PART = {"type": "image", "media_type": "image/png", "sha256": _PNG_SHA, "name": "board.png", "bytes": len(_PNG)}
+_TOOL_MSG = {"role": "tool", "tool_call_id": "c1", "content": [{"type": "text", "text": "ok"}, _TOOL_PART]}
+
+
+class _Blobs:
+    def get(self, sha256: str) -> bytes:
+        return _PNG
+
+
+def test_chat_completions_sends_tool_images_in_a_user_message_after_the_tool_messages():
+    other = {"role": "tool", "tool_call_id": "c2", "content": "plain"}
+    wired = wire_chat_messages(
+        [{"role": "user", "content": "hi"}, _TOOL_MSG, other, {"role": "assistant", "content": "x"}], _Blobs()
+    )
+    assert [m["role"] for m in wired] == ["user", "tool", "tool", "user", "assistant"]
+    assert wired[1]["content"] == "ok"
+    image = wired[3]["content"][1]
+    assert image["type"] == "image_url" and image["image_url"]["url"].endswith(_PNG_B64)
+
+
+def test_chat_completions_flushes_tool_images_at_the_end():
+    wired = wire_chat_messages([_TOOL_MSG], _Blobs())
+    assert [m["role"] for m in wired] == ["tool", "user"]
+
+
+def test_anthropic_carries_the_image_inside_the_tool_result():
+    from mas.library.standard.plugins.llm.anthropic import _messages
+
+    _, out = _messages([_TOOL_MSG], media_store=_Blobs())
+    block = out[0]["content"][0]
+    assert block["type"] == "tool_result"
+    assert [b["type"] for b in block["content"]] == ["text", "image"]
+
+
+@pytest.mark.parametrize("layer", ["openresponses", "gemini", "bedrock"])
+def test_other_layers_refuse_tool_images(layer):
+    from mas.library.standard.plugins.llm import bedrock, gemini, openresponses
+
+    with pytest.raises(ModalityNotSupported):
+        if layer == "openresponses":
+            openresponses._input_items([_TOOL_MSG], media_store=_Blobs())
+        elif layer == "gemini":
+            gemini._contents([_TOOL_MSG], media_store=_Blobs())
+        else:
+            bedrock._messages([_TOOL_MSG], media_store=_Blobs())
+
+
+def test_chat_completions_says_which_tool_call_each_image_belongs_to():
+    second = {**_TOOL_MSG, "tool_call_id": "c2"}
+    wired = wire_chat_messages([_TOOL_MSG, second], _Blobs())
+    content = wired[-1]["content"]
+    labels = [part["text"] for part in content if part["type"] == "text"]
+    assert labels == ["Images returned by tool call c1:", "Images returned by tool call c2:"]
+
+
+def test_anthropic_error_result_keeps_its_text_and_drops_the_image():
+    from mas.library.standard.plugins.llm.anthropic import _messages
+
+    failed = {**_TOOL_MSG, "is_error": True, "content": [{"type": "text", "text": "boom"}, _TOOL_PART]}
+    _, out = _messages([failed], media_store=_Blobs())
+    block = out[0]["content"][0]
+    assert block["is_error"] is True and block["content"] == "boom"

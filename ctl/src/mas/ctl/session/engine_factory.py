@@ -400,6 +400,7 @@ def build_engine(
         media_store=media_store,
     )
     engine = LiveLlmEngine(
+        media_store=media_store,
         ctx=ctx,
         manifest=manifest,
         api_base=api_base or "https://api.openai.com/v1",
