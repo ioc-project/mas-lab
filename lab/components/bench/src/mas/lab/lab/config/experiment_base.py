@@ -141,6 +141,9 @@ class MASRunBase:
     inherit the application ``spec.models``, then local ``config.yaml``.
     """
 
+    seed: Optional[int] = None
+    """Model seed. Run ``r`` (0-based) uses ``seed + r``; unset sets no seed (cache keys unchanged)."""
+
     models: Dict[str, str] = field(default_factory=dict)
     """Slot map matching Agent/MAS ``spec.models[].id`` plus ``judge``.
 
@@ -511,6 +514,7 @@ class MASRunBase:
             lab_name=lab_name,
             mas=mas,
             model=model,
+            seed=int(data["seed"]) if data.get("seed") is not None else None,
             models=authored_models,
             scenarios=scenarios,
             dataset=dataset,

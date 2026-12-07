@@ -64,6 +64,12 @@ from mas.ctl.executor.run_mas import execute_run_mas
     default=None,
     help="Override spec.models for every agent in this run",
 )
+@click.option(
+    "--seed",
+    type=int,
+    default=None,
+    help="One seed for every model call of this run (sent where the provider takes one; part of the LLM cache key)",
+)
 @observability_options
 @trace_options
 @click.pass_context
@@ -88,6 +94,7 @@ def run_mas_cmd(
     single_turn: bool,
     no_validate: bool,
     model: str | None,
+    seed: int | None,
     events,
     events_file,
     events_stdout,
@@ -148,29 +155,35 @@ def run_mas_cmd(
                 manifest_dir=session.manifest_dir,
             )
 
-        rc = execute_run_mas(
-            session.local_manifest,
-            prompt=prompt,
-            queries=list(queries) if queries else None,
-            overlay_paths=list(session.overlays),
-            overrides=list(overrides),
-            infra_refs=list(infra_refs),
-            middleware_refs=list(middleware_refs),
-            deployment_path=deployment_path,
-            kernel_backend=kernel,
-            single_turn=single_turn,
-            interactive=interactive,
-            auto_hitl=auto_hitl,
-            validate=not no_validate,
-            verbose=verbose,
-            manifest_dir=session.manifest_dir,
-            events=events,
-            events_file=events_file,
-            events_stdout=events_stdout,
-            events_format=events_format,
-            transport_observability=transport_observability,
-            flavour_spec=flavour_spec,
-            model_override=model,
-            **trace.as_session_kwargs(),
-        )
+        from mas.runtime.engine.run_seed import bind_run_seed, reset_run_seed
+
+        seed_token = bind_run_seed(seed)
+        try:
+            rc = execute_run_mas(
+                session.local_manifest,
+                prompt=prompt,
+                queries=list(queries) if queries else None,
+                overlay_paths=list(session.overlays),
+                overrides=list(overrides),
+                infra_refs=list(infra_refs),
+                middleware_refs=list(middleware_refs),
+                deployment_path=deployment_path,
+                kernel_backend=kernel,
+                single_turn=single_turn,
+                interactive=interactive,
+                auto_hitl=auto_hitl,
+                validate=not no_validate,
+                verbose=verbose,
+                manifest_dir=session.manifest_dir,
+                events=events,
+                events_file=events_file,
+                events_stdout=events_stdout,
+                events_format=events_format,
+                transport_observability=transport_observability,
+                flavour_spec=flavour_spec,
+                model_override=model,
+                **trace.as_session_kwargs(),
+            )
+        finally:
+            reset_run_seed(seed_token)
     raise SystemExit(rc)

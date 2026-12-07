@@ -12,6 +12,8 @@ reconciling the release notes with the code and docs currently on that branch.
 
 ### Added
 
+- `seed:` in an experiment: run `r` calls the model with `seed + r`. Without it no seed is set and earlier cache keys stay valid.
+- `mas-ctl run-mas --seed N`: one seed for every model call of a run. It is sent where the provider takes one (OpenAI-style `seed`, Gemini `generationConfig.seed`, Mistral `random_seed`; Anthropic has none) and is part of the LLM cache key.
 - `spec.source.kind: json` reads a dataset from one JSON file holding a list of objects (the shape many benchmarks ship), with the same `map` as `jsonl`.
 - A send API entry takes `peers` (the agents it offers, which may be agents that are not peers; absent, the declared peers) and `groups` (`declared`, the default; `all`; or a list). It replaces `to` on `send`, `send_to`, `roster` and `delegate_to` (`reply` keeps `to`). The groups a `count` entry or a topology shape makes are no longer shown to the model unless the entry asks for them. `roster: none` shows no address list.
 - An overlay can patch `spec.send_api`: rows merge by `name`, else by `type`.

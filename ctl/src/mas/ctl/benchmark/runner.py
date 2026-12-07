@@ -296,9 +296,11 @@ class MasBenchRunner:
             from mas.runtime.spec.model_ref import SLOT_MAIN, slot_model
 
             experiment_default_model = slot_model(experiment_model_slots, SLOT_MAIN)
+        from mas.runtime.engine.run_seed import bind_run_seed, reset_run_seed
         from mas.runtime.spec.batch_cache import bind_batch_cache, reset_batch_cache
 
         _cache_token = bind_batch_cache(batch_cache) if batch_cache is not None else None
+        _seed_token = bind_run_seed(kwargs.get("model_seed"))
         try:
             try:
                 resolved = self._resolve_target(
@@ -371,6 +373,7 @@ class MasBenchRunner:
                 resolved.chains.close()
             return self._with_bench_metadata(result, run_seed=run_seed)
         finally:
+            reset_run_seed(_seed_token)
             if _cache_token is not None:
                 reset_batch_cache(_cache_token)
 

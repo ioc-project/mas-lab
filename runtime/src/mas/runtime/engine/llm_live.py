@@ -33,7 +33,13 @@ from mas.runtime.engine.llm_reasoning import (
     reasoning_text,
     think_block_text,
 )
-from mas.runtime.engine.llm_request import extra_from_manifest, sampling_settings_from_manifest, sampling_temperature
+from mas.runtime.engine.llm_request import (
+    SamplingSettings,
+    extra_from_manifest,
+    sampling_settings_from_manifest,
+    sampling_temperature,
+)
+from mas.runtime.engine.run_seed import current_run_seed
 from mas.runtime.engine.textual_tool_calls import maybe_recover_textual_tool_calls, repair_merged_arg_keys
 from mas.runtime.engine.tool_dispatch import IN_FLIGHT_TOOL, InFlightTool, ToolExecutionError
 from mas.runtime.engine.tools import openai_tools
@@ -226,6 +232,8 @@ class LiveLlmEngine(Lifecycle):
         )
         self.reasoning_effort = self.reasoning.effort
         self.sampling = sampling_settings_from_manifest(self.manifest, model=self.model)
+        if (seed := current_run_seed()) is not None:  # the run's seed wins over a model's own
+            self.sampling = SamplingSettings({**self.sampling.values, "seed": seed})
         if self.output_limits is None:
             self.output_limits = resolve_output_limits(
                 self.manifest,

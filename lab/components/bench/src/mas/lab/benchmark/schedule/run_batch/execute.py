@@ -919,6 +919,7 @@ async def _execute_batch(
                                         {
                                             "experiment_default_model": getattr(exp, "model", None),
                                             "experiment_model_slots": getattr(exp, "model_slots", None),
+                                            "model_seed": None if exp.seed is None else exp.seed + run_idx,
                                             "workspace_root": str(experiment_yaml.parent),
                                             "controls": list(loaded.controls or ()),
                                             "overrides": list(loaded.run_overrides or ()),
@@ -1046,6 +1047,7 @@ async def _execute_batch(
                         extra={
                             "experiment_default_model": getattr(exp, "model", None),
                             "experiment_model_slots": getattr(exp, "model_slots", None),
+                            "model_seed": None if exp.seed is None else exp.seed + run_idx,
                             "workspace_root": experiment_yaml.parent,
                             "controls": control_refs_for_run(
                                 loaded=list(loaded.controls or ()),

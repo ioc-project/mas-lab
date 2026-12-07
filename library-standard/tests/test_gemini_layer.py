@@ -296,6 +296,13 @@ def test_on_stream_chunk_error_is_swallowed(monkeypatch: pytest.MonkeyPatch) -> 
     assert out["finish_reason"] == "stop"
 
 
+def test_sampling_seed_goes_to_generation_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    transport = _Transport()
+    provider = _provider(transport, monkeypatch)
+    _chat(provider, model="m", messages=[{"role": "user", "content": "q"}], sampling={"seed": 5})
+    assert json.loads(transport.requests[0].content)["generationConfig"]["seed"] == 5
+
+
 def test_sampling_top_k_and_async_stream_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     transport = _Transport()
     provider = _provider(transport, monkeypatch)
