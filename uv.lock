@@ -3468,6 +3468,7 @@ dev = [
 ]
 observe = [
     { name = "ioa-observe-sdk" },
+    { name = "opentelemetry-sdk" },
 ]
 verify = [
     { name = "jsonschema" },
@@ -3488,8 +3489,9 @@ requires-dist = [
     { name = "mas-lab-library-telemetry", extras = ["dev", "bench"], marker = "extra == 'all'", editable = "library-telemetry" },
     { name = "opentelemetry-exporter-otlp-proto-http", marker = "extra == 'convert'", specifier = ">=1.20" },
     { name = "opentelemetry-exporter-otlp-proto-http", marker = "extra == 'dev'", specifier = ">=1.20" },
-    { name = "opentelemetry-sdk", marker = "extra == 'convert'", specifier = ">=1.20" },
-    { name = "opentelemetry-sdk", marker = "extra == 'dev'", specifier = ">=1.20" },
+    { name = "opentelemetry-sdk", marker = "extra == 'convert'", specifier = ">=1.20,<1.46" },
+    { name = "opentelemetry-sdk", marker = "extra == 'dev'", specifier = ">=1.20,<1.46" },
+    { name = "opentelemetry-sdk", marker = "extra == 'observe'", specifier = ">=1.20,<1.46" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=7.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=4.0" },
     { name = "pyyaml", marker = "extra == 'dev'", specifier = ">=6.0.0" },

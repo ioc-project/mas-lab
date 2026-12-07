@@ -16,12 +16,14 @@ dependencies = []
 [project.optional-dependencies]
 # events.jsonl → OTel SDK spans conversion + offline replay
 convert = [
-  "opentelemetry-sdk>=1.20",
+  "opentelemetry-sdk>=1.20,<1.46",
   "opentelemetry-exporter-otlp-proto-http>=1.20",
   "ioa-observe-sdk>=1.1.2",
 ]
 # Same SDK pin as convert (kept as an alias extra).
+# opentelemetry-sdk 1.46 removed LogExporter, which ioa-observe-sdk (up to 1.1.3) still imports.
 observe = [
+  "opentelemetry-sdk>=1.20,<1.46",
   "ioa-observe-sdk>=1.1.2",
 ]
 verify = [
@@ -41,7 +43,7 @@ bench = [
 dev = [
   "pytest>=7.0",
   "pytest-cov>=4.0",
-  "opentelemetry-sdk>=1.20",
+  "opentelemetry-sdk>=1.20,<1.46",
   "ioa-observe-sdk>=1.1.2",
   "pyyaml>=6.0.0",
   "jsonschema>=4.0.0",

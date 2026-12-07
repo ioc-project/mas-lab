@@ -27,6 +27,17 @@ class _ManifestLoader(yaml.SafeLoader):
     An unknown tag is refused, as ``SafeLoader`` does. Aliases load; the manifest walker caps their expanded size."""
 
 
+def _construct_mapping_text_keys(loader: _ManifestLoader, node: yaml.MappingNode, deep: bool = False) -> dict:
+    """A manifest key is text: YAML 1.1 reads a bare ``on``/``yes`` key as a boolean; keep it a string."""
+    for key_node, _value_node in node.value:
+        if isinstance(key_node, yaml.ScalarNode) and key_node.tag == "tag:yaml.org,2002:bool":
+            key_node.tag = "tag:yaml.org,2002:str"
+    return yaml.SafeLoader.construct_mapping(loader, node, deep=deep)
+
+
+_ManifestLoader.construct_mapping = _construct_mapping_text_keys  # type: ignore[method-assign]
+
+
 def _refuse_tag(_loader: yaml.SafeLoader, node: yaml.Node) -> object:
     raise _Refused(problem="YAML tag not allowed", problem_mark=node.start_mark)
 
