@@ -533,6 +533,9 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         await self._aclose_session(self._app, session)
         self._channel_members.pop(channel, None)
 
+    def channels(self) -> list[str]:
+        return sorted(name for name, session in self._groups.items() if id(session) not in self._closed)
+
     def members(self, channel: str) -> list[str]:
         roster = self._channel_members.get(channel)
         if roster is not None:

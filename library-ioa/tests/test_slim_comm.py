@@ -232,6 +232,19 @@ async def test_headers_cross_the_serialised_envelope() -> None:
     assert get_headers() == {}
 
 
+async def test_declared_groups_are_reconciled_onto_the_link() -> None:
+    from mas.library.standard.lib.comm.group_control import reconcile
+
+    a, _b, _c = _triple()
+    assert reconcile(a, {"room": ["a", "b"]}, always=["a"]).created == ["room"]
+    assert a.channels() == ["room"] and a.members("room") == ["a", "b"]
+    assert not reconcile(a, {"room": ["a", "b"]}, always=["a"])
+    done = reconcile(a, {"room": ["a", "c"], "side": ["a", "b"]}, always=["a"])
+    assert done.created == ["side"] and done.invited == [("room", "c")] and done.removed == [("room", "b")]
+    assert reconcile(a, {"side": ["a", "b"]}, always=["a"]).closed == ["room"]
+    assert a.channels() == ["side"]
+
+
 async def test_anycast_is_sticky() -> None:
     links = _triple()
     a, _b, _c = links
