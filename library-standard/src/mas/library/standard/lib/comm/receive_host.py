@@ -18,9 +18,9 @@ import threading
 import time
 import uuid
 from collections import OrderedDict, deque
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import Future
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
@@ -47,8 +47,9 @@ from mas.runtime.boundary.agentcomm.protocol import (
     Declined,
     InboundSend,
     PeerBusy,
+    bound_context,
     bound_inbound,
-    bound_wait_path,
+    current_context,
     inbound_send,
 )
 from mas.runtime.boundary.receive_api import (
@@ -80,8 +81,18 @@ SEEN_LIMIT = 4096  # resend ids kept per inbox
 HOPS = "x-forward-hops"
 FORWARD_LIMIT = 8  # hops of one message across receive APIs
 FAILURE_NOTICE = "x-mas-failure"  # headers of the inform that tells a sender its queued message failed
-MAX_CHAIN = 32  # turns one inside the other, or one started by the last, along one chain of messages
 _CALLER_INTENTS = frozenset({"", "task", "ask"})
+_WAITING_INTENTS = frozenset({"", "task", "ask", "inform"})  # the sends whose caller waits for the answer
+
+
+def sender_waits(own_host: Any, agent_id: str, session: str, intent: str) -> Any:
+    """Context for a send: the sender's own host records that it waits, when the send is one that waits."""
+    mark = getattr(own_host, "waiting_on_call", None)
+    if mark is None or intent not in _WAITING_INTENTS or not agent_id:
+        return nullcontext()
+    return mark(agent_id, session, current_context())
+
+
 EVENT_LIMIT = 4096
 REQUEST_LIMIT = 1024  # open requests, and finished turns, kept per inbox
 logger = logging.getLogger(__name__)
@@ -360,7 +371,6 @@ class ReceiveHost(Stateful):
         self._send = send
         self._forward = forward
         self._runs: dict[tuple[str, str], Callable[[str], Any]] = {}
-        self._waiting: dict[str, list[str]] = {}
         self._seen: OrderedDict[tuple[str, str, str, str], Future[Any]] = OrderedDict()
         self._inflight: dict[tuple[str, str], int] = {}
         self._turns: dict[tuple[str, str], int] = {}
@@ -383,6 +393,7 @@ class ReceiveHost(Stateful):
         self.counts = InboxCounts()
         # agent -> its last failed inbox turn, until a later turn of it succeeds
         self._failed_turns: dict[str, BaseException] = {}
+        self._waiting: dict[tuple[str, str, str], int] = {}  # (agent, session, context) -> calls its turn waits on
         self._lock = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
         self.state = InboxState(host=self)
@@ -483,19 +494,9 @@ class ReceiveHost(Stateful):
         )
         env = checked.envelope
         self._event("put", env)
-        if env.recipient in env.wait_path and env.intent in _CALLER_INTENTS:
-            # the sender's turn waits, through other agents, on this one: a call here could never be answered
-            self._refuse(env)
-            raise AgentCommError(f"circular wait: {env.recipient} is waiting for {env.sender}")
         if checked.ignored_fields:
             self._event("ignored_fields", env)
         plugin = self.plugin_for(env.recipient)
-        chain = int(getattr(plugin, "max_chain", MAX_CHAIN) or MAX_CHAIN)
-        depth = max(len(env.wait_path), int(env.headers.get(FAILURE_NOTICE) or 0))
-        if depth >= chain:
-            # each message started a turn that sent the next: nothing waits, so nothing else would end an echo
-            self._refuse(env)
-            raise AgentCommError(f"message chain longer than {chain} turns: {' > '.join(env.wait_path[-4:])}")
         try:
             self._bounds(env, plugin)
         except AgentCommError:
@@ -504,15 +505,20 @@ class ReceiveHost(Stateful):
         sender, recipient, session, mid, sent_at = env.sender, env.recipient, env.session, env.id, env.sent_at
         view = self.view(env.recipient, env.session)
         key = (env.recipient, env.session)
+        slot = (*key, context_id)  # one turn at a time in each context of an agent
         with self._lock:
-            busy = key in self._inflight
-            agent = AgentView(status="running" if busy else "idle", turn_count=self._turns.get(key, 0))
+            busy = slot in self._inflight
+            agent = AgentView(
+                status="running" if busy else "idle",
+                turn_count=self._turns.get(key, 0),
+                waiting=bool(self._waiting.get(slot)),
+            )
             decision = plugin.decide(env, view, agent)
             if decision.action == "steer" and not (busy and self._steer is not None):
                 decision = Decision("start")  # no running turn to steer here: the message takes a turn of its own
             starts = decision.action == "start"
             if starts:
-                self._inflight[key] = self._inflight.get(key, 0) + 1
+                self._inflight[slot] = self._inflight.get(slot, 0) + 1
         env = replace(env, sender=sender, recipient=recipient, session=session, id=mid, sent_at=sent_at)
         if decision.action == "drop":
             self._drop(env)
@@ -528,11 +534,11 @@ class ReceiveHost(Stateful):
             dropped = self._apply_overflow(env, plugin)
         except Exception:
             if starts:
-                self._leave(key)
+                self._leave(key, context_id)
             raise
         if dropped is not None:
             if starts:
-                self._leave(key)
+                self._leave(key, context_id)
             return dropped
         if decision.action == "steer":
             self._inject(env)
@@ -543,23 +549,15 @@ class ReceiveHost(Stateful):
             )
             self._wake(env.recipient, env.session)
             return env.id
-        if decision.action == "start" and decision.context:
-            context_id = decision.context
-        calls = env.intent in {"task", "ask", "inform"}
-        if calls and not self._wait_on(env.sender, env.recipient):
-            self._leave(key)
-            self._refuse(env)
-            raise AgentCommError(f"circular wait: {env.recipient} is waiting for {env.sender}")
+        turn_context = decision.context if decision.action == "start" and decision.context else context_id
         try:
-            result = self._submit(env, plugin, key, correlation_id, caller_call_id, context_id)
+            result = self._submit(env, plugin, key, correlation_id, caller_call_id, turn_context, context_id)
         except Exception:
             self.counts.refused += 1
             self._event("refuse", env)
             raise
         finally:
-            if calls:
-                self._stop_waiting(env.sender, env.recipient)
-            self._leave(key)
+            self._leave(key, context_id)
             self._wake(env.recipient, env.session)
         self.counts.delivered += 1
         self._event("deliver", env)
@@ -648,7 +646,7 @@ class ReceiveHost(Stateful):
         if not agents:
             return True
         with self._lock:
-            if any(agent_id in agents for agent_id, _session in self._inflight):
+            if any(slot[0] in agents for slot in self._inflight):
                 return False
         return not any(agent_id in agents for agent_id, _session in self.mailbox.queue.keys())
 
@@ -695,6 +693,7 @@ class ReceiveHost(Stateful):
         correlation_id: int,
         caller_call_id: str,
         context_id: str,
+        slot_context: str = "",
     ) -> Any:
         self.counts.enqueued += 1
         run = self._run_for(env, correlation_id=correlation_id, caller_call_id=caller_call_id, context_id=context_id)
@@ -704,13 +703,14 @@ class ReceiveHost(Stateful):
             env.session,
             text,
             source="channel" if env.channel else "peer",
-            run=self._guarded_run(key, run, env),
+            run=self._guarded_run(key, run, env, context_id),
             actor=env.sender,
             agent_id=env.recipient,
             envelope=env,
             correlation_id=correlation_id,
             caller_call_id=caller_call_id,
             context_id=context_id,
+            slot_context=slot_context,
         )
 
     def _fold_waiting(self, env: Envelope, plugin: ReceiveApi, text: str) -> str:
@@ -886,7 +886,7 @@ class ReceiveHost(Stateful):
     def _serve_one(self, key: tuple[str, str], plugin: ReceiveApi) -> bool:
         """Run one batch for ``key`` if the plugin says so. False when there is nothing more to do now."""
         agent_id, session = key
-        if key in self._inflight:
+        if (*key, "") in self._inflight:
             return False
         view = self.view(agent_id, session)
         agent = AgentView(status="idle", turn_count=self._turns.get(key, 0))
@@ -926,7 +926,6 @@ class ReceiveHost(Stateful):
                 with (
                     bound_envelope(lead),
                     _bound_validated(merge_headers(dict(lead.headers))),
-                    bound_wait_path(lead.wait_path + (agent_id,)),
                 ):
                     self._run_turn(key, run, text, delegated=False, headers=lead.headers)
                 for env in batch:
@@ -957,7 +956,6 @@ class ReceiveHost(Stateful):
             or env.sender.startswith("user")
         ):
             return
-        depth = len(env.wait_path) + 1
         notice = replace(
             env,
             id=f"{env.id}!failed",
@@ -965,8 +963,7 @@ class ReceiveHost(Stateful):
             recipient=env.sender,
             body=f"[failed] {env.recipient} could not handle your message {env.id}: {exc}",
             fields={"intent": "inform"},
-            headers={FAILURE_NOTICE: str(depth)},  # the chain goes on: a sender that answers by resending is cut off
-            wait_path=(),
+            headers={FAILURE_NOTICE: "1"},  # a notice about a notice is never sent
         )
         try:
             (self._forward or self.put)(notice)
@@ -1183,47 +1180,41 @@ class ReceiveHost(Stateful):
         finally:
             _CALLER_LOOP.reset(token)
 
-    def _enter(self, key: tuple[str, str]) -> None:
+    def _enter(self, key: tuple[str, str], context: str = "") -> None:
         with self._lock:
-            self._inflight[key] = self._inflight.get(key, 0) + 1
+            slot = (*key, context)
+            self._inflight[slot] = self._inflight.get(slot, 0) + 1
 
-    def _leave(self, key: tuple[str, str]) -> None:
+    def _leave(self, key: tuple[str, str], context: str = "") -> None:
         with self._lock:
-            count = self._inflight.get(key, 0) - 1
+            slot = (*key, context)
+            count = self._inflight.get(slot, 0) - 1
             if count > 0:
-                self._inflight[key] = count
+                self._inflight[slot] = count
             else:
-                self._inflight.pop(key, None)
+                self._inflight.pop(slot, None)
 
-    def _wait_on(self, waiter: str, target: str) -> bool:
-        """Record that ``waiter`` waits for ``target``. False (nothing recorded) when that closes a cycle."""
+    @contextmanager
+    def waiting_on_call(self, agent_id: str, session: str, context: str = "") -> Iterator[None]:
+        """Mark ``agent_id`` as waiting, in ``context``, for the answer of a call it sent. The sender sets it before
+        it sends.
+
+        Only this host's own agent is recorded: no other host is read. The receive API plugin sees it as
+        ``AgentView.waiting`` and decides (by default it declines a call, so two agents that call each other at
+        once cannot both wait for ever).
+        """
+        key = (str(agent_id), str(session), str(context or ""))
         with self._lock:
-            if self._reaches(target, waiter):
-                return False
-            self._waiting.setdefault(waiter, []).append(target)
-            return True
-
-    def _stop_waiting(self, waiter: str, target: str) -> None:
-        with self._lock:
-            targets = self._waiting.get(waiter, [])
-            if target in targets:
-                targets.remove(target)
-            if not targets:
-                self._waiting.pop(waiter, None)
-
-    def _reaches(self, start: str, goal: str) -> bool:
-        """True when ``goal`` is ``start`` or is waited on, directly or not, by ``start``. Caller holds the lock."""
-        seen: set[str] = set()
-        stack = [start]
-        while stack:
-            node = stack.pop()
-            if node == goal:
-                return True
-            if node in seen:
-                continue
-            seen.add(node)
-            stack.extend(self._waiting.get(node, ()))
-        return False
+            self._waiting[key] = self._waiting.get(key, 0) + 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                left = self._waiting.get(key, 0) - 1
+                if left > 0:
+                    self._waiting[key] = left
+                else:
+                    self._waiting.pop(key, None)
 
     def _run_for(
         self,
@@ -1259,12 +1250,14 @@ class ReceiveHost(Stateful):
                 raise
         return asyncio.run(_as_coroutine(result))
 
-    def _guarded_run(self, key: tuple[str, str], run: Callable[[str], Any], env: Envelope) -> Callable[[str], Any]:
+    def _guarded_run(
+        self, key: tuple[str, str], run: Callable[[str], Any], env: Envelope, context: str = ""
+    ) -> Callable[[str], Any]:
         """The turn of one item: what the link received is bound for the turn (``inbound_send``) and its path."""
 
         def wrapped(text: str) -> Any:
             self._turns[key] = self._turns.get(key, 0) + 1
-            with bound_envelope(env), bound_wait_path(env.wait_path + (env.recipient,)):
+            with bound_envelope(env), bound_context(context):
                 return self._run_turn(key, run, text, delegated=env.intent in _CALLER_INTENTS, headers=env.headers)
 
         return wrapped

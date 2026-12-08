@@ -197,6 +197,7 @@ def parse_loop(raw: Any) -> None:
 
 _RECEIVE_PARAMS = {
     "when_busy": frozenset({"queue", "busy", "inject", "drop"}),
+    "when_waiting": frozenset({"decline", "queue"}),
     "overflow": frozenset({"reject", "drop_oldest", "drop_newest"}),
     "merge": frozenset({"concat", "per_message", "latest"}),
 }

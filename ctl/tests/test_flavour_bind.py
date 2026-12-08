@@ -1526,8 +1526,9 @@ def test_a_flavour_overlay_can_patch_bind(tmp_path: Path) -> None:
 # --- one turn at a time per served agent ------------------------------------------------------------------------
 
 
-async def test_a_served_agent_answers_one_request_at_a_time_and_waits_for_the_users_turn(fake_node) -> None:
+async def test_a_served_agent_runs_one_turn_per_context_and_waits_for_the_users_turn(fake_node) -> None:
     from mas.ctl.executor.stacks import ChainHandles, chain_links
+    from mas.runtime.boundary.agentcomm.protocol import SendContext
 
     resolved = _bind({"agent_comm": ["desk-node"], "usage": ["connect", "listen"]}, agents=["a", "b", "c"])
     running: list[str] = []
@@ -1550,10 +1551,16 @@ async def test_a_served_agent_answers_one_request_at_a_time_and_waits_for_the_us
             handles=handles,
             peers={"a": {"b"}, "c": {"b"}},
         )
+        # two delegations are two contexts of b: they run side by side
         replies = await asyncio.gather(
             routes["a"]["b"].handler.asend("b", "a"), routes["c"]["b"].handler.asend("b", "c")
         )
         assert sorted(replies) == ["b:a", "b:c"]
+        assert peak[0] == 2
+        # two sends that keep the sender's context are one context of b: one turn at a time
+        peak[0] = 0
+        asks = [routes[who]["b"].handler.asend("b", who, context=SendContext(intent="ask")) for who in ("a", "c")]
+        assert len(await asyncio.gather(*asks)) == 2
         assert peak[0] == 1
 
     finally:

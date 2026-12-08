@@ -23,7 +23,7 @@ from mas.ctl.session.exchange_log import (
 from mas.ctl.session.turn_guard import TurnGuard
 from mas.ctl.ui.display import ConversationDisplay
 from mas.runtime.aio import settle
-from mas.runtime.boundary.agentcomm.protocol import bound_session
+from mas.runtime.boundary.agentcomm.protocol import bound_context, bound_session
 from mas.runtime.boundary.context.working_memory_registry import (
     WorkingMemoryRegistry,
     get_working_memory_registry,
@@ -152,6 +152,8 @@ class SessionController:
     # controller's own agent (see _working_memory_key). Empty means use
     # session_id. Set by make_workflow_send when a delegate supplies context_id.
     working_memory_key: str = ""
+    # The context id of this controller's turns: what a send from the turn carries on (empty: the default context).
+    context_id: str = ""
     working_memory_registry: WorkingMemoryRegistry | None = field(default=None, repr=False)
     _turn: int = 0
     inflight: bool = field(default=False, repr=False)
@@ -520,7 +522,7 @@ class SessionController:
         """
         guard = self.turn_guard.ahold() if self.turn_guard is not None else nullcontext()
         async with guard:
-            with bound_session(self.session_id or ""):
+            with bound_session(self.session_id or ""), bound_context(self.context_id):
                 turn = partial(
                     self._arun_turn_guarded,
                     turn_id=turn_id,
@@ -709,22 +711,18 @@ class SessionController:
         self._setup_exchange_tracing()
         queued_source = self._queued_source
         queued_actor = self._queued_actor
-        from mas.runtime.boundary.agentcomm.protocol import bound_wait_path, current_wait_path
-
-        # a user turn waits like a served one: a call that comes back to this agent is a circular wait
-        with bound_wait_path(current_wait_path() or (self.agent_id,)):
-            trace = await self.instance.arun_user_text(
-                text,
-                turn_id=tid,
-                parent_call_id=parent_call_id,
-                session_id=self.session_id,
-                upstream_correlation_id=upstream_correlation_id,
-                source=queued_source,
-                sender=sender or queued_actor,
-                intent=intent or ("steer" if queued_source == "peer" else ""),
-                message_id=message_id,
-                content=content,
-            )
+        trace = await self.instance.arun_user_text(
+            text,
+            turn_id=tid,
+            parent_call_id=parent_call_id,
+            session_id=self.session_id,
+            upstream_correlation_id=upstream_correlation_id,
+            source=queued_source,
+            sender=sender or queued_actor,
+            intent=intent or ("steer" if queued_source == "peer" else ""),
+            message_id=message_id,
+            content=content,
+        )
         end_working = getattr(self.display, "end_working", None)
         if callable(end_working):
             end_working()

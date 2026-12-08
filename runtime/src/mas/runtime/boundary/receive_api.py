@@ -15,9 +15,7 @@ from types import MappingProxyType
 from typing import Literal, Protocol, get_args
 
 RESERVED_FIELDS = frozenset({"channel", "intent", "reply_to", "in_reply_to", "ttl_s"})
-LINK_SET_NAMES = frozenset(
-    {"id", "session", "sender", "recipient", "sent_at", "body", "headers", "fields", "wait_path"}
-)
+LINK_SET_NAMES = frozenset({"id", "session", "sender", "recipient", "sent_at", "body", "headers", "fields"})
 INTENTS = frozenset({"task", "ask", "inform", "publish", "steer"})
 
 
@@ -46,10 +44,8 @@ def split_fields(raw: Mapping[str, str] | None) -> tuple[dict[str, str], tuple[s
 class Envelope:
     """One message for an agent's inbox.
 
-    ``id``, ``session``, ``sender``, ``recipient``, ``sent_at`` and ``wait_path`` are set by the
-    link. ``wait_path`` lists the agents whose turns are waiting, one inside the other, for this message to be
-    answered: a receiver that is on it refuses at once, even when the wait spans processes.
-    ``fields`` is caller-set and untrusted, like ``body``. The host reads
+    ``id``, ``session``, ``sender``, ``recipient`` and ``sent_at`` are set by the link.
+        ``fields`` is caller-set and untrusted, like ``body``. The host reads
     only the reserved keys; every other key must be namespaced ``x.<owner>.<name>``.
     """
 
@@ -61,10 +57,8 @@ class Envelope:
     body: str
     fields: Mapping[str, str] = field(default_factory=dict)
     headers: Mapping[str, str] = field(default_factory=dict)
-    wait_path: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "wait_path", tuple(str(item) for item in self.wait_path))
         object.__setattr__(self, "fields", MappingProxyType(dict(self.fields)))
         object.__setattr__(self, "headers", MappingProxyType(dict(self.headers)))
 
@@ -99,10 +93,12 @@ class InboxView:
 
 @dataclass(frozen=True)
 class AgentView:
-    """Whether the agent is in a turn. ``status`` is ``idle`` or ``running``."""
+    """Whether the agent is in a turn. ``status`` is ``idle`` or ``running``. ``waiting`` is true while a call the
+    agent sent is unanswered: a call that reaches it then may be one its own call waits on."""
 
     status: str
     turn_count: int = 0
+    waiting: bool = False
 
 
 Action = Literal["drop", "decline", "queue", "start", "steer", "forward"]

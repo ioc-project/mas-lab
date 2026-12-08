@@ -90,3 +90,9 @@ def test_the_binding_is_filled_from_the_named_plugin_and_read_back() -> None:
     assert receive_binding({"spec": {}}) is None
     named = receive_binding({"spec": {"communication": {"receive_api": "inbox"}}})
     assert named is not None and named["type"] == "inbox"
+
+
+def test_when_waiting_is_validated() -> None:
+    parse_receive_api({"type": "on-delegation", "params": {"when_waiting": "queue"}})
+    with pytest.raises(SpecBindingError, match="when_waiting"):
+        parse_receive_api({"type": "on-delegation", "params": {"when_waiting": "drop"}})

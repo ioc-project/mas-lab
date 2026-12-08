@@ -10,6 +10,7 @@ from mas.library.standard.lib.comm.turn_queue import QueueAt
 from mas.runtime.boundary.receive_api import Admit, AgentView, Decision, Envelope, InboxView
 
 WHEN_BUSY = frozenset({"queue", "busy", "inject", "drop"})
+WHEN_WAITING = frozenset({"decline", "queue"})
 OVERFLOW = frozenset({"reject", "drop_oldest", "drop_newest"})
 MERGE = frozenset({"concat", "per_message", "latest"})
 
@@ -30,11 +31,10 @@ class ReceiveBase:
         merge: str = "concat",
         batch_window_s: float = 0,
         when_busy: str | None = None,
-        max_chain: int = 32,
+        when_waiting: str = "decline",
         **_ignored: object,
     ) -> None:
         self.limit = int(limit)
-        self.max_chain = max(1, int(max_chain))  # turns along one chain of messages before one is refused
         self.overflow = overflow if overflow in OVERFLOW else "reject"
         self.merge = merge if merge in MERGE else "concat"
         self.batch_window_s = float(batch_window_s or 0)
@@ -44,6 +44,9 @@ class ReceiveBase:
         if chosen not in allowed:
             raise ValueError(f"when_busy {chosen!r} is not valid for {type(self).plugin_id or type(self).__name__}")
         self.when_busy = chosen
+        if when_waiting not in WHEN_WAITING:
+            raise ValueError(f"when_waiting {when_waiting!r} is not one of {sorted(WHEN_WAITING)}")
+        self.when_waiting = when_waiting  # a call to an agent that waits for a call of its own: decline, or queue
 
     def decide(self, env: Envelope, view: InboxView, agent: AgentView) -> Decision:
         """The default decision, from the small hooks below. Override it to choose any action of the closed set.
@@ -58,6 +61,13 @@ class ReceiveBase:
         if verdict == "refuse":
             return Decision("decline", reason="receive API refused the message")
         busy = agent.status == "running"
+        if agent.waiting and env.intent in {"", "task", "ask"} and self.when_waiting == "decline":
+            # a call into the context whose turn waits for a call of its own: neither could ever answer
+            return Decision(
+                "decline",
+                reason=f"busy waiting: {env.recipient} waits for the answer of a call it sent in this context, "
+                f"so it cannot take the call of {env.sender} in it",
+            )
         if not self.waits(env, busy=busy):
             return Decision("queue", at=self.place(env, view))
         if busy and self.when_busy == "busy":

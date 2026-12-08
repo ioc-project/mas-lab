@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import pytest
+from mas.library.standard.lib.comm.context import mint_context
 from mas.library.standard.lib.comm.payload import (
     MAX_MESSAGE_SIZE,
     bound_inbound,
@@ -83,7 +84,8 @@ async def test_task_payload_is_not_labelled() -> None:
     run = _RunTurn()
     comm = LocalAgentComm(run, agent_id="moderator")
     assert (await comm.asend("worker", "hello")) == "ok:worker:hello"
-    assert run.calls == [("worker", "hello", 0, "", "")]
+    # a delegation opens a context of its own for the worker
+    assert run.calls == [("worker", "hello", 0, "", mint_context("", "moderator", "worker"))]
     assert run.notify_calls == []
 
 

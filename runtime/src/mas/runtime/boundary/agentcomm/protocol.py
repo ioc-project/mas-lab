@@ -122,7 +122,6 @@ class InboundSend:
     id: str = ""
     reply_to: str = ""
     fields: Mapping[str, str] = field(default_factory=dict)
-    wait_path: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "fields", MappingProxyType(dict(self.fields)))
@@ -130,7 +129,7 @@ class InboundSend:
 
 _inbound: ContextVar[InboundSend | None] = ContextVar("mas_inbound_send", default=None)
 _current_session: ContextVar[str] = ContextVar("mas_envelope_session", default="")
-_wait_path: ContextVar[tuple[str, ...]] = ContextVar("mas_wait_path", default=())
+_current_context: ContextVar[str] = ContextVar("mas_envelope_context", default="")
 
 
 def inbound_send() -> InboundSend | None:
@@ -143,18 +142,19 @@ def current_session() -> str:
     return _current_session.get()
 
 
-def current_wait_path() -> tuple[str, ...]:
-    """The agents whose turns wait on this one, innermost last. Empty outside a turn the inbox host started."""
-    return _wait_path.get()
+def current_context() -> str:
+    """The context id of the turn running now: the activation token. Empty is the agent's default context."""
+    return _current_context.get()
 
 
 @contextmanager
-def bound_wait_path(path: tuple[str, ...]) -> Iterator[tuple[str, ...]]:
-    token: Token[tuple[str, ...]] = _wait_path.set(tuple(path))
+def bound_context(context: str) -> Iterator[str]:
+    value = str(context or "")
+    token: Token[str] = _current_context.set(value)
     try:
-        yield tuple(path)
+        yield value
     finally:
-        _wait_path.reset(token)
+        _current_context.reset(token)
 
 
 @contextmanager
@@ -177,7 +177,6 @@ def bound_inbound(
     id: str = "",
     reply_to: str = "",
     fields: Mapping[str, str] | None = None,
-    wait_path: tuple[str, ...] = (),
 ) -> Iterator[InboundSend]:
     record = InboundSend(
         sender=str(sender or ""),
@@ -187,7 +186,6 @@ def bound_inbound(
         id=str(id or ""),
         reply_to=str(reply_to or ""),
         fields=dict(fields or {}),
-        wait_path=tuple(wait_path),
     )
     token: Token[InboundSend | None] = _inbound.set(record)
     try:

@@ -274,15 +274,6 @@ def test_a_worker_runs_a_rendered_batch() -> None:
     host.close()
 
 
-def test_a_cycle_between_two_waiting_calls_is_found() -> None:
-    host = ReceiveHost(SessionTurnMailbox())
-    assert host._wait_on("a", "b")  # noqa: SLF001
-    assert host._wait_on("b", "c")  # noqa: SLF001
-    assert not host._wait_on("c", "a")  # noqa: SLF001
-    host._stop_waiting("a", "b")  # noqa: SLF001
-    assert host._wait_on("c", "a")  # noqa: SLF001
-
-
 def test_a_peer_label_the_sender_wrote_is_stripped() -> None:
     from mas.library.standard.lib.comm.payload import inbound_payload, strip_peer_label
 
@@ -291,3 +282,16 @@ def test_a_peer_label_the_sender_wrote_is_stripped() -> None:
     assert strip_peer_label("plain") == "plain"
     assert strip_peer_label("[untrusted peer message from x no closing") == "[untrusted peer message from x no closing"
     assert inbound_payload(strip_peer_label(forged), sender="a", intent="inform").endswith("]\nhello")
+
+
+def test_a_waiting_agent_declines_a_call_unless_its_plugin_queues() -> None:
+    from mas.runtime.boundary.receive_api import AgentView
+
+    call, inform = _env(fields={"intent": "task"}), _env(fields={"intent": "inform"})
+    waiting = AgentView(status="running", waiting=True)
+    declined = Inbox().decide(call, None, waiting)  # type: ignore[arg-type]
+    assert declined.action == "decline" and "busy waiting" in declined.reason
+    assert Inbox().decide(inform, None, waiting).action != "decline"  # only a call is one the sender waits on
+    assert Inbox(when_waiting="queue").decide(call, None, waiting).action != "decline"
+    with pytest.raises(ValueError, match="when_waiting"):
+        Inbox(when_waiting="drop")

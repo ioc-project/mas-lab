@@ -224,7 +224,7 @@ def test_busy_returns_peer_busy() -> None:
         assert a.result(timeout=3) == "first"
 
 
-def test_circular_wait_fails_at_once() -> None:
+def test_a_call_into_an_agent_that_waits_fails_at_once() -> None:
     host = ReceiveHost(SessionTurnMailbox())
     started = threading.Event()
     release = threading.Event()
@@ -238,12 +238,13 @@ def test_circular_wait_fails_at_once() -> None:
     host.bind("a", "s1", lambda text: host.put(_env(id="2", sender="b", recipient="a", body=text)))
 
     def first() -> str:
-        return host.put(_env(recipient="b", sender="a", body="go", fields={"intent": "task"}))
+        with host.waiting_on_call("a", "s1"):  # the sender marks itself before it sends
+            return host.put(_env(recipient="b", sender="a", body="go", fields={"intent": "task"}))
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         pending = pool.submit(first)
         assert started.wait(2)
-        with pytest.raises(AgentCommError, match="circular wait"):
+        with pytest.raises(AgentCommError, match="busy waiting"):
             host.put(_env(id="3", sender="b", recipient="a", body="back", fields={"intent": "task"}))
         release.set()
         assert pending.result(timeout=3) == "go"
@@ -608,20 +609,63 @@ def test_an_idle_worker_does_not_poll() -> None:
     assert Counting.looks <= 1
 
 
+def test_two_agents_calling_each_other_at_once_do_not_wait_for_ever() -> None:
+    """Each agent owns a host. Two agents that call each other at once must not wait on each other for ever."""
+    hosts = {name: ReceiveHost(SessionTurnMailbox()) for name in ("a", "b")}
+    inside = {name: threading.Event() for name in hosts}
+    refused: list[str] = []
+
+    def turn(me: str, other: str):
+        def run(text: str) -> str:
+            inside[me].set()
+            assert inside[other].wait(2)  # both turns are running before either calls the other
+            try:
+                with hosts[me].waiting_on_call(me, "s1"):  # each sender marks its own host only
+                    return hosts[other].put(_env(id=f"{me}1", sender=me, recipient=other, fields={"intent": "task"}))
+            except AgentCommError as exc:
+                refused.append(f"{me}: {exc}")
+                return "refused"
+
+        return run
+
+    for name, other in (("a", "b"), ("b", "a")):
+        hosts[name].bind(name, "s1", turn(name, other))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(hosts["a"].put, _env(id="u1", sender="user", recipient="a", fields={"intent": "task"}))
+        second = pool.submit(hosts["b"].put, _env(id="u2", sender="user", recipient="b", fields={"intent": "task"}))
+        first.result(timeout=5)
+        second.result(timeout=5)
+    assert refused and all("busy waiting" in item for item in refused)
+
+
+def test_the_wait_mark_counts_calls_and_ends_with_them() -> None:
+    host = ReceiveHost(SessionTurnMailbox())
+    with host.waiting_on_call("a", "s1"):
+        with host.waiting_on_call("a", "s1"):
+            pass
+        assert host._waiting == {("a", "s1", ""): 1}  # noqa: SLF001
+    assert host._waiting == {}  # noqa: SLF001
+    with pytest.raises(RuntimeError), host.waiting_on_call("a", "s1"):
+        raise RuntimeError("the call failed")
+    assert host._waiting == {}  # noqa: SLF001
+
+
+def test_a_chain_and_a_fan_out_are_still_allowed() -> None:
+    """Only an agent that waits refuses a call: a callee that does not wait takes it, whoever else is called."""
+    hosts = {name: ReceiveHost(SessionTurnMailbox()) for name in ("a", "b", "c")}
+    for name in hosts:
+        hosts[name].bind(name, "s1", lambda text, name=name: f"{name}:{text}")
+    with hosts["a"].waiting_on_call("a", "s1"):
+        assert hosts["b"].put(_env(id="1", sender="a", recipient="b", fields={"intent": "task"})) == "b:hi"
+        assert hosts["c"].put(_env(id="2", sender="a", recipient="c", fields={"intent": "task"})) == "c:hi"
+    assert hosts["a"].put(_env(id="3", sender="c", recipient="a", fields={"intent": "task"})) == "a:hi"
+
+
 def test_a_put_with_no_bound_agent_keeps_the_counts_balanced() -> None:
     host = ReceiveHost(SessionTurnMailbox(), open_sessions={"s1"})
     with pytest.raises(AgentCommError):
         host.put(_env())
     assert host.counts.pending == 0 and host.counts.refused == 1
-
-
-def test_one_sender_waiting_on_two_peers_is_still_seen_in_a_cycle() -> None:
-    host = ReceiveHost(SessionTurnMailbox())
-    assert host._wait_on("a", "b") and host._wait_on("a", "c")
-    host._stop_waiting("a", "b")
-    assert not host._wait_on("c", "a")  # a still waits for c: c waiting for a closes a cycle
-    host._stop_waiting("a", "c")
-    assert host._wait_on("c", "a")
 
 
 def test_two_holds_on_one_agent_stay_busy_until_both_leave() -> None:
@@ -630,9 +674,9 @@ def test_two_holds_on_one_agent_stay_busy_until_both_leave() -> None:
     host._enter(key)
     host._enter(key)
     host._leave(key)
-    assert key in host._inflight
+    assert (*key, "") in host._inflight
     host._leave(key)
-    assert key not in host._inflight
+    assert (*key, "") not in host._inflight
 
 
 def test_the_event_log_is_bounded() -> None:
@@ -649,31 +693,6 @@ def test_inject_without_a_steer_path_keeps_the_message() -> None:
     host.put(_env(fields={"intent": "inform"}))
     assert host.counts.dropped == 0 and host.counts.pending == 1
     assert [item.envelope.id for item in host.mailbox.queue.pending("s1", agent_id="b")] == ["1"]
-
-
-def test_a_call_to_an_agent_on_the_wait_path_is_refused_across_hosts() -> None:
-    """The path rides on the message, so a receiver in another process refuses a call that could never be answered."""
-    host = ReceiveHost(SessionTurnMailbox())
-    host.bind("a", "s1", lambda text: text)
-    with pytest.raises(AgentCommError, match="circular wait"):
-        host.put(_env(sender="c", recipient="a", fields={"intent": "task"}, wait_path=("a", "b", "c")))
-    assert host.counts.refused == 1
-
-
-def test_a_turn_binds_the_wait_path_for_its_own_sends() -> None:
-    from mas.library.standard.lib.comm.message import message_envelope
-
-    host = ReceiveHost(SessionTurnMailbox())
-    seen: list[tuple[str, ...]] = []
-
-    def run_b(text: str) -> str:
-        env, _ = message_envelope(sender="b", recipient="c", body="x", session="s1")
-        seen.append(env.wait_path)
-        return text
-
-    host.bind("b", "s1", run_b)
-    host.put(_env(sender="a", recipient="b", fields={"intent": "task"}, wait_path=("a",)))
-    assert seen == [("a", "b")]
 
 
 def test_a_foreign_session_is_refused_by_a_bound_host() -> None:
@@ -793,16 +812,6 @@ def replace_headers(env: Envelope) -> Envelope:
     return replace(env, sender="a", recipient="b")
 
 
-def test_a_chain_of_messages_each_started_by_the_last_is_cut() -> None:
-    from mas.library.standard.plugins.receive_api.inbox import Inbox
-
-    host = ReceiveHost(SessionTurnMailbox(), plugin=Inbox(max_chain=3))
-    host.bind("b", "s1", lambda text: text)
-    with pytest.raises(AgentCommError, match="longer than 3 turns"):
-        host.put(_env(recipient="b", fields={"intent": "publish"}, wait_path=("x", "y", "z")))
-    assert host.put(_env(id="2", recipient="b", fields={"intent": "publish"}, wait_path=("x", "y")))
-
-
 def test_host_decisions_are_transport_events_when_observability_is_on() -> None:
     from mas.library.standard.plugins.receive_api.on_delegation import OnDelegation
     from mas.runtime.transport import emit
@@ -876,3 +885,74 @@ def test_a_failed_inbox_turn_followed_by_a_good_one_does_not_fail_the_run() -> N
     _wait_runs(runs, 2)
     assert host.wait_quiet(1.0) is True
     host.close()
+
+
+def test_two_contexts_of_one_agent_run_side_by_side() -> None:
+    """An agent runs one turn per context id: two contexts need no turn of the other to end first."""
+    host = ReceiveHost(SessionTurnMailbox())
+    both = threading.Barrier(2, timeout=3)
+    host.bind("b", "s1", lambda text: (both.wait(), text)[1])
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(host.put, _env(id="1", recipient="b", body="one"), context_id="ctx-1")
+        second = pool.submit(host.put, _env(id="2", recipient="b", body="two"), context_id="ctx-2")
+        assert (first.result(timeout=5), second.result(timeout=5)) == ("one", "two")
+
+
+def test_a_second_message_in_the_same_context_waits_for_the_first() -> None:
+    host = ReceiveHost(SessionTurnMailbox())
+    running = 0
+    most = 0
+    guard = threading.Lock()
+
+    def run(text: str) -> str:
+        nonlocal running, most
+        with guard:
+            running += 1
+            most = max(most, running)
+        time.sleep(0.15)
+        with guard:
+            running -= 1
+        return text
+
+    host.bind("b", "s1", run)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [
+            pool.submit(host.put, _env(id=str(n), sender=f"s{n}", recipient="b", body=str(n)), context_id="ctx-1")
+            for n in range(2)
+        ]
+        assert sorted(f.result(timeout=5) for f in futures) == ["0", "1"]
+    assert most == 1
+
+
+def test_a_delegation_that_comes_back_to_its_starter_runs_in_a_new_context() -> None:
+    """a delegates to b and waits; b delegates back to a. The call lands in another context of a, so it runs."""
+    hosts = {name: ReceiveHost(SessionTurnMailbox()) for name in ("a", "b")}
+
+    def run_a(text: str) -> str:
+        if text == "go":
+            with hosts["a"].waiting_on_call("a", "s1", ""):
+                return hosts["b"].put(_env(id="1", sender="a", recipient="b", body="work"), context_id="ctx-ab")
+        return f"a answers {text}"
+
+    def run_b(text: str) -> str:
+        with hosts["b"].waiting_on_call("b", "s1", "ctx-ab"):
+            return hosts["a"].put(
+                _env(id="2", sender="b", recipient="a", body="question", fields={"intent": "task"}),
+                context_id="ctx-ba",
+            )
+
+    hosts["a"].bind("a", "s1", run_a)
+    hosts["b"].bind("b", "s1", run_b)
+    assert hosts["a"].put(_env(id="u", sender="user", recipient="a", body="go", fields={"intent": "task"})) == (
+        "a answers question"
+    )
+
+
+def test_a_call_back_into_the_waiting_context_is_declined() -> None:
+    host = ReceiveHost(SessionTurnMailbox())
+    host.bind("a", "s1", lambda text: text)
+    with host.waiting_on_call("a", "s1", "ctx-1"):
+        with pytest.raises(AgentCommError, match="busy waiting"):
+            host.put(_env(id="1", sender="b", recipient="a", fields={"intent": "task"}), context_id="ctx-1")
+        # another context of the same agent is not the one that waits
+        assert host.put(_env(id="2", sender="b", recipient="a", fields={"intent": "task"}), context_id="ctx-2") == "hi"

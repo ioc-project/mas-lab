@@ -506,6 +506,42 @@ def prepare_delegation_entry_session(
         peers=peers or None,
         answers=materialized.stack_handles.answer,
     )
+    from mas.ctl.executor.subagent_spawner import wire_subagent_spawning
+
+    pool = materialized.stack_handles.contexts
+    pool.claim(entry_id, "")  # the user's turns run on the instance the run built, in the default context
+
+    def wire_context(child: Any, _agent_id: str = entry_id) -> None:
+        """Give another context of the entry agent what the first has: delegation, peers, subagents."""
+        child_engine = getattr(getattr(child, "driver", None), "engine", None)
+        wire_entry_engine_delegation(
+            child_engine,
+            enriched,
+            entry_manifest_dir,
+            comm=comms.comm_for(_agent_id),
+            entry_agent_id=_agent_id,
+            mas_config=compose.mas_config,
+            mas_base_dir=materialized.mas_base_dir,
+            routes=comms.chain_routes.get(_agent_id),
+            peers=peers or None,
+            answers=materialized.stack_handles.answer,
+        )
+        wire_subagent_spawning(
+            child_engine,
+            materialized=materialized.materialized,
+            manifest=enriched,
+            manifest_dir=entry_manifest_dir,
+            parent_agent_id=_agent_id,
+            session_id=resolved_session_id,
+            working_memory_registry=working_memory_registry,
+            display=display,
+            verbose=verbose,
+            flavour_spec=compose.bind.flavour_spec,
+            parent_spec=compose.mas_config,
+            entry_id=entry_id,
+        )
+
+    pool.wiring(entry_id, wire_context)
     # the entry agent has a receive API too: a message sent back to it starts a turn
     _bind_receive(
         materialized,
@@ -516,7 +552,6 @@ def prepare_delegation_entry_session(
         comm=comms.comm_for(entry_id),
         routes=comms.chain_routes.get(entry_id),
     )
-    from mas.ctl.executor.subagent_spawner import wire_subagent_spawning
 
     def deliver(recipient: str, sender: str, text: str) -> None:
         """A background subagent's answer: a ``publish`` in the parent's inbox."""
@@ -730,6 +765,44 @@ def wire_peer_delegation(
             peers=peers,
             answers=materialized.stack_handles.answer,
         )
+
+        def wire_context(
+            child: Any,
+            _agent_id: str = agent_id,
+            _enriched: dict[str, Any] = enriched,
+            _dir: Any = manifest_dir,
+            _peers: list[str] = peers,
+        ) -> None:
+            """Give another context of this agent what the first has: delegation, peers, subagents."""
+            child_engine = getattr(getattr(child, "driver", None), "engine", None)
+            wire_entry_engine_delegation(
+                child_engine,
+                _enriched,
+                _dir,
+                comm=comms.comm_for(_agent_id),
+                entry_agent_id=_agent_id,
+                mas_config=compose.mas_config,
+                mas_base_dir=materialized.mas_base_dir,
+                routes=routes_for(_agent_id),
+                peers=_peers,
+                answers=materialized.stack_handles.answer,
+            )
+            wire_subagent_spawning(
+                child_engine,
+                materialized=materialized.materialized,
+                manifest=_enriched,
+                manifest_dir=_dir,
+                parent_agent_id=_agent_id,
+                session_id=session_id,
+                working_memory_registry=working_memory_registry,
+                display=display,
+                verbose=verbose,
+                flavour_spec=compose.bind.flavour_spec,
+                parent_spec=compose.mas_config,
+                entry_id=entry_id,
+            )
+
+        materialized.stack_handles.contexts.wiring(agent_id, wire_context)
         wired.add(agent_id)
         newly_wired.append(agent_id)
     return newly_wired
@@ -796,9 +869,11 @@ def make_workflow_send(
                 to_agent=agent_id,
                 intent=InvokeEngineIo(correlation_id=state["correlation_id"], op="TRANSPORT_MSG"),
             )
-        instance = materialized.instances.get(agent_id)
-        if instance is None:
+        base = materialized.instances.get(agent_id)
+        if base is None:
             raise KeyError(f"agent {agent_id!r} not materialized (have: {list(materialized.instances)})")
+        # one instance per context id: the contexts of an agent run side by side, a context one turn at a time
+        instance = handles.contexts.instance(agent_id, context_id, base) if handles is not None else base
         if hasattr(instance.driver, "agent_id"):
             instance.driver.agent_id = agent_id
         memory_key = context_id or state["session_id"]
@@ -821,8 +896,10 @@ def make_workflow_send(
                 trace=getattr(base, "_trace", False),
             )
         caller_agent_id = from_agent if parent_call_id and from_agent and from_agent != agent_id else ""
-        controllers: dict[str, Any] = state["controllers"]
-        controller = controllers.get(agent_id)
+        controllers: dict[Any, Any] = state["controllers"]
+        # an agent that cannot be rebuilt keeps one controller for all its contexts
+        slot = (agent_id, context_id) if instance is not base or handles is None else agent_id
+        controller = controllers.get(slot)
         if controller is None:
             controller = SessionController(
                 instance=instance,
@@ -832,6 +909,7 @@ def make_workflow_send(
                 config=ConversationConfig(single_turn=True),
                 session_id=state["session_id"],
                 working_memory_key=memory_key,
+                context_id=context_id,
                 working_memory_registry=state["working_memory_registry"],
                 caller_agent_id=caller_agent_id,
                 trace=trace,
@@ -840,10 +918,11 @@ def make_workflow_send(
                 trace_summary=trace_summary,
                 trace_color=trace_color,
             )
-            controllers[agent_id] = controller
+            controllers[slot] = controller
         else:
             controller.caller_agent_id = caller_agent_id
             controller.working_memory_key = memory_key
+            controller.context_id = context_id
             controller.display = sub_display
         # What the link received is what the turn starts from: sender, intent and id come from the item the
         # inbox host bound, never from the text.

@@ -60,7 +60,6 @@ def inbound_envelope(
     context_id: str = "",
     session: str = "",
     fields: Mapping[str, str] | None = None,
-    wait_path: tuple[str, ...] = (),
     headers: dict[str, str] | None = None,
 ) -> Envelope:
     """A received request, as the envelope a transport hands to its inbound chain."""
@@ -75,7 +74,6 @@ def inbound_envelope(
             "context_id": context_id,
             "session": session,
             "fields": dict(fields or {}),
-            "wait_path": list(wait_path),
         },
     )
 
