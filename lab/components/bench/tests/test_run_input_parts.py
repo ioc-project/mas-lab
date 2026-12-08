@@ -183,3 +183,37 @@ def test_deprecated_role_content_keeps_a_part_list():
     run = load_run_input({"id": "legacy", "inputs": {"user": [{"role": "user", "content": parts}]}})
     assert run.user[0]["content"] == parts
     assert isinstance(run.user[0]["content"], list)
+
+
+def test_a_dataset_item_keeps_its_media_bytes_when_it_is_loaded_again(tmp_path: Path):
+    """A benchmark turns the item into a plain dict (digests only) and loads its input again."""
+    _png(tmp_path, "a.png", b"\x89PNG-bytes")
+    first = load_run_input(
+        {"id": "t", "inputs": {"user": {"parts": [{"text": "x"}, {"image": {"ref": "a.png"}}]}}}, base_path=tmp_path
+    )
+    again = load_run_input({"id": "t", **run_input_to_dict(first)})
+    assert again.media_blobs == first.media_blobs and again.media_blobs
+
+
+def test_media_bytes_survive_the_trip_to_a_worker(tmp_path: Path):
+    from mas.lab.benchmark.schedule.run_batch.workers import run_input_from_payload, run_input_payload
+
+    _png(tmp_path, "b.png", b"\x89PNG-other")
+    run = load_run_input(
+        {"id": "t", "inputs": {"user": {"parts": [{"text": "x"}, {"image": {"ref": "b.png"}}]}}}, base_path=tmp_path
+    )
+    payload = run_input_payload(run)
+    assert all(isinstance(v, str) for v in payload["media_blobs"].values())
+    assert run_input_from_payload(payload).media_blobs == run.media_blobs
+
+
+def test_the_blob_registry_drops_the_oldest_bytes_past_its_limit(monkeypatch):
+    from mas.lab import inputs
+
+    monkeypatch.setattr(inputs, "_MEDIA_BLOBS_LIMIT", 10)
+    inputs._MEDIA_BLOBS.clear()
+    inputs._remember_blob("a", b"12345")
+    inputs._remember_blob("b", b"12345")
+    inputs._remember_blob("c", b"12345")
+    assert list(inputs._MEDIA_BLOBS) == ["b", "c"]
+    inputs._MEDIA_BLOBS.clear()

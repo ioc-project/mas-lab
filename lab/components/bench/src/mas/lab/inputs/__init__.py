@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -62,6 +64,37 @@ def _part_file(slot: Any, *, base_path: Optional[Path], where: str) -> Path:
         raise FileNotFoundError(f"{where}: {exc}") from exc
 
 
+# Bytes of media files read in this process, by sha256, oldest dropped first once the total passes the limit.
+# A dataset item is turned into a plain dict (parts hold the digest only) before a run asks for its input again,
+# so the bytes are found here.
+_MEDIA_BLOBS_LIMIT = 256 * 1024 * 1024
+_MEDIA_BLOBS: OrderedDict[str, bytes] = OrderedDict()
+_MEDIA_BLOBS_LOCK = threading.Lock()
+
+
+def _remember_blob(digest: str, data: bytes) -> None:
+    with _MEDIA_BLOBS_LOCK:
+        _MEDIA_BLOBS[digest] = data
+        _MEDIA_BLOBS.move_to_end(digest)
+        total = sum(len(item) for item in _MEDIA_BLOBS.values())
+        while total > _MEDIA_BLOBS_LIMIT and len(_MEDIA_BLOBS) > 1:
+            _, dropped = _MEDIA_BLOBS.popitem(last=False)
+            total -= len(dropped)
+
+
+def _adopt_blobs(messages: list[dict[str, Any]], blobs: dict[str, bytes]) -> None:
+    """Add the bytes of the media parts already resolved in *messages* (found by digest) to *blobs*."""
+    from mas.runtime.contracts.content_types import media_parts
+
+    for msg in messages:
+        for part in media_parts(msg.get("content")):
+            digest = str(part.get("sha256") or "")
+            with _MEDIA_BLOBS_LOCK:
+                data = _MEDIA_BLOBS.get(digest)
+            if data is not None:
+                blobs.setdefault(digest, data)
+
+
 def _load_parts_turn(
     value: dict[str, Any],
     *,
@@ -90,6 +123,7 @@ def _load_parts_turn(
         data = path.read_bytes()
         digest = hashlib.sha256(data).hexdigest()
         blobs[digest] = data
+        _remember_blob(digest, data)
         parts_out.append(
             ContentPart.media_part(
                 type=kind,
@@ -307,6 +341,7 @@ def load_run_input(
         where=item_where,
         blobs=blobs,
     )
+    _adopt_blobs(user + hitl, blobs)
     user, hitl, dialogue = _compose_dialogue(user, hitl)
     if not user:
         user = [{"role": "user", "content": ""}]

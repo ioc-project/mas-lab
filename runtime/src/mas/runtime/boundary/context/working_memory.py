@@ -198,6 +198,12 @@ class WorkingMemoryStore:
 
             chunk = take_pending_chunk_meta(ctx, call_id) or None
         stored = content if isinstance(content, (str, list)) else ("" if content is None else str(content))
+        if ctx is not None and isinstance(stored, str):
+            from mas.runtime.boundary.context.tool_media import take_pending_tool_media
+
+            media = take_pending_tool_media(ctx, call_id)
+            if media:
+                stored = [{"type": "text", "text": stored}, *media]
         self.record_tool_result(call_id=call_id, content=stored, chunk=chunk, is_error=is_error)
         self.mark_synced(cid)
         return call_id

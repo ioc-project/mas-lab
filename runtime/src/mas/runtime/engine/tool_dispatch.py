@@ -81,14 +81,19 @@ class _DelegationEngineTool:
         )
 
 
-def format_tool_result(result: Any, *, ctx: Any = None, call_id: str = "") -> str:
+def format_tool_result(result: Any, *, ctx: Any = None, call_id: str = "", media_store: Any = None) -> str:
     """Format tool result as string for LLM consumption.
 
     A ``chunk`` key on a dict result is generic archive metadata — it is
-    stashed on ``ctx`` and omitted from the model-facing JSON.
+    stashed on ``ctx`` and omitted from the model-facing JSON. A ``media`` key
+    is moved into the media store and stashed the same way (see ``tool_media``).
     """
     from mas.runtime.boundary.context.chunk_meta import pop_tool_chunk, stash_pending_chunk_meta
+    from mas.runtime.boundary.context.tool_media import pop_tool_media, stash_pending_tool_media
 
+    result, media = pop_tool_media(result, media_store)
+    if ctx is not None and media:
+        stash_pending_tool_media(ctx, call_id, media)
     payload, meta = pop_tool_chunk(result)
     if ctx is not None and meta:
         stash_pending_chunk_meta(ctx, call_id, meta)
@@ -135,6 +140,7 @@ async def _acall_provider(
     ctx: Any,
     user: str,
     caller_call_id: str,
+    media_store: Any = None,
 ) -> str:
     from mas.runtime.contracts.tool_contract import invoke_call_tool
 
@@ -160,7 +166,7 @@ async def _acall_provider(
             )
     except (ManifestToolLoadError, UnclaimedToolError, ExplicitToolUnavailableError) as exc:
         raise ToolExecutionError(str(exc)) from exc
-    return format_tool_result(result, ctx=ctx, call_id=caller_call_id)
+    return format_tool_result(result, ctx=ctx, call_id=caller_call_id, media_store=media_store)
 
 
 async def aexecute_engine_tool(
@@ -176,6 +182,7 @@ async def aexecute_engine_tool(
     caller_call_id: str = "",
     sandbox: Any = None,
     placement: Any | None = None,
+    media_store: Any = None,
 ) -> str:
     """Async twin of :func:`execute_engine_tool`.
 
@@ -208,6 +215,7 @@ async def aexecute_engine_tool(
                 correlation_id=correlation_id,
                 caller_call_id=caller_call_id,
                 sandbox=sandbox,
+                media_store=media_store,
             )
         finally:
             unbind_placement(token)
@@ -237,7 +245,9 @@ async def aexecute_engine_tool(
                         correlation_id=correlation_id,
                         caller_call_id=caller_call_id,
                     )
-                return format_tool_result("" if result is None else result, ctx=ctx, call_id=caller_call_id)
+                return format_tool_result(
+                    "" if result is None else result, ctx=ctx, call_id=caller_call_id, media_store=media_store
+                )
         if tool_provider is None:
             raise ToolExecutionError(f"No manifest tool provider configured; cannot execute {tool!r}")
         return await _acall_provider(
@@ -247,6 +257,7 @@ async def aexecute_engine_tool(
             ctx=ctx,
             user=user,
             caller_call_id=caller_call_id,
+            media_store=media_store,
         )
 
     try:

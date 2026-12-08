@@ -302,14 +302,14 @@ def check_messages_modalities(
     *,
     catalog: Any | None = None,
 ) -> None:
-    """Refuse media the catalog does not list. Media is only accepted on user turns."""
+    """Refuse media the catalog does not list. Media is accepted on user turns and on tool results."""
     for message in messages:
         content = message.get("content")
         role = str(message.get("role") or "")
-        if has_media(content) and role != "user":
+        if has_media(content) and role not in ("user", "tool"):
             modality = part_modality(media_parts(content)[0])
             raise ModalityNotSupported(
-                f"media is only accepted on user turns, not {role or 'empty'}",
+                f"media is only accepted on user turns and tool results, not {role or 'empty'}",
                 model=model,
                 modality=modality,
             )

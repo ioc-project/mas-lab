@@ -17,6 +17,8 @@ from mas.runtime.contracts.content_types import (
     ModalityNotSupported,
     as_part_dict,
     has_media,
+    media_parts,
+    text_of,
 )
 
 _FOREIGN_MESSAGE_KEYS = ("provider_state", "is_error")
@@ -126,21 +128,63 @@ def wire_chat_messages(
     *,
     layer: str = "openai",
 ) -> list[dict[str, Any]]:
-    """Drop foreign keys; map media parts. Text-only messages keep the same objects."""
+    """Drop foreign keys; map media parts. Text-only messages keep the same objects.
+
+    Chat completions allow images on user messages only. Images a tool returned are therefore sent in one
+    user message placed right after the run of tool messages they belong to; the tool message keeps its text.
+    """
     out: list[dict[str, Any]] = []
+    held: list[tuple[str, list[dict[str, Any]]]] = []  # (tool call id, media parts) of the tool messages just written
+
+    def flush() -> None:
+        if not held:
+            return
+        wired: list[dict[str, Any]] = []
+        for call_id, parts in held:
+            wired.append(
+                {
+                    "type": "text",
+                    "text": f"Images returned by tool call {call_id}:"
+                    if call_id
+                    else "Images returned by a tool call:",
+                }
+            )
+            wired.extend(chat_completions_part(part, media_store, layer=layer) for part in parts)
+        out.append({"role": "user", "content": wired})
+        held.clear()
+
     for message in messages:
         cleaned = (
             {k: v for k, v in message.items() if k not in _FOREIGN_MESSAGE_KEYS}
             if any(k in message for k in _FOREIGN_MESSAGE_KEYS)
             else message
         )
-        if not has_media(cleaned.get("content")):
+        if cleaned.get("role") != "tool":
+            flush()
+        content = cleaned.get("content")
+        if not has_media(content):
             out.append(cleaned)
             continue
+        if cleaned.get("role") == "tool":
+            wired_tool = dict(cleaned)
+            wired_tool["content"] = text_of(content) or "(the tool returned an image, shown below)"
+            out.append(wired_tool)
+            held.append((str(cleaned.get("tool_call_id") or ""), media_parts(content)))
+            continue
         wired = dict(cleaned)
-        wired["content"] = chat_completions_content(cleaned.get("content"), media_store, layer=layer)
+        wired["content"] = chat_completions_content(content, media_store, layer=layer)
         out.append(wired)
+    flush()
     return out
+
+
+def refuse_tool_media(messages: list[dict[str, Any]], *, layer: str) -> None:
+    """For a layer that cannot carry images inside a tool result: refuse them, loudly and before the call."""
+    for message in messages:
+        if message.get("role") == "tool" and has_media(message.get("content")):
+            raise ModalityNotSupported(
+                f"{layer} does not carry images returned by a tool", layer=layer, modality="image"
+            )
 
 
 def openresponses_user_parts(
@@ -303,5 +347,6 @@ __all__ = [
     "media_bytes",
     "openresponses_text",
     "openresponses_user_parts",
+    "refuse_tool_media",
     "wire_chat_messages",
 ]

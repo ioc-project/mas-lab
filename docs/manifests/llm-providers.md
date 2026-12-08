@@ -22,7 +22,7 @@ A test checks this table against `library.yaml`.
 | `structured_output` | `response_format` reaches the provider, so it constrains the answer |
 | `prompt_cache` | The layer places provider cache markers ([llm-prompt-cache.md](llm-prompt-cache.md)) |
 | `thinking` | The portable `reasoning` block is mapped to the provider's thinking controls |
-| `media` | Image and PDF file parts are mapped on the wire. Media is accepted on user turns only |
+| `media` | Image and PDF file parts are mapped on the wire. Media is accepted on user turns and, on chat completions and Anthropic, on tool results |
 
 | Provider | tools | streaming | structured_output | prompt_cache | thinking | media |
 |----------|-------|-----------|-------------------|--------------|----------|-------|

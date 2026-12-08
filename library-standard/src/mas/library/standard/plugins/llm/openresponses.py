@@ -25,7 +25,7 @@ from mas.library.standard.plugins.llm.http_protocol import (
     prompt_cache_retention_wire,
     sampling_value,
 )
-from mas.library.standard.plugins.llm.media import openresponses_text, openresponses_user_parts
+from mas.library.standard.plugins.llm.media import openresponses_text, openresponses_user_parts, refuse_tool_media
 from mas.library.standard.plugins.llm.structured import apply_structured_result, schema_from_format
 from mas.library.standard.plugins.llm.thinking import thinking_off, wants_thinking
 from mas.runtime.contracts.content_types import MediaStore, has_media
@@ -205,6 +205,7 @@ def _input_items(
     media_store: MediaStore | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
     """``(instructions, input items)`` for the history: system turns become ``instructions``."""
+    refuse_tool_media(messages, layer="openresponses")
     system_parts: list[str] = []
     items: list[dict[str, Any]] = []
     for raw in messages:

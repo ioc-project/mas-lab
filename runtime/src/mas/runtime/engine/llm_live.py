@@ -197,6 +197,8 @@ class LiveLlmEngine(Lifecycle):
     engine_tool_contracts: tuple[Any, ...] = ()
     delegation_peer_descriptions: dict[str, str] | None = None
     tool_provider: Any | None = None
+    # Where bytes of media a tool returns are written (the host's store; None refuses tool media).
+    media_store: Any | None = None
     llm_provider: Any | None = None
     kernel_config: Any | None = field(default=None, repr=False)
     _pending_tool: str = field(default="", init=False)
@@ -582,6 +584,7 @@ class LiveLlmEngine(Lifecycle):
                 correlation_id=io.correlation_id,
                 caller_call_id=io.call_id,
                 placement=self.tool_placement,
+                media_store=self.media_store,
             )
             return EngineIoReturn(
                 correlation_id=io.correlation_id,
