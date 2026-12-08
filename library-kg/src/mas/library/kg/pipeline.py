@@ -9,6 +9,8 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Sequence
 
+from mas.runtime.registry import import_late
+
 from mas.library.kg.artifact import KGArtifact
 from mas.library.kg.core.event_mappings import parse_categories
 from mas.library.kg.core.graph_builder import (
@@ -227,6 +229,7 @@ def build_kg_from_otel_spans(
     spans are reshaped mechanically; dispatch and handlers live in ``norm``,
     and its graph is returned untouched (``norm`` maps every span it is given).
     """
+    import_late("mas.library.kg.observability.otel_via_norm")
     from mas.library.kg.observability.otel_via_norm import detect_span_shape, normalize_otel
 
     try:
@@ -319,6 +322,7 @@ def normalize(raw_input: Any) -> tuple[list, list]:
         return [], []
     sample = records[0]
     if _looks_like_otel(sample):
+        import_late("mas.library.kg.observability.otel_via_norm")
         from mas.library.kg.observability.otel_via_norm import normalize_otel
 
         return normalize_otel(records)

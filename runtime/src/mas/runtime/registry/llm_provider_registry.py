@@ -519,18 +519,6 @@ class LLMProviderRegistry(Lifecycle):
         return await self.provider_for(model).achat_completion(model=model, **kwargs)
 
 
-def enforce_llm_provider_async_contract(reg: Any) -> None:
-    """Fail plugin load if any ``llm_provider`` class has no completion method."""
-    from mas.runtime.registry import PluginUnavailable
-
-    for entry in reg.get_by_category("llm_provider"):
-        try:
-            info = entry.resolve()
-        except PluginUnavailable:
-            continue
-        require_achat_completion(info.load_class(), name=entry.urn)
-
-
 def llm_providers_from_manifest(
     manifest: dict[str, Any] | None,
     *,

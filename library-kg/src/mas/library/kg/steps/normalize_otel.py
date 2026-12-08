@@ -8,6 +8,8 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from mas.runtime.registry import import_late
+
 from mas.library.kg.artifact import KGArtifact
 from mas.library.kg.exceptions import OtelFormatError
 
@@ -40,7 +42,10 @@ def run_normalize_otel(
         :class:`KGArtifact` carrying the normalised KG and metadata keys
         ``otel_format`` and ``otel_spans``.
     """
+    import_late("mas.library.kg.observability.helpers")
     from mas.library.kg.observability.helpers import load_spans
+
+    import_late("mas.library.kg.observability.otel_via_norm")
     from mas.library.kg.observability.otel_via_norm import detect_span_shape, normalize_otel
 
     spans_path = Path(spans_path).expanduser().resolve()

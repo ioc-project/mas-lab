@@ -59,6 +59,7 @@ from typing import Any
 
 from mas.lab.benchmark.codecs.base import Codec
 from mas.lab.infra.datastore import DatastoreSpec
+from mas.runtime.registry import import_late
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +119,7 @@ class OtlpOtelCodec(Codec):
     def encode(self, artifact: Any, **opts: Any) -> None:
         import tempfile
 
+        import_late("mas.library.telemetry.collector.otlp")
         from mas.library.telemetry.collector.otlp import push_file
 
         if self.store.uri:
@@ -191,6 +193,7 @@ class ClickHouseOtelCodec(Codec):
         if not session_id and not run_id and not trace_id:
             raise ValueError("ClickHouseOtelCodec.decode: provide session_id, run_id, or trace_id in opts.")
 
+        import_late("mas.library.telemetry.clickhouse_http")
         from mas.library.telemetry.clickhouse_http import fetch_spans
 
         keys = (("trace", trace_id), ("session_attribute", session_id), ("run", run_id))

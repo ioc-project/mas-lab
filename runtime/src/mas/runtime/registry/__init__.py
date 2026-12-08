@@ -9,12 +9,52 @@ import inspect
 import logging
 import sys
 import threading
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 _logger = logging.getLogger(__name__)
+
+
+import_lock = threading.RLock()
+"""One lock around every plugin import. Plugin packages import their siblings in cycles; two threads
+entering a cluster at different modules otherwise wait on each other's per-module locks (``deadlock
+detected by _ModuleLock``). A run imports what its spec names up front (:mod:`mas.ctl.run_imports`) under this
+lock; a plugin reached some other way at run time takes it in :meth:`VariantInfo.load_class`."""
+
+
+def _inside_an_import() -> bool:
+    """True when a module is being executed on this thread, so it holds that module's import lock."""
+    frame = sys._getframe(2)
+    while frame is not None:
+        if frame.f_code.co_filename.startswith("<frozen importlib._bootstrap"):
+            return True
+        frame = frame.f_back
+    return False
+
+
+@contextmanager
+def import_guard() -> Iterator[None]:
+    """Hold :data:`import_lock` while importing plugins, unless this thread is already inside an import.
+
+    A thread that reaches a plugin from a module's own import code holds that module's lock. Waiting for
+    :data:`import_lock` then could wait for a thread that holds it and waits for that module (a lock-order
+    deadlock the import system cannot see), so it imports without the lock, as it did before the lock.
+    """
+    if _inside_an_import():
+        yield
+        return
+    with import_lock:
+        yield
+
+
+def import_late(*modules: str) -> None:
+    """Import non-plugin modules a run reaches late (telemetry, KG handlers), under :func:`import_guard`."""
+    with import_guard():
+        for module in modules:
+            importlib.import_module(module)
 
 
 @dataclass
@@ -30,7 +70,16 @@ class VariantInfo:
     them, when installed, with the plugin so no two run threads first-import them together."""
 
     def load_class(self) -> type:
-        mod = importlib.import_module(self.module)
+        """Import the plugin module (and its ``warm`` modules, when installed) under :data:`import_lock`."""
+        with import_guard():
+            mod = importlib.import_module(self.module)
+            for name in self.warm:
+                if name in sys.modules:
+                    continue
+                try:
+                    importlib.import_module(name)
+                except ImportError:
+                    pass  # an SDK or extra that is not installed is simply absent
         return getattr(mod, self.class_name)
 
     def missing_requires(self) -> list[str]:

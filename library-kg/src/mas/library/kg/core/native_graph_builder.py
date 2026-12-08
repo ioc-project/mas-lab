@@ -46,6 +46,8 @@ import warnings
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+from mas.runtime.registry import import_late
+
 from mas.library.kg.core.event_mappings import skipped_classes
 from mas.library.kg.core.graph_builder import (
     _annotate_one_event,
@@ -483,6 +485,7 @@ class NativeGraphBuilder:
                 return [], []
             event = classified
 
+        import_late("mas.library.kg.observability.native.handlers")
         from mas.library.kg.observability.native.handlers import HANDLERS
 
         run_id = event.get("run_id", "")

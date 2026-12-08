@@ -36,7 +36,7 @@ from mas.lab.controller.ui_stream.ui_trace import (
     write_ui_trace,
 )
 from mas.lab.lab.config.artifact_types import artefact_uri, parse_artefact_uri
-from mas.lab.plots.folds import fold_chat_event, fold_topology_event, topology_from_spec
+from mas.lab.live_folds import fold_chat_event, fold_topology_event, topology_from_spec
 
 
 def test_discover_traces_file_and_lab(tmp_path: Path) -> None:

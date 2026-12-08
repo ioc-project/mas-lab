@@ -22,7 +22,11 @@ class _Refused(yaml.MarkedYAMLError):
     """A construct the manifest loader refuses; ``problem`` is fixed text."""
 
 
-class _ManifestLoader(yaml.SafeLoader):
+# The C parser when PyYAML has it: about ten times faster, the same documents and the same error classes.
+_BaseLoader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+class _ManifestLoader(_BaseLoader):
     """``SafeLoader`` without ``!!set``, ``!!omap`` and ``!!pairs`` (their values sit under no mapping key).
     An unknown tag is refused, as ``SafeLoader`` does. Aliases load; the manifest walker caps their expanded size."""
 
@@ -32,13 +36,13 @@ def _construct_mapping_text_keys(loader: _ManifestLoader, node: yaml.MappingNode
     for key_node, _value_node in node.value:
         if isinstance(key_node, yaml.ScalarNode) and key_node.tag == "tag:yaml.org,2002:bool":
             key_node.tag = "tag:yaml.org,2002:str"
-    return yaml.SafeLoader.construct_mapping(loader, node, deep=deep)
+    return _BaseLoader.construct_mapping(loader, node, deep=deep)
 
 
 _ManifestLoader.construct_mapping = _construct_mapping_text_keys  # type: ignore[method-assign]
 
 
-def _refuse_tag(_loader: yaml.SafeLoader, node: yaml.Node) -> object:
+def _refuse_tag(_loader: _BaseLoader, node: yaml.Node) -> object:
     raise _Refused(problem="YAML tag not allowed", problem_mark=node.start_mark)
 
 

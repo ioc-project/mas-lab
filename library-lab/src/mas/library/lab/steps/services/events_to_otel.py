@@ -2,6 +2,8 @@
 #  SPDX-License-Identifier: Apache-2.0
 from __future__ import annotations
 
+from mas.runtime.registry import import_late
+
 """EventsToOtelStep — offline replay of events.jsonl to OTel SDK spans JSONL."""
 
 import logging  # noqa: E402
@@ -43,14 +45,14 @@ class EventsToOtelStep(PipelineStep):
     ]
 
     async def execute(self, ctx: ExecutionContext) -> StepOutput:
+        import_late("mas.library.telemetry.conversion.exporter")
         from mas.library.telemetry.conversion.exporter import OTEL_AVAILABLE
+
+        import_late("mas.library.telemetry.conversion.replay")
         from mas.library.telemetry.conversion.replay import replay_events_file
 
         if not OTEL_AVAILABLE:
-            raise RuntimeError(
-                "events_to_otel requires the telemetry library's convert extra "
-                "(opentelemetry-sdk)."
-            )
+            raise RuntimeError("events_to_otel requires the telemetry library's convert extra (opentelemetry-sdk).")
 
         config = self.config
         output_name = str(config.get("output_filename", "otel_sdk_spans.jsonl"))
@@ -61,11 +63,10 @@ class EventsToOtelStep(PipelineStep):
         copy_from_replay = bool(config.get("copy_from_replay", False))
         export_layers_cfg = config.get("export_layers")
 
+        import_late("mas.library.telemetry.conversion.layers")
         from mas.library.telemetry.conversion.layers import parse_export_layers
 
-        export_layers = parse_export_layers(
-            export_layers_cfg if isinstance(export_layers_cfg, dict) else config
-        )
+        export_layers = parse_export_layers(export_layers_cfg if isinstance(export_layers_cfg, dict) else config)
 
         from mas.lab.benchmark.pipeline.run_artifacts import (
             resolve_run_artifact,
@@ -77,16 +78,13 @@ class EventsToOtelStep(PipelineStep):
             replay_src = _resolve_replay_otel_path(ctx, self.depends_on, config)
             if replay_src is None:
                 raise FileNotFoundError(
-                    f"Step '{self.name}': copy_from_replay set but no replay "
-                    "otel_path found on dependencies."
+                    f"Step '{self.name}': copy_from_replay set but no replay otel_path found on dependencies."
                 )
 
         run_scoped = bool(run_dir_from_ctx(ctx, config))
         trace_paths = [] if copy_from_replay else _resolve_trace_paths(config, ctx, self.depends_on)
         if not copy_from_replay and not trace_paths:
-            raise FileNotFoundError(
-                f"Step '{self.name}': no events.jsonl found."
-            )
+            raise FileNotFoundError(f"Step '{self.name}': no events.jsonl found.")
 
         output_paths: list[Path] = []
         total_events = 0
@@ -237,6 +235,7 @@ def _events_from_template(ctx: ExecutionContext, config: dict[str, Any]) -> Path
 
 
 def _discover_traces(root: Path) -> list[Path]:
+    import_late("mas.library.kg.observability.helpers")
     from mas.library.kg.observability.helpers import TRACE_CACHE_ROOT
 
     traces: list[Path] = []

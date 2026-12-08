@@ -43,9 +43,9 @@ def default_control_dir() -> Path:
         seen.add(resolved)
         try:
             resolved.mkdir(parents=True, exist_ok=True)
-            probe = resolved / ".writable"
-            probe.write_text("", encoding="utf-8")
-            probe.unlink()
+            # A name of its own: two processes probing one folder at once must not unlink each other's file.
+            with tempfile.NamedTemporaryFile(dir=resolved, prefix=".writable-"):
+                pass
             return resolved
         except OSError as exc:
             last_error = exc

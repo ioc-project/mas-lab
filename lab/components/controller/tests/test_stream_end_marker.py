@@ -10,7 +10,7 @@ from mas.lab.controller.ui_stream.bus import EventBus
 from mas.lab.controller.ui_stream.ingest import NativeIngest
 from mas.lab.controller.ui_stream.metrics import MetricsStore
 from mas.lab.controller.ui_stream.refs import DataSourceRef
-from mas.lab.plots.folds import fold_chat_event, fold_records
+from mas.lab.live_folds import fold_chat_event, fold_records
 
 REF = DataSourceRef(scenario="s", test="t", run="r1")
 

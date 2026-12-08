@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from mas.lab.plots.folds import _HUB_HINTS, _HUB_TOOLS, _SKIP_ENTRY, pick_entry
+from mas.lab.live_folds import _HUB_HINTS, _HUB_TOOLS, _SKIP_ENTRY, pick_entry
 from mas.runtime.boundary.delegation.policy import parse_delegate_tool_name
 
 
