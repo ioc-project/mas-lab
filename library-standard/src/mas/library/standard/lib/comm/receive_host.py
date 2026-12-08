@@ -381,6 +381,8 @@ class ReceiveHost(Stateful):
         self._stop = threading.Event()
         self.events: deque[InboxEvent] = deque(maxlen=EVENT_LIMIT)
         self.counts = InboxCounts()
+        # agent -> its last failed inbox turn, until a later turn of it succeeds
+        self._failed_turns: dict[str, BaseException] = {}
         self._lock = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
         self.state = InboxState(host=self)
@@ -603,18 +605,27 @@ class ReceiveHost(Stateful):
         if not self._async_agents():
             if self.quiet():
                 self._mark_quiet()
+            self.raise_unrecovered()
             return True
         deadline = time.monotonic() + max(0.0, float(timeout_s))
         while time.monotonic() < deadline:
             if self._async_idle():
                 self._mark_quiet()
+                self.raise_unrecovered()
                 return True
             time.sleep(0.05)
         idle = self._async_idle()
         if idle:
             self._mark_quiet()
+            self.raise_unrecovered()
             return True
         raise AgentCommError("inbox did not drain")
+
+    def raise_unrecovered(self) -> None:
+        """A failed inbox turn nobody recovered from (no later turn of that agent worked) fails the run."""
+        if self._failed_turns:
+            agent, exc = next(iter(self._failed_turns.items()))
+            raise AgentCommError(f"inbox turn of {agent} failed and was not recovered: {exc}")
 
     def _mark_quiet(self) -> None:
         if self.events and self.events[-1].kind == "run.quiet":
@@ -921,9 +932,11 @@ class ReceiveHost(Stateful):
                 for env in batch:
                     self.counts.delivered += 1
                     self._event("deliver", env)
-            except Exception:
+                self._failed_turns.pop(agent_id, None)  # a later turn that works: the sender or the agent recovered
+            except Exception as exc:
                 # a failed turn is one refused batch; the worker stays alive for the next message
                 logger.exception("inbox turn of %s failed", agent_id)
+                self._failed_turns[agent_id] = exc
                 for env in batch:
                     self.counts.refused += 1
                     self._event("refuse", env)

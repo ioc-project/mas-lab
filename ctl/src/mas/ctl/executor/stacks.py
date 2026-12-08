@@ -120,12 +120,13 @@ class ChainHandles(Mapping[str, StackHandle]):
         """
         for _ in range(8):
             hosts = list(self.hosts.values())
-            if all(getattr(host, "quiet", lambda: True)() for host in hosts):
-                return
-            for host in hosts:
+            idle = all(getattr(host, "quiet", lambda: True)() for host in hosts)
+            for host in hosts:  # an idle host still says whether a turn of it failed and nobody recovered
                 waiter = getattr(host, "wait_quiet", None)
                 if callable(waiter):
                     waiter()
+            if idle:
+                return
 
     def __getitem__(self, name: str) -> StackHandle:
         return self._handles[name]

@@ -827,3 +827,52 @@ def test_host_decisions_are_transport_events_when_observability_is_on() -> None:
     kinds = [(e.kind, e.protocol, e.attributes["source"], e.attributes["target"]) for e in seen]  # type: ignore[attr-defined]
     assert ("transport.message.sent", "local", "a", "b") in kinds
     assert any(k[0] == "transport.message.completed" for k in kinds)
+
+
+def _failing_inbox_host(runs: list[str], fail_first: bool) -> tuple[ReceiveHost, list[Envelope]]:
+    from mas.library.standard.plugins.receive_api.inbox import Inbox
+
+    told: list[Envelope] = []
+
+    def run(text: str) -> str:
+        runs.append(text)
+        if fail_first and len(runs) == 1:
+            raise RuntimeError("boom")
+        if not fail_first:
+            raise RuntimeError("boom")
+        return "ok"
+
+    host = ReceiveHost(SessionTurnMailbox(), plugin=Inbox(), forward=lambda env, **_: told.append(env))
+    host.bind("b", "s1", run)
+    host.start_worker("b", "s1")
+    return host, told
+
+
+def _wait_runs(runs: list[str], n: int) -> None:
+    deadline = time.time() + 2
+    while len(runs) < n and time.time() < deadline:
+        time.sleep(0.02)
+    time.sleep(0.1)
+
+
+def test_a_failed_inbox_turn_nobody_recovered_fails_the_run() -> None:
+    from mas.library.standard.lib.comm.receive_host import AgentCommError
+
+    runs: list[str] = []
+    host, _ = _failing_inbox_host(runs, fail_first=False)
+    host.put(_env(sender="a", recipient="b", body="go", fields={"intent": "publish"}))
+    _wait_runs(runs, 1)
+    with pytest.raises(AgentCommError, match="inbox turn of b failed and was not recovered: boom"):
+        host.wait_quiet(1.0)
+    host.close()
+
+
+def test_a_failed_inbox_turn_followed_by_a_good_one_does_not_fail_the_run() -> None:
+    runs: list[str] = []
+    host, _ = _failing_inbox_host(runs, fail_first=True)
+    host.put(_env(id="m1", sender="a", recipient="b", body="go", fields={"intent": "publish"}))
+    _wait_runs(runs, 1)
+    host.put(_env(id="m2", sender="a", recipient="b", body="again", fields={"intent": "publish"}))
+    _wait_runs(runs, 2)
+    assert host.wait_quiet(1.0) is True
+    host.close()
