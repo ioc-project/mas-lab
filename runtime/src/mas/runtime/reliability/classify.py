@@ -387,6 +387,29 @@ def _request_target(exc: BaseException) -> str:
     return f" ({' '.join(parts)})" if parts else ""
 
 
+_TAGS = re.compile(r"<[^>]*>")
+# A proxy may echo the refused key in its answer: anything shaped like a credential is masked in the reason.
+_CREDENTIAL = re.compile(r"(?i)\b(?:bearer\s+\S+|(?:sk|pk|rk|key|tok|token)[-_][\w-]{4,}|[A-Za-z0-9_-]{32,})")
+_SERVER_SAID_LIMIT = 300
+
+
+def _server_said(exc: BaseException) -> str:
+    """What the server gave as the reason, for the operator: ``: <reason>`` or ''.
+
+    The provider's ``error.message``, or the text of a page a gateway in front of it returned (tags removed), on
+    one line, URLs cut to scheme, host and path, anything shaped like a key masked, at most 300 characters. Only the
+    model call path shows it: its
+    answer is about the call, and a refusal that says nothing is the hardest one to debug."""
+    text = ""
+    with __import__("contextlib").suppress(Exception):
+        text = _extract_api_error_message(getattr(exc, "response", None)) or ""
+    text = " ".join(_TAGS.sub(" ", str(text)).split())
+    if not text:
+        return ""
+    text = _CREDENTIAL.sub("***", shown_urls(text))
+    return f": {text[:_SERVER_SAID_LIMIT]}{'...' if len(text) > _SERVER_SAID_LIMIT else ''}"
+
+
 def classify_llm_http_error(exc: BaseException) -> str:
     """Map transport/HTTP failures to a short, actionable operator message."""
     import httpx
@@ -401,8 +424,9 @@ def classify_llm_http_error(exc: BaseException) -> str:
 
     status = response_status(exc)
     if status is not None:
-        # The body is read to recognise the failure, never copied: a proxy may echo the refused request.
+        # The reason the server gave is shown on this path (see _server_said); the tool path never copies a body.
         shown = f"HTTP {status}"
+        said = _server_said(exc)
         if status in _CONTEXT_LENGTH_STATUS and is_context_length_exceeded(exc):
             return (
                 f"LLM request failed: the prompt does not fit the model context window ({shown}). "
@@ -412,13 +436,13 @@ def classify_llm_http_error(exc: BaseException) -> str:
         target = _request_target(exc)
         if status in (401, 403):
             return (
-                f"LLM request failed: {shown}{target}. "
+                f"LLM request failed: {shown}{target}{said}. "
                 "Check the SecretRef on api_key in your infra manifest, "
                 "and that the endpoint serves this model name (map it under models.mappings of the infra). "
                 "Ensure config.yaml infra_refs selects the correct bundle "
                 "(e.g. standard:llm-proxy vs standard:production)."
             )
-        return f"LLM request failed: {shown}{target}."
+        return f"LLM request failed: {shown}{target}{said}."
 
     if isinstance(exc, ssl.SSLError) or any(marker in str(exc) for marker in _TRANSIENT_MARKERS):
         return (

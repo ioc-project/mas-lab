@@ -200,7 +200,7 @@ async def test_aretrying_request_retries_timeout():
 
 
 @pytest.mark.parametrize("status", [401, 403])
-def test_an_auth_refusal_body_is_not_copied_into_the_failure(status: int) -> None:
+def test_an_auth_refusal_shows_its_reason_but_not_the_key_it_echoes(status: int) -> None:
     """Compatible proxies echo the refused key in the body."""
     canary = "sk-CANARY-4d1e"
     request = httpx.Request("POST", "https://llm.example/v1/chat/completions")
@@ -209,12 +209,13 @@ def test_an_auth_refusal_body_is_not_copied_into_the_failure(status: int) -> Non
     failure = classify_llm_failure(exc)
     assert canary not in str(failure)
     assert canary not in repr(failure.args)
-    assert f"HTTP {status}" in str(failure)
+    assert f"HTTP {status}" in str(failure) and "Invalid API key: ***" in str(failure)
 
 
 @pytest.mark.parametrize("status", [400, 403])
 def test_an_http_failure_names_the_model_and_host_it_was_sent_to(status: int) -> None:
-    """The model name and host come from the request, so a refused alias is visible; the body is still not copied."""
+    """The model name and host come from the request, so a refused alias is visible. The reason is shown and the
+    key it echoes is masked."""
     canary = "sk-CANARY-77aa"
     request = httpx.Request(
         "POST",
@@ -225,7 +226,7 @@ def test_an_http_failure_names_the_model_and_host_it_was_sent_to(status: int) ->
     exc = httpx.HTTPStatusError("refused", request=request, response=response)
     text = str(classify_llm_failure(exc))
     assert f"HTTP {status} (model 'sealqa-model' at llm.example)" in text
-    assert canary not in text and "Q-CANARY" not in text
+    assert canary not in text and "Q-CANARY" not in text and "echo ***" in text
 
 
 def test_an_unsafe_model_value_is_not_shown() -> None:

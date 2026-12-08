@@ -1,0 +1,39 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+"""A refused model call says why: the server's reason, or the page a gateway in front of it returned."""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+from mas.runtime.reliability.classify import classify_llm_http_error
+
+
+def _error(status: int, **body: object) -> httpx.HTTPStatusError:
+    request = httpx.Request("POST", "https://llm.example/v1/chat/completions", json={"model": "azure/gpt-4o"})
+    response = httpx.Response(status, request=request, **body)  # type: ignore[arg-type]
+    return httpx.HTTPStatusError("failed", request=request, response=response)
+
+
+def test_a_gateway_page_is_shown_without_its_tags() -> None:
+    page = "<html><head><title>403 Forbidden</title></head><body><center><h1>403 Forbidden</h1></center></body></html>"
+    text = classify_llm_http_error(_error(403, text=page))
+    assert "HTTP 403 (model 'azure/gpt-4o' at llm.example): 403 Forbidden 403 Forbidden." in text
+    assert "<" not in text
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 429, 500, 503])
+def test_the_provider_reason_is_shown_for_every_status(status: int) -> None:
+    text = classify_llm_http_error(_error(status, json={"error": {"message": "key not allowed to use this model"}}))
+    assert f"HTTP {status}" in text and "key not allowed to use this model" in text
+
+
+def test_a_long_reason_is_cut_and_urls_lose_their_query() -> None:
+    text = classify_llm_http_error(_error(502, text="bad " * 200 + " https://u:pw@x.example/p?key=SECRET"))
+    assert "..." in text and len(text) < 500
+    short = classify_llm_http_error(_error(502, text="see https://u:pw@x.example/p?key=SECRET now"))
+    assert "SECRET" not in short and "pw@" not in short and "https://x.example/p" in short
+
+
+def test_an_empty_body_adds_nothing() -> None:
+    assert classify_llm_http_error(_error(502)).endswith("(model 'azure/gpt-4o' at llm.example).")

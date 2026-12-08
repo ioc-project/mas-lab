@@ -9,6 +9,7 @@ v0.2 release-prep branch after rebasing onto the latest upstream main and
 reconciling the release notes with the code and docs currently on that branch.
 
 ## Unreleased
+- A refused model call says why: the error of a failed LLM request now carries the reason the server gave (its `error.message`, or the text of the page a gateway in front of it returned), on one line, URLs cut, anything shaped like a key masked, at most 300 characters, for every HTTP status. A `403 Forbidden` page from a gateway used to look like a wrong model alias.
 - `mas-lab serve` and a batch start without importing every plugin and every `mas.runtime` / `mas.ctl` module (about 3,300 modules, 13 s warm, up to 87 s loaded). A run imports, on the starting thread before its threads start, only the plugins its spec names plus the slot defaults (`mas.ctl.run_imports`); `mas.runtime.registry.preload` and `mas.ctl.preload` are removed. A plugin reached later takes the same import lock. The registry no longer imports the `llm_provider` classes at load (the completion-method check runs when a provider is used), and the manifest YAML loader uses PyYAML's C parser when present (same documents, same errors); registry load drops from 0.38 s to 0.14 s. The lab CLI no longer imports opentelemetry at start (the telemetry conversion package imports its SDK names on first use). A control-folder probe file no longer collides between parallel processes (it made parallel tutorial tests flaky).
 
 ### Added
