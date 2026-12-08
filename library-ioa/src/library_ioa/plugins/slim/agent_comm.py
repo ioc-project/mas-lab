@@ -31,7 +31,6 @@ from mas.runtime.boundary.agentcomm.protocol import (
     AgentCommError,
     SendContext,
     current_session,
-    current_wait_path,
 )
 
 from library_ioa.plugins.slim.actor import SlimBindingError, binding_failure, raise_clean
@@ -416,7 +415,6 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
                 "context_id": context_id,
                 "session": context.session,
                 "fields": dict(context.fields),
-                "wait_path": list(current_wait_path()),
                 "id": context.message_id or str(uuid.uuid4()),
             }
         ).encode("utf-8")

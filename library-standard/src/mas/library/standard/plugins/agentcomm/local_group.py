@@ -467,7 +467,6 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
             "context_id": context_id,
             "session": env.session,
             "fields": dict(env.fields),
-            "wait_path": list(env.wait_path),
             "id": env.id,
             "sent_at": env.sent_at,
             "recipient": env.recipient,
@@ -498,7 +497,6 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
                 fields=envelope.get("fields") or {},
                 message_id=str(envelope.get("id") or ""),
                 sent_at=float(envelope["sent_at"]) if envelope.get("sent_at") is not None else None,
-                wait_path=tuple(envelope.get("wait_path") or ()),
             )[0]
         )
 
@@ -519,7 +517,6 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
                     fields=envelope.get("fields") or {},
                     message_id=str(envelope.get("id") or ""),
                     sent_at=float(envelope["sent_at"]) if envelope.get("sent_at") is not None else None,
-                    wait_path=tuple(envelope.get("wait_path") or ()),
                 )
                 return await host.aput(
                     env,

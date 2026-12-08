@@ -98,8 +98,8 @@ def test_start_runs_a_turn_in_a_new_context_or_in_the_one_found_by_id(monkeypatc
     monkeypatch.setattr(
         host,
         "_submit",
-        lambda env, plugin, key, cid, call, context: (
-            contexts.append(context) or submit(env, plugin, key, cid, call, context)
+        lambda env, plugin, key, cid, call, context, slot: (
+            contexts.append(context) or submit(env, plugin, key, cid, call, context, slot)
         ),
     )
     assert host.put(_env(id="1"), context_id="minted") == "b:hi"

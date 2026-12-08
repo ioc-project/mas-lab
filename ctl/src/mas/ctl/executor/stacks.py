@@ -10,6 +10,7 @@ from collections.abc import Iterator, Mapping
 from typing import Any
 
 from mas.ctl.compose.models import ResolvedInfra
+from mas.ctl.executor.contexts import ContextPool
 from mas.ctl.infra.identities import (
     agent_chains,
     chain_attachments,
@@ -54,6 +55,7 @@ class ChainHandles(Mapping[str, StackHandle]):
         self._turn_locks_guard = threading.Lock()
         self.turn_wait_s = float(turn_wait_s)
         self.hosts: dict[str, Any] = {}
+        self.contexts = ContextPool()  # the instances of the run by (agent, context id)
         self.run_turn: Any = None
         self.session_id: str = ""
         self.mailbox = UserMailbox()
@@ -141,6 +143,7 @@ class ChainHandles(Mapping[str, StackHandle]):
         self._handles[name] = handle
 
     def close(self) -> None:
+        self.contexts.close()
         handles = list(self._handles.items())
         self._handles.clear()
         hosts = list(self.hosts.values())
@@ -181,7 +184,6 @@ def inbox_turn(host: Any, run_turn: RunTurnFn) -> RunTurnFn:
             intent=(rec.intent if rec else "") or "task",
             channel=rec.channel if rec else "",
             fields=rec.fields if rec else None,
-            wait_path=rec.wait_path if rec else (),
             message_id=rec.id if rec else "",
         )
         return await host.aput(

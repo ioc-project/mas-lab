@@ -36,8 +36,13 @@ class SessionTurnMailbox:
     def resolve_session_id(self, session_id: str | None) -> str:
         return str(session_id or "") or str(uuid.uuid4())
 
-    def lock(self, session_id: str, agent_id: str = "") -> threading.RLock:
-        key = (str(agent_id or ""), str(session_id))
+    @staticmethod
+    def slot(agent_id: str, context_id: str = "") -> str:
+        """The queue and lock name of an agent in a context: the agent's own in its default context."""
+        return f"{agent_id}\x1f{context_id}" if context_id else str(agent_id or "")
+
+    def lock(self, session_id: str, agent_id: str = "", context_id: str = "") -> threading.RLock:
+        key = (self.slot(agent_id, context_id), str(session_id))
         with self._meta:
             return self._locks.setdefault(key, threading.RLock())
 
@@ -54,6 +59,7 @@ class SessionTurnMailbox:
         correlation_id: int = 0,
         caller_call_id: str = "",
         context_id: str = "",
+        slot_context: str = "",
     ) -> Any:
         """A2A Send Message: enqueue a turn at the tail, then drain until it runs.
 
@@ -62,6 +68,7 @@ class SessionTurnMailbox:
         path. ``agent_id`` selects that agent's inbox in this session; empty
         is the session's own user-turn queue.
         """
+        slot = self.slot(agent_id, slot_context)
         input_id = self.queue.enqueue(
             session_id,
             text,
@@ -69,7 +76,7 @@ class SessionTurnMailbox:
             actor=actor,
             action="turn",
             at="tail",
-            agent_id=agent_id,
+            agent_id=slot,
             envelope=envelope,
             correlation_id=correlation_id,
             caller_call_id=caller_call_id,
@@ -79,9 +86,9 @@ class SessionTurnMailbox:
         with self._meta:
             self._results[input_id] = future
             self._item_runs[input_id] = run
-        with self.lock(session_id, agent_id):
+        with self.lock(session_id, agent_id, slot_context):
             while not future.done():
-                item = self.queue.pop(session_id, agent_id=agent_id)
+                item = self.queue.pop(session_id, agent_id=slot)
                 if item is None:
                     break
                 pending = self._results.get(item.input_id)

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 
+from mas.library.standard.lib.comm.context import outgoing_context
 from mas.library.standard.lib.comm.local_link import LocalLinkBase
 from mas.library.standard.lib.comm.message import message_envelope
 from mas.library.standard.lib.comm.payload import (
@@ -17,7 +18,7 @@ from mas.library.standard.lib.comm.payload import (
     require_honoured_intent,
     send_result,
 )
-from mas.library.standard.lib.comm.receive_host import ensure_receive_host
+from mas.library.standard.lib.comm.receive_host import ensure_receive_host, sender_waits
 from mas.library.standard.lib.comm.send_context import align_send
 from mas.runtime.boundary.agentcomm.protocol import AgentCommContract, SendContext
 from mas.runtime.boundary.control.contract import ControlContract
@@ -121,12 +122,14 @@ class LocalAgentComm(LocalLinkBase, AgentCommContract):
             message_id=message_id,
         )
         host = self.inbox(str(target_agent_id))
-        result = await host.aput(
-            env,
-            correlation_id=correlation_id,
-            caller_call_id=caller_call_id,
-            context_id=context_id,
-        )
+        context_id = outgoing_context(context_id, sender, str(target_agent_id), kind)
+        with sender_waits(self.inbox(sender) if sender else None, sender, session, kind):
+            result = await host.aput(
+                env,
+                correlation_id=correlation_id,
+                caller_call_id=caller_call_id,
+                context_id=context_id,
+            )
         return send_result(kind, result)
 
     async def asend(

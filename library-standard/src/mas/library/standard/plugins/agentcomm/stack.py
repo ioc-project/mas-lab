@@ -9,8 +9,10 @@ from typing import Any, cast
 
 from mas.library.standard.lib.comm.capabilities import declared_capabilities, merge_capabilities, read_capabilities
 from mas.library.standard.lib.comm.compose import instantiate_layers, layer_binding, resolve_layer_class
+from mas.library.standard.lib.comm.context import outgoing_context
 from mas.library.standard.lib.comm.headers import merge_headers
 from mas.library.standard.lib.comm.payload import TASK_ONLY_INTENTS
+from mas.library.standard.lib.comm.receive_host import sender_waits
 from mas.library.standard.lib.comm.send_context import merge_send_context
 from mas.library.standard.lib.stack import Envelope, Handler, Layer, Stack, StackError, StackSendError
 from mas.library.standard.lib.stack.agent_comm import to_envelope
@@ -172,6 +174,7 @@ class StackAgentComm(LinkIdentity):
     ) -> Envelope:
         aligned = self._stamp(headers, context)
         outgoing = merge_headers(aligned.headers)
+        context_id = outgoing_context(context_id, aligned.sender, target_agent_id, aligned.intent)
         return to_envelope(
             target_agent_id,
             task,
@@ -195,6 +198,10 @@ class StackAgentComm(LinkIdentity):
     ) -> str:
         envelope = self._envelope(target_agent_id, task, correlation_id, caller_call_id, context_id, headers, context)
         try:
-            return cast(str, await cast(Awaitable[Any], self._stack.asend(envelope)))
+            meta = envelope.meta
+            sender = str(meta.get("sender") or "")
+            own = self.inbox(sender) if sender else None
+            with sender_waits(own, sender, str(meta.get("session") or ""), str(meta.get("intent") or "")):
+                return cast(str, await cast(Awaitable[Any], self._stack.asend(envelope)))
         except StackError as exc:
             raise _as_comm_error(exc) from exc

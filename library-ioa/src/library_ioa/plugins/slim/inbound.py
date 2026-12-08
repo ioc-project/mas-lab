@@ -66,7 +66,6 @@ class SlimInbound:
         kind = str(envelope.get("kind") or "message")
         session = str(envelope.get("session") or "")
         fields = dict(envelope.get("fields") or {})
-        wait_path = tuple(str(item) for item in envelope.get("wait_path") or ())
         message_id = str(envelope.get("id") or "")
         if kind == "request":
             intent = str(envelope.get("intent") or "task")
@@ -85,9 +84,7 @@ class SlimInbound:
             try:
                 with (
                     bound_headers(headers),
-                    bound_inbound(
-                        sender=sender, intent=intent, session=session, id=message_id, fields=fields, wait_path=wait_path
-                    ),
+                    bound_inbound(sender=sender, intent=intent, session=session, id=message_id, fields=fields),
                 ):
                     request = {
                         "task": inbound_payload(
@@ -99,7 +96,6 @@ class SlimInbound:
                         "context_id": str(envelope.get("context_id") or ""),
                         "session": session,
                         "fields": fields,
-                        "wait_path": wait_path,
                     }
                     handler = self._serve_handler
                     if handler is None and self._run_turn is None:
@@ -187,7 +183,6 @@ class SlimInbound:
             headers=message["headers"],
             fields=fields,
             message_id=mid,
-            wait_path=(),
         )
         task = asyncio.ensure_future(host.aput(env))
         self._bridged.add(task)
@@ -204,7 +199,6 @@ class SlimInbound:
         context_id: str = "",
         session: str = "",
         fields: Mapping[str, str] | None = None,
-        wait_path: tuple[str, ...] = (),
     ) -> str:
         host = self._inbox_host()
         if host is not None:
@@ -223,7 +217,6 @@ class SlimInbound:
                 headers=get_headers(),
                 fields=fields or (rec.fields if rec else None),
                 message_id=rec.id if rec else "",
-                wait_path=wait_path or (rec.wait_path if rec else ()),
             )
             return await host.aput(
                 env,

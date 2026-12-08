@@ -83,8 +83,8 @@ A plugin overrides either the hooks or `decide`.
 
 Options: `limit` (64), `overflow` (`reject`, `drop_oldest`, `drop_newest`),
 `merge` (`concat`, `per_message`, `latest`), `batch_window_s`, `when_busy`
-(`queue`, `busy` raises `PeerBusy`, `inject`, `drop`), `max_chain` (32: the most turns along one chain of messages,
-each started by the last, before the next message is refused; this ends an echo between agents). A queued message
+(`queue`, `busy` raises `PeerBusy`, `inject`, `drop`), `when_waiting` (`decline`, the default, or `queue`: what
+happens to a call that reaches an agent whose own call is unanswered, see Cycles below). A queued message
 whose turn fails is reported to its sending agent as an `inform` that starts with `[failed]`. Unknown values fail
 `mas-ctl validate`.
 
@@ -129,17 +129,22 @@ turn. A steer is not a request: it is injected into the running turn, or starts 
 ## Across processes
 
 Each agent has its own host, in whatever process it runs; a message crosses over SLIM (or the local group)
-as one frame carrying the envelope: `session`, `id`, `fields`, `headers` and
-`wait_path`.
+as one frame carrying the envelope: `session`, `id`, `fields` and `headers`.
 
 - **Session.** A SLIM link bound to a session refuses a frame of another one (I3);
   a link with no session serves any.
 - **Fields.** The caller's `fields` travel on the wire (point to point and
   channel) and pass the same bounds on arrival.
-- **Cycles.** `wait_path` lists the agents whose turns wait, one inside the other,
-  on this message. A call to an agent on the path fails at once with `circular
-  wait`, whichever process it is in. Inside one process the host also keeps a
-  waits-for graph, which catches cycles between independent chains.
+- **Contexts and cycles.** A context id is the activation token of a turn. An agent runs one turn at a time in each
+  context id; different contexts run side by side, each on its own instance of the agent, as two users of one agent
+  would. A delegation (intent `task`) opens a context of its own at the peer, the same one each time the same agent
+  delegates to the same peer from the same context; `ask`, `inform` and `publish` keep the sender's context; with no
+  context id the agent's default context is used. A second message for a busy context waits in the queue
+  (`when_busy: queue`). An agent that sent a call and waits for its answer is in a waiting state, kept on its own host
+  and per context. A call into that context is declined at once with `busy waiting` (`when_waiting: decline`, the
+  default; `queue` lets it wait, and then a cycle waits for ever). A delegation that comes back to its starter is
+  another context, so it runs. Nothing about the wait travels on the message, so it holds whichever process each
+  agent is in. An echo between agents that nothing waits on is ended by the `turn_end` bound (`max_turns`, `max_s`).
 - **Resends.** A message whose id the host already took (same session, sender and
   recipient) is not delivered again: it gets the first one's result (a call's
   reply, an acknowledgement for an asynchronous message) and waits for it when the
@@ -191,4 +196,5 @@ receiver's receive API plugin decides when the agent reads it.
 A run with `inbox` or `hybrid` ends when those inboxes are quiet (no pending
 message, no turn running). If they never drain, the run fails. On-delegation
 leftover inform does not hold the run. Call-and-return that would wait in a
-circle fails at once with `circular wait`.
+circle fails at once with `busy waiting`: a call into a context whose turn waits for the answer of a call it sent
+is refused (see Contexts and cycles). Each agent keeps only its own mark, so this holds across processes.
