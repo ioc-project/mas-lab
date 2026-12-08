@@ -57,6 +57,8 @@ def lab_run_error_is_retryable(error: str, *, status: str) -> bool:
     if status != "error":
         return False
     text = (error or "").lower()
+    if "gateway refused" in text:  # a gateway's 403 (no provider reason) clears with time, unlike a bad key
+        return True
     return not any(marker in text for marker in _FATAL_RUN_MARKERS)
 
 

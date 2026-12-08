@@ -215,3 +215,10 @@ def test_write_run_result_records_the_runs_answer_for_steps_that_read_the_run_fo
 
     write_run_result(tmp_path, "ok", 5.0, "", output="what reply told the user")
     assert json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))["output"] == "what reply told the user"
+
+
+def test_a_gateway_refusal_is_retried_and_a_refused_key_is_not() -> None:
+    gateway = "LLM request failed: HTTP 403 (model 'm' at h): 403 Forbidden. The call was gateway refused (a gateway)."
+    key = "LLM request failed: HTTP 403 (model 'm' at h): invalid key. Check the SecretRef on api_key"
+    assert lab_run_error_is_retryable(gateway, status="error")
+    assert not lab_run_error_is_retryable(key, status="error")
