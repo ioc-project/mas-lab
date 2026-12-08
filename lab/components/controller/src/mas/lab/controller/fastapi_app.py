@@ -10,7 +10,6 @@ Run via controller daemon:
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import hmac
 import logging
@@ -68,15 +67,7 @@ class BearerTokenMiddleware(BaseHTTPMiddleware):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Import the run path once, then emit the discovery report, when the API process starts."""
-    # Chat and job turns run on worker threads: import the plugins once, here, so no two threads first-import them.
-    # Not behind the discovery flag below: that flag skips a log line, not the protection.
-    try:
-        from mas.ctl.preload import preload_run_path
-
-        await asyncio.to_thread(preload_run_path)
-    except Exception as exc:
-        logger.warning("Startup preload failed: %s", exc)
+    """Emit the discovery report when the API process starts. Nothing is imported for runs here."""
     if hostenv.get("MAS_CONTROLLER_DISABLE_STARTUP_DISCOVERY", "").strip().lower() in {
         "1",
         "true",

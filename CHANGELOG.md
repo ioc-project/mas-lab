@@ -9,10 +9,11 @@ v0.2 release-prep branch after rebasing onto the latest upstream main and
 reconciling the release notes with the code and docs currently on that branch.
 
 ## Unreleased
+- `mas-lab serve` and a batch start without importing every plugin and every `mas.runtime` / `mas.ctl` module (about 3,300 modules, 13 s warm, up to 87 s loaded). A run imports, on the starting thread before its threads start, only the plugins its spec names plus the slot defaults (`mas.ctl.run_imports`); `mas.runtime.registry.preload` and `mas.ctl.preload` are removed. A plugin reached later takes the same import lock. The registry no longer imports the `llm_provider` classes at load (the completion-method check runs when a provider is used), and the manifest YAML loader uses PyYAML's C parser when present (same documents, same errors); registry load drops from 0.38 s to 0.14 s. The lab CLI no longer imports opentelemetry at start (the telemetry conversion package imports its SDK names on first use). A control-folder probe file no longer collides between parallel processes (it made parallel tutorial tests flaky).
 
 ### Added
 
-- A stream ends with a record whose `complete` is true: the controller publishes `<stream>.sealed` for any `custom.*` or `series.*` stream, not only the built-in ones. `fold_records` in `mas.lab.plots.folds` reads a finished stream with the same fold a live view uses.
+- A stream ends with a record whose `complete` is true: the controller publishes `<stream>.sealed` for any `custom.*` or `series.*` stream, not only the built-in ones. `fold_records` in `mas.lab.live_folds` reads a finished stream with the same fold a live view uses.
 - `seed:` in an experiment: run `r` calls the model with `seed + r`. Without it no seed is set and earlier cache keys stay valid.
 - `mas-ctl run-mas --seed N`: one seed for every model call of a run. It is sent where the provider takes one (OpenAI-style `seed`, Gemini `generationConfig.seed`, Mistral `random_seed`; Anthropic has none) and is part of the LLM cache key.
 - `spec.source.kind: json` reads a dataset from one JSON file holding a list of objects (the shape many benchmarks ship), with the same `map` as `jsonl`.

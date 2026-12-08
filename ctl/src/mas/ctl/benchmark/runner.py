@@ -191,6 +191,13 @@ def ensure_live_otel_span_files(events_path: Path, obs_cfg: Any) -> None:
         targets.append(traces_dir / "observe_sdk_spans.jsonl")
 
     try:
+        from mas.runtime.registry import import_late
+
+        import_late(
+            "mas.library.telemetry.conversion.exporter",
+            "mas.library.telemetry.conversion.layers",
+            "mas.library.telemetry.conversion.replay",
+        )
         from mas.library.telemetry.conversion.exporter import OTEL_AVAILABLE
         from mas.library.telemetry.conversion.layers import parse_export_layers
         from mas.library.telemetry.conversion.replay import replay_events_file

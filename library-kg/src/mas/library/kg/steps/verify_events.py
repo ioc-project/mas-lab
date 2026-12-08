@@ -8,6 +8,8 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, Literal
 
+from mas.runtime.registry import import_late
+
 logger = logging.getLogger(__name__)
 
 StrictnessMode = Literal["required", "recommended", "complete"]
@@ -34,11 +36,13 @@ def run_verify_events(
             ``event_count``     — number of events validated
             ``violations``      — list of violation dicts
     """
+    import_late("mas.library.kg.observability.native.validate")
     from mas.library.kg.observability.native.validate import EventValidator
 
     events_path = Path(events_path).expanduser().resolve()
     logger.info("verify_events: validating %s", events_path)
 
+    import_late("mas.library.kg.observability.native.validate")
     from mas.library.kg.observability.native.validate import load_events
 
     validator = EventValidator()

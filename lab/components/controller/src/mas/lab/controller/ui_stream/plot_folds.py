@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Live and replay ingest: feed each native event to the chat and topology folds (``mas.lab.plots.folds``)."""
+"""Live and replay ingest: feed each native event to the chat and topology folds (``mas.lab.live_folds``)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import json
 from typing import Any, Callable
 
 from mas.lab.controller.ui_stream.refs import DataSourceRef
-from mas.lab.plots.folds import fold_chat_event, fold_topology_event, topology_from_spec
+from mas.lab.live_folds import fold_chat_event, fold_topology_event, topology_from_spec
 
 
 def _blob(value: Any) -> str:

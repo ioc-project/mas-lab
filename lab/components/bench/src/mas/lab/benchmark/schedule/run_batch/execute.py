@@ -238,15 +238,14 @@ async def _execute_batch(
     scheduler: Optional[str] = None,
     data_cache_dir: Optional[Path] = None,
 ) -> ExecutionResult:
-    from mas.ctl.preload import preload_run_path
+    from mas.ctl.run_imports import import_for_spec
     from mas.lab.benchmark.service_manager import ServiceManager as _ServiceManager
     from mas.lab.emulation_resolver import resolve_emulation_plugins
 
     exp = loaded.exp
 
-    imported = await asyncio.to_thread(preload_run_path)
-    if imported:
-        logger.info("preloaded %d plugin modules before the first run", len(imported))
+    # What the experiment and its scenarios name is imported once, here, before any run thread starts.
+    await asyncio.to_thread(import_for_spec, exp, prepared.scenario_configs, loaded.pipeline_specs, loaded.flavour)
     experiment_yaml = loaded.experiment_yaml
     from mas.lab.benchmark.host_overrides import capture as _host_capture
 

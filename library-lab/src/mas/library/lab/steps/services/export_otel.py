@@ -66,6 +66,7 @@ from typing import Any
 from mas.lab.benchmark.pipeline import ConfigParam, PipelineStep, StepOutput
 from mas.lab.benchmark.pipeline.executor import ExecutionContext
 from mas.runtime import hostenv
+from mas.runtime.registry import import_late
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +116,7 @@ class ExportOtelStep(PipelineStep):
     ]
 
     async def execute(self, ctx: ExecutionContext) -> StepOutput:
+        import_late("mas.library.telemetry.collector.otlp")
         from mas.library.telemetry.collector.otlp import convert_file_to_otlp_jsonl, push_file
 
         events_file = _resolve_events_file(self.config, ctx)

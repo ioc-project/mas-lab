@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import click
+from mas.runtime.registry import import_late
 
 from mas.library.kg.core.event_mappings import parse_categories
 from mas.library.kg.infra import resolve_neo4j_conn as _resolve_neo4j_conn
@@ -53,6 +54,7 @@ def _infer_run_id_from_otel(spans_path: str, session_id: str | None) -> str:
     if session_id:
         return session_id
 
+    import_late("mas.library.kg.observability.helpers")
     from mas.library.kg.observability.helpers import load_spans
 
     path = Path(spans_path).expanduser().resolve()
@@ -339,7 +341,10 @@ def _otel_to_events(
     no_synthesize: bool,
 ) -> None:
     del run_id, no_strict, no_synthesize
+    import_late("mas.library.kg.observability.helpers")
     from mas.library.kg.observability.helpers import load_spans
+
+    import_late("mas.library.kg.observability.otel_via_norm")
     from mas.library.kg.observability.otel_via_norm import detect_span_shape, to_clickhouse_spans
 
     spans_file = Path(spans_path).expanduser().resolve()

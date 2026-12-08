@@ -5,6 +5,9 @@
 One code path for every use: a live run, a replay of its events, and a finished
 stream read with ``fold_records``. A fold is a function ``(state, event) -> state``;
 it keeps no reference to the UI. Plots only draw the state.
+
+This module sits outside ``mas.lab.plots`` on purpose: that package imports the plotting stack (pandas, numpy)
+and the controller imports this module at start.
 """
 
 from __future__ import annotations

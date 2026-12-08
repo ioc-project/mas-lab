@@ -69,6 +69,9 @@ def install_configured_intake(config: TransportObservabilityConfig, *, sdk_impor
         classifiers.append(variant.load_class()())
     if not classifiers:
         return
+    from mas.runtime.registry import import_late
+
+    import_late("mas.library.telemetry.transport.intake")
     from mas.library.telemetry.transport.intake import IntakeConfig, install_intake
 
     report = install_intake(

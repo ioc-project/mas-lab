@@ -22,22 +22,27 @@ matching category module and decorate it with ``@register(<kind>)``.  Nothing in
 the converter needs to change.
 """
 
-from mas.library.telemetry.conversion.exporter import (
-    OTEL_AVAILABLE,
-    JSONLineFileSpanExporter,
-)
+from importlib import import_module as _import_module
+
 from mas.library.telemetry.conversion.layers import (
     ExportLayers,
     parse_export_layers,
     should_export_event,
 )
-from mas.library.telemetry.conversion.mappings.base import (
-    build_handler_table,
-    register,
-    registered_kinds,
-)
-from mas.library.telemetry.conversion.replay import replay_events_file
-from mas.library.telemetry.conversion.session import create_otel_export, OtelExport
+
+# Names whose module needs the OpenTelemetry SDK or the observe SDK are imported on first use, so importing
+# this package (the lab CLI does, to register its commands) loads neither.
+_LAZY = {
+    "OTEL_AVAILABLE": "exporter",
+    "JSONLineFileSpanExporter": "exporter",
+    "MasOtelConverter": "converter",
+    "replay_events_file": "replay",
+    "create_otel_export": "session",
+    "OtelExport": "session",
+    "build_handler_table": "mappings.base",
+    "register": "mappings.base",
+    "registered_kinds": "mappings.base",
+}
 
 __all__ = [
     "MasOtelConverter",
@@ -56,10 +61,9 @@ __all__ = [
 
 
 def __getattr__(name: str):  # pragma: no cover - lazy import guard
-    # Import MasOtelConverter lazily so that merely importing the subpackage does
-    # not require the OpenTelemetry SDK (the class raises if it is missing).
-    if name == "MasOtelConverter":
-        from mas.library.telemetry.conversion.converter import MasOtelConverter
-
-        return MasOtelConverter
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module = _LAZY.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(_import_module(f"{__name__}.{module}"), name)
+    globals()[name] = value
+    return value
