@@ -37,3 +37,14 @@ def test_a_long_reason_is_cut_and_urls_lose_their_query() -> None:
 
 def test_an_empty_body_adds_nothing() -> None:
     assert classify_llm_http_error(_error(502)).endswith("(model 'azure/gpt-4o' at llm.example).")
+
+
+def test_a_gateway_refusal_is_transient_and_a_provider_refusal_is_not() -> None:
+    from mas.runtime.reliability.classify import FailureClass, classify_http_exception
+
+    gateway = classify_http_exception(_error(403, text="<html><h1>403 Forbidden</h1></html>"))
+    assert gateway.failure_class == FailureClass.TRANSIENT and gateway.code == "GATEWAY_REFUSED"
+    assert "gateway refused" in classify_llm_http_error(_error(403, text="<html><h1>403 Forbidden</h1></html>"))
+    provider = classify_http_exception(_error(403, json={"error": {"message": "invalid key"}}))
+    assert provider.failure_class == FailureClass.FATAL and provider.code == "HTTP_403"
+    assert "gateway refused" not in classify_llm_http_error(_error(403, json={"error": {"message": "invalid key"}}))
