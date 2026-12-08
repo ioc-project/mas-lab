@@ -100,10 +100,13 @@ class Send(SendBase):
     name (default ``send``; two ``send`` entries need two names). ``roster`` is ``inline`` (the addresses are in the
     tool description, the default), ``tool`` (the model gets them from a ``roster`` tool, for a large MAS) or ``none``
     (no list: the model learns the addresses from its task).
+    ``mode`` says how a send moves the token: ``marker`` (the default) allows informational sends, the tool has an
+    ``end`` option, and only a send with ``end`` passes the token; ``pass`` means every send passes the token and the
+    model sets nothing (a delegation, intent ``task``, waits for its answer and passes nothing).
     """
 
     kind: ClassVar[str] = "send"
-    allowed: ClassVar[frozenset[str]] = frozenset({"intents", "name", "roster"})
+    allowed: ClassVar[frozenset[str]] = frozenset({"intents", "name", "roster", "mode"})
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -112,6 +115,9 @@ class Send(SendBase):
             raise SendApiError(f"api 'send': intents is a non-empty list of {sorted(SEND_INTENTS)}")
         self.intents = tuple(map(str, intents))
         self.tool_name = str(self.params.get("name") or SEND_TOOL_NAME)
+        self.mode = str(self.params.get("mode", "marker"))
+        if self.mode not in {"pass", "marker"}:
+            raise SendApiError("api 'send': mode is 'pass' or 'marker'")
         self.roster = str(self.params.get("roster", "inline"))
         if self.roster not in {"inline", "tool", "none"}:
             raise SendApiError("api 'send': roster is 'inline', 'tool' or 'none'")
@@ -121,28 +127,42 @@ class Send(SendBase):
         if not view.addresses:
             return []
         inline = self.roster == "inline"
+        one = len(view.addresses) == 1
         listing = {
             "inline": "Addresses: " + "; ".join(_roster_lines(view)),
             "tool": f"Addresses: see {ROSTER_TOOL_NAME}.",
             "none": "",
         }[self.roster]
+        sends = "'inform' and 'publish' deliver without waiting for work. "
+        properties: dict[str, Any] = {
+            "to": {"type": "string", **({"enum": list(view.addresses)} if inline else {})},
+            "message": {"type": "string"},
+            "intent": {"type": "string", "enum": list(self.intents), "default": self.intents[0]},
+        }
+        required = ["message"] if one else ["to", "message"]
+        if ((manifest or {}).get("spec") or {}).get("turn_end") is not None:  # the agent's turns end by a token
+            if self.mode == "pass":
+                sends = "'inform' and 'publish' pass the token to the receiver and end your turn. "
+            else:
+                sends = (
+                    "'inform' and 'publish' deliver without waiting for work; your turn goes on. "
+                    "With end true the send passes the token and ends your turn: `message` may then be empty. "
+                )
+                properties["end"] = {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "true: this send is your last act of the turn: it passes the token to "
+                    "the receiver and ends your turn. false: it only informs and your turn goes on.",
+                }
+            required = (["message"] if self.mode == "pass" else []) if one else ["to", "message"]
         return [
             {
                 "name": self.tool_name,
                 "description": (
                     "Send a message to a peer or to a group (with one address, `to` is optional). "
-                    "intent 'task' hands over work and returns the answer, "
-                    "'inform' and 'publish' deliver without waiting for work. " + listing
+                    "intent 'task' hands over work and returns the answer, " + sends + listing
                 ).strip(),
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "to": {"type": "string", **({"enum": list(view.addresses)} if inline else {})},
-                        "message": {"type": "string"},
-                        "intent": {"type": "string", "enum": list(self.intents), "default": self.intents[0]},
-                    },
-                    "required": ["message"] if len(view.addresses) == 1 else ["to", "message"],
-                },
+                "parameters": {"type": "object", "properties": properties, "required": required},
                 "semantics": {**SEND_SEMANTICS, "subject_arg": "to"},
             }
         ]
@@ -154,15 +174,24 @@ class Send(SendBase):
         message = arguments.get("message")
         if message is not None and not isinstance(message, str):
             return "[send] message must be a string"
-        intent = str(arguments.get("intent") or self.intents[0]).strip().lower()
+        end = arguments.get("end", False)
+        if not isinstance(end, bool):
+            return "[send] end is true or false"
+        end = end or self.mode == "pass"  # ``pass``: the end flag is always set
+        default = "inform" if end and "inform" in self.intents else self.intents[0]
+        intent = str(arguments.get("intent") or default).strip().lower()
         if intent not in self.intents:
             return f"[send] intent {intent!r} is not offered here"
+        if end and intent == "task":  # a delegation waits for its answer: it is not a termination
+            if self.mode == "marker":
+                return "[send] a task waits for its answer and does not pass the token"
+            end = False
         target = str(arguments.get("to") or "").strip()
         if not target:  # a point-to-point view: the socket is bound to its one address
-            return Call(ONLY, str(message or "").strip(), intent)
+            return Call(ONLY, str(message or "").strip(), intent, end)
         if not self.selects(target):
             return f"[send] {target!r} is not an address this send API offers"
-        return Call(target, str(message or "").strip(), intent)
+        return Call(target, str(message or "").strip(), intent, end)
 
 
 class SendTo(SendBase):
@@ -244,7 +273,8 @@ class Reply(SendBase):
     (a socket bound to its sender); with ``to: [user]`` it always answers the run's user, whoever started the turn.
     A user over a multiparty channel is answered at their own address; a turn nobody
     started with a message answers the run's mailbox. A turn a message started has no caller waiting, so this is how a
-    multi-turn run reports its result."""
+    multi-turn run reports its result. A reply ends the turn: with a ``turn_end``, the turn makes no other call.
+    """
 
     kind: ClassVar[str] = "reply"
     allowed: ClassVar[frozenset[str]] = frozenset({"to"})
@@ -278,4 +308,4 @@ class Reply(SendBase):
         message = arguments.get("message")
         if not isinstance(message, str) or not message.strip():
             return "[reply] message must be a non-empty string"
-        return Call(USER_ADDRESS if self.patterns else SENDER, message.strip(), "publish")
+        return Call(USER_ADDRESS if self.patterns else SENDER, message.strip(), "publish", True)

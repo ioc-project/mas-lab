@@ -198,7 +198,7 @@ properties:
             type: array
             description: >
               What the model gets of the communication layer: send_api plugins (delegate_to, send, send_to, roster),
-              each a name or {type, ...params} (params: `peers`, `groups`, `intents`, `name`, `roster`; `reply` takes `to`).
+              each a name or {type, ...params} (params: `peers`, `groups`, `intents`, `name`, `roster`, `mode`; `reply` takes `to`).
               Default: delegate_to (one delegate_to_<id> tool per peer; none when behavior.delegation_style is
               none), or `send` in a MAS with `topology`. In a MAS this list replaces the MAS `spec.send_api` rows
               that apply to the agent; "$add" keeps them, at its position.
@@ -1095,6 +1095,28 @@ properties:
           - type: object
             additionalProperties: false
             required: [type]
+            properties:
+              type: { type: string, minLength: 1 }
+              params: { type: object, additionalProperties: true }
+
+      turn_end:
+        description: >
+          The agent's turn_end plugin (a slot like ``receive_api``; ``default`` when ``type`` is left out). For a
+          turn that ended with no termination of its own (no ``reply``, no ``send`` with the end marker, not a
+          delegation, whose answer goes back to its caller) the plugin returns the call to make: a tool of the
+          agent's send APIs and its arguments. The inbox makes it through the send tool, as the model's call goes
+          (the model is not offered it). Params of ``default``: ``end`` (a regular end) and ``error`` (a failure),
+          each ``{call, with}``, for example ``{call: send, with: {to: reviewer, end: true}}`` or ``{call: reply}``;
+          the bound ``max_turns`` (an integer >= 1), ``max_s`` (seconds) of a request at this agent (past it the
+          agent fails, and the `error` call runs). With no receive API of its own the agent gets the ``inbox`` one, one turn per message.
+          Absent, a turn with no termination sends nothing.
+        x-merge:
+          strategy: plugin_binding_merge
+        oneOf:
+          - type: string
+            minLength: 1
+          - type: object
+            additionalProperties: false
             properties:
               type: { type: string, minLength: 1 }
               params: { type: object, additionalProperties: true }

@@ -67,6 +67,7 @@ LIBRARY_TYPES = frozenset(
         "agent_expose",
         "agent_loop",
         "receive_api",
+        "turn_end",
         "webserver",
         "harness",
         "related_state",

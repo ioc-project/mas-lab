@@ -19,8 +19,16 @@ from mas.library.standard.lib.comm.group_send import GroupSend
 from mas.library.standard.lib.comm.headers import merge_headers
 from mas.library.standard.lib.comm.payload import intents_honoured_by
 from mas.library.standard.lib.comm.send_async import asend_via
+from mas.library.standard.lib.comm.turn_end import END_HEADER, check_end, current_turn_id, note_end
 from mas.library.standard.lib.stack.layer import LinkIdentity
-from mas.library.standard.plugins.send_api.builtin import USER_ADDRESS, USER_PREFIX, DelegateTo, Send, is_user_address
+from mas.library.standard.plugins.send_api.builtin import (
+    USER_ADDRESS,
+    USER_PREFIX,
+    DelegateTo,
+    Reply,
+    Send,
+    is_user_address,
+)
 from mas.runtime.boundary.agentcomm.protocol import (
     AgentCommContract,
     AgentCommError,
@@ -291,8 +299,9 @@ class SendTool:
         return parse_delegate_tool_name(tool_name) is not None
 
     def _pattern_api(self, tool_name: str) -> SendApi | None:
-        """The call a design pattern makes (``delegate_to_<id>`` or ``send``), offered to the model or not."""
-        for api in (DelegateTo(), Send()):
+        """The call a design pattern or a turn end makes (``delegate_to_<id>``, ``send``, ``reply``), offered to the
+        model or not."""
+        for api in (DelegateTo(), Send(), Reply()):
             if api.owns(tool_name):
                 return api
         return None
@@ -385,6 +394,7 @@ class SendTool:
         intent: str,
         mode: str = "",
         sender: str = "",
+        message_id: str = "",
     ) -> dict[str, Any]:
         accepted = self._inspect(communication)[method]
         extra: dict[str, Any] = {}
@@ -396,7 +406,9 @@ class SendTool:
         if "context_id" in accepted:
             extra["context_id"] = context_id
         if "context" in accepted:
-            extra["context"] = SendContext(intent=intent, headers=outgoing, mode=mode, sender=sender)
+            extra["context"] = SendContext(
+                intent=intent, headers=outgoing, mode=mode, sender=sender, message_id=message_id
+            )
         if "headers" in accepted:
             extra["headers"] = outgoing
         return extra
@@ -412,11 +424,24 @@ class SendTool:
         caller_call_id: str = "",
         context_id: str = "",
         headers: dict[str, str] | None = None,
+        message_id: str = "",
         ctx: SendToolContext | None = None,
     ) -> str:
-        """Send to a peer, or to a group name: the sender's communication pattern decides who receives it."""
+        """Send to a peer, or to a group name: the sender's communication pattern decides who receives it.
+
+        ``message_id`` fixes the id of the message, so a send repeated with it is dropped by the receiver."""
         target = str(target_agent_id or "").strip()
         view = _SendCtx.of(ctx)
+        ends = END_HEADER in (headers or {})
+        try:
+            if check_end(view.agent_id, target, headers):  # a resumed turn makes its termination again: drop it
+                return "delivered"
+        except AgentCommError as exc:  # the model reads why the send was refused
+            return f"[send] {exc}"
+        if ends:
+            message_id = message_id or current_turn_id(view.agent_id)
+        if not target and ends:  # the turn ends and no one in particular is named
+            return "ended"
         if is_user_address(target):
             if self.answers is None:
                 return "[send] there is no user mailbox in this run"
@@ -446,6 +471,7 @@ class SendTool:
                         caller_call_id=caller_call_id,
                         context_id=context_id,
                         headers=headers,
+                        message_id=message_id,
                         ctx=ctx,
                     )
 
@@ -465,6 +491,7 @@ class SendTool:
             intent=kind,
             mode=mode,
             sender=view.agent_id,
+            message_id=message_id,
         )
         try:
             result = await asend_via(communication, target_agent_id, payload, **extra)
@@ -518,7 +545,7 @@ class SendTool:
             return pattern.resolve(tool_name, args)
         return f"[send] not a send tool: {tool_name!r}"
 
-    def _bind(self, kind: str, tool_name: str, ctx: SendToolContext | None) -> str:
+    def _bind(self, kind: str, tool_name: str, ctx: SendToolContext | None, ends: bool = False) -> str:
         """The address a bound socket stands for, or a ``[send]`` refusal.
 
         ``ONLY``: the one address of the view the send API offers (a point-to-point channel). ``SENDER``: whoever sent
@@ -535,6 +562,8 @@ class SendTool:
         if kind == ONLY:
             api = next((a for a in self._send_api_for(None) if a.owns(tool_name)), None)
             shown = (api.select(addresses) if api is not None else addresses).addresses
+            if not shown and ends:  # a send that ends the turn of an agent with no address names no one
+                return ""
             return shown[0] if len(shown) == 1 else "[send] more than one address: name one in `to`"
         record = inbound_send()
         who = record.sender if record is not None else ""
@@ -552,7 +581,7 @@ class SendTool:
         manifest = getattr(ctx, "manifest", None)
         if manifest:
             view = self._view(manifest, getattr(ctx, "agent_id", "") or "")
-            offered = [api.select(view) for api in self._send_api_for(None) if hasattr(api, "select")]
+            offered = [api.select(view) for api in self._send_api_for(None)]
             known = set(view.addresses).union(*(v.addresses for v in offered))
         elif self._allowed:
             known = set(self._allowed) | set(self._live())
@@ -567,8 +596,10 @@ class SendTool:
         *,
         correlation_id: int = 0,
         caller_call_id: str = "",
+        headers: Mapping[str, str] | None = None,
         ctx: SendToolContext | None = None,
     ) -> str:
+        """Execute a send API tool call. ``headers`` go on the message (the caller's own marks, never the model's)."""
         if not self.is_send_tool(tool_name):
             return f"[send] not a send tool: {tool_name!r}"
         for api in self._send_api_for(None):
@@ -589,22 +620,30 @@ class SendTool:
             return parsed
         bound = parsed.target in (SENDER, ONLY)
         if bound:
-            resolved = self._bind(parsed.target, tool_name, ctx)
+            resolved = self._bind(parsed.target, tool_name, ctx, parsed.ends)
             if resolved.startswith("[send]"):
                 return resolved
-            parsed = Call(resolved, parsed.message, parsed.intent)
+            parsed = Call(resolved, parsed.message, parsed.intent, parsed.ends)
         offered = self.offers_api_tool(tool_name) and not bound and not is_user_address(parsed.target)
         refused = self._outside_view(parsed.target, ctx) if offered else ""
         if refused:
             return refused
-        return await self.asend(
+        marks = {**(headers or {}), **({END_HEADER: "1"} if parsed.ends else {})} or None
+        sender = _SendCtx.of(ctx).agent_id
+        message_id = current_turn_id(sender) if parsed.ends else ""
+        result = await self.asend(
             parsed.target,
             parsed.message,
             intent=parsed.intent,
             correlation_id=correlation_id,
             caller_call_id=caller_call_id,
+            headers=marks,
+            message_id=message_id,
             ctx=ctx,
         )
+        if not str(result).startswith("[send]"):  # the termination is the sender's: recorded whatever the transport
+            note_end(sender, parsed.target, parsed.intent, message_id, marks)
+        return result
 
     acall_send_tool = acall_delegate_tool
 

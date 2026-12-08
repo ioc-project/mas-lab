@@ -19,7 +19,9 @@ from mas.ctl.infra.identities import (
 )
 from mas.ctl.session.turn_guard import TurnGuard
 from mas.ctl.session.user_mailbox import UserMailbox
+from mas.library.standard.lib.comm.headers import merge_headers
 from mas.library.standard.lib.comm.message import message_envelope
+from mas.library.standard.lib.comm.receive_host import trace_of
 from mas.library.standard.lib.stack import StackHandle
 from mas.library.standard.lib.stack.handle import RunTurnFn
 from mas.runtime.boundary.agentcomm.protocol import current_session, inbound_send
@@ -42,7 +44,8 @@ class ChainHandles(Mapping[str, StackHandle]):
 
     It also keeps one turn lock per agent (``turn_lock``) for chat and tui: a
     user's own turn holds it so a request over a chain waits. Peer delivery
-    itself goes through the inbox host, not this lock.
+    itself goes through the inbox host, not this lock. ``held`` lists the turns of the
+    session that wait for a human, by agent.
     """
 
     def __init__(self, turn_wait_s: float = 120.0) -> None:
@@ -54,9 +57,15 @@ class ChainHandles(Mapping[str, StackHandle]):
         self.run_turn: Any = None
         self.session_id: str = ""
         self.mailbox = UserMailbox()
+        self.ingress: dict[str, str] = {}  # request trace -> the user address of the endpoint it came in by
+        # agent -> (its controller, its inbox, the turn result) of a turn waiting for a human: the operator answers it
+        self.held: dict[str, tuple[Any, Any, Any]] = {}
 
     def answer(self, to: str, sender: str, text: str) -> None:
-        """The user mailbox: what an agent said to a user (``user`` or ``user:<id>``) from any turn."""
+        """The user mailbox: what an agent said to a user (``user`` or ``user:<id>``) from any turn. A plain ``user``
+        is the user of the request the turn belongs to: the endpoint that request came in by."""
+        if to == "user":
+            to = self.ingress.get(trace_of(merge_headers(None).get("traceparent")), to)
         self.mailbox.say(to, sender, text)
 
     @property
@@ -91,6 +100,7 @@ class ChainHandles(Mapping[str, StackHandle]):
                 forward=lambda env, **kw: self.host_of(env.recipient).put(env, **kw),
             )
             host.fallback_session = name
+            host.ingress = self.ingress  # one record of where each request came in, for every agent's inbox
             self.hosts[key] = host
             self.session_id = name
             self.run_turn = run_turn

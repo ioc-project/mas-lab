@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import sys
 import threading
@@ -12,6 +13,7 @@ import time
 import uuid
 from contextlib import nullcontext
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 
 from mas.ctl.session.exchange_log import (
@@ -158,6 +160,15 @@ class SessionController:
     # Held for every user turn when set: the lock a Flavour chain's requests to this agent take too
     # (``ChainHandles.turn_lock``), so a served agent never runs two turns at once.
     turn_guard: TurnGuard | None = field(default=None, repr=False, compare=False)
+    # The inbox of this agent when it ends its turns through a ``turn_end``: a user input then runs inside it,
+    # like a message does, so its end is decided (passed on, remembered, bounded) the same way.
+    turn_end_inbox: Any | None = field(default=None, repr=False, compare=False)
+    # The user address of the endpoint this controller serves (stdio, a socket, a protocol stack): ``user``, or
+    # ``user:<id>`` for one of several users. What the request's agents say to the user is delivered there.
+    ingress: str = "user"
+    # The session's turns of other agents that wait for a human (``ChainHandles.held``): once this controller's own
+    # turn waits for none, the operator answers theirs through it, and each ends in its own agent's inbox.
+    held: dict[str, tuple[Any, Any, TurnResult]] = field(default_factory=dict, repr=False, compare=False)
     _trace_turn_start: float = 0.0
     _trace_plugin: CliTraceExchangePlugin | None = field(default=None, repr=False)
     _bridge_plugin: _ToolErrorAndListenerBridge | None = field(default=None, repr=False)
@@ -510,8 +521,8 @@ class SessionController:
         guard = self.turn_guard.ahold() if self.turn_guard is not None else nullcontext()
         async with guard:
             with bound_session(self.session_id or ""):
-                return await self._arun_turn_guarded(
-                    text,
+                turn = partial(
+                    self._arun_turn_guarded,
                     turn_id=turn_id,
                     auto_hitl=auto_hitl,
                     parent_call_id=parent_call_id,
@@ -522,6 +533,63 @@ class SessionController:
                     intent=intent,
                     message_id=message_id,
                 )
+                inbox = self.turn_end_inbox
+                if inbox is None or sender or dequeued or not inbox.has_turn_end(self.agent_id):
+                    return self._or_held(await turn(text))
+                return self._or_held(await self._arun_in_inbox(inbox, turn, text, turn_id))
+
+    def _or_held(self, result: TurnResult) -> TurnResult:
+        """``result``, or, when it waits for no human, the first held turn of another agent: its request is the one the
+        operator answers next (:meth:`asubmit_hitl`)."""
+        if not self.held or result.awaiting_hitl:
+            return result
+        _, _, paused = next(iter(self.held.values()))
+        return TurnResult(trace=paused.trace, responses=result.responses, awaiting_hitl=True)
+
+    async def _arun_in_inbox(self, inbox: Any, turn: Any, text: str, turn_id: str | None) -> TurnResult:
+        """Run a user input as a turn of the agent's inbox: the inbox counts it and decides how it ends. Its trace
+        id comes from the session, the agent and the turn, so a replay of the same user turn sends nothing twice."""
+        results: list[TurnResult] = []
+
+        async def run(prompt: str) -> str:
+            results.append(await turn(prompt))
+            return self._inbox_text(results[-1])
+
+        key = f"{self.session_id}\t{self.agent_id}\t{turn_id or self._turn + 1}"
+        trace = hashlib.sha256(key.encode()).hexdigest()[:32]
+        loop = asyncio.get_running_loop()
+        return await self._through_inbox(
+            results, inbox.run_request, self.agent_id, self.session_id or "", text, run, loop, self.ingress, trace
+        )
+
+    def _inbox_text(self, result: TurnResult) -> str:
+        """The text of a turn for the inbox: a ``Paused`` text while it waits for a human; a failed turn raises, so
+        the inbox takes its error path."""
+        from mas.ctl.ui.turn_result import turn_failed, turn_failure_message
+        from mas.library.standard.lib.comm.receive_host import Paused
+
+        if result.awaiting_hitl:
+            return Paused(result.text)
+        if turn_failed(result):
+            raise RuntimeError(turn_failure_message(result, self.agent_id))
+        return result.text
+
+    async def _through_inbox(self, results: list[TurnResult], call: Any, *args: Any) -> TurnResult:
+        """``call(*args)`` on a thread (the inbox code is synchronous; the turn finishes on this loop), and the
+        turn's result: a failure that went up is the failed turn, as without the inbox; with no turn run (a request
+        past its bound), the text the inbox returned."""
+        from mas.ctl.ui.turn_result import turn_failed
+        from mas.runtime.schema.egress import EmitClientResponse
+
+        try:
+            out = await asyncio.to_thread(call, *args)
+        except Exception:
+            if results and turn_failed(results[-1]):
+                return results[-1]
+            raise
+        if results:
+            return results[-1]
+        return TurnResult(trace=None, responses=[EmitClientResponse(content=str(out), finish_reason="error")])
 
     async def _arun_turn_guarded(
         self,
@@ -719,7 +787,33 @@ class SessionController:
         return self._bridge.run(self.asubmit_hitl(resolve, auto_hitl=auto_hitl))
 
     async def asubmit_hitl(self, resolve, *, auto_hitl: bool = True) -> TurnResult:
-        """Feed HITL_RESOLVE after UI collects operator choice."""
+        """Feed HITL_RESOLVE after UI collects operator choice, to the agent whose turn asked for it: this one, or a
+        held turn of another agent (:attr:`held`)."""
+        for agent, (peer, inbox, paused) in list(self.held.items()):
+            if any(request.request_id == resolve.request_id for request in paused.trace.hitl_requests):
+                result = await peer._aresume(inbox, resolve, auto_hitl)
+                if result.awaiting_hitl:
+                    self.held[agent] = (peer, inbox, result)
+                else:
+                    del self.held[agent]
+                return self._or_held(result)
+        return self._or_held(await self._aresume(self.turn_end_inbox, resolve, auto_hitl))
+
+    async def _aresume(self, inbox: Any, resolve: Any, auto_hitl: bool) -> TurnResult:
+        """Carry the turn that waits for a human on. A turn the agent's inbox runs carries on there, so the inbox ends
+        it once it is over."""
+        if inbox is None or not inbox.has_turn_end(self.agent_id):
+            return await self._asubmit_hitl(resolve, auto_hitl=auto_hitl)
+        results: list[TurnResult] = []
+
+        async def run() -> str:
+            results.append(await self._asubmit_hitl(resolve, auto_hitl=auto_hitl))
+            return self._inbox_text(results[-1])
+
+        loop = asyncio.get_running_loop()
+        return await self._through_inbox(results, inbox.resume_paused, self.agent_id, self.session_id or "", run, loop)
+
+    async def _asubmit_hitl(self, resolve, *, auto_hitl: bool = True) -> TurnResult:
         self._setup_exchange_tracing()
         trace = await self.instance.afeed(resolve)
         if auto_hitl:

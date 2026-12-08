@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from mas.ctl.compose.runner import ComposeRequest, compose_run
 from mas.ctl.deployment.runtime_id import DEFAULT_RUNTIME_ID
 from mas.ctl.executor.mas_session import (
+    bind_hitl_responders,
     entry_agent_id,
     materialize_mas_compose,
     prepare_delegation_entry_session,
@@ -72,7 +73,6 @@ def open_entry_session(materialized: Any, args: _EntrySession, *, display: Any) 
     conversation is wired exactly like the run.
     """
     from mas.ctl.session.flavour_control import apply_flavour_controls
-    from mas.ctl.session.hitl_config import resolve_hitl_from_manifest
     from mas.ctl.session.params_sidecar import apply_runtime_params_to_instance
 
     prepared = prepare_delegation_entry_session(
@@ -117,16 +117,14 @@ def open_entry_session(materialized: Any, args: _EntrySession, *, display: Any) 
         groups=group_members(mas) if isinstance(mas, dict) else None,
         warn=False,
     )
-    hitl_responder, _ = resolve_hitl_from_manifest(
-        prepared.enriched_manifest,
-        session_interactive=args.session_interactive,
+    bind_hitl_responders(
+        materialized,
+        prepared,
+        entry_id=args.entry,
+        declared=args.declared,
         flavour_spec=args.flavour_spec,
-        agent_id=args.entry,
-        entry_id=args.declared,
-        groups=group_members(mas) if isinstance(mas, dict) else None,
+        interactive=args.session_interactive,
     )
-    if hitl_responder is not None:
-        prepared.instance.driver.hitl = hitl_responder
     return prepared
 
 
@@ -352,6 +350,8 @@ def execute_run_mas(
             session_id=prepared.session_id,
             working_memory_registry=getattr(prepared, "working_memory_registry", None),
             turn_guard=materialized.stack_handles.turn_lock(str(entry)),
+            turn_end_inbox=materialized.stack_handles.host_of(str(entry)),
+            held=materialized.stack_handles.held,  # the operator answers the other agents' holds here too
         )
         exit_code = run_session_loop(
             controller,

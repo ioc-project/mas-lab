@@ -184,6 +184,7 @@ nav:
           - Agent-driven HITL: design/agent-driven-hitl.md
           - Flavour boundary: design/flavour-boundary.md
           - Manifest libraries: design/manifest-libraries.md
+          - How a turn ends: design/turn-end-tokens.md
           - Working-memory compaction: design/working-memory-compaction.md
       - Specifications:
           - Overview: manifests/README.md

@@ -248,3 +248,84 @@ async def test_a_to_that_names_a_non_peer_lets_a_send_reach_it() -> None:
     assert await named.acall_delegate_tool("send", {"to": "z", "message": "hi"}, ctx=_Ctx()) == "ok:z:hi"
     spec = named.collect_openai_tools(_Ctx.manifest, agent_id="a")[0]["function"]
     assert spec["parameters"]["properties"]["to"]["enum"] == ["b", "z", "team"]  # and the declared group
+
+
+def test_reply_always_ends_the_turn() -> None:
+    assert Reply({}).resolve("reply", {"message": "done"}).ends is True
+    with pytest.raises(SendApiError):
+        Reply({"ends_turn": False})
+
+
+def test_marker_mode_passes_the_token_only_with_end() -> None:
+    api = Send({"mode": "marker"})
+    assert api.resolve("send", {"to": "b", "message": "m", "intent": "inform"}).ends is False
+    call = api.resolve("send", {"to": "b", "message": "", "intent": "inform", "end": True})
+    assert call.ends is True and call.message == ""
+    assert api.resolve("send", {"message": "m", "end": "yes"}) == "[send] end is true or false"
+    assert "task waits" in api.resolve("send", {"to": "b", "message": "m", "intent": "task", "end": True})
+    (tool,) = api.tools(AddressView(peers=("b", "c")), {"spec": {"turn_end": {}}})
+    assert "end" in tool["parameters"]["properties"]
+
+
+@pytest.mark.parametrize("mode", ["marker", "pass"])
+def test_the_send_tool_of_an_agent_with_no_turn_end_is_as_before(mode: str) -> None:
+    for peers in (("b",), ("b", "c")):
+        (tool,) = Send({"mode": mode}).tools(AddressView(peers=peers), {"spec": {}})
+        assert tool["description"].startswith(
+            "Send a message to a peer or to a group (with one address, `to` is optional). intent 'task' hands over "
+            "work and returns the answer, 'inform' and 'publish' deliver without waiting for work. Addresses: "
+        )
+        assert set(tool["parameters"]["properties"]) == {"to", "message", "intent"}
+        assert tool["parameters"]["required"] == (["message"] if len(peers) == 1 else ["to", "message"])
+    (one,) = Send({}).tools(AddressView(peers=("b",)), {"spec": {"turn_end": {}}})
+    assert one["parameters"]["required"] == [] and "end true" in one["description"]
+
+
+def test_pass_mode_makes_every_send_pass_the_token_and_the_model_sets_nothing() -> None:
+    api = Send({"mode": "pass"})
+    assert api.resolve("send", {"to": "b", "message": "m", "intent": "inform"}).ends is True
+    assert api.resolve("send", {"to": "b", "message": "m", "intent": "publish", "end": False}).ends is True
+    assert api.resolve("send", {"to": "b", "message": "m", "intent": "task"}).ends is False  # a delegation waits
+    (tool,) = api.tools(AddressView(peers=("b", "c")), {"spec": {"turn_end": {}}})
+    assert "end" not in tool["parameters"]["properties"] and "pass the token" in tool["description"]
+    assert Send({}).mode == "marker"
+    with pytest.raises(SendApiError, match="mode"):
+        Send({"mode": "always"})
+
+
+async def test_a_turn_has_one_termination_and_sends_nothing_after_it() -> None:
+    from types import SimpleNamespace
+
+    from mas.library.standard.lib.comm.turn_end import _TURN, TurnLog
+
+    comm = LocalAgentComm(_run)
+    tool = SendTool(
+        comm=comm,
+        routes={"b": AgentCommRoute("b", "local", comm)},
+        allowed_peers=["b"],
+        apis=[Reply({"to": ["user"]}), Send({"peers": ["b"]})],
+    )
+    told: list[str] = []
+    tool.answers = lambda to, sender, text: told.append(text)
+    ctx = SimpleNamespace(agent_id="a", manifest=None)
+    log = TurnLog("a", tid="turn-1")
+    token = _TURN.set(log)
+    try:
+        assert "[send]" not in await tool.acall_delegate_tool("send", {"to": "b", "message": "half way"}, ctx=ctx)
+        assert log.sent == []  # informs: not a termination
+        assert await tool.acall_delegate_tool("reply", {"message": "done"}, ctx=ctx) == "delivered"
+        assert log.sent == [("user", "publish", "turn-1")]
+        for name in ("reply", "send"):  # a second termination, or any send after it, is refused
+            args = {"to": "b", "message": "again"} if name == "send" else {"message": "again"}
+            assert "already ended" in await tool.acall_delegate_tool(name, args, ctx=ctx)
+        assert told == ["done"]
+        log.replay.append(("user", "publish", "turn-1"))  # a resumed turn makes the termination a checkpoint saw
+        assert await tool.acall_delegate_tool("reply", {"message": "done"}, ctx=ctx) == "delivered"
+        assert told == ["done"] and log.replay == []
+        delegated = TurnLog("a", tid="turn-2", delegated=True)
+        _TURN.set(delegated)
+        assert "answers the agent that delegated it" in await tool.acall_delegate_tool(
+            "reply", {"message": "x"}, ctx=ctx
+        )
+    finally:
+        _TURN.reset(token)

@@ -372,6 +372,12 @@ practical examples.
 | `MCPTransportClassifier`  | `library_ioa.plugins.mcp.classifier`  | `library-ioa` |
 | `SlimTransportClassifier` | `library_ioa.plugins.slim.classifier` | `library-ioa` |
 
+### Turn_End
+
+| Class         | Full module path                                | Library            |
+| ------------- | ----------------------------------------------- | ------------------ |
+| `DefaultCall` | `mas.library.standard.plugins.turn_end.default` | `library-standard` |
+
 ### User_Io_Contract
 
 | Class                    | Full module path                              | Library            |
@@ -436,6 +442,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `DatabricksLLMProvider`                 | llm_provider         | `library-standard`  |
 | `DatabricksLLMProvider`                 | layer                | `library-standard`  |
 | `DebugScriptPlugin`                     | governance           | `library-standard`  |
+| `DefaultCall`                           | turn_end             | `library-standard`  |
 | `DelayLayer`                            | layer                | `library-standard`  |
 | `DelegateTo`                            | send_api             | `library-standard`  |
 | `DeterministicAdversarialDebatePlugin`  | design_pattern       | `library-standard`  |

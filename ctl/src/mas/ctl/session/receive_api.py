@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 from mas.runtime.boundary.receive_api import ReceiveApi
@@ -13,9 +14,14 @@ DEFAULT = "on-delegation"
 
 
 def raw_binding(spec: Any) -> Any:
-    """The ``communication.receive_api`` value of an agent spec, or None."""
+    """The ``communication.receive_api`` value of an agent spec; absent, the one its ``turn_end`` needs, else None."""
     communication = spec.get("communication") if isinstance(spec, dict) else None
-    return communication.get("receive_api") if isinstance(communication, dict) else None
+    raw = communication.get("receive_api") if isinstance(communication, dict) else None
+    if raw is None and isinstance(spec, dict) and spec.get("turn_end") is not None:
+        from mas.library.standard.lib.comm.turn_end import RECEIVE_API
+
+        return copy.deepcopy(RECEIVE_API)
+    return raw
 
 
 def receive_plugin_class(name: str) -> type | None:

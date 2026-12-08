@@ -125,3 +125,5 @@ properties:
     $ref: "../agent.schema.yaml#/properties/spec/properties/loop"
   communication:
     $ref: "../agent.schema.yaml#/properties/spec/properties/communication"
+  turn_end:
+    $ref: "../agent.schema.yaml#/properties/spec/properties/turn_end"

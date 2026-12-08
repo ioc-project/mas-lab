@@ -408,6 +408,91 @@ Rules:
 
 ---
 
+### Turn end
+
+_Used by:_ `spec.turn_end` of an agent
+
+A turn ends when the agent hands its token on. It does so itself with one termination: a `reply`, the answer of a
+delegation (back to its caller), or a `send` with the end flag (`end: true`, offered to an agent with a `turn_end`;
+with send `mode: pass` every send has it). A send with the flag that cannot be addressed is refused and sends nothing. A second termination in one turn is refused, and so is any send after the first. A send without the flag only
+informs.
+
+`turn_end` is a plugin slot, like `receive_api`: `{type, params}` or a name, `default` when `type` is left out. For
+a turn that finished with no termination, the inbox asks the plugin `end(ctx)` for the call to make, once: a tool of
+the agent's send APIs and its arguments, or nothing. The built-in `default` plugin returns the call written in its
+params: `end` for a regular end and `error` for an error, each `{call, with}`; with no `error`, the failure is raised. The inbox makes that call through the send tool, the way the model's own call goes (the same address checks, ids
+and one-termination rule), but the model is not offered it. The call does not pass through kernel governance, but
+everything inside the send tool applies. The call must end the turn: `reply`, or `send` with `end: true`. An agent
+with a `turn_end` and no receive API of its own gets the `inbox` receive API, one turn per message. Left out, nothing is sent, as with no `turn_end`.
+
+```yaml
+spec:
+  turn_end:
+    params:
+      end: {call: send, with: {to: reviewer, end: true}}   # pass the answer to reviewer
+      error: {call: reply}                                 # tell the agent that asked that this one failed
+      max_turns: 6
+```
+
+Another plugin can compute the call from the turn (`ctx` holds the outcome, the sender and the error), and refuse a
+setting in its `check`, which `mas-ctl validate` runs with each agent's view. The contract is
+`mas.runtime.boundary.turn_end`; a plugin registers under type `turn_end` in a `library.yaml`, like a send API.
+
+`with` holds the tool's own arguments; the inbox adds `message` (the turn's answer, or on an error the text `<agent>
+failed: <error>`) unless `with` sets it. `send` with no `to` goes to the agent's one address, as the tool does; with
+no address it ends the turn naming no one. `reply` answers whoever sent the message that started the turn. In a turn
+the user started, a call that answers the user (`reply`, or a `send` to `user`) is not made: the turn's result is
+already that answer (event `turn_end.skipped`, reason `answered`). A call made for an error carries the header
+`x-mas-turn-error` with the agent's name; a turn that message starts makes no error call of its own (its failure,
+or its request past the bound, is raised), so an error never starts another error. A call that is refused (a peer
+that is unavailable) fails the turn. The sender records its termination when its send succeeds, whatever the
+transport.
+
+The bound: `max_turns` (an integer of at least 1) is how many turns one request runs at this agent and `max_s` (a
+positive number) how long since it reached this agent. Both are read when the request reaches the agent again: past the bound no turn runs: the agent fails with
+an error that holds the last message, and that goes the `error` path. With no `error` call the failure is raised. A
+delegation is not cut by the bound.
+
+Each agent with a `turn_end` records a `turn_end` event per turn, with the outcome `reply` (a termination to the
+user, or a delegation's answer), `send` (a termination to an agent or to no one), `no_send` or `error`, or the bound
+reason `round_limit` or `deadline`. A termination carries the id `turn-end:<trace>:<agent>:<turn>`, kept in the
+inbox checkpoint with the request rounds and the time each request has spent at the agent, so a turn replayed after
+a restore sends once and counts once against the bound.
+
+The user's input runs as a turn of the entry agent's inbox in `mas-ctl run-mas` and `mas-lab benchmark run`. Its
+trace id is made from the session, the agent and the user turn number, so a replayed user turn sends nothing twice.
+A turn that waits for a human makes no turn end call. It ends once the operator's answer carries it on, in its own
+agent's inbox, and makes its turn end call then. In `mas-ctl run-mas` the operator answers a hold of any agent of the
+run.
+`mas-ctl chat` and `tui` run one agent, with no one to hand the token to: `turn_end` is not read there. A request to
+an agent a run serves over A2A does not go through its inbox yet.
+
+**Each agent writes its own.** `spec.turn_end` is a setting of the agent, in its own file. A ring of agents that
+pass a message round is one topology, and the same line in each agent:
+
+```yaml
+# topology in the MAS: {kind: ring, params: {directed: true}}
+# in each agent
+spec:
+  turn_end:
+    params:
+      end: {call: send, with: {end: true}}
+      error: {call: send, with: {to: user, end: true}}   # the bound, or a failure, is told to the user
+      max_turns: 3
+```
+
+Each agent reaches one agent, so its `send` with no `to` goes there: the last hands its answer to the first. Nothing
+else stops a ring (unless an agent decides to exit itself, for example with a `send` to `user`), so `max_turns` or
+`max_s` is required: each agent runs at most 3 turns of the request. When the request reaches the first agent once
+more, no turn runs there: that is an error, and the `error` call tells the user. A
+pipeline passes the answer down, and its last agent answers the user (`end: {call: send, with: {to: user, end: true}}`).
+
+`mas-ctl validate` checks each agent's `turn_end` against what every agent of the MAS reaches. The call must be a
+tool of the send APIs the agent's spec names, or `reply`. A `to` must be `user` or an address the agent reaches, and
+not the agent itself. A `send` with no `to` from an agent that reaches several agents (a two-way ring of three, a
+`full_mesh`, the hub of a `star`) is refused: name `to`, or make the topology directed. When the call goes round a
+cycle back to the agent (a named `to` is its first hop), `max_turns` or `max_s` is required. See `docs/design/turn-end-tokens.md`.
+
 ### Transport
 
 _Used by:_ `spec.transport`

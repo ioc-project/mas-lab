@@ -40,11 +40,13 @@ class Call:
     ``target`` is an address, or ``SENDER`` / ``ONLY`` when the socket binds it (a bound socket: ``delegate_to_<id>``,
     ``send_to_<id>``, ``reply``, a ``send`` over a view of one address). An unbound socket (``send(to, ...)`` over a
     view of several addresses) leaves the address to the model.
+    ``ends`` marks a call that ends the turn: this send passes the token.
     """
 
     target: str
     message: str
     intent: str
+    ends: bool = False  # this send ends the turn (the end marker); an empty target ends it with no one named
 
 
 @dataclass(frozen=True)

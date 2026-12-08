@@ -26,8 +26,8 @@ from mas.ctl.manifest.mas_agent_merge import (
     wire_entry_engine_delegation,
 )
 from mas.ctl.session.controller import ConversationConfig, SessionController
-from mas.ctl.session.user_mailbox import UserMailbox
 from mas.ctl.ui.turn_result import turn_failed, turn_failure_message
+from mas.library.standard.lib.comm.receive_host import Paused
 from mas.library.standard.lib.stack.handle import RunTurnFn as RunTurnFn
 from mas.runtime.agent_defaults import default_pattern_plugin_id
 from mas.runtime.boundary.agentcomm.protocol import inbound_send
@@ -80,8 +80,13 @@ def _bind_receive(
     manifest: dict[str, Any],
     session_id: str,
     run_turn: RunTurnFn | None = None,
+    comm: Any = None,
+    routes: dict[str, AgentCommRoute] | None = None,
 ) -> None:
-    """The receive API plugin the agent spec names, and a worker when that plugin wakes on enqueue."""
+    """The receive API plugin the agent spec names, and a worker when that plugin wakes on enqueue.
+
+    The agent's ``turn_end`` plugin, if any, goes to the same inbox with the send tool: the inbox makes the call the
+    plugin returns through it, as the model's own call goes."""
     handles = materialized.stack_handles
     if run_turn is not None and handles.run_turn is None:
         handles.inbox_host(agent_id, run_turn, session_id)  # the entry agent's turn is known before any link asks
@@ -92,6 +97,34 @@ def _bind_receive(
 
     plugin = receive_from_spec(manifest)
     host.set_plugin(agent_id, plugin)
+    raw = (manifest.get("spec") or {}).get("turn_end")
+    if raw is not None and comm is not None:
+        from types import SimpleNamespace
+
+        from mas.library.standard.plugins.system_tools.send import SendTool
+        from mas.runtime.boundary.send_api import build_send_api
+        from mas.runtime.boundary.turn_end import build_turn_end
+
+        tool = SendTool(
+            comm=comm,
+            routes=routes,
+            allowed_peers=reachable_peers(manifest, agent_id=agent_id),
+            apis=build_send_api(manifest.get("spec")),
+        )
+        tool.answers = handles.answer  # ``to: user`` goes to the run's mailbox
+        ctx = SimpleNamespace(
+            agent_id=agent_id,
+            manifest=manifest,
+            agent_comm=comm,
+            agent_comm_routes=routes,
+            delegation_peer_descriptions=None,
+            send_peer_descriptions=None,
+        )
+        host.set_turn_end(
+            agent_id,
+            build_turn_end(raw),
+            call=lambda name, args, headers=None: tool.acall_delegate_tool(name, args, headers=headers, ctx=ctx),
+        )
     if getattr(plugin, "wakes_on_enqueue", False):
         host.start_worker(agent_id, session_id)
 
@@ -199,7 +232,7 @@ def open_single_agent_chains(
         SimpleNamespace(instances={agent_id: instance}, bus=None),
         display=display,
         verbose=verbose,
-        mailbox=handles.mailbox,
+        handles=handles,
     )
     try:
         comms = open_session_comm(
@@ -348,6 +381,38 @@ def materialize_mas_compose(compose: ComposeResult, *, mas_base_dir: Path | None
     return MaterializedMas(compose=compose, materialized=materialized, mas_base_dir=base)
 
 
+def bind_hitl_responders(
+    materialized: Any,
+    prepared: Any,
+    *,
+    entry_id: str,
+    declared: str,
+    flavour_spec: dict[str, Any] | None,
+    interactive: bool,
+) -> None:
+    """Every agent of the run answers a hold as its governance says (``hitl_mode``). With no operator a hold is
+    refused unless a Control says ``auto-approve``, so the turn of any agent ends instead of waiting for an answer
+    nobody gives; with one, the hold goes to the operator (``ChainHandles.held`` for an agent other than the entry)."""
+    from mas.ctl.manifest.agency_groups import group_members
+    from mas.ctl.session.hitl_config import resolve_hitl_from_manifest
+
+    compose = materialized.compose
+    groups = group_members(compose.mas_config) if isinstance(compose.mas_config, dict) else None
+    agents = {name: (agent, None) for name, agent in materialized.materialized.instances.items()}
+    agents[entry_id] = (prepared.instance, prepared.enriched_manifest)
+    for agent_id, (instance, manifest) in agents.items():
+        responder, _ = resolve_hitl_from_manifest(
+            manifest or load_agent_manifest_from_bind(compose.bind, agent_id),
+            session_interactive=interactive,
+            flavour_spec=flavour_spec,
+            agent_id=agent_id,
+            entry_id=declared,
+            groups=groups,
+        )
+        if responder is not None:
+            instance.driver.hitl = responder
+
+
 def prepare_delegation_entry_session(
     materialized: MaterializedMas,
     *,
@@ -423,7 +488,7 @@ def prepare_delegation_entry_session(
         trace_engine=trace_engine,
         trace_summary=trace_summary,
         trace_color=trace_color,
-        mailbox=materialized.stack_handles.mailbox,
+        handles=materialized.stack_handles,
     )
     comms = _session_comm(
         materialized, registry, run_turn=run_turn, local_ids=[entry_id], session_id=resolved_session_id
@@ -442,7 +507,15 @@ def prepare_delegation_entry_session(
         answers=materialized.stack_handles.answer,
     )
     # the entry agent has a receive API too: a message sent back to it starts a turn
-    _bind_receive(materialized, entry_id, enriched, resolved_session_id, run_turn)
+    _bind_receive(
+        materialized,
+        entry_id,
+        enriched,
+        resolved_session_id,
+        run_turn,
+        comm=comms.comm_for(entry_id),
+        routes=comms.chain_routes.get(entry_id),
+    )
     from mas.ctl.executor.subagent_spawner import wire_subagent_spawning
 
     def deliver(recipient: str, sender: str, text: str) -> None:
@@ -537,7 +610,7 @@ def wire_peer_delegation(
         trace_engine=trace_engine,
         trace_summary=trace_summary,
         trace_color=trace_color,
-        mailbox=materialized.stack_handles.mailbox,
+        handles=materialized.stack_handles,
     )
     spec = compose.mas_config.get("spec") or compose.mas_config
     agency_agents = (spec.get("agency") or {}).get("agents") or []
@@ -639,7 +712,9 @@ def wire_peer_delegation(
             parent_spec=compose.mas_config,
             entry_id=entry_id,
         )
-        _bind_receive(materialized, agent_id, enriched, session_id)
+        _bind_receive(
+            materialized, agent_id, enriched, session_id, comm=comms.comm_for(agent_id), routes=routes_for(agent_id)
+        )
         peers = reachable_peers(enriched, agent_id=agent_id)
         if not peers and not has_standalone_send_api(enriched):
             continue
@@ -673,12 +748,13 @@ def make_workflow_send(
     trace_engine: bool = False,
     trace_summary: bool = False,
     trace_color: bool = False,
-    mailbox: UserMailbox | None = None,
+    handles: ChainHandles | None = None,
 ) -> RunTurnFn:
     """Run one agent turn inside a multi-agent workflow (sequential or delegation).
 
-    With a ``mailbox``, what the agent says to the sender of the message that started the turn (``reply``, a user of a
-    channel at ``user:<sender>``) is collected while the turn runs and goes back in front of its answer.
+    With the session's ``handles``, what the agent says to the sender of the message that started the turn (``reply``,
+    a user of a channel at ``user:<sender>``) is collected while the turn runs and goes back in front of its answer;
+    a turn that waits for a human is listed in ``handles.held``, so the operator's answer reaches its agent.
 
     The returned coroutine function holds mutable routing state and is **not reentrant**; use one per
     workflow run.
@@ -775,8 +851,8 @@ def make_workflow_send(
         who = item.sender if item is not None else ""
         told: list[str] = []
         # only a caller that waits for the answer (a ``task``) gets it with the answer; otherwise the run's mailbox
-        waits = mailbox is not None and bool(who) and item is not None and item.intent == "task"
-        listening = mailbox.listen(f"user:{who}", told.append) if waits else nullcontext()
+        waits = handles is not None and bool(who) and item is not None and item.intent == "task"
+        listening = handles.mailbox.listen(f"user:{who}", told.append) if waits else nullcontext()
         with listening:
             result = await controller.arun_turn(
                 prompt,
@@ -792,16 +868,13 @@ def make_workflow_send(
 
             close_observability(controller)
         state["prev_agent"] = agent_id
-        if turn_failed(result):
+        if result.awaiting_hitl:
+            if handles is not None:  # the operator's answer carries it on in the agent's inbox
+                handles.held[agent_id] = (controller, handles.host_of(agent_id), result)
+        elif turn_failed(result):
             raise RuntimeError(turn_failure_message(result, agent_id))
 
-        if result.awaiting_hitl:
-            from mas.runtime.boundary.hitl.registry import get_hitl_resolver_registry
-
-            registry = get_hitl_resolver_registry()
-            if registry.has_pending(state["session_id"], agent_id):
-                state.setdefault("pending_hitl_agents", set()).add(agent_id)
-
-        return "\n\n".join([*told, result.text]) if told else result.text
+        text = "\n\n".join([*told, result.text]) if told else result.text
+        return Paused(text) if result.awaiting_hitl else text
 
     return send

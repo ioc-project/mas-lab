@@ -227,6 +227,24 @@ def parse_receive_api(raw: Any) -> None:
             raise SpecBindingError(f"spec.communication.receive_api.params.{key}: unknown value {params[key]!r}")
 
 
+def parse_turn_end(raw: Any, spec: dict[str, Any] | None = None) -> None:
+    """Validate ``spec.turn_end``: ``type`` (or the default) names an installed turn_end plugin whose ``params`` fit
+    it, and its ``check`` passes over the agent's own address view."""
+    if raw is None:
+        return
+    from mas.runtime.boundary.send_api import neighbors
+    from mas.runtime.boundary.turn_end import FIELD, build_turn_end, turn_end_binding
+
+    if isinstance(raw, dict):
+        _reject_unknown_keys(raw, allowed=frozenset({"type", "params"}), field=FIELD)
+    parse_contract_binding(turn_end_binding(raw), field=FIELD)
+    try:
+        view = neighbors({"spec": spec or {}})  # the agent alone: its declared peers, when it has any
+        build_turn_end(raw).check("", {"": view} if view.addresses else {}, spec)
+    except ValueError as exc:
+        raise SpecBindingError(f"{FIELD}: {exc}") from exc
+
+
 def parse_execution(raw: Any) -> None:
     if raw is None:
         return
@@ -347,6 +365,8 @@ def validate_agent_spec_bindings(spec: Any) -> None:
     communication = spec.get("communication")
     if isinstance(communication, dict) and "receive_api" in communication:
         parse_receive_api(communication["receive_api"])
+    if "turn_end" in spec:
+        parse_turn_end(spec["turn_end"], spec)
     if "design_pattern" in spec:
         parse_design_pattern(spec["design_pattern"])
     if "context_manager" in spec:
