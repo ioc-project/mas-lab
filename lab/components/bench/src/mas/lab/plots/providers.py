@@ -2,17 +2,13 @@
 #  SPDX-License-Identifier: Apache-2.0
 """Discover live plot providers. mas-lab ships chat + topology; libraries add more.
 
-Libraries register ``mas.lab.ui.plots`` entry points (same pattern as
-``mas.lab.ui.folds``). Optional ``MAS_UI_PLOTS=mod:Class`` for local overrides.
-mas-lab never imports a use-case package by name.
+Libraries register ``mas.lab.ui.plots`` entry points. mas-lab never imports a
+use-case package by name.
 """
 
 from __future__ import annotations
 
-import importlib
 from typing import Any, Protocol
-
-from mas.runtime import hostenv
 
 _CACHE: list[Any] | None = None
 
@@ -55,16 +51,6 @@ def load_plot_providers(*, refresh: bool = False) -> list[Any]:
     from mas.lab.plots.html_demo import HtmlDemoPlots
 
     _add(providers, seen, HtmlDemoPlots(), "html-demo")
-    for spec in str(hostenv.get("MAS_UI_PLOTS") or "").split(","):
-        spec = spec.strip()
-        if not spec:
-            continue
-        mod_name, _, attr = spec.partition(":")
-        try:
-            mod = importlib.import_module(mod_name)
-            _add(providers, seen, getattr(mod, attr or "Plots"), spec)
-        except Exception:
-            continue
     try:
         from importlib.metadata import entry_points
 

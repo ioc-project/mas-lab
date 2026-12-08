@@ -10,7 +10,6 @@ from mas.lab.controller.ui_stream.artefact_bind import (
     name_of_stream,
     stream_of,
 )
-from mas.lab.controller.ui_stream.plot_folds import fold_chat_event, fold_topology_event, topology_from_spec
 from mas.lab.controller.ui_stream.replay_cli import (
     align_sidecar,
     describe_target,
@@ -37,6 +36,7 @@ from mas.lab.controller.ui_stream.ui_trace import (
     write_ui_trace,
 )
 from mas.lab.lab.config.artifact_types import artefact_uri, parse_artefact_uri
+from mas.lab.plots.folds import fold_chat_event, fold_topology_event, topology_from_spec
 
 
 def test_discover_traces_file_and_lab(tmp_path: Path) -> None:
@@ -820,14 +820,6 @@ def test_describe_target_prints_duration(tmp_path: Path) -> None:
     assert rows[0]["events"] == 2
     assert rows[0]["duration_s"] == 30.0
     assert rows[0]["speed"] == 2.0
-
-
-def test_load_ui_folds_is_opt_in(monkeypatch) -> None:
-    from mas.lab.controller.ui_stream.plot_folds import load_ui_folds
-
-    monkeypatch.delenv("MAS_UI_FOLDS", raising=False)
-    folds = load_ui_folds()
-    assert all(hasattr(item, "apply") for item in folds)
 
 
 def test_post_json_refuses_a_redirect_and_does_not_quote_the_server() -> None:

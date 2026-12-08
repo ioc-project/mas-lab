@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from mas.lab.plots.folds import _HUB_HINTS, _HUB_TOOLS, _SKIP_ENTRY, pick_entry
 from mas.runtime.boundary.delegation.policy import parse_delegate_tool_name
 
 
@@ -160,11 +161,6 @@ def snapshot_from_documents(
     }
 
 
-_SKIP_ENTRY = frozenset({"", "mas", "user", "agent"})
-_HUB_HINTS = frozenset({"coordinator", "orchestrator", "planner"})
-_HUB_TOOLS = frozenset({"activate_skill", "run_action"})
-
-
 def infer_implicit_delegates(
     agents: list[dict[str, Any]],
     records: list[dict[str, Any]] | None = None,
@@ -198,29 +194,6 @@ def infer_implicit_delegates(
         hub = hinted if hinted in ids else last_speaker or ids[0]
     others = [aid for aid in ids if aid != hub]
     return hub, ({hub: others} if hub and others else {})
-
-
-def pick_entry(
-    agents: list[dict[str, Any]],
-    delegates: dict[str, list[str]],
-    hinted: str = "",
-) -> str:
-    """Entry is the unique delegate hub, not the first native agent_id (often ``mas``)."""
-    children = {str(peer) for peers in (delegates or {}).values() for peer in (peers or [])}
-    roots = [str(src) for src in (delegates or {}) if str(src) not in children and str(src) not in _SKIP_ENTRY]
-    if len(roots) == 1:
-        return roots[0]
-    hinted = str(hinted or "").strip()
-    ids = {str(agent.get("id") or "") for agent in agents if isinstance(agent, dict)}
-    if hinted not in _SKIP_ENTRY and hinted in ids:
-        return hinted
-    if roots:
-        return roots[0]
-    for agent in agents:
-        aid = str((agent or {}).get("id") or "")
-        if aid not in _SKIP_ENTRY:
-            return aid
-    return ""
 
 
 def snapshot_from_records(records: list[dict[str, Any]]) -> dict[str, Any]:

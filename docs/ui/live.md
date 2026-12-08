@@ -68,7 +68,7 @@ The Run button sends `replay` in `mode: replay`, `run-experiment` for an experim
 
 Two inputs feed replay. Do not mix them. Neither runs the MAS, the LLM, or post-steps.
 
-1. **Native `events.jsonl` (default).** `mas-lab replay PATH` posts those records to `/api/ingest`. A file is that jsonl. A directory uses `infra/.cache/*.events.jsonl`, else `**/events.jsonl`. Chat, topology, series, and story are folded live from each native event.
+1. **Native `events.jsonl` (default).** `mas-lab replay PATH` posts those records to `/api/ingest`. A file is that jsonl. A directory uses `infra/.cache/*.events.jsonl`, else `**/events.jsonl`. Chat and topology are folded live from each native event. A series or any other plot comes from records a step emits on its own stream.
 2. **Recorded ui-trace.** After `--record DIR`, `mas-lab replay DIR` plays `runtime.jsonl` plus `pipeline/<artefact>.jsonl` (already-folded snapshots).
     - `--recompute` replays runtime, keeps valid artefact shards, and folds the rest live.
     - `--trees pipeline` plays plots only.
@@ -139,7 +139,9 @@ Demo-ui ships no plot plugins. Plot kinds come from `mas.lab.ui.plots`: chat and
 
 Realtime artefacts register `stream`, `plot`, `realtime` on the artifact type. Live URL: `/api/artefacts/{library}/{experiment}/{scenario}/{test}/{run}/{name}`, with `-` for unset parts. `GET /api/artefacts` lists them.
 
-Live format is `embedded`. End-state plots may use `format: svg` or `png`. The host loads `GET /api/plots/{kind}?mode=embedded` and `GET /api/plots/{kind}/draw.js`, then subscribes to the stream. Detectors that emit a series register their artefact on load.
+Live format is `embedded`. End-state plots may use `format: svg` or `png`. The host loads `GET /api/plots/{kind}?mode=embedded` and `GET /api/plots/{kind}/draw.js`, then subscribes to the stream. A plot is a function of the records of one stream. There is no second code path for the live view. The runtime emits native events; a step that computes something (a detector series, for example) emits its own records on its stream, one per tick, as it produces them. A live plot reads each record as it arrives. A finished run is the same records read from the file. Chat and topology are the two plots built from native events: their fold functions are in `mas.lab.plots.folds`, and `fold_records` runs one over a finished stream. A library adds a live plot by emitting records (kind `custom.<name>.snapshot` or `series.<name>.tick`) and registering the plot; it adds no fold and no environment variable.
+
+A stream ends with a record whose `complete` is `true`. The controller then publishes `<stream>.sealed` once, so a plot knows the data is final. For chat and topology, which the controller builds from native events, the end of the run (`mas_call_end`, `execution_end`, `run.terminal`) is the marker.
 
 ## Offline replay and Pages export
 
