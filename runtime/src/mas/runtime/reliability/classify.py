@@ -290,6 +290,13 @@ def _classify_status(exc: Any, *, operator: str) -> ClassifiedFailure:
         return ClassifiedFailure(operator, failure_class=FailureClass.APPLICATION, code="CONTEXT_LENGTH_EXCEEDED")
     if status in (401, 403) and any(tok in lowered for tok in _BUDGET_MARKERS):
         return ClassifiedFailure(operator, failure_class=FailureClass.TRANSIENT, code="BUDGET")
+    if is_gateway_refusal(exc.response):
+        return ClassifiedFailure(
+            operator,
+            failure_class=FailureClass.TRANSIENT,
+            code="GATEWAY_REFUSED",
+            retry_after_s=retry_after_seconds(exc.response),
+        )
     if status in (401, 403):
         return ClassifiedFailure(operator, failure_class=FailureClass.FATAL, code=f"HTTP_{status}")
     if is_retryable_status(status):
@@ -348,6 +355,21 @@ def _macos_install_certificates_hint() -> str:
         if cmd.is_file():
             return f"Run: {cmd}"
     return "Run Install Certificates.command from your Python folder."
+
+
+GATEWAY_REFUSED = "gateway refused"  # in the failure text: a refusal no provider gave; the lab retries it
+
+
+def is_gateway_refusal(response: Any) -> bool:
+    """True for a 403 whose body is not a provider's JSON error: a gateway, a WAF or a rate limiter in front of the
+    endpoint refused the call. That refusal depends on time and load, not on the key, so it is retried. A 401 is
+    always a refused credential."""
+    with __import__("contextlib").suppress(Exception):
+        if response.status_code != 403:
+            return False
+        data = response.json()
+        return not (isinstance(data, dict) and (data.get("error") or data.get("message") or data.get("detail")))
+    return True
 
 
 def _extract_api_error_message(response: Any) -> str:
@@ -434,6 +456,11 @@ def classify_llm_http_error(exc: BaseException) -> str:
                 "or use a model with a larger window."
             )
         target = _request_target(exc)
+        if is_gateway_refusal(getattr(exc, "response", None)):
+            return (
+                f"LLM request failed: {shown}{target}{said}. The call was {GATEWAY_REFUSED} (a gateway in front of "
+                "the endpoint answered, not the provider): a rate limit or a block, which clears with time."
+            )
         if status in (401, 403):
             return (
                 f"LLM request failed: {shown}{target}{said}. "
