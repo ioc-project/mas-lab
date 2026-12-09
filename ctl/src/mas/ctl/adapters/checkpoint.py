@@ -27,10 +27,14 @@ from mas.runtime.spec.checkpoint import CheckpointPolicy
 
 
 def _validate_checkpoint_payload(data: dict) -> None:
+    import json
+
     from mas.ctl.validate import validate_data, validation_enabled
 
     if validation_enabled():
-        validate_data(data, kind="checkpoint", source="checkpoint.json").raise_if_failed()
+        # a checkpoint is a JSON file: validate what the store writes (same encoder: tuples are arrays on disk)
+        written = json.loads(json.dumps(data))
+        validate_data(written, kind="checkpoint", source="checkpoint.json").raise_if_failed()
 
 
 def attach_checkpoint_validator(store: object | None) -> None:
@@ -80,8 +84,13 @@ __all__ = [
 def build_checkpoint_store(
     policy: CheckpointPolicy,
     directory: Path | None,
+    *,
+    validate: bool = True,
 ) -> JsonCheckpointStore | InMemoryCheckpointStore | HybridCheckpointStore | None:
-    """Resolve ``spec.checkpoint.storage`` through the checkpoint_store plugin type."""
+    """Resolve ``spec.checkpoint.storage`` through the checkpoint_store plugin type.
+
+    ``validate=False`` (``--no-validate``) leaves the store without schema validation.
+    """
     kind = policy.resolved_storage()
     if kind == "none":
         if directory is None:
@@ -91,12 +100,13 @@ def build_checkpoint_store(
         store = instantiate_store(kind, directory)
     except ValueError:
         if kind == "memory":
-            store = InMemoryCheckpointStore()
+            store = LibraryInMemoryCheckpointStore()
         elif directory is None:
             raise ValueError(f"checkpoint storage {kind!r} requires a directory") from None
         elif kind == "hybrid":
-            store = HybridCheckpointStore(directory)
+            store = LibraryHybridCheckpointStore(directory)
         else:
-            store = JsonCheckpointStore(directory)
-    attach_checkpoint_validator(store)
+            store = LibraryJsonCheckpointStore(directory)
+    if validate:
+        attach_checkpoint_validator(store)
     return store

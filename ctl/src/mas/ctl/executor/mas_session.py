@@ -933,15 +933,20 @@ def make_workflow_send(
         waits = handles is not None and bool(who) and item is not None and item.intent == "task"
         listening = handles.mailbox.listen(f"user:{who}", told.append) if waits else nullcontext()
         with listening:
-            result = await controller.arun_turn(
-                prompt,
-                turn_id=turn_id,
-                parent_call_id=parent_call_id,
-                upstream_correlation_id=delegate_correlation_id or None,
-                sender=item.sender if item is not None else "",
-                intent=item.intent if item is not None else "",
-                message_id=item.id if item is not None else "",
-            )
+            try:
+                result = await controller.arun_turn(
+                    prompt,
+                    turn_id=turn_id,
+                    parent_call_id=parent_call_id,
+                    upstream_correlation_id=delegate_correlation_id or None,
+                    sender=item.sender if item is not None else "",
+                    intent=item.intent if item is not None else "",
+                    message_id=item.id if item is not None else "",
+                )
+            except Exception:
+                if handles is not None:
+                    handles.count_delegation(False)
+                raise
         if controller.obs_recorder is not None:
             from mas.ctl.session.controller import close_observability
 
@@ -951,7 +956,11 @@ def make_workflow_send(
             if handles is not None:  # the operator's answer carries it on in the agent's inbox
                 handles.held[agent_id] = (controller, handles.host_of(agent_id), result)
         elif turn_failed(result):
+            if handles is not None:
+                handles.count_delegation(False)
             raise RuntimeError(turn_failure_message(result, agent_id))
+        elif handles is not None:
+            handles.count_delegation(True)
 
         text = "\n\n".join([*told, result.text]) if told else result.text
         return Paused(text) if result.awaiting_hitl else text

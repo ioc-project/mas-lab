@@ -12,6 +12,7 @@ from typing import Any
 
 import click
 from click.formatting import HelpFormatter, measure_table
+from mas.ctl.cli.errors import SecretErrorGroup
 from mas.ctl.env import load_dotenv
 from mas.ctl.logging_setup import setup_logging
 from mas.ctl.run_progress import set_run_progress
@@ -105,7 +106,7 @@ LAZY_COMMANDS: dict[str, tuple[str, str, str]] = {
 }
 
 
-class _LazyGroup(click.Group):
+class _LazyGroup(SecretErrorGroup):
     """The ``mas-ctl`` group: its commands are imported when one is looked up for a run, not at start."""
 
     def list_commands(self, ctx: click.Context) -> list[str]:

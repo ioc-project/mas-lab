@@ -336,7 +336,7 @@ The single-agent trajectory shows one lane with every tool call in a serial chai
 
 `labs/design-space.lab/02-topologies/experiment.yaml` runs five topologies (linear pipeline, parallel, moderator-broker,
 supervised, verifier) over the full dataset. Its pipelines score MCEv1 and plot a grouped comparison with confidence intervals.
-It has hundreds of live executions. The lab's trace cache makes re-runs cheap.
+It plans 1250 executions (`--dry-run` prints the count and a lower bound on model calls). Each one runs a multi-agent workflow and then LLM-judge scoring, so the real number of model calls is several times higher. At a terminal, `benchmark run` asks before it starts more than 500 executions, so this lab asks (`--yes` skips the question; a script or CI job is never asked). Run `--dry-run` first, and try `--scenario-id` and `--dataset-item` before the full sweep. The lab's trace cache makes re-runs cheap.
 Regenerate statistics and plots from existing results with `mas-lab benchmark analyze BENCHMARK_ID`.
 
 ```bash

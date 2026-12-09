@@ -57,7 +57,7 @@ MAX_EVALUATE_STEPS = 8
 def _load_design_pattern_plugin(pattern_plugin_id: str | None) -> DesignPatternPlugin:
     registry = get_registry()
     key = pattern_plugin_id or registry.default_for("design_pattern")
-    info = registry.get("design_pattern", key)
+    info = registry.get("design_pattern", key) or registry.resolve_by_type("design_pattern", key)  # a deprecated alias
     if info is None:
         raise KeyError(f"unknown design pattern plugin: {key!r}")
     return info.load_class()()

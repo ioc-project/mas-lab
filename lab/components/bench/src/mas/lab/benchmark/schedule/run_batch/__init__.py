@@ -101,8 +101,7 @@ async def _run_mas_benchmark(
             dry_run=True,
             trace_cache_dir=loaded.trace_cache_dir,
         )
-        print_dry_run(loaded, scheduler=scheduler)
-        return True
+        return print_dry_run(loaded, scheduler=scheduler)
 
     prepared = None
     terminated = False

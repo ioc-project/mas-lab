@@ -413,8 +413,9 @@ def _load_dataset_items(exp: Any) -> list:
     return dataset_items
 
 
-def print_dry_run(loaded: LoadedExperiment, *, scheduler: str | None = None) -> None:
-    """Print dry-run summary to stdout."""
+def print_dry_run(loaded: LoadedExperiment, *, scheduler: str | None = None) -> bool:
+    """Print the dry-run summary to stdout. ``False`` when the run would refuse the plan or its manifest."""
+    problems: list[str] = []
     exp = loaded.exp
     from mas.lab.benchmark.execution.plan import build_execution_plan, plan_kwargs, skipped_by_scenario
 
@@ -437,6 +438,7 @@ def print_dry_run(loaded: LoadedExperiment, *, scheduler: str | None = None) -> 
         )
     except (ValueError, RuntimeError) as exc:  # a dry run reports a plan the run would refuse instead of failing on it
         total = skipped = f"refused ({exc})"
+        problems.append(f"plan refused: {exc}")
     print()
     print("=" * 70)
     print("DRY RUN — MAS Benchmark Configuration")
@@ -449,6 +451,7 @@ def print_dry_run(loaded: LoadedExperiment, *, scheduler: str | None = None) -> 
             print(f"Manifest   : {manifest_to_run(exp.mas.manifest)}")
         except ValueError as exc:  # report a manifest the run would refuse; do not fail the dry run on it
             print(f"Manifest   : refused ({exc})")
+            problems.append(f"manifest refused: {exc}")
     print(f"configs_dir: {loaded.configs_dir}")
     print(f"Scenarios  : {loaded.scenario_ids}")
     print(f"Dataset    : {len(loaded.dataset_items)} items")
@@ -457,6 +460,11 @@ def print_dry_run(loaded: LoadedExperiment, *, scheduler: str | None = None) -> 
     print(f"Executor   : {exp.executor.plugin}")
     print(f"Skipped    : {skipped} items skipped by scenario")
     print(f"Total      : {total} executions")
+    if isinstance(total, int):
+        print(
+            f"Estimate   : at least {total} model calls (one per execution; every tool round, delegated agent and "
+            "judge metric adds more). Cost depends on the model; try one item and one scenario first."
+        )
     _pipeline_specs = loaded.pipeline_specs
     if _pipeline_specs:
         _by_scope: dict = {}
@@ -470,4 +478,10 @@ def print_dry_run(loaded: LoadedExperiment, *, scheduler: str | None = None) -> 
         extra = f" ({', '.join(_parts)})" if _parts else ""
         print(f"Pipeline   : {len(_pipeline_specs)} steps{extra}")
     print("=" * 70)
+    if problems:
+        print("\n✗ Configuration refused — a live run would stop here:")
+        for problem in problems:
+            print(f"  - {problem}")
+        return False
     print("\n✓ Configuration valid — ready to run")
+    return True

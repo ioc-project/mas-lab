@@ -97,6 +97,14 @@ docker compose run --rm -T cli mas-ctl secrets init
 printf %s "$OPENAI_API_KEY" | docker compose run --rm -T cli mas-ctl secrets set openai
 ```
 
+For a gateway (LiteLLM, vLLM, a corporate proxy) keep its key under its own name, never under `openai`:
+
+```bash
+printf %s "$GATEWAY_API_KEY" | docker compose run --rm -T cli mas-ctl secrets set gateway
+```
+
+and name it in the infra row (`proxy.api_base: https://gateway.example/v1`, `proxy.api_key: {secret: gateway}`). The `openai` secret goes only to `https://api.openai.com`.
+
 **CI.** Write the store from the CI secret manager before the run: `printf %s "$KEY" | mas-ctl secrets set openai`, or create the directory (`0700`) and one file per secret (`0400`) yourself.
 
 **Lab processes.** A `mas-lab` process uses one store, chosen once from its flags and the workspace. Spawn workers rebuild the same file store. The controller daemon serves the store it started with and refuses a job that names another: restart it (`mas-lab control stop`).

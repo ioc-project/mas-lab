@@ -145,17 +145,24 @@ A2A reuses the protocol's `contextId` as the session id. Requests without one ar
 Start the Step 2 server first. Send the first response's `contextId` on a later request to join the same session:
 
 ```python
+import asyncio
+
 from library_ioa.plugins.a2a.client import A2AClient
 
-client = A2AClient(url="http://127.0.0.1:9006")
 
-first = client.send_message("Plan day one around the morning train.")
-print(first)  # look for "context_id" — top-level on a Task response,
-              # nested under "result" on a Message response
-context_id = first.get("context_id") or (first.get("result") or {}).get("context_id")
+async def main() -> None:
+    client = A2AClient(url="http://127.0.0.1:9006")
+    first = await client.asend_message("Plan day one around the morning train.")
+    print(first)  # look for "context_id" — top-level on a Task response,
+                  # nested under "result" on a Message response
+    context_id = first.get("context_id") or (first.get("result") or {}).get("context_id")
 
-second = client.send_message("Now add day two.", context_id=context_id)
-client.close()
+    second = await client.asend_message("Now add day two.", context_id=context_id)
+    print(second)
+    await client.aclose()
+
+
+asyncio.run(main())
 ```
 
 The one-shot CLI in Step 6 has no `--context-id` flag yet, so call `A2AClient` for sessions.

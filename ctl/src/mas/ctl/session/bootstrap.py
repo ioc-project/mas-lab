@@ -220,7 +220,7 @@ def instantiate_runtime(
                 groups=groups,
             )
     policy = parse_checkpoint_policy(((options.agent_manifest or {}).get("spec") or {}).get("checkpoint"))
-    store = build_checkpoint_store(policy, options.checkpoint_dir)
+    store = build_checkpoint_store(policy, options.checkpoint_dir, validate=options.validate_manifests)
     if store is None and policy.resolved_storage() == "memory":
         store = InMemoryCheckpointStore()
     if store and seeds:

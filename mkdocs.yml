@@ -199,6 +199,7 @@ nav:
           - Context assembly: manifests/context-assembly.md
           - Summarization: manifests/summarization.md
           - Compiled defaults: references/defaults.md
+          - Release checks: references/release-checks.md
           - MAS: manifests/mas.md
           - Overlay: manifests/overlay.md
           - Flavour: manifests/flavour.md

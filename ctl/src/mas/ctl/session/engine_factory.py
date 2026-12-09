@@ -374,6 +374,11 @@ def build_engine(
     else:
         mode = "live"
         reason = f"resolved infra → {api_base}"
+        from urllib.parse import urlsplit
+
+        for leaf_name, leaf in (llm_proxies or {"default": llm_proxy}).items():
+            host = urlsplit(str((leaf or {}).get("api_base") or api_base or "https://api.openai.com/v1")).netloc
+            logger.info("LLM leaf %r sends its requests to %s", leaf_name, host.rsplit("@", 1)[-1])
 
     model = resolve_model_name(
         manifest,
