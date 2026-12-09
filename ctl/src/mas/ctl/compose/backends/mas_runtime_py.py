@@ -25,6 +25,7 @@ class MasRuntimePyKernelBackend:
         self._infra = resolved_infra
 
     def create_agent_runtime(self, bind: EffectiveBindManifest, agent_id: str) -> RuntimeInstance:
+        from mas.ctl.executor.mas_session import agent_manifest_path, load_agent_manifest_from_bind
         from mas.ctl.session.bootstrap import (
             InstantiationOptions,
             hitl_contract_for_mode,
@@ -32,48 +33,9 @@ class MasRuntimePyKernelBackend:
         )
 
         slice_ = _find_agent(bind, agent_id)
-        manifest_path = slice_.manifest_path
-        agent_manifest: dict | None = None
-        manifest_dir = bind.mas_base_dir or Path.cwd()
-        if manifest_path:
-            mp = Path(manifest_path)
-            if not mp.is_absolute():
-                base = bind.mas_base_dir or Path.cwd()
-                mp = (base / mp).resolve()
-            if mp.is_file():
-                from mas.runtime.secrets import load_checked_document
-
-                agent_manifest = load_checked_document(mp)
-                manifest_dir = mp.parent
-                if agent_manifest:
-                    from mas.ctl.manifest.mas_agent_merge import apply_loaded_agent_patch
-                    from mas.runtime.engine.tools import resolve_manifest_tool_refs
-
-                    composed = bind.composed_application
-                    mas_config = composed.config if composed is not None else None
-                    patches = composed.agent_patches if composed is not None else {}
-                    agent_manifest = apply_loaded_agent_patch(
-                        agent_manifest,
-                        agent_id=agent_id,
-                        agent_patches=patches,
-                        mas_config=mas_config,
-                    )
-                    # The runtime reads an agent's own next hops (`spec.communication.peers`), not the MAS
-                    # workflow, so a design pattern that sends (deterministic_parallel, ...) finds its peers.
-                    if isinstance(mas_config, dict):
-                        mas_spec = mas_config.get("spec") if isinstance(mas_config.get("spec"), dict) else mas_config
-                        if isinstance(mas_spec, dict):
-                            wf = mas_spec.get("workflow")
-                            if isinstance(wf, dict):
-                                from mas.ctl.manifest.mas_agent_merge import compile_agent_spec
-
-                                compile_agent_spec(agent_manifest, wf, agent_id=agent_id, mas=mas_config)
-                            agency = mas_spec.get("agency")
-                            if isinstance(agency, dict) and isinstance(agency.get("agents"), list):
-                                agent_manifest.setdefault("spec", {})["agency"] = {
-                                    "agents": list(agency.get("agents") or [])
-                                }
-                    agent_manifest = resolve_manifest_tool_refs(agent_manifest, manifest_dir)
+        agent_manifest = load_agent_manifest_from_bind(bind, agent_id, resolved_infra=self._infra)
+        manifest_path = agent_manifest_path(bind, agent_id) if agent_manifest is not None else None
+        manifest_dir = manifest_path.parent if manifest_path else bind.mas_base_dir or Path.cwd()
 
         parent_model = None
         mas_config = bind.composed_application.config if bind.composed_application is not None else None

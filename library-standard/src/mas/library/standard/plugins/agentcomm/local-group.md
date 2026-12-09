@@ -15,6 +15,6 @@
 
 Send reaches one peer, any instance of a service, or a room. Pass a
 shared `LocalGroupFabric` from Python; two links given only a name
-cannot talk. Off by default (`default_enabled: false`).
+cannot talk.
 
 [Communication stack](../../../../../../../docs/references/comm-stack.md).

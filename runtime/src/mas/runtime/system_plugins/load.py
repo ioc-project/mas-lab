@@ -2,11 +2,11 @@
 #  SPDX-License-Identifier: Apache-2.0
 """Load the system plugins an agent is granted.
 
-A plugin loads when ``spec.system_plugins`` names it, when its registry row is ``default_enabled`` and it is not
-named with ``enabled: false``, or when its own ``should_load`` rule over the spec grants it. ``enabled: false``
-turns off all three. ``{kind: system, name}`` entries in ``spec.tools`` are the deprecated spelling of the same
-grant: they load the same plugin and warn once; the same plugin named in both places takes the
-``spec.system_plugins`` entry.
+A plugin loads only when it is named: in ``spec.system_plugins`` or in the list the host requests. There are no
+implicit grants; a host that wants a default (for example ``inbox`` for a queueing receive API) names it.
+``enabled: false`` turns a named plugin off. A plugin nobody names is never imported. ``{kind: system, name}``
+entries in ``spec.tools`` are the deprecated spelling of the same grant: they load the same plugin and warn once;
+the same plugin named in both places takes the ``spec.system_plugins`` entry.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from mas.runtime.deprecation import warn_deprecated_once
-from mas.runtime.registry import PluginEntry, PluginUnavailable, construct_plugin, get_registry
+from mas.runtime.registry import PluginEntry, construct_plugin, get_registry
 from mas.runtime.registry.provider_protocol import ManifestToolLoadError
 from mas.runtime.system_plugins.contract import (
     CallContext,
@@ -261,15 +261,6 @@ def _construct(entry: PluginEntry, settings: dict[str, Any]) -> _Bound:
     )
 
 
-def _implied(entry: PluginEntry, spec: Mapping[str, Any], session: SessionContext) -> bool:
-    """The plugin's own rule over the spec. An optional plugin that is not installed grants nothing."""
-    try:
-        cls = _plugin_class(entry)
-    except (PluginUnavailable, ImportError):
-        return False
-    return bool(cls.should_load(spec, {}, session=session))
-
-
 def load_system_plugins(
     spec: Mapping[str, Any] | None = None,
     *,
@@ -284,14 +275,6 @@ def load_system_plugins(
     to_load: list[tuple[PluginEntry, dict[str, Any]]] = [
         (grant.entry, grant.settings) for grant in named.values() if grant.enabled
     ]
-    registry = get_registry()
-    for entry in (*registry.get_by_category(SYSTEM_PLUGIN), *registry.get_by_category(LEGACY_SYSTEM_TOOL)):
-        grant = named.get(entry.urn)
-        if grant is not None:
-            continue
-        if entry.attributes.get("default_enabled") is True or _implied(entry, spec, session):
-            to_load.append((entry, {}))
-
     bound = BoundSystemPlugins()
     for entry, settings in to_load:
         row = _construct(entry, settings)

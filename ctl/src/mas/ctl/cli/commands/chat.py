@@ -204,6 +204,7 @@ def chat_cmd(
 
     Use --help for session commands (/quit, /steer), HITL, and examples.
     """
+    from mas.ctl.compile import fill_agent_defaults
     from mas.ctl.env import load_dotenv
     from mas.ctl.overrides import max_tokens_overrides
     from mas.ctl.runtime_cli import load_merged_agent_manifest
@@ -419,6 +420,11 @@ def chat_cmd(
             flavour_spec,
             agent_id=agent_id,
             manifest=agent_data,
+        )
+        agent_data = fill_agent_defaults(
+            agent_data,
+            manifest_dir=session.manifest_dir if manifest else None,
+            resolved_infra=resolved_infra,
         )
         obs_cfg = resolve_observability_config(
             events=events,

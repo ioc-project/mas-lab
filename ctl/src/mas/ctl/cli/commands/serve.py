@@ -17,6 +17,7 @@ from mas.ctl.cli.bind_flags import (
     with_connects,
 )
 from mas.ctl.cli.obs_flags import observability_options, resolve_observability_config
+from mas.ctl.compile import fill_agent_defaults
 from mas.ctl.env import load_dotenv
 from mas.ctl.infra.resolve import application_endpoint_is_deployed
 from mas.ctl.runtime_cli import load_merged_agent_manifest
@@ -153,6 +154,7 @@ def serve_agent_cmd(
                 f"Agent {agent_id!r} rides the Flavour chain {infra.agent_chains[agent_id][0]['row']!r}; "
                 "serve hosts an agent behind its own listener, so run it with run-mas instead"
             )
+        manifest = fill_agent_defaults(manifest, manifest_dir=session.manifest_dir, resolved_infra=infra)
         endpoint = infra.applications.get(agent_id)
         if endpoint is None or not application_endpoint_is_deployed(endpoint):
             raise click.ClickException(

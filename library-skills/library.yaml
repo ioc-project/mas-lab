@@ -56,13 +56,11 @@ plugins:
     urn: mas.system_plugin.activate_skill
     module: mas.library.skills.plugins.system_tools
     class: ActivateSkillPlugin
-    attributes: {default_enabled: false}
   - type: system_plugin
     name: run_skill_script
     urn: mas.system_plugin.run_skill_script
     module: mas.library.skills.plugins.system_tools
     class: RunSkillScriptSystemPlugin
-    attributes: {default_enabled: false}
 
   - type: skill_impl
     name: native

@@ -376,11 +376,11 @@ def test_a_restore_returns_the_bound_state_and_needs_a_bind_first() -> None:
 
 
 def test_the_plugin_is_a_registered_system_plugin_named_identity() -> None:
-    """Kills: a library row that does not resolve, or one that turns the plugin on by default."""
+    """Kills: a library row that does not resolve."""
     from mas.runtime.registry import get_registry
 
     rows = get_registry().entries_named("identity", "system_plugin")
-    assert len(rows) == 1 and rows[0].attributes["default_enabled"] is False
+    assert len(rows) == 1
     assert rows[0].resolve().load_class() is IdentityPlugin
 
 

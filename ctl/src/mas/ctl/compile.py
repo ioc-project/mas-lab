@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import copy
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -26,7 +26,7 @@ from mas.ctl.manifest.agency_groups import AgencyGroupError, expand_agency_group
 from mas.ctl.manifest.mas_agent_merge import apply_loaded_agent_patch
 from mas.ctl.overlay import accumulate_agent_patches, loaded_agent_patches, merge_overlay, rekey_agent_patches
 from mas.ctl.overlay.normalize import normalize_overlay
-from mas.ctl.overrides import apply_root_overrides, overlay_for_session_agent
+from mas.ctl.overrides import apply_root_overrides, overlay_for_session_agent, overrides_for_root
 from mas.ctl.session.flavour_control import (
     ControlError,
     apply_control_overlays,
@@ -55,6 +55,8 @@ ResolvedLayout = Literal["tree", "bundle"]
 _YAML_SUFFIXES = {".yaml", ".yml"}
 _MAS_KINDS = {"mas", "app", "workflow"}
 _SKIP_OVERLAY_KINDS = {"flavour", "infra"}
+# Overrides of these session nodes are applied where the infra, Flavour and workspace are resolved.
+_ROOTS_APPLIED_ELSEWHERE = frozenset({"infra", "flavour", "workspace"})
 
 
 class CompileError(ValueError):
@@ -76,8 +78,18 @@ class CompiledManifest:
     document: dict[str, Any] | None = None
 
 
-def fill_agent_defaults(doc: dict[str, Any], *, workspace: Any = None) -> dict[str, Any]:
-    """Fill omitted agent spec fields with the same defaults the runtime uses."""
+def fill_agent_defaults(
+    doc: dict[str, Any],
+    *,
+    workspace: Any = None,
+    manifest_dir: Path | None = None,
+    resolved_infra: Any = None,
+    app_root: Path | None = None,
+) -> dict[str, Any]:
+    """Fill omitted agent spec fields with the same defaults the runtime uses.
+
+    ``resolved_infra`` is the infra the run binds: its local tool source names the skills and tools folders, resolved
+    against the agent's folder (``manifest_dir``, else ``app_root``) exactly as a session does."""
     out = copy.deepcopy(doc)
     out.pop("_validation_base_dir", None)
     if str(out.get("kind", "")).lower() != "agent":
@@ -107,12 +119,7 @@ def fill_agent_defaults(doc: dict[str, Any], *, workspace: Any = None) -> dict[s
     dp_params.setdefault("max_cot_pass", kernel_defaults.max_cot_pass)
     dp_params.setdefault("parallel", kernel_defaults.parallel_tool_calls)
 
-    if not spec.get("models"):
-        spec["models"] = copy.deepcopy(defaults["models"])
-    else:
-        for entry in spec["models"]:
-            if isinstance(entry, dict) and not str(entry.get("model") or "").strip():
-                entry["model"] = ANY_MODEL
+    _fill_models(spec)
 
     from mas.library.standard.lib.context.compaction import apply_working_memory_compaction
     from mas.library.standard.lib.context.history_budget import fill_context_manager_defaults
@@ -142,7 +149,23 @@ def fill_agent_defaults(doc: dict[str, Any], *, workspace: Any = None) -> dict[s
         communication = spec["communication"] = {}
     communication["receive_api"] = fill_receive_binding(raw_binding(spec))
 
+    from mas.ctl.session.bootstrap import resolve_run_dirs
+    from mas.ctl.session.default_system_plugins import fill_system_plugins
+
+    dirs = resolve_run_dirs(out, resolved_infra, manifest_dir or app_root or Path.cwd())
+    fill_system_plugins(out, skills_dir=dirs.skills_dir, auto_inject_scripts=dirs.skill_cfg.auto_inject_scripts)
+
     return out
+
+
+def _fill_models(spec: dict[str, Any]) -> None:
+    """An omitted ``spec.models`` is one ``main`` row; a row without a model inherits (``any``)."""
+    if not spec.get("models"):
+        spec["models"] = [{"id": "main", "model": ANY_MODEL}]
+        return
+    for entry in spec["models"]:
+        if isinstance(entry, dict) and not str(entry.get("model") or "").strip():
+            entry["model"] = ANY_MODEL
 
 
 def fill_mas_defaults(doc: dict[str, Any]) -> dict[str, Any]:
@@ -150,12 +173,7 @@ def fill_mas_defaults(doc: dict[str, Any]) -> dict[str, Any]:
     out = copy.deepcopy(doc)
     out.pop("_validation_base_dir", None)
     spec = out.setdefault("spec", {})
-    if not spec.get("models"):
-        spec["models"] = [{"id": "main", "model": ANY_MODEL}]
-    else:
-        for entry in spec["models"]:
-            if isinstance(entry, dict) and not str(entry.get("model") or "").strip():
-                entry["model"] = ANY_MODEL
+    _fill_models(spec)
     return out
 
 
@@ -170,8 +188,14 @@ def compile_manifest(
     schema_kind: str | None = None,
     control_rows: Sequence[dict[str, Any]] = (),
     flavour_spec: dict[str, Any] | None = None,
+    resolved_infra: Any = None,
+    infra_refs: Sequence[str] = (),
 ) -> CompiledManifest:
-    """Load ``manifest``, apply overlays, attach Controls, optionally fill runtime defaults."""
+    """Load ``manifest``, apply overlays, attach Controls, optionally fill runtime defaults.
+
+    This is the one path from a manifest to the spec a run holds: ``mas-ctl compile`` dumps it, validation checks it
+    and a run builds from the same pieces. Defaults are filled against the resolved infra (``resolved_infra``, else
+    the workspace's and ``infra_refs``), so the skills and tools folders are the ones the run reads."""
     manifest = Path(manifest)
     overlays = [Path(p) for p in (overlay_paths or [])]
     doc = load_checked_document(manifest)
@@ -204,24 +228,30 @@ def compile_manifest(
     if validate and validation_enabled():
         validate_file(manifest, kind="agent" if kind_l == "agent" else "mas").raise_if_failed()
 
-    classified = _classify_overlays(overlays, validate=validate)
+    loaded = load_overlays(overlays, validate=validate)
     ws = workspace if workspace is not None else WorkspaceConfig.load(manifest.parent)
     attached_controls = [*session_controls_from_overlay_paths(overlays), *control_rows]
     if flavour_spec:
         apply_control_overlays(flavour_spec, overlays)
+    infra = resolved_infra
+    if infra is None and fill_defaults:
+        from mas.ctl.compose.runner import resolve_workspace_infra
+
+        infra = resolve_workspace_infra(
+            ws,
+            anchor=manifest.parent,
+            cli_refs=list(infra_refs),
+            overrides=list(overrides_for_root(tuple(overrides), "infra")),
+        )
 
     if kind_l == "agent":
-        if classified.mas:
-            names = ", ".join(p.name for p, _ in classified.mas)
-            raise CompileError(f"cannot apply MAS overlay(s) to an Agent manifest: {names}")
-        agent = doc
-        for ov_path, overlay in classified.agent:
-            _check_agent_overlay_name(overlay, ov_path, agent)
-            agent = merge_overlay(agent, overlay)
+        agent = merge_agent_overlays(doc, loaded)
         if overrides:
-            agent, _ = _apply_compile_overrides(agent, overrides, root="agent", validate=validate)
+            agent, _ = apply_overrides(agent, overrides, root="agent", validate=validate)
         if fill_defaults:
-            agent = fill_agent_defaults(agent, workspace=ws)
+            agent = fill_agent_defaults(
+                agent, workspace=ws, manifest_dir=manifest.parent, resolved_infra=infra, app_root=manifest.parent
+            )
         try:
             aid = agent_id_from_manifest(agent)
             agent = _attach_controls(
@@ -242,40 +272,21 @@ def compile_manifest(
             agent=_sanitize_doc(agent),
         )
 
-    mas = doc
-    agent_patches: dict[str, dict] = {}
-    for _ov_path, overlay in classified.mas:
-        mas = merge_overlay(mas, overlay)
-        agent_patches = accumulate_agent_patches(agent_patches, loaded_agent_patches(overlay, mas))
-    if overrides:
-        mas, cli_agent_patches = _apply_compile_overrides(mas, overrides, root="mas", validate=validate)
-        agent_patches = accumulate_agent_patches(agent_patches, cli_agent_patches)
-    mas = _expand_groups(mas)
-    agent_patches = rekey_agent_patches(agent_patches, mas)
+    mas, agent_patches = merge_mas_overlays(doc, loaded, overrides, validate=validate)
     if fill_defaults:
         mas = fill_mas_defaults(mas)
-    if validate and overrides and validation_enabled():
-        validate_data(mas, source="CLI overrides", kind="mas").raise_if_failed()
-
-    agents, agent_ids, relpaths = _load_mas_agents(mas, mas_dir=manifest.parent)
+    agents, agent_ids, relpaths, agent_dirs = _load_mas_agents(mas, mas_dir=manifest.parent)
     for aid, adoc in list(agents.items()):
-        agents[aid] = apply_loaded_agent_patch(adoc, agent_id=aid, agent_patches=agent_patches, mas_config=mas)
-    for ov_path, overlay in classified.agent:
-        target_name = _overlay_target_name(overlay)
-        if target_name:
-            names = group_members(mas).get(target_name, [target_name])
-            targets = [aid for aid, adoc in agents.items() if any(_agent_matches(adoc, aid, n) for n in names)]
-            if not targets:
-                raise CompileError(
-                    f"overlay {ov_path.name} targets agent {target_name!r}, not in compiled MAS agents {agent_ids!r}"
-                )
-        else:
-            targets = list(agent_ids)
-        for aid in targets:
-            agents[aid] = merge_overlay(agents[aid], overlay)
-
-    if fill_defaults:
-        agents = {aid: fill_agent_defaults(adoc, workspace=ws) for aid, adoc in agents.items()}
+        agents[aid] = compile_agent(
+            adoc,
+            agent_id=aid,
+            mas=mas,
+            agent_patches=agent_patches,
+            manifest_dir=agent_dirs[aid],
+            resolved_infra=infra,
+            app_root=manifest.parent,
+            fill_defaults=fill_defaults,
+        )
 
     entry = declared_entry_id(mas)
     groups = group_members(mas)
@@ -304,16 +315,94 @@ def compile_manifest(
     )
 
 
-def _apply_compile_overrides(
+def merge_agent_overlays(agent: dict[str, Any], loaded: Sequence[tuple[Path, dict[str, Any]]]) -> dict[str, Any]:
+    """Merge the loaded overlays of an Agent document, refusing a MAS overlay or one aimed at another agent."""
+    for ov_path, overlay in loaded:
+        if _overlay_target_kind(overlay) in _MAS_KINDS:
+            raise CompileError(f"cannot apply MAS overlay(s) to an Agent manifest: {ov_path.name}")
+        _check_agent_overlay_name(overlay, ov_path, agent)
+        agent = merge_overlay(agent, overlay)
+    return agent
+
+
+def merge_mas_overlays(
+    mas: dict[str, Any],
+    loaded: Sequence[tuple[Path, dict[str, Any]]],
+    overrides: Sequence[str] = (),
+    *,
+    validate: bool = True,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Merge overlays and session overrides into a MAS, expand its groups.
+
+    Returns the MAS and the per-agent patches (keyed by concrete agent id) the overlays and overrides carry; apply
+    them to a loaded agent with :func:`compile_agent`. A run and a compile both build the MAS here."""
+    agent_patches: dict[str, dict] = {}
+    for _ov_path, overlay in loaded:
+        mas = merge_overlay(mas, overlay)
+        agent_patches = accumulate_agent_patches(agent_patches, loaded_agent_patches(overlay, mas))
+    if overrides:
+        mas, cli_agent_patches = apply_overrides(mas, tuple(overrides), root="mas", validate=validate)
+        agent_patches = accumulate_agent_patches(agent_patches, cli_agent_patches)
+    mas = _expand_groups(mas)
+    agent_patches = rekey_agent_patches(agent_patches, mas)
+    if validate and overrides and validation_enabled():
+        validate_data(mas, source="CLI overrides", kind="mas").raise_if_failed()
+    return mas, agent_patches
+
+
+def compile_agent(
+    agent: dict[str, Any],
+    *,
+    agent_id: str,
+    mas: dict[str, Any] | None,
+    agent_patches: dict[str, Any] | None,
+    manifest_dir: Path,
+    resolved_infra: Any = None,
+    app_root: Path | None = None,
+    fill_defaults: bool = True,
+) -> dict[str, Any]:
+    """A MAS agent as the session builds it, the loaded document changed in place: the MAS's patches for this agent,
+    its next hops from the MAS ``workflow``, its ``agency``, filesystem tool refs, then the defaults against the
+    bound infra."""
+    agent = apply_loaded_agent_patch(agent, agent_id=agent_id, agent_patches=agent_patches, mas_config=mas)
+    mas_spec = (mas.get("spec") if isinstance(mas.get("spec"), dict) else mas) if isinstance(mas, dict) else {}
+    # The runtime reads an agent's own next hops (`spec.communication.peers`), not the MAS workflow, so a design
+    # pattern that sends (deterministic_parallel, ...) finds its peers.
+    if isinstance(mas_spec.get("workflow"), dict):
+        from mas.ctl.manifest.mas_agent_merge import compile_agent_spec
+
+        compile_agent_spec(agent, mas_spec["workflow"], agent_id=agent_id, mas=mas)
+    agency = mas_spec.get("agency")
+    if isinstance(agency, dict) and isinstance(agency.get("agents"), list):
+        agent.setdefault("spec", {})["agency"] = {"agents": list(agency["agents"])}
+    from mas.runtime.engine.tools import resolve_manifest_tool_refs
+
+    agent = resolve_manifest_tool_refs(agent, manifest_dir)
+    if not fill_defaults:
+        return agent
+    return fill_agent_defaults(
+        agent, manifest_dir=manifest_dir, resolved_infra=resolved_infra, app_root=app_root or manifest_dir
+    )
+
+
+def apply_overrides(
     document: dict[str, Any], overrides: tuple[str, ...], *, root: str, validate: bool
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Apply session-tree assignments in CLI order."""
+    """Apply session-tree assignments in CLI order; returns the document and the per-agent patches of a MAS."""
     from mas.ctl.overrides.parser import parse_override
 
     result = document
     extra: dict[str, Any] = {}
+    if root == "agent" and not (document.get("spec") or {}).get("models"):
+        segments = (parse_override(source).path.segments for source in overrides)
+        if any(len(seg) > 1 and seg[1].name == "models" for seg in segments):
+            # Same row the defaults write for an omitted spec.models (model: any inherits).
+            result = copy.deepcopy(document)
+            _fill_models(result.setdefault("spec", {}))
     for source in overrides:
         path = parse_override(source).path
+        if path.root in _ROOTS_APPLIED_ELSEWHERE:
+            continue
         if path.root == "manifest":
             raise CompileError(f"override root 'manifest' is not a session node; this file is {root!r} — use .{root}.…")
         if root == "mas" and path.root == "agent" and path.parent == "mas":
@@ -459,12 +548,6 @@ def write_compiled(
     return written
 
 
-@dataclass
-class _ClassifiedOverlays:
-    mas: list[tuple[Path, dict[str, Any]]]
-    agent: list[tuple[Path, dict[str, Any]]]
-
-
 def _attach_controls(
     agent: dict[str, Any],
     *,
@@ -493,24 +576,30 @@ def _attach_controls(
     return agent
 
 
-def _classify_overlays(
-    overlay_paths: list[Path],
+def load_overlays(
+    overlay_paths: Sequence[Path],
     *,
     validate: bool,
-) -> _ClassifiedOverlays:
-    classified = _ClassifiedOverlays(mas=[], agent=[])
+    load: Callable[[Path], dict[str, Any]] = load_checked_document,
+) -> list[tuple[Path, dict[str, Any]]]:
+    """Load the overlay files that patch an Agent or MAS, normalized and (with ``validate``) checked.
+
+    A Control document is validated and left to the Control attach; a Flavour or Infra overlay is skipped (compile
+    emits Agent/MAS specs only). ``load`` reads a file (a caller with a cache passes its own)."""
+    loaded: list[tuple[Path, dict[str, Any]]] = []
+    check = validate and validation_enabled()
     for ov_path in overlay_paths:
-        raw = load_checked_document(ov_path)
+        raw = load(ov_path)
         if is_control_document(raw):
+            if check:
+                validate_data(raw, source=str(ov_path), kind="control").raise_if_failed()
             continue
         overlay = normalize_overlay(raw, name=ov_path.stem)
-        if validate and validation_enabled():
+        if check:
             validate_data(overlay, source=str(ov_path), kind="overlay").raise_if_failed()
-        target_kind = str((overlay.get("spec") or {}).get("target", {}).get("kind") or "").lower()
-        if target_kind in _MAS_KINDS:
-            classified.mas.append((ov_path, overlay))
-        elif target_kind == "agent":
-            classified.agent.append((ov_path, overlay))
+        target_kind = _overlay_target_kind(overlay)
+        if target_kind in _MAS_KINDS or target_kind == "agent":
+            loaded.append((ov_path, overlay))
         elif target_kind == "control":
             continue
         elif target_kind in _SKIP_OVERLAY_KINDS:
@@ -521,32 +610,21 @@ def _classify_overlays(
             )
         else:
             raise CompileError(f"overlay {ov_path} has unsupported target.kind {target_kind!r}; expected Agent or MAS")
-    return classified
+    return loaded
 
 
-def _overlay_target_name(overlay: dict[str, Any]) -> str | None:
-    name = (overlay.get("spec") or {}).get("target", {}).get("name")
-    if isinstance(name, str) and name.strip():
-        return name.strip()
-    return None
+def _overlay_target_kind(overlay: dict[str, Any]) -> str:
+    return str((overlay.get("spec") or {}).get("target", {}).get("kind") or "").lower()
 
 
 def _check_agent_overlay_name(overlay: dict[str, Any], ov_path: Path, agent: dict[str, Any]) -> None:
-    target_name = _overlay_target_name(overlay)
-    if not target_name:
+    name = (overlay.get("spec") or {}).get("target", {}).get("name")
+    if not (isinstance(name, str) and name.strip()):
         return
-    agent_id = _agent_id(agent)
-    if not _agent_matches(agent, agent_id, target_name):
-        raise CompileError(f"overlay {ov_path.name} targets agent {target_name!r}, not {agent_id!r}")
-
-
-def _agent_id(agent: dict[str, Any]) -> str:
     meta = agent.get("metadata") or {}
-    return str(meta.get("name") or agent.get("id") or "agent")
-
-
-def _agent_matches(agent: dict[str, Any], agency_id: str, target_name: str) -> bool:
-    return target_name in {agency_id, _agent_id(agent)}
+    agent_id = str(meta.get("name") or agent.get("id") or "agent")
+    if name.strip() != agent_id:
+        raise CompileError(f"overlay {ov_path.name} targets agent {name.strip()!r}, not {agent_id!r}")
 
 
 def _is_inline_agent(entry: dict[str, Any]) -> bool:
@@ -584,22 +662,22 @@ def _agency_entries(mas: dict[str, Any]) -> list[dict[str, Any]]:
     return [e for e in entries if isinstance(e, dict)]
 
 
-def _entry_agent_id(entry: dict[str, Any], fallback: str) -> str:
-    return agency_row_id(entry) or fallback
-
-
 def _load_mas_agents(
     mas: dict[str, Any],
     *,
     mas_dir: Path,
-) -> tuple[dict[str, dict[str, Any]], list[str], dict[str, str]]:
+) -> tuple[dict[str, dict[str, Any]], list[str], dict[str, str], dict[str, Path]]:
+    """The agency's agents as loaded documents, with their ids, relative paths and folders (an inline agent's
+    folder is the MAS's: the folder a run resolves its skills and tools against)."""
     agents: dict[str, dict[str, Any]] = {}
     agent_ids: list[str] = []
     relpaths: dict[str, str] = {}
+    dirs: dict[str, Path] = {}
     for index, entry in enumerate(_agency_entries(mas)):
-        aid = _entry_agent_id(entry, f"agent-{index}")
+        aid = agency_row_id(entry) or f"agent-{index}"
         if aid in agents:
             continue
+        agent_dir = mas_dir
         if _is_inline_agent(entry):
             doc = copy.deepcopy(entry)
         else:
@@ -608,10 +686,12 @@ def _load_mas_agents(
                 raise CompileError(f"agency agent {aid!r} is missing ref and is not an inline Agent")
             path = resolve_yaml_path(ref.strip(), mas_dir)
             doc = load_checked_document(path)
+            agent_dir = path.parent
         agents[aid] = doc
+        dirs[aid] = agent_dir
         agent_ids.append(aid)
         relpaths[aid] = _agent_relpath(entry, aid, group_member=bool(entry.get("group")))
-    return agents, agent_ids, relpaths
+    return agents, agent_ids, relpaths, dirs
 
 
 def _sanitize_doc(doc: dict[str, Any]) -> dict[str, Any]:

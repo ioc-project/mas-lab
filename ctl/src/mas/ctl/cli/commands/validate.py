@@ -51,7 +51,7 @@ def validate_cmd(
         click.echo("usage: mas-ctl validate <file-or-dir>...", err=True)
         raise SystemExit(1)
 
-    from mas.ctl.overlay import merge_overlay
+    from mas.ctl.compile import CompileError, compile_manifest
     from mas.ctl.overlay.normalize import normalize_overlay
     from mas.ctl.session.flavour_control import is_control_document
     from mas.ctl.validate import validate_data
@@ -61,34 +61,17 @@ def validate_cmd(
         path = Path(raw)
         if path.is_file():
             if overlays and path.suffix in (".yaml", ".yml"):
-                data = _load(path)
-                # The manifest kind comes from the base document, not the overlay target.
-                from mas.ctl.validate.schemas import declared_kind
-
-                base_kind = kind or declared_kind(data) or "agent"
                 from mas.ctl.paths import resolve_overlay_path
 
-                for ov in overlays:
-                    ov_path = resolve_overlay_path(ov, orig_cwd=Path.cwd(), manifest_dir=path.parent)
+                ov_paths = [resolve_overlay_path(ov, orig_cwd=Path.cwd(), manifest_dir=path.parent) for ov in overlays]
+                overlays_ok = True
+                for ov_path in ov_paths:
                     ov_raw = _load(ov_path)
-                    if is_control_document(ov_raw):
-                        ov_result = validate_data(
-                            ov_raw,
-                            source=str(ov_path),
-                            kind="control",
-                            strict=strict,
-                            base_dir=ov_path.parent,
-                            resolve_refs=resolve_refs,
-                        )
-                        _print_result(ov_result)
-                        if not ov_result.ok:
-                            failed += 1
-                        continue
-                    normalized = normalize_overlay(ov_raw, name=ov_path.stem)
+                    is_control = is_control_document(ov_raw)
                     ov_result = validate_data(
-                        normalized,
+                        ov_raw if is_control else normalize_overlay(ov_raw, name=ov_path.stem),
                         source=str(ov_path),
-                        kind="overlay",
+                        kind="control" if is_control else "overlay",
                         strict=strict,
                         base_dir=ov_path.parent,
                         resolve_refs=resolve_refs,
@@ -96,12 +79,21 @@ def validate_cmd(
                     _print_result(ov_result)
                     if not ov_result.ok:
                         failed += 1
-                        continue
-                    data = merge_overlay(data, normalized)
+                        overlays_ok = False
+                if not overlays_ok:
+                    continue
+                # The manifest and its overlays go through the compile a run uses; the result is what is checked.
+                try:
+                    compiled = compile_manifest(path, ov_paths, validate=False, fill_defaults=False)
+                except (CompileError, ValueError) as exc:
+                    click.echo(f"FAIL  {path}  kind={kind or 'compile'}\n  [error] {exc}")
+                    failed += 1
+                    continue
+                data = compiled.agent or compiled.mas or compiled.document
                 result = validate_data(
                     data,
                     source=str(path),
-                    kind=base_kind,
+                    kind=kind or compiled.kind.lower(),
                     strict=strict,
                     base_dir=path.parent,
                     resolve_refs=resolve_refs,

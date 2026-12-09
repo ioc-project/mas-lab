@@ -13,7 +13,7 @@
 | **Implementation** | `SendPlugin` / `SendTool` in `mas.library.standard.plugins.system_tools.send` |
 | **Manifest keys** | `spec.system_plugins` (`send`) |
 
-`default_enabled: false`. Naming this plugin does not add a tool
+Naming this plugin does not add a tool
 named `send` to the model's list; `list_tools` still returns only
 `delegate_to_<id>`. A Python `send` call uses the same path.
 A user tool named `send` stays that tool. A user tool named `delegate_to_<id>`

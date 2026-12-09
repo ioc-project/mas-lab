@@ -27,7 +27,7 @@ every layer that declares intents honour it (`a2a` honours `task` only).
 `serve(handler)` builds the inbound chain, top layer first, and gives it
 to the bottom link. `send` / `asend` raise `AgentCommError` for every
 failure: a layer's `StackError` as `StackSendError`, with the layer's
-error as the cause. Off by default (`default_enabled: false`).
+error as the cause.
 
 A Flavour `bind.agent_comm` chain of infra rows builds one of these per
 local agent ([flavour.md](../../../../../../../docs/manifests/flavour.md#bind)).

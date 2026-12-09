@@ -231,19 +231,9 @@ def instantiate_runtime(
     _bind_archive_artefact(ctx, options)
     # Resolve local resource paths relative to the app root, not the process CWD.
     skill_base = options.manifest_dir or options.app_root or Path.cwd()
-    tool_servers = (options.resolved_infra.tool_server_registry if options.resolved_infra else {}) or {}
-    local_source = next(
-        (server for server in tool_servers.values() if str(server.get("protocol") or "").lower() == "local"),
-        {},
-    )
-    tools_dir = _resolve_local_resource_dir(local_source.get("tools_dir", "tools"), skill_base)
-    skills_dir = _resolve_local_resource_dir(local_source.get("skills_dir", "skills"), skill_base)
+    dirs = resolve_run_dirs(options.agent_manifest, options.resolved_infra, skill_base)
+    local_source, tools_dir, skills_dir, skill_cfg = dirs.source, dirs.tools_dir, dirs.skills_dir, dirs.skill_cfg
     skills_state_dir = _resolve_skills_state_dir(local_source, skill_base, options.run_dir)
-    skill_cfg = _resolve_skill_plugin_config(
-        options.agent_manifest,
-        default_base_dir=skills_dir,
-        relative_base_dir=skill_base,
-    )
     _apply_manifest_context(
         ctx,
         options.agent_manifest,
@@ -463,9 +453,8 @@ def instantiate_runtime(
             bind_scope=options.resolved_infra.identity_scope if options.resolved_infra is not None else "",
             hitl_contract=hitl_contract,
             user_io_contract=user_io_contract,
-            auto_inject_scripts=skill_cfg.auto_inject_scripts,
             tools_dir=tools_dir,
-            skills_dir=skill_cfg.base_dir or skills_dir,
+            skills_dir=skills_dir,
             skills_state_dir=skills_state_dir,
             overlay_providers=_overlay_providers_from_manifest(
                 options.agent_manifest,
@@ -638,6 +627,32 @@ def _apply_manifest_context(
     ctx.injected_context.extend(context_chunks_from_spec(spec, base_dir=base))
 
 
+@dataclass(frozen=True)
+class RunDirs:
+    """The folders a run reads tools and skills from: the local tool source of the resolved infra, else the defaults."""
+
+    source: dict[str, Any]
+    tools_dir: Path
+    skills_dir: Path
+    skill_cfg: Any
+
+
+def resolve_run_dirs(manifest: dict | None, resolved_infra: ResolvedInfra | None, base: Path) -> RunDirs:
+    """Resolve the local tool source and the skill settings against ``base``.
+
+    ``base`` is the folder of the agent file (or the app root). A run and ``mas-ctl compile`` both call this, so the
+    spec compile shows names the folders the run reads."""
+    tool_servers = (resolved_infra.tool_server_registry if resolved_infra else {}) or {}
+    source = next(
+        (server for server in tool_servers.values() if str(server.get("protocol") or "").lower() == "local"),
+        {},
+    )
+    tools_dir = _resolve_local_resource_dir(source.get("tools_dir", "tools"), base)
+    skills_dir = _resolve_local_resource_dir(source.get("skills_dir", "skills"), base)
+    cfg = resolve_skill_plugin_config(manifest, default_base_dir=skills_dir, relative_base_dir=base)
+    return RunDirs(source=source, tools_dir=tools_dir, skills_dir=cfg.base_dir or skills_dir, skill_cfg=cfg)
+
+
 def _resolve_local_resource_dir(value: Any, app_root: Path) -> Path:
     path = Path(str(value or ".")).expanduser()
     return path.resolve() if path.is_absolute() else (app_root / path).resolve()
@@ -657,7 +672,7 @@ def _resolve_skills_state_dir(local_source: dict[str, Any], app_root: Path, run_
     return _resolve_local_resource_dir(value, app_root)
 
 
-def _resolve_skill_plugin_config(
+def resolve_skill_plugin_config(
     manifest: dict[str, Any] | None,
     *,
     default_base_dir: Path,

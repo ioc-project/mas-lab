@@ -117,11 +117,15 @@ def test_run_mas_listener_opens_a_fresh_copy_per_context_id(tmp_path):
             exposure.serve_background.side_effect = serve_background
             return exposure
 
+        from mas.ctl.executor.mas_session import load_agent_manifest_from_bind
+
+        solo_manifest = load_agent_manifest_from_bind(result.bind, "solo")
         with patch("mas.runtime.registry.get_registry", return_value=SimpleNamespace(create=_create)):
             with patch("mas.ctl.session.exposure._wait_listening"):
                 handles = start_materialized_exposures(
                     materialized,
                     entry_id="solo",
+                    manifests={"solo": solo_manifest},
                     conversation_factories={"solo": factory},
                 )
         try:

@@ -18,6 +18,5 @@ so this layer is not needed. It still works.
 
 Writes a W3C `traceparent` on each send: same trace id as a valid parent,
 new span id. That id is a correlation id, not an OpenTelemetry span.
-Off by default (`default_enabled: false`).
 
 [Communication headers](../../../../../../../docs/references/comm-headers.md).

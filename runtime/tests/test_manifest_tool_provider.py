@@ -118,7 +118,7 @@ async def test_system_plugin_registry_supports_new_registered_tool_names(calcula
             urn,
             _DynamicSystemPlugin,
             shortcuts=["dynamic_system_tool"],
-            attributes={"plugin_type": "system_plugin", "default_enabled": False},
+            attributes={"plugin_type": "system_plugin"},
         )
         provider = build_manifest_tool_provider(
             [],

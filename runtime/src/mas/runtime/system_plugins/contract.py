@@ -71,7 +71,6 @@ class SessionContext:
     user_io_contract: Any = None
     skills_dir: Path | None = None
     skills_state_dir: Path | None = None
-    auto_inject_scripts: bool = False
     wrap_system_tool: Any = None
 
 
@@ -88,17 +87,11 @@ class CallContext:
 class SystemPluginBase:
     """Defaults for a system plugin. A plugin implements ``tools``, ``bind`` and ``call``.
 
-    A plugin loads when ``spec.system_plugins`` names it, or when its registry row has
-    ``default_enabled: true`` and it is not named with ``enabled: false``. ``should_load`` is the other way a
-    plugin is granted without being named: a rule over the agent spec (``activate_skill`` is granted by
-    ``spec.skills``). ``enabled: false`` turns off both.
+    A plugin loads only when it is named (``spec.system_plugins`` or the host's request). The plugin class is imported
+    only once it is named. ``enabled: false`` turns a named plugin off.
     """
 
     name: ClassVar[str] = ""
-
-    @classmethod
-    def should_load(cls, spec: Mapping[str, Any], settings: Mapping[str, Any], *, session: SessionContext) -> bool:
-        return False
 
     def tools(self, ctx: Any | None = None) -> Sequence[ToolDefinition]:
         raise NotImplementedError(f"{type(self).__name__} must implement tools")

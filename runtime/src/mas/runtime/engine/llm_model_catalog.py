@@ -127,7 +127,9 @@ def _base_model_id(name: str) -> str:
     ``@20250101`` or ``-20250101``; none of these name a different model.
     """
     base = _REGION_PREFIX.sub("", name.split("/")[-1])
-    return _VERSION_SUFFIX.sub("", base)
+    while (stripped := _VERSION_SUFFIX.sub("", base)) != base:  # ``-20251001-v1:0`` is two suffixes
+        base = stripped
+    return base
 
 
 def _parse_modalities(raw: Any) -> dict[str, tuple[str, ...]] | None:

@@ -262,3 +262,13 @@ def test_load_model_catalog_round_trips_modalities(tmp_path):
     assert info.modalities is not None
     assert info.modalities["input"] == ("text", "pdf")
     assert info.modalities["output"] == ("text",)
+
+
+def test_a_bedrock_inference_profile_id_is_its_catalog_model_and_takes_no_seed() -> None:
+    from mas.runtime.engine.llm_request import SamplingSettings, apply_sampling_payload
+
+    model = "bedrock/global.anthropic.claude-haiku-4-5-20251001-v1:0"
+    payload = apply_sampling_payload({"model": model}, SamplingSettings({"seed": 7, "temperature": 0.1}), model=model)
+    assert payload == {"model": model, "temperature": 0.1}
+    other = apply_sampling_payload({"model": "azure/gpt-4o"}, SamplingSettings({"seed": 7}), model="azure/gpt-4o")
+    assert other["seed"] == 7

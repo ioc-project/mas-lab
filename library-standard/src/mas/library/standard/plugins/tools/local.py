@@ -390,7 +390,6 @@ def load_local_tool_provider(
     agent_id = str(containment_kw.pop("agent_id", "") or "")
     bind_scope = str(containment_kw.pop("bind_scope", "") or "")
     skills_spec = containment_kw.pop("skills_spec", None)
-    auto_inject_scripts = bool(containment_kw.pop("auto_inject_scripts", False))
     tools_dir_raw = containment_kw.pop("tools_dir", None)
     skills_dir = Path(containment_kw.pop("skills_dir", app_root or manifest_dir)).resolve()
     skills_state_raw = containment_kw.pop("skills_state_dir", None)
@@ -422,7 +421,6 @@ def load_local_tool_provider(
             user_io_contract=user_io_contract,
             skills_dir=skills_dir,
             skills_state_dir=skills_state_dir,
-            auto_inject_scripts=auto_inject_scripts,
             wrap_system_tool=lambda tool, communication: _wrap_legacy_communication(
                 tool,
                 communication,

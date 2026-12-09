@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from mas.library.standard.plugins.system_tools.receive_rules import receive_type
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError, inbound_send
 from mas.runtime.system_plugins import CallContext, InstanceSystemPlugin, SessionContext, UnknownSystemToolError
 
@@ -149,32 +150,15 @@ class InboxTools:
         return host.peek(self._session_id, self._agent_id)
 
 
-_QUEUEING = frozenset({"inbox", "hybrid", "tool", "priority"})
-
-
-def _receive_type(spec: Mapping[str, Any]) -> str:
-    communication = spec.get("communication") if isinstance(spec, Mapping) else None
-    raw = communication.get("receive_api") if isinstance(communication, Mapping) else None
-    if isinstance(raw, Mapping):
-        raw = raw.get("type")
-    return str(raw or "").strip()
-
-
 class InboxPlugin(InstanceSystemPlugin):
     """System plugin for reply, read_inbox, and peek_inbox."""
 
     name = "inbox"
 
-    @classmethod
-    def should_load(cls, spec: Mapping[str, Any], settings: Mapping[str, Any], *, session: SessionContext) -> bool:
-        """Off unless the agent names a receive API plugin that queues messages for the model to see."""
-        del settings, session
-        return _receive_type(spec) in _QUEUEING
-
     def make_instance(self, session: SessionContext | None) -> InboxTools:
         spec = dict(session.spec) if session is not None else {}
         return InboxTools(
-            tool_reads=_receive_type(spec) == "tool",
+            tool_reads=receive_type(spec) == "tool",
             agent_id=str(getattr(session, "agent_id", "") or "") if session else "",
             session_id=str(getattr(session, "session_id", "") or "") if session else "",
         )

@@ -82,12 +82,13 @@ def _manifest_with_skills() -> dict:
 
 
 def _build_options(manifest: dict, manifest_dir: Path) -> InstantiationOptions:
+    from mas.ctl.compile import fill_agent_defaults
     from mas.runtime.agent_defaults import default_pattern_plugin_id
     from mas.runtime.engine.simulated import SimulatedEngine
 
     return InstantiationOptions(
         pattern_plugin_id=default_pattern_plugin_id(),
-        agent_manifest=manifest,
+        agent_manifest=fill_agent_defaults(manifest, manifest_dir=manifest_dir, app_root=manifest_dir),
         manifest_dir=manifest_dir,
         app_root=manifest_dir,
         engine=SimulatedEngine(llm_next_step=lambda _cid: "STOP"),

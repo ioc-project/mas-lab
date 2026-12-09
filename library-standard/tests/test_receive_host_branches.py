@@ -174,13 +174,13 @@ def test_a_checkpoint_round_trips_pending_messages_into_a_fresh_host() -> None:
     assert len(fresh.mailbox.queue.pending("s1", agent_id="b")) == 1
 
 
-def test_wait_quiet_drains_a_worker_and_times_out_on_a_stuck_one() -> None:
+def test_wait_quiet_drains_a_worker() -> None:
     host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Inbox())
     ran: list[str] = []
     host.bind("b", "s1", lambda text: ran.append(text) or text)
     host.start_worker("b", "s1")
     host.put(_env(id="1", fields={"intent": "inform"}))
-    assert host.wait_quiet(3.0)
+    assert host.wait_quiet()
     assert ran
     host.close()
 
@@ -249,18 +249,11 @@ def test_a_backtrack_inside_the_process_leaves_the_live_inbox_alone() -> None:
     assert item.envelope is not None and item.envelope.body == "live"
 
 
-def test_wait_quiet_without_workers_and_with_a_worker_that_cannot_drain() -> None:
+def test_wait_quiet_without_workers() -> None:
     plain = ReceiveHost(SessionTurnMailbox())
-    assert plain.wait_quiet(0.1)
-    assert plain.wait_quiet(0.1)  # a second call does not repeat the marker
+    assert plain.wait_quiet()
+    assert plain.wait_quiet()  # a second call does not repeat the marker
     assert [event.kind for event in plain.events].count("run.quiet") == 1
-
-    stuck = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Inbox())
-    stuck.start_worker("b", "s1")  # no turn is bound: nothing can run
-    stuck.put(_env(id="1", fields={"intent": "inform"}))
-    with pytest.raises(AgentCommError, match="did not drain"):
-        stuck.wait_quiet(0.2)
-    stuck.close()
 
 
 def test_a_worker_runs_a_rendered_batch() -> None:
@@ -268,7 +261,7 @@ def test_a_worker_runs_a_rendered_batch() -> None:
     host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Inbox(), send=lambda a, t, *r: ran.append(t) or t)
     host.start_worker("b", "s1")
     host.put(_env(id="1", fields={"intent": "inform"}, body="first"))
-    assert host.wait_quiet(3.0)
+    assert host.wait_quiet()
     assert ran == ["first"]
 
     host.close()

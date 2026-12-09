@@ -255,3 +255,20 @@ def test_an_unquoted_on_key_in_a_state_machine_patch_loads_as_text(tmp_path: Pat
 
     doc = safe_yaml_load("states:\n  idle:\n    on: [go]\n    flag: on\n")
     assert doc == {"states": {"idle": {"on": ["go"], "flag": True}}}
+
+
+def test_turn_end_patch_validates_in_a_mas_overlay_per_agent_patch(tmp_path: Path):
+    """A MAS overlay patches an agent's `turn_end` the way an Agent overlay does."""
+    overlay = {
+        "kind": "Overlay",
+        "apiVersion": "mas/v1",
+        "metadata": {"name": "t"},
+        "spec": {
+            "target": {"kind": "MAS"},
+            "patch": {"agents": {"db": {"turn_end": {"params": {"max_turns": 3}}}}},
+        },
+    }
+    p = tmp_path / "mas-overlay.yaml"
+    p.write_text(yaml.safe_dump(overlay), encoding="utf-8")
+    result = validate_file(p, kind="overlay")
+    assert result.ok, result.issues

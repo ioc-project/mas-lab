@@ -8,6 +8,7 @@ from pathlib import Path
 
 from mas.library.standard.plugins.agentcomm import local, local_group
 from mas.library.standard.plugins.system_tools.inbox import InboxPlugin
+from mas.library.standard.plugins.system_tools.receive_rules import queues_messages
 from mas.runtime.system_plugins import SessionContext
 
 
@@ -18,16 +19,13 @@ def test_in_process_links_do_not_import_ctl() -> None:
 
 
 def test_reply_is_listed_only_for_a_queueing_activation() -> None:
-    session = SessionContext()
-    assert not InboxPlugin.should_load({}, {}, session=session)
-    assert not InboxPlugin.should_load({"communication": {"receive_api": "on-delegation"}}, {}, session=session)
-    assert not InboxPlugin.should_load(
-        {"communication": {"receive_api": {"type": "on-delegation", "params": {"when_busy": "queue"}}}},
-        {},
-        session=session,
+    assert not queues_messages({})
+    assert not queues_messages({"communication": {"receive_api": "on-delegation"}})
+    assert not queues_messages(
+        {"communication": {"receive_api": {"type": "on-delegation", "params": {"when_busy": "queue"}}}}
     )
-    assert InboxPlugin.should_load({"communication": {"receive_api": "inbox"}}, {}, session=session)
-    assert InboxPlugin.should_load({"communication": {"receive_api": "hybrid"}}, {}, session=session)
+    assert queues_messages({"communication": {"receive_api": "inbox"}})
+    assert queues_messages({"communication": {"receive_api": "hybrid"}})
     named = InboxPlugin().make_instance(SessionContext(spec={"communication": {"receive_api": "inbox"}}))
     assert {row["name"] for row in named.on_collect_tools()} == {"reply"}
     tool_reads = InboxPlugin().make_instance(SessionContext(spec={"communication": {"receive_api": "tool"}}))
