@@ -3,10 +3,27 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import Enum
 from pathlib import Path
 from typing import Any, ClassVar, Dict, List, Optional
 
 from mas.lab.runners.constants import DEFAULT_LAB_RUNNER_ID
+
+
+class CachePolicy(str, Enum):
+    """Run cache policy of ``emulation.runtime.cache``."""
+
+    CONTENT_ADDRESSED = "content-addressed"
+    DISABLED = "disabled"
+    FORCED = "forced"
+
+    @classmethod
+    def parse(cls, value: Any) -> "CachePolicy":
+        try:
+            return cls(value)
+        except ValueError:
+            allowed = ", ".join(p.value for p in cls)
+            raise ValueError(f"emulation.runtime.cache must be one of: {allowed}; got {value!r}") from None
 
 
 @dataclass
@@ -112,7 +129,8 @@ class RuntimeEmulationSpec:
 
     ``content-addressed`` — skip runs whose fingerprint already exists
     in the global cache (default, enables incremental experimentation).
-    ``disabled`` — always execute live (useful for latency measurement).
+    ``disabled`` — always execute live, no read and no write of the shared cache
+    (useful for latency measurement; the run's files stay in the results folder).
     ``forced`` — fail if cache miss (fully offline replay).
     """
 
@@ -120,7 +138,7 @@ class RuntimeEmulationSpec:
     def from_dict(cls, data: Dict[str, Any]) -> "RuntimeEmulationSpec":
         return cls(
             transport=data.get("transport", "local"),
-            cache=data.get("cache", "content-addressed"),
+            cache=CachePolicy.parse(data.get("cache", "content-addressed")).value,
         )
 
 

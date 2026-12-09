@@ -9,6 +9,7 @@ v0.2 release-prep branch after rebasing onto the latest upstream main and
 reconciling the release notes with the code and docs currently on that branch.
 
 ## Unreleased
+- `emulation.runtime.cache` accepts `content-addressed`, `disabled` and `forced` only; any other value (a typo such as `disable`) is refused with the list of allowed values (it used to enable the cache silently). `disabled` reads and writes no entry of the shared run cache: the run's files stay under `<results>/.uncached/`.
 - An agent whose last model reply is empty (for example cut at the token limit) ends its turn with `finish_reason: error` and "The agent ended without a text answer". It used to return its last tool output as the answer (for a delegated agent, a role's confidential file reached the delegator). A tool result is never returned as the final answer of a `react` turn. In an inbox the turn counts as failed, so the agent's `turn_end` `error` decision applies.
 - `mas-ctl run-mas` exits 1 when every delegation of the run failed and none succeeded (exit-code change: it exited 0 and reported the trace as successful). A run where at least one delegation worked still exits 0.
 - `mas-lab benchmark run` reads the kind of an agent file from disk, so tutorial 3's experiment runs (it was refused as `kind '(missing)'` beside a `mas.yaml`).

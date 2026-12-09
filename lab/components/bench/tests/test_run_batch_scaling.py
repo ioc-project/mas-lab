@@ -106,10 +106,10 @@ async def test_outcome_table_matches_at_worker_1_and_n(scaling_lab: Path, tmp_pa
     assert profile and all(count > 0 for *_head, count, _kinds in profile)
     assert profile == event_profile_table(out_wn_p4)
     assert profile == event_profile_table(out_wn_p1)
-    streams = stream_profile(tmp_path / "cache-w1")
+    streams = stream_profile(out_w1_p4 / ".uncached")
     assert len(streams) == _DETERMINISM_LIMIT
-    assert streams == stream_profile(tmp_path / "cache-wn4")
-    assert streams == stream_profile(tmp_path / "cache-wn1")
+    assert streams == stream_profile(out_wn_p4 / ".uncached")
+    assert streams == stream_profile(out_wn_p1 / ".uncached")
     assert [row["status"] for row in results_rows(out_wn_p4)] == ["ok"] * len(results_rows(out_wn_p4))
     rows = results_rows(out_wn_p4)
     plan = [(row["scenario"], row["item_id"], row["run"]) for row in rows]
@@ -127,7 +127,7 @@ async def test_worker_path_publishes_run_started(scaling_lab: Path, tmp_path: Pa
     rows = results_rows(output_dir)
     assert rows and all(row["status"] == "ok" for row in rows)
     started = 0
-    streams = tmp_path / "trace-cache" / "streams"
+    streams = output_dir / ".uncached" / "streams"
     if streams.is_dir():
         for path in streams.glob("*.jsonl"):
             for line in path.read_text(encoding="utf-8").splitlines():
