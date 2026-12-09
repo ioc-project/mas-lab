@@ -691,7 +691,7 @@ def test_contract_experiment_definitions(client):
 def test_contract_benchmark_analyze(mock_submit_job, client):
     analyze = client.post(
         "/api/libraries/demo/benchmark/analyze",
-        json={"benchmark_id": "demo-run-1"},
+        json={"run": "demo-run-1"},
     )
     assert analyze.status_code == 202
     assert "job_id" in analyze.json()
@@ -700,7 +700,7 @@ def test_contract_benchmark_analyze(mock_submit_job, client):
 def test_contract_benchmark_export(mock_submit_job, client):
     export = client.post(
         "/api/libraries/demo/benchmark/export",
-        json={"benchmark_id": "demo-run-1", "dry_run": True},
+        json={"run": "demo-run-1", "dry_run": True},
     )
     assert export.status_code == 202
     body = export.json()

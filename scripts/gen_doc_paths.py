@@ -9,6 +9,7 @@ MkDocs (pymdownx.snippets) include example::
 
 Run via ``task docs-gen`` or ``python3 scripts/gen_doc_paths.py``.
 """
+
 from __future__ import annotations
 
 import sys
@@ -29,7 +30,6 @@ def _imports():
         ARTIFACTS_CACHE_SOURCE,
         CONTROLLER_SOCKET_SOURCE,
         LABS_DIR_SOURCE,
-        LAST_RUN_SOURCE,
         LLM_CACHE_SOURCE,
         MAS_HOME_SOURCE,
         RUNS_DIR_SOURCE,
@@ -45,7 +45,6 @@ def _imports():
         "xdg-trace-cache": TRACE_CACHE_SOURCE,
         "xdg-artifacts-cache": ARTIFACTS_CACHE_SOURCE,
         "xdg-llm-cache": LLM_CACHE_SOURCE,
-        "xdg-last-run": LAST_RUN_SOURCE,
         "xdg-agent-sessions": AGENT_SESSIONS_SOURCE,
         "xdg-agent-memory": AGENT_MEMORY_SOURCE,
         "mas-home": MAS_HOME_SOURCE,

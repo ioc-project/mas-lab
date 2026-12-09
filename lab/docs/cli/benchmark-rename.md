@@ -22,7 +22,7 @@ Rename a benchmark.
 
 | Flag | Meaning |
 |------|------|
-| `BENCHMARK_ID` | Positional argument. |
+| `RUN` | Positional argument: the run folder name under the labs root, or its path. |
 | `NEW_SLUG` | Positional argument. |
 | `--dry-run` | Show what would be done without touching the filesystem. |
 | `-o`, `--output-dir` | Override the benchmarks root directory. |

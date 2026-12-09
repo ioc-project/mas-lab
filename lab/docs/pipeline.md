@@ -157,7 +157,7 @@ The key is stored in two places: `<output_dir>/.cache/<step>.fingerprint` and a 
 A later `mas-lab benchmark run` or `benchmark pipeline run` skips a step when its node key is unchanged. Downstream steps rerun when an upstream key changes.
 
 ```bash
-mas-lab benchmark step restart <benchmark-id> <step-id>   # one step
+mas-lab benchmark step restart RUN <step-id>   # one step
 mas-lab benchmark pipeline run pipeline.yaml -o DIR --force STEP
 ```
 

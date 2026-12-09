@@ -112,8 +112,7 @@ def setup_output_dir(
 
     _mas_meta = register_mas_run(output_dir, loaded.experiment_yaml, exp)
     _mas_run_manager = BenchmarkRunManager()
-    _mas_run_manager.record_last_run(_mas_meta, output_dir)
-    logger.info("Benchmark ID: %s  (%s)", _mas_meta.short_id, recorded_path(output_dir))
+    logger.info("Benchmark: %s", recorded_path(output_dir))
 
     if force:
         for _child in output_dir.iterdir():

@@ -19,7 +19,7 @@ class BenchmarkRunOptions:
     overrides: list[str] = field(default_factory=list)
     resume: bool = False
     force: bool = False
-    benchmark_id: str | None = None
+    run: str | None = None
     dry_run: bool = False
     max_runs: int | None = None
     limit_scenarios: int | None = None
@@ -73,7 +73,7 @@ class BenchmarkRunOptions:
             overrides=spec.get("overrides") or [],
             resume=spec.get("resume", False),
             force=spec.get("force", False),
-            benchmark_id=spec.get("benchmark_id"),
+            run=spec.get("run"),
             dry_run=spec.get("dry_run", False),
             max_runs=spec.get("max_runs"),
             limit_scenarios=spec.get("limit_scenarios"),
@@ -151,12 +151,12 @@ async def run_benchmark(
         logger.error("Experiment YAML not found: %s", experiment_yaml)
         return False
 
-    if opts.benchmark_id or opts.resume:
+    if opts.run or opts.resume:
         from mas.lab.benchmark.schedule.resume import resume_mas_benchmark
 
         return await resume_mas_benchmark(
             experiment_yaml=experiment_yaml,
-            benchmark_id=opts.benchmark_id,
+            run=opts.run,
             progress=opts.progress,
             force_lock=opts.force_lock,
         )

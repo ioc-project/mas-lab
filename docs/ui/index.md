@@ -171,8 +171,8 @@ to browse its events and the pipeline CSVs and figures.
 CLI equivalent:
 
 ```bash
-mas-lab benchmark show last
-mas-lab benchmark show last events-trace
+mas-lab benchmark show RUN
+mas-lab benchmark show RUN events-trace
 ```
 
 See [cli/observability.md](../cli/observability.md) for trace flags on `mas-ctl chat`.

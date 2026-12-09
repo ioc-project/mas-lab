@@ -1,6 +1,7 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
 """List artifacts declared in an experiment, with generated vs missing status."""
+
 from __future__ import annotations
 
 import logging
@@ -16,12 +17,10 @@ from mas.lab.benchmark.cli.declared import (
 
 logger = logging.getLogger(__name__)
 
-_TARGET_ERR = "TARGET must be last, a benchmark id, or an experiment YAML"
+_TARGET_ERR = "TARGET must be a run folder name or path, or an experiment YAML"
 
 
-def _job_from_run(
-    label: str, result: tuple[object, Path]
-) -> tuple[list[tuple[Path, Path | None]], str | None]:
+def _job_from_run(label: str, result: tuple[object, Path]) -> tuple[list[tuple[Path, Path | None]], str | None]:
     metadata, run_dir = result
     yaml_path = getattr(metadata, "experiment_yaml_path", None)
     if not yaml_path:
@@ -37,10 +36,7 @@ def format_artifact_list(
 ) -> list[str]:
     """Format declared artifacts and whether each file exists."""
     want_level = display_level(level_filter) if level_filter else None
-    rows = [
-        s for s in slots
-        if want_level is None or display_level(s.level) == want_level
-    ]
+    rows = [s for s in slots if want_level is None or display_level(s.level) == want_level]
     if not rows:
         return ["Artifacts: (none declared)"]
 
@@ -59,10 +55,7 @@ def format_artifact_list(
             status = f"generated  {size_kb:.1f} KB"
         else:
             status = "missing"
-        row = (
-            f"  {dl:<12} {loc:<{loc_w}}  {slot.name:<{name_w}}  "
-            f"{slot.type:<{type_w}}  {rel}  {status}"
-        )
+        row = f"  {dl:<12} {loc:<{loc_w}}  {slot.name:<{name_w}}  {slot.type:<{type_w}}  {rel}  {status}"
         if verbose and slot.spec.description:
             row = f"{row}  — {slot.spec.description}"
         lines.append(row)
@@ -87,9 +80,7 @@ def artifact_list_command(args) -> int:
                 print(f"# {data_dir}")
         root = data_dir if data_dir is not None else Path()
         slots = plan_artifacts(root, catalog, type_filter=type_filter)
-        for line in format_artifact_list(
-            slots, level_filter=level_filter, verbose=verbose
-        ):
+        for line in format_artifact_list(slots, level_filter=level_filter, verbose=verbose):
             print(line)
         if multi:
             print()
@@ -100,12 +91,6 @@ def _resolve_jobs(args) -> tuple[list[tuple[Path, Path | None]], str | None]:
     target = getattr(args, "target", None)
     if not target:
         return [], f"{_TARGET_ERR}."
-    if target in ("last", "latest"):
-        result = _last_run()
-        if result is None:
-            return [], "No last benchmark run."
-        return _job_from_run("last", result)
-
     path = Path(target)
     if path.is_dir():
         return [], f"{_TARGET_ERR}, not a directory."
@@ -120,16 +105,6 @@ def _resolve_jobs(args) -> tuple[list[tuple[Path, Path | None]], str | None]:
 
 def _output_dir_for(yaml_path: Path) -> Path | None:
     yaml_path = yaml_path.resolve()
-    last = _last_run()
-    if last is not None:
-        metadata, run_dir = last
-        stored = getattr(metadata, "experiment_yaml_path", None)
-        if stored:
-            try:
-                if Path(stored).resolve() == yaml_path:
-                    return run_dir
-            except OSError:
-                pass
     try:
         found = _run_manager().get_last_run_for_experiment(yaml_path)
     except Exception:
@@ -150,7 +125,3 @@ def _run_manager():
     from mas.lab.benchmark.run_manager import BenchmarkRunManager
 
     return BenchmarkRunManager()
-
-
-def _last_run():
-    return _run_manager().get_last_run()

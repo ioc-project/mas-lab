@@ -26,7 +26,7 @@ By default the repo is private and the upload opens a review PR instead of
 writing to the default branch. The command prints the resulting commit SHA;
 pass it to `benchmark import-hf --revision` to pin an import to that exact
 revision. The default remote path is
-`benchmarks/<experiment>/<short_id>/bundle.tar.gz`.
+`benchmarks/<experiment>/<run folder name>/bundle.tar.gz`.
 
 The command does not print a digest of the tarball. Compute one with
 `shasum -a 256 RUN.tar.gz` and share it with the archive.

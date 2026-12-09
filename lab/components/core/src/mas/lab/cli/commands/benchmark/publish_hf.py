@@ -22,7 +22,7 @@ import click
     default=None,
     help=(
         "Destination path inside the HF dataset repo. "
-        "Defaults to benchmarks/<experiment>/<short_id>/bundle.tar.gz "
+        "Defaults to benchmarks/<experiment>/<run folder name>/bundle.tar.gz "
         "based on the archive manifest."
     ),
 )

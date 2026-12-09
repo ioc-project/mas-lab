@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from datetime import datetime
 from pathlib import Path
@@ -20,7 +19,6 @@ from mas.lab.benchmark.run_manager.display import format_run_summary as _format_
 from mas.lab.benchmark.run_manager.models import BenchmarkRunInfo
 from mas.lab.benchmark.run_manager.persistence import load_state as _load_state
 from mas.lab.benchmark.run_manager.persistence import save_state as _save_state
-from mas.lab.benchmark.run_manager.pointer import last_run_write_path, read_last_run_dir, resolve_last_run_file
 from mas.lab.benchmark.state import EnhancedBenchmarkState
 from mas.runtime import hostenv
 
@@ -65,64 +63,6 @@ class BenchmarkRunManager:
         """Yield ``(run_dir, metadata_path)`` from all configured search roots."""
         yield from iter_metadata_locations(*self._search_roots)
 
-    def create_run(
-        self,
-        experiment_name: str,
-        experiment_description: str,
-        experiment_yaml_path: Path,
-        total_scenarios: int,
-    ) -> tuple[BenchmarkMetadata, EnhancedBenchmarkState, Path]:
-        """Create a new benchmark run.
-
-        Args:
-            experiment_name: Name of experiment
-            experiment_description: Description
-            experiment_yaml_path: Path to experiment YAML
-            total_scenarios: Total number of scenarios
-
-        Returns:
-            Tuple of (metadata, state, run_dir)
-        """
-        # Generate UUID and timestamp
-        import uuid as uuid_lib
-
-        benchmark_uuid = str(uuid_lib.uuid4())
-        timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-
-        # Create run directory with timestamp and UUID
-        run_dir_name = f"{timestamp}_{benchmark_uuid[:8]}"
-        run_dir = self.benchmarks_root / run_dir_name
-        run_dir.mkdir(parents=True, exist_ok=True)
-
-        # Create metadata
-        metadata = BenchmarkMetadata(
-            benchmark_id=benchmark_uuid,
-            timestamp=datetime.now().isoformat(),
-            experiment_name=experiment_name,
-            experiment_description=experiment_description,
-            experiment_yaml_path=str(experiment_yaml_path),
-            status=BenchmarkStatus.RUNNING,
-            total_scenarios=total_scenarios,
-            started_at=datetime.now().isoformat(),
-            run_dir=str(run_dir),
-            results_file=str(run_dir / "results.csv"),
-            plots_dir=str(run_dir / "plots"),
-        )
-
-        # Save metadata
-        metadata_path = run_dir / "metadata.yaml"
-        metadata.to_yaml(metadata_path)
-
-        # Create initial state (empty, caller will initialize scenarios)
-        state = EnhancedBenchmarkState(
-            benchmark_id=metadata.benchmark_id,
-            total_scenarios=total_scenarios,
-        )
-
-        logger.info(f"Created benchmark run: {metadata.short_id} in {run_dir}")
-
-        return metadata, state, run_dir
-
     def list_runs(
         self,
         status_filter: Optional[BenchmarkStatus] = None,
@@ -165,112 +105,20 @@ class BenchmarkRunManager:
 
         return runs
 
-    def get_run(self, benchmark_id: str) -> Optional[tuple[BenchmarkMetadata, Path]]:
+    def get_run(self, run: str) -> Optional[tuple[BenchmarkMetadata, Path]]:
         """Get a specific benchmark run.
 
         Args:
-            benchmark_id: Full or short (8-char) benchmark ID
+            run: The run's folder name under the labs root (the experiment name),
+                or the path of a run folder
 
         Returns:
             Tuple of (metadata, run_dir) or None if not found
         """
-        for run_dir, metadata_path in self._iter_run_dirs():
-            try:
-                metadata = BenchmarkMetadata.from_yaml(metadata_path)
-
-                # Match full or short ID
-                if metadata.benchmark_id == benchmark_id or metadata.short_id == benchmark_id:
-                    return metadata, run_dir
-
-            except Exception as e:
-                logger.warning("Failed to load metadata from %s: %s", metadata_path, e)
-                continue
-
-        # Fallback: check last-run pointer (catches MAS runs outside benchmarks_root)
-        return self._check_pointer_for_id(benchmark_id)
-
-    def _check_pointer_for_id(self, benchmark_id: str) -> Optional[tuple[BenchmarkMetadata, Path]]:
-        """Check the last-run pointer file for a matching benchmark ID (MAS runs live outside benchmarks_root)."""
-        ptr_path = resolve_last_run_file()
-        if ptr_path is None:
-            return None
-        try:
-            ptr = json.loads(ptr_path.read_text())
-            ptr_id = ptr.get("benchmark_id", "")
-            if ptr_id == benchmark_id or ptr_id[:8] == benchmark_id:
-                run_dir = read_last_run_dir(ptr)
-                metadata_path = run_dir / "metadata.yaml"
-                if metadata_path.exists():
-                    meta = BenchmarkMetadata.from_yaml(metadata_path)
-                    return meta, run_dir
-        except Exception:
-            logger.debug("suppressed", exc_info=True)
+        for folder in (Path(run).expanduser(), self.benchmarks_root / run):
+            if (folder / "metadata.yaml").is_file():
+                return BenchmarkMetadata.from_yaml(folder / "metadata.yaml"), folder
         return None
-
-    def get_last_run(
-        self,
-        status_filter: Optional[BenchmarkStatus] = None,
-    ) -> Optional[tuple[BenchmarkMetadata, Path]]:
-        """Get the most recent benchmark run.
-
-        Checks the global last-run pointer file first (updated by every run
-        start, including MAS runs whose output_dir lives outside
-        benchmarks_root), then falls back to scanning benchmarks_root.
-
-        Args:
-            status_filter: Filter by status (None = any)
-
-        Returns:
-            Tuple of (metadata, run_dir) or None if no runs found
-        """
-        # Try pointer file first — covers MAS experiments outside benchmarks_root
-        ptr_path = resolve_last_run_file()
-        if status_filter is None and ptr_path is not None:
-            try:
-                import json as _json
-
-                ptr = _json.loads(ptr_path.read_text())
-                run_dir = read_last_run_dir(ptr)
-                metadata_path = run_dir / "metadata.yaml"
-                if metadata_path.exists():
-                    metadata = BenchmarkMetadata.from_yaml(metadata_path)
-                    logger.debug("last-run pointer: %s", run_dir)
-                    return metadata, run_dir
-            except Exception as _e:
-                logger.warning("Cannot follow the last-run pointer: %s", _e)
-
-        # Fallback: scan benchmarks_root (single-agent runs)
-        runs = self.list_runs(status_filter=status_filter, limit=1)
-        if not runs:
-            return None
-        run_info = runs[0]
-        return self.get_run(run_info.benchmark_id)
-
-    def record_last_run(self, metadata: BenchmarkMetadata, run_dir: Path) -> None:
-        """Write a pointer to the most recently started run.
-
-        Called at run start by both single-agent and MAS benchmark paths so
-        ``mas-lab benchmark show last`` always resolves correctly. The pointer holds no host path:
-        the run folder is spelled as ``recorded_path`` does and ``read_last_run_dir`` reads it back.
-        """
-        ts = metadata.timestamp
-        if hasattr(ts, "isoformat"):
-            ts = ts.isoformat()
-        try:
-            ptr_path = last_run_write_path()
-            ptr_path.parent.mkdir(parents=True, exist_ok=True)
-            ptr_path.write_text(
-                json.dumps(
-                    {
-                        "run_dir": _paths.recorded_path(run_dir),
-                        "benchmark_id": str(metadata.benchmark_id),
-                        "experiment_name": str(metadata.experiment_name),
-                        "timestamp": str(ts),
-                    }
-                )
-            )
-        except Exception as _e:
-            logger.error("Failed to write last-run pointer: %s", _e)
 
     def get_last_run_for_experiment(
         self,
@@ -330,7 +178,7 @@ class BenchmarkRunManager:
 
     def update_metadata(
         self,
-        benchmark_id: str,
+        run: str,
         name: Optional[str] = None,
         tags: Optional[List[str]] = None,
         add_tags: Optional[List[str]] = None,
@@ -339,7 +187,7 @@ class BenchmarkRunManager:
         """Update benchmark metadata (name and/or tags).
 
         Args:
-            benchmark_id: Benchmark ID (full or short)
+            run: Run folder name or path
             name: New name (None = no change)
             tags: Replace all tags with this list (None = no change)
             add_tags: Tags to add (None = no change)
@@ -348,9 +196,9 @@ class BenchmarkRunManager:
         Returns:
             True if successful, False if benchmark not found
         """
-        result = self.get_run(benchmark_id)
+        result = self.get_run(run)
         if not result:
-            logger.error(f"Benchmark not found: {benchmark_id}")
+            logger.error(f"Benchmark not found: {run}")
             return False
 
         metadata, run_dir = result
@@ -377,11 +225,11 @@ class BenchmarkRunManager:
 
         # Save updated metadata
         self.save_metadata(run_dir, metadata)
-        logger.info(f"Updated benchmark {metadata.short_id}")
+        logger.info(f"Updated benchmark {run_dir.name}")
 
         return True
 
-    def can_resume(self, benchmark_id: str) -> bool:
+    def can_resume(self, run: str) -> bool:
         """Check if a benchmark run can be resumed.
 
         A benchmark can be resumed if:
@@ -389,12 +237,12 @@ class BenchmarkRunManager:
         - Status is RUNNING but the process is stale (not actively running)
 
         Args:
-            benchmark_id: Benchmark ID
+            run: Run folder name or path
 
         Returns:
             True if can be resumed
         """
-        result = self.get_run(benchmark_id)
+        result = self.get_run(run)
         if not result:
             return False
 
@@ -406,7 +254,7 @@ class BenchmarkRunManager:
 
         # If RUNNING, check if it's actually stale (process died)
         if metadata.status == BenchmarkStatus.RUNNING:
-            if self.is_actively_running(benchmark_id):
+            if self.is_actively_running(run):
                 # Benchmark is actively running, cannot resume (it's already running!)
                 return False
 
@@ -421,7 +269,7 @@ class BenchmarkRunManager:
 
         return True
 
-    def is_actively_running(self, benchmark_id: str) -> bool:
+    def is_actively_running(self, run: str) -> bool:
         """Check if a benchmark is actively running (has a live process).
 
         Checks multiple indicators:
@@ -429,12 +277,12 @@ class BenchmarkRunManager:
         2. Process PID in metadata (if available)
 
         Args:
-            benchmark_id: Benchmark ID
+            run: Run folder name or path
 
         Returns:
             True if benchmark has an active process
         """
-        result = self.get_run(benchmark_id)
+        result = self.get_run(run)
         if not result:
             return False
 
@@ -481,14 +329,14 @@ class BenchmarkRunManager:
             runs = self.list_runs(status_filter=status, limit=10)
 
             for run_info in runs:
-                result = self.get_run(run_info.benchmark_id)
+                result = self.get_run(str(run_info.run_dir))
                 if not result:
                     continue
 
                 metadata, run_dir = result
 
                 # Check if can resume
-                if not self.can_resume(metadata.benchmark_id):
+                if not self.can_resume(str(run_dir)):
                     continue
 
                 # Load state
@@ -496,7 +344,7 @@ class BenchmarkRunManager:
                 if not state:
                     continue
 
-                logger.info(f"Found resumable run: {metadata.short_id}")
+                logger.info(f"Found resumable run: {run_dir.name}")
                 return metadata, state, run_dir
 
         return None

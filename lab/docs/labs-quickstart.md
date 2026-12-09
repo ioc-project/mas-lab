@@ -53,8 +53,8 @@ Paths: [user-config](../../docs/user-config.md).
 ## Inspect results
 
 ```bash
-mas-lab benchmark show last
-mas-lab benchmark show last plots
+mas-lab benchmark show RUN
+mas-lab benchmark show RUN plots
 mas-lab benchmark list --limit 5
 ```
 

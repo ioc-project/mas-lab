@@ -152,7 +152,7 @@ inputs have not changed, the reports refresh without any new model calls.
 
 ```bash
 mas-lab benchmark run experiment.yaml --progress
-mas-lab benchmark show last plots
+mas-lab benchmark show RUN plots
 ```
 
 See the [experiment manifest](manifests/experiment.md), the

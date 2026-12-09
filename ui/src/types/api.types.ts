@@ -121,7 +121,7 @@ export interface BenchmarkRunRequest {
 }
 
 export interface BenchmarkExportRequest {
-  benchmark_id: string;
+  run: string;
   output?: string;
   include_trace_cache?: boolean;
   dry_run?: boolean;

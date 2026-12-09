@@ -31,7 +31,7 @@ Force re-execution with one of these:
 
 - `--force` re-executes runs.
 - `benchmark pipeline run ... --force STEP` re-executes one step.
-- `benchmark step restart BENCHMARK_ID STEP_ID` restarts a step of a finished benchmark.
+- `benchmark step restart RUN STEP_ID` restarts a step of a finished benchmark.
 
 ## Trace cache
 
@@ -59,7 +59,7 @@ Implementation: [`lab/components/bench/src/mas/lab/benchmark/lock.py`](../compon
 ## Inspect state
 
 ```bash
-mas-lab benchmark show last                     # details of the latest benchmark
+mas-lab benchmark show RUN                     # details of a benchmark (RUN: its folder name under the labs root, or its path)
 mas-lab benchmark show labs/my.lab -r -d run    # tree of a lab or experiment, per-run status
 mas-lab benchmark list --limit 10
 ```

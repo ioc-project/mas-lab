@@ -60,7 +60,7 @@ mas-lab benchmark run labs/extensions.lab/experiment.yaml --dry-run
 `$XDG_DATA_HOME/mas/labs/memory-extension-reproducibility/results/`
 
 ```bash
-mas-lab benchmark show last plots
+mas-lab benchmark show RUN plots
 ```
 
 ## Layout

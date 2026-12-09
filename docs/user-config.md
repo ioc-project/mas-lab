@@ -33,7 +33,6 @@ Field-by-field `config.yaml` keys (including `mas_ctl.trace`) are in the
 | `$XDG_CACHE_HOME/mas/artifacts` | under `$XDG_CACHE_HOME` | Pipeline step cache |
 | `$XDG_CACHE_HOME/mas/llm_cache.json` | under `$XDG_CACHE_HOME` | LLM cache file of the `llm_cache` step the cache flags insert: [llm-cache.md](manifests/llm-cache.md) · [ref](references/llm-cache.md) |
 | `$XDG_STATE_HOME` | `~/.local/state` | Base for state files |
-| `$XDG_STATE_HOME/mas/last-run.json` | under `$XDG_STATE_HOME` | Last benchmark run pointer |
 | `MAS_LABS_ROOT` | — | Env override for labs root |
 | `MAS_RUNS_ROOT` | — | Env override for runs root |
 | `MAS_DATA_ROOT` / `MAS_LAB_DATA` | — | Env override for data root |
@@ -69,7 +68,7 @@ Default data paths follow the [XDG Base Directory Specification](https://specifi
 | `XDG_CONFIG_HOME` | `~/.config` | `$XDG_CONFIG_HOME/mas/config.yaml`, `…/infra/` |
 | `XDG_DATA_HOME` | `~/.local/share` | `$XDG_DATA_HOME/mas/labs`, `…/runs`, `…/data` |
 | `XDG_CACHE_HOME` | `~/.cache` | `$XDG_CACHE_HOME/mas/traces`, `…/artifacts`, `…/llm_cache.json` |
-| `XDG_STATE_HOME` | `~/.local/state` | `$XDG_STATE_HOME/mas/last-run.json` |
+| `XDG_STATE_HOME` | `~/.local/state` | State files (the controller's; no run pointer) |
 | `XDG_RUNTIME_DIR` | `/run/user/<uid>` (Linux); else `/var/run`; else temp | `$XDG_RUNTIME_DIR/mas-ctl` control advertisements (`MAS_CONTROL_DIR` overrides) |
 
 ## Quick Start

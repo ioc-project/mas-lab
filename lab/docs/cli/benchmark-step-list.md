@@ -22,7 +22,7 @@ List steps in a benchmark.
 
 | Flag | Meaning |
 |------|------|
-| `BENCHMARK_ID` | Positional argument. |
+| `RUN` | Positional argument: the run folder name under the labs root, or its path. |
 | `-o`, `--output-dir` | — |
 
 ## SEE ALSO

@@ -32,10 +32,6 @@ $XDG_CACHE_HOME/mas/artifacts
 $XDG_CACHE_HOME/mas/llm_cache.json
 --8<-- [end:xdg-llm-cache]
 
---8<-- [start:xdg-last-run]
-$XDG_STATE_HOME/mas/last-run.json
---8<-- [end:xdg-last-run]
-
 --8<-- [start:xdg-agent-sessions]
 $XDG_DATA_HOME/mas/agents/{agent_id}/sessions/
 --8<-- [end:xdg-agent-sessions]

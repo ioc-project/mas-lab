@@ -1,6 +1,7 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
 """Benchmark show and lab-tree commands."""
+
 from __future__ import annotations
 
 import logging
@@ -89,21 +90,12 @@ def _show_otel_traces(run_dir: Path) -> int:
 
 def show_command(args) -> int:
     """Show details of a benchmark run."""
-    run_manager = BenchmarkRunManager(
-        benchmarks_root=_resolve_run_manager_dir(getattr(args, "output_dir", None))
-    )
+    run_manager = BenchmarkRunManager(benchmarks_root=_resolve_run_manager_dir(getattr(args, "output_dir", None)))
 
-    # Handle "last" / "latest" as alias for most-recent run
-    if args.benchmark_id in ("last", "latest"):
-        result = run_manager.get_last_run()
-        if not result:
-            logger.error("No benchmark runs found.")
-            return 1
-    else:
-        result = run_manager.get_run(args.benchmark_id)
-        if not result:
-            logger.error(f"Benchmark run not found: {args.benchmark_id}")
-            return 1
+    result = run_manager.get_run(args.run)
+    if not result:
+        logger.error(f"Benchmark run not found: {args.run}")
+        return 1
 
     metadata, run_dir = result
 
@@ -128,9 +120,8 @@ def show_command(args) -> int:
     trace_cache_dir = _get_trace_cache_dir(explicit=getattr(args, "trace_cache_dir", None))
 
     # Print details (concise by default, full with --verbose)
-    print(run_manager.format_run_details(metadata, run_dir, verbose=verbose,
-                                         trace_cache_root=trace_cache_dir))
-    
+    print(run_manager.format_run_details(metadata, run_dir, verbose=verbose, trace_cache_root=trace_cache_dir))
+
     # Only show detailed info in verbose mode
     if verbose:
         # Show hierarchy
@@ -145,7 +136,7 @@ def show_command(args) -> int:
                 f"  Formula:    {metadata.n_scenarios} × {n_items} × "
                 f"{metadata.n_runs_per_test} = {metadata.total_scenarios}"
             )
-        
+
         # Show state if available
         state = run_manager.load_state(run_dir)
         if state:
@@ -155,12 +146,13 @@ def show_command(args) -> int:
             print(f"  Completed:  {state.completed_count}")
             print(f"  Successful: {state.success_count}")
             print(f"  Failed:     {state.failed_count}")
-        
+
         # Show results summary if available
         results_path = run_dir / "results.csv"
         if results_path.exists():
             try:
                 import pandas as pd
+
                 df = pd.read_csv(results_path)
                 if len(df) > 0:
                     print()
@@ -172,19 +164,20 @@ def show_command(args) -> int:
                     )
             except Exception as e:
                 logger.debug(f"Could not load results: {e}")
-    
+
     # Show resume hint if interrupted (all modes)
-    if run_manager.can_resume(metadata.benchmark_id):
+    if run_manager.can_resume(str(run_dir)):
         print()
         print("⏸️  This run can be resumed with:")
-        print(f"   mas-lab benchmark run <yaml> --benchmark-id {metadata.short_id} --resume")
-    
+        print(f"   mas-lab benchmark run <yaml> --run {run_dir.name}")
+
     return 0
 
 
 # ---------------------------------------------------------------------------
 # show_artifact_by_id_command — look up a single artifact by its short hash
 # ---------------------------------------------------------------------------
+
 
 def show_artifact_by_id_command(args) -> int:
     """Find a declared artifact by its 8-char SHA-256 prefix."""
@@ -226,7 +219,7 @@ def show_artifact_by_id_command(args) -> int:
 
 
 def _artifact_run_candidates() -> list[tuple[Path, Path]]:
-    """Resolve (experiment YAML, run dir) from last-run and known benchmark ids."""
+    """Resolve (experiment YAML, run dir) from the known benchmark runs."""
     manager = BenchmarkRunManager()
     seen: set[Path] = set()
     out: list[tuple[Path, Path]] = []
@@ -243,10 +236,6 @@ def _artifact_run_candidates() -> list[tuple[Path, Path]]:
         seen.add(key)
         out.append((Path(str(yaml_path)), run_dir))
 
-    last = manager.get_last_run()
-    if last is not None:
-        metadata, run_dir = last
-        _add(getattr(metadata, "experiment_yaml_path", None), run_dir)
     for info in manager.list_runs():
         _add(info.experiment_yaml_path, info.run_dir)
     return out
@@ -255,6 +244,7 @@ def _artifact_run_candidates() -> list[tuple[Path, Path]]:
 # ---------------------------------------------------------------------------
 # show_lab_tree_command — recursive lab/experiment tree view
 # ---------------------------------------------------------------------------
+
 
 def show_lab_tree_command(args) -> int:
     """Show a lab or experiment directory as a hierarchical tree.
@@ -315,5 +305,3 @@ def show_lab_tree_command(args) -> int:
         )
 
     return 0
-
-

@@ -62,7 +62,7 @@ This runs the four experiments above in sequence. It requires [go-task](https://
 | `memory-extension-reproducibility` | `$XDG_DATA_HOME/mas/labs/memory-extension-reproducibility/` |
 
 ```bash
-mas-lab benchmark show last plots
+mas-lab benchmark show RUN plots
 ```
 
 ## Extend
