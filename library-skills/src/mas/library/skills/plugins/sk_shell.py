@@ -19,11 +19,13 @@ from mas.runtime.contracts.tool_contract import ToolContract
 from sandbox import guard_path_traversal, run_command, run_script
 
 from .skill_plugin_base import (
+    failure_reason,
     require_dict_arg,
     require_number_arg,
     require_str_arg,
     require_str_list_arg,
     sanitize_extra_env,
+    skill_resources,
 )
 from .skill_plugin_registry import SkillPluginRegistry, coerce_skill_impl
 
@@ -84,8 +86,10 @@ class RunSkillScriptPlugin(ToolContract):
                             "type": "array",
                             "items": {"type": "string"},
                             "description": (
-                                "One-off command as an argv list, run from the skill "
-                                'directory, e.g. ["uvx", "ruff@0.8.0", "check", "."]. '
+                                "One-off command as an argv list, run from the session "
+                                'state directory, e.g. ["uvx", "ruff@0.8.0", "check", "x.py"]. '
+                                "An argument that is exactly a file of the skill as listed in "
+                                "<skill_resources> (e.g. references/rules.md) names that file. "
                                 "First item must be uvx, npx, bunx, pipx, deno or go "
                                 "(pipx, deno and go require `run`). Pin package versions."
                             ),
@@ -194,11 +198,11 @@ class RunSkillScriptPlugin(ToolContract):
         try:
             session_dir = self._session_dir(session_id)
         except OSError as exc:
-            return {"error": f"Cannot create the state directory for skill {skill!r}: {exc}"}
+            return {"error": f"Cannot create the state directory for skill {skill!r}: {failure_reason(exc)}"}
         logger.info("RunSkillScriptPlugin: one-off skill=%r command=%r timeout=%ds", skill, command, timeout)
         try:
             result = run_command(
-                command,
+                resolve_skill_files(command, record.base_dir),
                 cwd=session_dir,
                 timeout=timeout,
                 env_extra={
@@ -209,7 +213,7 @@ class RunSkillScriptPlugin(ToolContract):
                 stdin=stdin,
             )
         except Exception as exc:
-            return {"error": f"Cannot run command {command!r} for skill {skill!r}: {exc}"}
+            return {"error": f"Cannot run command {command!r} for skill {skill!r}: {failure_reason(exc)}"}
         return {
             "skill": skill,
             "command": command,
@@ -270,7 +274,7 @@ class RunSkillScriptPlugin(ToolContract):
                         env_extra=extra_env,
                     )
             except Exception as exc:
-                return {"error": f"Cannot run script {script!r} for skill {skill!r}: {exc}"}
+                return {"error": f"Cannot run script {script!r} for skill {skill!r}: {failure_reason(exc)}"}
             return {
                 "skill": skill,
                 "script": script,
@@ -294,7 +298,7 @@ class RunSkillScriptPlugin(ToolContract):
         try:
             session_dir = self._session_dir(session_id)
         except OSError as exc:
-            return {"error": f"Cannot create the state directory for skill {skill!r}: {exc}"}
+            return {"error": f"Cannot create the state directory for skill {skill!r}: {failure_reason(exc)}"}
 
         if not script_path.is_file():
             available = sorted(p.name for p in scripts_dir.iterdir() if p.is_file())
@@ -331,7 +335,7 @@ class RunSkillScriptPlugin(ToolContract):
                 stdin=stdin,
             )
         except Exception as exc:
-            return {"error": f"Cannot run script {script!r} for skill {skill!r}: {exc}"}
+            return {"error": f"Cannot run script {script!r} for skill {skill!r}: {failure_reason(exc)}"}
 
         logger.debug(
             "RunSkillScriptPlugin: exit_code=%d",
@@ -346,6 +350,16 @@ class RunSkillScriptPlugin(ToolContract):
             "stderr": result.stderr,
             "ok": result.ok,
         }
+
+
+def resolve_skill_files(command: list[str], base_dir: Path) -> list[str]:
+    """argv for the run: an argument that is a listed skill file (``references/rules.md``) becomes its real path.
+
+    The model sees only relative paths, and the command runs in the session state directory, so this is the
+    one place a skill file named in a command meets the skill folder. The launcher (first item) is left as is.
+    """
+    files = set(skill_resources(base_dir))
+    return [command[0]] + [str(base_dir / a) if a in files else a for a in command[1:]]
 
 
 def _backend_plugin_from_ctx(

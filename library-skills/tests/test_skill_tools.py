@@ -416,3 +416,219 @@ def test_on_collect_tools_without_session_state_keeps_full_enum(tmp_path: Path):
     tools = plugin.on_collect_tools(ctx=_FakeCtx(reg))
     name_schema = next(t for t in tools if t["name"] == "activate_skill")["parameters"]["properties"]["name"]
     assert name_schema["enum"] == ["skill-a", "skill-b"]
+
+
+def test_prompt_and_results_hold_no_host_path_and_the_script_still_runs(tmp_path: Path):
+    """A skill is addressed by name and file; the machine's path never reaches the model, traces or cache keys."""
+    import json
+
+    from mas.library.skills.plugins.sk_shell import RunSkillScriptPlugin
+
+    reg, skill_dir = _registry_with_skill(tmp_path)
+    (skill_dir / "scripts" / "where.py").write_text(
+        "import os\nd = os.environ['MAS_SKILL_DIR']\nprint(d, open(d + '/references/rules.md').read()[:7])\n",
+        encoding="utf-8",
+    )
+    ctx = _FakeCtx(reg)
+    tools = SkillToolsPlugin()
+    shown = [
+        tools.on_execute_tool("activate_skill", {"name": "my-skill"}, ctx=ctx),
+        tools.on_execute_tool("list_skill_files", {"skill": "my-skill"}, ctx=ctx),
+    ]
+    text = json.dumps(shown)
+    assert str(tmp_path) not in text
+    assert "Skill directory" not in shown[0]["content"]
+    assert "<file>scripts/where.py</file>" in shown[0]["content"]
+
+    ctx.session_id = "sess-1"
+    run = RunSkillScriptPlugin(state_dir=tmp_path / "state").on_execute_tool(
+        "run_skill_script", {"skill": "my-skill", "script": "where.py"}, ctx=ctx
+    )
+    assert run["ok"] is True
+    assert run["stdout"].split()[0] == str(skill_dir.resolve())
+    assert "# Rules" in run["stdout"]
+
+
+def test_one_off_command_reads_a_listed_skill_file_by_its_relative_path(tmp_path: Path, monkeypatch):
+    """`command` runs in the state folder: an argument that is a listed skill file becomes its real path."""
+    from mas.library.skills.plugins import sk_shell
+    from sandbox import ScriptResult
+
+    reg, skill_dir = _registry_with_skill(tmp_path)
+    seen: list[list[str]] = []
+
+    def fake_run_command(command, cwd, timeout=None, env_extra=None, stdin=""):
+        seen.append(list(command))
+        out = Path(command[2]).read_text(encoding="utf-8")  # what `uvx tool <file>` would open
+        return ScriptResult(exit_code=0, stdout=out, stderr="")
+
+    monkeypatch.setattr(sk_shell, "run_command", fake_run_command)
+    ctx = _FakeCtx(reg)
+    ctx.session_id = "sess-1"
+    command = ["uvx", "mdlint@1.0", "references/rules.md", "other.txt"]
+    run = sk_shell.RunSkillScriptPlugin(state_dir=tmp_path / "state").on_execute_tool(
+        "run_skill_script", {"skill": "my-skill", "command": command}, ctx=ctx
+    )
+    assert seen == [["uvx", "mdlint@1.0", str(skill_dir / "references" / "rules.md"), "other.txt"]]
+    assert "# Rules" in run["stdout"]
+    assert run["command"] == command  # the model gets back what it sent, not the host path
+
+
+def test_resolve_skill_files_leaves_the_launcher_and_unlisted_names(tmp_path: Path):
+    from mas.library.skills.plugins.sk_shell import resolve_skill_files
+
+    _reg, skill_dir = _registry_with_skill(tmp_path)
+    argv = ["scripts/run.py", "scripts/run.py", "../SKILL.md", "SKILL.md", "references/missing.md"]
+    assert resolve_skill_files(argv, skill_dir) == [
+        "scripts/run.py",
+        str(skill_dir / "scripts" / "run.py"),
+        "../SKILL.md",
+        "SKILL.md",
+        "references/missing.md",
+    ]
+
+
+def test_file_errors_give_the_reason_without_the_host_path(tmp_path: Path):
+    import os
+
+    import pytest
+
+    if os.geteuid() == 0:
+        pytest.skip("root reads every file")
+    reg, skill_dir = _registry_with_skill(tmp_path)
+    secret = skill_dir / "references" / "rules.md"
+    secret.chmod(0)
+    try:
+        tools = SkillToolsPlugin()
+        result = tools.on_execute_tool(
+            "read_skill_file", {"skill": "my-skill", "path": "references/rules.md"}, ctx=_FakeCtx(reg)
+        )
+    finally:
+        secret.chmod(0o644)
+    assert result["error"] == "Cannot read 'references/rules.md': Permission denied"
+
+
+def test_failure_reason_drops_the_file_name_of_a_system_error_and_keeps_our_messages():
+    from mas.library.skills.plugins.skill_plugin_base import failure_reason
+
+    assert failure_reason(PermissionError(13, "Permission denied", "/home/me/skills/x/SKILL.md")) == "Permission denied"
+    assert (
+        failure_reason(FileNotFoundError("Resource not found: references/x.md"))
+        == "Resource not found: references/x.md"
+    )
+    assert failure_reason(ValueError("Skill not found: x")) == "Skill not found: x"
+
+
+def test_backend_errors_reach_the_model_without_the_host_path(tmp_path: Path, monkeypatch):
+    """A backend (LangChain, ADK, native) that fails with a system error: the tool result holds the reason only."""
+    import json
+
+    from mas.library.skills.plugins import sk_tools
+
+    reg, skill_dir = _registry_with_skill(tmp_path)
+    host = str(skill_dir / "references" / "rules.md")
+
+    class _Failing:
+        def activate(self, name):
+            raise PermissionError(13, "Permission denied", host)
+
+        def read_resource(self, name, path):
+            raise PermissionError(13, "Permission denied", host)
+
+    monkeypatch.setattr(sk_tools, "_backend_plugin_from_ctx", lambda *a, **k: _Failing())
+    tools = SkillToolsPlugin()
+    ctx = _FakeCtx(reg)
+    shown = [
+        tools.on_execute_tool("activate_skill", {"name": "my-skill"}, ctx=ctx),
+        tools.on_execute_tool("list_skill_files", {"skill": "my-skill"}, ctx=ctx),
+        tools.on_execute_tool("read_skill_file", {"skill": "my-skill", "path": "references/rules.md"}, ctx=ctx),
+    ]
+    assert all("Permission denied" in r["error"] for r in shown)
+    assert str(tmp_path) not in json.dumps(shown)
+
+
+def test_langchain_backend_read_error_keeps_the_backend_text_out_of_the_exception():
+    import pytest
+    from mas.library.skills.plugins.plugin_skills_langchain import _backend_read
+
+    class _Result:
+        error = "cannot open /home/me/skills/x/references/a.md"
+        file_data = None
+
+    class _Backend:
+        def read(self, path):
+            return _Result()
+
+    with pytest.raises(FileNotFoundError) as caught:
+        _backend_read(_Backend(), "/skills/x/references/a.md")
+    assert "/home/me" not in str(caught.value)
+
+
+def test_tool_adapter_lists_resources_by_relative_path(tmp_path: Path):
+    from mas.library.skills.plugins.skill_plugin_adapter import SkillPluginToolAdapter
+
+    (tmp_path / "skills").mkdir()
+    _registry_with_skill(tmp_path / "skills")
+    shown = SkillPluginToolAdapter(impl="native", base_dir=tmp_path)._activate_skill("my-skill")
+    assert shown["resources"] == ["references/rules.md", "scripts/run.py"]
+    assert str(tmp_path) not in str(shown)
+
+
+def test_activate_skill_gives_the_reason_when_the_skill_file_cannot_be_read(tmp_path: Path):
+    reg, skill_dir = _registry_with_skill(tmp_path)
+    (skill_dir / "SKILL.md").unlink()
+    result = SkillToolsPlugin().on_execute_tool("activate_skill", {"name": "my-skill"}, ctx=_FakeCtx(reg))
+    assert result["error"].startswith("Cannot read skill 'my-skill'")
+    assert str(tmp_path) not in result["error"]
+
+
+def test_list_skill_files_gives_the_reason_when_the_folder_cannot_be_listed(tmp_path: Path, monkeypatch):
+    reg, _ = _registry_with_skill(tmp_path)
+
+    def refuse(self, pattern):
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "rglob", refuse)
+    result = SkillToolsPlugin().on_execute_tool("list_skill_files", {"skill": "my-skill"}, ctx=_FakeCtx(reg))
+    assert result == {"error": "Cannot list skill directory: Permission denied"}
+
+
+def test_list_skill_files_through_a_backend_lists_its_resources_by_relative_path(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+
+    from mas.library.skills.plugins import sk_tools
+
+    reg, _ = _registry_with_skill(tmp_path)
+    backend = SimpleNamespace(activate=lambda name: SimpleNamespace(body="b", resources={"references/rules.md": 1}))
+    monkeypatch.setattr(sk_tools, "_backend_plugin_from_ctx", lambda *a, **k: backend)
+    result = SkillToolsPlugin().on_execute_tool("list_skill_files", {"skill": "my-skill"}, ctx=_FakeCtx(reg))
+    assert result == {"skill": "my-skill", "files": ["references/rules.md"]}
+
+
+def test_skill_resources_lists_the_files_of_the_skill_root_after_the_resource_folders(tmp_path: Path):
+    from mas.library.skills.plugins.skill_plugin_base import skill_resources
+
+    _, skill_dir = _registry_with_skill(tmp_path)
+    (skill_dir / "NOTES.md").write_text("n", encoding="utf-8")
+    assert skill_resources(skill_dir) == ["scripts/run.py", "references/rules.md", "NOTES.md"]
+
+
+def test_run_skill_script_gives_the_reason_when_it_cannot_start(tmp_path: Path, monkeypatch):
+    from mas.library.skills.plugins import sk_shell
+
+    reg, _ = _registry_with_skill(tmp_path)
+    ctx = _FakeCtx(reg)
+    ctx.session_id = "sess-1"
+    plugin = sk_shell.RunSkillScriptPlugin(state_dir=tmp_path / "state")
+
+    def refuse(*a, **k):
+        raise PermissionError(13, "Permission denied", str(tmp_path / "x"))
+
+    monkeypatch.setattr(sk_shell, "run_script", refuse)
+    run = plugin.on_execute_tool("run_skill_script", {"skill": "my-skill", "script": "run.py"}, ctx=ctx)
+    assert run["error"] == "Cannot run script 'run.py' for skill 'my-skill': Permission denied"
+
+    monkeypatch.setattr(plugin, "_session_dir", refuse)
+    for args in ({"script": "run.py"}, {"command": ["uvx", "tool"]}):
+        out = plugin.on_execute_tool("run_skill_script", {"skill": "my-skill", **args}, ctx=ctx)
+        assert out["error"] == "Cannot create the state directory for skill 'my-skill': Permission denied"
