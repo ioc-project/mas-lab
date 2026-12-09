@@ -162,6 +162,26 @@ def _min_known(*values: int | None) -> int | None:
     return min(known) if known else None
 
 
+def warn_window_fallback(model: str | None) -> int:
+    """The fallback context window, with one WARNING per model for the run that uses it.
+
+    A model the catalog does not list and the spec gives no ``context_window`` gets the default window. That is a
+    guess: the run trims as if the model had it, so it is said once per model, loudly.
+    """
+    from mas.runtime.spec.defaults import DEFAULT_MODEL_CONTEXT_WINDOW
+
+    key = model or "<unspecified>"
+    if key not in _WARNED_CONTEXT_MODELS:
+        _WARNED_CONTEXT_MODELS.add(key)
+        logger.warning(
+            "Unable to resolve the context window of model %s; using the fallback %d tokens. "
+            "Set spec.models[].context_window or infra generation.context_window.",
+            key,
+            DEFAULT_MODEL_CONTEXT_WINDOW,
+        )
+    return DEFAULT_MODEL_CONTEXT_WINDOW
+
+
 def resolve_output_limits(
     manifest: dict[str, Any] | None,
     *,
@@ -220,18 +240,7 @@ def resolve_output_limits(
         info.context_window if info is not None else None,
     )
     if window is None:
-        from mas.runtime.spec.defaults import DEFAULT_MODEL_CONTEXT_WINDOW
-
-        warning_key = name or "<unspecified>"
-        if warning_key not in _WARNED_CONTEXT_MODELS:
-            _WARNED_CONTEXT_MODELS.add(warning_key)
-            logger.info(
-                "Unable to resolve context window for model %s; using fallback %d. "
-                "Set spec.models[].context_window or infra generation.context_window.",
-                warning_key,
-                DEFAULT_MODEL_CONTEXT_WINDOW,
-            )
-        window = DEFAULT_MODEL_CONTEXT_WINDOW
+        window = warn_window_fallback(name)
     return OutputLimits(
         max_tokens=values["max_tokens"],
         max_completion_tokens=values["max_completion_tokens"],

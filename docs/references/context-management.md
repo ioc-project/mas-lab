@@ -239,7 +239,7 @@ LLM cache hits.
 A positive `summary_threshold` sets an earlier absolute estimated-history
 trigger. It is capped by the resolved safety-bounded budget. `trimmer.max_tokens`,
 `trimmer.reserve_tokens`, and `trimmer.safety_margin_ratio` override the
-corresponding assembly limits. Setting the margin to zero is possible but not
+corresponding assembly limits. `trimmer.on_trim` says what happens when the request still does not fit after summarizing : `warn` (default) drops the oldest messages and logs it, `error` fails the model call. A newest message that alone does not fit (a large tool result, injected context) fails the call in both modes. Setting the margin to zero is possible but not
 recommended with an estimated counter.
 
 ```yaml
@@ -257,6 +257,7 @@ spec:
       trimmer:
         reserve_tokens: 12000
         safety_margin_ratio: 0.1
+        on_trim: warn
 ```
 
 For a deployment whose provider has an authoritative window different from the

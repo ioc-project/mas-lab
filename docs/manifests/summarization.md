@@ -151,6 +151,7 @@ tool schemas, safety margin, and hysteresis.
 | `summary_threshold` | auto, safety-bounded | Optional absolute estimated-history trigger |
 | `trimmer.max_tokens` / `trimmer.reserve_tokens` | auto window / completion budget | Assembly-time payload cap (tool-group-aware) |
 | `trimmer.safety_margin_ratio` | `0.1` | Portion kept unused for estimate/provider overhead |
+| `trimmer.on_trim` | `warn` | When the request still does not fit after summarizing: `warn` drops the oldest messages and logs it, `error` fails the model call |
 | `keep_turns` | `10` | Recent user turns never summarized |
 | `hysteresis_ratio` | `0.1` | Reuse the summary until near the hard budget |
 
@@ -185,6 +186,7 @@ spec:
       trimmer:
         reserve_tokens: 2000
         safety_margin_ratio: 0.1
+        on_trim: warn
 ```
 
 Override the trigger without changing the model:

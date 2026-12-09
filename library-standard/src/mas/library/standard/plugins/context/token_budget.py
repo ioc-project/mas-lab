@@ -60,6 +60,8 @@ def trim_messages_to_budget(
     """Drop the oldest tool-call groups until the prompt fits.
 
     ``report`` receives ``dropped_messages``, ``budget_tokens`` and ``window_tokens`` when something was dropped.
+    When the newest messages alone do not fit, nothing more can be dropped: ``report["over_budget"]`` gets
+    ``(tokens, budget)`` and the caller decides (the context assembler fails the call).
     The caller decides whether to log it: this function runs on every model call.
     """
     if max_tokens <= 0:
@@ -103,6 +105,8 @@ def trim_messages_to_budget(
         report.update(dropped_messages=dropped, budget_tokens=budget, window_tokens=max_tokens)
     over = _estimate_tokens_lists(result)
     if over > budget:
+        if report is not None:
+            report["over_budget"] = (over, budget)
         _log.warning(
             "token budget %d exceeded by the most recent pinned tool-call "
             "group alone (~%d tokens, %d pinned tail message(s)): raise the "

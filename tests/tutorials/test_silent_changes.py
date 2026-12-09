@@ -3,8 +3,8 @@
 """MAS Lab never changes what an agent sees or does without saying so.
 
 An outside review found two silent changes. Context was dropped to fit a 128k window the model never had.
-A tool call cut at ``max_tokens`` was run with null arguments. The fallback window itself stays a quiet INFO
-line (its unit tests require that); what must be loud is the moment history is dropped.
+A tool call cut at ``max_tokens`` was run with null arguments. The fallback window is a WARNING, once
+per model, and the moment history is dropped is loud too.
 """
 
 from __future__ import annotations
@@ -62,6 +62,73 @@ async def test_trimming_context_warns_with_the_numbers_then_only_when_more_is_dr
     assert warned[0].startswith(f"context trimmed: dropped {dropped} message(s)")
     assert "window 4000" in warned[0]
     assert dropped > 0 and len(first) < 61
+
+
+async def test_on_trim_error_fails_the_call_instead_of_dropping_history():
+    import pytest
+    from mas.library.standard.plugins.context.assembler import ContextTrimmedError
+    from mas.runtime.boundary.context.assemble import assemble_llm_messages
+    from mas.runtime.driver.mocks import AutoCtxAssembler
+
+    strict = {
+        "spec": {"context_manager": {"type": "stack", "params": {"trimmer": {"max_tokens": 4000, "on_trim": "error"}}}}
+    }
+    ctx = AutoCtxAssembler(last_user_text="now", committed_messages=_history(60))
+    with pytest.raises(ContextTrimmedError, match="on_trim"):
+        await assemble_llm_messages(ctx, manifest=strict, resolved_model="m")
+    ctx = AutoCtxAssembler(last_user_text="now", committed_messages=_history(2))
+    await assemble_llm_messages(ctx, manifest=strict, resolved_model="m")  # fits: no error
+
+
+async def test_a_request_whose_newest_message_alone_does_not_fit_fails_in_every_mode():
+    """One huge message, as a tool result read from a big file gives: nothing older is left to drop."""
+    import pytest
+    from mas.library.standard.plugins.context.assembler import ContextTrimmedError
+    from mas.runtime.boundary.context.assemble import assemble_llm_messages
+    from mas.runtime.driver.mocks import AutoCtxAssembler
+
+    huge = "x" * 100_000  # about 25,000 tokens against a 4,000-token window
+    strict = {
+        "spec": {"context_manager": {"type": "stack", "params": {"trimmer": {"max_tokens": 4000, "on_trim": "error"}}}}
+    }
+    with pytest.raises(ContextTrimmedError, match="alone"):
+        await assemble_llm_messages(
+            AutoCtxAssembler(last_user_text=huge, committed_messages=[]), manifest=strict, resolved_model="m"
+        )
+    lax = {"spec": {"context_manager": {"type": "stack", "params": {"trimmer": {"max_tokens": 4000}}}}}
+    with pytest.raises(ContextTrimmedError, match="alone"):
+        await assemble_llm_messages(
+            AutoCtxAssembler(last_user_text=huge, committed_messages=[]), manifest=lax, resolved_model="m"
+        )
+
+
+def _big_tool_history() -> list[dict[str, Any]]:
+    call = {"id": "c1", "type": "function", "function": {"name": "read", "arguments": "{}"}}
+    return [
+        {"role": "user", "content": "read the file"},
+        {"role": "assistant", "content": None, "tool_calls": [call]},
+        {"role": "tool", "tool_call_id": "c1", "content": "x" * 100_000},
+    ]
+
+
+async def test_a_tool_result_that_cannot_fit_fails_the_call_in_every_mode():
+    import pytest
+    from mas.library.standard.plugins.context.assembler import ContextTrimmedError
+    from mas.runtime.boundary.context.assemble import assemble_llm_messages
+    from mas.runtime.driver.mocks import AutoCtxAssembler
+
+    for params in (
+        {"max_tokens": 4000},
+        {"max_tokens": 4000, "on_trim": "warn"},
+        {"max_tokens": 4000, "on_trim": "error"},
+    ):
+        manifest = {"spec": {"context_manager": {"type": "stack", "params": {"trimmer": params}}}}
+        with pytest.raises(ContextTrimmedError, match="larger than the model's context window"):
+            await assemble_llm_messages(
+                AutoCtxAssembler(last_user_text="", committed_messages=_big_tool_history()),
+                manifest=manifest,
+                resolved_model="m",
+            )
 
 
 async def test_the_trim_is_recorded_with_the_context_event_and_not_kept_when_nothing_drops():

@@ -58,6 +58,7 @@ def test_fill_agent_defaults_fills_omitted_runtime_fields() -> None:
     assert "max_tokens" not in cm["params"]["trimmer"]
     assert cm["params"]["trimmer"]["reserve_tokens"] == 2000
     assert cm["params"]["trimmer"]["safety_margin_ratio"] == 0.1
+    assert cm["params"]["trimmer"]["on_trim"] == "warn"  # a default shown in the compiled file
     assert spec["assembler"]["type"] == "assembler"
     assert spec["assembler"]["params"]["emit_segments"] is True
     assert spec["assembler"]["params"]["always_reassemble"] is False
