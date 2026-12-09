@@ -175,7 +175,7 @@ dataset:
 | `locator` | Library scheme (for example `samples`) whose `library.yaml` catalogs `name`. |
 | `path` | Explicit path to a Dataset YAML. Wins over `name`. |
 | `app` | Legacy hint: look for `datasets/<name>` under that app. Prefer a catalog `name`. |
-| `filter` | Keep only items whose metadata equals every given value (for example `{category: hitl}`). |
+| `filter` | Keep only items whose metadata equals every given value (for example `{category: hitl}`); a list matches any of its values (`{id: [a, b]}`). |
 | `limit` | Keep the first N items (smoke tests, CI). |
 | `source` | Same shape as the Dataset's `spec.source`; merged over it (for example a different `split` or a tighter `limit`). |
 
