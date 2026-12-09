@@ -312,7 +312,12 @@ def _view_dataset_items(
     viewed = list(items)
     if dataset_filter:
         before = len(viewed)
-        viewed = [item for item in viewed if all(item.get(k) == v for k, v in dataset_filter.items())]
+        # a list matches any of its values
+        viewed = [
+            item
+            for item in viewed
+            if all(item.get(k) in (v if isinstance(v, (list, tuple, set)) else [v]) for k, v in dataset_filter.items())
+        ]
         logger.info("Dataset filter %s: %s → %s items", dataset_filter, before, len(viewed))
     if dataset_limit is not None and len(viewed) > dataset_limit:
         viewed = viewed[:dataset_limit]
