@@ -69,6 +69,7 @@ spec:
       trimmer:
         reserve_tokens: 2000
         safety_margin_ratio: 0.1
+        on_trim: warn
   assembler:
     type: assembler
     params:
@@ -89,8 +90,10 @@ spec:
 | `design_pattern` | `react@v1` (registry alias `react`) | `max_steps` (dispatch-loop cap), `max_cot_pass`, `parallel` | [plugin-bindings.md § design_pattern](../manifests/plugin-bindings.md#design_pattern-default-react) |
 | `assembler` | `assembler` (`ContextAssemblerPlugin`) | `emit_segments`, `always_reassemble` — builds `messages[]`; **not** where history policy lives | [plugin-bindings.md § assembler](../manifests/plugin-bindings.md#assembler-default-assembler) · [context-assembly.md](../manifests/context-assembly.md#assembler-required-default) |
 | `communication.receive_api` | `on-delegation` | `when_busy` (`queue`; `tool` accepts only `queue`) | [Inbox](inbox.md) · [plugin-bindings.md](../manifests/plugin-bindings.md) |
-| `context_manager` | `summarising` | `keep_turns`, `hysteresis_ratio`, `summary_threshold`, `archive`, `trimmer.{max_tokens,reserve_tokens,safety_margin_ratio}` | [plugin-bindings.md § context_manager](../manifests/plugin-bindings.md#context_manager-default-summarising) · [context-management](context-management.md) |
+| `context_manager` | `summarising` | `keep_turns`, `hysteresis_ratio`, `summary_threshold`, `archive`, `trimmer.{max_tokens,reserve_tokens,safety_margin_ratio,on_trim}` | [plugin-bindings.md § context_manager](../manifests/plugin-bindings.md#context_manager-default-summarising) · [context-management](context-management.md) |
 | `context_manager.params.summarizer` | `llm` (sub-plugin of `summarising`) | `params.model` omitted → summarizer slot (Agent/MAS/`experiment.models.summarizer`) else agent's primary model. Compile does **not** invent a cheaper summarizer. | [plugin-bindings.md § summarizer](../manifests/plugin-bindings.md#summarizer-sub-plugin-of-summarising) · [summarization.md](../manifests/summarization.md) |
+
+Two model-level defaults are not written into the compiled file, because the same keys can come from the model catalog and from the infra `generation` block, and a value written at compile time would hide them: `on_truncation` (default `warn`: what to do when an answer is cut at the output-token limit; `ignore`, `warn`, `error` or `escalate`, see [agent.md](../manifests/agent.md#output-token-limits)) and the output-token limit itself (`max_tokens`: none unless a model row, overlay, infra or the catalog sets one).
 
 Every block is a real registered plugin. The runtime resolves `type: react@v1`, `type: summarising`, `type: assembler`, `type: on-delegation`, and `type: llm` through the same registry as an explicit choice. No hidden "if omitted, do X in code" branch exists. The default *is* a binding.
 

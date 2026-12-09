@@ -119,12 +119,13 @@ def test_explicit_summary_threshold_cannot_exceed_hard_budget() -> None:
     assert context_manager_history_budget_hint(manifest) == int(hard_budget / 1.1)
 
 
-def test_unknown_model_uses_fallback_and_says_so_only_in_verbose_logs(caplog) -> None:
+def test_unknown_model_uses_fallback_and_warns_once_per_model(caplog) -> None:
     manifest = {"spec": {"models": [{"id": "main", "model": "custom-unlisted-model"}]}}
     caplog.set_level(logging.INFO)
     assert model_context_window(manifest) == 128000
-    notes = [r for r in caplog.records if "using fallback 128000" in r.getMessage()]
-    assert notes and all(r.levelno == logging.INFO for r in notes)
+    assert model_context_window(manifest) == 128000
+    notes = [r for r in caplog.records if "fallback 128000" in r.getMessage()]
+    assert len(notes) == 1 and notes[0].levelno == logging.WARNING
 
 
 def test_explicit_trimmer_wins() -> None:
@@ -149,7 +150,7 @@ def test_fill_context_manager_defaults_emits_sota_summarising() -> None:
     assert cm["params"]["keep_turns"] == 10
     assert cm["params"]["hysteresis_ratio"] == 0.1
     assert "context_window" not in spec["models"][0]
-    assert cm["params"]["trimmer"] == {"reserve_tokens": 1800, "safety_margin_ratio": 0.1}
+    assert cm["params"]["trimmer"] == {"reserve_tokens": 1800, "safety_margin_ratio": 0.1, "on_trim": "warn"}
     assert "summary_threshold" not in cm["params"]
     assert cm["params"]["summarizer"] == "llm"
 

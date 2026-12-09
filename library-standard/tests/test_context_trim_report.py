@@ -51,3 +51,30 @@ async def test_assembler_warns_once_then_only_when_more_is_dropped_and_records_t
     assert len(warned) == 2
     assert warned[0].startswith(f"context trimmed: dropped {dropped} message(s)")
     assert ctx.context_usage_trimmed["token_scale"] == 1.0
+
+
+def _manifest(**trimmer: Any) -> dict[str, Any]:
+    params = {"max_tokens": 4000, **trimmer}
+    return {"spec": {"context_manager": {"type": "stack", "params": {"trimmer": params}}}}
+
+
+async def test_on_trim_error_fails_the_call_instead_of_dropping_history() -> None:
+    import pytest
+    from mas.library.standard.plugins.context.assembler import ContextTrimmedError
+
+    ctx = AutoCtxAssembler(last_user_text="now", committed_messages=_history(60))
+    with pytest.raises(ContextTrimmedError, match="would be dropped.*on_trim: warn"):
+        await assemble_llm_messages(ctx, manifest=_manifest(on_trim="error"), resolved_model="m")
+    fits = AutoCtxAssembler(last_user_text="now", committed_messages=_history(2))
+    await assemble_llm_messages(fits, manifest=_manifest(on_trim="error"), resolved_model="m")
+
+
+async def test_a_newest_message_that_alone_does_not_fit_fails_the_call_in_every_mode() -> None:
+    import pytest
+    from mas.library.standard.plugins.context.assembler import ContextTrimmedError
+
+    huge = "x" * 100_000
+    for params in ({}, {"on_trim": "warn"}, {"on_trim": "error"}):
+        ctx = AutoCtxAssembler(last_user_text=huge, committed_messages=[])
+        with pytest.raises(ContextTrimmedError, match="alone.*return less from the tool"):
+            await assemble_llm_messages(ctx, manifest=_manifest(**params), resolved_model="m")

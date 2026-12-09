@@ -88,6 +88,7 @@ from mas.library.standard.lib.context.committed_history import (
 from mas.library.standard.lib.context.history_budget import (
     assembly_trimmer_params,
     context_manager_history_budget_hint,
+    explicit_trimmer,
 )
 from mas.library.standard.lib.context.payload import sanitize_provider_messages
 from mas.library.standard.lib.context.pinned_history import drop_prefix_duplicates
@@ -115,6 +116,11 @@ from mas.runtime.contracts.context_contract import (
 from mas.runtime.contracts.context_manager_contract import ContextManagerContract
 
 logger = logging.getLogger(__name__)
+
+
+class ContextTrimmedError(RuntimeError):
+    """The request does not fit: the newest messages alone exceed the window, or ``on_trim: error`` forbids dropping."""
+
 
 _ASSEMBLY_MARKER = "<!-- ctx-assembled -->"
 
@@ -413,6 +419,22 @@ class ContextAssemblerPlugin(BasePlugin):
                 report=trim_report,
             )
             dropped = int(trim_report.get("dropped_messages", 0))
+            over, over_budget = trim_report.pop("over_budget", (0, 0))
+            if over or (dropped and explicit_trimmer(manifest).get("on_trim") == "error"):
+                what = (
+                    f"the newest messages alone (~{over} tokens) do not fit"
+                    if over
+                    else f"{dropped} message(s) would be dropped to fit"
+                )
+                budget = trim_report.get("budget_tokens", over_budget)
+                hint = (
+                    "A tool result or an injected text is larger than the model's context window: return less "
+                    "from the tool, or raise context_window."
+                    if over
+                    else "Raise context_window, shorten what is injected or what a tool returns, or set "
+                    "on_trim: warn to let the run drop messages."
+                )
+                raise ContextTrimmedError(f"context does not fit: {what} a budget of {budget} tokens. {hint}")
             if dropped:
                 trim_report["token_scale"] = round(scale, 3)
                 if dropped > self._trim_reported:  # once, then only when more is dropped than last said

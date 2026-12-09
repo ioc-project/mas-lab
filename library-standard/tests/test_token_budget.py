@@ -93,3 +93,26 @@ def test_assistant_in_history_tool_results_only_in_pin_tail() -> None:
     out = trim_messages_to_budget(history, max_tokens=budget, pin_tail=pin_tail)
     assert_provider_payload(out)
     assert out[-2:] == pin_tail[-2:]
+
+
+def _tool_exchange(size: int) -> list[dict]:
+    return [
+        {"role": "user", "content": "read the file"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read", "arguments": "{}"}}],
+        },
+        {"role": "tool", "tool_call_id": "c1", "content": "x" * size},
+    ]
+
+
+def test_a_tool_result_that_alone_exceeds_the_budget_is_reported_not_cut():
+    report: dict = {}
+    messages = _tool_exchange(100_000)
+    out = trim_messages_to_budget(messages, max_tokens=2_000, report=report)
+    assert next(m for m in out if m["role"] == "tool")["content"] == "x" * 100_000  # never rewritten
+    assert report["over_budget"][0] > report["over_budget"][1]
+    fits: dict = {}
+    trim_messages_to_budget(_tool_exchange(400), max_tokens=2_000, report=fits)
+    assert "over_budget" not in fits

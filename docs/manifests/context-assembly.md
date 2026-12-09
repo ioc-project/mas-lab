@@ -104,6 +104,7 @@ spec:
       trimmer:
         reserve_tokens: 2000
         safety_margin_ratio: 0.1
+        on_trim: warn
 ```
 
 The plugin keeps the last `keep_turns` user turns verbatim.
@@ -201,6 +202,7 @@ spec:
       trimmer:
         reserve_tokens: 2000    # defaults to the effective completion budget
         safety_margin_ratio: 0.1
+        on_trim: warn
 ```
 
 | Field | Meaning |

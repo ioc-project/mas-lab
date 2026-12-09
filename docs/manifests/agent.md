@@ -662,7 +662,7 @@ The `ContextManagerPlugin` receives these as constructor kwargs. All fields are 
 | `hysteresis_ratio` | number [0–1], default `0.1` | Summarising — reuse the cached summary until near the safety-bounded hard budget. |
 | `summarizer` | string \| object | Sub-plugin: `llm` or `drop`; object form can set model and instructions. |
 | `working_memory_messages` | `integer` ≥ 0 | **Deprecated, ignored.** Old count cap; overlays that set `200` still parse. |
-| `trimmer` | object | Assembly-time token trimming; accepts `max_tokens`/`token_budget`, `reserve_tokens`, and `safety_margin_ratio`. |
+| `trimmer` | object | Assembly-time token trimming; accepts `max_tokens`/`token_budget`, `reserve_tokens`, `safety_margin_ratio`, and `on_trim` (`warn`, the default, drops the oldest messages and logs it; `error` fails the model call instead; whatever the value, a request whose newest messages alone are larger than the window fails the call). |
 | `working_memory_ref` | `string` | Registry ref for the working-memory context source plugin. |
 The [context-manager parameter schemas](../schemas/runtime/fragments/context-manager-params.schema.yaml) define the nested `trimmer` and `summarizer` keys.
 

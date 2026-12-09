@@ -16,17 +16,16 @@ import logging
 import math
 from typing import Any
 
+from mas.runtime.engine.llm_output_limits import warn_window_fallback
 from mas.runtime.spec.defaults import (
     DEFAULT_CONTEXT_RESERVE_TOKENS,
     DEFAULT_CONTEXT_SAFETY_MARGIN_RATIO,
     DEFAULT_HYSTERESIS_RATIO,
     DEFAULT_KEEP_TURNS,
-    DEFAULT_MODEL_CONTEXT_WINDOW,
     DEFAULT_MODEL_MAX_TOKENS,
 )
 
 _log = logging.getLogger(__name__)
-_WARNED_CONTEXT_MODELS: set[str] = set()
 
 
 def _spec(manifest_or_spec: dict[str, Any] | None) -> dict[str, Any]:
@@ -86,16 +85,7 @@ def model_context_window(
         if info is not None and info.context_window:
             return info.context_window
 
-    warning_key = model or "<unspecified>"
-    if warning_key not in _WARNED_CONTEXT_MODELS:
-        _WARNED_CONTEXT_MODELS.add(warning_key)
-        _log.info(
-            "Unable to resolve context window for model %s; using fallback %d. "
-            "Set spec.models[].context_window or infra generation.context_window.",
-            model or "<unspecified>",
-            DEFAULT_MODEL_CONTEXT_WINDOW,
-        )
-    return DEFAULT_MODEL_CONTEXT_WINDOW
+    return warn_window_fallback(model)
 
 
 def model_completion_tokens(
@@ -343,3 +333,4 @@ def fill_context_manager_defaults(spec: dict[str, Any]) -> None:
         trimmer.setdefault("max_tokens", int(binding["context_window"]))
     trimmer.setdefault("reserve_tokens", model_completion_tokens({"spec": spec}))
     trimmer.setdefault("safety_margin_ratio", DEFAULT_CONTEXT_SAFETY_MARGIN_RATIO)
+    trimmer.setdefault("on_trim", "warn")

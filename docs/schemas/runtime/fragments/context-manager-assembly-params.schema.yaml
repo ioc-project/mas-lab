@@ -48,6 +48,17 @@ properties:
         description: >
           Fraction of the resolved input window kept unused for tokenizer
           estimation error and provider-side request overhead.
+      on_trim:
+        type: string
+        enum: [warn, error]
+        default: warn
+        description: >
+          What to do when the request does not fit and the oldest messages
+          would be dropped. warn — drop them and log a warning (the count is
+          also recorded with the context event). error — fail the model call,
+          so a run never continues on a shortened context. Whatever the value,
+          a request whose newest messages alone (for example one huge tool
+          result) do not fit the window fails the call.
   working_memory_ref:
     type: string
     description: Registry ref for working_memory context source plugin.
