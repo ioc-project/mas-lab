@@ -60,7 +60,8 @@ def _backend_read(backend: Any, path: str) -> str:
     """Read file content via deepagents backend; raise FileNotFoundError on error."""
     result = backend.read(path)
     if result.error:
-        msg = f"deepagents backend read error for {path!r}: {result.error}"
+        logger.debug("deepagents backend read error for %r: %s", path, result.error)  # may hold a host path
+        msg = f"Cannot read {path!r}"
         raise FileNotFoundError(msg)
     fd = result.file_data
     if fd is None:
@@ -95,10 +96,7 @@ class LangChainSkillPlugin(SkillPlugin):
             from deepagents.backends import FilesystemBackend  # noqa: F401
             from deepagents.middleware.skills import _list_skills  # noqa: F401
         except ImportError as e:
-            msg = (
-                "deepagents not installed. "
-                f"Install via: {extra_hint('langchain', file=__file__)}"
-            )
+            msg = f"deepagents not installed. Install via: {extra_hint('langchain', file=__file__)}"
             raise ImportError(msg) from e
 
         super().__init__(working_dir=working_dir, run_dir=run_dir)
@@ -117,6 +115,7 @@ class LangChainSkillPlugin(SkillPlugin):
     def _get_backend(self) -> Any:
         if self._backend is None:
             from deepagents.backends import FilesystemBackend
+
             self._backend = FilesystemBackend(root_dir=str(self.base_dir))
         return self._backend
 
@@ -158,7 +157,7 @@ class LangChainSkillPlugin(SkillPlugin):
             if vpath.endswith("SKILL.md"):
                 continue
             # rel path from skill root: "scripts/main.py"
-            rel = vpath[len(skill_dir):]
+            rel = vpath[len(skill_dir) :]
             resources[rel] = self.base_dir / vpath.lstrip("/")
 
         return resources

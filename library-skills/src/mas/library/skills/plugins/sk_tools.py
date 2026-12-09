@@ -43,12 +43,10 @@ from agentskills import SkillRegistry, parse_skill_frontmatter
 from mas.runtime.contracts.tool_contract import ToolContract
 
 from ..lib.session import SkillSessionState
-from .skill_plugin_base import require_str_arg
+from .skill_plugin_base import failure_reason, require_str_arg, skill_resources
 from .skill_plugin_registry import SkillPluginRegistry, coerce_skill_impl
 
 logger = logging.getLogger(__name__)
-
-_RESOURCE_DIRS = ("scripts", "references", "assets")
 
 
 def _unload_flag(arguments: dict[str, Any]) -> bool:
@@ -306,29 +304,19 @@ class SkillToolsPlugin(ToolContract):
             try:
                 activation = backend_plugin.activate(name)
             except Exception as exc:
-                return {"error": f"Cannot activate skill {name!r}: {exc}"}
+                return {"error": f"Cannot activate skill {name!r}: {failure_reason(exc)}"}
             body = activation.body
             resources = sorted(str(r) for r in activation.resources.keys())
         else:
             try:
                 raw = record.path.read_text(encoding="utf-8")
             except OSError as exc:
-                return {"error": f"Cannot read skill {name!r}: {exc}"}
+                return {"error": f"Cannot read skill {name!r}: {failure_reason(exc)}"}
 
             _meta, body = parse_skill_frontmatter(raw)
 
             # Enumerate bundled resources (tier 3 — listed but not yet loaded)
-            for sub in _RESOURCE_DIRS:
-                sub_dir = record.base_dir / sub
-                if sub_dir.is_dir():
-                    for f in sorted(sub_dir.iterdir()):
-                        if f.is_file():
-                            resources.append(f"{sub}/{f.name}")
-            for f in sorted(record.base_dir.iterdir()):
-                if f.is_file() and f.name != "SKILL.md":
-                    rel = f.name
-                    if rel not in resources:
-                        resources.append(rel)
+            resources = skill_resources(record.base_dir)
 
         content_parts = [f'<skill_content name="{name}">', body]
         if resources:
@@ -336,7 +324,6 @@ class SkillToolsPlugin(ToolContract):
             for r in resources:
                 content_parts.append(f"  <file>{r}</file>")
             content_parts.append("</skill_resources>")
-        content_parts.append(f"\nSkill directory: {record.base_dir}")
         agent_id = str(
             getattr(ctx, "agent_id", "") or ""
         )  # same probing as the ctx reads below: test doubles have none
@@ -365,7 +352,6 @@ class SkillToolsPlugin(ToolContract):
         result: dict[str, Any] = {
             "content": content,
             "skill": name,
-            "base_dir": str(record.base_dir),
             "chunk": {
                 "pin_policy": "never",
                 "semantic": "instruction",
@@ -454,9 +440,9 @@ class SkillToolsPlugin(ToolContract):
             try:
                 activation = backend_plugin.activate(skill)
             except Exception as exc:
-                return {"error": f"Cannot list resources for {skill!r}: {exc}"}
+                return {"error": f"Cannot list resources for {skill!r}: {failure_reason(exc)}"}
             files = sorted(str(r) for r in activation.resources.keys())
-            return {"skill": skill, "files": files, "base_dir": str(record.base_dir)}
+            return {"skill": skill, "files": files}
 
         files: list[str] = []
         try:
@@ -467,9 +453,9 @@ class SkillToolsPlugin(ToolContract):
                     except ValueError:
                         pass
         except OSError as exc:
-            return {"error": f"Cannot list skill directory: {exc}"}
+            return {"error": f"Cannot list skill directory: {failure_reason(exc)}"}
 
-        return {"skill": skill, "files": files, "base_dir": str(record.base_dir)}
+        return {"skill": skill, "files": files}
 
     def _read_skill_file(
         self,
@@ -499,7 +485,7 @@ class SkillToolsPlugin(ToolContract):
             try:
                 content = backend_plugin.read_resource(skill, path)
             except Exception as exc:
-                return {"error": f"Cannot read {path!r}: {exc}"}
+                return {"error": f"Cannot read {path!r}: {failure_reason(exc)}"}
             return {"skill": skill, "path": path, "content": content}
 
         base = record.base_dir.resolve()
@@ -517,7 +503,7 @@ class SkillToolsPlugin(ToolContract):
         try:
             content = target.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
-            return {"error": f"Cannot read {path!r}: {exc}"}
+            return {"error": f"Cannot read {path!r}: {failure_reason(exc)}"}
 
         return {"skill": skill, "path": path, "content": content}
 

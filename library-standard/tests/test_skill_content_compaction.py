@@ -23,7 +23,7 @@ BODY = "Always end with a one-sentence summary."
 
 
 def _skill_result(name: str = "fmt", body: str = BODY) -> str:
-    content = f'<skill_content name="{name}">\n{body}\n\nSkill directory: /s/{name}\n</skill_content>'
+    content = f'<skill_content name="{name}">\n{body}\n</skill_content>'
     return json.dumps({"content": content, "skill": name}, indent=2)
 
 

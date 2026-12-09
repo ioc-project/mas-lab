@@ -113,7 +113,7 @@ class SkillPluginToolAdapter(ToolContract):
         return {
             "name": activation.name,
             "instructions": activation.body,
-            "resources": {k: str(v) for k, v in activation.resources.items()},
+            "resources": sorted(activation.resources),
         }
 
     def _list_skill_files(self, skill_name: str) -> dict:

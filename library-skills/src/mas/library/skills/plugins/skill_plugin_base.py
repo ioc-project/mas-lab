@@ -61,6 +61,37 @@ def sanitize_extra_env(raw: dict[str, Any] | None) -> dict[str, str]:
     return sanitized
 
 
+RESOURCE_DIRS = ("scripts", "references", "assets")
+
+
+def skill_resources(base_dir: Path) -> list[str]:
+    """Files of a native skill the model may name, as relative paths: the ``<skill_resources>`` list.
+
+    Files of ``scripts/``, ``references/`` and ``assets/`` first, then the other files in the skill's root.
+    """
+    resources: list[str] = []
+    for sub in RESOURCE_DIRS:
+        sub_dir = base_dir / sub
+        if sub_dir.is_dir():
+            resources.extend(f"{sub}/{f.name}" for f in sorted(sub_dir.iterdir()) if f.is_file())
+    for f in sorted(base_dir.iterdir()):
+        if f.is_file() and f.name != "SKILL.md" and f.name not in resources:
+            resources.append(f.name)
+    return resources
+
+
+def failure_reason(exc: Exception) -> str:
+    """Why a call failed, as text for the model, without the file name the system adds to an ``OSError``.
+
+    ``str(PermissionError)`` is ``[Errno 13] Permission denied: '/home/me/skills/x/SKILL.md'``: a host path.
+    An ``OSError`` that carries a file name gives only its reason; any other exception gives its message,
+    which the skill backends write with names relative to the skill.
+    """
+    if isinstance(exc, OSError) and exc.filename is not None:
+        return exc.strerror or type(exc).__name__
+    return str(exc)
+
+
 def require_str_arg(arguments: dict[str, Any], key: str) -> str:
     """Return the string value of ``arguments[key]``, or ``""`` if absent.
 

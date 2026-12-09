@@ -65,7 +65,7 @@ Legend: ✅ implemented, ⚠️ partial, ❌ not implemented, 🔲 out of scope.
 | Catalog injected at session start | ✅ | `SkillCatalogPlugin.collect_context()` → `SYSTEM_SKILLS` band |
 | Name + description in catalog | ✅ | Bullet-list format in system prompt |
 | When-to-use + activate cue | ✅ | Each skill's frontmatter `description` is listed verbatim; short catalog header points at `activate_skill` |
-| Location field in catalog | ⚠️ | `activate_skill` response includes `base_dir`; catalog itself omits it |
+| Location field in catalog | ⚠️ | not shown: a skill is addressed by name, its files by relative path (`read_skill_file`, `run_skill_script`); the host path is never put in a prompt |
 | Catalog placement: system prompt band | ✅ | `ContextPlacement.SYSTEM_SKILLS`, priority 40, pinned=True |
 | Catalog placement: tool description embedding | ❌ | Only system-prompt placement supported |
 | No catalog when no skills available | ✅ | Empty catalog → nothing injected, no empty block |
@@ -83,7 +83,7 @@ Legend: ✅ implemented, ⚠️ partial, ❌ not implemented, 🔲 out of scope.
 | File-read activation via standard tool | ✅ | `read_skill_file(skill, path)` covers this path |
 | Frontmatter stripped from returned body | ✅ | `parse_skill_frontmatter()` → body only |
 | Structured wrapping (`<skill_content>`) | ✅ | `<skill_content name="…">…</skill_content>` |
-| Skill directory path in response | ✅ | `"base_dir"` field in response dict |
+| Skill directory in response | ⚠️ | not returned on purpose: the host path would put a user name in traces and make cache keys differ per machine; use `<skill_resources>` relative paths |
 | `<skill_resources>` listing | ✅ | `scripts/`, `references/`, `assets/`, root files listed |
 | Resources not eagerly loaded | ✅ | Listed only; loaded via `read_skill_file` |
 | `compatibility` note in activation response | ✅ | `"compatibility"` field included if non-empty |

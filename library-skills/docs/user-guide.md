@@ -144,7 +144,6 @@ Full instructions load via `activate_skill(name)`.
   <file>references/examples.md</file>
 </skill_resources>
 
-Skill directory: /path/to/skills/answer-formatting
 </skill_content>
 ```
 
@@ -156,7 +155,7 @@ Loads the full `SKILL.md` body. Returns the Markdown body (front matter stripped
 
 ```json
 {"name": "answer-formatting"}
-→ {"content": "<skill_content name=\"answer-formatting\">...", "skill": "...", "base_dir": "..."}
+→ {"content": "<skill_content name=\"answer-formatting\">...", "skill": "..."}
 ```
 
 The `unload` parameter is off by default, is not advertised and is not part of the Agent Skills spec. Opt in on the skill engine:
@@ -183,7 +182,7 @@ List all files in a skill's directory (except `SKILL.md` itself).
 
 ```json
 {"skill": "answer-formatting"}
-→ {"files": ["references/examples.md"], "base_dir": "..."}
+→ {"skill": "answer-formatting", "files": ["references/examples.md"]}
 ```
 
 ### `read_skill_file(skill, path)`
@@ -230,7 +229,8 @@ The agent passes the command as an argv list in `command`, instead of `script`:
 ```
 
 - Allowed launchers: `uvx`, `npx`, `bunx`, `pipx run`, `deno run`, `go run`. Anything else is rejected.
-- Native skill backend only. The command runs from the session state directory (the skill folder is in `MAS_SKILL_DIR`), in the same sandbox as scripts (filtered env, resource limits, 120 s cap).
+- Native skill backend only. The command runs from the session state directory (the skill folder is in `MAS_SKILL_DIR`), in the same sandbox as scripts (filtered env, resource limits, 120 s cap). What a script or command prints is returned as it is: do not print `MAS_SKILL_DIR` in a script, the model would see the host path.
+- A file of the skill is named by its path in `<skill_resources>`: an argument that is exactly such a path (`references/rules.md`, `scripts/check.py`) is replaced by the file's real path before the command runs. The model never sees the host path. Any other argument is passed as written, and the launcher (first item) is never replaced.
 - Pin versions (`ruff@0.8.0`) and state prerequisites (`Requires uv`) in `SKILL.md`. The launcher must be on the agent's `PATH`.
 
 To grant it to every skill-declaring agent in a deployment without hand-listing
