@@ -121,7 +121,7 @@ experiment:
     - .infra.spec.models.defaults.llm=qwen2.5:7b-instruct
 ```
 
-The same strings work on the command line: `mas-lab benchmark run experiment.yaml --override '.infra.spec.models.defaults.llm=gemma4'`. A `.infra` override is part of the trace-cache key: a changed value runs again instead of replaying the old traces (unless `trace_cache_portable` is set). A bad path fails before any run starts. Overrides apply to runs of a MAS; a standalone agent run ignores `.mas` and `.infra` paths.
+The same strings work on the command line: `mas-lab benchmark run experiment.yaml --override '.infra.spec.models.defaults.llm=gemma4'`. Every run override is part of the trace-cache key: a changed value runs again instead of replaying the old traces (unless `trace_cache_portable` is set). A bad path fails before any run starts. Overrides apply to runs of a MAS; a standalone agent run ignores `.mas` and `.infra` paths.
 
 ### Scenarios
 
@@ -667,7 +667,7 @@ experiment:
 
 | Key | Meaning |
 | --- | --- |
-| `runtime.cache` | Lab **trace cache** policy. `content-addressed` (default): skip a run whose fingerprint (resolved manifest, run input, item id, run index, flavour, infra) already has a recorded trace. `disabled`: always execute. `forced`: fail on a cache miss (fully offline). |
+| `runtime.cache` | Lab **trace cache** policy. `content-addressed` (default): skip a run whose fingerprint already has a recorded trace. The fingerprint covers the compiled Agent or MAS (every compiled agent, as `mas-ctl compile` gives it), the run input, item id, run index, flavour, infra, run overrides, emulation (not this cache policy), model seed, experiment models, the checkpoint a run loads, and the skills and plugins the manifests name: a versioned plugin or skill by its name and version, an unversioned one by the content of its files (a plugin's module or package, a skill's folder). Code a manifest does not name (the runtime itself, a helper a plugin imports from another module) is not in it. `disabled`: always execute. `forced`: fail on a cache miss (fully offline). |
 | `pipeline` | Pipeline executor settings: `store` (artefact store root; default next to the trace cache), `max_active` (global cap on in-flight pipeline nodes, default `8`), `streams.transport` (`inproc`, `log`, or `websocket`; default `inproc`). `engine` and `shadow` are ignored. |
 | `infra` | Per-resource mode (`llm`, `tools`, `memory`, `embeddings`, `state`; default `live`). Only `live` works with the shipped packages. See the note below. |
 | `faults`, `intercept` | See the note below. |

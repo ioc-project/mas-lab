@@ -2,20 +2,20 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "mas-lab/artefacts/run-info/v1",
   "title": "Run Info Artefact",
-  "description": "Schema for run_info.json — per-run metadata written by the benchmark executor at the end of each run. Lives at item{N}/r{K}/run_info.json.",
+  "description": "Schema for run_info.json: which experiment row used which run-cache entry, and when. Written by the benchmark executor in each run folder (item{N}/r{K}/run_info.json), never in the shared cache entry, whose run.json says what was run.",
   "type": "object",
-  "required": ["run_hash", "experiment", "scenario", "item_id", "run_idx", "status", "recorded_at"],
+  "required": ["run_hash", "experiment", "scenario", "item_id", "run_idx", "source", "status", "recorded_at"],
   "additionalProperties": false,
   "properties": {
     "run_hash": {
       "type": "string",
       "minLength": 1,
-      "description": "Short content-addressable hash identifying this run's content."
+      "description": "Content hash of the run: the name of its run-cache entry."
     },
     "experiment": {
       "type": "string",
       "minLength": 1,
-      "description": "Experiment slug (e.g. '01-semantic-grouping')."
+      "description": "Experiment name (e.g. '01-semantic-grouping')."
     },
     "scenario": {
       "type": "string",
@@ -32,36 +32,25 @@
       "minimum": 0,
       "description": "0-based run index within the item (r{run_idx+1} folder name)."
     },
-    "model": {
+    "source": {
       "type": "string",
-      "description": "LLM model identifier used for this run, or empty string."
-    },
-    "api_base": {
-      "type": "string",
-      "description": "API base URL used for this run, or empty string."
-    },
-    "prompt": {
-      "type": "string",
-      "description": "Task prompt presented to the MAS for this run."
+      "enum": ["live", "cached"],
+      "description": "live: this row ran the MAS and built the entry; cached: it reused the entry."
     },
     "status": {
       "type": "string",
-      "enum": ["ok", "error", "timeout"],
-      "description": "Final execution status."
+      "enum": ["ok", "error"],
+      "description": "Outcome the row reports."
     },
     "elapsed_ms": {
       "type": "number",
       "minimum": 0,
-      "description": "Wall-clock execution time in milliseconds."
-    },
-    "error": {
-      "type": "string",
-      "description": "Error message when status is 'error', empty string otherwise."
+      "description": "Wall-clock time of the MAS when the entry was built, in milliseconds."
     },
     "recorded_at": {
       "type": "string",
       "format": "date-time",
-      "description": "ISO-8601 UTC timestamp when this run_info was written."
+      "description": "ISO-8601 UTC timestamp when this file was written."
     }
   }
 }

@@ -324,6 +324,7 @@ def compute_run_hash(
     base_path: "Path | None" = None,
     infra_info: "dict | None" = None,
     environment_digest: str = "",
+    identity: "dict | None" = None,
 ) -> str:
     """Compute a 20-character SHA-256 prefix that uniquely identifies a MAS run.
 
@@ -341,11 +342,13 @@ def compute_run_hash(
       - ``flavour_info``: full non-secret FlavourManifest dict from _extract_flavour_info
       - ``base_path``:    config file / mas.yaml path for resolving relative refs
       - ``infra_info``:   non-secret resolved infra (endpoint, model mappings, engine)
-      - ``turns``:        optional multi-turn conversation list (included in hash)
+      - ``identity``:     what the run executes beyond the loaded config (see :func:`run_identity`):
+                          the compiled Agent / MAS, the skills and plugins they name, the run overrides,
+                          the emulation, the model seed, the experiment models and the checkpoint loaded
 
     Excluded (organisational, not computational):
       - experiment name / scenario ID / benchmark ID
-      - timestamps / API keys / random seeds
+      - timestamps / API keys
       - api_key, embed_api_key, password, secret, token (SecretRef, stripped by _extract_flavour_info)
 
     Cache key semantics — effective model:
@@ -391,8 +394,37 @@ def compute_run_hash(
     }
     if environment_digest:
         payload["environment_digest"] = environment_digest
+    if identity:
+        payload["identity"] = without_location_keys(identity)
     serialized = json.dumps(payload, sort_keys=True, default=str)
     return hashlib.sha256(serialized.encode()).hexdigest()[:20]
+
+
+def run_identity(
+    *,
+    compiled: "dict | None" = None,
+    code: "dict | None" = None,
+    overrides: "Sequence[str]" = (),
+    emulation: "dict | None" = None,
+    model_seed: "int | None" = None,
+    models: "dict | None" = None,
+    checkpoint_digest: str = "",
+) -> dict:
+    """The ``identity`` part of :func:`compute_run_hash`: what a run executes beyond its loaded config.
+
+    ``compiled`` is the compiled Agent or MAS (``mas-ctl compile``); ``code`` the identity of the skills and
+    plugins it names (:func:`~mas.lab.benchmark.cache.run_identity.code_identity`). ``emulation`` leaves out
+    the cache policy: a forced or disabled cache runs the same thing.
+    """
+    return {
+        "compiled": compiled,
+        "code": code or {},
+        "overrides": list(overrides),
+        "emulation": emulation or {},
+        "model_seed": model_seed,
+        "models": models or {},
+        "checkpoint": checkpoint_digest,
+    }
 
 
 def link_trace_to_cache_entry(
@@ -447,21 +479,20 @@ def write_cache_inputs(
     item_id: Any,
     run_idx: int,
     flavour_info: dict,
+    *,
+    mas: Optional[dict] = None,
+    model_seed: Optional[int] = None,
 ) -> None:
-    """Write the input fingerprint once to the global cache entry.
+    """Write what was run into the cache entry a live run builds (``run.json``, ``inputs.json``).
 
-    ``run.json`` is written **once** (immutable: if it already exists it is
-    not overwritten).  It describes *what inputs* produced this hash so that
-    the cache entry is self-describing.  It contains NO experiment-specific
-    information — the cache stores only reusable computation results.
+    Static: the same for every experiment that reuses the entry (the inputs, the model, the seed, the
+    MAS app, manifest and overlay). Which experiment, scenario or run used the entry, and when, goes
+    in the run folder (:func:`write_run_info`), not here: several experiments can share one entry.
     """
     import json
 
-    prov_path = global_run_dir / "run.json"
-    if prov_path.exists():
-        return  # immutable — inputs are fixed for a given hash
     _llm = flavour_info.get("llm") if isinstance(flavour_info.get("llm"), dict) else {}
-    prov = {
+    prov: dict[str, Any] = {
         "run_hash": run_hash,
         "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "item_id": str(item_id),
@@ -469,11 +500,13 @@ def write_cache_inputs(
         "model": _llm.get("model", ""),
         "api_base": _llm.get("api_base", flavour_info.get("api_base", "")),
         "prompt": _first_user_prompt_text(run_input.get("inputs", {}).get("user")),
+        "model_seed": model_seed,
     }
-    prov_path.write_text(json.dumps(prov, indent=2))
-    inputs_path = global_run_dir / "inputs.json"
-    if not inputs_path.exists():
-        inputs_path.write_text(json.dumps(run_input, indent=2, sort_keys=True))
+    if mas:
+        prov["mas"] = {k: v for k, v in mas.items() if v}
+    global_run_dir.mkdir(parents=True, exist_ok=True)
+    (global_run_dir / "run.json").write_text(json.dumps(prov, indent=2))
+    (global_run_dir / "inputs.json").write_text(json.dumps(run_input, indent=2, sort_keys=True))
 
 
 def write_run_result(
@@ -484,29 +517,18 @@ def write_run_result(
     attempts: int = 1,
     output: str = "",
 ) -> None:
-    """Write execution results to the global cache entry.
+    """Write execution results into the cache entry a live run builds.
 
     ``result.json`` records what the run *produced* — status, wall-clock
     timing, error message, and the run's answer (``output``: the text the lab
-    scores, what ``reply`` told the user when the agents used it).  Unlike ``run.json`` (immutable inputs), this is
+    scores, what ``reply`` told the user when the agents used it).  Unlike ``run.json`` (what was run), this is
     written after execution completes.
 
-    Written once for a successful run. An ``status=error`` file is replaced
-    so a lab-level reattempt or a later live execution can become the cache
-    hit.
+    A live run deletes the old entry before it starts, so the file is always this run's.
     """
     import json
 
     result_path = global_run_dir / "result.json"
-    if result_path.exists():
-        try:
-            prior = json.loads(result_path.read_text(encoding="utf-8"))
-        except Exception:
-            prior = {}
-        # Keep a successful cache entry. Replace an error so a later live
-        # reattempt (lab retry or a subsequent `benchmark run`) can land.
-        if prior.get("status") != "error":
-            return
     result = {
         "status": status,
         "elapsed_ms": round(elapsed_ms, 1),
@@ -519,7 +541,6 @@ def write_run_result(
 
 
 def write_run_info(
-    global_run_dir: Path,
     run_output_dir: Path,
     run_hash: str,
     experiment_name: str,
@@ -527,71 +548,33 @@ def write_run_info(
     item_id: Any,
     run_idx: int,
     *,
-    app: str = "",
-    app_version: str = "",
-    mas_ref: str = "",
-    overlay_ref: str = "",
+    source: str,
+    status: str,
+    elapsed_ms: float = 0.0,
 ) -> None:
-    """Write benchmark reference context to the trace-cache entry.
+    """Write ``run_info.json`` in the run folder: which experiment row used which cache entry, and when.
 
-    ``run_info.json`` is written **once** (immutable — if it already exists it
-    is left untouched) to the global cache entry
-    ``{trace_cache}/{run_hash}/run_info.json``, alongside
-    ``traces/events.jsonl``, ``run.json`` (inputs), and ``result.json``
-    (execution results).  Storing it in the content-addressed cache ensures
-    the file is identical for cache-hit re-runs and live runs — it cannot
-    contain stale values such as ``elapsed_ms: 0`` produced by a cache hit.
-
-    A symlink ``run_output_dir/run_info.json → global_run_dir/run_info.json``
-    is created so downstream pipeline steps reading from the experiment-local
-    directory continue to work unchanged.
-
-    Execution results (status, elapsed_ms, error) live in the cache's
-    ``result.json``, written once during execution.  Input parameters
-    (model, api_base, prompt) live in the cache's ``run.json``.
-
-    App provenance fields (all keyword-only, all optional for backward compat):
-      app:          MAS application name (e.g. "trip-planner-v1")
-      app_version:  Version string from the MAS manifest metadata
-      mas_ref:      Path to the MAS manifest that was used (relative or absolute)
-      overlay_ref:  Path to the overlay YAML applied on top of the base manifest
+    Dynamic, per experiment: it never goes in the shared cache entry, whose ``run.json`` says what was
+    run. ``source`` is ``live`` (this row ran the MAS) or ``cached`` (it reused the entry); ``status``
+    is the outcome the row reports; ``elapsed_ms`` how long the MAS took when the entry was built.
     """
     import json
 
-    global_run_dir.mkdir(parents=True, exist_ok=True)
-    cache_path = global_run_dir / "run_info.json"
-    if not cache_path.exists():
-        info = {
-            "run_hash": run_hash,
-            "experiment": experiment_name,
-            "scenario": scenario_id,
-            "item_id": str(item_id),
-            "run_idx": run_idx,
-            "referenced_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-        }
-        if app or app_version or mas_ref or overlay_ref:
-            info["mas"] = {
-                k: v
-                for k, v in {
-                    "app": app,
-                    "app_version": app_version,
-                    "mas_ref": mas_ref,
-                    "overlay": scenario_id,
-                    "overlay_ref": overlay_ref,
-                }.items()
-                if v
-            }
-        cache_path.write_text(json.dumps(info, indent=2))
-
-    # Symlink experiment-local dir → trace-cache (backward compat for readers).
-    link = run_output_dir / "run_info.json"
-    if link.is_symlink():
-        if link.resolve() == cache_path.resolve():
-            return  # already linked correctly
-        link.unlink()
-    elif link.exists():
-        return  # real file already there (e.g. historical run) — leave it
-    try:
-        link.symlink_to(os.path.relpath(cache_path.resolve(), run_output_dir.resolve()))
-    except OSError:
-        pass  # cross-device or unsupported; cache copy still exists
+    info = {
+        "run_hash": run_hash,
+        "experiment": experiment_name,
+        "scenario": scenario_id,
+        "item_id": str(item_id),
+        "run_idx": run_idx,
+        "source": source,
+        "status": status,
+        "elapsed_ms": round(float(elapsed_ms), 1),
+        "recorded_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
+    run_output_dir.mkdir(parents=True, exist_ok=True)
+    target = run_output_dir / "run_info.json"
+    if target.is_symlink():
+        target.unlink()  # an older layout linked the file into the shared entry
+    tmp = target.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(info, indent=2), encoding="utf-8")
+    tmp.replace(target)
