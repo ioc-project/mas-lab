@@ -130,6 +130,7 @@ def record_context_assembly(
     context_window: int | None = None,
     completion_reserve: int | None = None,
     context_parts: list[dict[str, Any]] | None = None,
+    trimmed: dict[str, Any] | None = None,
     archive_view_id: str = "",
     archive_covering_ids: list[str] | None = None,
     system_prefix_hash: str = "",
@@ -169,6 +170,7 @@ def record_context_assembly(
             }
             for part in (context_parts or [])
         ],
+        "trimmed": dict(trimmed or {}),  # what the token budget dropped from this prompt; empty when it dropped nothing
         "archive_view_id": str(archive_view_id or ""),
         "archive_covering_ids": list(archive_covering_ids or []),
         "system_prefix_hash": str(system_prefix_hash or ""),

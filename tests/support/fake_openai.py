@@ -38,13 +38,17 @@ class FakeOpenAI:
                     outer.errors.append(exc)
                     self.send_error(500, "fake script failed")
                     return
+                message = dict(message)
                 calls = message.get("tool_calls")
+                finish = message.pop("finish_reason", None)  # a script may end a reply at the token limit: "length"
                 reply = {
                     "id": f"fake-{len(outer.bodies)}",
                     "object": "chat.completion",
                     "created": 0,
                     "model": body.get("model", "fake"),
-                    "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls" if calls else "stop"}],
+                    "choices": [
+                        {"index": 0, "message": message, "finish_reason": finish or ("tool_calls" if calls else "stop")}
+                    ],
                     "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
                 }
                 payload = json.dumps(reply).encode()

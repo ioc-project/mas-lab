@@ -47,6 +47,10 @@ class AutoCtxAssembler(PluginState):
     observability: Any | None = None
     last_context_usage: dict[str, Any] | None = None
     context_usage_parts: list[dict[str, Any]] = field(default_factory=list)
+    # What the token budget dropped from the last assembled prompt; empty when nothing (reset on every assembly).
+    context_usage_trimmed: dict[str, Any] = field(default_factory=dict)
+    # Per model: provider prompt tokens / estimated prompt tokens of its last call; the trim divides its budget by it.
+    token_scales: dict[str, float] = field(default_factory=dict)
     _assembly_correlation_id: int = 0
     # PluginCollection holding ContextContract plugins (e.g. SkillCatalogPlugin).
     # collect_results("collect_context") is called by assemble_llm_messages() on

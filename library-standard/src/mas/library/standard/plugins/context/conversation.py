@@ -53,6 +53,7 @@ class StackConversation(ContextManagerContract):
         if max_messages is not None and max_messages < 1:
             raise ValueError(f"max_messages must be >= 1, got {max_messages}")
         self.max_messages = max_messages
+        self._cap_reported = False
 
     def manage_history(
         self,
@@ -65,11 +66,15 @@ class StackConversation(ContextManagerContract):
         start = start_of_tool_group(past, len(past) - self.max_messages)
         evicted = start
         if evicted:
-            _log.debug(
-                "StackConversation: evicted %d message(s), keeping last %d (tool-group aligned)",
+            # the first time loudly, then quietly: the same cap trims every later call of the run
+            (_log.debug if self._cap_reported else _log.warning)(
+                "StackConversation: max_messages=%d dropped the oldest %d message(s), keeping the last %d "
+                "(tool-group aligned); raise max_messages to keep more history",
+                self.max_messages,
                 evicted,
                 len(past) - start,
             )
+            self._cap_reported = True
         _, pinned = split_pinned_prefix(list(past[:start]))
         return pinned + list(past[start:])
 

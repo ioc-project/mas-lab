@@ -276,6 +276,7 @@ class ContextAssemblerPlugin(BasePlugin):
     ) -> None:
         super().__init__()
         self._token_budget = token_budget
+        self._trim_reported = 0  # most messages the token budget has dropped and the log has said so
         self._always_reassemble = always_reassemble
         # When True: the assembled segment metadata is stored in
         # hook_data["_context_segments"] for the ObservabilityPlugin to emit
@@ -398,13 +399,33 @@ class ContextAssemblerPlugin(BasePlugin):
         )
         if trimmer is not None:
             max_tokens, reserve = trimmer
+            # The estimate is characters / 4. The engine keeps, per model, how far it was from the provider's
+            # own count (ratio real / estimated); the window and the reserve are real tokens, so they are divided
+            # by it to get estimate units. The tool schemas are measured by the estimate already: not scaled.
+            scale = float((getattr(ctx, "token_scales", None) or {}).get(resolved_model or "", 1.0))
+            trim_report: dict[str, Any] = {}
             messages = trim_messages_to_budget(
                 messages,
-                max_tokens=max_tokens,
-                reserve_tokens=reserve,
+                max_tokens=int(max_tokens / scale),
+                reserve_tokens=int(reserve / scale),
                 pin_tail=wm_messages,
                 fixed_tokens=estimate_tool_tokens(tools),
+                report=trim_report,
             )
+            dropped = int(trim_report.get("dropped_messages", 0))
+            if dropped:
+                trim_report["token_scale"] = round(scale, 3)
+                if dropped > self._trim_reported:  # once, then only when more is dropped than last said
+                    logger.warning(
+                        "context trimmed: dropped %d message(s), the oldest first, to fit a budget of %d tokens "
+                        "(window %d, token scale %.2f). Raise context_window or shorten what is injected.",
+                        dropped,
+                        trim_report["budget_tokens"],
+                        trim_report["window_tokens"],
+                        scale,
+                    )
+            self._trim_reported = dropped
+            ctx.context_usage_trimmed = trim_report
         else:
             messages = messages + wm_messages
 

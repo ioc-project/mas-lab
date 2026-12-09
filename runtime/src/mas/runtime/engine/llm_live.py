@@ -22,6 +22,7 @@ from mas.runtime.engine.exchange_preview import ExchangeSnapshot, format_exchang
 from mas.runtime.engine.llm_output_limits import (
     OutputLimits,
     estimate_prompt_tokens,
+    estimate_tool_tokens,
     resolve_output_limits,
     sum_usage,
 )
@@ -679,6 +680,7 @@ class LiveLlmEngine(Lifecycle):
             _REASONING_STREAM.reset(token)
 
         usage = message.pop("usage", None) or {}
+        self._calibrate_token_estimate(usage, messages, tool_defs)
         finish_reason = message.pop("finish_reason", None) or ""
         sent_max_tokens = message.pop("_max_tokens", None)
         cache_status = message.pop("_mas_cache_status", None)
@@ -698,6 +700,29 @@ class LiveLlmEngine(Lifecycle):
         if sent_max_tokens is None and not retries:
             return ret
         return ret.model_copy(update={"max_tokens": sent_max_tokens, "truncation_retries": retries})
+
+    def _calibrate_token_estimate(
+        self,
+        usage: dict[str, Any],
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+    ) -> None:
+        """Remember, for this model, how far the estimate was from what the provider counted.
+
+        The estimate is "characters divided by four" (the one the context trim uses too: messages plus
+        tool schemas). The next assembly divides its budget by ``ctx.token_scales[model]``, so a model whose
+        tokens are shorter or longer is not over- or under-filled. The first call of a model has no scale (1.0).
+        The ratio is clamped to 0.25..4 so one odd count (a cached or truncated prompt) cannot collapse or
+        explode the budget. A context shared by agents with the same model keeps the latest call's ratio.
+        """
+        ctx = self.ctx
+        reported = usage.get("prompt_tokens")
+        if ctx is None or not isinstance(reported, int) or reported <= 0:
+            return
+        estimated = estimate_prompt_tokens(messages) + estimate_tool_tokens(tools)
+        if estimated <= 0:
+            return
+        ctx.token_scales[self.model] = min(4.0, max(0.25, reported / estimated))
 
     async def _acomplete_with_truncation_policy(
         self,
@@ -737,6 +762,19 @@ class LiveLlmEngine(Lifecycle):
             message["usage"] = usage
         if limits.budget is not None:
             message["_max_tokens"] = limits.budget
+        if message.get("finish_reason") == "length" and message.get("tool_calls") and policy.action != "ignore":
+            # A call cut at the limit has partial or null arguments: running it changes what the model meant.
+            # The reply is one unit, so none of its calls run (a complete sibling may depend on the cut one).
+            hint = (
+                "The retries are used up: raise spec.models[].max_tokens."
+                if policy.action == "escalate"
+                else "Raise spec.models[].max_tokens or set on_truncation: escalate."
+            )
+            raise TruncatedCompletionError(
+                f"LLM completion truncated inside a tool call at max tokens={limits.budget or 'server default'} "
+                f"(model={model or self.model}, retries={retries}); none of the {len(message['tool_calls'])} "
+                f"tool call(s) of this reply was run. {hint}"
+            )
         if message.get("finish_reason") == "length" and policy.action != "ignore":
             detail = (
                 f"LLM completion truncated at max tokens={limits.budget or 'server default'} "

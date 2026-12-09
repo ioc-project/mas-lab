@@ -125,6 +125,7 @@ async def assemble_llm_messages(
     ):
         if _accepts_keyword(assemble, name):
             assemble_kwargs[name] = value
+    ctx.context_usage_trimmed = {}  # the assembler fills it only when it drops messages: never stale
     messages = await settle(assemble(ctx, **assemble_kwargs))
     assert_provider_payload(messages)
 
@@ -146,6 +147,7 @@ async def assemble_llm_messages(
         context_window=context_window,
         completion_reserve=completion_tokens,
         context_parts=getattr(ctx, "context_usage_parts", None),
+        trimmed=ctx.context_usage_trimmed,
         archive_view_id=archive_meta["archive_view_id"],
         archive_covering_ids=archive_meta["archive_covering_ids"],
         system_prefix_hash=archive_meta["system_prefix_hash"],
