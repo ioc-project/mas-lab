@@ -24,7 +24,7 @@ mas-ctl chat docs/tutorials/01-building-an-agent/agent.yaml \
   --checkpoint-dir .mas/checkpoints --save-checkpoint
 ```
 
-Complete one turn (it calls your model), then exit with `/quit`. List and inspect the result:
+A relative `--checkpoint-dir` is read from the agent file's folder, like every path option of `mas-ctl`. Complete one turn (it calls your model), then exit with `/quit`. List and inspect the result:
 
 ```bash
 mas-ctl checkpoint list .mas/checkpoints
