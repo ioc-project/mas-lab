@@ -21,7 +21,7 @@ from types import SimpleNamespace
 
 import pytest
 from fake_openai import FakeOpenAI, text
-from mas.lab.benchmark.cache.trace_store import write_run_info
+from mas.lab.benchmark.cache.trace_store import write_cache_inputs
 from mas.lab.benchmark.metadata import BenchmarkMetadata, BenchmarkStatus
 from mas.lab.benchmark.run_manager.manager import BenchmarkRunManager
 from mas.lab.benchmark.schedule.run_batch.prepare import build_scenario_overlay_refs, extract_mas_provenance
@@ -81,12 +81,17 @@ def test_provenance_and_overlay_refs_hold_no_host_path(tmp_path, monkeypatch):
         assert str(tmp_path) not in shown and not shown.startswith("/")
     assert mas_ref.startswith("mas.yaml#") and refs["cot"].startswith("cot.yaml#")
 
-    cache, out = tmp_path / "cache" / "abc", tmp_path / "out"
-    out.mkdir()
-    write_run_info(
-        cache, out, "abc", "exp", "s1", 1, 0, app=app, app_version=version, mas_ref=mas_ref, overlay_ref=refs["cot"]
+    cache = tmp_path / "cache" / "abc"
+    write_cache_inputs(
+        cache,
+        "abc",
+        {"inputs": {"user": "hi"}},
+        1,
+        0,
+        {},
+        mas={"app": app, "app_version": version, "mas_ref": mas_ref, "overlay_ref": refs["cot"]},
     )
-    info = (cache / "run_info.json").read_text()
+    info = (cache / "run.json").read_text()
     assert str(tmp_path) not in info
     assert json.loads(info)["mas"]["overlay_ref"] == refs["cot"]
 

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json as _json
 import logging
 import time as _time
@@ -18,6 +19,7 @@ from mas.lab.benchmark.cache.trace_store import (
     extract_flavour_info,
     get_trace_cache_dir,
     link_trace_to_cache_entry,
+    run_identity,
     with_infra_file_digests,
     with_infra_overrides,
     write_cache_inputs,
@@ -124,6 +126,11 @@ def _run_result_row(
     }
 
 
+def run_cache_root(policy: str, output_dir: Path, explicit: Optional[Path] = None) -> Path:
+    """Where run entries are read and written: the shared cache, or under the results folder when ``disabled``."""
+    return output_dir / ".uncached" if policy == "disabled" else get_trace_cache_dir(explicit=explicit)
+
+
 def _mirror_result(global_run_dir: Path, run_output_dir: Path) -> None:
     """Copy the cache entry's ``result.json`` into the run folder.
 
@@ -142,16 +149,12 @@ def _mirror_result(global_run_dir: Path, run_output_dir: Path) -> None:
     tmp.replace(target)
 
 
-def _clear_failed_attempt_traces(global_run_dir: Path) -> None:
-    """Drop a failed attempt's events so the next try starts a clean stream."""
-    traces = global_run_dir / "traces"
-    for name in ("events.jsonl", "otel_sdk_spans.jsonl", "observe_sdk_spans.jsonl"):
-        path = traces / name
-        if path.is_file() or path.is_symlink():
-            path.unlink()
-    result_path = global_run_dir / "result.json"
-    if result_path.is_file():
-        result_path.unlink()
+def _empty_entry(entry: Path) -> None:
+    """Delete the cache entry and start an empty one: a live run owns the whole entry."""
+    import shutil
+
+    shutil.rmtree(entry, ignore_errors=True)
+    entry.mkdir(parents=True)
 
 
 @dataclass
@@ -210,8 +213,6 @@ async def execute_batch(
     (``Exception``, ``KeyboardInterrupt``, cancellation); on success the stack is handed to
     the caller in :class:`ExecutionResult` and closed by ``finalize_batch``.
     """
-    import contextlib
-
     exit_stack = contextlib.ExitStack()
     try:
         return await _execute_batch(
@@ -329,6 +330,10 @@ async def _execute_batch(
     _sem = asyncio.Semaphore(_parallel)
 
     _io_lock = asyncio.Lock()
+    # Two runs with the same hash share one cache entry: the second waits for the first and reuses
+    # the entry the first built in this batch (also under --force or a disabled run cache).
+    _hash_locks: dict[str, asyncio.Lock] = {}
+    _built_here: set[str] = set()
     _run_pool = None
     _done: dict[tuple, asyncio.Event] = {}
     _dep_status: dict[tuple, str] = {}
@@ -408,7 +413,9 @@ async def _execute_batch(
 
     _v2_settings = pipeline_settings(exp)
     _v2_keys: list = []
-    install_channel(_v2_settings, cache_root=get_trace_cache_dir(explicit=trace_cache_dir))
+    # ``disabled`` neither reads nor writes the shared cache: its entries live in the results folder.
+    _cache_root = run_cache_root(exp.bench_emulation.runtime.cache, output_dir, trace_cache_dir)
+    install_channel(_v2_settings, cache_root=_cache_root)
 
     _v2_plan_keys: list = []
     for _sid, _itm, _ridx in _execution_plan:
@@ -512,6 +519,48 @@ async def _execute_batch(
     for _sid in prepared.loaded_ids:  # resolved up front: an infra that cannot load fails before any worker starts
         _infra_info_for(str(_sid))
 
+    from dataclasses import asdict as _asdict
+
+    from mas.lab.benchmark.cache.run_identity import agent_dirs, code_identity, compiled_manifest, file_digest
+
+    # What a run executes beyond its loaded config, for the run hash: the same for every run of a scenario
+    # but the seed and the checkpoint.
+    _emulation_identity = {
+        "infra": _asdict(_emulation.infra),
+        "transport": _emulation.runtime.transport,
+        "intercept": _asdict(_emulation.intercept),
+        "faults": _emulation.faults,
+    }
+    _models_identity = {"default": getattr(exp, "model", None), "slots": getattr(exp, "model_slots", None)}
+    _scenario_code: dict[str, tuple[Optional[dict], dict]] = {}
+
+    def _identity_for(scenario_id: str, spec_path: Path, flavour_info: dict, model_seed, checkpoint: Any) -> dict:
+        if scenario_id not in _scenario_code:
+            compiled = compiled_manifest(
+                spec_path,
+                prepared.scenario_overlay_stacks.get(scenario_id, []),
+                overlays_dir=prepared.overlays_dir,
+                overlay_base_dir=prepared.overlay_base_dir,
+                overrides=loaded.run_overrides or (),
+            )
+            code = code_identity(
+                [compiled, flavour_info, _infra_info_for(scenario_id)],
+                skill_dirs=[*agent_dirs(spec_path, compiled), experiment_yaml.parent],
+            )
+            _scenario_code[scenario_id] = (compiled, code)
+        compiled, code = _scenario_code[scenario_id]
+        if isinstance(checkpoint, dict):
+            checkpoint = checkpoint.get("path") or checkpoint.get("ref")
+        return run_identity(
+            compiled=compiled,
+            code=code,
+            overrides=loaded.run_overrides or (),
+            emulation=_emulation_identity,
+            model_seed=model_seed,
+            models=_models_identity,
+            checkpoint_digest=file_digest(spec_path.parent / checkpoint) if checkpoint else "",
+        )
+
     from mas.lab.benchmark.schedule.run_batch.pre_hooks import LevelPreHooks
 
     _pre_hooks = LevelPreHooks(
@@ -526,7 +575,7 @@ async def _execute_batch(
         progress=progress,
     )
 
-    async def _run_one(scenario_id: str, item: dict, run_idx: int) -> None:
+    async def _run_one(scenario_id: str, item: dict, run_idx: int, held: Any) -> None:
         nonlocal total_ok, total_fail
         await _wait_dependencies(scenario_id, item, run_idx)
         _sc_whatif = exp.get_scenario(scenario_id)
@@ -639,10 +688,19 @@ async def _execute_batch(
             base_path=spec_path,
             infra_info=_infra_info_for(scenario_id),
             environment_digest=_env_digest,
+            identity=_identity_for(
+                scenario_id,
+                Path(spec_path),
+                _flavour_info,
+                None if exp.seed is None else exp.seed + run_idx,
+                _run_input.checkpoint_load,
+            ),
         )
-        _trace_cache = get_trace_cache_dir(explicit=trace_cache_dir)
+        # ``disabled``: no read and no write of the shared cache; the entry lives in the results folder.
+        _trace_cache = _cache_root
         _global_run_dir = _trace_cache / _run_hash
         _cached_events = _global_run_dir / "traces" / "events.jsonl"
+        await held.enter_async_context(_hash_locks.setdefault(_run_hash, asyncio.Lock()))
 
         _sc_spec = exp.get_scenario(scenario_id)
         _sc_dir_name = _sc_spec.output_dir_name if _sc_spec else scenario_id
@@ -658,6 +716,44 @@ async def _execute_batch(
         _v2_keys.append(_v2_key)
         _use_cache = _cache_policy != "disabled"
 
+        def _write_run_info(source: str, run_status: str) -> None:
+            try:
+                _took = float(
+                    _json.loads((_global_run_dir / "result.json").read_text(encoding="utf-8")).get("elapsed_ms") or 0
+                )
+            except (OSError, ValueError, TypeError):
+                _took = 0.0
+            write_run_info(
+                run_output_dir,
+                _run_hash,
+                exp.name,
+                scenario_id,
+                item_id,
+                run_idx,
+                source=source,
+                status=run_status,
+                elapsed_ms=_took,
+            )
+
+        def _start_entry() -> None:
+            """Empty the entry and write what this run runs: the entry is this run's alone."""
+            _empty_entry(_global_run_dir)
+            write_cache_inputs(
+                _global_run_dir,
+                _run_hash,
+                _run_input_dict,
+                item_id,
+                run_idx,
+                _flavour_info,
+                mas={
+                    "app": prepared.mas_app,
+                    "app_version": prepared.mas_app_version,
+                    "mas_ref": prepared.mas_ref,
+                    "overlay_ref": prepared.scenario_overlay_refs.get(scenario_id, ""),
+                },
+                model_seed=None if exp.seed is None else exp.seed + run_idx,
+            )
+
         # A global cache hit requires the trace to exist AND the prior run to
         # have completed successfully.  Absent result.json means the run crashed
         # before writing its outcome (also a miss).  A run with status=error
@@ -669,8 +765,7 @@ async def _execute_batch(
             logger.debug("Cache miss (prior run incomplete): hash=%s", _run_hash[:12])
 
         _global_hit = (
-            _use_cache
-            and not force
+            ((_use_cache and not force) or _run_hash in _built_here)
             and _cached_events.exists()
             and _cached_events.stat().st_size > 0
             and _global_result_ok
@@ -718,23 +813,10 @@ async def _execute_batch(
         if _global_hit or _local_hit:
             _src = "cached:" + _run_hash[:8] if _global_hit else "local"
             if _global_hit:
+                # A hit writes nothing in the entry; the run folder points at it.
                 link_trace_to_cache_entry(run_output_dir, _global_run_dir, _run_hash)
-            # write_run_info is idempotent (no-ops once cached, repoints a stale
-            # symlink) so it's safe — and necessary — to call on every hit.
-            write_run_info(
-                _global_run_dir,
-                run_output_dir,
-                _run_hash,
-                exp.name,
-                scenario_id,
-                item_id,
-                run_idx,
-                app=prepared.mas_app,
-                app_version=prepared.mas_app_version,
-                mas_ref=prepared.mas_ref,
-                overlay_ref=prepared.scenario_overlay_refs.get(scenario_id, ""),
-            )
-            _mirror_result(_global_run_dir, run_output_dir)
+                _write_run_info("cached", "ok")
+                _mirror_result(_global_run_dir, run_output_dir)
             if progress:
                 print(f"  ⏩  [{scenario_id}] item={item_id} run={run_idx + 1} ({_src}, skipping)")
             if _sc_whatif is not None and getattr(_sc_whatif, "produce_checkpoints", None):
@@ -787,20 +869,11 @@ async def _execute_batch(
                 await _live_post.on_terminal(_v2_key, "cached")
             return
 
-        if _events_path.is_symlink():
-            _events_path.unlink()
-        elif _events_path.exists():
-            _events_path.unlink()
-        for _span_name in ("otel_sdk_spans.jsonl", "observe_sdk_spans.jsonl"):
-            for _traces_root in (run_output_dir / "traces", _global_run_dir / "traces"):
-                _span_path = _traces_root / _span_name
-                if _span_path.is_file():
-                    _span_path.unlink()
-        # Remove the traces dir/symlink from run_output_dir so that
-        # link_trace_to_cache_entry (called in the finally block) can create a
-        # clean symlink run_output_dir/traces → cache/<hash>/traces.  Without
-        # this, a pre-existing real directory would block symlink creation and
-        # cause a .run_ref-only fallback.
+        # The run folder will describe this run: drop what it says about an earlier one.
+        for _name in ("result.json", "run_info.json", ".run_ref"):
+            _old = run_output_dir / _name
+            if _old.is_symlink() or _old.is_file():
+                _old.unlink()
         _run_traces_dir = run_output_dir / "traces"
         if _run_traces_dir.is_symlink():
             _run_traces_dir.unlink()
@@ -818,16 +891,14 @@ async def _execute_batch(
                     _run_traces_dir,
                     run_output_dir,
                 )
-        _cached_events_backup: Optional[Path] = None
-        if force and _cached_events.exists():
-            _cached_events_backup = _cached_events.with_suffix(".jsonl.bak")
-            _cached_events.rename(_cached_events_backup)
 
         async with _sem:
             if _pause > 0:
                 await asyncio.sleep(_pause)
 
-            _global_run_dir.mkdir(parents=True, exist_ok=True)
+            # A live run replaces the whole entry: the old one is deleted now, and at the end the
+            # entry holds what this run produced, a failed run included.
+            _start_entry()
             result_dict: dict = {}
             _attempts_used = 0
             _watch: asyncio.Task[None] | None = None
@@ -1110,7 +1181,7 @@ async def _execute_batch(
 
                 def _on_retry(attempt_no: int, err: str) -> None:
                     attempt_reset(_v2_key)
-                    _clear_failed_attempt_traces(_global_run_dir)
+                    _start_entry()  # the next attempt starts from an empty entry
                     logger.warning(
                         "lab run %s failed (%s); retrying after attempt %s",
                         run_id,
@@ -1140,14 +1211,6 @@ async def _execute_batch(
                 )
                 result_dict, status, error = _outcome.result, _outcome.status, _outcome.error
                 output, _attempts_used = _outcome.output, _outcome.attempts
-                write_cache_inputs(
-                    _global_run_dir,
-                    _run_hash,
-                    _run_input_dict,
-                    item_id,
-                    run_idx,
-                    _flavour_info,
-                )
             except Exception as exc:
                 error = str(exc)
                 status = "error"
@@ -1164,13 +1227,8 @@ async def _execute_batch(
             finally:
                 if _watch is not None:
                     _watch.cancel()
-                link_trace_to_cache_entry(run_output_dir, _global_run_dir, _run_hash)
-                if _cached_events_backup is not None and _cached_events_backup.exists():
-                    if _cached_events.exists() and _cached_events.stat().st_size > 0:
-                        _cached_events_backup.unlink()
-                    else:
-                        _cached_events_backup.rename(_cached_events)
-                if status == "ok" and _cached_events.is_file() and _cached_events.stat().st_size > 0:
+                _live_events = _global_run_dir / "traces" / "events.jsonl"
+                if status == "ok" and _live_events.is_file() and _live_events.stat().st_size > 0:
                     from mas.ctl.benchmark.runner import (
                         bench_obs_config,
                         ensure_live_otel_span_files,
@@ -1184,31 +1242,23 @@ async def _execute_batch(
                     )
                     ensure_live_otel_span_files(_obs_events, _obs_cfg)
 
-        trace_path = str(_cached_events)
         elapsed_ms = (_time.monotonic() - t0) * 1000
         _term = "ok" if status == "ok" else "failed"
-        # The result is on disk before the run is announced as terminal, so whoever reacts to the event
-        # (a live stage, a post step) finds result.json.
         write_run_result(
             _global_run_dir, status, elapsed_ms, error or "", attempts=_attempts_used, output=str(output or "")
         )
+        if status == "ok":
+            _built_here.add(_run_hash)
+        # The run folder points at the entry this run just wrote.
+        link_trace_to_cache_entry(run_output_dir, _global_run_dir, _run_hash)
+        _write_run_info("live", status)
         _mirror_result(_global_run_dir, run_output_dir)
+        trace_path = str(_cached_events)
+        # The result is on disk before the run is announced as terminal, so whoever reacts to the event
+        # (a live stage, a post step) finds result.json.
         terminal_run(_v2_key, _term)
         if _live_post is not None:
             await _live_post.on_terminal(_v2_key, _term)
-        write_run_info(
-            _global_run_dir,
-            run_output_dir,
-            _run_hash,
-            exp.name,
-            scenario_id,
-            item_id,
-            run_idx,
-            app=prepared.mas_app,
-            app_version=prepared.mas_app_version,
-            mas_ref=prepared.mas_ref,
-            overlay_ref=prepared.scenario_overlay_refs.get(scenario_id, ""),
-        )
         async with _io_lock:
             results_rows.append(
                 _run_result_row(
@@ -1247,7 +1297,8 @@ async def _execute_batch(
             nonlocal total_fail
             key = (sid, itm.get("id", 0), ridx)
             try:
-                await _run_one(sid, itm, ridx)
+                async with contextlib.AsyncExitStack() as held:
+                    await _run_one(sid, itm, ridx, held)
             except Exception as exc:
                 _dep_status[key] = "error"
                 item_id = itm.get("id", 0)
