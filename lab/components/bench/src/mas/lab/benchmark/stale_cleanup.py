@@ -1,9 +1,8 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
+"""Detect and remove stale benchmark output from prior experiment definitions."""
 
 from __future__ import annotations
-
-"""Detect and remove stale benchmark output from prior experiment definitions."""
 
 import logging
 import shutil
@@ -14,7 +13,7 @@ from typing import Iterable, Optional
 
 logger = logging.getLogger(__name__)
 
-_RESERVED_OUTPUT_NAMES = frozenset({".cache", "metadata.yaml", "results.csv", "state.json"})
+_RESERVED_OUTPUT_NAMES = frozenset({".cache", "_repro", "metadata.yaml", "results.csv", "state.json"})
 
 
 @dataclass
@@ -48,9 +47,7 @@ def load_benchmark_clean_settings(
         bench = (ws._data.get("mas_lab") or {}).get("benchmark") or {}
         return BenchmarkCleanSettings(
             clean_stale_outputs=bool(bench.get("clean_stale_outputs", False)),
-            clean_stale_trace_cache=bool(
-                bench.get("clean_stale_trace_cache", True)
-            ),
+            clean_stale_trace_cache=bool(bench.get("clean_stale_trace_cache", True)),
         )
     except Exception:
         logger.debug("benchmark clean settings unavailable", exc_info=True)
@@ -138,18 +135,12 @@ def clean_stale_scenarios(
     from mas.lab.benchmark.cli.common import _get_trace_cache_dir
 
     report = StaleCleanReport(dry_run=dry_run)
-    report.stale_scenario_dirs = find_stale_scenario_dirs(
-        output_dir, active_scenario_ids
-    )
+    report.stale_scenario_dirs = find_stale_scenario_dirs(output_dir, active_scenario_ids)
     if not report.stale_scenario_dirs:
         return report
 
     search = list(search_roots or [output_dir.parent])
-    orphaned = (
-        hashes_orphaned_after_removal(report.stale_scenario_dirs, search)
-        if clean_trace_cache
-        else []
-    )
+    orphaned = hashes_orphaned_after_removal(report.stale_scenario_dirs, search) if clean_trace_cache else []
 
     if dry_run:
         report.removed_scenario_dirs = list(report.stale_scenario_dirs)
@@ -205,11 +196,7 @@ def maybe_handle_stale_outputs(
         return None
 
     settings = load_benchmark_clean_settings(experiment_yaml.parent)
-    auto_clean = (
-        clean_stale
-        if clean_stale is not None
-        else settings.clean_stale_outputs
-    )
+    auto_clean = clean_stale if clean_stale is not None else settings.clean_stale_outputs
     clean_trace_cache = settings.clean_stale_trace_cache
 
     names = ", ".join(d.name for d in stale_dirs)
@@ -222,19 +209,11 @@ def maybe_handle_stale_outputs(
             clean_trace_cache=clean_trace_cache,
             dry_run=True,
         )
-        print(
-            f"\nStale benchmark output ({len(stale_dirs)} scenario dir(s)): {names}"
-        )
+        print(f"\nStale benchmark output ({len(stale_dirs)} scenario dir(s)): {names}")
         print(f"  Would remove: {', '.join(d.name for d in stale_dirs)}")
         if report.removed_trace_cache_hashes:
-            print(
-                "  Would prune trace-cache entries: "
-                + ", ".join(report.removed_trace_cache_hashes)
-            )
-        print(
-            "\nRe-run without --dry-run and with --clean-stale to remove automatically, "
-            "or run:"
-        )
+            print("  Would prune trace-cache entries: " + ", ".join(report.removed_trace_cache_hashes))
+        print("\nRe-run without --dry-run and with --clean-stale to remove automatically, or run:")
         print(f"  {format_clean_command(experiment_yaml, stale_dirs, output_dir=output_dir)}")
         return report
 
@@ -248,21 +227,12 @@ def maybe_handle_stale_outputs(
             dry_run=False,
             search_roots=[output_dir.parent],
         )
-        print(
-            f"Removed stale benchmark output ({len(report.removed_scenario_dirs)} "
-            f"scenario dir(s)): {names}"
-        )
+        print(f"Removed stale benchmark output ({len(report.removed_scenario_dirs)} scenario dir(s)): {names}")
         if report.removed_trace_cache_hashes:
-            print(
-                "Pruned unreferenced trace-cache entries: "
-                + ", ".join(report.removed_trace_cache_hashes)
-            )
+            print("Pruned unreferenced trace-cache entries: " + ", ".join(report.removed_trace_cache_hashes))
         return report
 
-    print(
-        f"\n⚠ Stale benchmark output detected ({len(stale_dirs)} scenario dir(s) "
-        f"not in experiment YAML): {names}"
-    )
+    print(f"\n⚠ Stale benchmark output detected ({len(stale_dirs)} scenario dir(s) not in experiment YAML): {names}")
     print("  Remove manually, re-run with --clean-stale, or enable in config.yaml:")
     print("    mas_lab.benchmark.clean_stale_outputs: true")
     print(f"  {format_clean_command(experiment_yaml, stale_dirs, output_dir=output_dir)}")

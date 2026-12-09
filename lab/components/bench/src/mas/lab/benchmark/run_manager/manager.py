@@ -20,7 +20,7 @@ from mas.lab.benchmark.run_manager.display import format_run_summary as _format_
 from mas.lab.benchmark.run_manager.models import BenchmarkRunInfo
 from mas.lab.benchmark.run_manager.persistence import load_state as _load_state
 from mas.lab.benchmark.run_manager.persistence import save_state as _save_state
-from mas.lab.benchmark.run_manager.pointer import last_run_write_path, resolve_last_run_file
+from mas.lab.benchmark.run_manager.pointer import last_run_write_path, read_last_run_dir, resolve_last_run_file
 from mas.lab.benchmark.state import EnhancedBenchmarkState
 from mas.runtime import hostenv
 
@@ -198,7 +198,7 @@ class BenchmarkRunManager:
             ptr = json.loads(ptr_path.read_text())
             ptr_id = ptr.get("benchmark_id", "")
             if ptr_id == benchmark_id or ptr_id[:8] == benchmark_id:
-                run_dir = Path(ptr["run_dir"])
+                run_dir = read_last_run_dir(ptr)
                 metadata_path = run_dir / "metadata.yaml"
                 if metadata_path.exists():
                     meta = BenchmarkMetadata.from_yaml(metadata_path)
@@ -230,14 +230,14 @@ class BenchmarkRunManager:
                 import json as _json
 
                 ptr = _json.loads(ptr_path.read_text())
-                run_dir = Path(ptr["run_dir"])
+                run_dir = read_last_run_dir(ptr)
                 metadata_path = run_dir / "metadata.yaml"
                 if metadata_path.exists():
                     metadata = BenchmarkMetadata.from_yaml(metadata_path)
                     logger.debug("last-run pointer: %s", run_dir)
                     return metadata, run_dir
             except Exception as _e:
-                logger.debug("Failed to read last-run pointer: %s", _e)
+                logger.warning("Cannot follow the last-run pointer: %s", _e)
 
         # Fallback: scan benchmarks_root (single-agent runs)
         runs = self.list_runs(status_filter=status_filter, limit=1)
@@ -246,35 +246,25 @@ class BenchmarkRunManager:
         run_info = runs[0]
         return self.get_run(run_info.benchmark_id)
 
-    def record_last_run(
-        self,
-        metadata: BenchmarkMetadata,
-        run_dir: Path,
-        *,
-        experiment_yaml: Path | None = None,
-    ) -> None:
+    def record_last_run(self, metadata: BenchmarkMetadata, run_dir: Path) -> None:
         """Write a pointer to the most recently started run.
 
         Called at run start by both single-agent and MAS benchmark paths so
-        ``mas-lab benchmark show last`` always resolves correctly.
-
-        *experiment_yaml* overrides a reused metadata.yaml path when the
-        same output dir is resumed with a different YAML (``-o``).
+        ``mas-lab benchmark show last`` always resolves correctly. The pointer holds no host path:
+        the run folder is spelled as ``recorded_path`` does and ``read_last_run_dir`` reads it back.
         """
         ts = metadata.timestamp
         if hasattr(ts, "isoformat"):
             ts = ts.isoformat()
-        yaml_path = experiment_yaml if experiment_yaml is not None else metadata.experiment_yaml_path
         try:
             ptr_path = last_run_write_path()
             ptr_path.parent.mkdir(parents=True, exist_ok=True)
             ptr_path.write_text(
                 json.dumps(
                     {
-                        "run_dir": str(run_dir),
+                        "run_dir": _paths.recorded_path(run_dir),
                         "benchmark_id": str(metadata.benchmark_id),
                         "experiment_name": str(metadata.experiment_name),
-                        "experiment_yaml_path": str(Path(yaml_path).resolve()) if yaml_path else "",
                         "timestamp": str(ts),
                     }
                 )

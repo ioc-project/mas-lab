@@ -16,15 +16,13 @@ def _pin_xdg(fake_home: Path, monkeypatch) -> None:
     monkeypatch.setenv("XDG_DATA_HOME", str(fake_home / ".local" / "share"))
 
 
-def test_record_last_run_serializes_datetime_and_yaml_override(tmp_path, monkeypatch):
+def test_record_last_run_serializes_datetime_and_holds_no_host_path(tmp_path, monkeypatch):
     fake_home = tmp_path / "home"
     fake_home.mkdir()
     _pin_xdg(fake_home, monkeypatch)
 
     run_dir = tmp_path / "run"
     run_dir.mkdir()
-    yaml_path = tmp_path / "experiment.yaml"
-    yaml_path.write_text("experiment:\n  name: demo\n", encoding="utf-8")
     metadata = BenchmarkMetadata(
         benchmark_id="id-1",
         timestamp=datetime(2026, 9, 24, 1, 0, 0),  # type: ignore[arg-type]
@@ -34,14 +32,10 @@ def test_record_last_run_serializes_datetime_and_yaml_override(tmp_path, monkeyp
         status=BenchmarkStatus.COMPLETED,
         total_scenarios=1,
     )
-    BenchmarkRunManager(benchmarks_root=tmp_path / "labs").record_last_run(
-        metadata,
-        run_dir,
-        experiment_yaml=yaml_path,
-    )
+    BenchmarkRunManager(benchmarks_root=tmp_path / "labs").record_last_run(metadata, run_dir)
     text = last_run_write_path().read_text(encoding="utf-8")
-    assert str(run_dir) in text
-    assert str(yaml_path.resolve()) in text
+    assert str(tmp_path) not in text
+    assert "experiment_yaml_path" not in text
     assert "2026-09-24" in text
 
 

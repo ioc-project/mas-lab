@@ -19,6 +19,7 @@ from mas.lab.controller.api import ControllerAPI, set_controller_api
 from mas.lab.controller.config import DEFAULT_HTTP_PORT, ensure_mas_dirs
 from mas.lab.controller.jobs import job_error_text, yaml_error_in_chain
 from mas.lab.controller.sessions import SessionRegistry
+from mas.lab.paths import recorded_path
 from mas.runtime import hostenv
 from mas.runtime.aio import new_thread
 
@@ -90,7 +91,7 @@ def _serve_socket(path: Path) -> None:
     # Owner only, before listen(): any process that can connect can submit jobs.
     os.chmod(path, 0o600)
     server.listen(5)
-    logger.info("Controller IPC listening on %s", path)
+    logger.info("Controller IPC listening on %s", recorded_path(path))
 
     while not _shutdown.is_set():
         server.settimeout(1.0)

@@ -15,6 +15,7 @@ from mas.lab.benchmark.schedule.pipeline import PipelineExecutionError
 from mas.lab.benchmark.schedule.run_batch.execute import ExecutionResult, close_exit_stack
 from mas.lab.benchmark.schedule.run_batch.load import LoadedExperiment
 from mas.lab.benchmark.schedule.run_batch.prepare import PreparedBatch
+from mas.lab.paths import recorded_path, trace_path_cell
 
 logger = logging.getLogger(__name__)
 
@@ -47,8 +48,10 @@ def write_results_csv(csv_path: Path, results_rows: list) -> None:
     with open(csv_path, "w", newline="") as csvfile:
         writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
         writer.writeheader()
-        writer.writerows(results_rows)
-    logger.info(f"Saved results: {csv_path}")
+        for row in results_rows:
+            # relative to this folder, so the file carries no host path (read back with `read_results_rows`)
+            writer.writerow({**row, "trace_path": trace_path_cell(row.get("trace_path", ""), csv_path.parent)})
+    logger.info("Saved results: %s", recorded_path(csv_path))
 
 
 def write_session_mappings(output_dir: Path, results_rows: list[dict[str, Any]]) -> None:

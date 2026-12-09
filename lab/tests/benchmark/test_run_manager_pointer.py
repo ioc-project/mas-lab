@@ -43,8 +43,6 @@ def test_record_last_run_serializes_datetime_timestamp(tmp_path, monkeypatch):
 
     run_dir = tmp_path / "run"
     run_dir.mkdir()
-    yaml_path = tmp_path / "experiment.yaml"
-    yaml_path.write_text("experiment:\n  name: demo\n", encoding="utf-8")
     metadata = BenchmarkMetadata(
         benchmark_id="id-1",
         timestamp=datetime(2026, 9, 24, 1, 0, 0),  # type: ignore[arg-type]
@@ -54,13 +52,9 @@ def test_record_last_run_serializes_datetime_timestamp(tmp_path, monkeypatch):
         status=BenchmarkStatus.COMPLETED,
         total_scenarios=1,
     )
-    BenchmarkRunManager(benchmarks_root=tmp_path / "labs").record_last_run(
-        metadata,
-        run_dir,
-        experiment_yaml=yaml_path,
-    )
+    BenchmarkRunManager(benchmarks_root=tmp_path / "labs").record_last_run(metadata, run_dir)
     ptr = last_run_write_path()
     text = ptr.read_text(encoding="utf-8")
-    assert str(run_dir) in text
-    assert str(yaml_path.resolve()) in text
+    assert str(tmp_path) not in text
+    assert "experiment_yaml_path" not in text
     assert "2026-09-24" in text
