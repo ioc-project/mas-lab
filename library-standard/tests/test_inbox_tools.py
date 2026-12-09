@@ -23,19 +23,14 @@ def test_read_and_peek() -> None:
     assert tools.call("peek_inbox", {}) == ""
 
 
-def test_inbox_plugin_loads_only_for_a_queueing_activation() -> None:
-    from mas.library.standard.plugins.system_tools.inbox import InboxPlugin
-    from mas.runtime.system_plugins import SessionContext
+def test_only_a_queueing_activation_wants_the_inbox() -> None:
+    from mas.library.standard.plugins.system_tools.receive_rules import queues_messages
 
-    assert not InboxPlugin.should_load({}, {}, session=SessionContext())
-    assert not InboxPlugin.should_load(
-        {"communication": {"receive_api": "on-delegation"}}, {}, session=SessionContext()
-    )
-    assert not InboxPlugin.should_load(
-        {"communication": {"receive_api": {"type": "on-delegation"}}}, {}, session=SessionContext()
-    )
-    assert InboxPlugin.should_load({"communication": {"receive_api": "inbox"}}, {}, session=SessionContext())
-    assert InboxPlugin.should_load({"communication": {"receive_api": {"type": "tool"}}}, {}, session=SessionContext())
+    assert not queues_messages({})
+    assert not queues_messages({"communication": {"receive_api": "on-delegation"}})
+    assert not queues_messages({"communication": {"receive_api": {"type": "on-delegation"}}})
+    assert queues_messages({"communication": {"receive_api": "inbox"}})
+    assert queues_messages({"communication": {"receive_api": {"type": "tool"}}})
 
 
 def test_reply_uses_inbound_sender() -> None:

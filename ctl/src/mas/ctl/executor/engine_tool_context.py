@@ -10,7 +10,6 @@ without having to remember to check it.
 
 from __future__ import annotations
 
-import copy
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -199,11 +198,12 @@ class MaterializedEngineToolContext:
     def _instantiate_child(
         self, manifest: dict[str, Any], manifest_dir: Path | None, child_id: str, _template_id: str
     ) -> RuntimeInstance:
+        from mas.ctl.compile import fill_agent_defaults
         from mas.ctl.session.bootstrap import InstantiationOptions, instantiate_runtime
 
         instance, _store = instantiate_runtime(
             InstantiationOptions(
-                agent_manifest=copy.deepcopy(manifest),
+                agent_manifest=fill_agent_defaults(manifest, manifest_dir=manifest_dir, app_root=manifest_dir),
                 manifest_dir=manifest_dir,
                 app_root=manifest_dir,
                 enable_observability=True,

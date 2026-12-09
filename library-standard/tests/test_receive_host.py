@@ -485,21 +485,9 @@ def test_wait_quiet_does_not_wait_for_on_delegation_inform() -> None:
     host = ReceiveHost(SessionTurnMailbox())
     host.bind("b", "s1", lambda text: text)
     host.put(_env(recipient="b", body="held", fields={"intent": "publish"}))
-    assert host.wait_quiet(timeout_s=0.2) is True
+    assert host.wait_quiet() is True
     assert host.view("b", "s1").depth == 1
     assert not any(event.kind == "run.quiet" for event in host.events)
-
-
-def test_wait_quiet_raises_when_inbox_never_drains() -> None:
-    from mas.library.standard.plugins.receive_api.doubles import NeverActivates
-
-    host = ReceiveHost(SessionTurnMailbox(), plugin=NeverActivates())
-    host.bind("b", "s1", lambda text: text)
-    host.start_worker("b", "s1")
-    host.put(_env(recipient="b", body="held", fields={"intent": "inform"}))
-    with pytest.raises(AgentCommError, match="did not drain"):
-        host.wait_quiet(timeout_s=0.15)
-    host.close()
 
 
 def test_wait_quiet_drains_inbox_then_emits_run_quiet() -> None:
@@ -510,7 +498,7 @@ def test_wait_quiet_drains_inbox_then_emits_run_quiet() -> None:
     host.bind("b", "s1", lambda text: ran.append(text) or text)
     host.start_worker("b", "s1")
     host.put(_env(recipient="b", body="one", fields={"intent": "inform"}))
-    assert host.wait_quiet(timeout_s=2) is True
+    assert host.wait_quiet() is True
     host.close()
     assert ran == ["one"]
     assert host.events[-1].kind == "run.quiet"
@@ -872,7 +860,7 @@ def test_a_failed_inbox_turn_nobody_recovered_fails_the_run() -> None:
     host.put(_env(sender="a", recipient="b", body="go", fields={"intent": "publish"}))
     _wait_runs(runs, 1)
     with pytest.raises(AgentCommError, match="inbox turn of b failed and was not recovered: boom"):
-        host.wait_quiet(1.0)
+        host.wait_quiet()
     host.close()
 
 
@@ -883,7 +871,7 @@ def test_a_failed_inbox_turn_followed_by_a_good_one_does_not_fail_the_run() -> N
     _wait_runs(runs, 1)
     host.put(_env(id="m2", sender="a", recipient="b", body="again", fields={"intent": "publish"}))
     _wait_runs(runs, 2)
-    assert host.wait_quiet(1.0) is True
+    assert host.wait_quiet() is True
     host.close()
 
 
@@ -977,6 +965,6 @@ def test_a_message_taken_by_a_worker_is_never_in_neither_the_queue_nor_a_turn() 
     host._event = event  # type: ignore[method-assign]
     host.start_worker("b", "s1")
     host.put(_env(recipient="b", body="go", fields={"intent": "inform"}))
-    assert host.wait_quiet(timeout_s=5)
+    assert host.wait_quiet()
     host.close()
     assert ran and seen == [False]

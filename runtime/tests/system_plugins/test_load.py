@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import subprocess
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -48,18 +50,14 @@ class _Probe(SystemPluginBase):
         return self.count
 
 
-class _DefaultOn(_Probe):
-    name = "probe_default_on"
-    tool = "probe_default_on"
+class _Counting(_Probe):
+    name = "probe_counting"
+    tool = "probe_counting"
 
 
 class _Implied(_Probe):
     name = "probe_implied"
     tool = "probe_implied"
-
-    @classmethod
-    def should_load(cls, spec, settings, *, session):
-        return bool(spec.get("probe_flag"))
 
 
 class _Clone(_Probe):
@@ -74,7 +72,7 @@ def _registered(cls: type, **attributes: Any) -> Iterator[str]:
         urn,
         cls,
         shortcuts=[cls.name],
-        attributes={"plugin_type": "system_plugin", "default_enabled": False, **attributes},
+        attributes={"plugin_type": "system_plugin", **attributes},
     )
     try:
         yield urn
@@ -196,26 +194,18 @@ def test_enabled_false_on_a_shortcut_turns_off_the_plugin() -> None:
     assert "create_subagent" not in bound.tool_names()
 
 
-def test_default_enabled_plugin_loads_unnamed_and_turns_off_with_enabled_false() -> None:
-    with _registered(_DefaultOn, default_enabled=True):
-        assert "probe_default_on" in load_system_plugins({}).tool_names()
-        off = load_system_plugins({"system_plugins": [{"probe_default_on": {"enabled": False}}]})
-        assert "probe_default_on" not in off.tool_names()
-        named = load_system_plugins({"system_plugins": ["probe_default_on"]})
-        assert [row.urn for row in named].count("mas.system_plugin.probe_default_on") == 1
-
-
-def test_a_plugin_that_is_not_default_enabled_needs_a_grant() -> None:
-    with _registered(_DefaultOn):
-        assert "probe_default_on" not in load_system_plugins({}).tool_names()
-        assert "probe_default_on" in load_system_plugins({"system_plugins": ["probe_default_on"]}).tool_names()
-
-
-def test_should_load_grants_a_plugin_and_enabled_false_revokes_it() -> None:
+def test_a_plugin_nothing_selects_needs_a_grant() -> None:
     with _registered(_Implied):
         assert "probe_implied" not in load_system_plugins({}).tool_names()
-        assert "probe_implied" in load_system_plugins({"probe_flag": True}).tool_names()
-        off = load_system_plugins({"probe_flag": True, "system_plugins": [{"probe_implied": {"enabled": False}}]})
+        assert "probe_implied" in load_system_plugins({"system_plugins": ["probe_implied"]}).tool_names()
+
+
+def test_enabled_false_turns_off_a_plugin_the_host_requested() -> None:
+    with _registered(_Implied):
+        assert "probe_implied" in load_system_plugins({}, host_requested=["probe_implied"]).tool_names()
+        off = load_system_plugins(
+            {"system_plugins": [{"probe_implied": {"enabled": False}}]}, host_requested=["probe_implied"]
+        )
         assert "probe_implied" not in off.tool_names()
 
 
@@ -246,18 +236,18 @@ def test_host_requested_loads_and_enabled_false_in_the_spec_wins() -> None:
 
 
 async def test_two_sessions_of_one_agent_do_not_share_state_and_a_snapshot_restores_it() -> None:
-    with _registered(_DefaultOn):
-        spec = {"system_plugins": ["probe_default_on"]}
+    with _registered(_Counting):
+        spec = {"system_plugins": ["probe_counting"]}
         one, two = load_system_plugins(spec), load_system_plugins(spec)
-        assert (await one.acall("probe_default_on", {})) == 1
-        assert (await one.acall("probe_default_on", {})) == 2
-        assert (await two.acall("probe_default_on", {})) == 1
+        assert (await one.acall("probe_counting", {})) == 1
+        assert (await one.acall("probe_counting", {})) == 2
+        assert (await two.acall("probe_counting", {})) == 1
         snapshot = one.snapshot()
-        assert snapshot == {"mas.system_plugin.probe_default_on": {"calls": 2}}
+        assert snapshot == {"mas.system_plugin.probe_counting": {"calls": 2}}
         fresh = load_system_plugins(spec)
         fresh.restore(snapshot)
-        assert (await fresh.acall("probe_default_on", {}, context=CallContext())) == 3
-        assert (await two.acall("probe_default_on", {})) == 2
+        assert (await fresh.acall("probe_counting", {}, context=CallContext())) == 3
+        assert (await two.acall("probe_counting", {})) == 2
 
 
 class _LegacyTool:
@@ -412,3 +402,14 @@ async def test_deprecated_system_tool_communication_user_io_wraps() -> None:
         assert result["message"] == "still working"
     finally:
         unregister_plugin(urn)
+
+
+def test_no_system_plugin_module_is_imported_for_a_spec_naming_none() -> None:
+    code = (
+        "import sys\n"
+        "from mas.runtime.system_plugins import load_system_plugins\n"
+        "load_system_plugins({})\n"
+        "loaded = [m for m in sys.modules if m.startswith('mas.library.standard.plugins.system_tools.')]\n"
+        "assert not loaded, loaded\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)

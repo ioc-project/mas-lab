@@ -235,7 +235,7 @@ def attach_manifest_tools(
     )
     skills = list(spec.get("skills") or [])
     provider_kw.setdefault("skills_spec", skills)
-    if not tools and not spec.get("system_plugins") and not has_external and not skills and not discovers_local_tools:
+    if not (tools or spec.get("system_plugins") or has_external or skills or discovers_local_tools):
         return None
 
     provider_kw.setdefault("spec", spec)

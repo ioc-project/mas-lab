@@ -7,34 +7,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from mas.ctl.compile import apply_overrides, load_overlays, merge_agent_overlays
 from mas.ctl.overlay import merge_overlay
-from mas.ctl.overlay.normalize import normalize_overlay
-from mas.ctl.overrides import apply_cli_overrides, parse_override
-from mas.ctl.session.flavour_control import is_control_document
 from mas.ctl.validate import validate_data, validate_file, validation_enabled
 from mas.runtime.secrets.manifest import check_manifest
-from mas.runtime.spec.source import load_yaml_file, resolve_manifest_source
-
-_ROOTS_APPLIED_ELSEWHERE = frozenset({"infra", "flavour", "workspace"})
-
-
-def _apply_agent_overrides(data: dict[str, Any], overrides: tuple[str, ...]) -> dict[str, Any]:
-    """Apply standalone ``.agent`` overrides; other session nodes load with those documents."""
-    parsed = [(source, parse_override(source)) for source in overrides]
-    nested = [source for source, p in parsed if p.path.parent == "mas"]
-    if nested:
-        raise ValueError(
-            f"{nested[0]!r} addresses an agent under a MAS; this session is a standalone agent. Use .agent.spec…"
-        )
-    agent = [(source, p) for source, p in parsed if p.path.root not in _ROOTS_APPLIED_ELSEWHERE]
-    if not agent:
-        return data
-    spec = data.get("spec") or {}
-    selects_models = any(len(p.path.segments) > 1 and p.path.segments[1].name == "models" for _source, p in agent)
-    if selects_models and not spec.get("models"):
-        # Same row `mas-ctl compile` writes for an omitted spec.models (model: any inherits).
-        data = {**data, "spec": {**spec, "models": [{"id": "main", "model": "any"}]}}
-    return apply_cli_overrides(data, tuple(source for source, _p in agent), root="agent")
+from mas.runtime.spec.source import resolve_manifest_source, resolve_yaml_path
 
 
 def build_cli_overlay(
@@ -109,59 +86,29 @@ def load_merged_agent_manifest(
     validate: bool = True,
 ) -> tuple[dict | None, str]:
     """Load agent YAML (path, ref, or inline dict), apply overlays + CLI patches."""
-    if manifest is None:
-        plugin = pattern or "react@v1"
-        cli_ov = build_cli_overlay(
-            tools=tools,
-            skills=skills,
-            memory=memory,
-            set_values=set_values,
-            overrides=overrides,
-        )
-        data = _agent_from_cli_overlay(cli_ov) if cli_ov else None
-        if data is not None and overrides:
-            data = _apply_agent_overrides(data, overrides)
-        return (data, plugin) if data else (None, plugin)
-
-    anchor = manifest_dir or (manifest.parent if isinstance(manifest, Path) else Path.cwd())
-    if isinstance(manifest, Path) and validate and validation_enabled():
-        validate_file(manifest, kind="agent").raise_if_failed()
-    elif isinstance(manifest, str) and validate and validation_enabled():
-        from mas.runtime.spec.source import resolve_yaml_path
-
-        validate_file(resolve_yaml_path(manifest.strip(), anchor), kind="agent").raise_if_failed()
-
-    data = resolve_manifest_source(manifest, anchor=anchor)
-    check_manifest(data, source="agent manifest" if isinstance(manifest, dict) else str(manifest))
+    data = None
+    if manifest is not None:
+        anchor = manifest_dir or (manifest.parent if isinstance(manifest, Path) else Path.cwd())
+        if validate and validation_enabled() and isinstance(manifest, Path | str):
+            path = manifest if isinstance(manifest, Path) else resolve_yaml_path(manifest.strip(), anchor)
+            validate_file(path, kind="agent").raise_if_failed()
+        data = resolve_manifest_source(manifest, anchor=anchor)
+        check_manifest(data, source="agent manifest" if isinstance(manifest, dict) else str(manifest))
     if data is None:
-        plugin = pattern or "react@v1"
         cli_ov = build_cli_overlay(
-            tools=tools,
-            skills=skills,
-            memory=memory,
-            set_values=set_values,
-            overrides=overrides,
+            tools=tools, skills=skills, memory=memory, set_values=set_values, overrides=overrides
         )
         data = _agent_from_cli_overlay(cli_ov) if cli_ov else None
         if data is not None and overrides:
-            data = _apply_agent_overrides(data, overrides)
-        return (data, plugin) if data else (None, plugin)
+            data, _ = apply_overrides(data, tuple(overrides), root="agent", validate=validate)
+        return (data or None), pattern or "react@v1"
 
-    for ov in overlays:
-        ov_path = Path(ov)
-        raw = load_yaml_file(ov_path)
-        check_manifest(raw, source=str(ov_path))
-        if is_control_document(raw):
-            continue
-        normalized = normalize_overlay(raw, name=ov_path.stem)
-        if validate and validation_enabled():
-            validate_data(normalized, source=str(ov_path), kind="overlay").raise_if_failed()
-        data = merge_overlay(data, normalized)
+    data = merge_agent_overlays(data, load_overlays([Path(ov) for ov in overlays], validate=validate))
     cli_ov = build_cli_overlay(tools=tools, skills=skills, memory=memory, set_values=set_values)
     if cli_ov:
         data = merge_overlay(data, cli_ov)
     if overrides:
-        data = _apply_agent_overrides(data, overrides)
+        data, _ = apply_overrides(data, tuple(overrides), root="agent", validate=validate)
         if validate and validation_enabled():
             validate_data(data, source="CLI overrides", kind="agent").raise_if_failed()
     plugin = pattern or pattern_from_manifest(data)

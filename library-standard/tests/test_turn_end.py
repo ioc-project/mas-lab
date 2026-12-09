@@ -137,10 +137,10 @@ class Net:
 
         return run
 
-    def count(self, recipient: str, timeout: float = 2.0) -> int:
+    def count(self, recipient: str) -> int:
         """Messages the inbox of ``recipient`` delivered (taken and run), after letting its worker finish."""
         host = self.hosts[recipient]
-        host.wait_quiet(timeout)
+        host.wait_quiet()
         time.sleep(0.05)
         return host.counts.delivered
 

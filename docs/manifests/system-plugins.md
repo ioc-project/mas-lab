@@ -42,9 +42,7 @@ An agent is offered a system plugin only when one of these conditions holds:
 2. **Implicit.** Another part of the manifest requires it (`spec.skills` for
    `activate_skill`; a listed skill with `scripts/` for `run_skill_script`). The
    plugin's own rule decides.
-3. **Default.** The plugin's library row sets `default_enabled: true`. No shipped
-   plugin does.
-4. **Host-requested.** The embedding host passes the plugin in `system_plugins=`.
+3. **Host-requested.** The embedding host passes the plugin in `system_plugins=`.
 
 `enabled: false` on a named entry turns the plugin off whichever of the other
 conditions would load it, host requests included. An unknown name, including
@@ -119,7 +117,6 @@ plugins:
     urn: mas.system_plugin.audit_event
     module: example.audit
     class: AuditEventPlugin
-    attributes: {default_enabled: false}
 ```
 
 ## Host-requested plugins

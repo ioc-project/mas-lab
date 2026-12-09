@@ -36,6 +36,8 @@ properties:
     $ref: "./overlay-agent-patch.schema.yaml#/properties/context"
   communication:
     $ref: "./overlay-agent-patch.schema.yaml#/properties/communication"
+  turn_end:
+    $ref: "./overlay-agent-patch.schema.yaml#/properties/turn_end"
   description:
     type: string
   ref:

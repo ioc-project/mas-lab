@@ -359,8 +359,8 @@ this opt-in link. See [Inbox](inbox.md).
 ## Send tool
 
 `delegate_to_<id>` and a Python `send` call share one code path. The
-standard library registers a system tool named `send` with
-`default_enabled: false`. Declaring it does not add a tool named `send`
+standard library registers a system tool named `send`.
+Declaring it does not add a tool named `send`
 to the model's list; `list_tools` still returns only `delegate_to_<id>`,
 with the same `task` and `context_id` arguments. A user tool named `send`
 stays that tool. A user tool named `delegate_to_<id>` stays that tool unless

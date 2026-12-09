@@ -335,21 +335,27 @@ def agent_manifest_path(bind: EffectiveBindManifest, agent_id: str) -> Path | No
     return None
 
 
-def load_agent_manifest_from_bind(bind: EffectiveBindManifest, agent_id: str) -> dict[str, Any] | None:
+def load_agent_manifest_from_bind(
+    bind: EffectiveBindManifest, agent_id: str, *, resolved_infra: ResolvedInfra | None = None
+) -> dict[str, Any] | None:
+    """The agent as the session builds it: ``compile_agent`` against the bind's MAS patches and infra."""
     mp = agent_manifest_path(bind, agent_id)
     if mp is None or not mp.is_file():
         return None
     doc = load_checked_document(mp)
-    composed = bind.composed_application
-    if composed is None:
+    if not doc:
         return doc
-    from mas.ctl.manifest.mas_agent_merge import apply_loaded_agent_patch
+    from mas.ctl.compile import compile_agent
 
-    return apply_loaded_agent_patch(
+    composed = bind.composed_application
+    return compile_agent(
         doc,
         agent_id=agent_id,
-        agent_patches=composed.agent_patches,
-        mas_config=composed.config,
+        mas=composed.config if composed is not None else None,
+        agent_patches=composed.agent_patches if composed is not None else None,
+        manifest_dir=mp.parent,
+        resolved_infra=resolved_infra or bind.resolved_infra,
+        app_root=bind.mas_base_dir,
     )
 
 

@@ -66,25 +66,25 @@ plugins:
     urn: mas.system_plugin.send
     module: mas.library.standard.plugins.system_tools.send
     class: SendPlugin
-    attributes: {default_enabled: false, semantic: agent_comm.send, capability: delegation}
+    attributes: {semantic: agent_comm.send, capability: delegation}
   - type: system_plugin
     name: request_human_input
     urn: mas.system_plugin.request_human_input
     module: mas.library.standard.plugins.system_tools.request_human_input
     class: RequestHumanInputPlugin
-    attributes: {default_enabled: false, communication: hitl}
+    attributes: {communication: hitl}
   - type: system_plugin
     name: inform_user
     urn: mas.system_plugin.inform_user
     module: mas.library.standard.plugins.system_tools.inform_user
     class: InformUserPlugin
-    attributes: {default_enabled: false, communication: user_io}
+    attributes: {communication: user_io}
   - type: system_plugin
     name: pause_session
     urn: mas.system_plugin.pause_session
     module: mas.library.standard.plugins.system_tools.control
     class: PauseSessionPlugin
-    attributes: {default_enabled: false, capability: control}
+    attributes: {capability: control}
   - type: system_plugin
     name: subagents
     urn: mas.system_plugin.subagents
@@ -93,7 +93,7 @@ plugins:
     shortcuts:
       - subagents
       - create_subagent
-    attributes: {default_enabled: false, capability: orchestration, deprecated_names: [spawn_subagent]}
+    attributes: {capability: orchestration, deprecated_names: [spawn_subagent]}
 
   - type: system_plugin
     name: identity
@@ -102,7 +102,7 @@ plugins:
     class: IdentityPlugin
     shortcuts:
       - identity
-    attributes: {default_enabled: false, capability: identity}
+    attributes: {capability: identity}
 
   # Wire protocols (routed by spec.models[].kind / infra spec.protocol)
   - type: llm_provider
@@ -465,7 +465,6 @@ plugins:
       - local-group
       - local_group
     attributes:
-      default_enabled: false
       semantic: agent_comm
   - type: agent_comm
     name: stack
@@ -475,7 +474,6 @@ plugins:
     shortcuts:
       - stack
     attributes:
-      default_enabled: false
       semantic: agent_comm
   - type: agent_comm
     name: trace_context
@@ -486,7 +484,6 @@ plugins:
       - trace_context
       - trace-context
     attributes:
-      default_enabled: false
       semantic: agent_comm
   - type: control_protocol
     name: rpc
@@ -1041,7 +1038,7 @@ plugins:
     urn: mas.system_plugin.inbox
     module: mas.library.standard.plugins.system_tools.inbox
     class: InboxPlugin
-    attributes: {default_enabled: false, semantic: agent_comm.inbox, capability: inbox}
+    attributes: {semantic: agent_comm.inbox, capability: inbox}
   - type: agent_loop
     name: stdio-harness
     urn: mas.agent_loop.stdio-harness

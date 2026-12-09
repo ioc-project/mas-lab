@@ -136,8 +136,8 @@ def test_inject_skills_uses_app_root_not_agent_dir(tmp_path: Path):
     assert "data-access-protocol" in parts_root[0].content
 
 
-def test_resolve_skill_plugin_config_prefers_manifest_entry_over_env(monkeypatch, tmp_path: Path):
-    from mas.ctl.session.bootstrap import _resolve_skill_plugin_config
+def testresolve_skill_plugin_config_prefers_manifest_entry_over_env(monkeypatch, tmp_path: Path):
+    from mas.ctl.session.bootstrap import resolve_skill_plugin_config
 
     monkeypatch.setenv("MAS_SKILL_IMPL", "native")
     manifest = {
@@ -150,7 +150,7 @@ def test_resolve_skill_plugin_config_prefers_manifest_entry_over_env(monkeypatch
             ]
         }
     }
-    cfg = _resolve_skill_plugin_config(manifest, default_base_dir=tmp_path)
+    cfg = resolve_skill_plugin_config(manifest, default_base_dir=tmp_path)
     assert cfg.impl == "adk"
     assert cfg.base_dir == (tmp_path / "skills").resolve()
 
@@ -172,27 +172,27 @@ def test_auto_inject_skill_tools_noop_without_skills():
     assert "tools" not in manifest["spec"]
 
 
-def test_resolve_skill_plugin_config_reads_auto_inject_from_context_sources(tmp_path: Path):
-    from mas.ctl.session.bootstrap import _resolve_skill_plugin_config
+def testresolve_skill_plugin_config_reads_auto_inject_from_context_sources(tmp_path: Path):
+    from mas.ctl.session.bootstrap import resolve_skill_plugin_config
 
     manifest = {"spec": {"context_sources": [{"native": {"auto_inject": True}}]}}
-    cfg = _resolve_skill_plugin_config(manifest, default_base_dir=tmp_path)
+    cfg = resolve_skill_plugin_config(manifest, default_base_dir=tmp_path)
     assert cfg.auto_inject_scripts is True
 
 
-def test_resolve_skill_plugin_config_auto_inject_defaults_false(tmp_path: Path):
-    from mas.ctl.session.bootstrap import _resolve_skill_plugin_config
+def testresolve_skill_plugin_config_auto_inject_defaults_false(tmp_path: Path):
+    from mas.ctl.session.bootstrap import resolve_skill_plugin_config
 
-    cfg = _resolve_skill_plugin_config({"spec": {}}, default_base_dir=tmp_path)
+    cfg = resolve_skill_plugin_config({"spec": {}}, default_base_dir=tmp_path)
     assert cfg.auto_inject_scripts is False
     assert cfg.allow_unload is False
 
 
-def test_resolve_skill_plugin_config_reads_pin_and_unload(tmp_path: Path):
-    from mas.ctl.session.bootstrap import _resolve_skill_plugin_config
+def testresolve_skill_plugin_config_reads_pin_and_unload(tmp_path: Path):
+    from mas.ctl.session.bootstrap import resolve_skill_plugin_config
 
     manifest = {"spec": {"context_sources": [{"native": {"pin_activated": False, "allow_unload": True}}]}}
-    cfg = _resolve_skill_plugin_config(manifest, default_base_dir=tmp_path)
+    cfg = resolve_skill_plugin_config(manifest, default_base_dir=tmp_path)
     assert cfg.pin_activated is False
     assert cfg.allow_unload is True
 

@@ -156,6 +156,8 @@ def apply_sampling_payload(
         if key in ("max_tokens", "max_completion_tokens"):
             continue
         if info is not None:
+            if not info.supports(key):
+                continue
             value = info.clamp(key, value)
         out[key] = value
     return out

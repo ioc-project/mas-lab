@@ -256,6 +256,7 @@ spec:
         source: https://www.anthropic.com/pricing
         checked_at: "2026-11-18"
       settings:
+        seed: {supported: false}  # the Anthropic API has no seed; a proxy in front of it refuses one
         temperature: {supported: false}
         top_p: {supported: false}
         top_k: {supported: false}
@@ -278,6 +279,7 @@ spec:
         source: https://www.anthropic.com/pricing
         checked_at: "2026-11-18"
       settings:
+        seed: {supported: false}  # the Anthropic API has no seed; a proxy in front of it refuses one
         temperature: {supported: false}
         top_p: {supported: false}
         top_k: {supported: false}
@@ -300,6 +302,7 @@ spec:
         source: https://www.anthropic.com/pricing
         checked_at: "2026-11-18"
       settings:
+        seed: {supported: false}  # the Anthropic API has no seed; a proxy in front of it refuses one
         temperature: {supported: false}
         top_p: {supported: false}
         top_k: {supported: false}
@@ -322,6 +325,7 @@ spec:
         source: https://www.anthropic.com/pricing
         checked_at: "2026-11-18"
       settings:
+        seed: {supported: false}  # the Anthropic API has no seed; a proxy in front of it refuses one
         temperature: {supported: false}
         top_p: {supported: false}
         top_k: {supported: false}
@@ -345,6 +349,7 @@ spec:
         source: https://www.anthropic.com/pricing
         checked_at: "2026-11-18"
       settings:
+        seed: {supported: false}  # the Anthropic API has no seed; a proxy in front of it refuses one
         temperature: {supported: false}
         top_p: {supported: false}
         top_k: {supported: false}
@@ -367,6 +372,7 @@ spec:
         source: https://www.anthropic.com/pricing
         checked_at: "2026-11-18"
       settings:
+        seed: {supported: false}  # the Anthropic API has no seed; a proxy in front of it refuses one
         temperature: {supported: false}
         top_p: {supported: false}
         top_k: {supported: false}
@@ -390,6 +396,7 @@ spec:
         source: https://www.anthropic.com/pricing
         checked_at: "2026-11-18"
       settings:
+        seed: {supported: false}  # the Anthropic API has no seed; a proxy in front of it refuses one
         temperature: {supported: false}
         top_p: {supported: false}
         top_k: {supported: false}
@@ -413,6 +420,7 @@ spec:
         source: https://www.anthropic.com/pricing
         checked_at: "2026-11-18"
       settings:
+        seed: {supported: false}  # the Anthropic API has no seed; a proxy in front of it refuses one
         temperature: {supported: false}
         top_p: {supported: false}
         top_k: {supported: false}
@@ -435,6 +443,7 @@ spec:
         source: https://www.anthropic.com/pricing
         checked_at: "2026-11-18"
       settings:
+        seed: {supported: false}  # the Anthropic API has no seed; a proxy in front of it refuses one
         temperature: {supported: false}
         top_p: {supported: false}
         top_k: {supported: false}
@@ -457,6 +466,7 @@ spec:
         source: https://www.anthropic.com/pricing
         checked_at: "2026-11-18"
       settings:
+        seed: {supported: false}  # the Anthropic API has no seed; a proxy in front of it refuses one
         prompt_cache_breakpoints: {supported: true}
         prompt_cache_retention: {supported: true, enum: [in_memory, 5m, 24h, 1h]}
 
@@ -476,6 +486,7 @@ spec:
         source: https://www.anthropic.com/pricing
         checked_at: "2026-11-18"
       settings:
+        seed: {supported: false}  # the Anthropic API has no seed; a proxy in front of it refuses one
         prompt_cache_breakpoints: {supported: true}
         prompt_cache_retention: {supported: true, enum: [in_memory, 5m, 24h, 1h]}
 
@@ -495,6 +506,7 @@ spec:
         source: https://www.anthropic.com/pricing
         checked_at: "2026-11-18"
       settings:
+        seed: {supported: false}  # the Anthropic API has no seed; a proxy in front of it refuses one
         prompt_cache_breakpoints: {supported: true}
         prompt_cache_retention: {supported: true, enum: [in_memory, 5m, 24h, 1h]}
 

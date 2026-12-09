@@ -15,6 +15,7 @@ from typing import Any
 from mas.ctl.adapters.memory_seed import MemorySeed, MemorySeedLoader, apply_memory_seeds
 from mas.ctl.benchmark.runner_dispatch import is_oasf_document, manifest_kind, mas_manifest_path
 from mas.ctl.cli.obs_flags import resolve_observability_config
+from mas.ctl.compile import fill_agent_defaults
 from mas.ctl.compose.models import ResolvedInfra
 from mas.ctl.compose.runner import ComposeRequest, compose_run
 from mas.ctl.deployment.runtime_id import DEFAULT_RUNTIME_ID
@@ -545,7 +546,11 @@ class MasBenchRunner:
             pattern_plugin_id = resolve_entry_pattern_plugin_id(compose, entry, entry_manifest=entry_manifest)
             instance, store = instantiate_runtime(
                 InstantiationOptions(
-                    agent_manifest=entry_manifest,
+                    agent_manifest=fill_agent_defaults(
+                        entry_manifest,
+                        manifest_dir=entry_manifest_path.parent,
+                        resolved_infra=compose.resolved_infra,
+                    ),
                     manifest_dir=entry_manifest_path.parent,
                     resolved_infra=compose.resolved_infra or ResolvedInfra(),
                     workspace=WorkspaceConfig.load(workspace_root or resolved_mas_path.parent),
@@ -698,7 +703,9 @@ class MasBenchRunner:
         events_path, obs_cfg = bench_obs_config(output_dir, entry_manifest, entry_manifest_path, flavour=flavour)
         instance, store = instantiate_runtime(
             InstantiationOptions(
-                agent_manifest=entry_manifest,
+                agent_manifest=fill_agent_defaults(
+                    entry_manifest, manifest_dir=entry_manifest_path.parent, resolved_infra=resolved
+                ),
                 manifest_dir=entry_manifest_path.parent,
                 resolved_infra=resolved,
                 workspace=workspace,

@@ -98,8 +98,6 @@ plugins:
     class: SlimAgentComm
     shortcuts:
       - slim
-    attributes:
-      default_enabled: false
   - type: layer
     name: a2a-rpc
     urn: mas.layer.a2a-rpc
@@ -108,7 +106,6 @@ plugins:
     shortcuts:
       - a2a-rpc
     attributes:
-      default_enabled: false
       plus_name: a2a
       row_params: [description, version, skills, card, manifest]
   - type: layer
@@ -119,7 +116,6 @@ plugins:
     shortcuts:
       - http
     attributes:
-      default_enabled: false
       role: transport
       call_kinds: [send, llm, tool]
   - type: webserver

@@ -14,7 +14,7 @@ This page lists every tool a system plugin advertises. A *system plugin* is a ru
 | [`run_skill_script`](#run_skill_script) | `library-skills` | implicit (skill `scripts/`, `auto_inject`) or declared | `run-skill-script` |
 | [`request_human_input`](#request_human_input) | `library-standard` | declared only | — |
 | [`inform_user`](#inform_user) | `library-standard` | declared only | — |
-| [`send`](#send) | `library-standard` | declared only (`default_enabled: false`) | — |
+| [`send`](#send) | `library-standard` | declared only | — |
 | [`pause_session`](#pause_session) | `library-standard` | declared only (`pause_session`); advertised when the session has a control channel | — |
 | [`list_checkpoints`](#pause_session) | `library-standard` | with `pause_session` | — |
 | [`inspect_session`](#pause_session) | `library-standard` | with `pause_session` | — |
@@ -125,7 +125,7 @@ Implementation: `mas.library.standard.plugins.system_tools.inform_user.InformUse
 
 ### `send`
 
-Registered in the standard library with `default_enabled: false`. Naming
+Registered in the standard library. Naming
 `send` in `spec.system_plugins` does not put a tool named `send` in the
 model's list; `list_tools` still returns only `delegate_to_<id>`. A user
 tool named `send` stays that tool. A user tool named `delegate_to_<id>`

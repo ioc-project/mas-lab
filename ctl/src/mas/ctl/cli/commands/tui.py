@@ -91,6 +91,7 @@ def tui_cmd(
     transport_observability: tuple[str, ...] = (),
 ) -> None:
     """Curses chat UI — manifest, overlays, infra, and HITL parity with mas-ctl chat."""
+    from mas.ctl.compile import fill_agent_defaults
     from mas.ctl.env import load_dotenv
     from mas.ctl.overrides import max_tokens_overrides
     from mas.ctl.paths import manifest_cwd, resolve_overlay_path
@@ -184,6 +185,11 @@ def tui_cmd(
             flavour_spec,
             agent_id=agent_id,
             manifest=agent_data,
+        )
+        agent_data = fill_agent_defaults(
+            agent_data,
+            manifest_dir=session.manifest_dir if manifest else None,
+            resolved_infra=resolved_infra,
         )
         obs_cfg = resolve_observability_config(
             events=events,

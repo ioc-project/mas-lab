@@ -153,11 +153,11 @@ A tool that serves several call names overrides `list_tools()` and `call_tool()`
 A system plugin is a syscall the model may call. Register it as type `system_plugin`
 and derive from `mas.runtime.system_plugins.SystemPluginBase`. Implement `tools`
 (what it adds to the model's tool list), `bind` (the state, once per session) and
-`call`; `close`, `snapshot`, `restore`, `claims` and `should_load` have defaults.
+`call`; `close`, `snapshot`, `restore` and `claims` have defaults.
 `InstanceSystemPlugin` covers the common case of one tool object with
-`on_collect_tools` / `on_execute_tool`: implement `make_instance`. Whether a plugin
-loads unnamed is the `default_enabled` attribute of its library row, or its
-`should_load` rule over the agent spec. Import `runtime/tests/system_plugins/conformance.py`
+`on_collect_tools` / `on_execute_tool`: implement `make_instance`. A plugin
+loads only when it is named, in `spec.system_plugins` or in the host's request (the plugin module is imported only then);
+the runtime grants nothing implicitly. Import `runtime/tests/system_plugins/conformance.py`
 in the plugin's tests. Agents grant the plugin in `spec.system_plugins`. See
 [system-plugins.md](../../docs/manifests/system-plugins.md).
 

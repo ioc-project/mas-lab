@@ -171,10 +171,14 @@ def run_agent_turn(
         hitl_responder, hitl_terminal = resolve_hitl_from_manifest(
             current_manifest, session_interactive=False, flavour_spec=flavour_spec
         )
+        from mas.ctl.compile import fill_agent_defaults
+
         instance, _store = instantiate_runtime(
             InstantiationOptions(
                 pattern_plugin_id=pattern,
-                agent_manifest=current_manifest,
+                agent_manifest=fill_agent_defaults(
+                    current_manifest, manifest_dir=base_dir, resolved_infra=resolved_infra
+                ),
                 manifest_dir=base_dir,
                 resolved_infra=resolved_infra,
                 workspace=workspace,

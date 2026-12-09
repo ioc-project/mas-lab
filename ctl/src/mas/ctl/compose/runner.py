@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from mas.ctl.compile import load_overlays, merge_mas_overlays
 from mas.ctl.compose.models import EffectiveBindManifest, ResolvedInfra
 from mas.ctl.compose.pipeline import (
     PlacementPlan,
@@ -19,10 +20,7 @@ from mas.ctl.compose.pipeline import (
 from mas.ctl.compose.placement_validate import validate_placement_strategy
 from mas.ctl.deployment.load import load_deployment, resolve_runtime_id
 from mas.ctl.infra.resolve import resolve_infra_refs
-from mas.ctl.manifest.agency_groups import AgencyGroupError, expand_agency_groups
-from mas.ctl.overlay import accumulate_agent_patches, loaded_agent_patches, merge_overlay, rekey_agent_patches
-from mas.ctl.overrides import apply_cli_overrides, overlay_for_session_agent, overrides_for_root
-from mas.ctl.session.flavour_control import is_control_document
+from mas.ctl.overrides import overrides_for_root
 from mas.ctl.validate import validate_file, validation_enabled
 from mas.ctl.workspace.config import (
     UserConfig,
@@ -153,39 +151,12 @@ def compose_run(req: ComposeRequest) -> ComposeResult:
         return doc
 
     mas = load_mapping(req.manifest)
-    agent_patches: dict[str, dict] = {}
-    for ov_path in req.overlay_paths:
-        overlay = load_mapping(ov_path)
-        if is_control_document(overlay):
-            if req.validate and validation_enabled():
-                validate_file(ov_path, kind="control").raise_if_failed()
-            continue
-        if req.validate and validation_enabled():
-            validate_file(ov_path, kind="overlay").raise_if_failed()
-        mas = merge_overlay(mas, overlay)
-        agent_patches = accumulate_agent_patches(agent_patches, loaded_agent_patches(overlay, mas))
-    if req.overrides:
-        bare_agent = overrides_for_root(req.overrides, "agent")
-        if bare_agent:
-            raise ValueError(
-                f"{bare_agent[0]!r} addresses a standalone agent; a MAS session has several. Use .mas.agent[id].spec…"
-            )
-        mas_overrides = overrides_for_root(req.overrides, "mas")
-        if mas_overrides:
-            mas = apply_cli_overrides(mas, mas_overrides, root="mas")
-            if req.validate and validation_enabled():
-                from mas.ctl.validate import validate_data
-
-                validate_data(mas, source="CLI overrides", kind="mas").raise_if_failed()
-        for source in overrides_for_root(req.overrides, "agent", parent="mas"):
-            overlay = overlay_for_session_agent(source)
-            mas = merge_overlay(mas, overlay)
-            agent_patches = accumulate_agent_patches(agent_patches, loaded_agent_patches(overlay, mas))
-    try:
-        mas = expand_agency_groups(mas)
-    except AgencyGroupError as exc:
-        raise ValueError(str(exc)) from exc
-    agent_patches = rekey_agent_patches(agent_patches, mas)
+    mas, agent_patches = merge_mas_overlays(
+        mas,
+        load_overlays(req.overlay_paths, validate=req.validate, load=load_mapping),
+        req.overrides,
+        validate=req.validate,
+    )
     if req.validate and validation_enabled():
         from mas.ctl.validate.deprecations import collect_workflow_deprecations
 

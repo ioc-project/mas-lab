@@ -598,26 +598,21 @@ class ReceiveHost(Stateful):
                 return False
         return self.counts.pending == 0
 
-    def wait_quiet(self, timeout_s: float = 30.0) -> bool:
-        """Drain ``inbox``/``hybrid`` workers. On-delegation leftover inform does not hold the run."""
+    def wait_quiet(self) -> bool:
+        """Drain ``inbox``/``hybrid`` workers: return when every worker is idle and nothing is pending.
+
+        There is no time limit; the run's own timeout bounds a run that never goes idle.
+        On-delegation leftover inform does not hold the run."""
         if not self._async_agents():
             if self.quiet():
                 self._mark_quiet()
             self.raise_unrecovered()
             return True
-        deadline = time.monotonic() + max(0.0, float(timeout_s))
-        while time.monotonic() < deadline:
-            if self._async_idle():
-                self._mark_quiet()
-                self.raise_unrecovered()
-                return True
+        while not self._async_idle():
             time.sleep(0.05)
-        idle = self._async_idle()
-        if idle:
-            self._mark_quiet()
-            self.raise_unrecovered()
-            return True
-        raise AgentCommError("inbox did not drain")
+        self._mark_quiet()
+        self.raise_unrecovered()
+        return True
 
     def raise_unrecovered(self) -> None:
         """A failed inbox turn nobody recovered from (no later turn of that agent worked) fails the run."""

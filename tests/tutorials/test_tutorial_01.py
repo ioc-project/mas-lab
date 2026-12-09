@@ -262,13 +262,14 @@ def _tutorial_agent(*extra_overlays: str) -> dict:
 
 
 def _instantiate(*extra_overlays: str):
+    from mas.ctl.compile import fill_agent_defaults
     from mas.ctl.session.bootstrap import InstantiationOptions, instantiate_runtime
     from overlay_support import load_agent_and_flavour
 
     agent, flavour = load_agent_and_flavour(T01 / "agent.yaml", *[tutorial_file(T01, name) for name in extra_overlays])
     return instantiate_runtime(
         InstantiationOptions(
-            agent_manifest=agent,
+            agent_manifest=fill_agent_defaults(agent, manifest_dir=T01),
             manifest_dir=T01,
             validate_manifests=False,
             engine=stop_engine(),
