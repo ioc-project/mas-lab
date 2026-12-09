@@ -18,6 +18,8 @@ class SendContext:
     reads it. ``message_id`` is the id of the message a layer above fixed, so a resent message keeps it.
     ``session`` is the sender's MAS session; only the link sets it. ``fields`` is the caller's open key/value
     map for the inbox envelope (reserved keys and ``x.<owner>.<name>``); the link drops every other name.
+    ``service`` names the service of the receiving node the message is for, like a port; empty is the default
+    service (the agent). A link that cannot carry a service is refused it before the send.
     """
 
     headers: Mapping[str, str] = field(default_factory=dict)
@@ -29,6 +31,7 @@ class SendContext:
     message_id: str = ""
     session: str = ""
     fields: Mapping[str, str] = field(default_factory=dict)
+    service: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "headers", MappingProxyType(dict(self.headers)))

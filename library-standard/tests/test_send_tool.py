@@ -580,3 +580,30 @@ def test_subagent_spawner_claims_only_its_own_tools() -> None:
     assert spawner.claims("spawn_subagent")
     assert spawner.claims("spawn_subagent", ctx=object())
     assert not spawner.claims("send")
+
+
+async def test_a_service_is_sent_only_over_a_link_that_carries_it() -> None:
+    seen: list[SendContext | None] = []
+
+    class Plain:
+        HONOURED_SEND_INTENTS = frozenset({"task"})
+
+        async def asend(
+            self, target_agent_id: str, task: str, *, context: SendContext | None = None, **_: object
+        ) -> str:
+            seen.append(context)
+            return "ok"
+
+    class WithServices(Plain):
+        def honoured_send_services(self) -> list[str]:
+            return ["concord"]
+
+    refused = await SendTool(comm=Plain(), allowed_peers=["w"]).asend("w", "t", service="concord")  # type: ignore[arg-type]
+    assert refused == "[send] service 'concord' is not supported on this link"
+    assert seen == []
+
+    tool = SendTool(comm=WithServices(), allowed_peers=["w"])  # type: ignore[arg-type]
+    assert (await tool.asend("w", "t", service="concord")) == "ok"
+    assert seen[0] is not None and seen[0].service == "concord"
+    assert (await tool.asend("w", "t")) == "ok"
+    assert seen[1] is not None and seen[1].service == ""

@@ -293,6 +293,7 @@ class A2AClient:
         stream: bool = False,
         session_hook: SessionHook | None = None,
         message_id: str = "",
+        media_type: str = "",
     ) -> dict[str, Any]:
         call_context = self._call_context(headers)
         state = getattr(call_context, "state", None)
@@ -305,6 +306,7 @@ class A2AClient:
                 call_context=call_context,
                 session_hook=session_hook,
                 message_id=message_id,
+                media_type=media_type,
             )
         except BaseException as exc:
             # a card or client kept from before the failure may be stale (the peer restarted, its card changed); a
@@ -359,6 +361,7 @@ class A2AClient:
         call_context: Any = None,
         session_hook: SessionHook | None = None,
         message_id: str = "",
+        media_type: str = "",
     ) -> dict[str, Any]:
         connection = await self._connection()
         if session_hook is not None:
@@ -380,6 +383,8 @@ class A2AClient:
             )
             if message_id:
                 request.message.message_id = message_id
+            for part in request.message.parts:
+                part.media_type = media_type or part.media_type
             if metadata:
                 request.message.metadata.update(metadata)
             chunks: list[Any] = []
@@ -438,11 +443,13 @@ class A2AClient:
         stream: bool = False,
         session_hook: SessionHook | None = None,
         message_id: str = "",
+        media_type: str = "",
     ) -> dict[str, Any]:
         """Send one message; ``headers`` go on this call's HTTP request only, over the constructor's.
 
         ``session_hook`` answers an auth-required task on the task it came from (see ``handshake``).
         ``message_id`` fixes the id of the message, so a layer that resends it after a challenge keeps it.
+        ``media_type`` is the media type of the message's text part (a protocol message, not plain text).
         """
         return await self._sdk_send_message(
             message,
@@ -452,6 +459,7 @@ class A2AClient:
             stream=stream,
             session_hook=session_hook,
             message_id=message_id,
+            media_type=media_type,
         )
 
 

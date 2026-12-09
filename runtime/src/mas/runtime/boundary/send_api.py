@@ -47,6 +47,7 @@ class Call:
     message: str
     intent: str
     ends: bool = False  # this send ends the turn (the end marker); an empty target ends it with no one named
+    service: str = ""  # the service of the receiving node, like a port; empty is the default (the agent)
 
 
 @dataclass(frozen=True)

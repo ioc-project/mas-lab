@@ -186,12 +186,13 @@ class Send(SendBase):
             if self.mode == "marker":
                 return "[send] a task waits for its answer and does not pass the token"
             end = False
+        service = str(arguments.get("service") or "").strip()
         target = str(arguments.get("to") or "").strip()
         if not target:  # a point-to-point view: the socket is bound to its one address
-            return Call(ONLY, str(message or "").strip(), intent, end)
+            return Call(ONLY, str(message or "").strip(), intent, end, service)
         if not self.selects(target):
             return f"[send] {target!r} is not an address this send API offers"
-        return Call(target, str(message or "").strip(), intent, end)
+        return Call(target, str(message or "").strip(), intent, end, service)
 
 
 class SendTo(SendBase):

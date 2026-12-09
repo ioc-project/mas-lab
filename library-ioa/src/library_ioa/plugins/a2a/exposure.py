@@ -74,6 +74,11 @@ class A2AExposureHandle:
         self.server.close()
 
 
+def _media(value: Any) -> str:
+    """A media type without its parameters, lower case (empty when none)."""
+    return str(value or "").partition(";")[0].strip().lower()
+
+
 class A2AExposure:
     """On-demand A2A web exposure for a manifest-backed agent."""
 
@@ -88,8 +93,12 @@ class A2AExposure:
         endpoint: dict[str, Any] | None = None,
         webserver: WebServerContract | None = None,
         inbound: Callable[[Handler], Handler] | None = None,
+        protocols: dict[str, Callable[[list[str], str, str], str]] | None = None,
     ) -> None:
         self.inbound = inbound
+        # media type -> handler(texts, session_id, caller) -> reply text. A message whose parts carry one of these
+        # types goes to its handler and never starts an agent turn.
+        self.protocols = {_media(name): handler for name, handler in (protocols or {}).items()}
         self.agent_card_enabled = agentCard
         self.host = host
         self.port = port
@@ -172,8 +181,9 @@ class A2AExposure:
                 url=url,
                 grpc_url=grpc_url,
                 capabilities=self.capabilities,
+                media_types=list(self.protocols),
             ),
-            MasLabAgentExecutor(self._adapt_runtime_handler(handler)),
+            MasLabAgentExecutor(self._adapt_runtime_handler(handler, self.protocols)),
             push_config_store=push_config_store,
             push_sender=push_sender,
             admission=self.admission,
@@ -181,7 +191,9 @@ class A2AExposure:
         )
 
     @staticmethod
-    def _adapt_runtime_handler(handler: Callable[..., Any]) -> Callable[..., Any]:
+    def _adapt_runtime_handler(
+        handler: Callable[..., Any], protocols: dict[str, Callable[[list[str], str, str], str]] | None = None
+    ) -> Callable[..., Any]:
         seen: OrderedDict[Any, Any] = OrderedDict()
         lock = threading.Lock()
 
@@ -234,6 +246,16 @@ class A2AExposure:
             if caller:
                 runtime_kwargs["caller"] = caller
             message_id = str(getattr(message, "message_id", "") or "")
+
+            kinds = {_media(part.media_type) for part in getattr(message, "parts", ())}
+            used = kinds & set(protocols or ())
+            if used:
+                if kinds != used or len(used) != 1:
+                    raise ValueError("a message carries one protocol media type or plain parts, not both")
+                media = next(iter(used))
+                texts = [part.text for part in message.parts]
+                reply = protocols[media](texts, session_id, caller)
+                return {"text": reply, "media_type": media, "context_id": session_id}
 
             ran: list[bool] = []
 
