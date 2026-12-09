@@ -956,3 +956,27 @@ def test_a_call_back_into_the_waiting_context_is_declined() -> None:
             host.put(_env(id="1", sender="b", recipient="a", fields={"intent": "task"}), context_id="ctx-1")
         # another context of the same agent is not the one that waits
         assert host.put(_env(id="2", sender="b", recipient="a", fields={"intent": "task"}), context_id="ctx-2") == "hi"
+
+
+def test_a_message_taken_by_a_worker_is_never_in_neither_the_queue_nor_a_turn() -> None:
+    """``async_idle`` is what a run waits on before it closes: a message must leave the queue and enter its turn in one
+    step, else a run that looks at that moment ends with the turn still to run."""
+    from mas.library.standard.plugins.receive_api.inbox import Inbox
+
+    ran: list[str] = []
+    seen: list[bool] = []
+    host = ReceiveHost(SessionTurnMailbox(), plugin=Inbox(merge="per_message"))
+    host.bind("b", "s1", lambda text: ran.append(text) or text)
+    original = host._event
+
+    def event(kind: str, env: Envelope) -> None:
+        if kind == "take":  # the message is out of the queue: its turn must already count
+            seen.append(host.async_idle())
+        original(kind, env)
+
+    host._event = event  # type: ignore[method-assign]
+    host.start_worker("b", "s1")
+    host.put(_env(recipient="b", body="go", fields={"intent": "inform"}))
+    assert host.wait_quiet(timeout_s=5)
+    host.close()
+    assert ran and seen == [False]

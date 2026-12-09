@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Iterator, Mapping
 from typing import Any
 
@@ -25,7 +26,7 @@ from mas.library.standard.lib.comm.message import message_envelope
 from mas.library.standard.lib.comm.receive_host import trace_of
 from mas.library.standard.lib.stack import StackHandle
 from mas.library.standard.lib.stack.handle import RunTurnFn
-from mas.runtime.boundary.agentcomm.protocol import current_session, inbound_send
+from mas.runtime.boundary.agentcomm.protocol import AgentCommError, current_session, inbound_send
 from mas.runtime.boundary.agentcomm.routing import AgentCommRoute
 
 logger = logging.getLogger(__name__)
@@ -130,17 +131,21 @@ class ChainHandles(Mapping[str, StackHandle]):
         """Wait until every async inbox of the session is empty (``inbox``, ``hybrid``); no-op for the rest.
 
         Raises ``AgentCommError`` when they do not empty in time. The run driver calls this before it closes.
-        A turn of one agent may fill another's inbox, so the pass repeats until none was busy.
+        A turn of one agent may fill another's inbox, so the pass repeats until none was busy. A ring of agents
+        takes as many passes as it has turns: the wait is a time (``turn_wait_s``), not a count of passes.
         """
-        for _ in range(8):
+        deadline = time.monotonic() + self.turn_wait_s
+        while True:
             hosts = list(self.hosts.values())
-            idle = all(getattr(host, "quiet", lambda: True)() for host in hosts)
             for host in hosts:  # an idle host still says whether a turn of it failed and nobody recovered
                 waiter = getattr(host, "wait_quiet", None)
                 if callable(waiter):
                     waiter()
-            if idle:
+            # a turn of a host waited for may have filled one already waited for: look at all of them again
+            if all(getattr(host, "async_idle", lambda: True)() for host in hosts):
                 return
+            if time.monotonic() > deadline:
+                raise AgentCommError("inbox did not drain")
 
     def __getitem__(self, name: str) -> StackHandle:
         return self._handles[name]
