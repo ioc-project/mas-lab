@@ -61,7 +61,7 @@ def test_drain_waits_for_every_busy_host_and_repeats_until_all_are_quiet() -> No
             self.busy_for = busy_for
             self.waited = 0
 
-        def quiet(self) -> bool:
+        def async_idle(self) -> bool:
             return self.busy_for <= 0
 
         def wait_quiet(self) -> None:
@@ -72,8 +72,8 @@ def test_drain_waits_for_every_busy_host_and_repeats_until_all_are_quiet() -> No
     a, b = Busy(2), Busy(1)
     handles.hosts.update({"a": a, "b": b})
     handles.drain()
-    # a pass waits on every host, then looks again; the last pass asks idle hosts for a failed turn
-    assert (a.waited, b.waited) == (3, 3)
+    # a pass waits on every host, then looks again, until none is busy
+    assert (a.waited, b.waited) == (2, 2)
 
 
 def test_a_session_with_no_turn_yet_has_no_inbox_to_hand_out() -> None:

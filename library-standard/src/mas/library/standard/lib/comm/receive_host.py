@@ -636,19 +636,24 @@ class ReceiveHost(Stateful):
         if not _wakes_on_enqueue(self.plugin):
             return named_async
         with self._lock:
-            running = {aid for aid, _session in self._inflight}
+            running = {slot[0] for slot in self._inflight}
         known = {aid for aid, _session in self._runs} | set(self._plugins) | running
         known |= {aid for aid, _session in self.mailbox.queue.keys()}
         return (known - named_sync) | named_async
+
+    def async_idle(self) -> bool:
+        """True when no asynchronous inbox of this host holds a message or runs a turn."""
+        return self._async_idle()
 
     def _async_idle(self) -> bool:
         agents = self._async_agents()
         if not agents:
             return True
+        # queue first, then the turns: a message leaves the queue and enters a turn in one step (``_serve_one``)
+        if any(agent_id in agents for agent_id, _session in self.mailbox.queue.keys()):
+            return False
         with self._lock:
-            if any(slot[0] in agents for slot in self._inflight):
-                return False
-        return not any(agent_id in agents for agent_id, _session in self.mailbox.queue.keys())
+            return not any(slot[0] in agents for slot in self._inflight)
 
     def read(self, session: str, agent_id: str, n: int) -> str:
         """Take up to ``n`` waiting messages out for the model, rendered by the agent's plugin."""
@@ -909,17 +914,21 @@ class ReceiveHost(Stateful):
             return False
         # One turn at a time per agent and session (I1): the worker takes the same lock a calling turn holds.
         with self.mailbox.lock(session, agent_id):
-            taken = [item.envelope for item in self.mailbox.queue.remove(session, want, agent_id=agent_id)]
-            batch = [env for env in taken if env is not None]
+            with self._lock:  # out of the queue and into a turn in one step: a drain never sees it in neither
+                taken = [item.envelope for item in self.mailbox.queue.remove(session, want, agent_id=agent_id)]
+                batch = [env for env in taken if env is not None]
+                if batch:
+                    slot = (*key, "")
+                    self._inflight[slot] = self._inflight.get(slot, 0) + 1
             if not batch:
                 return False
             text = plugin.render(tuple(batch))
             if len(text) > MAX_MESSAGE_SIZE:
                 for env in batch:
                     self._refuse(env)
+                self._leave(key)
                 return True
             self._event("take", batch[0])
-            self._enter(key)
             lead = batch[0]
             token = _CALLER_LOOP.set(self._worker_loop)
             try:

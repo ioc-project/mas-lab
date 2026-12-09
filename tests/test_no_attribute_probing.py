@@ -83,7 +83,7 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
     ),
     ("ctl/src/mas/ctl/executor/stacks.py", "ChainHandles.drain", "getattr"): (
         2,
-        "the inbox hosts are whatever the stack built: one without quiet or wait_quiet has nothing to wait for",
+        "the inbox hosts are whatever the stack built: one without async_idle or wait_quiet has nothing to wait for",
     ),
     ("ctl/src/mas/ctl/executor/stacks.py", "ChainHandles.close", "getattr"): (
         1,
