@@ -246,7 +246,7 @@ def resolve_output_limits(
 
 
 def estimate_prompt_tokens(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None) -> int:
-    """Rough prompt size (4 chars per token), used only to keep prompt + budget in the window."""
+    """Rough prompt size (4 chars per token); the output limit, the context trim and the calibration share it."""
     chars = 0
     for message in messages:
         content = message.get("content")
@@ -260,7 +260,8 @@ def estimate_prompt_tokens(messages: list[dict[str, Any]], tools: list[dict[str,
         elif content is not None:
             chars += len(json.dumps(content, default=str))
         for call in message.get("tool_calls") or []:
-            chars += len(json.dumps(call, default=str))
+            function = call.get("function") or {}
+            chars += len(str(function.get("name", ""))) + len(str(function.get("arguments", "")))
     if tools:
         chars += len(json.dumps(tools, default=str))
     return chars // 4 + 4 * len(messages)

@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from typing import Any
 
@@ -13,39 +12,19 @@ from mas.library.standard.lib.context.pinned_history import (
     is_retained_instruction,
     split_pinned_tool_groups,
 )
+from mas.runtime.engine.llm_output_limits import estimate_prompt_tokens, estimate_tool_tokens
+
+__all__ = ["estimate_tokens", "estimate_tool_tokens", "trim_messages_to_budget"]
 
 _log = logging.getLogger(__name__)
 
 
 def _estimate_tokens_lists(*parts: list[dict[str, Any]]) -> int:
-    char_total = 0
-    msg_count = 0
-    for msgs in parts:
-        for m in msgs:
-            msg_count += 1
-            content = m.get("content", "")
-            if isinstance(content, str):
-                char_total += len(content)
-            else:
-                from mas.runtime.contracts.content_types import MEDIA_PART_TOKEN_ESTIMATE, media_parts, text_chars
-
-                char_total += text_chars(content)
-                char_total += MEDIA_PART_TOKEN_ESTIMATE * 4 * len(media_parts(content))
-            for call in m.get("tool_calls") or []:
-                fn = call.get("function") or {}
-                char_total += len(str(fn.get("name", ""))) + len(str(fn.get("arguments", "")))
-    return char_total // 4 + msg_count * 4
+    return estimate_prompt_tokens([m for msgs in parts for m in msgs])
 
 
 def estimate_tokens(messages: list[dict[str, Any]]) -> int:
     return _estimate_tokens_lists(messages)
-
-
-def estimate_tool_tokens(tools: list[dict[str, Any]] | None) -> int:
-    """Estimate the token cost of tool schemas sent outside ``messages[]``."""
-    if not tools:
-        return 0
-    return len(json.dumps(tools, ensure_ascii=False, default=str)) // 4 + 4 * len(tools)
 
 
 def _oldest_group_size(msgs: list[dict[str, Any]]) -> int:
@@ -76,7 +55,13 @@ def trim_messages_to_budget(
     reserve_tokens: int = 0,
     pin_tail: list[dict[str, Any]] | None = None,
     fixed_tokens: int = 0,
+    report: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
+    """Drop the oldest tool-call groups until the prompt fits.
+
+    ``report`` receives ``dropped_messages``, ``budget_tokens`` and ``window_tokens`` when something was dropped.
+    The caller decides whether to log it: this function runs on every model call.
+    """
     if max_tokens <= 0:
         return list(messages) + list(pin_tail or [])
     budget = max(0, max_tokens - max(0, reserve_tokens) - max(0, fixed_tokens))
@@ -113,6 +98,9 @@ def trim_messages_to_budget(
     result.extend(tail)
     result.extend(never_tail)
     result.extend(pinned_tail)
+    dropped = len(messages) + len(pin_tail or []) - len(result)
+    if dropped > 0 and report is not None:
+        report.update(dropped_messages=dropped, budget_tokens=budget, window_tokens=max_tokens)
     over = _estimate_tokens_lists(result)
     if over > budget:
         _log.warning(
