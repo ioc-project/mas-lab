@@ -92,8 +92,15 @@ def model_completion_tokens(
     manifest_or_spec: dict[str, Any] | None,
     *,
     completion_tokens_override: int | None = None,
+    resolved_model: str | None = None,
 ) -> int:
-    """Tokens reserved for the model completion (``models[].max_tokens``)."""
+    """Tokens kept free for the model's answer when counting how much history fits.
+
+    This is a reserve, not the cap sent to the provider. It is the cap when one is set (``completion_tokens_override``,
+    the row's ``max_tokens`` or ``max_completion_tokens``). With no cap the model may answer up to its own maximum,
+    so the reserve is the catalog's maximum output for the model; a model the catalog does not list gets
+    ``DEFAULT_MODEL_MAX_TOKENS``.
+    """
     if completion_tokens_override is not None:
         try:
             value = int(completion_tokens_override)
@@ -102,14 +109,23 @@ def model_completion_tokens(
         if value >= 1:
             return value
 
-    raw = primary_model_binding(manifest_or_spec).get("max_tokens")
-    if raw is None:
-        return DEFAULT_MODEL_MAX_TOKENS
-    try:
-        value = int(raw)
-    except (TypeError, ValueError):
-        return DEFAULT_MODEL_MAX_TOKENS
-    return value if value >= 1 else DEFAULT_MODEL_MAX_TOKENS
+    binding = primary_model_binding(manifest_or_spec)
+    for key in ("max_completion_tokens", "max_tokens"):
+        try:
+            value = int(binding.get(key))
+        except (TypeError, ValueError):
+            continue
+        if value >= 1:
+            return value
+
+    model = str(resolved_model or binding.get("model") or "").strip()
+    if model and model.lower() not in {"any", "default"}:
+        from mas.runtime.engine.llm_model_catalog import default_model_catalog
+
+        info = default_model_catalog().get(model)
+        if info is not None and info.max_output_tokens:
+            return int(info.max_output_tokens)
+    return DEFAULT_MODEL_MAX_TOKENS
 
 
 def explicit_trimmer(manifest_or_spec: dict[str, Any] | None) -> dict[str, Any]:
@@ -151,6 +167,7 @@ def derived_trimmer_params(
     completion = model_completion_tokens(
         manifest_or_spec,
         completion_tokens_override=completion_tokens_override,
+        resolved_model=resolved_model,
     )
     if raw_max is not None:
         try:

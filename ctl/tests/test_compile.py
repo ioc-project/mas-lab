@@ -356,7 +356,7 @@ def test_compile_tutorial_1_stacks_overlays() -> None:
     assert spec["context_manager"]["type"] == "summarising"
     assert spec["context_manager"]["params"]["keep_turns"] == 10
     assert spec["context_manager"]["params"]["hysteresis_ratio"] == 0.1
-    assert "max_tokens" not in spec["context_manager"]["params"]["trimmer"]
+    assert spec["context_manager"]["params"]["trimmer"]["max_tokens"] == spec["models"][0]["context_window"]
     assert spec["context_manager"]["params"]["trimmer"]["safety_margin_ratio"] == 0.1
     assert spec["assembler"]["type"] == "assembler"
     assert spec["communication"]["receive_api"]["type"] == "on-delegation"
@@ -432,3 +432,56 @@ def test_write_compiled_agent_file_and_mas_tree(tmp_path: Path) -> None:
     assert (mas_dir / "agents/schedule-agent/agent.yaml").is_file()
     mas_doc = yaml.safe_load((mas_dir / "mas.yaml").read_text(encoding="utf-8"))
     assert mas_doc["spec"]["agency"]["agents"][0]["ref"] == "agents/moderator/agent.yaml"
+
+
+def _agent(*rows: dict) -> dict:
+    return {"apiVersion": "mas/v1", "kind": "Agent", "metadata": {"name": "a"}, "spec": {"models": list(rows)}}
+
+
+def _compiled_row(row: dict, *, infra=None) -> dict:
+    return fill_agent_defaults(_agent(row), resolved_infra=infra)["spec"]["models"][0]
+
+
+def test_compile_writes_the_limits_a_run_resolves_for_a_concrete_model():
+    row = _compiled_row({"id": "main", "model": "gpt-4o"})
+    assert row["context_window"] == 128000 and row["on_truncation"] == "warn"
+    assert "max_tokens" not in row  # nothing sets a cap: none is written and none is sent
+
+
+def test_compile_takes_what_the_infra_generation_block_sets_for_what_the_row_leaves_out():
+    from mas.ctl.compose.models import ResolvedInfra
+
+    infra = ResolvedInfra(llm_proxy={"generation": {"on_truncation": "escalate", "max_tokens": 900}})
+    row = _compiled_row({"id": "main", "model": "gpt-4o"}, infra=infra)
+    assert row["on_truncation"] == "escalate" and row["max_tokens"] == 900
+    # the row's own value wins over the infra, and is kept as written
+    row = _compiled_row({"id": "main", "model": "gpt-4o", "on_truncation": "error", "max_tokens": 50}, infra=infra)
+    assert row["on_truncation"] == "error" and row["max_tokens"] == 50
+
+
+def test_compile_leaves_an_any_row_and_an_unlisted_window_alone():
+    assert "context_window" not in _compiled_row({"id": "main", "model": "any"})
+    row = _compiled_row({"id": "main", "model": "custom-unlisted-model"})
+    assert "context_window" not in row  # the 128,000 guess is never written as if it were known
+
+
+def test_the_reserve_for_the_answer_follows_the_cap_else_the_model_maximum():
+    def reserve(row: dict) -> int:
+        spec = fill_agent_defaults(_agent(row))["spec"]
+        return spec["context_manager"]["params"]["trimmer"]["reserve_tokens"]
+
+    assert reserve({"id": "main", "model": "gpt-4o", "max_tokens": 700}) == 700
+    assert reserve({"id": "main", "model": "gpt-4o"}) == 16384  # no cap: the model may answer up to its maximum
+    assert reserve({"id": "main", "model": "custom-unlisted-model"}) == 2000
+
+
+def test_compile_does_not_fail_when_a_model_cannot_be_resolved(monkeypatch):
+    """Two proxies claiming one model is reported by the run, not raised by compile: the row is left as written."""
+    from mas.ctl.session import engine_factory
+
+    def _ambiguous(*_args, **_kwargs):
+        raise ValueError("model 'gpt-4o' is claimed by more than one LLMProxy")
+
+    monkeypatch.setattr(engine_factory, "resolve_model_name", _ambiguous)
+    row = _compiled_row({"id": "main", "model": "gpt-4o"})
+    assert row == {"id": "main", "model": "gpt-4o"}
