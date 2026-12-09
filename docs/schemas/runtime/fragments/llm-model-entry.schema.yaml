@@ -50,7 +50,7 @@ properties:
     default: 128000
     description: >
       Model input context size in tokens. History is sized as
-      context_window minus completion reserve (max_tokens, 2000 when unset)
+      context_window minus the answer reserve (the cap when one is set, else the model's maximum output from the catalog, else 2000)
       and any spec.context_manager.params.trimmer.reserve_tokens override.
       A set max_tokens is also lowered per call so prompt + completion
       fits in this window.

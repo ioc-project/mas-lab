@@ -49,6 +49,8 @@ metadata:
 spec:
   models:
   - model: gpt-4o
+    context_window: 128000
+    on_truncation: warn
   description: Answer general knowledge questions.
   context:
     intent: Answer general knowledge questions.
@@ -67,7 +69,8 @@ spec:
       hysteresis_ratio: 0.1
       summarizer: llm
       trimmer:
-        reserve_tokens: 2000
+        max_tokens: 128000
+        reserve_tokens: 16384
         safety_margin_ratio: 0.1
         on_trim: warn
   assembler:
@@ -86,14 +89,14 @@ spec:
 
 | Block | Plugin (default) | Attributes | Docs |
 |-------|-------------------|------------|------|
-| `models[0].context_window` | none | Auto-resolved from the effective model; an unknown model warns and uses `128000` | [agent.md](../manifests/agent.md#spec-fields) · [context-management](context-management.md) |
+| `models[].context_window`, `max_tokens`, `on_truncation` | none, none, `warn` | Written for a row that names a concrete model, from the infra `generation` block, then the model catalog. A row you wrote keeps its value. `context_window` is written only when known (an unlisted model warns at run time and uses `128000`); `max_tokens` only when something sets a cap (none is sent otherwise). A `model: any` row is filled once the model is chosen. | [agent.md](../manifests/agent.md#spec-fields) · [context-management](context-management.md) |
 | `design_pattern` | `react@v1` (registry alias `react`) | `max_steps` (dispatch-loop cap), `max_cot_pass`, `parallel` | [plugin-bindings.md § design_pattern](../manifests/plugin-bindings.md#design_pattern-default-react) |
 | `assembler` | `assembler` (`ContextAssemblerPlugin`) | `emit_segments`, `always_reassemble` — builds `messages[]`; **not** where history policy lives | [plugin-bindings.md § assembler](../manifests/plugin-bindings.md#assembler-default-assembler) · [context-assembly.md](../manifests/context-assembly.md#assembler-required-default) |
 | `communication.receive_api` | `on-delegation` | `when_busy` (`queue`; `tool` accepts only `queue`) | [Inbox](inbox.md) · [plugin-bindings.md](../manifests/plugin-bindings.md) |
 | `context_manager` | `summarising` | `keep_turns`, `hysteresis_ratio`, `summary_threshold`, `archive`, `trimmer.{max_tokens,reserve_tokens,safety_margin_ratio,on_trim}` | [plugin-bindings.md § context_manager](../manifests/plugin-bindings.md#context_manager-default-summarising) · [context-management](context-management.md) |
 | `context_manager.params.summarizer` | `llm` (sub-plugin of `summarising`) | `params.model` omitted → summarizer slot (Agent/MAS/`experiment.models.summarizer`) else agent's primary model. Compile does **not** invent a cheaper summarizer. | [plugin-bindings.md § summarizer](../manifests/plugin-bindings.md#summarizer-sub-plugin-of-summarising) · [summarization.md](../manifests/summarization.md) |
 
-Two model-level defaults are not written into the compiled file, because the same keys can come from the model catalog and from the infra `generation` block, and a value written at compile time would hide them: `on_truncation` (default `warn`: what to do when an answer is cut at the output-token limit; `ignore`, `warn`, `error` or `escalate`, see [agent.md](../manifests/agent.md#output-token-limits)) and the output-token limit itself (`max_tokens`: none unless a model row, overlay, infra or the catalog sets one).
+For a model row that names a concrete model, compile writes the limits the run will use: `context_window`, `on_truncation` (default `warn`: what to do when an answer is cut at the output-token limit; `ignore`, `warn`, `error` or `escalate`, see [agent.md](../manifests/agent.md#output-token-limits)) and, only when something sets one, `max_tokens`. Compile reads the infra `generation` block and the model catalog to fill them, and a value the row already has is never changed. A row with `model: any`, and a context window that no source knows, are left unwritten (the 128,000-token fallback is never written).
 
 Every block is a real registered plugin. The runtime resolves `type: react@v1`, `type: summarising`, `type: assembler`, `type: on-delegation`, and `type: llm` through the same registry as an explicit choice. No hidden "if omitted, do X in code" branch exists. The default *is* a binding.
 

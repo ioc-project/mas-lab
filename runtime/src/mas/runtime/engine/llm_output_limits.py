@@ -190,7 +190,10 @@ def resolve_output_limits(
     max_tokens_override: int | None = None,
     max_completion_tokens_override: int | None = None,
     env: Mapping[str, str] | None = None,
+    window_fallback: bool = True,
 ) -> OutputLimits:
+    """The limits a model call runs with. ``window_fallback=False`` leaves an unknown context window as ``None``
+    (no guess, no log): ``mas-ctl compile`` writes only what is known."""
     from mas.runtime.engine.llm_model_catalog import default_model_catalog
     from mas.runtime.engine.llm_request import resolve_model_context
 
@@ -239,7 +242,7 @@ def resolve_output_limits(
         generation.get("context_window"),
         info.context_window if info is not None else None,
     )
-    if window is None:
+    if window is None and window_fallback:
         window = warn_window_fallback(name)
     return OutputLimits(
         max_tokens=values["max_tokens"],

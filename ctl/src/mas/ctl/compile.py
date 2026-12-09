@@ -120,6 +120,7 @@ def fill_agent_defaults(
     dp_params.setdefault("parallel", kernel_defaults.parallel_tool_calls)
 
     _fill_models(spec)
+    _fill_model_limits(spec, resolved_infra)
 
     from mas.library.standard.lib.context.compaction import apply_working_memory_compaction
     from mas.library.standard.lib.context.history_budget import fill_context_manager_defaults
@@ -156,6 +157,56 @@ def fill_agent_defaults(
     fill_system_plugins(out, skills_dir=dirs.skills_dir, auto_inject_scripts=dirs.skill_cfg.auto_inject_scripts)
 
     return out
+
+
+def _fill_model_limits(spec: dict[str, Any], infra: Any) -> None:
+    """Write, in each model row that names a concrete model, the limits the run will resolve for it.
+
+    A row key a user wrote is kept. The others are filled from the same sources the engine reads, in its order:
+    the infra ``generation`` block, then the model catalog, then the defaults. ``context_window`` is written only
+    when known (a catalog or infra value), never the 128,000-token guess; an output-token cap only when something
+    sets one. A row with ``model: any`` is left alone: the model is chosen later. The environment is not read, so
+    a file never carries a value from the shell that compiled it.
+    """
+    from mas.ctl.session.engine_factory import UnresolvedModelError, resolve_model_name
+    from mas.runtime.engine.llm_output_limits import resolve_output_limits
+
+    generation = ((infra.llm_proxy if infra else {}) or {}).get("generation") or {}
+    for row in spec.get("models") or []:
+        if not isinstance(row, dict) or str(row.get("model") or "").strip() in ("", ANY_MODEL):
+            continue
+        try:
+            name = resolve_model_name({"spec": {"models": [row]}}, infra)
+        except (UnresolvedModelError, ValueError):  # no proxy or two proxies claim it: the run reports that
+            continue
+        limits = resolve_output_limits(
+            {"spec": {"models": [{**row, "model": name}]}},
+            model=name,
+            generation=generation,
+            env={},
+            window_fallback=False,
+        )
+        known = {
+            "context_window": limits.context_window,
+            "max_tokens": limits.max_tokens,
+            "max_completion_tokens": limits.max_completion_tokens,
+        }
+        for key, value in known.items():
+            if value is not None:
+                row.setdefault(key, value)
+        policy = limits.truncation
+        plain = (policy.factor, policy.max_tokens, policy.retries) == (2.0, None, 1)
+        row.setdefault(
+            "on_truncation",
+            policy.action
+            if plain
+            else {
+                "action": policy.action,
+                "factor": policy.factor,
+                "max_tokens": policy.max_tokens,
+                "retries": policy.retries,
+            },
+        )
 
 
 def _fill_models(spec: dict[str, Any]) -> None:

@@ -216,8 +216,12 @@ or proxy-only model names should specify `context_window` on the model binding
 or `generation.context_window` in infra. This keeps startup deterministic and
 avoids an additional credentialed network dependency.
 
-The completion reserve comes from the effective output-token budget, then the
-model binding, then the documented 2,000-token fallback. A user can override
+The answer reserve is room kept free in the window for the model's reply while
+history is sized. It is not the output-token cap sent to the provider (a cap
+exists only when a model row, an overlay, infra `generation` or the catalog
+sets one). The reserve is the cap when there is one; with no cap the model may
+answer up to its own maximum, so it is the catalog's maximum output for that
+model; a model the catalog does not list gets 2,000 tokens. A user can override
 `max_tokens`, `context_window`, and the trimmer settings independently.
 
 ## Safety Margin and Hysteresis
