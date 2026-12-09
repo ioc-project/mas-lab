@@ -62,6 +62,18 @@ class ChainHandles(Mapping[str, StackHandle]):
         self.ingress: dict[str, str] = {}  # request trace -> the user address of the endpoint it came in by
         # agent -> (its controller, its inbox, the turn result) of a turn waiting for a human: the operator answers it
         self.held: dict[str, tuple[Any, Any, Any]] = {}
+        # delegated turns of the run that ended well / badly: a run in which every delegation failed is not a success
+        # (sends may run on several threads, so they count through ``count_delegation``)
+        self.delegations_ok = 0
+        self.delegations_failed = 0
+        self._delegations_guard = threading.Lock()
+
+    def count_delegation(self, ok: bool) -> None:
+        with self._delegations_guard:
+            if ok:
+                self.delegations_ok += 1
+            else:
+                self.delegations_failed += 1
 
     def answer(self, to: str, sender: str, text: str) -> None:
         """The user mailbox: what an agent said to a user (``user`` or ``user:<id>``) from any turn. A plain ``user``

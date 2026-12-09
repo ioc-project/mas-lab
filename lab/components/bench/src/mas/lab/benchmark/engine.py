@@ -45,6 +45,25 @@ class BenchmarkRunOptions:
     # What the demo UI bound for this run: ingest_url, ref, scenario_infra_refs, scenario_overlays.
     demo_ui: dict[str, Any] | None = None
 
+    def load_kwargs(self) -> dict[str, Any]:
+        """The options that decide which experiment is loaded and how many runs it plans."""
+        return {
+            "overrides": self.overrides,
+            "max_runs": self.max_runs,
+            "limit_scenarios": self.limit_scenarios,
+            "scenario_id": self.scenario_id,
+            "dataset_item": self.dataset_item,
+            "plan_file": self.plan_file,
+            "single_run": self.single_run,
+            "flavour_name": self.flavour_name,
+            "controls": self.controls,
+            "infra_name": self.infra_name,
+            "trace_cache_dir": self.trace_cache_dir,
+            "step_overrides": self.step_overrides,
+            "pipeline_attachments": self.pipeline_attachments,
+            "experiment_overlays": self.experiment_overlays,
+        }
+
     @classmethod
     def from_spec(cls, spec: dict[str, Any]) -> "BenchmarkRunOptions":
         """Construct from a controller wire dict (as produced by the CLI ``spec`` mapping)."""

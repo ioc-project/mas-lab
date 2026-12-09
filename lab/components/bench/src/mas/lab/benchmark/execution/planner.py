@@ -60,6 +60,20 @@ def plan_experiment(
     return loaded, plan_loaded(loaded, scheduler=scheduler)
 
 
+def planned_executions(experiment_yaml: Path, options: Any) -> int:
+    """How many executions a run with these ``BenchmarkRunOptions`` plans (a run skips the ones already done).
+
+    Loads and plans with the options the run itself loads and plans with. Raises ``ValueError`` when the
+    experiment does not load or the run would refuse the plan.
+    """
+    from mas.lab.benchmark.schedule.run_batch.load import load_experiment
+
+    loaded = load_experiment(Path(experiment_yaml), **options.load_kwargs())
+    if loaded is None:
+        raise ValueError(f"the experiment {experiment_yaml} did not load (see the log)")
+    return len(plan_loaded(loaded, scheduler=options.scheduler))
+
+
 def scheduler_of(loaded: Any, scheduler: Optional[str] = None) -> str:
     """Scheduler id a plan used: the override, ``schedule.plugin``, or the generator's default."""
     from mas.lab.benchmark.execution.plan import schedule_plan_dict, scheduler_id_for

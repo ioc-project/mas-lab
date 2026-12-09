@@ -372,7 +372,8 @@ def chat_cmd(
         resolved_checkpoint_dir = _opt_dir(checkpoint_dir)
         if resolved_checkpoint_dir is None and checkpoint_policy.storage_path:
             resolved_checkpoint_dir = _opt_dir(checkpoint_policy.storage_path)
-        if resolved_checkpoint_dir is None and (checkpoint_policy.uses_disk() or checkpoint_policy.auto_resume_latest):
+        use_disk = checkpoint_policy.uses_disk() or save_checkpoint or checkpoint_dir is not None
+        if resolved_checkpoint_dir is None and (use_disk or checkpoint_policy.auto_resume_latest):
             checkpoint_anchor = session.manifest_dir or session.original_cwd
             resolved_checkpoint_dir = checkpoint_anchor / ".mas" / "checkpoints"
 
@@ -437,7 +438,7 @@ def chat_cmd(
                     pattern_plugin_id=plugin,
                     memory_seed_path=_opt_file(memory_seed_path),
                     checkpoint_path=load_checkpoint_path,
-                    checkpoint_dir=(resolved_checkpoint_dir if checkpoint_policy.uses_disk() else None),
+                    checkpoint_dir=resolved_checkpoint_dir if use_disk else None,
                     validate_manifests=not no_validate,
                     cache_read_override=cache_read,
                     cache_write_override=cache_write,
@@ -468,10 +469,10 @@ def chat_cmd(
             raise SystemExit(1) from None
 
         if checkpoint_policy.resolved_storage() == "memory":
-            from mas.ctl.adapters.checkpoint import InMemoryCheckpointStore
+            from mas.ctl.adapters.checkpoint import build_checkpoint_store
 
             if load_checkpoint_path is None:
-                store = InMemoryCheckpointStore()
+                store = build_checkpoint_store(checkpoint_policy, None, validate=not no_validate)
                 controller_store = store
             else:
                 controller_store = store

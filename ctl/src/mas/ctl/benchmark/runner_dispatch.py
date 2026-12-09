@@ -69,11 +69,14 @@ def mas_manifest_path(config: dict[str, Any], spec_path: Path) -> Path | None:
     kind = manifest_kind(config)
     if kind == "agent":
         return None
-    if not kind and config.get("_loaded_mas_raw"):  # the runtime dict of a loaded MAS has no kind: the file has
+    if not kind and spec_path.is_file():  # the runtime dict of a loaded manifest has no kind: the file has
         from mas.runtime.secrets import load_checked_document
 
-        if manifest_kind(load_checked_document(spec_path) or {}) in MAS_KINDS:
+        on_disk = manifest_kind(load_checked_document(spec_path) or {})
+        if on_disk in MAS_KINDS:
             return spec_path
+        if on_disk == "agent":
+            return None
     sibling = _sibling_mas(spec_path)
     named_like_mas = spec_path.name.casefold().startswith("mas.")
     if not kind and not named_like_mas and (sibling is None or is_oasf_document(config)):

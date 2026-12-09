@@ -94,3 +94,16 @@ def test_build_checkpoint_store_attaches_hybrid_disk_and_memory_validators(
     assert store.memory.payload_validator is not None
     with pytest.raises(ValueError, match="validation failed"):
         store.save(_BAD_V2, label="bad")
+
+
+@pytest.mark.parametrize("storage", ["disk", "memory", "hybrid"])
+def test_a_store_built_without_validation_saves_a_bad_payload(tmp_path: Path, storage: str) -> None:
+    policy = parse_checkpoint_policy({"mode": "every_turn", "storage": storage})
+    store = build_checkpoint_store(policy, tmp_path, validate=False)
+    store.save(_BAD_V2, label="bad")
+
+
+def test_a_payload_the_store_cannot_write_is_not_validated_into_a_string(tmp_path: Path) -> None:
+    store = JsonCheckpointStore(tmp_path)
+    with pytest.raises(TypeError):
+        store.save({"version": 2, "kernel": {"q": {}, "run": object()}}, label="x")

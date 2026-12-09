@@ -4,7 +4,8 @@
 # Lab 1 / Exp 1.2 — Topology sweep on trip-planner (paper §5.1)
 #
 # Hierarchy: experiment → scenario (topology overlay) → test (dataset item) → run
-#   5 scenarios × 100 tests × 1 run = 500 executions
+#   5 scenarios × 250 tests × 1 run = 1250 executions (`--dry-run` prints the count; each run is a multi-agent
+#   workflow plus LLM-judge scoring, so try `--scenario-id` and `--dataset-item` first)
 #
 # Pipeline levels — each step consumes/produces a named artifact at that level.
 #   run.post          events.jsonl → metrics.json → data.csv

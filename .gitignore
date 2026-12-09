@@ -14,7 +14,7 @@ build/
 **/.mas/
 .env.*.local
 config.yaml
-!lab/src/mas/lab/templates/**/config.yaml
+!**/mas/lab/templates/**/config.yaml
 !docs/tutorials/**/config.yaml
 !labs/**/config.yaml
 !library-samples/sample-workspace/config.yaml

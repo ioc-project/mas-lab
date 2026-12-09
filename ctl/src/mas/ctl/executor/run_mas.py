@@ -364,6 +364,13 @@ def execute_run_mas(
             logger.error("%s", exc)
             if exit_code == 0:
                 exit_code = 1
+        handles = materialized.stack_handles
+        if exit_code == 0 and handles.delegations_failed and not handles.delegations_ok:
+            logger.error(
+                "every delegation failed (%d): no specialist answered, so the run did not do its work",
+                handles.delegations_failed,
+            )
+            exit_code = 1
         for to, _sender, text in materialized.stack_handles.answers:  # what ``reply`` told the users, in order
             display.on_agent(text if to == "user" else f"[{to}] {text}")
         close_observability(controller)

@@ -10,6 +10,36 @@ import click
 from mas.ctl.cli.bind_flags import control_option
 from mas.runtime.secrets.process import child_env
 
+CONFIRM_ABOVE = 500
+
+
+def _asks_before_running() -> bool:
+    """Only a person at a terminal is asked; a script, a CI job or a pipe never blocks on a prompt."""
+    import sys
+
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def _confirm_large_run(spec: dict) -> None:
+    """Ask once before a run that plans more than ``CONFIRM_ABOVE`` executions, counted from the run's own spec."""
+    from mas.lab.benchmark.engine import BenchmarkRunOptions, _is_mas_experiment_yaml
+    from mas.lab.benchmark.execution.planner import planned_executions
+
+    options = BenchmarkRunOptions.from_spec(spec)
+    path = Path(spec["experiment_yaml"])
+    if options.resume or options.benchmark_id or not _is_mas_experiment_yaml(path):
+        return  # a resumed run has its plan already; another schema is refused by the run itself
+    try:
+        total = planned_executions(path, options)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+    if total > CONFIRM_ABOVE:
+        click.confirm(
+            f"This runs up to {total} executions, each one a multi-agent run with judge scoring: at least {total} "
+            "model calls and usually several times that. Continue?",
+            abort=True,
+        )
+
 
 @click.command("run")
 @click.argument("experiment_yaml", type=Path, metavar="EXPERIMENT_YAML")
@@ -69,6 +99,14 @@ from mas.runtime.secrets.process import child_env
     default=None,
     help="Override step-cache directory (CLI > MAS_DATA_CACHE > <output_dir>/.cache). "
     "Use a shared path to reuse computed pipeline outputs after benchmark import.",
+)
+@click.option(
+    "-y",
+    "--yes",
+    "assume_yes",
+    is_flag=True,
+    default=False,
+    help=f"Do not ask before a live run of more than {CONFIRM_ABOVE} executions (only a terminal is asked).",
 )
 @click.option("--force-lock", is_flag=True, default=False, help="Force break existing lock.")
 @click.option(
@@ -182,6 +220,7 @@ def run_cmd(
     experiment_overlays: tuple[str, ...],
     background: bool,
     clean_stale: bool,
+    assume_yes: bool,
 ) -> None:
     """Run a benchmark from an experiment YAML via the controller daemon.
 
@@ -259,6 +298,9 @@ def run_cmd(
     from mas.lab.secret_host import process_settings
 
     spec["secrets"] = (settings := process_settings()) and settings.to_payload()  # the daemon refuses another store
+
+    if not dry_run and not background and not assume_yes and _asks_before_running():
+        _confirm_large_run(spec)
 
     client = ControllerClient()
     client.ensure_running(restart_stale=True)

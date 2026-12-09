@@ -17,6 +17,7 @@ import logging
 
 import click
 import mas.third_party_otel  # noqa: F401
+from mas.ctl.cli.errors import SecretErrorGroup
 from mas.lab.cli.commands import check
 from mas.lab.cli.commands import config as _config_mod
 from mas.lab.cli.commands import dataset as _dataset_mod
@@ -25,7 +26,7 @@ from mas.lab.cli.commands import validate as _validate_mod
 from mas.lab.cli.extensions import register_extension_components
 
 
-@click.group()
+@click.group(cls=SecretErrorGroup)
 @click.option("-v", "--verbose", count=True, default=0, help="Verbosity: -v exchange log, -vv debug, -vvv full")
 @click.option(
     "--secrets-dir",
