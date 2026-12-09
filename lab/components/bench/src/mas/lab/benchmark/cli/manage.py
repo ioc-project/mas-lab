@@ -1,69 +1,66 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
 
-from __future__ import annotations
-
 """Benchmark metadata and migration commands."""
+
+from __future__ import annotations
 
 import logging
 from pathlib import Path
 
-from mas.lab.benchmark.run_manager import BenchmarkRunManager
-
 from mas.lab.benchmark.cli.common import _resolve_run_manager_dir
+from mas.lab.benchmark.run_manager import BenchmarkRunManager
 
 logger = logging.getLogger(__name__)
 
 
 def update_command(args) -> int:
     """Update benchmark metadata (name, tags)."""
-    run_manager = BenchmarkRunManager(
-        benchmarks_root=_resolve_run_manager_dir(getattr(args, "output_dir", None))
-    )
-    
+    run_manager = BenchmarkRunManager(benchmarks_root=_resolve_run_manager_dir(getattr(args, "output_dir", None)))
+
     # Collect updates
     name = getattr(args, "name", None)
     tags = None
     add_tags = None
     remove_tags = None
-    
+
     # Parse tags operations
     if hasattr(args, "tags") and args.tags:
         tags = [t.strip() for t in args.tags.split(",")]
-    
+
     if hasattr(args, "add_tag") and args.add_tag:
         add_tags = [args.add_tag]
-    
+
     if hasattr(args, "remove_tag") and args.remove_tag:
         remove_tags = [args.remove_tag]
-    
+
     # Check if any update requested
     if not any([name, tags, add_tags, remove_tags]):
         logger.error("No updates specified. Use --name, --tags, --add-tag, or --remove-tag")
         return 1
-    
+
     # Update
     success = run_manager.update_metadata(
-        benchmark_id=args.benchmark_id,
+        run=args.run,
         name=name,
         tags=tags,
         add_tags=add_tags,
         remove_tags=remove_tags,
     )
-    
+
     if not success:
         return 1
-    
+
     # Show updated info
-    result = run_manager.get_run(args.benchmark_id)
+    result = run_manager.get_run(args.run)
     if result:
         metadata, run_dir = result
-        print(f"\n✓ Updated benchmark: {metadata.short_id}")
+        print(f"\n✓ Updated benchmark: {run_dir.name}")
         if metadata.name:
             print(f"  Name: {metadata.name}")
         if metadata.tags:
             print(f"  Tags: {', '.join(metadata.tags)}")
-    
+
     return 0
 
 
@@ -75,13 +72,11 @@ def rename_command(args) -> int:
     new location.  Supports ``--dry-run`` to preview the operation without
     touching the filesystem.
     """
-    run_manager = BenchmarkRunManager(
-        benchmarks_root=_resolve_run_manager_dir(getattr(args, "output_dir", None))
-    )
+    run_manager = BenchmarkRunManager(benchmarks_root=_resolve_run_manager_dir(getattr(args, "output_dir", None)))
 
-    result = run_manager.get_run(args.benchmark_id)
+    result = run_manager.get_run(args.run)
     if not result:
-        logger.error(f"Benchmark not found: {args.benchmark_id}")
+        logger.error(f"Benchmark not found: {args.run}")
         return 1
 
     metadata, old_run_dir = result
@@ -118,7 +113,7 @@ def rename_command(args) -> int:
 
     def _repatch(value: str) -> str:
         if value and value.startswith(old_prefix):
-            return new_prefix + value[len(old_prefix):]
+            return new_prefix + value[len(old_prefix) :]
         return value
 
     metadata.run_dir = _repatch(metadata.run_dir)
@@ -128,7 +123,7 @@ def rename_command(args) -> int:
     run_manager.save_metadata(new_run_dir, metadata)
 
     print()
-    print(f"✓ Renamed benchmark {metadata.short_id}")
+    print(f"✓ Renamed benchmark to {new_run_dir.name}")
 
     return 0
 
@@ -140,9 +135,9 @@ def migrate_command(args) -> int:
     optionally replaces the old directory with a symlink so existing
     references keep working.
     """
-    from mas.lab.benchmark.migrate import migrate, default_target
+    from mas.lab.benchmark.migrate import migrate
 
-    source = Path(args.source_dir).expanduser()          # do NOT resolve — preserve symlink for already-done detection
+    source = Path(args.source_dir).expanduser()  # do NOT resolve — preserve symlink for already-done detection
     target = Path(args.target_dir).expanduser() if getattr(args, "target_dir", None) else None
     symlink = not getattr(args, "no_symlink", False)
     dry_run = getattr(args, "dry_run", False)
@@ -171,5 +166,3 @@ def migrate_command(args) -> int:
         print(f"  output_dir: {result.target}")
 
     return 0
-
-

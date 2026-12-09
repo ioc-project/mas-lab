@@ -22,9 +22,8 @@ def register_mas_run(
     """Create or load a metadata.yaml in *output_dir* for MAS run tracking.
 
     For MAS experiments the output_dir is fixed per experiment YAML, so the
-    same metadata.yaml is reused across all runs (stable benchmark_id).
+    same metadata.yaml is reused across all runs (stable folder).
     """
-    import uuid as _uuid
     from datetime import datetime
 
     metadata_path = output_dir / "metadata.yaml"
@@ -42,7 +41,6 @@ def register_mas_run(
 
         experiment_yaml = embed_experiment_sources(experiment_yaml, output_dir)
     metadata = BenchmarkMetadata(
-        benchmark_id=str(_uuid.uuid4()),
         timestamp=datetime.now().isoformat(),
         experiment_name=exp.name,
         experiment_description=getattr(exp, "description", ""),

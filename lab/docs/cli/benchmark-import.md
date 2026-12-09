@@ -34,7 +34,7 @@ See [Sharing benchmarks](../sharing-benchmarks.md).
 | Flag | Meaning |
 | ------ | ------ |
 | `TARBALL` | Positional argument. |
-| `--output-dir` | Directory to restore the benchmark output into (default: labs_root()/benchmarks/<benchmark_id>). |
+| `--output-dir` | Directory to restore the benchmark output into (default: labs_root()/benchmarks/<run folder name>). |
 | `--trace-cache` | Directory to restore trace-cache entries into (default: trace_cache() or MAS_TRACE_CACHE). |
 | `--dry-run` | Show what would be extracted without touching the filesystem. |
 

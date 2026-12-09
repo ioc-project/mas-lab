@@ -27,7 +27,7 @@ def _confirm_large_run(spec: dict) -> None:
 
     options = BenchmarkRunOptions.from_spec(spec)
     path = Path(spec["experiment_yaml"])
-    if options.resume or options.benchmark_id or not _is_mas_experiment_yaml(path):
+    if options.resume or options.run or not _is_mas_experiment_yaml(path):
         return  # a resumed run has its plan already; another schema is refused by the run itself
     try:
         total = planned_executions(path, options)
@@ -66,7 +66,13 @@ def _confirm_large_run(spec: dict) -> None:
     hidden=True,
     help="(Deprecated) Resume an interrupted run — default behaviour now.",
 )
-@click.option("--benchmark-id", default=None, help="Specific benchmark ID to resume.")
+@click.option(
+    "--run",
+    "run",
+    default=None,
+    metavar="RUN",
+    help="Resume this run: its folder name under the labs root, or its path.",
+)
 @click.option("--progress/--no-progress", default=True, show_default=True, help="Show real-time progress bar.")
 @click.option(
     "--dry-run", is_flag=True, default=False, help="Validate config and show what would be executed without running."
@@ -196,7 +202,7 @@ def run_cmd(
     experiment_yaml: Path,
     force: bool,
     resume: bool,
-    benchmark_id: str | None,
+    run: str | None,
     overrides: tuple[str, ...],
     progress: bool,
     dry_run: bool,
@@ -271,7 +277,7 @@ def run_cmd(
         "progress": progress,
         "resume": resume,
         "force": force,
-        "benchmark_id": benchmark_id,
+        "run": run,
         "dry_run": dry_run,
         "max_runs": max_runs,
         "limit_scenarios": limit_scenarios,

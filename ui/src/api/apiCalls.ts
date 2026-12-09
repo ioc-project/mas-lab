@@ -957,9 +957,9 @@ export function useRuntimeRunners() {
 
 export async function analyzeBenchmark(
   library: string,
-  name: string | { benchmark_id: string },
+  name: string | { run: string },
 ): Promise<JobSubmitResponse> {
-  const item = typeof name === "string" ? name : name.benchmark_id;
+  const item = typeof name === "string" ? name : name.run;
   const started = await startRun({
     scope: toScopeId(library),
     kind: "experiment",

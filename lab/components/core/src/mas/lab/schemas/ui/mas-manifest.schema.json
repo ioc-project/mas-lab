@@ -49,7 +49,7 @@
       "properties": {
         "name": {
           "type": "string",
-          "description": "Unique identifier for the MAS. Used in CLI, benchmark IDs, and directory names."
+          "description": "Unique identifier for the MAS. Used in CLI, benchmark names, and directory names."
         },
         "version": {
           "type": "string",

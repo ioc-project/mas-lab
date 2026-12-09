@@ -22,7 +22,7 @@ Show one step.
 
 | Flag | Meaning |
 |------|------|
-| `BENCHMARK_ID` | Positional argument. |
+| `RUN` | Positional argument: the run folder name under the labs root, or its path. |
 | `STEP_ID` | Positional argument. |
 | `-o`, `--output-dir` | — |
 

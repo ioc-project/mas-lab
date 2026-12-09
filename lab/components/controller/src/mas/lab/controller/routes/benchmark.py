@@ -71,7 +71,7 @@ async def benchmark_analyze(library_name: str, req: BenchmarkAnalyzeRequest):
     lib_dir = deps.get_library_path(library_name)
     if req.experiment_yaml and not is_relative_name(req.experiment_yaml):
         raise HTTPException(status_code=422, detail="experiment_yaml must be a file name relative to the library")
-    cmd = ["mas-lab", "benchmark", "analyze", req.benchmark_id]
+    cmd = ["mas-lab", "benchmark", "analyze", req.run]
     if req.experiment_yaml:
         cmd += ["--experiment-yaml", req.experiment_yaml]
     job = jobs.submit_job(
@@ -88,7 +88,7 @@ async def benchmark_analyze(library_name: str, req: BenchmarkAnalyzeRequest):
 async def benchmark_export(library_name: str, req: BenchmarkExportRequest):
     """Export a benchmark run to a portable .tar.gz archive."""
     lib_dir = deps.get_library_path(library_name)
-    cmd = ["mas-lab", "benchmark", "export", req.benchmark_id]
+    cmd = ["mas-lab", "benchmark", "export", req.run]
     if req.output:
         cmd += ["--output", req.output]
     if not req.include_trace_cache:
@@ -106,15 +106,15 @@ async def benchmark_export(library_name: str, req: BenchmarkExportRequest):
 
 
 @router.get("/api/libraries/{library_name}/benchmark/download", tags=["Libraries"])
-async def benchmark_download(library_name: str, benchmark_id: str):
+async def benchmark_download(library_name: str, run: str):
     """Export and download a benchmark run as a .tar.gz file."""
     import subprocess
 
     lib_dir = deps.get_library_path(library_name)
     tmp_dir = Path(tempfile.mkdtemp())
-    out_path = tmp_dir / f"{benchmark_id}.tar.gz"
+    out_path = tmp_dir / f"{Path(run).name or 'benchmark'}.tar.gz"
 
-    cmd = ["mas-lab", "benchmark", "export", benchmark_id, "--output", str(out_path)]
+    cmd = ["mas-lab", "benchmark", "export", run, "--output", str(out_path)]
     from mas.runtime.secrets.process import child_env
 
     result = subprocess.run(cmd, cwd=lib_dir, capture_output=True, text=True, timeout=120, env=child_env(lab=True))

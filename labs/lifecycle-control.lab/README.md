@@ -29,7 +29,7 @@ mas-lab benchmark run labs/lifecycle-control.lab/02-bit-exactness/experiment.yam
 `experiment.name` is `lifecycle-control`. Results go under `$XDG_DATA_HOME/mas/labs/lifecycle-control/lifecycle-control/`. `mas-lab config` prints the effective data root.
 
 ```bash
-mas-lab benchmark show last plots
+mas-lab benchmark show RUN plots
 ```
 
 ## Claim

@@ -1612,12 +1612,12 @@
             }
           },
           {
-            "name": "benchmark_id",
+            "name": "run",
             "in": "query",
             "required": true,
             "schema": {
               "type": "string",
-              "title": "Benchmark Id"
+              "title": "Run"
             }
           }
         ],
@@ -4163,10 +4163,10 @@
     "schemas": {
       "BenchmarkAnalyzeRequest": {
         "properties": {
-          "benchmark_id": {
+          "run": {
             "type": "string",
-            "title": "Benchmark Id",
-            "description": "Benchmark run id (short or full)"
+            "title": "Run",
+            "description": "Run folder name under the labs root, or path of a run folder"
           },
           "experiment_yaml": {
             "anyOf": [
@@ -4191,16 +4191,16 @@
         },
         "type": "object",
         "required": [
-          "benchmark_id"
+          "run"
         ],
         "title": "BenchmarkAnalyzeRequest"
       },
       "BenchmarkExportRequest": {
         "properties": {
-          "benchmark_id": {
+          "run": {
             "type": "string",
-            "title": "Benchmark Id",
-            "description": "Benchmark run id (short, full, last, or latest)"
+            "title": "Run",
+            "description": "Run folder name under the labs root, or path of a run folder"
           },
           "output": {
             "anyOf": [
@@ -4237,7 +4237,7 @@
         },
         "type": "object",
         "required": [
-          "benchmark_id"
+          "run"
         ],
         "title": "BenchmarkExportRequest"
       },

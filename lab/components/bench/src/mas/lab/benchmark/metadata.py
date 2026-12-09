@@ -3,13 +3,11 @@
 """Benchmark run metadata management.
 
 Each benchmark run has:
-- Unique UUID
 - Timestamp
 - Metadata (experiment name, description, status, progress)
-- Storage in $XDG_DATA_HOME/mas/benchmarks/<timestamp>_<uuid>/
+- Storage in its run folder under the labs root (the folder name is the benchmark's name)
 """
 
-import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -46,8 +44,7 @@ _RUN_DIR_FIELDS = ("run_dir", "results_file", "plots_dir")
 class BenchmarkMetadata:
     """Metadata for a benchmark run."""
 
-    # Identification
-    benchmark_id: str  # UUID
+    # Time
     timestamp: str  # ISO 8601 format
 
     # Experiment details
@@ -123,11 +120,9 @@ class BenchmarkMetadata:
         Returns:
             New metadata instance
         """
-        benchmark_id = str(uuid.uuid4())
         timestamp = datetime.now().isoformat()
 
         return cls(
-            benchmark_id=benchmark_id,
             timestamp=timestamp,
             experiment_name=experiment_name,
             experiment_description=experiment_description,
@@ -300,11 +295,6 @@ class BenchmarkMetadata:
             self.duration_seconds = (completed - started).total_seconds()
 
     @property
-    def short_id(self) -> str:
-        """Get short version of UUID (first 8 chars)."""
-        return self.benchmark_id[:8]
-
-    @property
     def completion_rate(self) -> float:
         """Get completion rate (0.0 to 1.0)."""
         if self.total_scenarios == 0:
@@ -360,7 +350,6 @@ class ScenarioResult:
 class BenchmarkState:
     """State of benchmark execution (for resume functionality)."""
 
-    benchmark_id: str
     total_scenarios: int
 
     # Scenarios by status
@@ -415,20 +404,17 @@ class BenchmarkState:
     @classmethod
     def create_new(
         cls,
-        benchmark_id: str,
         scenario_ids: List[str],
     ) -> "BenchmarkState":
         """Create new state with all scenarios pending.
 
         Args:
-            benchmark_id: Benchmark UUID
             scenario_ids: All scenario IDs to execute
 
         Returns:
             New state instance
         """
         return cls(
-            benchmark_id=benchmark_id,
             total_scenarios=len(scenario_ids),
             pending=scenario_ids.copy(),
         )
@@ -455,7 +441,6 @@ class BenchmarkState:
         }
 
         return cls(
-            benchmark_id=data["benchmark_id"],
             total_scenarios=data["total_scenarios"],
             pending=data.get("pending", []),
             completed=completed,
@@ -473,7 +458,6 @@ class BenchmarkState:
         completed_dict = {scenario_id: result.to_dict() for scenario_id, result in self.completed.items()}
 
         data = {
-            "benchmark_id": self.benchmark_id,
             "total_scenarios": self.total_scenarios,
             "pending": self.pending,
             "completed": completed_dict,

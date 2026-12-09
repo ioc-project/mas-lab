@@ -1,14 +1,11 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
 
+"""Benchmark run display formatting."""
+
 from __future__ import annotations
 
 import logging
-
-logger = logging.getLogger(__name__)
-
-"""Benchmark run display formatting."""
-
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -16,6 +13,8 @@ from typing import Optional
 from mas.lab.benchmark.metadata import BenchmarkMetadata, BenchmarkStatus
 from mas.lab.benchmark.run_manager.models import BenchmarkRunInfo
 from mas.lab.benchmark.run_manager.stats import count_cached_runs, read_quality_stats
+
+logger = logging.getLogger(__name__)
 
 
 def format_run_summary(run_info: BenchmarkRunInfo) -> str:
@@ -32,7 +31,7 @@ def format_run_summary(run_info: BenchmarkRunInfo) -> str:
     completion = f"{run_info.completion_rate * 100:.1f}%"
 
     return (
-        f"{emoji} {run_info.short_id} │ {timestamp_str} │ "
+        f"{emoji} {run_info.run_dir.name} │ {timestamp_str} │ "
         f"{run_info.experiment_name[:30]:30s} │ "
         f"{run_info.status.value:11s} │ "
         f"{completion:6s} ({run_info.completed_scenarios}/{run_info.total_scenarios})"
@@ -51,9 +50,8 @@ def format_run_details(
 
     if verbose:
         lines.append("=" * 80)
-        lines.append(f"Benchmark Run: {metadata.benchmark_id}")
+        lines.append(f"Benchmark Run: {run_dir.name}")
         lines.append("=" * 80)
-        lines.append(f"Short ID:     {metadata.short_id}")
         lines.append(f"Timestamp:    {metadata.timestamp}")
         lines.append(f"Status:       {metadata.status.value}")
         if metadata.name:
@@ -68,9 +66,7 @@ def format_run_details(
         lines.append("")
         lines.append("Progress:")
         lines.append(f"  Total:       {metadata.total_scenarios} scenarios")
-        lines.append(
-            f"  Completed:   {metadata.completed_scenarios} ({metadata.completion_rate * 100:.1f}%)"
-        )
+        lines.append(f"  Completed:   {metadata.completed_scenarios} ({metadata.completion_rate * 100:.1f}%)")
         lines.append(f"  Failed:      {metadata.failed_scenarios}")
         lines.append(f"  Success:     {metadata.success_rate * 100:.1f}%")
 
@@ -111,7 +107,7 @@ def format_run_details(
             "interrupted": "⏸️",
         }.get(metadata.status.value, "❓")
 
-        lines.append(f"{status_emoji} {metadata.short_id} - {metadata.status.value}")
+        lines.append(f"{status_emoji} {run_dir.name} - {metadata.status.value}")
         if metadata.name:
             lines.append(f"Name: {metadata.name}")
         if metadata.tags:
@@ -215,7 +211,7 @@ def format_run_details(
                     age_str = f"{age_seconds / 3600:.1f}h ago"
                 lines.append(f"Last update: {age_str}")
             except (ValueError, TypeError):
-                logger.debug('suppressed', exc_info=True)
+                logger.debug("suppressed", exc_info=True)
 
         lines.append(f"Output: {run_dir}")
 

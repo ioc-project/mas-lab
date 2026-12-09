@@ -30,7 +30,7 @@ A re-run skips completed **runs** unless you pass `--force`. It re-executes **pi
 ```bash
 mas-lab benchmark run experiment.yaml --progress    # execution + level hooks
 mas-lab benchmark run experiment.yaml --dry-run       # JSON Schema validate + execution plan
-mas-lab benchmark show last                         # inspect the latest run
+mas-lab benchmark show RUN                         # inspect a run (RUN: its folder name under the labs root, or its path)
 mas-lab benchmark pipeline run pipeline.yaml -o DIR # pipeline only
 ```
 

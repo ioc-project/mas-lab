@@ -201,7 +201,7 @@ def test_list_command_uses_output_dir(tmp_path: Path, capsys, monkeypatch) -> No
     assert "orphan" not in out
 
 
-def test_list_yaml_uses_last_run_dir(tmp_path: Path, capsys, monkeypatch) -> None:
+def test_list_yaml_uses_the_newest_run_of_that_experiment(tmp_path: Path, capsys, monkeypatch) -> None:
     yaml_path = tmp_path / "experiment.yaml"
     yaml_path.write_text(
         "experiment:\n  artifacts:\n    fig-fork: plot\n",
@@ -209,10 +209,12 @@ def test_list_yaml_uses_last_run_dir(tmp_path: Path, capsys, monkeypatch) -> Non
     )
     run_dir = tmp_path / "paper-run"
     _write(run_dir / "fig-fork.png")
-    monkeypatch.setattr(
-        "mas.lab.benchmark.cli.artifacts._last_run",
-        lambda: (SimpleNamespace(experiment_yaml_path=str(yaml_path)), run_dir),
-    )
+
+    class _Mgr:
+        def get_last_run_for_experiment(self, path):
+            return SimpleNamespace(experiment_yaml_path=str(yaml_path)), run_dir
+
+    monkeypatch.setattr("mas.lab.benchmark.cli.artifacts._run_manager", lambda: _Mgr())
     rc = artifact_list_command(
         SimpleNamespace(
             target=str(yaml_path),
@@ -241,33 +243,7 @@ def test_list_command_rejects_directory(tmp_path: Path, caplog) -> None:
     assert "not a directory" in caplog.text
 
 
-def test_list_command_uses_last_run(tmp_path: Path, capsys, monkeypatch) -> None:
-    yaml_path = tmp_path / "experiment.yaml"
-    yaml_path.write_text(
-        "experiment:\n  artifacts:\n    fig-fork: plot\n",
-        encoding="utf-8",
-    )
-    run_dir = tmp_path / "paper-run"
-    _write(run_dir / "fig-fork.png")
-    monkeypatch.setattr(
-        "mas.lab.benchmark.cli.artifacts._last_run",
-        lambda: (SimpleNamespace(experiment_yaml_path=str(yaml_path)), run_dir),
-    )
-    rc = artifact_list_command(
-        SimpleNamespace(
-            target="last",
-            artifact_type=None,
-            level=None,
-            verbose=False,
-        )
-    )
-    assert rc == 0
-    out = capsys.readouterr().out
-    assert "fig-fork" in out
-    assert "generated" in out
-
-
-def test_list_command_uses_benchmark_id(tmp_path: Path, capsys, monkeypatch) -> None:
+def test_list_command_resolves_a_run_by_name(tmp_path: Path, capsys, monkeypatch) -> None:
     yaml_path = tmp_path / "experiment.yaml"
     yaml_path.write_text(
         "experiment:\n  artifacts:\n    fig-fork: plot\n",
@@ -277,15 +253,15 @@ def test_list_command_uses_benchmark_id(tmp_path: Path, capsys, monkeypatch) -> 
     _write(run_dir / "fig-fork.png")
 
     class _Mgr:
-        def get_run(self, bid: str):
-            if bid != "abcd1234":
+        def get_run(self, name: str):
+            if name != "paper-run":
                 return None
             return SimpleNamespace(experiment_yaml_path=str(yaml_path)), run_dir
 
     monkeypatch.setattr("mas.lab.benchmark.cli.artifacts._run_manager", _Mgr)
     rc = artifact_list_command(
         SimpleNamespace(
-            target="abcd1234",
+            target="paper-run",
             artifact_type=None,
             level=None,
             verbose=False,
@@ -297,7 +273,7 @@ def test_list_command_uses_benchmark_id(tmp_path: Path, capsys, monkeypatch) -> 
     assert "generated" in out
 
 
-def test_show_artifact_by_id_uses_last_run(tmp_path: Path, capsys, monkeypatch) -> None:
+def test_show_artifact_by_id_looks_in_every_listed_run(tmp_path: Path, capsys, monkeypatch) -> None:
     import hashlib
 
     from mas.lab.benchmark.cli.show import show_artifact_by_id_command
@@ -310,14 +286,10 @@ def test_show_artifact_by_id_uses_last_run(tmp_path: Path, capsys, monkeypatch) 
     png = tmp_path / "fig-fork.png"
     _write(png, b"plot-bytes")
     art_id = hashlib.sha256(png.read_bytes()).hexdigest()[:8]
-    metadata = SimpleNamespace(experiment_yaml_path=str(yaml_path))
 
     class _Mgr:
-        def get_last_run(self):
-            return metadata, tmp_path
-
         def list_runs(self):
-            return []
+            return [SimpleNamespace(experiment_yaml_path=str(yaml_path), run_dir=tmp_path)]
 
     monkeypatch.setattr(
         "mas.lab.benchmark.cli.show.BenchmarkRunManager",

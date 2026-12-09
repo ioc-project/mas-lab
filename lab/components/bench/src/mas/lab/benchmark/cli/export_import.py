@@ -363,10 +363,10 @@ def _collect_source_bundle(experiment_yaml: Path) -> dict[str, Any]:
     }
 
 
-def _default_import_dirname(run_dir_basename: str, short_id: str, experiment_name: str) -> str:
+def _default_import_dirname(run_dir_basename: str, experiment_name: str) -> str:
     if run_dir_basename.lower() not in _GENERIC_RUN_DIR_NAMES:
         return run_dir_basename
-    return f"{short_id}-{_slugify(experiment_name)}"
+    return _slugify(experiment_name)
 
 
 def _load_manifest_from_tarball(tarball: Path) -> dict[str, Any]:
@@ -386,8 +386,8 @@ def _load_manifest_from_tarball(tarball: Path) -> dict[str, Any]:
 
 def _default_hf_path_from_manifest(manifest: dict[str, Any]) -> str:
     experiment = _slugify(str(manifest.get("experiment_name") or "benchmark"))
-    short_id = _slugify(str(manifest.get("short_id") or "run"))
-    return f"benchmarks/{experiment}/{short_id}/bundle.tar.gz"
+    run = _slugify(str(manifest.get("run_dir_basename") or "run"))
+    return f"benchmarks/{experiment}/{run}/bundle.tar.gz"
 
 
 def _require_hf_token(token: str | None = None) -> str:
@@ -484,7 +484,7 @@ def publish_hf_command(args) -> int:
         repo_type="dataset",
         revision=revision,
         create_pr=create_pr,
-        commit_message=f"Upload benchmark archive {manifest.get('short_id', tarball.stem)}",
+        commit_message=f"Upload benchmark archive {manifest.get('run_dir_basename', tarball.stem)}",
     )
     commit_sha = _extract_commit_sha(result)
     if commit_sha:
@@ -577,7 +577,7 @@ def export_command(args) -> int:
             experiments/...                ← experiment directory (pipelines, local YAMLs)
             datasets/...                   ← referenced dataset YAMLs
             apps/...                       ← referenced MAS app tree(s)
-        <benchmark_id>/                    ← benchmark output dir
+        <run folder>/                      ← benchmark output dir
             metadata.yaml
             results.csv
             plots/
@@ -599,31 +599,21 @@ def export_command(args) -> int:
     import json as _json
     import tarfile
 
-    benchmark_id = args.benchmark_id
+    run = args.run
     include_trace_cache = getattr(args, "include_trace_cache", True)
     dry_run = getattr(args, "dry_run", False)
 
     run_manager = BenchmarkRunManager(benchmarks_root=_resolve_run_manager_dir(getattr(args, "output_dir", None)))
 
-    # Handle "last" / "latest" as alias for most-recent run
-    result = None
-    if benchmark_id in ("last", "latest"):
-        result = run_manager.get_last_run()
-        if not result:
-            logger.error("No benchmark runs found.")
-            return 1
-        benchmark_id = result[0].benchmark_id
-
-    if result is None:
-        result = run_manager.get_run(benchmark_id)
-        if not result:
-            # Fallback: match by experiment_name
-            for run_info in run_manager.list_runs():
-                if run_info.experiment_name == benchmark_id:
-                    result = run_manager.get_run(run_info.benchmark_id)
-                    break
+    result = run_manager.get_run(run)
     if not result:
-        logger.error("Benchmark not found: %s", benchmark_id)
+        # Fallback: match by experiment_name
+        for run_info in run_manager.list_runs():
+            if run_info.experiment_name == run:
+                result = run_manager.get_run(str(run_info.run_dir))
+                break
+    if not result:
+        logger.error("Benchmark not found: %s", run)
         return 1
 
     metadata, run_dir = result
@@ -632,10 +622,10 @@ def export_command(args) -> int:
     # Determine output path
     out_path = getattr(args, "output", None)
     if out_path is None:
-        out_path = Path.cwd() / f"{metadata.short_id}.tar.gz"
+        out_path = Path.cwd() / f"{run_dir.name}.tar.gz"
     out_path = Path(out_path).expanduser().resolve()
 
-    print(f"\nExporting benchmark {metadata.short_id} → {out_path}")
+    print(f"\nExporting benchmark {run_dir.name} → {out_path}")
     print(f"  Run dir:  {run_dir}")
 
     source_bundle = _collect_source_bundle(Path(metadata.experiment_yaml_path))
@@ -678,8 +668,6 @@ def export_command(args) -> int:
 
     # Build MANIFEST
     manifest = {
-        "benchmark_id": metadata.benchmark_id,
-        "short_id": metadata.short_id,
         "experiment_name": metadata.experiment_name,
         # "experiment_yaml_path": metadata.experiment_yaml_path,
         "experiment_yaml_archive_path": source_bundle["experiment_yaml_archive_path"],
@@ -821,12 +809,11 @@ def import_command(args) -> int:
         logger.error("%s", exc)
         return 1
 
-    short_id = manifest["short_id"]
     run_dir_basename = manifest["run_dir_basename"]
     has_trace_cache = manifest.get("has_trace_cache", False)
     total_runs = manifest.get("total_runs", len(manifest.get("trace_cache_entry_names", [])))
     tc_entry_names: list[str] = manifest.get("trace_cache_entry_names", [])
-    experiment_name = manifest.get("experiment_name", short_id)
+    experiment_name = manifest.get("experiment_name", run_dir_basename)
     source_entries: list[dict[str, Any]] = manifest.get("source_entries", [])
 
     # Resolve target directories
@@ -838,9 +825,7 @@ def import_command(args) -> int:
     else:
         from mas.lab import paths as _paths
 
-        bench_target = (
-            _paths.benchmark_root() / _default_import_dirname(run_dir_basename, short_id, experiment_name)
-        ).resolve()
+        bench_target = (_paths.benchmark_root() / _default_import_dirname(run_dir_basename, experiment_name)).resolve()
 
     trace_cache_target = _get_trace_cache_dir(explicit=trace_cache_arg)
     source_target = bench_target / "_repro"
@@ -864,7 +849,7 @@ def import_command(args) -> int:
     # Count cached entries BEFORE import
     cached_before = sum(1 for name in tc_entry_names if (trace_cache_target / name).exists())
 
-    print(f"\nImporting benchmark {short_id} from {tarball.name}")
+    print(f"\nImporting benchmark {bench_target.name} from {tarball.name}")
     print(f"  Benchmark dir:  {bench_target}")
     if source_entries:
         print(f"  Source bundle:  {source_target}")
@@ -875,7 +860,7 @@ def import_command(args) -> int:
     if cached_before == 0 and total_runs > 0:
         print("  (to verify from a fresh environment, run first:)")
         print(f"    export {_paths.MAS_DATA_ROOT_ENV}={data_root}")
-        print(f"    mas-lab benchmark show {short_id}")
+        print(f"    mas-lab benchmark show {bench_target}")
     print()
 
     if dry_run:
@@ -1022,8 +1007,8 @@ def import_command(args) -> int:
     # Count cached entries AFTER import
     cached_after = sum(1 for name in tc_entry_names if (trace_cache_target / name).exists())
 
-    print(f"✓ Imported benchmark {short_id} → {bench_target}")
+    print(f"✓ Imported benchmark {bench_target.name} → {bench_target}")
     print(f"  After import  — cache coverage: {cached_after}/{total_runs} runs available")
     print()
-    print(f"  mas-lab benchmark show {short_id}")
+    print(f"  mas-lab benchmark show {bench_target}")
     return 0

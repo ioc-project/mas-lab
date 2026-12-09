@@ -22,7 +22,7 @@ Regenerate plots from existing output.
 
 | Flag | Meaning |
 |------|------|
-| `BENCHMARK_ID` | Positional argument. |
+| `RUN` | Positional argument: the run folder name under the labs root, or its path. |
 | `--experiment-yaml` | Path to experiment.yaml (auto-detected if omitted). |
 | `-o`, `--output-dir` | — |
 

@@ -32,7 +32,7 @@ function formatAnalyzeOutput(stdout: string): string {
 }
 
 export function BenchmarkOps({ library }: BenchmarkOpsProps) {
-  const [benchmarkId, setBenchmarkId] = useState("last");
+  const [runName, setRunName] = useState("");
   const [importFile, setImportFile] = useState<File | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -95,10 +95,10 @@ export function BenchmarkOps({ library }: BenchmarkOpsProps) {
       </Typography>
       <Stack direction={{ xs: "column", md: "row" }} spacing={2} sx={{ mb: 2 }}>
         <InputField
-          label="Benchmark id"
-          placeholder="short id, full id, experiment name, last, or latest"
-          value={benchmarkId}
-          onChange={(e) => setBenchmarkId(e.target.value)}
+          label="Run"
+          placeholder="run folder name (the experiment name) or path"
+          value={runName}
+          onChange={(e) => setRunName(e.target.value)}
         />
       </Stack>
       <Stack
@@ -111,10 +111,10 @@ export function BenchmarkOps({ library }: BenchmarkOpsProps) {
         <Button
           size="small"
           variant="gradient"
-          disabled={busy || !benchmarkId.trim()}
+          disabled={busy || !runName.trim()}
           onClick={() =>
             runJob("Analyze", () =>
-              analyzeBenchmark(library, { benchmark_id: benchmarkId.trim() }),
+              analyzeBenchmark(library, { run: runName.trim() }),
             )
           }
         >

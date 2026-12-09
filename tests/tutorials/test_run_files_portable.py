@@ -3,7 +3,7 @@
 """Files a run writes must not carry the user name or the machine layout of whoever ran it.
 
 The end-to-end test runs tutorial 3's experiment offline (loopback model) and reads every file the run
-wrote: the run output folder, the trace cache, the state folder (``last-run.json``) and the controller
+wrote: the run output folder, the trace cache, the controller
 folder (``daemon.log``). No file may hold the temp folder, the home folder or ``/Users/``. A path that a
 reader opens is written relative to the file that holds it, and read back with one resolver
 (``mas.lab.paths.resolve_trace_path`` for the ``trace_path`` column of ``results.csv``).
@@ -24,7 +24,6 @@ from fake_openai import FakeOpenAI, text
 from mas.lab.benchmark.cache.trace_store import write_run_info
 from mas.lab.benchmark.metadata import BenchmarkMetadata, BenchmarkStatus
 from mas.lab.benchmark.run_manager.manager import BenchmarkRunManager
-from mas.lab.benchmark.run_manager.pointer import last_run_write_path
 from mas.lab.benchmark.schedule.run_batch.prepare import build_scenario_overlay_refs, extract_mas_provenance
 from mas.lab.paths import read_results_rows, recorded_path, resolve_recorded_path, resolve_trace_path
 from tutorial_support import T03, run_cli, tutorial_copy
@@ -164,7 +163,7 @@ def test_a_lab_run_writes_no_host_path(tmp_path, own_controller):
     roots = [tmp_path / name for name in ("data", "cache", "state")] + [controller_dir]
     scanned = [p for root in roots if root.is_dir() for p in root.rglob("*") if p.is_file() and not p.is_socket()]
     names = {p.name for p in scanned}
-    assert {"metadata.yaml", "run_info.json", "results.csv", "last-run.json", "daemon.log"} <= names
+    assert {"metadata.yaml", "run_info.json", "results.csv", "daemon.log"} <= names
     assert {"trajectories.jsonl", "trace_stats.csv"} & names, "the pipeline wrote its outputs"
     leaks = {
         p.name if p.name == "daemon.log" else str(p.relative_to(tmp_path)): needle
@@ -202,9 +201,7 @@ def test_show_last_follows_the_pointer_without_a_host_path(tmp_path, monkeypatch
         monkeypatch.chdir(folder)
         meta = BenchmarkMetadata.create_new("e", "", str(experiment), 1, run_dir)
         meta.to_yaml(run_dir / "metadata.yaml")
-        manager.record_last_run(meta, run_dir)
-        assert str(tmp_path) not in last_run_write_path().read_text()
-        found = manager.get_last_run()
+        found = manager.get_run(str(run_dir))  # a run folder is found by its path, wherever it is
         assert found is not None and found[1] == run_dir
 
 
@@ -226,10 +223,10 @@ def test_an_exported_bundle_holds_no_host_path_and_imports_with_working_trace_pa
         )
     assert ran.returncode == 0, ran.stdout + ran.stderr
     metadata = next((tmp_path / "data" / "mas" / "labs").rglob("metadata.yaml"))
-    bench_id = metadata.read_text().split("benchmark_id:")[1].split()[0]
+    run_folder = str(metadata.parent)
 
     bundle = tmp_path / "bundle.tar.gz"
-    exported = run_cli(["mas-lab", "benchmark", "export", bench_id, "-o", str(bundle)], cwd=work, extra_env=env)
+    exported = run_cli(["mas-lab", "benchmark", "export", run_folder, "-o", str(bundle)], cwd=work, extra_env=env)
     assert exported.returncode == 0, exported.stdout + exported.stderr
     unpacked = tmp_path / "unpacked"
     with tarfile.open(bundle) as archive:

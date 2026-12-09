@@ -46,7 +46,7 @@ With `-b` the command returns immediately and prints the worker id. Follow it wi
 | Flag | Default | Description |
 | ------ | --------- | ------------- |
 | `--force` | off | Start fresh; ignore completed prior runs |
-| `--benchmark-id ID` | — | Resume a specific benchmark by ID |
+| `--run RUN` | — | Resume the run with this folder name (under the labs root) or path |
 | `--progress` / `--no-progress` | progress | Real-time progress bar |
 | `--dry-run` | off | Validate config and print the plan only |
 | `--max-runs N` | from YAML | Override the number of runs per condition (`n_runs`) |
@@ -140,7 +140,7 @@ certificate keys) ends up in the source bundle. See
 
 | Flag | Default | Description |
 | ------ | --------- | ------------- |
-| `-o`, `--output PATH` | `./<short_id>.tar.gz` | Output archive path |
+| `-o`, `--output PATH` | `./<run folder name>.tar.gz` | Output archive path |
 | `--no-trace-cache` | off | Skip referenced trace-cache entries |
 | `--output-dir PATH` | auto | Benchmark runs root to read from |
 | `--trace-cache PATH` | env / default | Trace cache root to read from |
@@ -190,7 +190,7 @@ rather than writing to the default branch. The command prints the commit SHA.
 Default remote path format:
 
 ```text
-benchmarks/<experiment>/<short_id>/bundle.tar.gz
+benchmarks/<experiment>/<run folder name>/bundle.tar.gz
 ```
 
 ### `mas-lab benchmark import-hf PATH_IN_REPO`
@@ -220,12 +220,12 @@ when one resolves and does not require one when none does.
 
 ```bash
 # author
-mas-lab benchmark export last -o run.tar.gz
+mas-lab benchmark export RUN -o run.tar.gz
 shasum -a 256 run.tar.gz                      # keep this digest
 mas-lab benchmark publish-hf run.tar.gz --repo-id ORG/REPO   # prints the commit SHA
 
 # reader
-mas-lab benchmark import-hf benchmarks/<experiment>/<short_id>/bundle.tar.gz \
+mas-lab benchmark import-hf benchmarks/<experiment>/<run folder name>/bundle.tar.gz \
   --repo-id ORG/REPO --revision <commit-sha> --sha256 <digest>
 ```
 

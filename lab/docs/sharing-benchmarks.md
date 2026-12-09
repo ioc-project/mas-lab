@@ -9,7 +9,7 @@ dataset repo, and restored on another machine. Commands:
 [cli-reference.md](cli-reference.md#portable-benchmark-archives).
 
 ```bash
-mas-lab benchmark export last -o run.tar.gz
+mas-lab benchmark export RUN -o run.tar.gz
 mas-lab benchmark publish-hf run.tar.gz --repo-id ORG/REPO
 mas-lab benchmark import-hf PATH_IN_REPO --repo-id ORG/REPO --revision SHA --sha256 DIGEST
 ```
@@ -66,7 +66,7 @@ not stored.
   that).
 - The upload opens a **review PR** by default (`--no-create-pr` commits
   directly to `--revision`, default `main`).
-- The default remote path is `benchmarks/<experiment>/<short_id>/bundle.tar.gz`.
+- The default remote path is `benchmarks/<experiment>/<run folder name>/bundle.tar.gz`.
 - The command prints the resulting commit SHA.
 
 Before making a repo public, review the archive. The allowlist and the

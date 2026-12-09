@@ -89,8 +89,6 @@ def test_import_rejects_escape_in_manifest_path(tmp_path: Path) -> None:
     out_dir = tmp_path / "import-root"
     tarball = tmp_path / "bundle.tar.gz"
     manifest = {
-        "benchmark_id": "demo",
-        "short_id": "demo",
         "experiment_name": "demo",
         "experiment_yaml_path": "/tmp/evil.yaml",
         "experiment_yaml_archive_path": "../../../../tmp/evil.yaml",
@@ -143,7 +141,7 @@ def test_publish_hf_defaults_private_review_branch(monkeypatch, tmp_path: Path) 
     monkeypatch.setattr(
         export_import,
         "_load_manifest_from_tarball",
-        lambda _: {"short_id": "run-1", "experiment_name": "demo"},
+        lambda _: {"run_dir_basename": "run-1", "experiment_name": "demo"},
     )
     monkeypatch.setattr(export_import, "_require_hf_token", lambda token=None: "hf-token")
     monkeypatch.setattr("huggingface_hub.HfApi", FakeHfApi)

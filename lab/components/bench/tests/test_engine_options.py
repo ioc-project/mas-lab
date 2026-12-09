@@ -89,7 +89,7 @@ async def test_run_benchmark_resume_path(monkeypatch, tmp_path: Path) -> None:
     path.write_text("experiment:\n  application:\n    app: demo\n", encoding="utf-8")
 
     async def _fake_resume(**kwargs):
-        assert kwargs["benchmark_id"] == "b1"
+        assert kwargs["run"] == "b1"
         assert kwargs["progress"] is False
         assert kwargs["force_lock"] is True
         return True
@@ -97,7 +97,7 @@ async def test_run_benchmark_resume_path(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(schedule_pkg.resume, "resume_mas_benchmark", _fake_resume)
     ok = await run_benchmark(
         path,
-        options=BenchmarkRunOptions(benchmark_id="b1", progress=False, force_lock=True),
+        options=BenchmarkRunOptions(run="b1", progress=False, force_lock=True),
     )
     assert ok is True
 

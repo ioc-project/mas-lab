@@ -304,10 +304,10 @@ experiment:
 T03=docs/tutorials/03-experiments-and-analysis
 mas-lab benchmark run "$T03/experiment-topology.yaml" --dry-run   # offline: 3 x 1 x 1 = 3 executions
 mas-lab benchmark run "$T03/experiment-topology.yaml"             # live
-mas-lab benchmark show last -v
+mas-lab benchmark show RUN -v
 ```
 
-`benchmark show last -v` prints the latest run's status, scenarios, and per-run details.
+A benchmark is named by its folder name under the labs root (the experiment name), or by the path of its run folder. The live run prints that folder; `mas-lab benchmark list` lists the folder names. `benchmark show RUN -v` prints that run's status, scenarios, and per-run details.
 The dry run prints:
 
 ```text
@@ -337,7 +337,7 @@ The single-agent trajectory shows one lane with every tool call in a serial chai
 `labs/design-space.lab/02-topologies/experiment.yaml` runs five topologies (linear pipeline, parallel, moderator-broker,
 supervised, verifier) over the full dataset. Its pipelines score MCEv1 and plot a grouped comparison with confidence intervals.
 It plans 1250 executions (`--dry-run` prints the count and a lower bound on model calls). Each one runs a multi-agent workflow and then LLM-judge scoring, so the real number of model calls is several times higher. At a terminal, `benchmark run` asks before it starts more than 500 executions, so this lab asks (`--yes` skips the question; a script or CI job is never asked). Run `--dry-run` first, and try `--scenario-id` and `--dataset-item` before the full sweep. The lab's trace cache makes re-runs cheap.
-Regenerate statistics and plots from existing results with `mas-lab benchmark analyze BENCHMARK_ID`.
+Regenerate statistics and plots from existing results with `mas-lab benchmark analyze RUN`.
 
 ```bash
 mas-lab benchmark run labs/design-space.lab/02-topologies/experiment.yaml

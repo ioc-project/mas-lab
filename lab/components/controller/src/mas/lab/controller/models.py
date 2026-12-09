@@ -147,7 +147,7 @@ class BenchmarkRunRequest(BaseModel):
 
 
 class BenchmarkAnalyzeRequest(BaseModel):
-    benchmark_id: str = Field(..., description="Benchmark run id (short or full)")
+    run: str = Field(..., description="Run folder name under the labs root, or path of a run folder")
     experiment_yaml: Optional[str] = Field(
         default=None,
         description="Optional experiment YAML path when auto-detect fails",
@@ -156,7 +156,7 @@ class BenchmarkAnalyzeRequest(BaseModel):
 
 
 class BenchmarkExportRequest(BaseModel):
-    benchmark_id: str = Field(..., description="Benchmark run id (short, full, last, or latest)")
+    run: str = Field(..., description="Run folder name under the labs root, or path of a run folder")
     output: Optional[str] = Field(default=None, description="Output .tar.gz path (default: cwd)")
     include_trace_cache: bool = Field(default=True, description="Pack trace-cache entries")
     dry_run: bool = Field(default=False, description="List archive contents without writing")

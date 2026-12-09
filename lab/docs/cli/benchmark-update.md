@@ -22,7 +22,7 @@ Update benchmark metadata.
 
 | Flag | Meaning |
 |------|------|
-| `BENCHMARK_ID` | Positional argument. |
+| `RUN` | Positional argument: the run folder name under the labs root, or its path. |
 | `--name` | Set benchmark name. |
 | `--tags` | Set tags (comma-separated, replaces all). |
 | `--add-tag` | Add a single tag. |

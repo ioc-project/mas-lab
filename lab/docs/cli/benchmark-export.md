@@ -11,13 +11,13 @@
 ## SYNOPSIS
 
 ```text
-mas-lab benchmark export [OPTIONS] BENCHMARK_ID
+mas-lab benchmark export [OPTIONS] RUN
 ```
 
 ## DESCRIPTION
 
-Pack a benchmark run into a portable `.tar.gz`. `BENCHMARK_ID` accepts a
-benchmark id, a short id, an experiment name, or `last`. The archive contains:
+Pack a benchmark run into a portable `.tar.gz`. `RUN` is the run folder's name under the labs root (the experiment name),
+or the path of a run folder. The archive contains:
 
 - `MANIFEST.json`: import metadata. Every path in it is relative to the
   archive; no local absolute path is stored.
@@ -44,8 +44,8 @@ See [Sharing benchmarks](../sharing-benchmarks.md).
 
 | Flag | Meaning |
 | ------ | ------ |
-| `BENCHMARK_ID` | Positional argument. |
-| `-o`, `--output` | Output .tar.gz path (default: <benchmark_id>.tar.gz in cwd). |
+| `RUN` | Positional argument. |
+| `-o`, `--output` | Output .tar.gz path (default: <run folder name>.tar.gz in cwd). |
 | `--no-trace-cache` | Exclude trace-cache entries from the archive (smaller, not re-runnable). |
 | `--output-dir` | Benchmark runs root (default: auto-detect). |
 | `--trace-cache` | Trace-cache directory to read from (default: $XDG_CACHE_HOME/mas/traces). |

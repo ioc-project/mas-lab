@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 async def resume_mas_benchmark(
     *,
     experiment_yaml: Path,
-    benchmark_id: Optional[str] = None,
+    run: Optional[str] = None,
     progress: bool = True,
     run_manager: Optional[BenchmarkRunManager] = None,
     force_lock: bool = False,
@@ -24,10 +24,10 @@ async def resume_mas_benchmark(
     """Continue a MAS benchmark in *run_dir* — re-runs only missing/empty traces."""
     rm = run_manager or BenchmarkRunManager()
 
-    if benchmark_id:
-        result = rm.get_run(benchmark_id)
+    if run:
+        result = rm.get_run(run)
         if not result:
-            logger.error("Benchmark run not found: %s", benchmark_id)
+            logger.error("Benchmark run not found: %s", run)
             return False
         metadata, run_dir = result
     else:
@@ -38,11 +38,9 @@ async def resume_mas_benchmark(
             return False
         metadata, _state, run_dir = found
 
-    logger.info("Resuming benchmark: %s", metadata.short_id)
+    logger.info("Resuming benchmark: %s", run_dir.name)
     logger.info("  Experiment: %s", metadata.experiment_name)
     logger.info("  Progress: %s/%s scenarios", metadata.completed_scenarios, metadata.total_scenarios)
-
-    rm.record_last_run(metadata, run_dir)
 
     exp_yaml = Path(metadata.experiment_yaml_path)
     if not exp_yaml.exists():

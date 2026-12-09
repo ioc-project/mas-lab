@@ -321,7 +321,7 @@ mas-lab benchmark run labs/lifecycle-control.lab/experiment.yaml --dry-run
 mas-lab benchmark run labs/design-space.lab/01-design-patterns/experiment.yaml \
   --override 'experiment:experiment.dataset.limit=5' \
   --max-runs 1 --progress                        # quick smoke: five items, one run each
-mas-lab benchmark show last plots
+mas-lab benchmark show RUN plots
 ```
 
 Without [go-task](https://taskfile.dev/), run the four experiments one by one:

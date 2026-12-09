@@ -56,7 +56,7 @@ def run_benchmark_sync(
     flavour_name: str = "local",
     controls: Optional[list[str]] = None,
     force: bool = False,
-    benchmark_id: Optional[str] = None,
+    run: Optional[str] = None,
     dry_run: bool = False,
     max_runs: Optional[int] = None,
     limit_scenarios: Optional[int] = None,
@@ -90,8 +90,8 @@ def run_benchmark_sync(
         Runtime flavour (default ``"local"``).
     force:
         Always create a new run, ignoring completed/interrupted prior runs.
-    benchmark_id:
-        Resume a specific run by ID (skips auto-detect).
+    run:
+        Resume a specific run, by folder name under the labs root or by path (skips auto-detect).
     dry_run:
         Validate config and show what would run without executing scenarios.
     max_runs:
@@ -129,7 +129,7 @@ def run_benchmark_sync(
             flavour_name=flavour_name,
             controls=controls or [],
             force=force,
-            benchmark_id=benchmark_id,
+            run=run,
             dry_run=dry_run,
             max_runs=max_runs,
             limit_scenarios=limit_scenarios,

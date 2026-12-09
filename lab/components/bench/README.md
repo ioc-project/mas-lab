@@ -17,7 +17,7 @@ uv pip install -e lab/components/bench      # or this component alone
 mas-lab benchmark run my-experiment.yaml --dry-run    # validate config, show plan
 mas-lab benchmark run my-experiment.yaml --progress   # execute (resumes a prior run)
 mas-lab benchmark follow my-experiment.yaml           # watch progress from a second terminal
-mas-lab benchmark show last                           # inspect results
+mas-lab benchmark show RUN                           # inspect results
 ```
 
 ## Experiment YAML
@@ -79,7 +79,7 @@ mas-lab benchmark run experiment.yaml -o /tmp/results
 | Flag | Default | Description |
 | ------ | --------- | ------------- |
 | `--force` | off | Always create a new run |
-| `--benchmark-id` | - | Resume a specific benchmark by ID |
+| `--run` | - | Resume the run with this folder name (under the labs root) or path |
 | `--progress / --no-progress` | progress | Real-time progress bar |
 | `--dry-run` | off | Validate config + show plan, no execution |
 | `--max-runs` | from YAML `run.n_runs` | Override `n_runs` |
@@ -100,8 +100,8 @@ mas-lab benchmark list --status completed --limit 10 --format markdown
 
 # show: one run, or a section of it
 mas-lab benchmark show <id>
-mas-lab benchmark show last plots          # also: events-trace, otel-traces
-mas-lab benchmark show last --format json
+mas-lab benchmark show RUN plots          # also: events-trace, otel-traces
+mas-lab benchmark show RUN --format json
 
 # follow: poll run_info.json files and stream a tally until all runs finish
 mas-lab benchmark follow experiment.yaml --interval 10
@@ -129,7 +129,7 @@ mas-lab benchmark pipeline run pipeline.yaml
 
 ```bash
 # export: pack output, referenced trace cache, and a minimal source bundle
-mas-lab benchmark export last -o run.tar.gz [--no-trace-cache]
+mas-lab benchmark export RUN -o run.tar.gz [--no-trace-cache]
 
 # import: restore an archive (--dry-run to preview)
 mas-lab benchmark import run.tar.gz --output-dir DIR --trace-cache DIR

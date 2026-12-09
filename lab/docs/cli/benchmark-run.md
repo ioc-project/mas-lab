@@ -26,7 +26,7 @@ Execute an experiment YAML.
 | `--force` | Force a new run even if a previous run exists (Makefile --force semantics). |
 | `--override` | Schema-validated experiment override (repeatable). Applied to experiment.yaml before -x overlays and --pipeline attachments, so an overlay can supersede it. |
 | `--resume` | (Deprecated) Resume an interrupted run — default behaviour now. |
-| `--benchmark-id` | Specific benchmark ID to resume. |
+| `--run` | Resume this run: its folder name under the labs root, or its path. |
 | `--progress`, `--no-progress` | Show real-time progress bar. |
 | `--dry-run` | Validate config and show what would be executed without running. |
 | `--max-runs` | Override n_runs from YAML. |
