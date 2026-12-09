@@ -124,6 +124,11 @@ def _run_result_row(
     }
 
 
+def run_cache_root(policy: str, output_dir: Path, explicit: Optional[Path] = None) -> Path:
+    """Where run entries are read and written: the shared cache, or under the results folder when ``disabled``."""
+    return output_dir / ".uncached" if policy == "disabled" else get_trace_cache_dir(explicit=explicit)
+
+
 def _mirror_result(global_run_dir: Path, run_output_dir: Path) -> None:
     """Copy the cache entry's ``result.json`` into the run folder.
 
@@ -408,7 +413,9 @@ async def _execute_batch(
 
     _v2_settings = pipeline_settings(exp)
     _v2_keys: list = []
-    install_channel(_v2_settings, cache_root=get_trace_cache_dir(explicit=trace_cache_dir))
+    # ``disabled`` neither reads nor writes the shared cache: its entries live in the results folder.
+    _cache_root = run_cache_root(exp.bench_emulation.runtime.cache, output_dir, trace_cache_dir)
+    install_channel(_v2_settings, cache_root=_cache_root)
 
     _v2_plan_keys: list = []
     for _sid, _itm, _ridx in _execution_plan:
@@ -640,7 +647,8 @@ async def _execute_batch(
             infra_info=_infra_info_for(scenario_id),
             environment_digest=_env_digest,
         )
-        _trace_cache = get_trace_cache_dir(explicit=trace_cache_dir)
+        # ``disabled``: no read and no write of the shared cache; the entry lives in the results folder.
+        _trace_cache = _cache_root
         _global_run_dir = _trace_cache / _run_hash
         _cached_events = _global_run_dir / "traces" / "events.jsonl"
 
