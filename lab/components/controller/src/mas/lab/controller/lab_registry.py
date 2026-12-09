@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from mas.ctl.overlay.canvas import overlay_is_layout_only
+from mas.lab.paths import recorded_path
 from mas.runtime import hostenv
 from mas.runtime.agent_defaults import (
     agent_defaults as _agent_defaults,
@@ -752,8 +753,8 @@ class LabRegistry:
     def _log_discovery(self) -> None:
         report = self.discovery_report()
         logger.info(
-            "LabRegistry: workspace_root=%s libraries=%d runtime_apps=%s",
-            report.get("workspace_root"),
+            "LabRegistry: workspace=%s libraries=%d runtime_apps=%s",
+            Path(report["workspace_root"]).name if report.get("workspace_root") else None,
             len(report.get("libraries", [])),
             report.get("runtime_apps"),
         )
@@ -761,8 +762,8 @@ class LabRegistry:
             logger.info(
                 "  library %-20s  %s  [%s]",
                 item["slug"],
-                item["path"],
-                item["source"],
+                recorded_path(item["path"]),
+                item["source"].split(":")[0],
             )
 
     def _iter_experiment_files(self, lib_dir: Path):

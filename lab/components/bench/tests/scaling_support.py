@@ -19,6 +19,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
+from mas.lab.paths import read_results_rows
+
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "scaling_lab"
 WALL_CLOCK_GROUP = "wall-clock"
 _PORTS_FILE = ".ports.json"
@@ -224,8 +226,6 @@ async def run_scaling_lab(
         csv_path = output_dir / "results.csv"
         errors = []
         if csv_path.is_file():
-            import csv
-
             with csv_path.open(encoding="utf-8", newline="") as handle:
                 errors = [row.get("error") or row.get("output") or "" for row in csv.DictReader(handle)]
         raise AssertionError(f"loopback fixture failed (parallel={parallel}, limit={limit}): {errors[:4]}")
@@ -233,9 +233,7 @@ async def run_scaling_lab(
 
 
 def results_rows(output_dir: Path) -> list[dict[str, str]]:
-    csv_path = output_dir / "results.csv"
-    with csv_path.open(encoding="utf-8", newline="") as handle:
-        return list(csv.DictReader(handle))
+    return read_results_rows(output_dir / "results.csv")
 
 
 def _tool_codes(events_path: Path) -> list[str]:

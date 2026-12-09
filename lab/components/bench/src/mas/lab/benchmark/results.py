@@ -1,6 +1,5 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-from __future__ import annotations
 """Structured, API-based access to benchmark output directories.
 
 The benchmark writes results in this layout::
@@ -38,6 +37,8 @@ Example::
     df = exp.collect_dataframe("metrics.json", flatten="session")
 """
 
+from __future__ import annotations
+
 import json
 import re
 from pathlib import Path
@@ -48,14 +49,15 @@ import pandas as pd
 # ── naming conventions ──────────────────────────────────────────────────────
 # Benchmark always creates:  <output_dir>/<scenario>/item<id>/r<n>/
 # These regexes encode that convention once; consumers see clean IDs.
-_RUN_RE  = re.compile(r'^r(\d+)$')         # "r1" → "1"
-_ITEM_RE = re.compile(r'^item(.+)$')        # "itemanalysis-1" → "analysis-1"
+_RUN_RE = re.compile(r"^r(\d+)$")  # "r1" → "1"
+_ITEM_RE = re.compile(r"^item(.+)$")  # "itemanalysis-1" → "analysis-1"
 
 # Reserved entries inside output_dir that are skipped during scenario discovery.
-_SKIP_NAMES = frozenset({"metadata.yaml", "results.csv", "plots", ".benchmark.lock"})
+_SKIP_NAMES = frozenset({"metadata.yaml", "results.csv", "plots", ".benchmark.lock", "_repro"})
 
 
 # ── leaf: one run ────────────────────────────────────────────────────────────
+
 
 class RunView:
     """One execution run (``r1``, ``r2``, …) inside a test item.
@@ -131,6 +133,7 @@ class RunView:
 
 # ── mid: one test item ───────────────────────────────────────────────────────
 
+
 class ItemView:
     """One test item (input case) inside a scenario.
 
@@ -151,11 +154,7 @@ class ItemView:
     @property
     def runs(self) -> List[RunView]:
         """All runs for this item, sorted by run index."""
-        views = [
-            RunView(d)
-            for d in self.path.iterdir()
-            if d.is_dir() and _RUN_RE.match(d.name)
-        ]
+        views = [RunView(d) for d in self.path.iterdir() if d.is_dir() and _RUN_RE.match(d.name)]
         return sorted(views, key=lambda r: int(r.run_id))
 
     def __repr__(self) -> str:
@@ -163,6 +162,7 @@ class ItemView:
 
 
 # ── top: one scenario ────────────────────────────────────────────────────────
+
 
 class ScenarioView:
     """One scenario (configuration variant) inside an experiment output.
@@ -182,11 +182,7 @@ class ScenarioView:
     @property
     def items(self) -> List[ItemView]:
         """All test items for this scenario, sorted by item_id."""
-        views = [
-            ItemView(d)
-            for d in self.path.iterdir()
-            if d.is_dir() and _ITEM_RE.match(d.name)
-        ]
+        views = [ItemView(d) for d in self.path.iterdir() if d.is_dir() and _ITEM_RE.match(d.name)]
         return sorted(views, key=lambda i: i.item_id)
 
     def __repr__(self) -> str:
@@ -194,6 +190,7 @@ class ScenarioView:
 
 
 # ── root: experiment output directory ────────────────────────────────────────
+
 
 class ExperimentResults:
     """Structured access to one experiment's output directory.
@@ -254,6 +251,7 @@ class ExperimentResults:
             Override the default ``labs_root()/`` root.
         """
         from mas.lab.paths import labs_root as _labs_root_fn
+
         root = labs_root or _labs_root_fn()
 
         # flat: labs_root()/<name>/
@@ -268,9 +266,7 @@ class ExperimentResults:
                 if nested.is_dir():
                     return cls(nested)
 
-        raise FileNotFoundError(
-            f"Experiment output {name!r} not found under {root}"
-        )
+        raise FileNotFoundError(f"Experiment output {name!r} not found under {root}")
 
     # ------------------------------------------------------------------ hierarchy
 

@@ -2,8 +2,6 @@
 #  SPDX-License-Identifier: Apache-2.0
 # ruff: noqa: E402
 # fmt: off
-from __future__ import annotations
-
 """PlotMultilevelTrajectoryStep — pipeline step for the multilevel trajectory diagram.
 
 Wraps :class:`~mas.lab.plots.multilevel_trajectory_processor.MultilevelTrajectoryPlotter`
@@ -38,6 +36,8 @@ Example pipeline YAML::
         filename: multilevel-item1
 """
 
+from __future__ import annotations
+
 import logging
 from pathlib import Path
 
@@ -57,7 +57,7 @@ def _discover_primary_trace(ctx) -> str | None:
     ``trace_path`` recorded in the benchmark ``results.csv``; fall back to
     scanning the output tree for a ``traces/events.jsonl``.
     """
-    import csv
+    from mas.lab.paths import read_results_rows
 
     base = getattr(ctx, "output_dir", None)
     if not base:
@@ -66,10 +66,10 @@ def _discover_primary_trace(ctx) -> str | None:
     results = base / "results.csv"
     if results.is_file():
         try:
-            for row in csv.DictReader(results.open(encoding="utf-8")):
-                tp = (row.get("trace_path") or "").strip()
-                if tp and Path(tp).expanduser().is_file():
-                    return str(Path(tp).expanduser())
+            for row in read_results_rows(results):
+                tp = row.get("trace_path", "")
+                if tp and Path(tp).is_file():
+                    return tp
         except Exception:
             pass
     for cand in sorted(base.glob("**/traces/events.jsonl")):

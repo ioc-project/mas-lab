@@ -8,10 +8,8 @@ Extracts from events.jsonl:
 - Per-turn: context segments (memory injections into prompt)
 - Cross-run: trajectory comparison (Letta vs Semantic)
 """
-import csv
+
 import json
-import sys
-from collections import defaultdict
 from pathlib import Path
 
 
@@ -38,10 +36,12 @@ def parse_trace(events_path: str) -> dict:
                 "session_id": (e.get("context") or {}).get("session_id", ""),
             }
         elif kind == "tool_call_start" and current_turn is not None:
-            current_turn["tool_calls"].append({
-                "tool_name": e.get("tool_name", ""),
-                "arguments": e.get("arguments", {}),
-            })
+            current_turn["tool_calls"].append(
+                {
+                    "tool_name": e.get("tool_name", ""),
+                    "arguments": e.get("arguments", {}),
+                }
+            )
         elif kind == "llm_call_start" and current_turn is not None:
             current_turn["llm_calls"] += 1
         elif kind == "processing_call_start" and current_turn is not None:
@@ -65,15 +65,20 @@ def analyze_letta_run(trace: dict) -> dict:
 
     for i, turn in enumerate(turns):
         # Count memory write operations
-        writes = [tc for tc in turn["tool_calls"]
-                  if tc["tool_name"] in ("core_memory_append", "core_memory_replace", "memory_rethink")]
+        writes = [
+            tc
+            for tc in turn["tool_calls"]
+            if tc["tool_name"] in ("core_memory_append", "core_memory_replace", "memory_rethink")
+        ]
         for w in writes:
-            memory_writes.append({
-                "turn": i + 1,
-                "tool": w["tool_name"],
-                "block": w["arguments"].get("label", ""),
-                "content": w["arguments"].get("content", "")[:100],
-            })
+            memory_writes.append(
+                {
+                    "turn": i + 1,
+                    "tool": w["tool_name"],
+                    "block": w["arguments"].get("label", ""),
+                    "content": w["arguments"].get("content", "")[:100],
+                }
+            )
 
         # Check recall accuracy for turns 3-4 (recall questions)
         if i == 2:  # "What is my name and where do I work?"
@@ -89,12 +94,14 @@ def analyze_letta_run(trace: dict) -> dict:
     reasoning_quality = 0.0
     if len(turns) >= 5:
         out = turns[4]["output"].lower()
-        facts_used = sum([
-            "alex" in out,
-            "acme" in out or "mas" in out,
-            "python" in out,
-            "multi-agent" in out or "multi agent" in out,
-        ])
+        facts_used = sum(
+            [
+                "alex" in out,
+                "acme" in out or "mas" in out,
+                "python" in out,
+                "multi-agent" in out or "multi agent" in out,
+            ]
+        )
         reasoning_quality = facts_used / 4.0
 
     return {
@@ -125,12 +132,14 @@ def analyze_semantic_run(trace: dict) -> dict:
     reasoning_quality = 0.0
     if len(turns) >= 5:
         out = turns[4]["output"].lower()
-        facts_used = sum([
-            "alex" in out,
-            "acme" in out or "mas" in out,
-            "python" in out,
-            "multi-agent" in out or "multi agent" in out,
-        ])
+        facts_used = sum(
+            [
+                "alex" in out,
+                "acme" in out or "mas" in out,
+                "python" in out,
+                "multi-agent" in out or "multi agent" in out,
+            ]
+        )
         reasoning_quality = facts_used / 4.0
 
     return {
@@ -143,9 +152,8 @@ def analyze_semantic_run(trace: dict) -> dict:
 
 
 def main():
-    from mas.lab.paths import labs_root
+    from mas.lab.paths import labs_root, read_results_rows
 
-    base = Path(__file__).parent
     prov_root = labs_root() / "tutorials" / "memory-provenance"
     letta_csv = sorted(prov_root.joinpath("letta-native").glob("mas_benchmark_*.csv"))[-1]
     semantic_csv = sorted(prov_root.joinpath("semantic-memory").glob("mas_benchmark_*.csv"))[-1]
@@ -153,16 +161,16 @@ def main():
     # Parse CSVs
     def load_traces(csv_path):
         traces = []
-        with open(csv_path) as f:
-            reader = csv.DictReader(f)
-            for row in reader:
-                trace_path = row["trace_path"]
-                if Path(trace_path).exists():
-                    traces.append({
+        for row in read_results_rows(csv_path):
+            trace_path = row["trace_path"]
+            if Path(trace_path).exists():
+                traces.append(
+                    {
                         "run": int(row["run"]),
                         "trace": parse_trace(trace_path),
                         "elapsed_ms": float(row["elapsed_ms"]),
-                    })
+                    }
+                )
         return traces
 
     letta_traces = load_traces(letta_csv)
@@ -181,7 +189,7 @@ def main():
     print("\n   ### Memory Write Operations")
     for i, r in enumerate(letta_results):
         writes = r["memory_writes"]
-        print(f"   Run {i+1}: {len(writes)} writes → {[w['tool'] for w in writes]}")
+        print(f"   Run {i + 1}: {len(writes)} writes → {[w['tool'] for w in writes]}")
         for w in writes:
             print(f"      [{w['block']}] {w['content']}")
 
@@ -195,7 +203,7 @@ def main():
 
     # Reasoning quality
     rq = [r["reasoning_quality"] for r in letta_results]
-    print(f"\n   ### Reasoning Quality: {sum(rq)/len(rq):.2f} ({rq})")
+    print(f"\n   ### Reasoning Quality: {sum(rq) / len(rq):.2f} ({rq})")
 
     # LLM calls
     lc = [r["total_llm_calls"] for r in letta_results]
@@ -217,7 +225,7 @@ def main():
         print(f"   {q}: {avg:.2f} ({q_scores})")
 
     rq = [r["reasoning_quality"] for r in semantic_results]
-    print(f"\n   ### Reasoning Quality: {sum(rq)/len(rq):.2f} ({rq})")
+    print(f"\n   ### Reasoning Quality: {sum(rq) / len(rq):.2f} ({rq})")
 
     lc = [r["total_llm_calls"] for r in semantic_results]
     tc = [r["total_tool_calls"] for r in semantic_results]

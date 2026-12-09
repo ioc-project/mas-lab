@@ -12,6 +12,7 @@ Rules that keep a first run working, and the test that enforces each one. A chan
 | A run where every delegation fails exits with an error. | `tests/tutorials/test_first_run_regressions.py` |
 | A live `benchmark run` at a terminal asks before more than 500 executions, counted from the run's own options (`--yes` skips the question). The sample lab (1250 executions) asks. | `tests/tutorials/test_first_run_regressions.py` |
 | The host a leaf sends its requests to is logged (shown with `-v`; the line is at INFO). | `tests/tutorials/test_first_run_regressions.py` |
+| Nothing a lab run writes holds a host path or user name: the run output folder, the trace cache, the pipeline step caches, the `last-run.json` pointer, the controller log, and an exported bundle (files, links, manifest, owner names). A path is relative to the file that holds it (`trace_path` in `results.csv` is read with `mas.lab.paths.read_results_rows`), `~/...` under the home folder, else `name#hash`. | `tests/tutorials/test_run_files_portable.py` |
 
 ### Guards for behaviour that was already correct
 

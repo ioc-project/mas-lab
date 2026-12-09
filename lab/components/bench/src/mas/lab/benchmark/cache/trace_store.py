@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -418,7 +419,7 @@ def link_trace_to_cache_entry(
         return
 
     try:
-        traces_link.symlink_to(global_traces)
+        traces_link.symlink_to(os.path.relpath(global_traces.resolve(), run_output_dir.resolve()))
     except OSError:
         logger.debug("symlink to trace cache failed; using .run_ref pointer", exc_info=True)
     (run_output_dir / ".run_ref").write_text(run_hash + "\n")
@@ -591,6 +592,6 @@ def write_run_info(
     elif link.exists():
         return  # real file already there (e.g. historical run) — leave it
     try:
-        link.symlink_to(cache_path)
+        link.symlink_to(os.path.relpath(cache_path.resolve(), run_output_dir.resolve()))
     except OSError:
         pass  # cross-device or unsupported; cache copy still exists

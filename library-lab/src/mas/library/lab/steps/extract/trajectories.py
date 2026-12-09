@@ -1,6 +1,5 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-from __future__ import annotations
 """ExtractTrajectoriesStep — pipeline step that reads benchmark run traces
 and builds ``trajectories.jsonl`` for downstream metric annotation and
 embedding.
@@ -35,10 +34,11 @@ Config keys::
     overwrite: bool re-extract even if run_id already present (default: false)
 """
 
+from __future__ import annotations
+
 import json
 import logging
 from pathlib import Path
-from typing import Any
 
 from mas.lab.benchmark.pipeline import PipelineStep, StepOutput
 from mas.lab.benchmark.pipeline.artifact_paths import resolve_step_input_path
@@ -60,6 +60,7 @@ def _write_agent_logs(trace_path: Path) -> dict[str, int]:
     agents_dir.mkdir(exist_ok=True)
 
     from collections import defaultdict
+
     buckets: dict[str, list[str]] = defaultdict(list)
 
     with open(trace_path, encoding="utf-8") as f:
@@ -104,11 +105,10 @@ class ExtractTrajectoriesStep(PipelineStep):
 
         # --- Load the results CSV(s) ---
         import glob
-        import csv
 
-        csv_path_fixed = resolve_step_input_path(
-            ctx, self.name, self.config, "csv_file", "results.csv"
-        )
+        from mas.lab.paths import read_results_rows
+
+        csv_path_fixed = resolve_step_input_path(ctx, self.name, self.config, "csv_file", "results.csv")
         if csv_path_fixed.exists():
             csv_matches = [str(csv_path_fixed)]
         else:
@@ -119,11 +119,10 @@ class ExtractTrajectoriesStep(PipelineStep):
         # Later rows for the same run_id overwrite earlier ones (most-recent wins).
         rows_by_id: dict[str, dict] = {}
         for csv_path in csv_matches:
-            with open(Path(csv_path), newline="", encoding="utf-8") as f:
-                for row in csv.DictReader(f):
-                    rid = row.get("run_id", "")
-                    if rid:
-                        rows_by_id[rid] = row
+            for row in read_results_rows(Path(csv_path)):
+                rid = row.get("run_id", "")
+                if rid:
+                    rows_by_id[rid] = row
 
         # Fallback: discover orphaned run dirs that have an events.jsonl but no
         # CSV entry (e.g. the process was killed before the CSV was written).
@@ -195,7 +194,7 @@ class ExtractTrajectoriesStep(PipelineStep):
                             if not overwrite:
                                 existing_ids.add(rid)
                     except json.JSONDecodeError:
-                        logger.debug('suppressed', exc_info=True)
+                        logger.debug("suppressed", exc_info=True)
 
         # --- Extract ---
         extracted = 0
@@ -222,10 +221,7 @@ class ExtractTrajectoriesStep(PipelineStep):
 
             trace_path = row.get("trace_path", "")
             target_agents_raw = row.get("target_agents", "")
-            target_agents = (
-                [a.strip() for a in target_agents_raw.split(",") if a.strip()]
-                if target_agents_raw else []
-            )
+            target_agents = [a.strip() for a in target_agents_raw.split(",") if a.strip()] if target_agents_raw else []
 
             run_meta = {
                 "run_id": run_id,
@@ -295,7 +291,10 @@ class ExtractTrajectoriesStep(PipelineStep):
 
         logger.info(
             "Trajectories: extracted=%d skipped=%d  → %s  + %d trajectory.json files",
-            extracted, skipped, traj_path, len(per_run_files),
+            extracted,
+            skipped,
+            traj_path,
+            len(per_run_files),
         )
 
         return StepOutput(

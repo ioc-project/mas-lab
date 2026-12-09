@@ -16,6 +16,7 @@ from typing import Any, Optional
 from mas.lab.benchmark.run_manager import BenchmarkRunManager
 from mas.lab.benchmark.schedule.metadata import register_mas_run
 from mas.lab.benchmark.schedule.run_batch.load import LoadedExperiment
+from mas.lab.paths import recorded_path
 from mas.runtime.package_refs import path_ref_for_anchor
 from mas.runtime.spec.infra_paths import experiment_infra_bundle_path
 
@@ -111,16 +112,12 @@ def setup_output_dir(
 
     _mas_meta = register_mas_run(output_dir, loaded.experiment_yaml, exp)
     _mas_run_manager = BenchmarkRunManager()
-    _mas_run_manager.record_last_run(
-        _mas_meta,
-        output_dir,
-        experiment_yaml=loaded.experiment_yaml,
-    )
-    logger.info("Benchmark ID: %s  (%s)", _mas_meta.short_id, output_dir)
+    _mas_run_manager.record_last_run(_mas_meta, output_dir)
+    logger.info("Benchmark ID: %s  (%s)", _mas_meta.short_id, recorded_path(output_dir))
 
     if force:
         for _child in output_dir.iterdir():
-            if _child.name in ("metadata.yaml", ".cache"):
+            if _child.name in ("metadata.yaml", ".cache", "_repro"):
                 continue
             if _child.is_dir():
                 _shutil.rmtree(_child)
@@ -232,7 +229,7 @@ def resolve_scenario_flavours(
 
 def extract_mas_provenance(loaded: LoadedExperiment) -> tuple[str, str, str]:
     """Extract MAS app provenance from manifest."""
-    from mas.lab.paths import workspace_relative_path
+    from mas.lab.paths import recorded_path
     from mas.lab.workspace import find_workspace_root
 
     exp = loaded.exp
@@ -248,7 +245,7 @@ def extract_mas_provenance(loaded: LoadedExperiment) -> tuple[str, str, str]:
             _mas_meta_doc = _mas_doc.get("metadata", {})
             _mas_app = str(_mas_meta_doc.get("name", ""))
             _mas_app_version = str(_mas_meta_doc.get("version", ""))
-            _mas_ref = workspace_relative_path(exp.mas.manifest, start=ws or loaded.experiment_yaml.parent)
+            _mas_ref = recorded_path(exp.mas.manifest, base=ws)
         except Exception:
             logger.debug("suppressed", exc_info=True)
     return _mas_app, _mas_app_version, _mas_ref
@@ -274,7 +271,7 @@ def build_scenario_overlay_refs(
     loaded_ids: list[str],
 ) -> dict:
     """Build per-scenario overlay refs for run_info."""
-    from mas.lab.paths import workspace_relative_path
+    from mas.lab.paths import recorded_path
     from mas.lab.workspace import find_workspace_root
 
     exp = loaded.exp
@@ -292,12 +289,10 @@ def build_scenario_overlay_refs(
                 configs_dir=configs_dir,
                 experiment_yaml=experiment_yaml,
             )
-            _scenario_overlay_refs[_sid] = workspace_relative_path(_resolved, start=ws or experiment_yaml.parent)
+            _scenario_overlay_refs[_sid] = recorded_path(_resolved, base=ws)
         elif configs_dir:
             _ov_path = configs_dir / f"{_sid}.yaml"
-            _scenario_overlay_refs[_sid] = (
-                workspace_relative_path(_ov_path, start=ws or experiment_yaml.parent) if _ov_path.exists() else ""
-            )
+            _scenario_overlay_refs[_sid] = recorded_path(_ov_path, base=ws) if _ov_path.exists() else ""
     return _scenario_overlay_refs
 
 

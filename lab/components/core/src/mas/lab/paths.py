@@ -34,6 +34,7 @@ Benchmark output layouts (both indexed by ``benchmark list``)
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -395,3 +396,104 @@ def workspace_relative_path(path: str | Path, *, start: Path | None = None) -> s
     except Exception:
         pass
     return raw.replace("\\", "/")
+
+
+def recorded_path(path: str | Path, *, base: Path | None = None) -> str:
+    """Spell *path* for a file a run writes, so the file carries no user name or machine layout.
+
+    Inside *base* (default: the workspace root) it is relative to it; under the home folder it is
+    ``~/...``; anywhere else it is ``<name>#<hash>``, where the hash is of the full path so two files
+    with the same name stay apart. A relative path is returned as given.
+    :func:`resolve_recorded_path` reads the first two forms back.
+    """
+    raw = str(path).strip()
+    if not raw:
+        return ""
+    p = Path(raw).expanduser()
+    if not p.is_absolute():
+        return raw.replace("\\", "/")
+    full = p.resolve()
+    root = base
+    if root is None:
+        from mas.lab.workspace import find_workspace_root
+
+        root = find_workspace_root(full if full.is_dir() else full.parent)
+    for anchor, prefix in ((root, ""), (Path.home(), "~/")):
+        if anchor is None:
+            continue
+        try:
+            rel = full.relative_to(anchor.resolve()).as_posix()
+        except ValueError:
+            continue
+        return rel if prefix == "" else prefix + rel
+    return _name_and_hash(full)
+
+
+def is_unplaced(spelling: str) -> bool:
+    """True for a ``name#hash`` spelling: a path outside the workspace and the home folder."""
+    import re
+
+    return re.fullmatch(r"[^/\\]+#[0-9a-f]{8}", spelling) is not None
+
+
+def _name_and_hash(full: Path) -> str:
+    import hashlib
+
+    return f"{full.name}#{hashlib.sha256(str(full).encode()).hexdigest()[:8]}"
+
+
+def resolve_recorded_path(text: str, *, base: Path | None = None, search: Sequence[Path] = ()) -> Path:
+    """Read back a :func:`recorded_path` spelling.
+
+    ``~/...`` expands, a relative path joins *base*. A ``name#hash`` spelling names a folder that sits
+    outside the workspace and the home folder: when *search* is given it is looked for up to three levels
+    under each root in *search*, and ``FileNotFoundError`` is raised when no folder there has that spelling.
+    """
+    import os
+
+    if search and is_unplaced(text):
+        for root in search:
+            if not root.is_dir():
+                continue
+            for depth in range(4):
+                for candidate in root.glob("/".join(["*"] * depth)) if depth else [root]:
+                    if candidate.is_dir() and _name_and_hash(candidate.resolve()) == text:
+                        return candidate
+        raise FileNotFoundError(f"no folder recorded as {text!r} in the folders searched")
+    p = Path(text).expanduser()
+    return p if p.is_absolute() or base is None else Path(os.path.normpath(base / p))
+
+
+def trace_path_cell(events: str | Path, results_dir: Path) -> str:
+    """The ``trace_path`` cell of a ``results.csv`` in *results_dir*: the events file, relative to that folder."""
+    import os
+
+    if not str(events):
+        return ""
+    return Path(os.path.relpath(Path(events).resolve(), Path(results_dir).resolve())).as_posix()
+
+
+def resolve_trace_path(cell: str, results_dir: Path) -> Path | None:
+    """The events file a ``trace_path`` cell names, or ``None`` for an empty cell.
+
+    The one reader of that column: a cell is relative to the folder of its ``results.csv`` (an
+    absolute cell, from an older run, is returned as it is).
+    """
+    cell = (cell or "").strip()
+    if not cell:
+        return None
+    return (Path(results_dir).resolve() / Path(cell).expanduser()).resolve()
+
+
+def read_results_rows(results_csv: Path) -> list[dict[str, str]]:
+    """Rows of a ``results.csv``, with ``trace_path`` made into the path of the file it names."""
+    import csv
+
+    results_csv = Path(results_csv)
+    with results_csv.open(newline="", encoding="utf-8") as stream:
+        rows = list(csv.DictReader(stream))
+    for row in rows:
+        if "trace_path" in row:
+            events = resolve_trace_path(row["trace_path"], results_csv.parent)
+            row["trace_path"] = str(events) if events is not None else ""
+    return rows

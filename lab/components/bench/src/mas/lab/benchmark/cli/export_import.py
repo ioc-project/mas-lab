@@ -9,12 +9,15 @@ import hashlib
 import logging
 import os
 import re
+import shutil
+import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
 from mas.lab.benchmark.cli.common import _get_trace_cache_dir, _resolve_run_manager_dir
 from mas.lab.benchmark.run_manager import BenchmarkRunManager
+from mas.lab.paths import read_results_rows, trace_path_cell
 
 logger = logging.getLogger(__name__)
 
@@ -649,28 +652,24 @@ def export_command(args) -> int:
     trace_dirs: list[Path] = []
     if include_trace_cache:
         explicit_tc = getattr(args, "trace_cache_dir", None)
-        tc_root = _get_trace_cache_dir(explicit=explicit_tc)
+        tc_root = _get_trace_cache_dir(explicit=explicit_tc).resolve()
         results_csv = run_dir / "results.csv"
         if results_csv.exists():
-            import csv as _csv
-
-            with open(results_csv) as f:
-                reader = _csv.DictReader(f)
-                for row in reader:
-                    trace_path_str = row.get("trace_path", "")
-                    if trace_path_str:
-                        tp = Path(trace_path_str)
-                        # tc_entry = the direct child of tc_root that holds this trace
-                        # e.g. tc_root/<hash>/traces/events.jsonl → tc_root/<hash>
-                        try:
-                            tc_entry = tc_root / Path(trace_path_str).relative_to(tc_root).parts[0]
-                        except (ValueError, IndexError):
-                            # Fallback: walk up until a direct child of tc_root
-                            tc_entry = tp.parent
-                            while tc_entry.parent != tc_root and tc_entry.parent != tc_entry:
-                                tc_entry = tc_entry.parent
-                        if tc_entry.exists() and tc_entry.parent == tc_root:
-                            trace_dirs.append(tc_entry.resolve())
+            for row in read_results_rows(results_csv):
+                trace_path_str = row.get("trace_path", "")
+                if trace_path_str:
+                    tp = Path(trace_path_str)
+                    # tc_entry = the direct child of tc_root that holds this trace
+                    # e.g. tc_root/<hash>/traces/events.jsonl → tc_root/<hash>
+                    try:
+                        tc_entry = tc_root / tp.relative_to(tc_root.resolve()).parts[0]
+                    except (ValueError, IndexError):
+                        # Fallback: walk up until a direct child of tc_root
+                        tc_entry = tp.parent
+                        while tc_entry.parent != tc_root and tc_entry.parent != tc_entry:
+                            tc_entry = tc_entry.parent
+                    if tc_entry.exists() and tc_entry.parent == tc_root:
+                        trace_dirs.append(tc_entry.resolve())
         trace_dirs = list({str(d): d for d in trace_dirs}.values())  # deduplicate
         print(f"  Trace-cache entries: {len(trace_dirs)}")
 
@@ -709,17 +708,17 @@ def export_command(args) -> int:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         with tarfile.open(out_path, "w:gz") as tar:
             # Add MANIFEST.json at archive root
-            tar.add(manifest_path, arcname="MANIFEST.json")
+            tar.add(manifest_path, arcname="MANIFEST.json", filter=_anonymous)
             # Add benchmark run dir
-            tar.add(run_dir, arcname=run_dir.name)
+            tar.add(run_dir, arcname=run_dir.name, filter=_anonymous)
             # Add reproducibility source inputs
             for entry in source_entries:
                 if Path(entry["original_path"]).is_dir():
                     continue
-                tar.add(entry["original_path"], arcname=entry["archive_path"])
+                tar.add(entry["original_path"], arcname=entry["archive_path"], filter=_anonymous)
             # Add trace-cache entries
             for tc_dir in trace_dirs:
-                tar.add(tc_dir, arcname=f"trace-cache/{tc_dir.name}")
+                tar.add(tc_dir, arcname=f"trace-cache/{tc_dir.name}", filter=_anonymous)
     finally:
         manifest_path.unlink(missing_ok=True)
 
@@ -729,6 +728,68 @@ def export_command(args) -> int:
     print(f"\nTo restore to a temp directory:\n  mas-lab benchmark import {out_path} \\")
     print("      --output-dir /tmp/test-bench --trace-cache /tmp/test-trace-cache")
     return 0
+
+
+_EMBED_FILE_LIMIT = 2000
+
+
+def embed_experiment_sources(experiment_yaml: Path, run_dir: Path) -> Path:
+    """Copy the experiment's folder into ``<run_dir>/_repro/source`` and return the copy of the experiment.
+
+    A run whose experiment sits outside the workspace and the home folder has no portable spelling for it;
+    the copy makes the run folder carry what a resume or ``show`` reads (the layout ``benchmark import``
+    restores a bundle into). Only the experiment's own folder is copied (text, YAML and script files, no
+    secrets), so its relative references keep working; a folder of more than ``_EMBED_FILE_LIMIT`` files is
+    refused, with the way out in the message.
+    """
+    experiment_yaml = experiment_yaml.resolve()
+    folder = experiment_yaml.parent
+    repro = run_dir / "_repro" / "source"
+    copied = 0
+    for current, dirnames, filenames in os.walk(folder):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".") and d != "__pycache__"]
+        for name in filenames:
+            source = Path(current) / name
+            if source.suffix.lower() not in _SOURCE_ALLOWED_FILE_SUFFIXES or _is_sensitive_source_path(source):
+                continue
+            copied += 1
+            if copied > _EMBED_FILE_LIMIT:
+                raise ValueError(
+                    f"the experiment folder {folder.name!r} holds more than {_EMBED_FILE_LIMIT} files to keep "
+                    "with the run: move the experiment into its own folder, or into a workspace "
+                    "(a folder with config.yaml)"
+                )
+            target = repro / source.relative_to(folder)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+    return repro / experiment_yaml.name
+
+
+def _anonymous(member: tarfile.TarInfo) -> tarfile.TarInfo:
+    """Archive filter: the bundle does not name the user or group that owned the files."""
+    member.uid = member.gid = 0
+    member.uname = member.gname = ""
+    return member
+
+
+def _relocate_trace_paths(results_csv: Path, trace_cache: Path, entry_names: set[str]) -> None:
+    """Rewrite the ``trace_path`` cells that name a trace-cache entry so they reach it from *results_csv*."""
+    import csv
+
+    with results_csv.open(newline="", encoding="utf-8") as stream:
+        reader = csv.DictReader(stream)
+        fieldnames = reader.fieldnames or []
+        rows = list(reader)
+    for row in rows:
+        parts = Path(row.get("trace_path", "")).parts
+        for i, part in enumerate(parts):
+            if part in entry_names:
+                row["trace_path"] = trace_path_cell(trace_cache.joinpath(*parts[i:]), results_csv.parent)
+                break
+    with results_csv.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 def import_command(args) -> int:
@@ -787,7 +848,7 @@ def import_command(args) -> int:
     if experiment_yaml_archive_path:
         try:
             _safe_manifest_path(
-                source_target / "source",
+                source_target,
                 str(experiment_yaml_archive_path),
                 label="experiment_yaml_archive_path",
             )
@@ -871,11 +932,11 @@ def import_command(args) -> int:
                     abs_part = linkname[len(run_dir_basename) + 1 :]
                 else:
                     abs_part = linkname
-                # Find "trace-cache/<hash>/<file>" suffix in the link target
-                tc_marker = "trace-cache/"
-                idx = abs_part.rfind(tc_marker)
-                if idx >= 0:
-                    tc_rel = abs_part[idx + len(tc_marker) :]
+                # A link into the trace cache holds the entry name (``<hash>/<file>`` follows it)
+                link_parts = PurePosixPath(abs_part).parts
+                entry_at = next((i for i, part in enumerate(link_parts) if part in tc_entry_names), None)
+                if entry_at is not None:
+                    tc_rel = "/".join(link_parts[entry_at:])
                     new_target = str(trace_cache_target / tc_rel)
                     try:
                         if not Path(new_target).resolve(strict=False).is_relative_to(trace_cache_target.resolve()):
@@ -902,7 +963,7 @@ def import_command(args) -> int:
                         # Rewrite as symlink to new trace-cache location
                         if dest.is_symlink() or dest.exists():
                             dest.unlink(missing_ok=True)
-                        dest.symlink_to(new_target)
+                        dest.symlink_to(os.path.relpath(new_target, dest.parent))
                 else:
                     try:
                         _safe_link_target(safe_roots["run_dir"], dest, abs_part)
@@ -927,7 +988,7 @@ def import_command(args) -> int:
 
         raw = _yaml.safe_load(meta_path.read_text()) or {}
         old_run_dir = raw.get("run_dir", "")
-        if old_run_dir and old_run_dir != str(bench_target):
+        if old_run_dir and Path(old_run_dir).is_absolute() and old_run_dir != str(bench_target):
             old_prefix = old_run_dir.rstrip("/")
             new_prefix = str(bench_target).rstrip("/")
 
@@ -939,17 +1000,24 @@ def import_command(args) -> int:
             for field in ("run_dir", "results_file", "plots_dir"):
                 if field in raw:
                     raw[field] = _repatch(raw[field])
-            if experiment_yaml_archive_path:
-                restored_experiment_yaml = _safe_manifest_path(
-                    source_target / "source",
-                    str(experiment_yaml_archive_path),
-                    label="experiment_yaml_archive_path",
-                )
-                raw["experiment_yaml_path"] = str(restored_experiment_yaml)
-            elif "experiment_yaml_path" in raw:
+            if not experiment_yaml_archive_path and "experiment_yaml_path" in raw:
                 raw["experiment_yaml_path"] = _repatch(raw["experiment_yaml_path"])
-            meta_path.write_text(_yaml.dump(raw, default_flow_style=False))
             logger.debug("Patched metadata.yaml: %s → %s", old_prefix, new_prefix)
+        if experiment_yaml_archive_path:
+            # the experiment as this bundle carried it, spelled from the run folder
+            restored_experiment_yaml = _safe_manifest_path(
+                source_target,
+                str(experiment_yaml_archive_path),
+                label="experiment_yaml_archive_path",
+            )
+            raw["experiment_yaml_path"] = os.path.relpath(restored_experiment_yaml, bench_target)
+        meta_path.write_text(_yaml.dump(raw, default_flow_style=False))
+
+    # The trace_path cells of results.csv are relative to the exporting machine's layout: point them at
+    # the trace-cache entries this machine now holds.
+    results_csv = bench_target / "results.csv"
+    if results_csv.is_file() and tc_entry_names:
+        _relocate_trace_paths(results_csv, trace_cache_target, set(tc_entry_names))
 
     # Count cached entries AFTER import
     cached_after = sum(1 for name in tc_entry_names if (trace_cache_target / name).exists())

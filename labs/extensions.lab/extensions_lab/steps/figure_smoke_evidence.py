@@ -44,6 +44,7 @@ from mas.lab.benchmark.pipeline.artifact_paths import (
     resolve_step_artifact_path,
     resolve_step_input_path,
 )
+from mas.lab.paths import read_results_rows
 
 if TYPE_CHECKING:
     from mas.lab.benchmark.pipeline.executor import ExecutionContext
@@ -142,7 +143,7 @@ class FigureSmokeEvidenceStep(PipelineStep):
         dpi = int(cfg.get("dpi", 150))
 
         runs = _load_csv(runs_csv)
-        benchmark_rows = _load_csv(results_csv)
+        benchmark_rows = read_results_rows(results_csv) if results_csv.exists() else []
 
         if not runs:
             raise RuntimeError(f"No rows in {runs_csv} — run eval-fact-recall first")

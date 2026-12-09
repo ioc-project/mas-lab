@@ -14,6 +14,7 @@ from typing import Any, Callable, Optional, TypeVar
 from mas.lab.benchmark.execution import parse_step_overrides
 from mas.lab.benchmark.execution.pipeline_attach import merge_pipeline_attachments
 from mas.lab.benchmark.schedule.pipeline_resolve import resolve_pipeline_specs
+from mas.lab.paths import recorded_path
 
 logger = logging.getLogger(__name__)
 _ItemT = TypeVar("_ItemT")
@@ -137,7 +138,7 @@ def load_experiment(
         logger.error("Experiment manifest validation error: %s", exc)
         return None
 
-    logger.info(f"Loading MAS experiment: {experiment_yaml}")
+    logger.info("Loading MAS experiment: %s", recorded_path(experiment_yaml))
     try:
         from mas.ctl.env import env_model_override
 
@@ -191,7 +192,7 @@ def load_experiment(
             logger.info(
                 "Flavour: %s (mas.library.standard: %s)",
                 _flavour.get("metadata", {}).get("name", flavour_name),
-                _fpath,
+                recorded_path(_fpath),
             )
         except FileNotFoundError as _fe:
             logger.error("%s", _fe)
@@ -409,7 +410,7 @@ def _load_dataset_items(exp: Any) -> list:
     dataset_items = [item.to_dict() for item in ds]
     if not dataset_items:
         raise ValueError(f"experiment dataset has no items: {exp.dataset}")
-    logger.info(f"Dataset: {exp.dataset} ({len(dataset_items)} items)")
+    logger.info("Dataset: %s (%d items)", recorded_path(exp.dataset), len(dataset_items))
     return dataset_items
 
 

@@ -9,6 +9,7 @@ import logging
 from pathlib import Path
 
 from mas.lab.benchmark.metadata import BenchmarkMetadata, BenchmarkStatus
+from mas.lab.paths import is_unplaced
 
 logger = logging.getLogger(__name__)
 
@@ -32,12 +33,20 @@ def register_mas_run(
             return BenchmarkMetadata.from_yaml(metadata_path)
         except Exception:
             logger.debug("suppressed", exc_info=True)
+    from mas.lab.paths import recorded_path
+
+    experiment_yaml = experiment_yaml.resolve()
+    if is_unplaced(recorded_path(experiment_yaml)):
+        # outside the workspace and the home folder: no portable spelling, so the run folder keeps a copy
+        from mas.lab.benchmark.cli.export_import import embed_experiment_sources
+
+        experiment_yaml = embed_experiment_sources(experiment_yaml, output_dir)
     metadata = BenchmarkMetadata(
         benchmark_id=str(_uuid.uuid4()),
         timestamp=datetime.now().isoformat(),
         experiment_name=exp.name,
         experiment_description=getattr(exp, "description", ""),
-        experiment_yaml_path=str(experiment_yaml.resolve()),
+        experiment_yaml_path=str(experiment_yaml),
         status=BenchmarkStatus.RUNNING,
         total_scenarios=0,
         started_at=datetime.now().isoformat(),
