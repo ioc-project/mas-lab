@@ -1,9 +1,9 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
 
-from __future__ import annotations
-
 """Benchmark cache clean command."""
+
+from __future__ import annotations
 
 import logging
 from pathlib import Path
@@ -11,6 +11,7 @@ from pathlib import Path
 from mas.lab.benchmark.cli.common import _get_trace_cache_dir
 
 logger = logging.getLogger(__name__)
+
 
 def clean_command(args) -> int:
     """Delete cached runs for selected scenarios so they are re-executed on the next run.
@@ -60,6 +61,7 @@ def clean_command(args) -> int:
     else:
         try:
             from mas.lab.lab.config import MASExperimentConfig
+
             exp = MASExperimentConfig.from_yaml(experiment_yaml)
             output_dir = exp.output_dir
         except Exception as exc:
@@ -83,17 +85,16 @@ def clean_command(args) -> int:
                 scenario_dirs.append(d)
     else:
         # All subdirectories that look like scenario dirs (contain item* children)
-        scenario_dirs = [
-            d for d in sorted(output_dir.iterdir())
-            if d.is_dir() and any(d.glob("item*"))
-        ]
+        scenario_dirs = [d for d in sorted(output_dir.iterdir()) if d.is_dir() and any(d.glob("item*"))]
 
     if not scenario_dirs:
         print("Nothing to clean.")
         return 0
 
     tc_root = _get_trace_cache_dir()
-    search_roots = [output_dir.parent]
+    from mas.lab.benchmark.stale_cleanup import hashes_orphaned_after_removal, reference_roots
+
+    search_roots = reference_roots(output_dir)
 
     total_runs = 0
     total_tc_entries = 0
@@ -116,43 +117,27 @@ def clean_command(args) -> int:
             print(f"  {run_dir.relative_to(output_dir)}  hash={tc_hash or '(none)'}")
             pending_removals.append((run_dir, tc_hash))
 
-            if not dry_run:
-                shutil.rmtree(run_dir)
+    # Decide which cache entries nobody else references BEFORE any run directory is deleted:
+    # afterwards there is no reference left to read, and the answer would be wrong.
+    orphaned: list[str] = []
+    if not keep_traces:
+        orphaned = hashes_orphaned_after_removal([run_dir for run_dir, _ in pending_removals], search_roots)
 
-        if not dry_run:
+    if not dry_run:
+        for run_dir, _ in pending_removals:
+            shutil.rmtree(run_dir)
+        for sc_dir in scenario_dirs:
             for item_dir in sorted(sc_dir.glob("item*")):
                 if item_dir.is_dir() and not any(item_dir.iterdir()):
                     item_dir.rmdir()
 
-    if not keep_traces:
-        from mas.lab.benchmark.stale_cleanup import (
-            collect_trace_cache_refs,
-            hashes_orphaned_after_removal,
-        )
-
-        removed_dirs = [run_dir for run_dir, _ in pending_removals]
-        if dry_run:
-            remaining = collect_trace_cache_refs(search_roots)
-            stale_refs: dict[str, int] = {}
-            for _run_dir, tc_hash in pending_removals:
-                if tc_hash:
-                    stale_refs[tc_hash] = stale_refs.get(tc_hash, 0) + 1
-            for tc_hash, stale_count in stale_refs.items():
-                if remaining.get(tc_hash, 0) == stale_count:
-                    tc_entry = tc_root / tc_hash
-                    if tc_entry.exists():
-                        total_tc_entries += 1
-                        print(f"    trace-cache: {tc_entry}")
-        else:
-            run_dirs_to_remove = removed_dirs
-            for tc_hash in hashes_orphaned_after_removal(
-                run_dirs_to_remove, search_roots
-            ):
-                tc_entry = tc_root / tc_hash
-                if tc_entry.exists():
-                    total_tc_entries += 1
-                    print(f"    trace-cache: {tc_entry}")
-                    shutil.rmtree(tc_entry)
+    for tc_hash in orphaned:
+        tc_entry = tc_root / tc_hash
+        if tc_entry.exists():
+            total_tc_entries += 1
+            print(f"    trace-cache: {tc_entry}")
+            if not dry_run:
+                shutil.rmtree(tc_entry)
 
     # results.csv is stale once runs are gone — remove it so it gets regenerated
     csv_path = output_dir / "results.csv"
@@ -167,5 +152,3 @@ def clean_command(args) -> int:
         + (f", {total_tc_entries} trace-cache entr(ies)" if not keep_traces else "")
     )
     return 0
-
-

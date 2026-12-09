@@ -80,45 +80,76 @@ def find_stale_scenario_dirs(
     return stale
 
 
-def collect_trace_cache_refs(search_roots: Iterable[Path]) -> Counter[str]:
-    """Count ``.run_ref`` pointers to trace-cache hashes under *search_roots*."""
-    counts: Counter[str] = Counter()
-    for root in search_roots:
-        root = root.expanduser().resolve()
-        if not root.is_dir():
+def _run_refs(root: Path) -> dict[Path, str]:
+    """Map each run directory under *root* to the trace-cache hash it uses.
+
+    A run points at its cache entry by a ``.run_ref`` file or by a ``traces`` symlink into the
+    entry. Either one counts, once per run directory.
+    """
+    refs: dict[Path, str] = {}
+    root = root.expanduser().resolve()
+    if not root.is_dir():
+        return refs
+    for ref_file in root.rglob(".run_ref"):
+        try:
+            run_hash = ref_file.read_text(encoding="utf-8").strip()
+        except OSError:
             continue
-        for ref_file in root.rglob(".run_ref"):
-            try:
-                run_hash = ref_file.read_text(encoding="utf-8").strip()
-            except OSError:
-                continue
-            if run_hash:
-                counts[run_hash] += 1
-    return counts
+        if run_hash:
+            refs[ref_file.parent.resolve()] = run_hash
+    for link in root.rglob("traces"):
+        if not link.is_symlink():
+            continue
+        try:
+            target = link.resolve()
+        except OSError:
+            continue
+        if target.name == "traces" and target.parent.name:
+            refs.setdefault(link.parent.resolve(), target.parent.name)
+    return refs
+
+
+def reference_roots(output_dir: Path) -> list[Path]:
+    """Every place a results folder that shares the trace cache can live.
+
+    The folder's siblings, the labs and runs roots of the workspace, and the folder itself. A cache
+    entry is only removed when none of them still points at it.
+    """
+    from mas.lab.paths import benchmark_search_roots
+
+    roots: list[Path] = []
+    for candidate in (output_dir.parent, output_dir, *benchmark_search_roots()):
+        resolved = candidate.expanduser().resolve()
+        if resolved not in roots:
+            roots.append(resolved)
+    return roots
+
+
+def collect_trace_cache_refs(search_roots: Iterable[Path]) -> Counter[str]:
+    """Count the runs under *search_roots* that point at each trace-cache hash.
+
+    Roots may overlap (a root inside another one); a run directory is counted once.
+    """
+    runs: dict[Path, str] = {}
+    for root in search_roots:
+        runs.update(_run_refs(root))
+    return Counter(runs.values())
 
 
 def hashes_orphaned_after_removal(
-    stale_dirs: Iterable[Path],
+    removed: Iterable[Path],
     search_roots: Iterable[Path],
 ) -> list[str]:
-    """Trace-cache hashes referenced only under *stale_dirs*."""
+    """Trace-cache hashes referenced only by runs under *removed* (scenario or run directories).
+
+    Call it BEFORE the directories are deleted: after that no reference is left to read.
+    """
     all_refs = collect_trace_cache_refs(search_roots)
-    stale_refs: Counter[str] = Counter()
-    for directory in stale_dirs:
-        if not directory.is_dir():
-            continue
-        for ref_file in directory.rglob(".run_ref"):
-            try:
-                run_hash = ref_file.read_text(encoding="utf-8").strip()
-            except OSError:
-                continue
-            if run_hash:
-                stale_refs[run_hash] += 1
-    orphaned: list[str] = []
-    for run_hash, stale_count in stale_refs.items():
-        if all_refs.get(run_hash, 0) == stale_count:
-            orphaned.append(run_hash)
-    return sorted(orphaned)
+    removed_runs: dict[Path, str] = {}
+    for directory in removed:
+        removed_runs.update(_run_refs(directory))
+    removed_refs = Counter(removed_runs.values())
+    return sorted(h for h, n in removed_refs.items() if all_refs.get(h, 0) == n)
 
 
 def clean_stale_scenarios(
@@ -139,7 +170,7 @@ def clean_stale_scenarios(
     if not report.stale_scenario_dirs:
         return report
 
-    search = list(search_roots or [output_dir.parent])
+    search = list(search_roots or reference_roots(output_dir))
     orphaned = hashes_orphaned_after_removal(report.stale_scenario_dirs, search) if clean_trace_cache else []
 
     if dry_run:
@@ -225,7 +256,6 @@ def maybe_handle_stale_outputs(
             trace_cache_dir=trace_cache_dir,
             clean_trace_cache=clean_trace_cache,
             dry_run=False,
-            search_roots=[output_dir.parent],
         )
         print(f"Removed stale benchmark output ({len(report.removed_scenario_dirs)} scenario dir(s)): {names}")
         if report.removed_trace_cache_hashes:
