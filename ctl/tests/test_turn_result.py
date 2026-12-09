@@ -19,3 +19,27 @@ def test_turn_failure_message_includes_governance_reason() -> None:
     assert mapped.status == "error"
     assert "beta is denied" in mapped.error_message
     assert turn_failure_message(turn, "worker") == "agent 'worker' turn failed: beta is denied"  # type: ignore[arg-type]
+
+
+def test_react_without_a_text_answer_is_a_failed_turn_the_inbox_raises() -> None:
+    """An empty last model reply ends the turn with the error answer; the turn counts as failed, so the inbox takes
+    its error path (the agent's ``turn_end`` ``error`` decision) instead of sending the message as an answer."""
+    from mas.ctl.session.controller import SessionController
+    from mas.runtime.kernel.client_response import NO_TEXT_ANSWER, final_answer_from_run
+    from mas.runtime.kernel.state import RunLedger
+
+    answer = final_answer_from_run(RunLedger())
+    turn = SimpleNamespace(
+        responses=[answer],
+        text=answer.content,
+        awaiting_hitl=False,
+        trace=SimpleNamespace(client_responses=[answer], boundary_errors=[]),
+    )
+    assert turn_to_agent_result(turn).status == "error"  # type: ignore[arg-type]
+    controller = SimpleNamespace(agent_id="worker")
+    try:
+        SessionController._inbox_text(controller, turn)  # type: ignore[arg-type]
+    except RuntimeError as exc:
+        assert NO_TEXT_ANSWER in str(exc)
+    else:
+        raise AssertionError("the inbox must raise for a turn with no text answer")

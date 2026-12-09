@@ -5,8 +5,8 @@
 from __future__ import annotations
 
 from mas.runtime.kernel.response_text import response_text_from_run
-from mas.runtime.schema.egress import EmitClientResponse
 from mas.runtime.kernel.state import RunLedger
+from mas.runtime.schema.egress import EmitClientResponse
 
 
 def client_response_from_run(
@@ -21,3 +21,22 @@ def client_response_from_run(
     if latest is not None and latest.response_kind == "ERROR":
         finish = "error"
     return EmitClientResponse(content=content, finish_reason=finish)  # type: ignore[arg-type]
+
+
+NO_TEXT_ANSWER = (
+    "The agent ended without a text answer: its last model reply was empty (for example cut at the token limit). "
+    "A tool result is never returned as the answer."
+)
+
+
+def final_answer_from_run(run: RunLedger) -> EmitClientResponse:
+    """The final answer is the last model reply, or the engine error that ended the run.
+
+    A turn whose last row is an empty model reply, or a tool result, has no answer: it ends with
+    ``finish_reason=error`` and says so, instead of returning the last tool output as the answer.
+    """
+    latest = run.latest()
+    if latest is not None and latest.response_kind in ("MODEL_TEXT", "ERROR") and latest.text.strip():
+        finish = "error" if latest.response_kind == "ERROR" else "stop"
+        return EmitClientResponse(content=latest.text.strip(), finish_reason=finish)  # type: ignore[arg-type]
+    return EmitClientResponse(content=NO_TEXT_ANSWER, finish_reason="error")

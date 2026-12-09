@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from mas.runtime.kernel.client_response import client_response_from_run
+from mas.runtime.kernel.client_response import final_answer_from_run
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.egress_gate import emit_scheduled_egress, schedule_tool_egress
 from mas.runtime.kernel.ingress_step import apply_engine_io_return
@@ -130,4 +130,4 @@ class ReactPlugin(DesignPatternPlugin):
 
         q.dp = DpState.IDLE
         q.scheduled_egress = "NONE"
-        return [client_response_from_run(run)]
+        return [final_answer_from_run(run)]
