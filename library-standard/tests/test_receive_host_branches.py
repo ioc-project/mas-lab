@@ -299,40 +299,40 @@ def test_a_waiting_agent_declines_a_call_unless_its_plugin_queues() -> None:
 
 
 @pytest.mark.parametrize("plugin", [Inbox(), Hybrid(intent="ask")], ids=["inbox", "hybrid-filtered"])
-def test_a_wake_up_is_a_message_from_the_agent_itself_at_its_due_time(plugin: object) -> None:
-    from mas.runtime.schema.egress import WAKE_UP_TEXT
-
+def test_a_timer_is_a_message_from_the_agent_itself_at_its_due_time(plugin: object) -> None:
     host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=plugin)
     turns: list[str] = []
     host.bind("b", "s1", lambda text: turns.append(text) or text)
     host.start_worker("b", "s1")
     try:
-        host.wake_after("b", "s1", 0.05)
+        assert host.set_timer("b", "s1", "late", 0.05) and host.set_timer("b", "s1", "later", 0.1)
         assert not host.async_idle() and not host.quiet()
         assert host.wait_quiet(3.0)
-        assert turns == [WAKE_UP_TEXT]
-        assert [e.sender for e in host.events if e.kind == "deliver"] == ["b"]
+        assert turns == ["late", "later"]  # several timers, each its own message
+        assert [e.sender for e in host.events if e.kind == "deliver"] == ["b", "b"]
     finally:
         host.close()
 
 
-def test_a_wake_up_is_replaced_kept_in_a_checkpoint_and_needs_an_async_receive_api() -> None:
+def test_a_timer_is_replaced_cancelled_kept_in_a_checkpoint_and_needs_an_async_receive_api() -> None:
     now = [1000.0]
     host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Inbox(), clock=lambda: now[0])
-    host.wake_after("b", "s1", 60)
-    host.wake_after("b", "s1", 30)  # the last turn end decides
+    host.set_timer("b", "s1", "t", 60)
+    host.set_timer("b", "s1", "t", 30)  # the same id: replaced
+    host.set_timer("b", "s1", "gone", 40)
+    assert host.cancel_timer("b", "s1", "gone") and not host.cancel_timer("b", "s1", "gone")
     host.declare_state(StateRegistry(), agent_id="b")
     host.state.before_snapshot()
-    assert host.state.wakes == {"b\ts1": 1030.0}
+    assert host.state.timers == {"b\ts1\tt": 1030.0} == {f"b\ts1\t{k}": v for k, v in host.timers_of("b", "s1").items()}
     host.close()
-    assert host.async_idle()  # closing cancels it
+    assert host.async_idle()  # closing cancels them
 
     fresh = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Inbox(), clock=lambda: now[0] + 10)
-    fresh.state.wakes, fresh.state.origin = host.state.wakes, "another-process"
+    fresh.state.timers, fresh.state.origin = host.state.timers, "another-process"
     fresh.state.after_restore()
-    assert fresh._wakes[("b", "s1")][0] == 1030.0  # the same wall-clock time after a load
+    assert fresh._timers[("b", "s1", "t")][0] == 1030.0  # the same wall-clock time after a load
     fresh.close()
 
     sync = ReceiveHost(SessionTurnMailbox(), server=True)  # on-delegation: a queued message starts no turn
-    sync.wake_after("b", "s1", 0)
+    assert not sync.set_timer("b", "s1", "t", 0)
     assert sync.async_idle()

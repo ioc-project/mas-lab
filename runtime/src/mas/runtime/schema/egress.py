@@ -50,10 +50,6 @@ class InvokeEngineIo(BaseModel):
     parent_call_id: str = ""
 
 
-WAKE_UP_TEXT = "[wake-up]"
-"""The text of a turn a wake-up starts. Its sender is the agent itself."""
-
-
 class EmitClientResponse(BaseModel):
     model_config = ConfigDict(frozen=True)
     kind: Literal[EgressKind.EMIT_CLIENT_RESPONSE] = EgressKind.EMIT_CLIENT_RESPONSE
@@ -62,10 +58,6 @@ class EmitClientResponse(BaseModel):
     artifacts: tuple[dict[str, Any], ...] = ()
     task_state: Literal["working", "completed", "input_required"] | None = None
     stream_chunks: tuple[str, ...] = ()
-    # The turn ends and asks for another turn of this agent this many seconds from now, if no message comes first
-    # (``WAKE_UP_TEXT``). Each turn end says it again: a turn that does not ask cancels the wake-up. The inbox of an
-    # agent with an asynchronous receive API (``inbox``, ``hybrid``) honours it; the run waits for it as for a message.
-    wake_after_s: float | None = Field(default=None, ge=0)
 
 
 class RaiseBoundaryError(BaseModel):

@@ -74,8 +74,8 @@ NO_INBOX = "this entry point gives the agent no inbox (chat, tui, serve and an a
 def unmet_needs(spec: Any, agent_id: str, receive: str | None, *, why: str = "") -> list[str]:
     """What the agent's design pattern card ``needs`` and the agent does not have, one message each.
 
-    ``receive`` is the agent's receive API (None: it has no inbox, ``why`` says so). Only ``needs.receive_api``
-    is checked; a card that needs another plugin type is reported, not guessed.
+    ``receive`` is the agent's receive API (None: it has no inbox, ``why`` says so).
+    Only ``receive_api`` and ``system_plugin`` needs are checked; a need of another type is reported, not guessed.
     """
     from mas.runtime.registry import get_registry
     from mas.runtime.spec.plugin_binding import plugin_binding_id
@@ -88,8 +88,14 @@ def unmet_needs(spec: Any, agent_id: str, receive: str | None, *, why: str = "")
     out: list[str] = []
     for kind, names in needs.items():
         where = f"agent {agent_id!r}: design pattern {pattern!r} needs {kind} {' or '.join(names)}"
+        if kind == "system_plugin":
+            items = spec.get("system_plugins") or []
+            declared = {name for item in items for name in (item if isinstance(item, dict) else {item})}
+            if not declared & set(names):
+                out.append(f"{where}; add it to spec.system_plugins")
+            continue
         if kind != "receive_api":
-            out.append(f"{where}, and MAS Lab checks needs on receive_api only")
+            out.append(f"{where}, and MAS Lab checks needs on receive_api and system_plugin only")
             continue
         wanted = {e.urn for name in names for e in registry.entries_named(name, kind)}
         got = {e.urn for e in registry.entries_named(receive, kind)} if receive else set()

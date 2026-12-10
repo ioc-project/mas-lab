@@ -81,6 +81,7 @@ Infra `spec.protocol` / agent `spec.models[].kind` select the wire protocol (def
 |----|------------------|----------------|
 | `send` | `delegate_to_<id>` (not `send`) | `SendPlugin` |
 | `inform_user` | `inform_user` | `InformUserPlugin` |
+| `timer` | `timer` | `TimerPlugin` |
 | `request_human_input` | `request_human_input` | `RequestHumanInputPlugin` |
 | `pause_session` | `pause_session` and the control bundle | `PauseSessionPlugin` |
 | `subagents` | `create_subagent` | `SubagentsPlugin` |

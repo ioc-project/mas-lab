@@ -346,6 +346,7 @@ practical examples.
 | `RunSkillScriptSystemPlugin` | `mas.library.skills.plugins.system_tools`                       | `library-skills`   |
 | `SendPlugin`                 | `mas.library.standard.plugins.system_tools.send`                | `library-standard` |
 | `SubagentsPlugin`            | `mas.library.standard.plugins.system_tools.spawn_subagent`      | `library-standard` |
+| `TimerPlugin`                | `mas.library.standard.plugins.system_tools.timer`               | `library-standard` |
 
 ### Tool_Provider
 
@@ -561,6 +562,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `SubagentSpawner`                       | engine_tool_provider | `library-standard`  |
 | `SubagentsPlugin`                       | system_plugin        | `library-standard`  |
 | `SummarizingConversation`               | context_manager      | `library-standard`  |
+| `TimerPlugin`                           | system_plugin        | `library-standard`  |
 | `Tool`                                  | receive_api          | `library-standard`  |
 | `ToyEchoMetric`                         | eval_metric          | `library-eval`      |
 | `TraceContextLayer`                     | agent_comm           | `library-standard`  |

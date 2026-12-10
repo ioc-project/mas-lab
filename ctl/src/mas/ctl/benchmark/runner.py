@@ -76,8 +76,8 @@ class _ControllerTarget:
     turn_guard: Any = None
     # The entry agent's inbox when its turn end is set: the user's input runs as a turn of it (a ring starts here).
     turn_end_inbox: Any = None
-    # How the entry agent gets the turn a turn end asks for (``ChainHandles.waker``).
-    wake: Any = None
+    # True when an inbox serves the entry agent (a pattern that needs one runs only there).
+    inbox: bool = False
 
 
 def _resolve_ref(ref: str | Path, anchor: Path) -> Path:
@@ -383,7 +383,7 @@ class MasBenchRunner:
                     flavour=flavour,
                     turn_guard=resolved.turn_guard,
                     turn_end_inbox=resolved.turn_end_inbox,
-                    wake=resolved.wake,
+                    inbox=resolved.inbox,
                     chains=resolved.chains,
                     run_deadline=kwargs.get("run_deadline"),
                 )
@@ -665,7 +665,7 @@ class MasBenchRunner:
                 chains=materialized.stack_handles,
                 turn_guard=materialized.stack_handles.turn_lock(entry),
                 turn_end_inbox=materialized.stack_handles.host_of(entry),
-                wake=materialized.stack_handles.waker(entry),
+                inbox=True,
             )
         except BaseException:
             # The chains opened while the session was prepared: whatever fails after that closes them.
@@ -854,7 +854,7 @@ class MasBenchRunner:
         flavour: Any = None,
         turn_guard: Any = None,
         turn_end_inbox: Any = None,
-        wake: Any = None,
+        inbox: bool = False,
         chains: ChainHandles | None = None,
         run_deadline: float | None = None,
     ) -> RunResult:
@@ -886,7 +886,7 @@ class MasBenchRunner:
             working_memory_registry=working_memory_registry,
             turn_guard=turn_guard,
             turn_end_inbox=turn_end_inbox,
-            wake=wake,
+            inbox=inbox,
         )
         from mas.ctl.session.manager import SessionManager
 
