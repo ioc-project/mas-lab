@@ -139,6 +139,19 @@ properties:
           type: string
         attributes:
           type: object
+        needs:
+          type: object
+          description: >
+            Plugins this one works only with, per plugin type, on the same agent: for
+            example a design pattern that asks for wake-ups needs `receive_api: [inbox,
+            hybrid]`. `mas-ctl validate`, the run load and the entry points with no inbox
+            (chat, tui, serve) refuse an agent that does not meet it. Only receive_api is
+            checked today.
+          additionalProperties:
+            type: array
+            minItems: 1
+            items:
+              type: string
         provides_types:
           type: array
           items:

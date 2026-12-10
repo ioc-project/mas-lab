@@ -12,6 +12,7 @@ import pytest
 from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 from mas.library.standard.lib.comm.receive_host import ReceiveHost, ensure_receive_host
 from mas.library.standard.plugins.receive_api.doubles import Lossy
+from mas.library.standard.plugins.receive_api.hybrid import Hybrid
 from mas.library.standard.plugins.receive_api.inbox import Inbox
 from mas.library.standard.plugins.receive_api.tool import Tool
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError, PeerBusy
@@ -295,3 +296,43 @@ def test_a_waiting_agent_declines_a_call_unless_its_plugin_queues() -> None:
     assert Inbox(when_waiting="queue").decide(call, None, waiting).action != "decline"
     with pytest.raises(ValueError, match="when_waiting"):
         Inbox(when_waiting="drop")
+
+
+@pytest.mark.parametrize("plugin", [Inbox(), Hybrid(intent="ask")], ids=["inbox", "hybrid-filtered"])
+def test_a_wake_up_is_a_message_from_the_agent_itself_at_its_due_time(plugin: object) -> None:
+    from mas.runtime.schema.egress import WAKE_UP_TEXT
+
+    host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=plugin)
+    turns: list[str] = []
+    host.bind("b", "s1", lambda text: turns.append(text) or text)
+    host.start_worker("b", "s1")
+    try:
+        host.wake_after("b", "s1", 0.05)
+        assert not host.async_idle() and not host.quiet()
+        assert host.wait_quiet(3.0)
+        assert turns == [WAKE_UP_TEXT]
+        assert [e.sender for e in host.events if e.kind == "deliver"] == ["b"]
+    finally:
+        host.close()
+
+
+def test_a_wake_up_is_replaced_kept_in_a_checkpoint_and_needs_an_async_receive_api() -> None:
+    now = [1000.0]
+    host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Inbox(), clock=lambda: now[0])
+    host.wake_after("b", "s1", 60)
+    host.wake_after("b", "s1", 30)  # the last turn end decides
+    host.declare_state(StateRegistry(), agent_id="b")
+    host.state.before_snapshot()
+    assert host.state.wakes == {"b\ts1": 1030.0}
+    host.close()
+    assert host.async_idle()  # closing cancels it
+
+    fresh = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Inbox(), clock=lambda: now[0] + 10)
+    fresh.state.wakes, fresh.state.origin = host.state.wakes, "another-process"
+    fresh.state.after_restore()
+    assert fresh._wakes[("b", "s1")][0] == 1030.0  # the same wall-clock time after a load
+    fresh.close()
+
+    sync = ReceiveHost(SessionTurnMailbox(), server=True)  # on-delegation: a queued message starts no turn
+    sync.wake_after("b", "s1", 0)
+    assert sync.async_idle()

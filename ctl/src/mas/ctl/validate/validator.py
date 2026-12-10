@@ -314,6 +314,23 @@ def _validate_overlay_semantics(
     return issues
 
 
+def _unmet_needs_issues(data: dict[str, Any]) -> list[ValidationIssue]:
+    """The design pattern card's ``needs`` the agent does not meet (see ``unmet_needs``)."""
+    from mas.ctl.session.receive_api import receive_name, unmet_needs
+
+    spec, meta = data.get("spec"), data.get("metadata")
+    name = str(meta.get("name") or "") if isinstance(meta, dict) else ""
+    try:
+        receive = receive_name(spec)
+        # Named here, a receive API that does not fit is an error; absent, the MAS may give the agent one.
+        level = "error" if receive is not None else "warning"
+        why = "it names no receive API (on-delegation, unless its MAS gives it one)"
+        messages = unmet_needs(spec, name, receive, why=why)
+    except ValueError:
+        return []  # a malformed binding: the binding checks report it
+    return [ValidationIssue(level, m, path="spec.communication.receive_api") for m in messages]
+
+
 def validate_data(
     data: dict[str, Any],
     *,
@@ -439,6 +456,7 @@ def validate_data(
             result.issues.append(ValidationIssue("error", str(exc), path="spec"))
             result.ok = False
         agent_spec = data.get("spec")
+        result.issues.extend(_unmet_needs_issues(data))
         result.issues.extend(_validate_system_plugins(agent_spec if isinstance(agent_spec, dict) else {}))
         result.issues.extend(
             _validate_agent_tool_refs_semantics(

@@ -8,6 +8,7 @@ from collections.abc import Sequence
 
 from mas.library.standard.plugins.receive_api.base import ReceiveBase
 from mas.runtime.boundary.receive_api import AgentView, Envelope, InboxView
+from mas.runtime.schema.egress import WAKE_UP_TEXT
 
 
 class Hybrid(ReceiveBase):
@@ -31,6 +32,8 @@ class Hybrid(ReceiveBase):
         return super().take(InboxView(depth=len(matched), oldest_age_s=view.oldest_age_s, pending=matched))
 
     def _match(self, env: Envelope) -> bool:
+        if env.sender == env.recipient and env.body == WAKE_UP_TEXT:
+            return True  # the turn the agent's own pattern asked for: no filter holds it back
         if self.channel and env.channel != self.channel:
             return False
         if self.intent and env.intent != self.intent:

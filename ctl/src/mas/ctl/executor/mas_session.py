@@ -87,14 +87,18 @@ def _bind_receive(
 
     The agent's ``turn_end`` plugin, if any, goes to the same inbox with the send tool: the inbox makes the call the
     plugin returns through it, as the model's own call goes."""
+    from mas.ctl.manifest.spec_bindings import SpecBindingError
+    from mas.ctl.session.receive_api import DEFAULT, receive_from_spec, receive_name, unmet_needs
+
+    problems = unmet_needs(manifest.get("spec"), agent_id, receive_name(manifest.get("spec")) or DEFAULT)
+    if problems:
+        raise SpecBindingError("; ".join(problems))
     handles = materialized.stack_handles
     if run_turn is not None and handles.run_turn is None:
         handles.inbox_host(agent_id, run_turn, session_id)  # the entry agent's turn is known before any link asks
     if handles.run_turn is None:
         return
     host = handles.host_of(agent_id)
-    from mas.ctl.session.receive_api import receive_from_spec
-
     plugin = receive_from_spec(manifest)
     host.set_plugin(agent_id, plugin)
     raw = (manifest.get("spec") or {}).get("turn_end")
@@ -924,6 +928,7 @@ def make_workflow_send(
                 trace_engine=trace_engine,
                 trace_summary=trace_summary,
                 trace_color=trace_color,
+                wake=handles.waker(agent_id) if handles is not None else None,
             )
             controllers[slot] = controller
         else:
