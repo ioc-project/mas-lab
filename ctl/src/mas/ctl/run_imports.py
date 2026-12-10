@@ -36,8 +36,11 @@ ENTRY_MODULES = (
 
 _MAX_NAME = 120
 
+# Free text and labels: a plugin name found there is not a reference to the plugin.
+NOT_REFERENCES = frozenset({"description", "prompt", "instructions", "system_prompt", "tags", "id"})
 
-def _strings(node: Any, seen: set[int] | None = None) -> Iterator[str]:
+
+def _strings(node: Any, seen: set[int] | None = None, skip: frozenset[str] = frozenset()) -> Iterator[str]:
     seen = set() if seen is None else seen
     if isinstance(node, str):
         if len(node) <= _MAX_NAME and "\n" not in node:
@@ -57,15 +60,17 @@ def _strings(node: Any, seen: set[int] | None = None) -> Iterator[str]:
     if isinstance(node, dict):
         seen.add(id(node))
         for key, value in node.items():
-            yield from _strings(key, seen)
-            yield from _strings(value, seen)
+            if key in skip:
+                continue
+            yield from _strings(key, seen, skip)
+            yield from _strings(value, seen, skip)
     elif hasattr(node, "__dict__") and type(node).__module__.split(".")[0] in ("mas", "library_ioa"):
         seen.add(id(node))
-        yield from _strings(vars(node), seen)
+        yield from _strings(vars(node), seen, skip)
     elif isinstance(node, (list, tuple, set, frozenset)):
         seen.add(id(node))
         for item in node:
-            yield from _strings(item, seen)
+            yield from _strings(item, seen, skip)
 
 
 def _index(registry: PluginRegistry) -> dict[str, list[Any]]:
@@ -80,8 +85,11 @@ def _index(registry: PluginRegistry) -> dict[str, list[Any]]:
     return index
 
 
-def plugins_named_by(registry: PluginRegistry, *docs: Any) -> list[Any]:
-    """The registered plugins the documents name, plus the default plugin of every runtime slot."""
+def plugins_named_by(registry: PluginRegistry, *docs: Any, skip: frozenset[str] = frozenset()) -> list[Any]:
+    """The registered plugins the documents name, plus the default plugin of every runtime slot.
+
+    A value under a key in *skip* is not read (free text and labels that may equal a plugin name by chance).
+    """
     index = _index(registry)
     found: dict[str, Any] = {}
     for spec_key in registry.runtime_spec_keys():
@@ -91,7 +99,7 @@ def plugins_named_by(registry: PluginRegistry, *docs: Any) -> list[Any]:
             continue
         for entry in index.get(str(default).strip().lower(), ()):
             found[entry.urn] = entry
-    for text in _strings(list(docs)):
+    for text in _strings(list(docs), skip=skip):
         key = text.strip().lower()
         for candidate in (key, key.split("@", 1)[0]):
             for entry in index.get(candidate, ()):
@@ -138,3 +146,21 @@ def import_for_spec(*docs: Any, registry: PluginRegistry | None = None) -> list[
         for module in sorted(warm):
             _import(module, optional=True)
     return imported
+
+
+def check_plugins_available(documents: dict[str, Any], registry: PluginRegistry | None = None) -> None:
+    """Fail before any run when a document names a plugin that cannot load here; nothing is imported.
+
+    *documents* maps a label (a scenario id) to its resolved configuration. A plugin is unavailable when none of
+    its variants has its module and requirements installed. One error lists every label, plugin and missing
+    module, so a missing library is found at the start, not partway through a batch.
+    """
+    registry = registry or get_registry()
+    problems: list[str] = []
+    for label, doc in documents.items():
+        for entry in plugins_named_by(registry, doc, skip=NOT_REFERENCES):
+            missing = [v.unavailable() for v in entry.variants.values()]
+            if entry.variants and all(missing):
+                problems.append(f"  {label}: plugin {entry.urn!r} needs {missing[0]!r}, which is not installed")
+    if problems:
+        raise ValueError("plugins that cannot load here (install the library or change the scenario):\n" + "\n".join(problems))

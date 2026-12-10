@@ -91,6 +91,10 @@ class VariantInfo:
         """
         return [name for name in self.requires if not _requirement_discoverable(name)]
 
+    def unavailable(self) -> str:
+        """The first module this variant needs that is not installed ("" when it can load), importing nothing."""
+        return next((name for name in (self.module, *self.requires) if not _requirement_discoverable(name)), "")
+
 
 def _requirement_discoverable(dotted: str) -> bool:
     """True when *dotted* is installed, without importing any of its parts.
