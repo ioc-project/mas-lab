@@ -32,6 +32,25 @@ Timeout, workers, and runner still load from `schedule` for one release, with
 an `experiment.schedule.executor` deprecation warning, and are rewritten onto
 `executor`. Giving the same host key on both blocks is an error.
 
+## Where a run lives
+
+A run must work wherever it is placed. Two placements exist today, and a run may rely only on what both give it:
+
+| Placement | Setting | What the run shares |
+| --- | --- | --- |
+| Shared process | `worker_processes: 1` (default) | The batch process: its imports, the batch cache, the import lock. |
+| Process per run | `worker_processes: N > 1` (spawn) | Nothing. A fresh interpreter per worker. |
+
+Any other placement (a container, a host, a cluster job) is the second row: it gets its job as plain data and
+starts from nothing. So a run imports the plugins its own spec names when it starts (`instantiate_runtime`), and
+the batch process imports only what the batch itself uses (pipeline steps, the flavour). A speed-up that holds only
+in a shared process (a warm cache, an import done once for all scenarios) must not change what a run does or needs.
+
+Before the first run, the batch refuses a scenario that names a plugin whose library is not installed in the batch
+process, listing the scenario, the plugin and the missing module. It reads the plugin names from each scenario's
+resolved configuration, not from free text (`description`, `prompt`, `tags`, `id`), and imports nothing to do so.
+A worker host with a different set of libraries fails the same way when its run starts.
+
 ## Interface
 
 ```python
