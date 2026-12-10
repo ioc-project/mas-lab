@@ -351,6 +351,7 @@ def execute_run_mas(
             working_memory_registry=getattr(prepared, "working_memory_registry", None),
             turn_guard=materialized.stack_handles.turn_lock(str(entry)),
             turn_end_inbox=materialized.stack_handles.host_of(str(entry)),
+            wake=materialized.stack_handles.waker(str(entry)),
             held=materialized.stack_handles.held,  # the operator answers the other agents' holds here too
         )
         exit_code = run_session_loop(

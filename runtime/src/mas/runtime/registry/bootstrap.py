@@ -141,6 +141,8 @@ def _candidate_from_manifest_item(
     provider = item.get("provider")
     if provider:
         attributes.setdefault("provider", provider)
+    if "needs" in item:
+        attributes["needs"] = _parse_needs(item["needs"], urn=urn)
 
     variants: dict[str, VariantInfo] = {}
     raw_variants = item.get("variants") or {}
@@ -185,6 +187,19 @@ def _candidate_from_manifest_item(
         attributes=attributes,
         provides_types={_canonical_type_name(str(t)) for t in (item.get("provides_types") or [])},
     )
+
+
+def _parse_needs(raw: Any, *, urn: str) -> dict[str, list[str]]:
+    """A card's ``needs``: per plugin type, the plugins of that type the agent must bind for this one to work.
+
+    A malformed block fails when the library is read.
+    """
+    if not isinstance(raw, dict) or not all(
+        isinstance(names, list) and names and all(isinstance(n, str) and n.strip() for n in names)
+        for names in raw.values()
+    ):
+        raise ValueError(f"plugin {urn!r}: needs maps a plugin type to a non-empty list of plugin names")
+    return {str(kind): [n.strip() for n in names] for kind, names in raw.items()}
 
 
 def _register_candidates_fixpoint(

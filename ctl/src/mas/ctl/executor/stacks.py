@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextvars import ContextVar, Token
 from typing import Any
 
@@ -138,6 +138,19 @@ class ChainHandles(Mapping[str, StackHandle]):
             self.session_id = name
             self.run_turn = run_turn
             return host
+
+    def waker(self, agent_id: str) -> Callable[[float | None], None]:
+        """How a turn of ``agent_id`` asks for its next turn (``EmitClientResponse.wake_after_s``).
+
+        Through its own inbox, when it has one: an agent linked on no inbox gets no wake-up.
+        """
+
+        def wake(seconds: float | None) -> None:
+            host = self.hosts.get(str(agent_id))
+            if host is not None:
+                host.wake_after(agent_id, self.session_id, seconds)
+
+        return wake
 
     def host_of(self, agent_id: str) -> Any:
         """The inbox of ``agent_id`` as the stack links ask for it; none until a session turn is known."""

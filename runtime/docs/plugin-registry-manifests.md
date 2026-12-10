@@ -59,6 +59,8 @@ plugins:
     provides_types: [my_new_thing]   # optional: see below
     requires: []                     # optional: import names needed to use this plugin
     extra: ""                        # optional: pip/uv extra that installs requires:
+    needs: {}                        # optional: plugins of another type the agent must bind with this one,
+                                     # e.g. {receive_api: [inbox, hybrid]} (only receive_api is checked)
 
   - type: my_new_thing
     name: instance_one

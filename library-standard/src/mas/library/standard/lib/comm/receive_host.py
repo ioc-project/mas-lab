@@ -67,6 +67,7 @@ from mas.runtime.boundary.receive_api import (
     split_fields,
 )
 from mas.runtime.boundary.turn_end import ERROR, NO_SEND, TurnContext, TurnEnd, bound_turn_passed
+from mas.runtime.schema.egress import WAKE_UP_TEXT
 from mas.runtime.schema.transport import (
     INTERNAL,
     MESSAGE_COMPLETED,
@@ -306,6 +307,7 @@ class InboxState(PluginState):
     settled: dict[str, str] = state_field(default_factory=dict)  # per finished turn id: what it did with the token
     rounds: dict[str, int] = state_field(default_factory=dict)  # turns per "agent<TAB>session<TAB>trace"
     elapsed: dict[str, float] = state_field(default_factory=dict)  # seconds since each of those reached the agent
+    wakes: dict[str, float] = state_field(default_factory=dict)  # per "agent<TAB>session": wall-clock due time
     host: Any = field(default=None, repr=False, compare=False)
     own_origin: str = field(default_factory=lambda: uuid.uuid4().hex, repr=False, compare=False)
 
@@ -337,6 +339,7 @@ class InboxState(PluginState):
                     self.rounds[request] -= 1
             self.routed = {tid: ["\t".join(item) for item in log.sent] for tid, log in host._open.items()}
             self.settled = dict(host._settled)
+            self.wakes = {"\t".join(k): at for k, (at, _token) in host._wakes.items()}
 
     def after_restore(self) -> None:
         host = self.host
@@ -354,6 +357,9 @@ class InboxState(PluginState):
         host = self.host
         for row in self.queues.values():
             host.restore(row.session, row.agent, row.items)
+        for name, at in self.wakes.items():
+            agent, session = name.split("\t")
+            host.wake_after(agent, session, at - host.clock())
 
 
 class ReceiveHost(Stateful):
@@ -370,8 +376,10 @@ class ReceiveHost(Stateful):
         plugin: ReceiveApi | None = None,
         send: Callable[..., Any] | None = None,
         forward: Callable[..., Any] | None = None,
+        clock: Callable[[], float] = time.time,
     ) -> None:
         self.mailbox = mailbox
+        self.clock = clock  # wall clock of the wake-ups: a due time means the same after a checkpoint load
         self.open_sessions: set[str] = set(open_sessions or ())
         self.server = server
         self.plugin: ReceiveApi = plugin or OnDelegation()
@@ -402,6 +410,8 @@ class ReceiveHost(Stateful):
         self.counts = InboxCounts()
         # agent -> its last failed inbox turn, until a later turn of it succeeds
         self._failed_turns: dict[str, BaseException] = {}
+        # (agent, session) -> (wall-clock due time, its timer): the turn an agent asked for at the end of its last turn
+        self._wakes: dict[tuple[str, str], tuple[float, object]] = {}
         self._lock = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
         self.state = InboxState(host=self)
@@ -458,7 +468,7 @@ class ReceiveHost(Stateful):
         """What a coordinator needs to decide, across hosts, that the system is quiet."""
         with self._lock:
             return {
-                "quiet": not self._slots and self.counts.pending == 0,
+                "quiet": not self._slots and not self._wakes and self.counts.pending == 0,
                 "sent": self.counts.sent,
                 "received": self.counts.received,
             }
@@ -599,9 +609,9 @@ class ReceiveHost(Stateful):
         self._plugins[str(agent_id)] = plugin
 
     def quiet(self) -> bool:
-        """True when no inbox has a pending message and no turn is running."""
+        """True when no inbox has a pending message or wake-up and no turn is running."""
         with self._lock:
-            if self._slots:
+            if self._slots or self._wakes:
                 return False
         return self.counts.pending == 0
 
@@ -652,7 +662,57 @@ class ReceiveHost(Stateful):
         """True when no asynchronous inbox of this host holds a message or runs a turn."""
         return self._async_idle()
 
+    def wake_after(self, agent_id: str, session: str, seconds: float | None) -> None:
+        """A turn of ``agent_id`` in ``session`` ``seconds`` from now: a message from itself (``WAKE_UP_TEXT``).
+
+        It replaces the wake-up asked before; ``None`` cancels it. Only an agent whose receive API starts a turn on a
+        queued message has one. A pending wake-up keeps the inbox busy, so the run waits for it as for a message.
+        """
+        key = (str(agent_id), str(session))
+        with self._lock:
+            self._wakes.pop(key, None)  # a timer already armed for it finds itself replaced and does nothing
+            if seconds is None or self._stop.is_set():
+                return
+            if not _wakes_on_enqueue(self.plugin_for(key[0])):
+                logger.warning("wake-up of %s ignored: its receive API does not start a turn on a message", key[0])
+                return
+            delay = max(0.0, float(seconds))
+            token = object()
+            self._wakes[key] = (self.clock() + delay, token)
+            loop = self._ensure_worker_loop()
+
+        def due() -> None:
+            loop.create_task(asyncio.to_thread(self._fire_wake, key, token))
+
+        loop.call_soon_threadsafe(loop.call_later, delay, due)
+
+    def _fire_wake(self, key: tuple[str, str], token: object) -> None:
+        with self._lock:
+            if self._stop.is_set() or self._wakes.get(key, (0.0, None))[1] is not token:
+                return  # replaced, cancelled, or the host is closing
+        agent_id, session = key
+        env = Envelope(
+            id=f"wake-{uuid.uuid4().hex}",
+            session=session,
+            sender=agent_id,
+            recipient=agent_id,
+            sent_at=self.clock(),
+            body=WAKE_UP_TEXT,
+            fields={"intent": "inform"},
+        )
+        try:
+            self.put(env)  # queued before the wake-up is dropped: a drain never sees neither
+        except Exception:
+            logger.exception("wake-up of %s not delivered", agent_id)
+        finally:
+            with self._lock:
+                if self._wakes.get(key, (0.0, None))[1] is token:
+                    del self._wakes[key]
+
     def _async_idle(self) -> bool:
+        with self._lock:
+            if self._wakes:
+                return False
         agents = self._async_agents()
         if not agents:
             return True
@@ -864,6 +924,8 @@ class ReceiveHost(Stateful):
 
     def close(self) -> None:
         self._stop.set()
+        with self._lock:
+            self._wakes.clear()
         loop, thread = self._worker_loop, self._worker_thread
         if loop is None or loop.is_closed():
             return
