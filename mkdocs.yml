@@ -185,7 +185,7 @@ nav:
           - Flavour boundary: design/flavour-boundary.md
           - Manifest libraries: design/manifest-libraries.md
           - How a turn ends: design/turn-end-tokens.md
-          - A turn later (wake-ups): design/wake-up.md
+          - Timers are events: design/timer-events.md
           - Working-memory compaction: design/working-memory-compaction.md
       - Specifications:
           - Overview: manifests/README.md

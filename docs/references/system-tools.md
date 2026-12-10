@@ -26,6 +26,8 @@ This page lists every tool a system plugin advertises. A *system plugin* is a ru
 | [`identity_describe`](#identity-tools) | `library-standard` | with `identity` | — |
 | [`identity_delegate`](#identity-tools) | `library-standard` | with `identity` | — |
 | [`identity_revoke`](#identity-tools) | `library-standard` | with `identity` | — |
+| [`timer_set`](#timer-tools) | `library-standard` | declared only (`timer`) | — |
+| [`timer_cancel`](#timer-tools) | `library-standard` | with `timer` | — |
 
 The skill tools require `library-skills`. Without it, declaring one fails with an unknown system plugin error.
 
@@ -228,6 +230,14 @@ Setting: `tools` limits the plugin to some of the four. An argument the schema d
 `identity: <code>`, never a value. `identity-guard` blocks `identity_delegate` and `identity_revoke` unless a policy allows
 them, and the two tools refuse (`identity: refused:no_guard`) when no `identity-guard` of the agent allowed that call (or a human approved its hold).
 Implementation: `mas.library.standard.plugins.system_tools.identity.IdentityPlugin`.
+
+## Timer tools
+
+`timer_set(id, after_s)` arms a timer; `timer_cancel(id)` drops it. When a timer is due, the agent gets a message from
+itself whose text is the id. Several timers per agent; arming an id already armed replaces it. The agent needs an
+`inbox` or `hybrid` receive API; otherwise the tool says so. Settings, both optional: `max_timers` (armed at once) and
+`max_after_s` (longest delay). See [Timers are events](../design/timer-events.md).
+Implementation: `mas.library.standard.plugins.system_tools.timer.TimerPlugin`.
 
 ## See also
 

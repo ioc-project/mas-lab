@@ -104,6 +104,15 @@ plugins:
       - identity
     attributes: {capability: identity}
 
+  - type: system_plugin
+    name: timer
+    urn: mas.system_plugin.timer
+    module: mas.library.standard.plugins.system_tools.timer
+    class: TimerPlugin
+    shortcuts:
+      - timer
+    attributes: {capability: timer}
+
   # Wire protocols (routed by spec.models[].kind / infra spec.protocol)
   - type: llm_provider
     name: openai

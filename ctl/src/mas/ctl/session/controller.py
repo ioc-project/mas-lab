@@ -11,7 +11,6 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from functools import partial
@@ -116,12 +115,6 @@ class TurnResult:
         parts = [text_of(r.content) for r in self.responses if text_of(r.content)]
         return "\n".join(parts).strip()
 
-    @property
-    def wake_after_s(self) -> float | None:
-        """The wake-up the turn asked for at its end (the soonest), or None."""
-        asked = [r.wake_after_s for r in self.responses if r.wake_after_s is not None]
-        return min(asked) if asked else None
-
 
 @dataclass
 class SessionController:
@@ -173,8 +166,8 @@ class SessionController:
     # inbox while it runs (a message for it waits and runs after it) and, with a ``turn_end``, its end is decided
     # (passed on, remembered, bounded) the same way.
     turn_end_inbox: Any | None = field(default=None, repr=False, compare=False)
-    # How this agent gets the turn a turn end asks for (``ChainHandles.waker``); None: a wake-up is not honoured.
-    wake: Callable[[float | None], None] | None = field(default=None, repr=False, compare=False)
+    # True when an inbox serves this agent (run-mas, the lab): a pattern that needs one runs only there.
+    inbox: bool = field(default=False, repr=False, compare=False)
     # The user address of the endpoint this controller serves (stdio, a socket, a protocol stack): ``user``, or
     # ``user:<id>`` for one of several users. What the request's agents say to the user is delivered there.
     ingress: str = "user"
@@ -202,7 +195,7 @@ class SessionController:
     def __post_init__(self) -> None:
         if not self.session_id:
             self.session_id = str(uuid.uuid4())
-        if self.wake is None:  # no inbox serves this agent: a pattern that needs one cannot run here
+        if not self.inbox:  # no inbox serves this agent: a pattern that needs one cannot run here
             from mas.ctl.manifest.spec_bindings import SpecBindingError
             from mas.ctl.session.receive_api import NO_INBOX, unmet_needs
 
@@ -556,12 +549,8 @@ class SessionController:
                 )
                 inbox = self.turn_end_inbox
                 if inbox is None or sender or dequeued:
-                    result = await turn(text)
-                else:
-                    result = await self._arun_in_inbox(inbox, turn, text, turn_id)
-                if self.wake is not None and not result.awaiting_hitl:
-                    self.wake(result.wake_after_s)  # each turn end says it again: none asked cancels the last
-                return self._or_held(result)
+                    return self._or_held(await turn(text))
+                return self._or_held(await self._arun_in_inbox(inbox, turn, text, turn_id))
 
     def _or_held(self, result: TurnResult) -> TurnResult:
         """``result``, or, when it waits for no human, the first held turn of another agent: its request is the one the

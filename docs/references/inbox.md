@@ -126,13 +126,13 @@ running turn (the default), `inject` puts the text into the running turn, `busy`
 `drop` discards it. The user's input to the entry agent does not go through `when_busy`: it waits for the running
 turn. A steer is not a request: it is injected into the running turn, or starts a turn when none runs.
 
-### A turn later
+### A timer
 
-A turn can ask for another turn of its agent later (`EmitClientResponse.wake_after_s`). The inbox puts a message from
-the agent to itself (`[wake-up]`) in its queue when it is due, unless a later turn end cancels or replaces it. A pending
-wake-up keeps the inbox busy, and the checkpoint keeps its due time. A `hybrid` filter never holds a wake-up back. A
-pattern that asks for wake-ups says so on its card (`needs: {receive_api: [inbox, hybrid]}`), and an agent that cannot
-meet it is refused at validate and load. See [wake-ups](../design/wake-up.md).
+The `timer` system plugin arms timers of the agent (`timer_set`, `timer_cancel`). When one is due, the inbox puts a
+message from the agent to itself in its queue; its text is the timer's id. A pending timer keeps the inbox busy, and
+the checkpoint keeps its due time. A `hybrid` filter never holds back a message from the agent itself. A pattern that
+arms timers says so on its card (`needs: {system_plugin: [timer], receive_api: [inbox, hybrid]}`), and an agent that
+cannot meet it is refused at validate and load. See [timers](../design/timer-events.md).
 
 ## Across processes
 

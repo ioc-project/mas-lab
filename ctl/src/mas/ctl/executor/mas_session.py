@@ -928,7 +928,7 @@ def make_workflow_send(
                 trace_engine=trace_engine,
                 trace_summary=trace_summary,
                 trace_color=trace_color,
-                wake=handles.waker(agent_id) if handles is not None else None,
+                inbox=handles is not None,
             )
             controllers[slot] = controller
         else:
