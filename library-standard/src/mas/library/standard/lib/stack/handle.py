@@ -288,7 +288,7 @@ class StackHandle:
             # A connect-only link has no turn: do not serve, so the protocol layer starts
             # no inbound server and the transport keeps its own reader.
             try:
-                comm.serve(turn_handler(turn, key))
+                comm.serve(turn_handler(turn, key, self._inbox_of(key) if self._inbox_of is not None else None))
             except StackError as exc:
                 raise StackError(f"stack {self.name!r}: {exc}") from exc
         comm.start()

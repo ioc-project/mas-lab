@@ -127,7 +127,8 @@ class StdioHarnessLoop:
 
     ``framing: line``: the task is one line (newlines escaped, see :func:`escape_line`), the reply is
     one line. ``framing: jsonrpc``: newline-delimited JSON-RPC 2.0. The request is
-    ``{"method": "task", "params": {"text", "session_id", "task_id", "caller", "headers"}}``; the harness
+    ``{"method": "task", "params": {"text", "context_id", "turn_id", "caller", "headers"}}`` (``session_id`` and
+    ``task_id`` carry the same two values, for harnesses that already read them); the harness
     may send ``{"method": "event", "params": {...}}`` notifications first (kept as the reply's events) and
     ends with ``{"result": {"text": ..., "artifacts": [...], "events": [...]}}`` or ``{"error": ...}``.
 
@@ -224,8 +225,10 @@ class StdioHarnessLoop:
         self._next_id += 1
         params = {
             "text": task.text,
-            "session_id": task.session_id,
-            "task_id": task.task_id,
+            "session_id": task.context_id,  # the key harnesses already read; ``context_id`` is the same value
+            "context_id": task.context_id,
+            "task_id": task.turn_id,  # the name harnesses already read; ``turn_id`` is the same value
+            "turn_id": task.turn_id,
             "caller": task.caller,
             "headers": dict(task.headers),
         }
@@ -250,7 +253,7 @@ class StdioHarnessLoop:
                 raise LoopError(f"the harness reply is over the {self._max_reply} byte cap")
             line = item.decode("utf-8", errors="replace").rstrip("\r\n")
             if self._framing == "line":
-                return LoopReply(text=unescape_line(line), context_id=task.session_id)
+                return LoopReply(text=unescape_line(line), context_id=task.context_id)
             reply = self._jsonrpc(line, task, events)
             if reply is not None:
                 return reply
@@ -283,7 +286,7 @@ class StdioHarnessLoop:
             raise LoopError("the harness events are not a list of objects")
         return LoopReply(
             text=str(result.get("text") or ""),
-            context_id=str(result.get("context_id") or task.session_id),
+            context_id=str(result.get("context_id") or task.context_id),
             artifacts=tuple(artifacts),
             task_state=str(result.get("task_state") or ""),
             events=tuple(events) + tuple(own),

@@ -396,3 +396,36 @@ async def test_a_peers_session_id_is_a_claim_not_this_runs_session() -> None:
     assert event.session_id == ""
     assert event.attributes["peer_session_id"] == "someone-elses"
     assert event.attributes["source"] == "caller"
+
+
+def test_a_task_state_of_a_delegation_stands_for_an_activation() -> None:
+    """Kills: a delegation's task state that told telemetry nothing about the caller (waiting, active, hold, failed)."""
+    from a2a.types.a2a_pb2 import StreamResponse, Task, TaskState, TaskStatus
+    from library_ioa.plugins.a2a.hooks import task_outcome
+
+    def reply(state: int) -> StreamResponse:
+        return StreamResponse(task=Task(id="t1", status=TaskStatus(state=state)))
+
+    assert task_outcome(reply(TaskState.TASK_STATE_COMPLETED)) == {"hop": "t1", "activation": "active"}
+    assert task_outcome(reply(TaskState.TASK_STATE_WORKING))["activation"] == "waiting"
+    assert task_outcome(reply(TaskState.TASK_STATE_INPUT_REQUIRED))["activation"] == "hold"
+    assert task_outcome(reply(TaskState.TASK_STATE_FAILED))["activation"] == "failed"
+    assert task_outcome(StreamResponse()) == {}
+
+
+def test_the_request_trace_goes_on_the_wire_for_the_peer_to_join() -> None:
+    """Kills: an observe slot for the trace that nothing filled, so two hops of a request could not be joined."""
+    from library_ioa.plugins.a2a.hooks import current_traceparent
+    from mas.library.standard.lib.comm.headers import bound_headers
+
+    trace = "00-" + "ab" * 16 + "-" + "cd" * 8 + "-01"
+    assert current_traceparent() == ""
+    with bound_headers({"traceparent": trace}):
+        assert current_traceparent() == trace
+        reset()
+        bind_config(
+            TransportObservabilityConfig(present=True, defaults=ProtocolTransportConfig(propagate_metadata=True))
+        )
+        sent = observe_metadata(session_id="s1", agent_id="a", traceparent=current_traceparent())
+        reset()
+    assert read_observe_metadata(sent)["traceparent"] == trace

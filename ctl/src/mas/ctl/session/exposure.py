@@ -16,24 +16,23 @@ owns those listen ports.
 from __future__ import annotations
 
 import logging
-import re
 import socket
 import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager, nullcontext
-from hashlib import sha256
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
 from mas.ctl.infra.resolve import application_endpoint_is_deployed
 from mas.ctl.manifest.mas_agent_merge import has_standalone_send_api
+from mas.ctl.session.inbox import LoopInbox
 from mas.ctl.session.loop import KernelLoop, handler_result
 from mas.ctl.session.user_mailbox import UserMailbox
 from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 from mas.runtime.boundary.delegation.policy import reachable_peers
-from mas.runtime.boundary.loop import AgentLoop, LoopTask
+from mas.runtime.boundary.loop import AgentLoop
 from mas.runtime.engine.leaf import leaf_engine
 
 logger = logging.getLogger(__name__)
@@ -62,7 +61,6 @@ class _SilentDisplay:
 
 
 MAX_CONVERSATIONS = 1024
-_KEYED = re.compile(r"^[0-9a-f]{16}~")
 
 
 def _answers_by_name(manifest: Mapping[str, Any]) -> bool:
@@ -70,21 +68,6 @@ def _answers_by_name(manifest: Mapping[str, Any]) -> bool:
     from mas.runtime.boundary.send_api import parse_send_api
 
     return any(kind == "reply" for kind, _ in parse_send_api(manifest.get("spec")))
-
-
-def session_key(caller: str, context_id: str) -> str:
-    """The key one conversation is stored under: the caller and the ``contextId`` together.
-
-    A ``contextId`` is chosen by whoever sends it. Keyed by it alone, a second caller that learns or
-    guesses an id joins the first caller's conversation and reads its history. With a verified
-    ``caller`` the key holds both, so the same id from two callers is two conversations. A listener
-    that verifies no one has no caller (``""``): the key is the id, as before.
-    """
-    if not caller:
-        if _KEYED.match(context_id):
-            raise ValueError("a contextId cannot look like a caller-keyed session id")
-        return context_id
-    return f"{sha256(caller.encode('utf-8')).hexdigest()[:16]}~{context_id}"
 
 
 class TooManyConversations(RuntimeError):
@@ -101,9 +84,9 @@ def make_runtime_handler(
 ) -> Any:
     """Queue A2A ``message/send`` onto one runtime per conversation.
 
-    ``session_id`` is A2A ``contextId``: pass it to continue that conversation,
+    ``context_id`` is the A2A ``contextId``: pass it to continue that conversation,
     omit it to start a new one. ``caller`` is the verified caller, when the listener verifies one:
-    a conversation is then keyed by ``(caller, contextId)`` (:func:`session_key`).
+    the listener has already put ``context_id`` behind that caller (``conversation_id``).
     Every conversation runs on its own runtime
     (kernel, context, engine), built by ``conversation_factory`` or, by
     default, ``instance.conversation_factory``. The template ``instance`` is
@@ -176,13 +159,14 @@ def make_runtime_handler(
                 host.advertise(session_id)
         return manager.get(session_id)
 
-    loop = KernelLoop(mailbox=mailbox, ensure_session=ensure_session)
+    name = str(((manifest or {}).get("metadata") or {}).get("name") or "agent")
+    inbox = LoopInbox(name, KernelLoop(ensure_session=ensure_session), mailbox)
 
     def handle(
         prompt: str,
         *,
         turn_id: str | None = None,
-        session_id: str | None = None,
+        context_id: str | None = None,
         parent_call_id: str | None = None,
         upstream_correlation_id: int | None = None,
         caller: str = "",
@@ -192,19 +176,17 @@ def make_runtime_handler(
         if caller and manifest and caller in reachable_peers(manifest) and _answers_by_name(manifest):
             # ``reply`` tells a caller from a peer by its name, so one named like a peer would be answered as that peer
             raise PermissionError(f"the caller {caller!r} is named like a peer of this agent")
-        context_id = mailbox.resolve_session_id(session_id)
+        context_id = mailbox.resolve_session_id(context_id)
         # what the agent says to this caller with ``reply`` goes out while the turn runs
         listening = user_mailbox.listen(f"user:{caller}" if caller else "user", notify) if notify else nullcontext()
         with listening:
-            reply = loop.run(
-                LoopTask(
-                    text=prompt,
-                    session_id=session_key(caller, context_id),
-                    task_id=turn_id or "",
-                    caller=caller,
-                    parent_call_id=parent_call_id or "",
-                    upstream_correlation_id=upstream_correlation_id,
-                )
+            reply = inbox.put(
+                prompt,
+                key=context_id,
+                caller=caller,
+                turn_id=turn_id or "",
+                parent_call_id=parent_call_id or "",
+                upstream=upstream_correlation_id,
             )
         result = handler_result(reply)
         if isinstance(result, dict):
@@ -213,6 +195,7 @@ def make_runtime_handler(
 
     def close_conversations() -> None:
         """End the conversations this handler opened (not the template instance)."""
+        inbox.close()
         for live in opened:
             if live is instance:
                 continue
@@ -225,43 +208,45 @@ def make_runtime_handler(
                         logger.exception("failed to close a conversation")
 
     handle.host = host
+    handle.inbox = inbox.host
     handle.manager = manager
     handle.close_conversations = close_conversations
     return handle
 
 
-def make_loop_handler(loop: AgentLoop) -> Any:
+def make_loop_handler(loop: AgentLoop, agent: str = "agent") -> Any:
     """An ``agent_expose`` handler that hands each A2A ``message/send`` to ``loop``.
 
     A task the loop's governance refuses, or that the loop cannot complete, is an exception, which
-    the exposure answers as a failed task. The loop is closed with ``close_conversations``.
+    the exposure answers as a failed task. The loop is closed with ``close_conversations``. Each task is a message
+    put to the agent's inbox (``agent`` names it), as for a runtime handler.
     """
+    inbox = LoopInbox(agent, loop)
 
     def handle(
         prompt: str,
         *,
         turn_id: str | None = None,
-        session_id: str | None = None,
+        context_id: str | None = None,
         parent_call_id: str | None = None,
         upstream_correlation_id: int | None = None,
         caller: str = "",
         headers: Mapping[str, str] | None = None,
         **_: Any,
     ) -> Any:
-        reply = loop.run(
-            LoopTask(
-                text=prompt,
-                session_id=session_id or str(uuid.uuid4()),
-                task_id=turn_id or "",
-                caller=caller,
-                headers=headers or {},
-                parent_call_id=parent_call_id or "",
-                upstream_correlation_id=upstream_correlation_id,
-            )
+        reply = inbox.put(
+            prompt,
+            key=context_id or str(uuid.uuid4()),
+            caller=caller,
+            turn_id=turn_id or "",
+            parent_call_id=parent_call_id or "",
+            upstream=upstream_correlation_id,
+            headers=headers,
         )
         return handler_result(reply)
 
     def close_conversations() -> None:
+        inbox.close()
         loop.close()
 
     handle.host = None
@@ -273,7 +258,7 @@ def exposure_targets(
     hosted_ids: Iterable[str],
     applications: dict[str, dict[str, Any]],
     *,
-    conversation_ids: Iterable[str],
+    hosted_agent_ids: Iterable[str],
 ) -> list[str]:
     """Hosted agents this process should bind.
 
@@ -281,7 +266,7 @@ def exposure_targets(
     is bound here. ``usage: connect`` stays a client route so a remote
     ``mas-ctl serve`` (or ``--listen``) keeps that listen port.
     """
-    owned = [str(item) for item in conversation_ids if str(item).strip()]
+    owned = [str(item) for item in hosted_agent_ids if str(item).strip()]
     hosted = [str(agent_id) for agent_id in hosted_ids]
     ordered = [agent_id for agent_id in owned if agent_id in hosted]
     ordered.extend(agent_id for agent_id in hosted if agent_id not in ordered)
@@ -301,7 +286,7 @@ def start_hosted_exposures(
     instances: dict[str, Any],
     applications: dict[str, dict[str, Any]],
     *,
-    conversation_ids: Iterable[str],
+    hosted_agent_ids: Iterable[str],
     manifests: dict[str, dict[str, Any]] | None = None,
     conversation_factories: dict[str, Callable[[], Any]] | None = None,
     flavour_spec: dict[str, Any] | None = None,
@@ -317,7 +302,7 @@ def start_hosted_exposures(
     for agent_id in exposure_targets(
         instances,
         applications,
-        conversation_ids=conversation_ids,
+        hosted_agent_ids=hosted_agent_ids,
     ):
         instance = instances[agent_id]
         endpoint = applications[agent_id]
@@ -357,7 +342,7 @@ def start_materialized_exposures(
     applications = dict(getattr(getattr(compose, "resolved_infra", None), "applications", None) or {})
     provided = dict(manifests or {})
     binds = getattr(getattr(compose, "bind", None), "agents", None) or ()
-    for agent_id in exposure_targets(instances, applications, conversation_ids=[entry_id]):
+    for agent_id in exposure_targets(instances, applications, hosted_agent_ids=[entry_id]):
         if agent_id in provided:
             continue
         if binds:
@@ -367,7 +352,7 @@ def start_materialized_exposures(
     return start_hosted_exposures(
         instances,
         applications,
-        conversation_ids=[entry_id],
+        hosted_agent_ids=[entry_id],
         manifests=provided,
         conversation_factories=conversation_factories,
     )
@@ -424,7 +409,7 @@ def expose_agent(
         endpoint=endpoint,
     )
     if loop is not None:
-        handler = make_loop_handler(loop)
+        handler = make_loop_handler(loop, str((manifest.get("metadata") or {}).get("name") or "agent"))
     else:
         handler = make_runtime_handler(
             instance,
@@ -516,13 +501,13 @@ def hosted_exposures(
     instances: dict[str, Any],
     applications: dict[str, dict[str, Any]],
     *,
-    conversation_ids: Iterable[str],
+    hosted_agent_ids: Iterable[str],
     manifests: dict[str, dict[str, Any]] | None = None,
 ) -> Iterator[list[Any]]:
     handles = start_hosted_exposures(
         instances,
         applications,
-        conversation_ids=conversation_ids,
+        hosted_agent_ids=hosted_agent_ids,
         manifests=manifests,
     )
     try:

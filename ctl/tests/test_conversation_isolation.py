@@ -68,7 +68,7 @@ def test_conversations_of_one_hosted_agent_see_only_their_own_messages(model_ser
     answers: dict[str, list[str]] = {}
 
     def talk(who: str) -> None:
-        answers[who] = [handler(f"{who} says {n}", session_id=who)["text"] for n in range(3)]
+        answers[who] = [handler(f"{who} says {n}", context_id=who)["text"] for n in range(3)]
 
     threads = [threading.Thread(target=talk, args=(who,)) for who in ("alice", "bob")]
     for thread in threads:
@@ -91,5 +91,5 @@ def test_a_conversation_does_not_inherit_the_template_instances_history(model_se
     template = _hosted_agent(tmp_path)
     template.run_user_text("template only")
     handler = make_runtime_handler(template)
-    handler("fresh start", session_id="carol")
+    handler("fresh start", context_id="carol")
     assert model_server.requests[-1] == ["fresh start"]

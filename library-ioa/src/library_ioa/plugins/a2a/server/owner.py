@@ -14,8 +14,8 @@ class VerifiedOwner(BaseUser, User):
     """The user of a request whose caller a verifying layer verified; ``user_name`` is the owner key.
 
     The SDK keeps tasks, and push-notification configs, per user name, so each verified owner gets its own. The
-    conversation id a handler receives is made from this user: nothing else (a ``SlimUser`` from the transport, an SDK
-    auth user, a user whose name merely looks like an owner key) switches that on.
+    conversation id a handler receives is made from every authenticated user (``caller_owner`` turns a name a transport
+    authenticated into an owner key), so no two callers share a conversation.
     """
 
     def __init__(self, owner: str) -> None:

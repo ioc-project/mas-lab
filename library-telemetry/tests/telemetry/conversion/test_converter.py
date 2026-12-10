@@ -77,3 +77,22 @@ def test_sdk_unavailable_error_is_typed():
     )
 
     assert issubclass(OtelSdkUnavailableError, ConversionError)
+
+
+def test_spans_carry_the_comm_trace_id_of_the_request(tmp_path, events_path):
+    from mas.library.telemetry.conversion.replay import replay_events_file
+
+    trace = "0af7651916cd43dd8448eb211c80319c"
+    stamped = tmp_path / "stamped.jsonl"
+    rows = [json.loads(line) for line in events_path.read_text().splitlines() if line.strip()]
+    stamped.write_text("\n".join(json.dumps({**row, "trace_id": trace}) for row in rows))
+    out = tmp_path / "out.jsonl"
+    replay_events_file(stamped, out, service_name="s", app_name="a", converter_profile="raw")
+    spans = [json.loads(line) for line in out.read_text().splitlines() if line.strip()]
+    assert any(s["attributes"].get("mas.trace_id") == trace for s in spans)
+
+
+def test_an_event_without_a_call_id_gets_one_from_its_correlation_id():
+    from mas.library.telemetry.conversion.converter import MasOtelConverter as C
+
+    assert C.require_call_id({"correlation_id": 7}) == C.require_call_id({"correlation_id": 7}) == "call-7"

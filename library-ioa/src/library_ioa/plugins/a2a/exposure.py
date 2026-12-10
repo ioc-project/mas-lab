@@ -19,7 +19,7 @@ from a2a.types.a2a_pb2 import TaskPushNotificationConfig
 from a2a.utils.proto_utils import to_stream_response
 from google.protobuf.json_format import MessageToDict
 from mas.library.standard.lib.comm.receive_host import run_once
-from mas.library.standard.lib.stack import Handler, conversation_id
+from mas.library.standard.lib.stack import Handler, caller_owner, conversation_id
 from mas.runtime.boundary.webserver import WebServerContract, WebServerHandle
 from mas.runtime.spec.endpoint_usage import usage_listens
 
@@ -211,19 +211,19 @@ class A2AExposure:
                 runtime_kwargs["parent_call_id"] = caller_call_id
             if upstream_correlation_id is not None:
                 runtime_kwargs["upstream_correlation_id"] = upstream_correlation_id
-            from .server.owner import VerifiedOwner
-
             call = getattr(context, "call_context", None)
             user = getattr(call, "user", None)
-            if isinstance(user, VerifiedOwner):
-                # behind a verifying layer the conversation belongs to the verified owner: the handler never sees the id
-                # the caller sent, so two callers that use one id are two conversations. A send that names only a task
-                # gets a fresh context id from the SDK; the conversation is the task's own.
+            if user is not None and user.is_authenticated and user.user_name:
+                # the conversation belongs to its caller: the handler never sees the id the caller sent, so two callers
+                # that use one id are two conversations. A send that names only a task gets a fresh context id from the
+                # SDK; the conversation is the task's own.
                 task = context.current_task
                 client = str((task.context_id if task is not None else context.context_id) or "")
-                session_id = conversation_id(user.user_name, client)
+                session_id = conversation_id(caller_owner(str(user.user_name or "")), client)
             else:
                 session_id = str(getattr(context, "context_id", "") or "")
+                if session_id.startswith("own."):
+                    raise ValueError("a contextId cannot look like a caller's conversation id")
                 if not session_id:
                     session_id = str(uuid4())
                     try:
@@ -249,7 +249,7 @@ class A2AExposure:
                 result = handler(
                     prompt,
                     turn_id=(message_id or getattr(context, "task_id", "") or "u1"),
-                    session_id=session_id,
+                    context_id=session_id,
                     **kwargs_,
                 )
                 return result, told

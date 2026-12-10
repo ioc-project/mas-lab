@@ -1030,7 +1030,7 @@ plugins:
     urn: mas.turn_end.default
     module: mas.library.standard.plugins.turn_end.default
     class: DefaultCall
-    description: The call a turn with no reply, no end send and no delegation answer makes, as written - end and error are each {call, with}, a tool of the agent's send APIs and its arguments (send, reply, ...). max_turns / max_s stop a request with a labelled reason and are a failure of the agent that goes the error path.
+    description: The call a turn with no reply, no end send and no delegation answer makes, as written - end and error are each {call, with}, a tool of the agent's send APIs and its arguments (send, reply, ...). max_delegations / max_depth refuse a delegation past a fan-out or a depth (none by default). max_turns / max_s stop a request with a labelled reason and are a failure of the agent that goes the error path.
     shortcuts:
       - default
   - type: system_plugin

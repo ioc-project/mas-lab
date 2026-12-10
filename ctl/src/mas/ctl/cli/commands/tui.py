@@ -251,7 +251,7 @@ def tui_cmd(
             handles = start_hosted_exposures(
                 hosted,
                 resolved_infra.applications,
-                conversation_ids=set(hosted),
+                hosted_agent_ids=set(hosted),
                 manifests={agent_name: agent_data} if hosted else None,
             )
             try:

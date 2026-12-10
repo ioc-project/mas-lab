@@ -36,8 +36,8 @@ def test_the_task_and_its_context_go_through_the_comm_with_target_ids_and_header
     reply = loop.run(
         LoopTask(
             text="do it",
-            session_id="ctx-1",
-            task_id="t1",
+            context_id="ctx-1",
+            turn_id="t1",
             headers={"traceparent": "00-aa-bb-01"},
             parent_call_id="call-9",
             upstream_correlation_id=7,
@@ -105,14 +105,14 @@ def test_it_drives_a_real_a2a_server_over_http_and_keeps_the_conversation_id() -
     loop = A2AHarnessLoop(f"http://127.0.0.1:{port}", timeout=10)
     try:
         _wait(port)
-        first = loop.run(LoopTask(text="hello", session_id="conv-1", parent_call_id="p-1"))
-        second = loop.run(LoopTask(text="again", session_id="conv-1"))
+        first = loop.run(LoopTask(text="hello", context_id="conv-1", parent_call_id="p-1"))
+        second = loop.run(LoopTask(text="again", context_id="conv-1"))
     finally:
         loop.close()
         handle.close()
     assert first.text == "remote:hello"
     assert second.text == "remote:again"
-    assert [item["session_id"] for item in seen] == ["conv-1", "conv-1"]
+    assert [item["context_id"] for item in seen] == ["conv-1", "conv-1"]
     assert seen[0]["parent_call_id"] == "p-1"
 
 
@@ -130,7 +130,7 @@ def test_a_remote_task_that_failed_is_an_error_not_reply_text() -> None:
     try:
         _wait(port)
         with pytest.raises(LoopError, match="failed"):
-            loop.run(LoopTask(text="hello", session_id="c"))
+            loop.run(LoopTask(text="hello", context_id="c"))
     finally:
         loop.close()
         handle.close()

@@ -15,7 +15,7 @@ from mas.library.standard.lib.stack.envelope import Envelope
 from mas.library.standard.lib.stack.layer import Handler
 from mas.library.standard.lib.stack.session import SESSION_HOOK_META
 from mas.runtime.aio import acall
-from mas.runtime.boundary.agentcomm.protocol import SendContext
+from mas.runtime.boundary.agentcomm.protocol import SendContext, bound_hop
 
 _META_KEYS = ("correlation_id", "caller_call_id", "context_id")
 
@@ -78,19 +78,35 @@ def inbound_envelope(
     )
 
 
-def turn_handler(run_turn: Callable[..., Any], agent_id: str) -> Handler:
-    """The top of an inbound chain: the session turn of ``agent_id``, called as a link calls it."""
+def turn_handler(run_turn: Callable[..., Any], agent_id: str, host: Any | None = None) -> Handler:
+    """The top of an inbound chain: a request to ``agent_id`` enters its inbox ``host`` like any message does (its
+    queue, its busy state, its ``turn_end``); with no inbox, the session turn is called as a link calls it."""
 
     async def handle(envelope: Envelope) -> Any:
         meta = envelope.meta
-        return await acall(
-            run_turn,
-            agent_id,
-            str(envelope.payload if envelope.payload is not None else ""),
+        task = str(envelope.payload if envelope.payload is not None else "")
+        args = (
             int(meta.get("correlation_id") or 0),
             str(meta.get("caller_call_id") or ""),
             str(meta.get("context_id") or ""),
         )
+        with bound_hop(str(meta.get("task_id") or "")):  # the transport's id for this work: the A2A task id
+            if host is None:
+                return await acall(run_turn, agent_id, task, *args)
+            from mas.library.standard.lib.comm.message import message_envelope
+
+            env, _ignored = message_envelope(
+                sender=str(meta.get("sender") or ""),
+                recipient=agent_id,
+                body=task,
+                session=str(meta.get("session") or "") or host.fallback_session or "session",
+                intent=str(meta.get("intent") or "") or "task",
+                headers=dict(envelope.headers),
+                fields=dict(meta.get("fields") or {}),
+                message_id=str(meta.get("message_id") or ""),
+            )
+            host.note_received()
+            return await host.aput(env, correlation_id=args[0], caller_call_id=args[1], context_id=args[2])
 
     return handle
 

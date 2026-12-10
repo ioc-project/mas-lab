@@ -865,7 +865,8 @@ def make_workflow_send(
         prev_agent = state["prev_agent"]
         parent_call_id = caller_call_id
         state["call_seq"] += 1
-        turn_id = caller_call_id or f"{agent_id}-seq{state['call_seq']}"
+        arrived = inbound_send()  # the message that brought this turn: its id names the turn, a resend gets the same
+        turn_id = (arrived.id if arrived is not None else "") or caller_call_id or f"{agent_id}-seq{state['call_seq']}"
         if bus is not None and prev_agent and prev_agent != agent_id:
             from mas.runtime.schema.egress import InvokeEngineIo
 

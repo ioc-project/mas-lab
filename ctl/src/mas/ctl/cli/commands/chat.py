@@ -611,7 +611,7 @@ def chat_cmd(
             exposure_handles = start_hosted_exposures(
                 hosted,
                 resolved_infra.applications,
-                conversation_ids=set(hosted),
+                hosted_agent_ids=set(hosted),
                 manifests={str(agent_name): agent_data} if hosted else None,
             )
             try:

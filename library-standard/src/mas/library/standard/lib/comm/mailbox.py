@@ -2,7 +2,8 @@
 #  SPDX-License-Identifier: Apache-2.0
 """Serialize concurrent user turns onto one session queue.
 
-A2A maps ``contextId`` to ``session_id`` and ``message/send`` to
+The A2A listener maps ``contextId`` to ``session_id`` (the stack path maps it to the context id: see
+``docs/references/ids.md``) and ``message/send`` to
 :meth:`SessionTurnMailbox.submit` (queue a turn at the tail). Two
 connections without a context id are two sessions. Two connections that
 reuse the same context id share this mailbox: enqueue is concurrent;

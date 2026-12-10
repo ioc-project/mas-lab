@@ -30,3 +30,14 @@ def conversation_id(owner: str, client_id: str) -> str:
         raise ValueError("not an owner key")
     blob = json.dumps(["mas.conversation.v1", owner, client_id], separators=(",", ":"), ensure_ascii=True)
     return f"own.{owner[len(OWNER_PREFIX) :]}.{hashlib.sha256(blob.encode('ascii')).hexdigest()[:32]}"
+
+
+def caller_owner(caller: str) -> str:
+    """The owner key of a caller: a verifier's key as it is, else the key made from a name a transport authenticated.
+
+    One owner key per caller, so one derivation (:func:`conversation_id`) puts every conversation behind its caller.
+    """
+    if caller.startswith(OWNER_PREFIX) and len(caller) == _OWNER_LENGTH:
+        return caller
+    blob = json.dumps(["mas.caller.v1", caller], separators=(",", ":"), ensure_ascii=True)
+    return f"{OWNER_PREFIX}{hashlib.sha256(blob.encode('ascii')).hexdigest()[:40]}"

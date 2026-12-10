@@ -37,7 +37,7 @@ def test_exposure_targets_conversation_owner_and_local_deploy() -> None:
                 "url": "http://127.0.0.1:9002",
             },
         },
-        conversation_ids=["assistant"],
+        hosted_agent_ids=["assistant"],
     ) == ["assistant", "greeter"]
 
 
@@ -51,7 +51,7 @@ def test_exposure_targets_chat_use_and_deploy_binds() -> None:
                 "url": "http://127.0.0.1:9001",
             }
         },
-        conversation_ids=["assistant"],
+        hosted_agent_ids=["assistant"],
     ) == ["assistant"]
 
 
@@ -70,7 +70,7 @@ def test_exposure_targets_binds_hosted_use_and_deploy_specialists() -> None:
                 "url": "http://127.0.0.1:9002",
             },
         },
-        conversation_ids=["assistant"],
+        hosted_agent_ids=["assistant"],
     ) == ["assistant", "greeter"]
 
 
@@ -85,7 +85,7 @@ def test_exposure_targets_skips_use_only_remote_peer() -> None:
                     "url": "http://127.0.0.1:9006",
                 }
             },
-            conversation_ids=["moderator"],
+            hosted_agent_ids=["moderator"],
         )
         == []
     )
@@ -100,7 +100,7 @@ def test_exposure_targets_skips_use_only_and_missing_protocol() -> None:
                 "oracle": {"url": "http://127.0.0.1:9005"},
                 "weather": {"protocol": "mcp", "usage": "deploy", "url": "http://127.0.0.1:9001/mcp"},
             },
-            conversation_ids=["assistant"],
+            hosted_agent_ids=["assistant"],
         )
         == []
     )
@@ -192,7 +192,7 @@ def test_start_hosted_exposures_is_the_chat_path() -> None:
             started = start_hosted_exposures(
                 {"solo": instance},
                 {"solo": endpoint},
-                conversation_ids=["solo"],
+                hosted_agent_ids=["solo"],
                 manifests={"solo": {"metadata": {"name": "solo"}}},
             )
 
@@ -267,7 +267,7 @@ def test_start_hosted_exposures_closes_on_listen_failure() -> None:
                 start_hosted_exposures(
                     {"assistant": SimpleNamespace()},
                     {"assistant": endpoint},
-                    conversation_ids=["assistant"],
+                    hosted_agent_ids=["assistant"],
                 )
 
     handle.close.assert_called_once()
@@ -297,7 +297,7 @@ def test_runtime_handler_forwards_turn_and_session_ids() -> None:
     result = handler(
         "question",
         turn_id="turn-1",
-        session_id="session-1",
+        context_id="session-1",
         parent_call_id="parent-1",
         upstream_correlation_id=42,
     )
@@ -367,10 +367,20 @@ def test_a2a_omitted_context_id_starts_a_new_session() -> None:
     assert first["context_id"] != second["context_id"]
 
 
+def test_a2a_request_goes_through_the_agent_inbox_like_any_message() -> None:
+    handler = make_runtime_handler(_stop_instance(), manifest={"metadata": {"name": "svc"}, "spec": {}})
+    handler("hello", context_id="alice", caller="peer-a", turn_id="m1")
+    handler("hello", context_id="alice", caller="peer-a", turn_id="m1")  # a resend of the same message
+    kinds = [(e.kind, e.sender, e.id) for e in handler.inbox.events]
+    assert ("put", "peer-a", "m1") in kinds and ("deliver", "peer-a", "m1") in kinds
+    assert kinds.count(("deliver", "peer-a", "m1")) == 1  # the resend is a duplicate, not a second turn
+    assert handler.inbox.counts.delivered == 1
+
+
 def test_a2a_same_context_id_reuses_the_session() -> None:
     handler = make_runtime_handler(_stop_instance())
-    first = handler("hello", session_id="alice")
-    second = handler("follow up", session_id="alice")
+    first = handler("hello", context_id="alice")
+    second = handler("follow up", context_id="alice")
     assert first["context_id"] == "alice"
     assert second["context_id"] == "alice"
     session = handler.manager.get("alice")
@@ -384,7 +394,7 @@ def test_a2a_two_context_ids_keep_separate_runtimes_and_histories() -> None:
     problems: list[str] = []
 
     def run(session_id: str, text: str) -> None:
-        result = handler(text, session_id=session_id)
+        result = handler(text, context_id=session_id)
         if result["context_id"] != session_id:
             problems.append(f"{session_id}: {result['context_id']!r}")
 
@@ -411,7 +421,7 @@ def test_a2a_two_context_ids_keep_separate_runtimes_and_histories() -> None:
 
 def test_a2a_first_messages_on_one_context_id_open_one_conversation() -> None:
     handler = make_runtime_handler(_stop_instance())
-    threads = [threading.Thread(target=handler, args=("hi",), kwargs={"session_id": "alice"}) for _ in range(8)]
+    threads = [threading.Thread(target=handler, args=("hi",), kwargs={"context_id": "alice"}) for _ in range(8)]
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -445,7 +455,7 @@ def test_a2a_each_conversation_gets_its_own_engine_and_they_run_together() -> No
         return instance
 
     handler = make_runtime_handler(build())
-    threads = [threading.Thread(target=handler, args=("hi",), kwargs={"session_id": f"c{i}"}) for i in range(6)]
+    threads = [threading.Thread(target=handler, args=("hi",), kwargs={"context_id": f"c{i}"}) for i in range(6)]
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -461,10 +471,10 @@ def test_a2a_agent_that_cannot_be_rebuilt_serves_one_conversation() -> None:
     instance = _stop_instance()
     instance.conversation_factory = None
     handler = make_runtime_handler(instance)
-    handler("a", session_id="one")
-    handler("again", session_id="one")
+    handler("a", context_id="one")
+    handler("again", context_id="one")
     with pytest.raises(TooManyConversations):
-        handler("b", session_id="two")
+        handler("b", context_id="two")
 
 
 def test_closing_the_handler_ends_the_conversations_it_opened() -> None:
@@ -477,8 +487,8 @@ def test_closing_the_handler_ends_the_conversations_it_opened() -> None:
         return instance
 
     handler = make_runtime_handler(build())
-    handler("a", session_id="one")
-    handler("b", session_id="two")
+    handler("a", context_id="one")
+    handler("b", context_id="two")
     handler.close_conversations()
     assert closed == ["x", "x"]
 
@@ -487,11 +497,11 @@ def test_a2a_refuses_new_conversations_past_the_limit() -> None:
     from mas.ctl.session.exposure import TooManyConversations
 
     handler = make_runtime_handler(_stop_instance(), max_conversations=2)
-    handler("a", session_id="one")
-    handler("b", session_id="two")
-    handler("again", session_id="one")
+    handler("a", context_id="one")
+    handler("b", context_id="two")
+    handler("again", context_id="one")
     with pytest.raises(TooManyConversations):
-        handler("c", session_id="three")
+        handler("c", context_id="three")
 
 
 def test_a2a_http_two_context_ids_keep_separate_histories() -> None:

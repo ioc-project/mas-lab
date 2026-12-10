@@ -369,9 +369,9 @@ def test_a2a_exposure_maps_protocol_identity_to_runtime_ids() -> None:
     calls: list[tuple[str, str | None, str | None, dict[str, Any]]] = []
 
     def runtime_handler(
-        prompt: str, *, turn_id: str | None = None, session_id: str | None = None, **kwargs: Any
+        prompt: str, *, turn_id: str | None = None, context_id: str | None = None, **kwargs: Any
     ) -> dict[str, str]:
-        calls.append((prompt, turn_id, session_id, {k: v for k, v in kwargs.items() if k != "notify"}))
+        calls.append((prompt, turn_id, context_id, {k: v for k, v in kwargs.items() if k != "notify"}))
         return {"text": "runtime response"}
 
     exposed_app = A2AExposure().build_app(
@@ -419,9 +419,9 @@ def test_a2a_omitted_context_id_mints_a_session_and_returns_it() -> None:
     seen: list[str] = []
 
     def runtime_handler(
-        prompt: str, *, turn_id: str | None = None, session_id: str | None = None, **kwargs: Any
+        prompt: str, *, turn_id: str | None = None, context_id: str | None = None, **kwargs: Any
     ) -> dict[str, str]:
-        seen.append(str(session_id or ""))
+        seen.append(str(context_id or ""))
         return {"text": "ok"}
 
     exposed_app = A2AExposure().build_app(

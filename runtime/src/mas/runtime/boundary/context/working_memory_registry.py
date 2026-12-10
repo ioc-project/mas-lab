@@ -2,8 +2,8 @@
 #  SPDX-License-Identifier: Apache-2.0
 """Session-scoped working memory — ``spec.working_memory.persistent`` backing store.
 
-Keyed by ``(session_id, agent_id)``, this is what lets a delegated sub-agent's
-committed turn history survive across two separate ``delegate_to_<agent_id>``
+Keyed by ``(key, agent_id)`` (the key is the context id, or the session id when there is none),
+this is what lets a delegated sub-agent's committed turn history survive across two separate ``delegate_to_<agent_id>``
 calls within the same mas-ctl session, instead of starting fresh each time —
 without a second system prompt, since ``injected_context`` (the system prompt)
 is always rebuilt from the manifest at materialize time; only the prior

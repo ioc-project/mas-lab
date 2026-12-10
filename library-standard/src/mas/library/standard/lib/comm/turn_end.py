@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from mas.library.standard.lib.comm.activation import ACTIVE, IDLE
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError
 from mas.runtime.boundary.send_api import AddressView
 from mas.runtime.boundary.turn_end import EndCall, TurnEndError
@@ -26,7 +27,6 @@ SENT = "send"
 RECEIVE_API = {"type": "inbox", "params": {"merge": "per_message"}}
 
 END_HEADER = "x-mas-end"  # on a send that is the turn's termination
-PASSED = "The turn ended with its send: it passed its token."  # its answer: a model loop stops at its termination
 TURN_ERROR_HEADER = "x-mas-turn-error"  # on the message a default action sends for a turn that failed: the agent
 # beside it when the request reached its bound: how a ring ends, so a user told of it is not told of a failure
 BOUND_HEADER = "x-mas-turn-bound"
@@ -53,6 +53,11 @@ class TurnLog:
     trace: str = ""  # the request the turn belongs to
     after_error: bool = False  # the turn was started by an error call: its own failure is raised, never sent on
 
+    @property
+    def state(self) -> str:
+        """``idle`` once the turn passed its token (its termination was sent): it runs no more; else ``active``."""
+        return IDLE if self.sent else ACTIVE
+
 
 _TURN: contextvars.ContextVar[TurnLog | None] = contextvars.ContextVar("mas_turn_log", default=None)
 
@@ -67,7 +72,7 @@ def check_end(sender: str, recipient: str, headers: Mapping[str, str] | None) ->
     ends = END_HEADER in (headers or {})
     if ends and log.delegated:
         raise AgentCommError("this turn answers the agent that delegated it: it cannot end by a send")
-    if not log.sent:
+    if log.state == ACTIVE:
         return False
     again = next((item for item in log.replay if item[0] == recipient), None) if ends else None
     if again is None:
@@ -83,12 +88,6 @@ def note_end(sender: str, recipient: str, intent: str, message_id: str, headers:
     entry = (recipient, intent, message_id)
     if log is not None and log.agent == sender and END_HEADER in (headers or {}) and entry not in log.sent:
         log.sent.append(entry)
-
-
-def turn_ended(agent: str) -> bool:
-    """True when ``agent``'s current turn already made its termination (it passed its token)."""
-    log = _TURN.get()
-    return log is not None and log.agent == agent and bool(log.sent)
 
 
 def current_turn_id(sender: str) -> str:

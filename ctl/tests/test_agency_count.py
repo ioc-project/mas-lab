@@ -342,7 +342,7 @@ def test_count_three_runs_three_distinct_agents(folder: Path) -> None:
         replies = {}
         for aid in copies:
             handler = make_runtime_handler(instances[aid])
-            replies[aid] = handler("task", turn_id=f"{aid}-t1", session_id=f"{aid}-s")
+            replies[aid] = handler("task", turn_id=f"{aid}-t1", context_id=f"{aid}-s")
 
     for aid in copies:
         assert replies[aid]["text"] == "done"

@@ -83,6 +83,21 @@ _TERMINAL_TASK_STATES = frozenset(
 )
 
 
+#: What a task state of a delegation says about the caller: ``waiting`` (the work goes on), ``active`` (the answer is
+#: back and the caller carries on), ``hold`` (a human or a credential is wanted) or ``failed``. See
+#: ``docs/design/activation-state.md``. Recorded on the transport event; nothing decides on it.
+ACTIVATION_OF_TASK_STATE = {
+    "TASK_STATE_SUBMITTED": "waiting",
+    "TASK_STATE_WORKING": "waiting",
+    "TASK_STATE_COMPLETED": "active",
+    "TASK_STATE_INPUT_REQUIRED": "hold",
+    "TASK_STATE_AUTH_REQUIRED": "hold",
+    "TASK_STATE_FAILED": "failed",
+    "TASK_STATE_REJECTED": "failed",
+    "TASK_STATE_CANCELED": "failed",
+}
+
+
 _identity: ContextVar[tuple[str, str, str]] = ContextVar("mas_a2a_transport_identity", default=("", "", ""))
 
 
@@ -110,6 +125,14 @@ def peer_label(url: str) -> str:
         return ""
     port = f":{parts.port}" if parts.port else ""
     return f"{parts.scheme}://{parts.hostname}{port}" if parts.scheme else f"{parts.hostname}{port}"
+
+
+def current_traceparent() -> str:
+    """The W3C ``traceparent`` of the request this call belongs to (empty outside one): the id that joins the
+    transport events of every hop of one request."""
+    from mas.library.standard.lib.comm.headers import get_headers
+
+    return get_headers().get("traceparent", "")
 
 
 def observe_metadata(
@@ -272,8 +295,9 @@ def start_call_state(
     return call
 
 
-def finish_call(state: Any, *, error: BaseException | None = None) -> None:
-    """Emit the terminal event of a call once: completed, or error. Never raises."""
+def finish_call(state: Any, *, error: BaseException | None = None, result: Any = None) -> None:
+    """Emit the terminal event of a call once: completed, or error. Never raises. ``result`` is what the peer
+    answered: its task id and the activation its task state stands for go on the event."""
     try:
         call = state.get(_STATE_KEY) if state is not None else None
         if not isinstance(call, dict) or call.get("done"):
@@ -288,6 +312,7 @@ def finish_call(state: Any, *, error: BaseException | None = None) -> None:
                 source=call["source"],
                 target=call["target"],
                 session_id=call["session_id"],
+                **task_outcome(result),
             )
         else:
             emit_error(
@@ -300,6 +325,23 @@ def finish_call(state: Any, *, error: BaseException | None = None) -> None:
             )
     except Exception:
         _logger.debug("a2a finish_call failed", exc_info=True)
+
+
+def task_outcome(result: Any) -> dict[str, str]:
+    """The task id and the activation of a peer's answer, for what it names; ``{}`` for a plain message."""
+    try:
+        if result.HasField("task"):
+            task, state = result.task.id, result.task.status.state
+        elif result.HasField("status_update"):
+            task, state = result.status_update.task_id, result.status_update.status.state
+        else:
+            return {}
+        from a2a.types.a2a_pb2 import TaskState
+
+        found = {"hop": str(task), "activation": ACTIVATION_OF_TASK_STATE.get(TaskState.Name(state), "")}
+        return {key: value for key, value in found.items() if value}
+    except Exception:
+        return {}
 
 
 def _is_terminal(method: str, result: Any) -> bool:
@@ -352,7 +394,10 @@ class A2ATransportInterceptor:
             key = correlation_key(context_id=context_id, task_id=task_id, message_id=message_id)
             if key == "||":
                 key = f"a2a:{uuid.uuid4().hex}"
-            inject_observe_metadata(message, observe_metadata(session_id=session_id, agent_id=source))
+            inject_observe_metadata(
+                message,
+                observe_metadata(session_id=session_id, agent_id=source, traceparent=current_traceparent()),
+            )
             start_call_state(state, key=key, source=source, target=target, session_id=session_id)
             if cfg.hooks:
                 emit_sent(
@@ -364,6 +409,7 @@ class A2ATransportInterceptor:
                     message_id=message_id,
                     context_id=context_id,
                     task_id=task_id,
+                    traceparent=current_traceparent(),
                 )
         except Exception:
             _logger.debug("a2a transport interceptor before failed", exc_info=True)
@@ -375,15 +421,17 @@ class A2ATransportInterceptor:
                 return
             if not _is_terminal(method, getattr(args, "result", None)):
                 return
-            finish_call(getattr(getattr(args, "context", None), "state", None))
+            finish_call(getattr(getattr(args, "context", None), "state", None), result=getattr(args, "result", None))
         except Exception:
             _logger.debug("a2a transport interceptor after failed", exc_info=True)
 
 
 __all__ = [
     "A2ATransportInterceptor",
+    "ACTIVATION_OF_TASK_STATE",
     "OBSERVE_KEY",
     "bound_identity",
+    "current_traceparent",
     "current_identity",
     "PROTOCOL",
     "correlation_key",
@@ -398,4 +446,5 @@ __all__ = [
     "peer_label",
     "read_observe_metadata",
     "start_call_state",
+    "task_outcome",
 ]

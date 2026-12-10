@@ -16,7 +16,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 from mas.runtime.boundary.loop import AgentLoop, LoopReply, LoopTask
 from mas.runtime.session import SessionStatus
 
@@ -28,33 +27,27 @@ class KernelLoop:
 
     loop_id = "kernel"
 
-    def __init__(self, *, mailbox: SessionTurnMailbox, ensure_session: Callable[[str], Any]) -> None:
-        self._mailbox = mailbox
+    def __init__(self, *, ensure_session: Callable[[str], Any]) -> None:
         self._ensure_session = ensure_session
 
     def run(self, task: LoopTask) -> LoopReply:
         from mas.runtime.boundary.control.contract import SessionPaused
 
-        resolved_session = self._mailbox.resolve_session_id(task.session_id)
-        session = self._ensure_session(resolved_session)
-
-        def run(text: str) -> Any:
-            if session.status == SessionStatus.PAUSED:
-                raise SessionPaused(resolved_session, reason=session.pause_reason)
-            # The controller's turn path keeps the conversation: it commits each turn to
-            # the context, so the next message on this contextId sees the earlier ones.
-            return session.controller.run_turn(
-                text,
-                turn_id=task.task_id or None,
-                auto_hitl=False,
-                parent_call_id=task.parent_call_id,
-                upstream_correlation_id=task.upstream_correlation_id,
-                dequeued=True,
-                sender=task.caller,
-            ).trace
-
-        trace = self._mailbox.submit(resolved_session, task.text, source="a2a", run=run, actor=task.caller)
-        return reply_from_trace(trace, resolved_session)
+        session = self._ensure_session(task.context_id)
+        if session.status == SessionStatus.PAUSED:
+            raise SessionPaused(task.context_id, reason=session.pause_reason)
+        # The controller's turn path keeps the conversation: it commits each turn to
+        # the context, so the next message on this contextId sees the earlier ones.
+        trace = session.controller.run_turn(
+            task.text,
+            turn_id=task.turn_id or None,
+            auto_hitl=False,
+            parent_call_id=task.parent_call_id,
+            upstream_correlation_id=task.upstream_correlation_id,
+            dequeued=True,
+            sender=task.caller,
+        ).trace
+        return reply_from_trace(trace, task.context_id)
 
     def close(self) -> None:
         """Nothing to release: the conversations it opened close with the handler that owns them."""

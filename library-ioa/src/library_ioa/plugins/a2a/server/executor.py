@@ -23,8 +23,6 @@ from a2a.server.events import EventQueue
 from a2a.types import Task, TaskArtifactUpdateEvent, TaskState, TaskStatus, TaskStatusUpdateEvent
 from mas.library.standard.lib.stack import PeerChallenge
 
-from library_ioa.plugins.a2a.server.owner import VerifiedOwner
-
 logger = logging.getLogger(__name__)
 
 
@@ -261,7 +259,8 @@ class MasLabAgentExecutor(AgentExecutor):
         text = result.get("text") if isinstance(result, dict) else result
         artifacts = result.get("artifacts") if isinstance(result, dict) else None
         task_state = result.get("task_state") if isinstance(result, dict) else None
-        if context.call_context is not None and isinstance(context.call_context.user, VerifiedOwner):
+        user = context.call_context.user if context.call_context is not None else None
+        if user is not None and user.is_authenticated and user.user_name:
             # the handler's id is the owner's own conversation, internal; the wire carries what the caller sent (a
             # send that names only its task gets a fresh id from the SDK: the task's is the one it belongs to)
             task = context.current_task

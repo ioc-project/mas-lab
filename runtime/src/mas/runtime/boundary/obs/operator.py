@@ -8,10 +8,10 @@ import contextvars
 import logging
 import queue
 import threading
-import uuid
 from dataclasses import dataclass, field
 
 from mas.runtime.aio import new_thread
+from mas.runtime.boundary.obs.call_ids import interval_call_id
 from mas.runtime.boundary.obs.observability_plugin import ObservabilityPlugin
 from mas.runtime.boundary.obs.records import bind_plugin, unbind_plugin
 from mas.runtime.kernel.state import QProduct
@@ -925,10 +925,7 @@ class ObservabilityOperator:
         return ev
 
     def _interval_call_id(self, correlation_id: int, op: str) -> str:
-        key = (correlation_id, op)
-        if key not in self._interval_call_ids:
-            self._interval_call_ids[key] = str(uuid.uuid4())
-        return self._interval_call_ids[key]
+        return interval_call_id(self._interval_call_ids, correlation_id, op)
 
     @staticmethod
     def _contract_op_key(op: str) -> str:
