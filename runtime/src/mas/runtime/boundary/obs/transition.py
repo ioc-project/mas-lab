@@ -8,6 +8,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from mas.runtime.boundary.agentcomm.protocol import current_trace
 from mas.runtime.schema.observability import ObservabilityEvent, ObsEventKind
 
 _CONTRACT_BY_MACHINE: dict[str, str] = {
@@ -47,6 +48,8 @@ class TransitionEvent:
     attributes: dict[str, Any] = field(default_factory=dict)
     timestamp: float = field(default_factory=time.time)
     boundary_kind: str = ""
+    # the trace id of the request this step belongs to (the comm traceparent): joins the records of every agent in it
+    trace_id: str = field(default_factory=current_trace)
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -62,6 +65,8 @@ class TransitionEvent:
             "boundary_kind": self.boundary_kind,
             **self.attributes,
         }
+        if self.trace_id:
+            out["trace_id"] = self.trace_id
         if self.upstream_correlation_id is not None:
             out["upstream_correlation_id"] = self.upstream_correlation_id
         if self.call_id is not None:

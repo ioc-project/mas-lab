@@ -101,11 +101,11 @@ def test_the_loop_runs_behind_the_agents_controls_and_records_boundary_events(tm
     collector = Collector()
     host.shell.driver.observability.subscribe(collector)
     try:
-        reply = host.loop.run(LoopTask(text="hello", session_id="s1", task_id="t1"))
+        reply = host.loop.run(LoopTask(text="hello", context_id="s1", turn_id="t1"))
         assert reply.text == "echo:hello"
         assert reply.events[0]["name"] == "grep"
         with pytest.raises(LoopDenied) as raised:
-            host.loop.run(LoopTask(text="again", session_id="s1", task_id="t2"))
+            host.loop.run(LoopTask(text="again", context_id="s1", turn_id="t2"))
         assert raised.value.decision == "TERMINATE"
         assert "budget" in raised.value.policy
     finally:

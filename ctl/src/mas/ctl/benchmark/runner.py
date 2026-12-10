@@ -772,8 +772,9 @@ class MasBenchRunner:
         The turns, the events file and the result keep the shape of a kernel run; governance (the Controls)
         judges each task at the boundary, and a refused or failed task is an error result.
         """
+        from mas.ctl.session.inbox import LoopInbox
         from mas.ctl.session.observability import setup_observability
-        from mas.runtime.boundary.loop import LoopError, LoopTask
+        from mas.runtime.boundary.loop import LoopError
 
         flavour = session_flavour_with_controls(
             flavour,
@@ -788,13 +789,17 @@ class MasBenchRunner:
         events_path, obs_cfg = bench_obs_config(output_dir, entry_manifest, entry_manifest_path, flavour=flavour)
         host.recorder = setup_observability(host.shell, obs_cfg, base_dir=output_dir)
         session_id = str(uuid.uuid4())
+        inbox = LoopInbox(str((entry_manifest.get("metadata") or {}).get("name") or "agent"), host.loop)
         text = ""
         try:
             for turn, query in enumerate(queries, start=1):
-                text = host.loop.run(LoopTask(text=query, session_id=session_id, task_id=f"u{turn}")).text
+                text = inbox.put(
+                    query, key=session_id, caller="", turn_id=f"u{turn}", parent_call_id="", upstream=None
+                ).text
         except LoopError as exc:
             return RunResult(content="", status="error", error=str(exc))
         finally:
+            inbox.close()
             host.close()
             ensure_live_otel_span_files(events_path, obs_cfg)
         return RunResult(

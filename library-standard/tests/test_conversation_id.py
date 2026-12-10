@@ -48,3 +48,11 @@ def test_domain_separation_from_a_bare_digest() -> None:
 def test_a_non_owner_key_is_refused(bad: str) -> None:
     with pytest.raises(ValueError):
         conversation_id(bad, "c1")
+
+
+def test_a_caller_name_has_an_owner_key_and_a_key_stays_as_it_is() -> None:
+    from mas.library.standard.lib.stack import caller_owner
+
+    assert caller_owner(ALICE) == ALICE
+    assert caller_owner("alice") == caller_owner("alice") != caller_owner("bob")
+    assert conversation_id(caller_owner("alice"), "c1")  # an owner key: it derives

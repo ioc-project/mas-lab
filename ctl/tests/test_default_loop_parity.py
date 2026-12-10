@@ -36,8 +36,8 @@ def scripted_run() -> str:
     """Two turns on one conversation; the results and the recorded events as canonical JSON text."""
     handler = make_runtime_handler(_build())
     results = [
-        handler("hello", turn_id="t1", session_id="s1", parent_call_id="p1", upstream_correlation_id=7),
-        handler("again", turn_id="t2", session_id="s1"),
+        handler("hello", turn_id="t1", context_id="s1", parent_call_id="p1", upstream_correlation_id=7),
+        handler("again", turn_id="t2", context_id="s1"),
     ]
     live = handler.manager.get("s1").controller.instance
     events = [event.model_dump(mode="json") for event in live.driver.observability.events]

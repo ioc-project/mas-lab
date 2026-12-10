@@ -14,7 +14,9 @@ one line, a setting that cannot run for the agent, given the address view of eac
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import contextvars
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -26,6 +28,28 @@ FIELD = "spec.turn_end"
 
 NO_SEND = "no_send"  # the turn ended regularly with no termination
 ERROR = "error"  # the turn failed (the model call or a tool)
+
+
+PASSED = "The turn ended with its send: it passed its token."  # its answer: a model loop stops at its termination
+
+_PASSED: contextvars.ContextVar[Callable[[str], bool]] = contextvars.ContextVar(
+    "mas_turn_passed", default=lambda agent: False
+)
+
+
+def turn_passed(agent: str) -> bool:
+    """True when ``agent``'s current turn passed its token (its send that ends it): it is idle, and runs no more."""
+    return _PASSED.get()(agent)
+
+
+@contextmanager
+def bound_turn_passed(passed: Callable[[str], bool]) -> Iterator[None]:
+    """Bind, for a turn, the answer to :func:`turn_passed` (the receive loop owns the fact)."""
+    token = _PASSED.set(passed)
+    try:
+        yield
+    finally:
+        _PASSED.reset(token)
 
 
 class TurnEndError(ValueError):

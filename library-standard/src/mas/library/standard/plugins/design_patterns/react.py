@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-from mas.library.standard.lib.comm.turn_end import PASSED, turn_ended
 from mas.runtime.kernel.client_response import final_answer_from_run
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.egress_gate import emit_scheduled_egress, schedule_tool_egress
@@ -24,7 +23,6 @@ from mas.runtime.machines.model import model_on_evaluate
 from mas.runtime.machines.tool import tool_on_evaluate
 from mas.runtime.schema.egress import (
     EgressSymbol,
-    EmitClientResponse,
     NoOp,
     RequestCtxAssembly,
 )
@@ -35,8 +33,6 @@ from mas.runtime.schema.ingress import (
     ToolCallSpec,
     UserInputReceived,
 )
-
-_MORE = frozenset({"TOOL_CALL", "PARALLEL_TOOL_CALLS", "LLM_CALL"})  # the turn would go on
 
 
 class ReactPlugin(DesignPatternPlugin):
@@ -102,12 +98,6 @@ class ReactPlugin(DesignPatternPlugin):
         q.tool = tool_on_evaluate(q.tool)
         q.memory = memory_on_evaluate(q.memory)
         q.ctx = ctx_on_cycle_reset(q.ctx)
-
-        if last.next_step in _MORE and turn_ended(str(config.agent_id or "")):
-            # the turn passed its token (a send that ends it): it makes no more model or tool calls
-            q.dp = DpState.IDLE
-            q.scheduled_egress = "NONE"
-            return [EmitClientResponse(content=PASSED)]
 
         if last.next_step == "TOOL_CALL":
             return schedule_tool_egress(q, run, config)

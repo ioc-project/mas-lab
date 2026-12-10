@@ -140,8 +140,8 @@ def test_a2a_http_caller_is_the_sender_of_the_turn() -> None:
             return SimpleNamespace(trace=SimpleNamespace(client_responses=[], awaiting_hitl=False))
 
     session = SimpleNamespace(status=None, controller=_Controller())
-    loop = KernelLoop(mailbox=SessionTurnMailbox(), ensure_session=lambda _sid: session)
-    loop.run(LoopTask(text="hello", session_id="s1", caller="verified-caller"))
+    loop = KernelLoop(ensure_session=lambda _sid: session)
+    loop.run(LoopTask(text="hello", context_id="s1", caller="verified-caller"))
     assert seen["sender"] == "verified-caller"
 
 
@@ -336,7 +336,7 @@ def test_a_served_agent_tells_its_caller_live_what_reply_said() -> None:
     manifest = {"spec": {"communication": {"send_api": ["reply"]}}}
 
     def fake_run(self: Any, task: Any) -> LoopReply:
-        self._ensure_session(task.session_id)  # opens the conversation: the server wires ``reply`` to its mailbox
+        self._ensure_session(task.context_id)  # opens the conversation: the server wires ``reply`` to its mailbox
         delegation.answers(f"user:{task.caller}", "w", f"working for {task.caller}")  # the ``reply`` tool
         delegation.answers("user:other", "w", "not for the caller")
         return LoopReply(text="done", context_id="c")

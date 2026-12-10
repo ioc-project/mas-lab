@@ -138,7 +138,7 @@ def test_a_full_inbox_gives_back_the_turn_a_started_message_had_taken() -> None:
     host.put(_env(id="0", recipient="c"))  # fills c's inbox
     host.set_plugin("c", Fixed(Decision("start"), limit=1, overflow="drop_newest"))
     assert host.put(_env(id="1", recipient="c")) == "dropped"  # no turn leaks: the host still goes quiet
-    assert not host._inflight  # the turn the message had taken was given back
+    assert not host._slots  # the turn the message had taken was given back
     assert ran == []
 
 

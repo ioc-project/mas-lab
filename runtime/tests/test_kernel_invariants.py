@@ -15,6 +15,7 @@ import pytest
 from mas.runtime.boundary.gov.ingress_chain import RegisteredIngressPlugin
 from mas.runtime.boundary.gov.ingress_plugin import IngressGovDecision
 from mas.runtime.boundary.gov.plugin import GovernancePluginChain
+from mas.runtime.boundary.turn_end import bound_turn_passed
 from mas.runtime.driver.instance import RuntimeInstance
 from mas.runtime.engine.simulated import SimulatedEngine
 from mas.runtime.kernel.config import KernelConfig
@@ -499,3 +500,35 @@ def test_a_restored_kernel_does_not_reuse_the_id_of_a_pending_hold() -> None:
     hold_id = gov_first_hold_id(inst.kernel.q)
     inst.kernel.restore(json.loads(json.dumps(inst.kernel.snapshot())))
     assert inst.kernel.run.allocate_correlation_id() > hold_id
+
+
+class _PassingEngine(Engine):
+    """Its first tool call is a send that ends the turn: from then on the turn has passed its token."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.passed = False
+
+    async def ainvoke(self, io):
+        self.passed = self.passed or io.op == "TOOL_CALL"
+        return await super().ainvoke(io)
+
+
+def _calls_after_the_send(trace) -> list[str]:
+    """The model and tool calls of the steps after the one that made the send (its siblings are scheduled with it)."""
+    steps = [[sym.op for sym in step.egress if isinstance(sym, InvokeEngineIo)] for step in trace.steps]
+    sent = next((i for i, ops in enumerate(steps) if "TOOL_CALL" in ops), len(steps))
+    return [op for ops in steps[sent + 1 :] for op in ops]
+
+
+@pytest.mark.parametrize("name", _PARAMS)
+def test_a_turn_that_passed_its_token_makes_no_more_model_or_tool_call_in_any_pattern(name: str) -> None:
+    # Kills: a pattern that went on to another model call after the tool call that ended its turn (a send with the
+    # end flag): the loop answered, or failed, a turn that had already passed its token.
+    engine = _PassingEngine()
+    inst = _instance(PATTERNS[name], name, engine=engine)
+    with bound_turn_passed(lambda agent: engine.passed):
+        trace = inst.run_user_text("one")
+    assert _calls_after_the_send(trace) == []
+    assert [e.message for e in trace.boundary_errors if e.code == "PLUGIN_ERROR"] == []
+    assert inst.kernel.q.dp.value == "IDLE"

@@ -7,10 +7,11 @@ from __future__ import annotations
 import json
 import threading
 import time
-import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
+
+from mas.runtime.boundary.obs.call_ids import interval_call_id
 
 
 def _event_kind(record: dict) -> str:
@@ -85,10 +86,7 @@ def _resolve_call_id(record: dict, ctx: TransformContext, correlation_id: int, o
 
 def _interval_call_id(ctx: TransformContext, correlation_id: int, op_key: str) -> str:
     """Stable UUID call_id per (correlation_id, op) for *_start / *_end pairing."""
-    key = (correlation_id, op_key)
-    if key not in ctx._call_ids:
-        ctx._call_ids[key] = str(uuid.uuid4())
-    return ctx._call_ids[key]
+    return interval_call_id(ctx._call_ids, correlation_id, op_key)
 
 
 # ---------------------------------------------------------------------------

@@ -631,11 +631,11 @@ def test_the_wait_mark_counts_calls_and_ends_with_them() -> None:
     with host.waiting_on_call("a", "s1"):
         with host.waiting_on_call("a", "s1"):
             pass
-        assert host._waiting == {("a", "s1", ""): 1}  # noqa: SLF001
-    assert host._waiting == {}  # noqa: SLF001
+        assert host._slots[("a", "s1", "")].open == 1  # noqa: SLF001
+    assert host._slots == {}  # noqa: SLF001
     with pytest.raises(RuntimeError), host.waiting_on_call("a", "s1"):
         raise RuntimeError("the call failed")
-    assert host._waiting == {}  # noqa: SLF001
+    assert host._slots == {}  # noqa: SLF001
 
 
 def test_a_chain_and_a_fan_out_are_still_allowed() -> None:
@@ -662,9 +662,9 @@ def test_two_holds_on_one_agent_stay_busy_until_both_leave() -> None:
     host._enter(key)
     host._enter(key)
     host._leave(key)
-    assert (*key, "") in host._inflight
+    assert (*key, "") in host._slots
     host._leave(key)
-    assert (*key, "") not in host._inflight
+    assert (*key, "") not in host._slots
 
 
 def test_the_event_log_is_bounded() -> None:

@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.dp_step import step_design_pattern
 from mas.runtime.kernel.hitl_step import apply_hitl_resolve
+from mas.runtime.kernel.ingress_step import stop_if_passed
 from mas.runtime.kernel.state import (
     DpState,
     LifecycleState,
@@ -218,7 +219,7 @@ class RuntimeKernel:
         egress.extend(step_design_pattern(self.plugin, self.q, self.run, event, config=self.config, rollback=rollback))
         if self.q.dp == DpState.EVALUATING:
             for _ in range(MAX_EVALUATE_STEPS):
-                extra = self.plugin.evaluate_next(self.q, self.run, config=self.config)
+                extra = self._evaluate_next(self.q, self.run, self.config)
                 egress.extend(extra)
                 if self.q.dp != DpState.EVALUATING:
                     break
@@ -266,17 +267,22 @@ class RuntimeKernel:
         if self.q.dp == DpState.EVALUATING:
             assert self.plugin is not None
             for _ in range(MAX_EVALUATE_STEPS):
-                extra = self.plugin.evaluate_next(self.q, self.run, config=self.config)
+                extra = self._evaluate_next(self.q, self.run, self.config)
                 egress.extend(extra)
                 if self.q.dp != DpState.EVALUATING:
                     break
         return egress
 
+    def _evaluate_next(self, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
+        assert self.plugin is not None
+        stopped = stop_if_passed(q, run, config)
+        return stopped if stopped is not None else self.plugin.evaluate_next(q, run, config=config)
+
     def _evaluate_loop(self, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
         assert self.plugin is not None
         out: list[EgressSymbol] = []
         for _ in range(MAX_EVALUATE_STEPS):
-            extra = self.plugin.evaluate_next(q, run, config=config)
+            extra = self._evaluate_next(q, run, config)
             out.extend(extra)
             if q.dp != DpState.EVALUATING:
                 break

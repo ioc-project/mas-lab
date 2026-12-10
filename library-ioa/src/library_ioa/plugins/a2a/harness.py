@@ -56,7 +56,7 @@ class A2AHarnessLoop:
             task.text,
             correlation_id=task.upstream_correlation_id or 0,
             caller_call_id=task.parent_call_id,
-            context_id=task.session_id,
+            context_id=task.context_id,
             headers=dict(task.headers) or None,
             context=SendContext(headers=dict(task.headers)),
         )
@@ -65,7 +65,7 @@ class A2AHarnessLoop:
                 text = self._bridge.run(send)
         except AgentCommError as exc:
             raise LoopError(str(exc)) from exc
-        return LoopReply(text=str(text), context_id=task.session_id)
+        return LoopReply(text=str(text), context_id=task.context_id)
 
     def close(self) -> None:
         with self._lock:

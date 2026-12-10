@@ -11,11 +11,11 @@ from typing import Any
 from mas.ctl.compose.models import ResolvedInfra
 from mas.ctl.infra.bind import refuse_retarget
 from mas.ctl.infra.models import InfraManifest, ModelsSpec, ProxySpec, proxy_protocol_fields
-from mas.ctl.infra.pipeline_chain import BidirectionalInfraPipeline
 from mas.ctl.libraries.bundles import list_manifest_libraries
 from mas.ctl.workspace.config import UserConfig, WorkspaceConfig
 from mas.runtime import hostenv
 from mas.runtime.engine.call_kinds import as_str_list, read_aliased_field
+from mas.runtime.engine.infra_chain import BidirectionalInfraPipeline
 from mas.runtime.engine.infra_pipeline import stamp_middleware_step
 from mas.runtime.secrets import is_loopback_host, prepare_manifest
 from mas.runtime.secrets.url import origin

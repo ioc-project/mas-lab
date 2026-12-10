@@ -31,7 +31,7 @@ feed a `UserInputReceived` symbol to the kernel driver.
 | --- | --- | --- |
 | Build the agent | `mas.ctl.session.bootstrap.instantiate_runtime`, `MasRuntimePyKernelBackend.create_agent_runtime` | Reads the manifest, applies the Controls, builds the engine and context, and returns a `RuntimeInstance` (kernel plus driver plus observability). |
 | Chat, run-mas, lab | `SessionController._arun_user_turn` | One turn: working memory in, `arun_user_text`, HITL drain, working memory out. |
-| Serve over A2A | `mas.ctl.session.exposure.make_runtime_handler` and `A2AExposure` | The A2A SDK calls `MasLabAgentExecutor`, which calls a plain handler `(prompt, turn_id, session_id, ...)`. The handler queues the task onto the conversation's session (one runtime per `contextId`) and runs `SessionController.run_turn`. |
+| Serve over A2A | `mas.ctl.session.exposure.make_runtime_handler` and `A2AExposure` | The A2A SDK calls `MasLabAgentExecutor`, which calls a plain handler `(prompt, turn_id, context_id, ...)`. The handler puts the task in the agent's inbox (`LoopInbox`), which runs it in the conversation's runtime (one per `contextId`) with `SessionController.run_turn`. |
 | Delegate to a peer | `SendTool`, `make_workflow_send`, the `agent_comm` stack | A peer send is a call on the comm stack; the peer's side is one of the routes above. |
 | Lab experiment | `MasBenchRunner.run` | Resolves the manifest and its overlays, builds the instance, runs the scripted queries through `SessionController`, writes `traces/events.jsonl`. |
 | `mas-mcp` | `library_ioa.plugins.mcp.server` | Serves tool manifests as an MCP tool server. It does not run an agent, so it is outside this seam. |
@@ -54,8 +54,8 @@ It lives in `mas.runtime.boundary.loop` and is under eighty lines of types.
 | `LoopTask` field | Meaning |
 | --- | --- |
 | `text` | The task. |
-| `session_id` | The conversation: the A2A `contextId`. Empty starts a new one. |
-| `task_id` | This turn. |
+| `context_id` | The conversation: the A2A `contextId`, which is the MAS context id. Empty starts a new one. |
+| `turn_id` | This turn: the id of the message that brought it. |
 | `caller` | An opaque reference to the caller's identity. Never a credential. |
 | `headers` | The string metadata that came with the call (trace headers, `mas.*` keys). |
 | `parent_call_id`, `upstream_correlation_id` | Where the task sits in a delegation. |
@@ -111,7 +111,7 @@ one tool call in the middle of a task. What is left is **admission and audit at 
 written for a kernel agent applies unchanged:
 
 - **Egress.** One `EgressIntentView` for a `TOOL_CALL` named `loop:<id>` (for example
-  `loop:stdio-harness`). `tool_arguments` is `{task, session_id, task_id, caller}`. `offered_tools` is
+  `loop:stdio-harness`). `tool_arguments` is `{task, session_id, task_id, caller}` (`session_id` and `task_id` hold the context id and the turn id). `offered_tools` is
   that one name. A plugin sees the **task text in** and nothing about what the harness will do with it.
   It is evaluated by `evaluate_egress_at_chokepoint` against the agent's governance, so `budget`
   (`max_tool_calls` caps harness calls), `gov_no_undeclared_tool` (passes) and any plugin that reads

@@ -37,13 +37,13 @@ def test_escape_round_trips_newlines_and_backslashes() -> None:
 
 
 def test_line_framing_carries_a_multiline_task() -> None:
-    reply = make().run(LoopTask(text="first\nsecond", session_id="s1"))
+    reply = make().run(LoopTask(text="first\nsecond", context_id="s1"))
     assert reply.text == "echo:first\nsecond"
     assert reply.context_id == "s1"
 
 
 def test_jsonrpc_framing_returns_events_and_the_session_id() -> None:
-    reply = make("jsonrpc").run(LoopTask(text="hi", session_id="s1", task_id="t1", caller="alice"))
+    reply = make("jsonrpc").run(LoopTask(text="hi", context_id="s1", turn_id="t1", caller="alice"))
     assert reply.text == "echo:hi"
     assert reply.context_id == "s1"
     assert reply.events == ({"kind": "tool_call", "name": "grep", "task": "hi"},)

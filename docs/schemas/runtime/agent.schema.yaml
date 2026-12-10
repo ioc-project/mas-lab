@@ -1108,7 +1108,9 @@ properties:
           (the model is not offered it). Params of ``default``: ``end`` (a regular end) and ``error`` (a failure),
           each ``{call, with}``, for example ``{call: send, with: {to: reviewer, end: true}}`` or ``{call: reply}``;
           the bound ``max_turns`` (an integer >= 1), ``max_s`` (seconds) of a request at this agent (past it the
-          agent fails, and the `error` call runs). With no receive API of its own the agent gets the ``inbox`` one, one turn per message.
+          agent fails, and the `error` call runs); ``max_delegations`` (an integer >= 0), the answers a turn may wait for at once (its
+          fan-out), and ``max_depth`` (an integer >= 1), the delegations that may lead to one of its turns; past either the
+          delegation is refused. Both are left out by default: nothing is bounded. With no receive API of its own the agent gets the ``inbox`` one, one turn per message.
           Absent, a turn with no termination sends nothing.
         x-merge:
           strategy: plugin_binding_merge

@@ -20,10 +20,11 @@ import uuid
 from collections import OrderedDict, deque
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import Future
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
+from mas.library.standard.lib.comm.activation import IDLE, WAITING, Activation, Refused
 from mas.library.standard.lib.comm.headers import _bound_validated, merge_headers
 from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 from mas.library.standard.lib.comm.message import bound_envelope
@@ -50,8 +51,11 @@ from mas.runtime.boundary.agentcomm.protocol import (
     InboundSend,
     PeerBusy,
     bound_context,
+    bound_depth,
     bound_inbound,
+    bound_trace,
     current_context,
+    current_depth,
     inbound_send,
 )
 from mas.runtime.boundary.receive_api import (
@@ -62,7 +66,7 @@ from mas.runtime.boundary.receive_api import (
     ReceiveApi,
     split_fields,
 )
-from mas.runtime.boundary.turn_end import ERROR, NO_SEND, TurnContext, TurnEnd
+from mas.runtime.boundary.turn_end import ERROR, NO_SEND, TurnContext, TurnEnd, bound_turn_passed
 from mas.runtime.schema.transport import (
     INTERNAL,
     MESSAGE_COMPLETED,
@@ -92,7 +96,7 @@ def sender_waits(own_host: Any, agent_id: str, session: str, intent: str) -> Any
     mark = getattr(own_host, "waiting_on_call", None)
     if mark is None or intent not in _WAITING_INTENTS or not agent_id:
         return nullcontext()
-    return mark(agent_id, session, current_context())
+    return mark(agent_id, session, current_context(), delegation=intent in _CALLER_INTENTS)
 
 
 EVENT_LIMIT = 4096
@@ -187,6 +191,9 @@ class InboxEvent:
     depth: int = 0
     plugin: str = ""
     reason: str = ""
+    trace: str = ""  # a turn event: the request, the slot's context id, and the hop of the work at this agent
+    context: str = ""
+    hop: str = ""  # the transport's id for the work (the A2A task id), else the turn id (``id``)
 
 
 @dataclass
@@ -374,7 +381,7 @@ class ReceiveHost(Stateful):
         self._forward = forward
         self._runs: dict[tuple[str, str], Callable[[str], Any]] = {}
         self._seen: OrderedDict[tuple[str, str, str, str], Future[Any]] = OrderedDict()
-        self._inflight: dict[tuple[str, str], int] = {}
+        self._slots: dict[tuple[str, str, str], Activation] = {}  # (agent, session, context) -> who is active there
         self._turns: dict[tuple[str, str], int] = {}
         self._steer: Callable[[str, str, str], Any] | None = None
         self._turn_ends: dict[str, tuple[TurnEnd, Callable[..., Any] | None]] = {}
@@ -395,7 +402,6 @@ class ReceiveHost(Stateful):
         self.counts = InboxCounts()
         # agent -> its last failed inbox turn, until a later turn of it succeeds
         self._failed_turns: dict[str, BaseException] = {}
-        self._waiting: dict[tuple[str, str, str], int] = {}  # (agent, session, context) -> calls its turn waits on
         self._lock = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
         self.state = InboxState(host=self)
@@ -452,7 +458,7 @@ class ReceiveHost(Stateful):
         """What a coordinator needs to decide, across hosts, that the system is quiet."""
         with self._lock:
             return {
-                "quiet": not self._inflight and self.counts.pending == 0,
+                "quiet": not self._slots and self.counts.pending == 0,
                 "sent": self.counts.sent,
                 "received": self.counts.received,
             }
@@ -509,18 +515,17 @@ class ReceiveHost(Stateful):
         key = (env.recipient, env.session)
         slot = (*key, context_id)  # one turn at a time in each context of an agent
         with self._lock:
-            busy = slot in self._inflight
+            state = self._state(slot)
+            busy = state != IDLE
             agent = AgentView(
-                status="running" if busy else "idle",
-                turn_count=self._turns.get(key, 0),
-                waiting=bool(self._waiting.get(slot)),
+                status="running" if busy else "idle", turn_count=self._turns.get(key, 0), waiting=state == WAITING
             )
             decision = plugin.decide(env, view, agent)
             if decision.action == "steer" and not (busy and self._steer is not None):
                 decision = Decision("start")  # no running turn to steer here: the message takes a turn of its own
             starts = decision.action == "start"
             if starts:
-                self._inflight[slot] = self._inflight.get(slot, 0) + 1
+                self._on(slot, "start")
         env = replace(env, sender=sender, recipient=recipient, session=session, id=mid, sent_at=sent_at)
         if decision.action == "drop":
             self._drop(env)
@@ -596,7 +601,7 @@ class ReceiveHost(Stateful):
     def quiet(self) -> bool:
         """True when no inbox has a pending message and no turn is running."""
         with self._lock:
-            if self._inflight:
+            if self._slots:
                 return False
         return self.counts.pending == 0
 
@@ -638,7 +643,7 @@ class ReceiveHost(Stateful):
         if not _wakes_on_enqueue(self.plugin):
             return named_async
         with self._lock:
-            running = {slot[0] for slot in self._inflight}
+            running = {slot[0] for slot in self._slots}
         known = {aid for aid, _session in self._runs} | set(self._plugins) | running
         known |= {aid for aid, _session in self.mailbox.queue.keys()}
         return (known - named_sync) | named_async
@@ -655,7 +660,7 @@ class ReceiveHost(Stateful):
         if any(agent_id in agents for agent_id, _session in self.mailbox.queue.keys()):
             return False
         with self._lock:
-            return not any(slot[0] in agents for slot in self._inflight)
+            return not any(slot[0] in agents for slot in self._slots)
 
     def read(self, session: str, agent_id: str, n: int) -> str:
         """Take up to ``n`` waiting messages out for the model, rendered by the agent's plugin."""
@@ -894,7 +899,7 @@ class ReceiveHost(Stateful):
         """Run one batch for ``key`` if the plugin says so, or, ``waited``, because it waited for the agent's turn.
         False when there is nothing more to do now."""
         agent_id, session = key
-        if (*key, "") in self._inflight:
+        if self._state((*key, "")) != IDLE:
             return False
         view = self.view(agent_id, session)
         agent = AgentView(status="idle", turn_count=self._turns.get(key, 0))
@@ -921,8 +926,7 @@ class ReceiveHost(Stateful):
                 taken = [item.envelope for item in self.mailbox.queue.remove(session, want, agent_id=agent_id)]
                 batch = [env for env in taken if env is not None]
                 if batch:
-                    slot = (*key, "")
-                    self._inflight[slot] = self._inflight.get(slot, 0) + 1
+                    self._on((*key, ""), "start")
             if not batch:
                 return False
             text = plugin.render(tuple(batch))
@@ -1039,13 +1043,15 @@ class ReceiveHost(Stateful):
             self._open[tid] = log
         failure: Exception | None = None
         if stop is not None:
-            self._event_turn(key, tid, stop.reason)
+            self._event_turn(key, log, stop.reason)
             failure = BoundReached(f"the request reached its bound ({stop.reason}); the last message was: {text}")
         return self._finish(key, log, lambda: "" if failure is not None else run(text), failure)
 
     def _finish(self, key: tuple[str, str], log: TurnLog, run: Callable[[], Any], failure: Exception | None) -> Any:
         """Run (the rest of) the turn of ``log`` and end it, unless it stops again to wait for a human."""
         token = _TURN.set(log)  # the call the loop makes for the turn is in the turn: same id, same one-end rule
+        scope = ExitStack()  # the turn passed its token: the model loop asks, and makes no more calls
+        scope.enter_context(bound_turn_passed(lambda agent: log.agent == agent and log.state == IDLE))
         paused = False
         try:
             result = ""
@@ -1060,9 +1066,7 @@ class ReceiveHost(Stateful):
                 return result
             if failure is not None and log.sent:  # the termination stands: what failed after it is only recorded
                 logger.info("turn_end.after_end turn=%s error=%s", log.tid, failure)
-                self.events.append(
-                    InboxEvent("turn_end.after_end", id=log.tid, session=key[1], sender=key[0], reason=str(failure))
-                )
+                self._event_turn(key, log, str(failure), "turn_end.after_end")
                 failure = None
             outcome = (
                 ERROR
@@ -1077,6 +1081,7 @@ class ReceiveHost(Stateful):
             return result if failure is None else f"{key[0]} failed: {failure}"
         finally:
             _TURN.reset(token)
+            scope.close()
             if not paused:
                 with self._lock:
                     self._open.pop(log.tid, None)
@@ -1106,8 +1111,18 @@ class ReceiveHost(Stateful):
         finally:
             _CALLER_LOOP.reset(token)
 
-    def _event_turn(self, key: tuple[str, str], tid: str, reason: str) -> None:
-        self.events.append(InboxEvent("turn_end", id=tid, session=key[1], sender=key[0], reason=reason))
+    def _event_turn(self, key: tuple[str, str], log: TurnLog, reason: str, kind: str = "turn_end") -> None:
+        self.events.append(
+            InboxEvent(
+                kind,
+                id=log.tid,
+                session=key[1],
+                sender=key[0],
+                reason=reason,
+                trace=log.trace,
+                context=current_context(),
+            )
+        )
 
     def _end_turn(
         self,
@@ -1127,7 +1142,7 @@ class ReceiveHost(Stateful):
             settled = bool(self._settled.get(tid))
         if settled:  # a resumed turn that already ended
             logger.info("turn_end.skipped reason=already_ended turn=%s", tid)
-            self.events.append(InboxEvent("turn_end.skipped", id=tid, session=key[1], sender=key[0]))
+            self._event_turn(key, log, "", "turn_end.skipped")
             if failure is not None:
                 raise failure
             return
@@ -1137,10 +1152,10 @@ class ReceiveHost(Stateful):
             record = inbound_send()
             error = str(failure) if failure is not None else ""
             made = plugin.end(TurnContext(outcome, record.sender if record is not None else "", error))
-        self._event_turn(key, tid, outcome)
+        self._event_turn(key, log, outcome)
         if made is not None and inbound_send() is None and answers_user(made):  # the user's turn: its result answers
             logger.info("turn_end.skipped reason=answered turn=%s", tid)
-            self.events.append(InboxEvent("turn_end.skipped", id=tid, session=key[1], sender=key[0], reason="answered"))
+            self._event_turn(key, log, "answered", "turn_end.skipped")
             made = None
         if made is not None and call is not None:
             headers = {TURN_ERROR_HEADER: key[0]} if failure is not None else None
@@ -1198,7 +1213,7 @@ class ReceiveHost(Stateful):
             headers = merge_headers({"traceparent": traceparent})
             # an agent with a turn_end runs one turn at a time with its inbox turns (I1), as before
             lock = self.mailbox.lock(key[1], key[0]) if key[0] in self._turn_ends else nullcontext()
-            with lock, _bound_validated(headers):
+            with lock, _bound_validated(headers), bound_trace(trace_of(traceparent)):
                 return self._run_turn(key, run, text, delegated=False, headers=headers)
         finally:
             self._leave(key)
@@ -1217,41 +1232,57 @@ class ReceiveHost(Stateful):
         while self._serve_one(key, plugin, waited=True):
             pass
 
+    def _state(self, slot: tuple[str, str, str]) -> str:
+        found = self._slots.get(slot)
+        return found.state if found is not None else IDLE
+
+    def _on(self, slot: tuple[str, str, str], event: str, limit: int | None = None) -> str:
+        """Apply ``event`` to the slot (the caller holds the lock) and return its output; an idle slot is not kept."""
+        found = self._slots.setdefault(slot, Activation())
+        try:
+            return found.on(event, limit)
+        finally:
+            if found.state == IDLE:
+                self._slots.pop(slot, None)
+
     def _enter(self, key: tuple[str, str], context: str = "") -> None:
         with self._lock:
-            slot = (*key, context)
-            self._inflight[slot] = self._inflight.get(slot, 0) + 1
+            self._on((*key, context), "start")
 
     def _leave(self, key: tuple[str, str], context: str = "") -> None:
         with self._lock:
-            slot = (*key, context)
-            count = self._inflight.get(slot, 0) - 1
-            if count > 0:
-                self._inflight[slot] = count
-            else:
-                self._inflight.pop(slot, None)
+            self._on((*key, context), "finish")
 
     @contextmanager
-    def waiting_on_call(self, agent_id: str, session: str, context: str = "") -> Iterator[None]:
+    def waiting_on_call(
+        self, agent_id: str, session: str, context: str = "", *, delegation: bool = False
+    ) -> Iterator[None]:
         """Mark ``agent_id`` as waiting, in ``context``, for the answer of a call it sent. The sender sets it before
         it sends.
 
         Only this host's own agent is recorded: no other host is read. The receive API plugin sees it as
         ``AgentView.waiting`` and decides (by default it declines a call, so two agents that call each other at
-        once cannot both wait for ever).
+        once cannot both wait for ever). A ``delegation`` is refused past the ``max_delegations`` of the agent's
+        ``turn_end`` (answers a turn leaves open) and past its ``max_depth`` (delegations that lead to this turn).
         """
-        key = (str(agent_id), str(session), str(context or ""))
+        slot = (str(agent_id), str(session), str(context or ""))
+        plugin = self._turn_ends.get(slot[0], (None, None))[0] if delegation else None
+        limit = getattr(plugin, "max_delegations", None)
+        depth = getattr(plugin, "max_depth", None)
+        if depth is not None and current_depth() >= depth:
+            raise AgentCommError(
+                f"this request already went through {current_depth()} delegations (the limit is {depth})"
+            )
         with self._lock:
-            self._waiting[key] = self._waiting.get(key, 0) + 1
+            try:
+                self._on(slot, "delegate", limit)
+            except Refused as exc:
+                raise AgentCommError(str(exc)) from exc
         try:
             yield
         finally:
             with self._lock:
-                left = self._waiting.get(key, 0) - 1
-                if left > 0:
-                    self._waiting[key] = left
-                else:
-                    self._waiting.pop(key, None)
+                self._on(slot, "answer")
 
     def _run_for(
         self,
@@ -1292,9 +1323,16 @@ class ReceiveHost(Stateful):
     ) -> Callable[[str], Any]:
         """The turn of one item: what the link received is bound for the turn (``inbound_send``) and its path."""
 
+        depth = current_depth() + (1 if env.intent in _CALLER_INTENTS else 0)  # one more delegation leads here
+
         def wrapped(text: str) -> Any:
             self._turns[key] = self._turns.get(key, 0) + 1
-            with bound_envelope(env), bound_context(context):
+            with (
+                bound_envelope(env),
+                bound_context(context),
+                bound_depth(depth),
+                bound_trace(trace_of(env.headers.get("traceparent"))),
+            ):
                 return self._run_turn(key, run, text, delegated=env.intent in _CALLER_INTENTS, headers=env.headers)
 
         return wrapped

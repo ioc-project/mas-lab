@@ -146,6 +146,8 @@ class _A2ARequestHandler(DefaultRequestHandler):
                 target=target,
                 # A peer's session id cannot be checked; keep it as a claim, not this run's session.
                 peer_session_id=str(observe.get("session_id") or ""),
+                # the request's trace id as the peer claims it: the id that joins both sides of one request
+                traceparent=str(observe.get("traceparent") or ""),
                 agent_id=target,
                 message_id=message_id,
             )

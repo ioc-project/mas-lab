@@ -451,7 +451,10 @@ transport.
 The bound: `max_turns` (an integer of at least 1) is how many turns one request runs at this agent and `max_s` (a
 positive number) how long since it reached this agent. Both are read when the request reaches the agent again: past the bound no turn runs: the agent fails with
 an error that holds the last message, and that goes the `error` path. With no `error` call the failure is raised. A
-delegation is not cut by the bound.
+delegation is not cut by the bound. Two optional settings bound delegations, and are left out by default: `max_delegations` (an integer of
+at least 0) is how many answers one turn may wait for at once (its fan-out; `0` makes the agent delegate nothing), and `max_depth` (an
+integer of at least 1) how many delegations may lead to one of its turns (counted where the turns run in one process). Past either, the
+delegation is refused with its `[send]` error and the model reads why.
 
 Each agent with a `turn_end` records a `turn_end` event per turn, with the outcome `reply` (a termination to the
 user, or a delegation's answer), `send` (a termination to an agent or to no one), `no_send` or `error`, or the bound

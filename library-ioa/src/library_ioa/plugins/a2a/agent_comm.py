@@ -7,7 +7,7 @@ from typing import Any
 from mas.library.standard.lib.comm.headers import merge_headers
 from mas.library.standard.lib.stack import Unauthenticated
 from mas.library.standard.lib.stack.layer import LinkIdentity
-from mas.runtime.boundary.agentcomm.protocol import AgentCommContract, AgentCommError, SendContext
+from mas.runtime.boundary.agentcomm.protocol import AgentCommContract, AgentCommError, SendContext, current_session
 
 from library_ioa.plugins.a2a.client import A2AClient, peer_error
 from library_ioa.plugins.http_layer.transport import sendable
@@ -107,8 +107,9 @@ class A2AAgentComm(LinkIdentity, AgentCommContract):
             hook["message_id"] = context.message_id
         from library_ioa.plugins.a2a.hooks import bound_identity
 
+        session = current_session()
         try:
-            with bound_identity(sender, str(target_agent_id or "")):
+            with bound_identity(sender, str(target_agent_id or ""), session):
                 response = await self._client.asend_message(
                     task,
                     context_id=context_id,
@@ -117,6 +118,7 @@ class A2AAgentComm(LinkIdentity, AgentCommContract):
                         **extra,
                         "mas.correlation_id": str(correlation_id),
                         "mas.caller_call_id": caller_call_id,
+                        **({"mas.session": session} if session else {}),
                     },
                     **hook,
                 )

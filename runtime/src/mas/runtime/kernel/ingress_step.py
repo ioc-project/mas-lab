@@ -8,6 +8,7 @@ import logging
 
 from mas.runtime.boundary.gov.telemetry import get_bound_observability
 from mas.runtime.boundary.ingress_validate import ingress_governance_valid
+from mas.runtime.boundary.turn_end import PASSED, turn_passed
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.control_pipeline import control_on_egress_gov, control_on_result
 from mas.runtime.kernel.coord_hook import coord_after_ingress, coord_before_ingress
@@ -35,7 +36,7 @@ from mas.runtime.machines.model import model_on_abort, model_on_ingress, model_o
 from mas.runtime.machines.session import session_on_done
 from mas.runtime.machines.tool import tool_on_abort, tool_on_ingress
 from mas.runtime.machines.transport import transport_on_ingress
-from mas.runtime.schema.egress import EgressSymbol, InvokeEngineIo, NoOp, RaiseBoundaryError
+from mas.runtime.schema.egress import EgressSymbol, EmitClientResponse, InvokeEngineIo, NoOp, RaiseBoundaryError
 from mas.runtime.schema.governance import GovernanceAction
 from mas.runtime.schema.ingress import EngineIoReturn
 
@@ -129,6 +130,10 @@ def commit_engine_io_return(
     q.dp = DpState.EVALUATING
     apply_control_valid(q)
     coord_after_ingress(q)
+    stopped = stop_if_passed(q, run, config)
+    if stopped is not None:
+        q.queued_tools.clear()
+        return stopped
     if q.queued_tools:
         from mas.runtime.kernel.parallel_tools import advance_tool_queue
 
@@ -289,6 +294,20 @@ def apply_engine_io_return(
         return _commit_skip(q, run, event, config=config, evaluate=evaluate)
 
     return commit_engine_io_return(q, run, event, config=config, evaluate=evaluate)
+
+
+_MORE = frozenset({"TOOL_CALL", "PARALLEL_TOOL_CALLS", "LLM_CALL"})  # the turn would go on
+
+
+def stop_if_passed(q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol] | None:
+    """For every design pattern: a turn that passed its token (a send that ends it) is idle, so it makes no more
+    model or tool call and stops as a normal stop. ``None`` when the turn goes on."""
+    last = run.latest()
+    if last is None or last.next_step not in _MORE or not turn_passed(str(config.agent_id or "")):
+        return None
+    q.dp = DpState.IDLE
+    q.scheduled_egress = "NONE"
+    return [EmitClientResponse(content=PASSED)]
 
 
 def _commit_skip(

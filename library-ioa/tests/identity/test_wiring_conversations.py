@@ -21,7 +21,7 @@ from library_ioa.plugins.a2a.exposure import A2AExposure
 from library_ioa.plugins.a2a.server.app import build_app
 from library_ioa.plugins.a2a.server.executor import MasLabAgentExecutor
 from library_ioa.plugins.mcp.server import MCPToolServerFactory
-from mas.library.standard.lib.stack import conversation_id
+from mas.library.standard.lib.stack import caller_owner, conversation_id
 from mas.library.standard.plugins.identity.layer import IdentityLayer
 from mas.testkit.mocks.signed_badge import BADGE_HEADER, sign_badge
 from starlette.authentication import SimpleUser
@@ -87,11 +87,11 @@ OWNER_ID = re.compile(r"own\.[0-9a-f]{40}\.[0-9a-f]{32}")
 def _handler_ids(seen: list[tuple[str, str]], *, answer: Any = None) -> Any:
     """A runtime-style handler (what ctl builds), recording the message and the session id it is given."""
 
-    def handler(prompt: str, *, session_id: str, **_: Any) -> Any:
-        seen.append((prompt, session_id))
+    def handler(prompt: str, *, context_id: str, **_: Any) -> Any:
+        seen.append((prompt, context_id))
         if answer is not None:
-            return answer(session_id)
-        return {"text": f"reply to {prompt}", "context_id": session_id}
+            return answer(context_id)
+        return {"text": f"reply to {prompt}", "context_id": context_id}
 
     return A2AExposure._adapt_runtime_handler(handler)
 
@@ -124,8 +124,8 @@ async def test_no_takeover_after_any_time(monkeypatch: Any) -> None:
     """Kills: ownership that expires (the tables freed a context after their ttl and the next caller joined it)."""
     history: dict[str, list[str]] = {}
 
-    def handler(prompt: str, *, session_id: str, **_: Any) -> str:
-        history.setdefault(session_id, []).append(prompt)
+    def handler(prompt: str, *, context_id: str, **_: Any) -> str:
+        history.setdefault(context_id, []).append(prompt)
         return "ok"
 
     real = time.monotonic
@@ -247,9 +247,9 @@ async def test_identity_off_ids_unchanged() -> None:
 
 
 @pytest.mark.parametrize("name", ["own:" + "a" * 40, "alice", ""])
-async def test_slim_user_not_namespaced(name: str) -> None:
-    """Kills: namespacing keyed on a non-empty ``user_name`` (a transport's user, or one that looks like an owner key,
-    switched it on with identity off)."""
+async def test_a_transport_user_gets_its_own_conversation(name: str) -> None:
+    """Kills: two authenticated callers (a transport's user, or one that looks like an owner key) that use one
+    ``contextId`` meeting in one conversation; a caller with no name has none to be put behind."""
     seen: list[tuple[str, str]] = []
     handler = _handler_ids(seen)
     context = SimpleNamespace(
@@ -260,7 +260,7 @@ async def test_slim_user_not_namespaced(name: str) -> None:
         call_context=SimpleNamespace(user=StarletteUser(SimpleUser(name))),
     )
     handler("hi", context=context)
-    assert seen == [("hi", "c1")]
+    assert seen == [("hi", conversation_id(caller_owner(name), "c1") if name else "c1")]
 
 
 async def test_ids_over_256_refused_when_gated() -> None:

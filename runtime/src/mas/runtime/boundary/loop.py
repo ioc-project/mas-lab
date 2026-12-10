@@ -21,14 +21,14 @@ from typing import Any, Protocol
 class LoopTask:
     """One task for a loop.
 
-    ``session_id`` is the conversation (the A2A ``contextId``); empty starts a new one. ``task_id`` names
+    ``context_id`` is the conversation (the A2A ``contextId``); empty starts a new one. ``turn_id`` names
     this turn. ``caller`` is an opaque reference to the caller's identity, never a credential.
     ``headers`` is the string metadata that came with the call (trace headers, ``mas.*`` keys).
     """
 
     text: str
-    session_id: str = ""
-    task_id: str = ""
+    context_id: str = ""
+    turn_id: str = ""
     caller: str = ""
     headers: Mapping[str, str] = field(default_factory=dict)
     parent_call_id: str = ""

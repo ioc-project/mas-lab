@@ -73,7 +73,7 @@ def governed(inner, plugin=None, observer=None, **config):
 def test_a_task_is_judged_as_a_tool_call_named_for_the_loop_and_then_runs() -> None:
     plugin = DenyTask()
     inner = FakeLoop()
-    reply = governed(inner, plugin).run(LoopTask(text="hello", session_id="s", task_id="t", caller="alice"))
+    reply = governed(inner, plugin).run(LoopTask(text="hello", context_id="s", turn_id="t", caller="alice"))
     assert reply.text == "done"
     (intent,) = plugin.seen
     assert (intent.op, intent.tool_name) == ("TOOL_CALL", "loop:fake-harness")
@@ -186,7 +186,7 @@ def test_a_loop_failure_is_not_judged_and_is_recorded() -> None:
     observer.subscribe(collector)
     inner = FakeLoop(error=LoopError("harness down"))
     with pytest.raises(LoopError, match="harness down"):
-        governed(inner, None, observer).run(LoopTask(text="x", session_id="s"))
+        governed(inner, None, observer).run(LoopTask(text="x", context_id="s"))
     (call_error,) = [t for t in collector.sessions("loop_call") if t.attributes["phase"] == "error"]
     assert call_error.attributes["loop"] == "fake-harness"
     assert call_error.attributes["error"] == "harness down"
@@ -197,7 +197,7 @@ def test_boundary_events_carry_the_loop_and_the_harness_events() -> None:
     collector = Collector()
     observer.subscribe(collector)
     inner = FakeLoop(reply=LoopReply(text="the answer", events=({"kind": "tool_call", "name": "grep"},)))
-    governed(inner, DenyTask(), observer).run(LoopTask(text="q", session_id="s1", task_id="t1", parent_call_id="p"))
+    governed(inner, DenyTask(), observer).run(LoopTask(text="q", context_id="s1", turn_id="t1", parent_call_id="p"))
 
     (user_input,) = collector.sessions("user_input")
     assert user_input.attributes["text"] == "q"

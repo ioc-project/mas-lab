@@ -130,6 +130,9 @@ class InboundSend:
 _inbound: ContextVar[InboundSend | None] = ContextVar("mas_inbound_send", default=None)
 _current_session: ContextVar[str] = ContextVar("mas_envelope_session", default="")
 _current_context: ContextVar[str] = ContextVar("mas_envelope_context", default="")
+_current_hop: ContextVar[str] = ContextVar("mas_envelope_hop", default="")
+_current_trace: ContextVar[str] = ContextVar("mas_request_trace", default="")
+_current_depth: ContextVar[int] = ContextVar("mas_delegation_depth", default=0)
 
 
 def inbound_send() -> InboundSend | None:
@@ -145,6 +148,50 @@ def current_session() -> str:
 def current_context() -> str:
     """The context id of the turn running now: the activation token. Empty is the agent's default context."""
     return _current_context.get()
+
+
+def current_hop() -> str:
+    """The id the transport gave to this turn's work at this agent (the A2A task id); empty when it gave none."""
+    return _current_hop.get()
+
+
+def current_trace() -> str:
+    """The trace id of the request the turn running now belongs to; empty when it came with none."""
+    return _current_trace.get()
+
+
+def current_depth() -> int:
+    """How many delegations lead to the turn running now (0 for a turn a user or a plain message started)."""
+    return _current_depth.get()
+
+
+@contextmanager
+def bound_hop(hop: str) -> Iterator[str]:
+    value = str(hop or "")
+    token: Token[str] = _current_hop.set(value)
+    try:
+        yield value
+    finally:
+        _current_hop.reset(token)
+
+
+@contextmanager
+def bound_trace(trace: str) -> Iterator[str]:
+    value = str(trace or "")
+    token: Token[str] = _current_trace.set(value)
+    try:
+        yield value
+    finally:
+        _current_trace.reset(token)
+
+
+@contextmanager
+def bound_depth(depth: int) -> Iterator[int]:
+    token: Token[int] = _current_depth.set(depth)
+    try:
+        yield depth
+    finally:
+        _current_depth.reset(token)
 
 
 @contextmanager

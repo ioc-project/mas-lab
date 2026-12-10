@@ -74,7 +74,7 @@ class GovernedLoop:
         with self._lock:
             number = next(self._ids)
             cid = 1 - number
-            base = f"{self._agent_id}-{task.task_id or f'u{number}'}"
+            base = f"{self._agent_id}-{task.turn_id or f'u{number}'}"
             self._uses[base] = self._uses.get(base, 0) + 1
             self._uses.move_to_end(base)
             while len(self._uses) > _MAX_TRACKED_TASKS:
@@ -82,7 +82,7 @@ class GovernedLoop:
             exec_id = f"{base}-exec" if self._uses[base] == 1 else f"{base}-{self._uses[base]}-exec"
         if self._observer is not None:
             self._observer.push_call_frame(exec_id)
-            fields: dict[str, object] = {"text": task.text, "call_id": exec_id, "turn_id": task.task_id}
+            fields: dict[str, object] = {"text": task.text, "call_id": exec_id, "turn_id": task.turn_id}
             if task.parent_call_id:
                 fields["parent_call_id"] = task.parent_call_id
             self._session("user_input", task, **fields)
@@ -105,8 +105,8 @@ class GovernedLoop:
             tool_name=name,
             tool_arguments={
                 "task": task.text,
-                "session_id": task.session_id,
-                "task_id": task.task_id,
+                "session_id": task.context_id,
+                "task_id": task.turn_id,
                 "caller": task.caller,
             },
             offered_tools=(name,),
@@ -162,5 +162,5 @@ class GovernedLoop:
         if self._observer is None:
             return
         self._observer.record_session(
-            kind, loop=self._inner.loop_id, session_id=task.session_id, task_id=task.task_id, **fields
+            kind, loop=self._inner.loop_id, session_id=task.context_id, task_id=task.turn_id, **fields
         )

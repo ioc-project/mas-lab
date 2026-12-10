@@ -7,7 +7,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from mas.ctl.infra.pipeline_chain import BidirectionalInfraPipeline, InfraChainContext
 from mas.ctl.infra.resolve import (
     InfraResolveError,
     _load_file,
@@ -17,6 +16,7 @@ from mas.ctl.infra.resolve import (
 from mas.ctl.session.bootstrap import _resolve_skills_state_dir
 from mas.ctl.validate import validate_file
 from mas.ctl.workspace.config import UserConfig, WorkspaceConfig
+from mas.runtime.engine.infra_chain import BidirectionalInfraPipeline, InfraChainContext
 from mas.runtime.engine.infra_pipeline import middleware_id
 
 
@@ -49,7 +49,7 @@ def test_bidirectional_pipeline_backward_transform():
         forward_handlers=[("cache", lambda _c: None)],
         reply_handlers=[("cache", cache_reply)],
     )
-    ctx = InfraChainContext(query={"messages": []}, correlation_id="abc")
+    ctx = InfraChainContext(query={"messages": []}, correlation_id=3)
     out = pipe.backward_reply(ctx, {"content": "hello"})
     assert out == {"content": "hello", "cached": True}
 

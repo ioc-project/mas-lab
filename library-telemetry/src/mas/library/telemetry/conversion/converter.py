@@ -256,6 +256,7 @@ class MasOtelConverter:
         self._session_end_emitted: bool = False
         self._timestamp_offset_s = float(timestamp_offset_s or 0.0)
         self._shared_trace_id: int | None = None
+        self._request_trace: str = ""  # the comm trace id of the event being converted, for the spans it opens
         self._mas_call_end_ts: Optional[float] = None
         # ioa_observe.state.* of the mas_call_end record, for session.end.
         self._session_state_attrs: Dict[str, Any] = {}
@@ -295,6 +296,7 @@ class MasOtelConverter:
         if not should_export_event(event, self._export_layers):
             self._maybe_end_session(kind)
             return
+        self._request_trace = str(event.get("trace_id") or "")
         run_id = event.get("run_id") or (event.get("context") or {}).get("run_id", "")
         if run_id and run_id not in self._SENTINEL_RUN_IDS:
             self._run_id = run_id
@@ -539,6 +541,8 @@ class MasOtelConverter:
                 overlay[semconv.SESSION_NAME] = self._app_name
             if self._session_uuid:
                 overlay[semconv.SESSION_ID] = semconv.session_id_for(self._app_name, self._session_uuid)
+        if self._request_trace:
+            overlay["mas.trace_id"] = self._request_trace  # joins the span to the request's records and A2A events
         attrs = {**attrs, **overlay}
         if set_call_id and call_id:
             attrs.setdefault("mas.call.id", call_id)
@@ -1252,7 +1256,10 @@ class MasOtelConverter:
     @staticmethod
     def require_call_id(ev: Dict[str, Any]) -> str:
         """Return event call_id, generating a fresh UUID when absent."""
-        return str(ev.get("call_id") or uuid.uuid4())
+        if ev.get("call_id"):
+            return str(ev["call_id"])
+        cid = ev.get("correlation_id")  # the same event pair gets the same id; a fresh one only when nothing names it
+        return f"call-{cid}" if cid else str(uuid.uuid4())
 
     def span_key(self, ev: Dict[str, Any]) -> str:
         """Tracking key for an interval span.
