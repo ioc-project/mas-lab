@@ -1,0 +1,1 @@
+- {kind: timer, plugin: timer, invariant: TM-15, reason: "the receive host answers a cancel as done in the window between the check that a timer is due and the queuing of its message, so the caller is told it was cancelled and the message is delivered"}

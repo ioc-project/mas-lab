@@ -1,0 +1,1 @@
+- {kind: agent_comm, plugin: local_group, invariant: AC-12, reason: "a resend with the same message id is delivered again and gets a new answer"}

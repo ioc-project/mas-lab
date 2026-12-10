@@ -1,0 +1,81 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+"""``certify-all --changed``: a pull request certifies only the plugins its changed files can affect."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import mas.testkit
+import pytest
+from mas.testkit import certify, validate
+from mas.testkit.certify import affected, inputs, kind, registered
+
+KIND = "admission"
+
+
+def _plugin(name: str):
+    k = kind(KIND)
+    assert k is not None
+    cls, _ = k.load(name)
+    return k, cls
+
+
+def _a_file_of(name: str) -> Path:
+    k, cls = _plugin(name)
+    return next(p for p in sorted(inputs(k, cls)) if "admission" in p.parts and p.suffix == ".py")
+
+
+def test_a_change_to_a_file_a_plugin_depends_on_affects_it() -> None:
+    # kills: a plugin skipped although its own source changed
+    k, cls = _plugin("fixed")
+    assert affected({_a_file_of("fixed")}, KIND, k, cls)
+
+
+def test_a_change_elsewhere_does_not_affect_it(tmp_path: Path) -> None:
+    # kills: every plugin recertified for a change that cannot move its verdict
+    k, cls = _plugin("fixed")
+    assert not affected({(tmp_path / "README.md").resolve(), Path("docs/guide.md").resolve()}, KIND, k, cls)
+
+
+def test_a_change_to_the_kinds_catalogue_or_known_findings_affects_it() -> None:
+    # kills: a known finding edited without its plugins being checked again
+    k, cls = _plugin("fixed")
+    catalog = Path(mas.testkit.__file__).parent / "catalog"
+    assert affected({(catalog / "known_findings.d" / f"{KIND}.yaml").resolve()}, KIND, k, cls)
+    assert affected({(catalog / "contracts.d" / f"{KIND}.yaml").resolve()}, KIND, k, cls)
+    assert not affected({(catalog / "known_findings.d" / "retrier.yaml").resolve()}, KIND, k, cls)
+
+
+def test_a_change_to_the_testkit_machinery_affects_every_plugin() -> None:
+    # kills: a certificate built by changed code and not rebuilt
+    k, cls = _plugin("fixed")
+    assert affected({(Path(mas.testkit.__file__).parent / "rating.py").resolve()}, KIND, k, cls)
+
+
+def test_certify_all_with_nothing_changed_certifies_nothing(tmp_path: Path) -> None:
+    # kills: a pull request that changes no plugin still running them all
+    report = certify.issue_all([KIND], out=tmp_path, changed=[Path("docs/guide.md")])
+    assert report["certified"] == [] and report["failed"] == [] and report["unfixed"] == []
+    assert {r["plugin"] for r in report["skipped"]} == set(registered(KIND))
+    assert not list(tmp_path.rglob("*.json"))
+
+
+def test_certify_all_certifies_the_plugins_a_change_affects(tmp_path: Path) -> None:
+    # kills: an affected plugin left without its certificate
+    report = certify.issue_all([KIND], out=tmp_path, changed=[_a_file_of("fixed")])
+    assert "fixed" in {r["plugin"] for r in report["certified"]}
+    assert report["failed"] == [] and report["skipped"] == []
+    assert list(tmp_path.rglob("fixed-*.json"))
+
+
+def test_the_command_reads_the_changed_files_from_a_list(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # kills: --changed ignored, or its file read as one path
+    listing = tmp_path / "changed.txt"
+    listing.write_text("docs/guide.md\n\n", encoding="utf-8")
+    code = validate.main(
+        ["certify-all", "--kind", KIND, "--changed", str(listing), "--out", str(tmp_path / "c"), "--json"]
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert code == 0 and report["certified"] == [] and len(report["skipped"]) == len(registered(KIND))

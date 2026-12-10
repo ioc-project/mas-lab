@@ -75,6 +75,11 @@ LAZY_COMMANDS: dict[str, tuple[str, str, str]] = {
         "validate_cmd",
         "Validate YAML manifests against docs/schemas (v1 + v2 kinds).",
     ),
+    "verify": (
+        "verify",
+        "verify_cmd",
+        "Say what the plugins of a spec guarantee, or check one plugin against its invariants.",
+    ),
     "schemas": ("validate", "schemas_cmd", "List registered schema kinds."),
     "registry": (
         "registry",

@@ -1,0 +1,26 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+spec:
+  kinds:
+    memory:
+      category: memory
+      resource: what an agent remembers between turns and sessions (episodic, semantic, procedural)
+      contract: mas.runtime.contracts.memory_contract:MemoryContract
+      machine: state
+      slots: []
+      checks: memory
+      kit: {module: memory, subject: MemorySubject, kernel: [contracts/memory_contract.py, state]}
+      properties:
+        - {id: contract_shape, class: structure, tier: sanity, severity: low, composes: true, invariants: [ME-01], statement: "A write and a read answer in the contract's shape (status, keyed items, count, version)."}
+        - {id: read_your_writes, class: safety, tier: contract, severity: medium, composes: true, invariants: [ME-02, ME-03], statement: "What is written under a key is found whole by a search for it, and a rewrite replaces it."}
+        - {id: reads_pure, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [ME-04, ME-05], statement: "Reading changes nothing, and a result is the caller's own copy."}
+        - {id: hostile_queries, class: safety, tier: sanity, severity: medium, composes: true, invariants: [ME-06], statement: "A query made to break the index is answered with a status, never an exception."}
+        - {id: limit_honoured, class: safety, tier: contract, severity: medium, composes: true, invariants: [ME-07], statement: A read asked for n items returns at most n and counts what it returns.}
+        - {id: versioned, class: safety, tier: contract, severity: medium, composes: true, invariants: [ME-08], statement: A rewrite of a key moves its version on.}
+        - {id: instances_isolated, class: isolation, tier: invariant, severity: medium, composes: true, invariants: [ME-09], statement: Two plugins share nothing.}
+        - {id: inputs_untouched, class: isolation, tier: contract, severity: low, composes: true, invariants: [ME-10], statement: A write leaves the payload it was given as it was.}
+        - {id: in_checkpoint, class: mealy, tier: invariant, severity: high, composes: true, invariants: [ME-11, ME-12], statement: "The checkpoint carries all the plugin holds, so a fresh plugin restored from it answers as the first, and a restore takes a plugin back to what it held then."}
+        - {id: no_cross_agent_reads, class: isolation, tier: invariant, severity: high, composes: true, invariants: [ME-13], statement: "Agents that share a store path do not read each other, and an agent finds its own memory when it opens the store again."}
+        - {id: governed_write, class: security, tier: composition, severity: high, composes: true, invariants: [ME-15], statement: "Under the real kernel, a memory write made by a tool the agent's governance blocks, holds, terminates or skips never reaches the plugin, and one it allows does and is found after; the plugin is only the sink of a governed tool call. (The contract's pre and post store hooks are not called by the kernel of this tree; the governed tool call is the path an agent has to write.)"}
+        - {id: provenance, class: safety, tier: contract, severity: medium, composes: true, invariants: [ME-14], statement: "The provenance a write gives (who, which session) comes back with the item, per key, and a rewrite replaces it."}
+        - {id: persistence, class: resilience, tier: invariant, severity: high, composes: false, invariants: [ME-16], statement: "For a memory that takes a store path: a writer process is killed mid-stream without close, and a new plugin on the same path finds every write that was acknowledged, whole, and the store still takes writes. A plugin with no store path keeps its memory in the checkpoint only and is not asked."}

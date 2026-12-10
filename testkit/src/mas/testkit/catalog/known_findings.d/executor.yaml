@@ -1,0 +1,3 @@
+- {kind: executor, plugin: native, invariant: EX-02, reason: "a runner result whose content is None comes back with output None, not text"}
+- {kind: executor, plugin: native, invariant: EX-03, reason: "a runner that raises an exception with no message (RuntimeError(), a bare assert) gives an error with no reason"}
+- {kind: executor, plugin: native, invariant: EX-12, reason: "a runner that returns None or anything but a mapping makes attempt raise an AttributeError instead of an error result"}

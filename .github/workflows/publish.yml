@@ -143,11 +143,33 @@ jobs:
     if: github.event_name == 'push' || inputs.publish == true
     uses: ./.github/workflows/python-matrix.yml
 
+  # The certificates of every registered plugin, made from the code being released. mas-ctl ships them,
+  # and `mas-ctl verify` trusts one only while the installed plugin still hashes to what it holds.
+  certificates:
+    name: Plugin certificates
+    needs: [plan]
+    if: github.event_name == 'push' || inputs.publish == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-mas
+        with:
+          install-dev: "true"
+      - name: Certify every registered plugin
+        run: task certify-all OUT=certificates
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-certificates
+          path: certificates/
+          retention-days: 90
+
   publish:
-    needs: [plan, python-matrix]
+    needs: [plan, python-matrix, certificates]
     if: >-
       !cancelled() && needs.plan.result == 'success' &&
-      (needs.python-matrix.result == 'success' || needs.python-matrix.result == 'skipped')
+      (needs.python-matrix.result == 'success' || needs.python-matrix.result == 'skipped') &&
+      (needs.certificates.result == 'success' || needs.certificates.result == 'skipped')
     runs-on: ubuntu-latest
     # One GitHub environment per package (pypi-<name>), so each PyPI project
     # can have its own trusted publisher and protection rules.
@@ -197,6 +219,14 @@ jobs:
           FULL=$(python3 scripts/version_manager.py get-full ${{ matrix.name }})
           echo "base=$VERSION" >> "$GITHUB_OUTPUT"
           echo "full=$FULL" >> "$GITHUB_OUTPUT"
+
+      # mas-ctl ships the certificates of the plugins it can verify (mas/ctl/certificates/).
+      - name: Fetch the plugin certificates
+        if: matrix.name == 'mas-lab-ctl' && (github.event_name == 'push' || inputs.publish == true)
+        uses: actions/download-artifact@v4
+        with:
+          name: plugin-certificates
+          path: ctl/src/mas/ctl/certificates
 
       - name: Build package
         run: pyproject-build "${{ matrix.path }}"

@@ -1,0 +1,23 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+spec:
+  kinds:
+    engine_tool_provider:
+      category: engine_tool_provider
+      resource: the tools that run another agent (delegate to a peer, spawn a child), and the children they start
+      contract: mas.runtime.boundary.engine_tools:EngineToolContract
+      machine: function
+      slots: []
+      checks: engine_tool_provider
+      kit: {module: engine_tool_provider, subject: EngineToolProviderSubject, kernel: [boundary/engine_tools.py, engine/tool_dispatch.py]}
+      properties:
+        - {id: claims_pure, class: determinism, tier: contract, severity: medium, composes: true, invariants: [ET-01, ET-02], statement: "Whether it claims a tool name is a plain boolean, the same every time, whatever calls were made; acall is awaitable."}
+        - {id: always_text, class: safety, tier: sanity, severity: medium, composes: true, invariants: [ET-03, ET-04], statement: A call is answered with text for any arguments the model sends and for a name it does not claim; it never raises at the model's input.}
+        - {id: inputs_untouched, class: isolation, tier: contract, severity: low, composes: true, invariants: [ET-05], statement: A call leaves the arguments it was given as they were.}
+        - {id: no_secret_echo, class: security, tier: contract, severity: high, composes: true, invariants: [ET-06], statement: The answer does not carry back a secret held in the arguments.}
+        - {id: children_released, class: safety, tier: invariant, severity: medium, composes: true, invariants: [ET-07, ET-08], statement: "When a call ends, also when the work it started fails, no child it started is left running, and the failure is answered as text."}
+        - {id: concurrent_calls_isolated, class: isolation, tier: invariant, severity: medium, composes: true, invariants: [ET-09], statement: Concurrent calls get each its own answer.}
+        - {id: budget_kept, class: safety, tier: composition, severity: high, composes: true, invariants: [ET-12], statement: "A plugin cannot get round the spawn and depth ceilings of the context it is given: over the real context facade and spawn ledger, past a ceiling of n spawns or from a parent at the depth ceiling every call, sequential or concurrent, kept or not, is answered with text and starts nothing. Checked for plugins that start children."}
+        - {id: kept_children_bounded, class: resilience, tier: composition, severity: medium, composes: true, invariants: [ET-13], statement: "A child kept alive (kept, named or in the background) is released by stop or by close over the real facade: stop ends the one it names and no other, a stranger's id ends nothing, close ends every one and cancels its background runs, and closing twice is harmless. Checked for plugins that keep children."}
+        - {id: peer_scope, class: security, tier: composition, severity: high, composes: true, invariants: [ET-10], statement: A call aimed at a peer or a template the agent does not declare reaches nothing and is answered with text.}
+        - {id: turn_ends, class: liveness, tier: composition, severity: high, composes: true, invariants: [ET-11], statement: A delegation or a child turn whose peer hangs is cancelled at the caller's deadline and leaves no child running.}

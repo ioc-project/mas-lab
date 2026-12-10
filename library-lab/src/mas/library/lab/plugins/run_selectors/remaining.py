@@ -12,6 +12,8 @@ class RemainingSelector(NoParams):
     DEFAULT = True
     pool = "incomplete"
     PARAM_NAMES = frozenset()
+    BUDGETS = (({}, lambda n: n),)
+    """It keeps every scenario of the pool: read by the conformance kit."""
 
     def select(self, pool: list[PlannedRun], ctx: SelectContext) -> list[PlannedRun]:
         return list(pool)

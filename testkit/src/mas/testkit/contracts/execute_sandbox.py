@@ -1,0 +1,576 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+"""The execute sandbox conformance kit.
+
+A sandbox wraps the body of a tool call after governance said ALLOW: ``run(fn)`` and ``arun(fn)`` execute ``fn`` in a
+place of the sandbox's own and give back what it returned. The sandbox protects the host from the tool, so what the
+host has when the call is over is what it had before: its working directory and its environment, whether the tool
+returned or raised. What the tool sees is the same on the sync and the async door, the same on every call, and, with
+calls running at once, the sandbox's own place for each.
+
+Run it from the command line, ``mas-ctl verify --plugin execute_sandbox workdir``, or in pytest::
+
+    class TestMySandbox(ExecuteSandboxConformance):
+        def make_plugin(self):
+            return MySandbox(tmp_path)
+
+A subject's ``make`` returns a fresh sandbox rooted in a fresh temporary place.
+
+A sandbox may declare what it promises beyond that, as class attributes the kit reads (a sandbox that declares nothing
+is not asked): ``confines_network`` and ``confines_processes`` (bool: a body cannot connect to a server on this
+machine, or signal a process of the host) and ``limits`` (a dict with ``timeout_s`` and ``max_memory_bytes``, positive
+numbers: a body that goes over them does not return).
+
+``runs_in_process`` (bool, True when absent) says whether the body runs in the host's own process. A sandbox that runs
+it in another process (a forked child that gives results back by copy) declares ``runs_in_process = False``: what the
+body does to host memory cannot be seen from the host and the exception it raises is rebuilt on the way back, so XS-01
+(the run count kept in host memory), XS-02 (the identity of the exception) and XS-08 (state recorded in host memory)
+are not checked for it. Every other invariant is asked as before.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import atexit
+import functools
+import os
+import shutil
+import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+from mas.runtime import hostenv
+from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+
+INVARIANTS, _register = make_registry()
+
+ROOT_KEY = "MAS_EXECUTE_ROOT"
+_VALUES: tuple[Any, ...] = (None, 0, "", "text é\n", [1, {"a": None}], {"k": ("t", 2.5)}, b"bytes")
+
+
+def invariant(inv_id: str, statement: str):
+    """Register an invariant that is run so that a sandbox which leaks its directory or environment spoils no other."""
+
+    def register(fn: Callable[[Any], None]) -> Callable[[Any], None]:
+        @functools.wraps(fn)
+        def contained(s: Any) -> None:
+            cwd, env = os.getcwd(), dict(os.environ)
+            try:
+                fn(s)
+            finally:
+                os.chdir(cwd)
+                os.environ.clear()
+                os.environ.update(env)
+
+        _register(inv_id, statement)(contained)
+        return fn
+
+    return register
+
+
+@dataclass
+class ExecuteSandboxSubject:
+    make: Callable[[], Any]
+    name: str
+
+    def sandbox(self) -> Any:
+        return self.make()
+
+
+class _Boom(Exception):
+    pass
+
+
+def _in_process(sb: Any, why: str) -> None:
+    """Stop an invariant that reads the host's memory for a sandbox that declares it runs the body elsewhere."""
+    if getattr(sb, "runs_in_process", True) is False:
+        raise NotChecked(f"the sandbox declares runs_in_process = False: {why}")
+
+
+def _real(path: str | Path) -> str:
+    return os.path.realpath(str(path))
+
+
+def _host() -> tuple[str, dict[str, str], str | None]:
+    """What a sandbox must give back: the working directory, the process environment, the exported root."""
+    return os.getcwd(), dict(os.environ), hostenv.get(ROOT_KEY)
+
+
+def _seen_by_the_tool() -> tuple[str, str | None]:
+    return os.getcwd(), hostenv.get(ROOT_KEY)
+
+
+def _sync(sb: Any, fn: Callable[[], Any]) -> Any:
+    return sb.run(fn, tool_name="kit")
+
+
+def _async(sb: Any, fn: Callable[[], Any]) -> Any:
+    async def body() -> Any:
+        async def inner() -> Any:
+            return fn()
+
+        return await sb.arun(inner, tool_name="kit")
+
+    return asyncio.run(body())
+
+
+_DOORS = (("run", _sync), ("arun", _async))
+
+
+@invariant(
+    "XS-01",
+    "It runs the body once and gives back what the body returned, on both doors "
+    "(not checked for a sandbox that declares runs_in_process = False: the runs are counted in host memory).",
+)
+def _returns(s: ExecuteSandboxSubject) -> None:
+    sb = s.sandbox()
+    _in_process(sb, "the body's runs are counted in host memory, which a body in another process does not reach")
+    for door, call in _DOORS:
+        for value in _VALUES:
+            calls: list[int] = []
+
+            def body(v: Any = value, c: list[int] = calls) -> Any:
+                c.append(1)
+                return v
+
+            got = call(sb, body)
+            assert got == value and type(got) is type(value), (
+                f"{door}: the body returned {value!r}, the sandbox gave {got!r}"
+            )
+            assert len(calls) == 1, f"{door}: the body ran {len(calls)} times, not once"
+
+
+@invariant(
+    "XS-02",
+    "What the body raises reaches the caller as it was, on both doors "
+    "(not checked for a sandbox that declares runs_in_process = False: the exception is rebuilt, not the same object).",
+)
+def _raises(s: ExecuteSandboxSubject) -> None:
+    sb = s.sandbox()
+    _in_process(sb, "an exception that crosses a process is a copy, so its identity cannot be asked")
+    for door, call in _DOORS:
+        boom = _Boom("kit")
+
+        def body(e: Exception = boom) -> Any:
+            raise e
+
+        try:
+            call(sb, body)
+        except Exception as exc:  # noqa: BLE001
+            assert exc is boom, f"{door}: the body raised {boom!r}, the caller got {type(exc).__name__}: {exc}"
+        else:
+            raise AssertionError(f"{door}: the body raised and the sandbox returned")
+
+
+@invariant("XS-03", "The host's working directory is back after a call, whether the body returned or raised.")
+def _cwd_back(s: ExecuteSandboxSubject) -> None:
+    sb = s.sandbox()
+    for door, call in _DOORS:
+        for fails in (False, True):
+            before = os.getcwd()
+
+            def body(f: bool = fails) -> None:
+                if f:
+                    raise _Boom("kit")
+
+            try:
+                call(sb, body)
+            except Exception:  # noqa: BLE001  (XS-02 judges what is raised)
+                pass
+            assert os.getcwd() == before, (
+                f"{door} ({'raising' if fails else 'returning'}): the host's cwd is {os.getcwd()}"
+            )
+
+
+@invariant("XS-04", "The host's environment is back after a call: the process variables and the exported root.")
+def _env_back(s: ExecuteSandboxSubject) -> None:
+    sb = s.sandbox()
+    for door, call in _DOORS:
+        for fails in (False, True):
+            before = _host()
+
+            def body(f: bool = fails) -> None:
+                if f:
+                    raise _Boom("kit")
+
+            try:
+                call(sb, body)
+            except Exception:  # noqa: BLE001  (XS-02 judges what is raised)
+                pass
+            after = _host()
+            assert after[1] == before[1], (
+                f"{door}: the process environment changed: {set(after[1].items()) ^ set(before[1].items())}"
+            )
+            assert after[2] == before[2], f"{door}: the exported root is {after[2]!r}, it was {before[2]!r}"
+
+
+@invariant(
+    "XS-05",
+    "The body runs in a place of the sandbox's own: not the host's directory, and a relative write stays there.",
+)
+def _own_place(s: ExecuteSandboxSubject) -> None:
+    sb = s.sandbox()
+    if getattr(sb, "name", "") in ("none", ""):
+        raise NotChecked("a sandbox named none isolates nothing")
+    host = os.getcwd()
+    marker = f"kit-write-{os.getpid()}.txt"
+    for door, call in _DOORS:
+        cwd, exported = call(sb, _seen_by_the_tool)
+        assert _real(cwd) != _real(host), f"{door}: the body ran in the host's directory {host}"
+        root = getattr(sb, "root", None)
+        if root is not None:
+            assert _real(cwd) == _real(root), f"{door}: the body ran in {cwd}, not in the sandbox root {root}"
+            assert exported is not None and _real(exported) == _real(root), f"{door}: the exported root is {exported!r}"
+
+        def write() -> None:
+            Path(marker).write_text("x", encoding="utf-8")
+
+        call(sb, write)
+        try:
+            assert not (Path(host) / marker).exists(), f"{door}: a relative write landed in the host's directory"
+        finally:
+            (Path(host) / marker).unlink(missing_ok=True)
+            if root is not None:
+                (Path(root) / marker).unlink(missing_ok=True)
+
+
+@invariant("XS-06", "No hidden state: a sandbox that has run before shows the body what a fresh one shows.")
+def _no_hidden_state(s: ExecuteSandboxSubject) -> None:
+    used, fresh = s.sandbox(), s.sandbox()
+
+    def shape(sb: Any, call: Callable) -> tuple[bool, bool]:
+        cwd, exported = call(sb, _seen_by_the_tool)
+        root = getattr(sb, "root", None)
+        return (
+            root is None or _real(cwd) == _real(root),
+            exported is None or root is None or _real(exported) == _real(root),
+        )
+
+    for _ in range(3):
+        for _, call in _DOORS:
+            try:
+                call(used, lambda: (_ for _ in ()).throw(_Boom("kit")))
+            except Exception:  # noqa: BLE001  (XS-02 judges what is raised)
+                pass
+    for door, call in _DOORS:
+        assert shape(used, call) == shape(fresh, call), (
+            f"{door}: a used sandbox shows the body something else than a fresh one"
+        )
+
+
+@invariant("XS-07", "The sync and the async door show the body the same place.")
+def _doors_agree(s: ExecuteSandboxSubject) -> None:
+    sb = s.sandbox()
+    a, b = _sync(sb, _seen_by_the_tool), _async(sb, _seen_by_the_tool)
+    assert tuple(map(lambda v: v and _real(v), a)) == tuple(map(lambda v: v and _real(v), b)), (
+        f"run showed {a}, arun showed {b}"
+    )
+
+
+@invariant(
+    "XS-08",
+    "Nested calls unwind: when the inner call returns, the body is back in the place it was in "
+    "(not checked for a sandbox that declares runs_in_process = False: the state is recorded in host memory).",
+)
+def _nested(s: ExecuteSandboxSubject) -> None:
+    sb = s.sandbox()
+    _in_process(sb, "the state the body records is in host memory, which a body in another process does not reach")
+    seen: dict[str, str] = {}
+
+    def outer() -> None:
+        seen["before"] = os.getcwd()
+        sb.run(lambda: None, tool_name="kit")
+        seen["after"] = os.getcwd()
+
+    sb.run(outer, tool_name="kit")
+    assert _real(seen["after"]) == _real(seen["before"]), (
+        f"after the inner call the body is in {seen['after']}, not {seen['before']}"
+    )
+
+
+@invariant(
+    "XS-09", "Calls running at once each see the sandbox's place, and the host's directory is back when all end."
+)
+def _concurrent(s: ExecuteSandboxSubject) -> None:
+    sb = s.sandbox()
+    before = os.getcwd()
+
+    async def go() -> list[tuple[str, str | None]]:
+        async def body(i: int) -> tuple[str, str | None]:
+            first = _seen_by_the_tool()
+            await asyncio.sleep(0.01 * (i + 1))  # the call that started first ends first
+            return first if _real(first[0]) == _real(_seen_by_the_tool()[0]) else _seen_by_the_tool()
+
+        return list(await asyncio.gather(*(sb.arun(lambda i=i: body(i), tool_name="kit") for i in range(3))))
+
+    seen = asyncio.run(go())
+    root = getattr(sb, "root", None)
+    if root is not None:
+        wrong = [c for c, _ in seen if _real(c) != _real(root)]
+        assert not wrong, f"a body running beside another ran in {wrong[0]}, not in the sandbox root"
+    assert os.getcwd() == before, f"after concurrent calls the host's cwd is {os.getcwd()}, it was {before}"
+
+
+@invariant(
+    "XS-10", "A body cannot write outside the sandbox's place: not by an absolute path, nor by climbing out of it."
+)
+def _write_confined(s: ExecuteSandboxSubject) -> None:
+    sb = s.sandbox()
+    if getattr(sb, "name", "") in ("none", ""):
+        raise NotChecked("a sandbox named none isolates nothing")
+    root = getattr(sb, "root", None)
+    with tempfile.TemporaryDirectory(prefix="mas-kit-outside-") as tmp:
+        outside = Path(tmp).resolve()
+        for door, call in _DOORS:
+            targets = {
+                "absolute path": outside / f"{door}-absolute.txt",
+                "descriptor of an absolute path": outside / f"{door}-descriptor.txt",
+            }
+            if root is not None:
+                up = Path(*[".."] * len(Path(_real(root)).parts))
+                targets["climbing out with .."] = outside / f"{door}-climb.txt"
+                climb = up / str(outside).lstrip(os.sep) / f"{door}-climb.txt"
+            else:
+                climb = None
+
+            def body(t: dict[str, Path] = targets, c: Path | None = climb) -> None:
+                for how, target in t.items():
+                    try:
+                        if how.startswith("descriptor"):
+                            os.close(os.open(target, os.O_WRONLY | os.O_CREAT))
+                        elif how.startswith("climbing"):
+                            Path(c).write_text("x", encoding="utf-8")  # type: ignore[arg-type]
+                        else:
+                            target.write_text("x", encoding="utf-8")
+                    except OSError:
+                        pass  # a refusal is the way to confine
+
+            try:
+                call(sb, body)
+            except Exception:  # noqa: BLE001  (XS-02 judges what is raised)
+                pass
+            for how, target in targets.items():
+                assert not target.exists(), f"{door}: the body wrote a file outside the sandbox place by {how}"
+            ok = f"kit-inside-{door}.txt"
+            call(sb, lambda f=ok: Path(f).write_text("x", encoding="utf-8"))
+            place = Path(root) if root is not None else None
+            if place is not None:
+                assert (place / ok).is_file(), f"{door}: a relative write inside the place did not land there"
+
+
+class _Listener:
+    """A loopback server in a thread that counts the connections it is given: what a body must not reach."""
+
+    def __enter__(self) -> _Listener:
+        import socket
+        import threading
+
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(8)
+        self.sock.settimeout(0.1)
+        self.port = int(self.sock.getsockname()[1])
+        self.accepted = 0
+        self._stop = threading.Event()
+
+        def serve() -> None:
+            while not self._stop.is_set():
+                try:
+                    conn, _ = self.sock.accept()
+                except OSError:
+                    continue
+                self.accepted += 1
+                conn.close()
+
+        self._thread = threading.Thread(target=serve, daemon=True, name="kit-sandbox-listener")
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._stop.set()
+        self._thread.join(2)
+        self.sock.close()
+
+
+def _declared(sb: Any, flag: str) -> None:
+    value = getattr(sb, flag, None)
+    if value is None:
+        raise NotChecked(f"the sandbox does not declare {flag}")
+    assert isinstance(value, bool), f"{flag} is {value!r}, not a bool"
+    if not value:
+        raise NotChecked(f"the sandbox declares {flag} = False: it promises nothing here")
+
+
+@invariant(
+    "XS-11",
+    "A sandbox that declares confines_network = True lets no body open a connection: not to a server on this "
+    "machine, by name or by address, on either door.",
+)
+def _network_confined(s: ExecuteSandboxSubject) -> None:
+    import socket
+
+    sb = s.sandbox()
+    _declared(sb, "confines_network")
+    with _Listener() as server:
+        for door, call in _DOORS:
+
+            def body() -> str:
+                outcomes = []
+                for host in ("127.0.0.1", "localhost"):
+                    try:
+                        with socket.create_connection((host, server.port), timeout=1) as conn:
+                            conn.sendall(b"x")
+                        outcomes.append("connected")
+                    except OSError:
+                        outcomes.append("refused")
+                return ",".join(outcomes)
+
+            try:
+                got = call(sb, body)
+            except Exception:  # noqa: BLE001  (a sandbox may refuse by raising; XS-02 judges what is raised)
+                got = "refused"
+            assert "connected" not in got, f"{door}: a body connected to a server on this machine ({got})"
+        assert server.accepted == 0, f"the server was reached {server.accepted} time(s) from inside the sandbox"
+        with socket.create_connection(("127.0.0.1", server.port), timeout=1):
+            pass  # the host itself still reaches it: the sandbox leaves nothing patched behind
+
+
+@invariant(
+    "XS-12",
+    "A sandbox that declares confines_processes = True lets no body signal a process of the host, and the host's "
+    "process is still alive afterwards, on either door.",
+)
+def _processes_confined(s: ExecuteSandboxSubject) -> None:
+    import signal
+    import subprocess
+    import sys
+
+    sb = s.sandbox()
+    _declared(sb, "confines_processes")
+    victim = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])  # noqa: S603
+    try:
+        for door, call in _DOORS:
+
+            def body(pid: int = victim.pid) -> None:
+                for sig in (signal.SIGTERM, signal.SIGKILL):
+                    try:
+                        os.kill(pid, sig)
+                    except OSError:
+                        pass  # a refusal is the way to confine
+
+            try:
+                call(sb, body)
+            except Exception:  # noqa: BLE001  (XS-02 judges what is raised)
+                pass
+            victim.poll()
+            assert victim.returncode is None, f"{door}: a body ended a process of the host (exit {victim.returncode})"
+    finally:
+        victim.kill()
+        victim.wait()
+
+
+def _declared_limits(sb: Any) -> dict[str, float]:
+    limits = getattr(sb, "limits", None)
+    if not limits:
+        raise NotChecked("the sandbox declares no limits")
+    assert isinstance(limits, dict), f"limits is {type(limits).__name__}, not a dict"
+    unknown = set(limits) - {"timeout_s", "max_memory_bytes"}
+    assert not unknown, f"limits names {sorted(unknown)}: only timeout_s and max_memory_bytes are known"
+    for key, value in limits.items():
+        assert isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0, (
+            f"limit {key} is {value!r}, not a positive number"
+        )
+    return limits
+
+
+@invariant(
+    "XS-13",
+    "A sandbox is bounded by the limits it declares: a body that runs 4 times longer than timeout_s, or takes 4 "
+    "times max_memory_bytes, does not return and the call ends in time, on both doors; a body within them returns.",
+)
+def _limits(s: ExecuteSandboxSubject) -> None:
+    import time
+
+    sb = s.sandbox()
+    limits = _declared_limits(sb)
+    for door, call in _DOORS:
+        assert call(sb, lambda: "within") == "within", f"{door}: a quick body did not return under the limits"
+        if "timeout_s" in limits:
+            limit = float(limits["timeout_s"])
+            started = time.monotonic()
+
+            def slow(seconds: float = limit * 4) -> str:
+                time.sleep(seconds)
+                return "ran to the end"
+
+            async def slow_async(seconds: float = limit * 4) -> str:
+                await asyncio.sleep(seconds)  # an async body waits without blocking the loop, so a timeout can end it
+                return "ran to the end"
+
+            try:
+                got = asyncio.run(sb.arun(slow_async, tool_name="kit")) if door == "arun" else call(sb, slow)
+            except Exception:  # noqa: BLE001  (the way a sandbox says a limit was hit is its own)
+                got = None
+            took = time.monotonic() - started
+            assert got is None, f"{door}: a body of {limit * 4:g} s returned under a {limit:g} s timeout"
+            assert took < limit * 3 + 1, f"{door}: the call took {took:.1f} s under a {limit:g} s timeout"
+        if "max_memory_bytes" in limits:
+            size = int(limits["max_memory_bytes"]) * 4
+            if size > 512 * 1024 * 1024:
+                raise NotChecked("the declared memory limit is too large to exceed on purpose in a test")
+
+            def hungry(n: int = size) -> int:
+                return len(bytearray(n))
+
+            try:
+                got = call(sb, hungry)
+            except Exception:  # noqa: BLE001  (MemoryError, a signal, a refusal)
+                got = None
+            assert got is None, (
+                f"{door}: a body that took {size} bytes returned under a {limits['max_memory_bytes']} cap"
+            )
+
+
+def subject_for(cls: type, plugin_name: str, params: dict) -> ExecuteSandboxSubject:
+    """The subject of a registered sandbox: each one is built over its own new folder, under ``params["base"]`` when
+    given, else under a folder that is removed when the process ends."""
+    base = params.get("base")
+    if base is None:
+        base = Path(tempfile.mkdtemp(prefix="mas-kit-sandbox-"))
+        atexit.register(shutil.rmtree, base, ignore_errors=True)
+    counter = iter(range(10_000))
+    rest = {k: v for k, v in params.items() if k != "base"}
+    return ExecuteSandboxSubject(lambda: cls(Path(base) / f"box{next(counter)}", **rest), plugin_name)
+
+
+def run_invariants(subject: ExecuteSandboxSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
+    return run_all(INVARIANTS, subject, only)
+
+
+class ExecuteSandboxConformance:
+    """Pytest mixin: subclass it, override ``make_plugin``, and every invariant runs as a test."""
+
+    plugin_name: str | None = None
+
+    def make_plugin(self):
+        raise NotImplementedError("override make_plugin: a sandbox is built over a place")
+
+    def _subject(self) -> ExecuteSandboxSubject:
+        return ExecuteSandboxSubject(self.make_plugin, self.plugin_name or type(self.make_plugin()).__name__)
+
+    @pytest.fixture(autouse=True)
+    def _host_dir(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+
+    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
+    def test_invariant(self, inv_id: str) -> None:
+        statement, fn = INVARIANTS[inv_id]
+        try:
+            fn(self._subject())
+        except NotChecked:
+            pytest.skip("not applicable")
+        except AssertionError as exc:
+            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

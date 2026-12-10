@@ -15,6 +15,7 @@ class CopyDirRelatedState:
     """Stores a full copy under ``cache / fingerprint``. Not for large trees."""
 
     name = "copy_dir"
+    ignored: tuple[str, ...] = ()  # it leaves nothing out: every file under ``root`` is captured and restored
 
     def __init__(self, root: str | Path, cache: str | Path) -> None:
         self.root = Path(root)

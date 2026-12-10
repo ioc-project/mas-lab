@@ -12,6 +12,8 @@ class ScoreDrivenSelector(NoParams):
     plugin_id = "score_driven"
     pool = "all"
     PARAM_NAMES = frozenset()
+    BUDGETS = (({}, lambda n: n - n // 2),)
+    """The scenarios scoring at or above the median, out of n with distinct scores: read by the conformance kit."""
 
     def select(self, pool: list[PlannedRun], ctx: SelectContext) -> list[PlannedRun]:
         if not pool:

@@ -1,0 +1,22 @@
+spec:
+  kinds:
+    related_state:
+      category: related_state
+      resource: the workspace files a session works in, kept beside the checkpoint by a pointer and put back on restore
+      contract: mas.runtime.boundary.related_state:RelatedStatePlugin
+      machine: state
+      slots: []
+      checks: related_state
+      kit: {module: related_state, subject: RelatedStateSubject, kernel: [boundary/related_state, session/state.py]}
+      properties:
+        - {id: ref_well_formed, class: structure, tier: sanity, severity: low, composes: true, invariants: [RL-01], statement: "A capture is a ref that names its plugin, points at something and survives a round trip through JSON."}
+        - {id: restores_exactly, class: mealy, tier: invariant, severity: high, composes: true, invariants: [RL-02, RL-05], statement: "Restore puts the workspace back exactly as the ref saw it, again and again, and refs restore in any order."}
+        - {id: capture_pure, class: safety, tier: contract, severity: medium, composes: true, invariants: [RL-03], statement: "Capturing leaves the workspace as it was."}
+        - {id: distinguishes, class: safety, tier: contract, severity: medium, composes: true, invariants: [RL-04], statement: "Different workspaces have different fingerprints."}
+        - {id: durable, class: mealy, tier: invariant, severity: high, composes: true, invariants: [RL-06], statement: "What it keeps lives in its place, not in the process: a second plugin over the same place restores a ref."}
+        - {id: bytes_not_in_checkpoint, class: safety, tier: contract, severity: medium, composes: true, invariants: [RL-07], statement: "The ref stays small however large the workspace."}
+        - {id: foreign_refs, class: security, tier: sanity, severity: high, composes: true, invariants: [RL-08], statement: "A ref the plugin did not make never replaces the workspace."}
+        - {id: session_ids_confined, class: security, tier: sanity, severity: high, composes: true, invariants: [RL-09], statement: "Whatever the session id, nothing is written outside the workspace and the store, and a capture can be restored."}
+        - {id: atomic_restore, class: resilience, tier: invariant, severity: medium, composes: true, invariants: [RL-10], statement: "A restore that fails part-way leaves the workspace as it was or as saved, never half of each, and a second restore finishes the job."}
+        - {id: kernel_untouched, class: isolation, tier: composition, severity: medium, composes: true, invariants: [RL-12], statement: "Under a real session (a kernel run, the plugin attached): taking a snapshot and restoring it with the plugin leave the kernel as the snapshot recorded it, the snapshot holds only small refs of the plugin, and a capture and restore of the plugin alone do not move the kernel; a plugin that reaches the kernel, or a session that does not put it back, is caught."}
+        - {id: ignored_files, class: safety, tier: contract, severity: medium, composes: true, invariants: [RL-11], statement: "A plugin declares ignored, the path-part globs it leaves out of a capture (empty when it leaves out nothing; copy_dir declares none); it then captures and restores every other file (hidden and build-looking ones included: .gitignore, .env, __pycache__, node_modules, dist), and a restore leaves the files it declared ignored exactly as they were. A plugin that declares nothing (git_worktree) is not asked. No version control is needed."}

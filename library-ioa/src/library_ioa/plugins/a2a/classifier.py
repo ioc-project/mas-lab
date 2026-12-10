@@ -44,6 +44,8 @@ class A2ATransportClassifier:
 
     protocol = "a2a"
     sdk_distribution = "a2a-sdk"
+    # Spans of calls the hooks already report: the classifier drops them, so a call gives one event.
+    hooked_spans = tuple({"name": name, "attributes": {}} for name in _MAPPED if _is_message(name))
 
     def scope_names(self) -> tuple[str, ...]:
         return (SCOPE,)

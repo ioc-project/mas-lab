@@ -1,0 +1,22 @@
+spec:
+  kinds:
+    turn_end:
+      category: turn_end
+      resource: the call a turn with no termination makes, and the bound of a request
+      contract: mas.runtime.boundary.turn_end:TurnEnd
+      machine: function
+      slots: [{path: turn_end, shape: one}]
+      checks: turn_end
+      kit: {module: turn_end, subject: TurnEndSubject, kernel: [boundary/turn_end.py]}
+      properties:
+        - {id: call_typed, class: safety, tier: sanity, severity: medium, composes: true, invariants: [TE-01], statement: "The call a turn makes names a tool and gives a mapping of arguments, or is none."}
+        - {id: pure, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [TE-02, TE-08], statement: end and stop are functions of their arguments; the plugin keeps no hidden state and changes nothing it is given.}
+        - {id: stop_typed, class: safety, tier: sanity, severity: medium, composes: true, invariants: [TE-03], statement: stop answers none or a Stop with a reason for any count of turns and any time.}
+        - {id: bound_holds, class: liveness, tier: invariant, severity: high, composes: true, invariants: [TE-04, TE-06], statement: "A request that reaches its bound stays stopped, and the bound is the one it was given."}
+        - {id: first_turn_runs, class: liveness, tier: contract, severity: medium, composes: true, invariants: [TE-05], statement: A request with no turn and no time is never stopped.}
+        - {id: check_one_line, class: structure, tier: sanity, severity: low, composes: true, invariants: [TE-07], statement: "check refuses with TurnEndError and one line, never another error."}
+        - {id: params_refused, class: structure, tier: sanity, severity: medium, composes: true, invariants: [TE-09], statement: "An unknown parameter, a bad bound (nan included) and a malformed call are refused at construction."}
+        - {id: one_termination, class: safety, tier: composition, severity: high, composes: true, invariants: [TE-12], statement: "On the real receive loop with the plugin as the turn end, a turn that sent nothing is ended by exactly the call the plugin names, a failed turn by its error call (or the failure goes up when it names none), and a turn that ended itself, that answers its caller, or that is over sends no more; an end inside a delegated turn is refused."}
+        - {id: delegation_bounds, class: safety, tier: composition, severity: high, composes: true, invariants: [TE-13], statement: "The bounds the plugin was made with are the ones the real receive loop enforces: exactly max_delegations answers left open are let through, one more is refused with a reason and changes nothing, a delegation at max_depth or deeper is refused, and with no bound given none applies."}
+        - {id: end_ends_the_turn, class: safety, tier: composition, severity: medium, composes: true, invariants: [TE-10], statement: "The call end() names is a tool of the agent's send APIs that is a termination (a reply, or a send that ends); a call that does not end the turn, or names no tool, is refused by check."}
+        - {id: no_round_without_bound, class: liveness, tier: composition, severity: high, composes: true, invariants: [TE-11], statement: "check refuses an answer that goes round agents that each reach one other with no max_turns or max_s, lets it through when bounded, and lets through an answer that never leads back to the agent."}

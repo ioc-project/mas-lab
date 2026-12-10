@@ -1,0 +1,25 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+spec:
+  kinds:
+    artifact:
+      category: artifact
+      resource: a thing a run leaves behind, with its place, its format and its live stream
+      contract: mas.lab.lab.config.artifact_types:ArtifactType
+      machine: function
+      slots: []
+      checks: artifact
+      kit: {module: artifact, subject: ArtifactSubject, kernel: [lab/components/bench/src/mas/lab/lab/config/artifact_types.py, lab/components/bench/src/mas/lab/benchmark/pipeline/artifact.py]}
+      properties:
+        - {id: described, class: structure, tier: sanity, severity: low, composes: true, invariants: [AR-01, AR-03], statement: "A type has a path, a known format that agrees with the file, a description and the address template."}
+        - {id: path_confined, class: security, tier: sanity, severity: high, composes: true, invariants: [AR-02], statement: The path is a relative template of the known folders and cannot leave them.}
+        - {id: stream_declared, class: safety, tier: sanity, severity: low, composes: true, invariants: [AR-04], statement: A type with a stream is realtime and a realtime type names its stream.}
+        - {id: stable_answer, class: determinism, tier: contract, severity: low, composes: true, invariants: [AR-05], statement: Reading the type twice gives the same answer and a change to the answer does not reach the next reader.}
+        - {id: address_confined, class: security, tier: sanity, severity: high, composes: true, invariants: [AR-06], statement: The address refuses a name or a coordinate that would escape its segment.}
+        - {id: identity_round_trip, class: determinism, tier: sanity, severity: low, composes: true, invariants: [AR-07], statement: The identity of an artifact is read back as it was written and two runs have two identities.}
+        - {id: stream_keeps, class: determinism, tier: contract, severity: medium, composes: true, invariants: [AR-08], statement: A stream keeps what was appended and the same records give the same digest.}
+        - {id: stream_sealed, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [AR-09], statement: Nothing is appended after the seal.}
+        - {id: record_aliasing, class: isolation, tier: invariant, severity: low, composes: true, invariants: [AR-12], statement: "A stream holds its own copy of its records: a record the caller changes after appending it, or one it was answered, does not change the stream, and the records it holds still give the digest it sealed. Finding: the lab's stream keeps the caller's dicts and answers its own, for every registered type."}
+        - {id: path_exists_on_disk, class: resilience, tier: contract, severity: medium, composes: true, invariants: [AR-13], statement: "The lab's own sink writes a sealed stream at the path the type declares (under a run folder, in the declared json, jsonl or csv, holding the records the stream held, and no other file). Types of drawn formats (png, svg, html) are written by a step that draws them and are not asked."}
+        - {id: schema_validates, class: safety, tier: contract, severity: low, composes: true, invariants: [AR-11], statement: "The schema a type names is a file inside the schema folder and a valid JSON schema that tells an object of its own kind from an empty, a foreign or a non-object record."}
+        - {id: uri_name_confined, class: security, tier: sanity, severity: high, composes: true, invariants: [AR-10], statement: "The identity refuses a name or a coordinate that could be mistaken for another field (a slash, a hash, a dot segment, a backslash), or reads it back exactly as given."}

@@ -1,0 +1,20 @@
+spec:
+  kinds:
+    analyzer:
+      category: analyzer
+      resource: the report on a merged results tree, produced after the runs by any process that has the tree
+      contract: mas.lab.benchmark.execution.roles:Analyzer
+      machine: function
+      slots: []
+      checks: analyzer
+      kit: {module: analyzer, subject: AnalyzerSubject, kernel: []}
+      properties:
+        - {id: report_is_json, class: structure, tier: sanity, severity: low, composes: true, invariants: [AN-01], statement: "The report is a plain JSON object that survives a round trip through JSON."}
+        - {id: damaged_trees, class: resilience, tier: sanity, severity: low, composes: true, invariants: [AN-02], statement: "An empty, partial or damaged tree, or a root that does not exist, is reported on, never an exception."}
+        - {id: process_independent, class: determinism, tier: invariant, severity: medium, composes: true, invariants: [AN-03, AN-07], statement: "The same tree gives the same report from one instance, two, a used one and another working directory."}
+        - {id: never_runs_a_run, class: isolation, tier: contract, severity: high, composes: true, invariants: [AN-04], statement: "It changes no file of a run's folder and creates none, not even for a run with no result."}
+        - {id: confined_writes, class: isolation, tier: contract, severity: high, composes: true, invariants: [AN-08], statement: "It writes only inside the results root."}
+        - {id: inputs_kept, class: isolation, tier: contract, severity: low, composes: true, invariants: [AN-05], statement: "The runs, items, folder names and params are not changed."}
+        - {id: reflects_tree, class: safety, tier: contract, severity: medium, composes: true, invariants: [AN-06], statement: "No results, some results and every result give three different reports."}
+        - {id: params_refused, class: safety, tier: sanity, severity: medium, composes: true, invariants: [AN-09], statement: "Params it does not take are refused with a ValueError."}
+        - {id: report_correct, class: safety, tier: contract, severity: medium, composes: true, invariants: [AN-10], statement: "The numbers it reports (planned runs, complete runs, ids of the unfinished ones, a table per scenario) are the tree's, where the analyzer declares REPORT_FACTS (the keys that hold them); one that declares none is not checked."}

@@ -169,6 +169,11 @@ class GenerateDatasetStep(PipelineStep):
     """
 
     type = "generate_dataset"
+    KIT_EXECUTE = {
+        "config": {"n_items": 1, "api_base": "http://127.0.0.1:9/v1", "api_key": {"secret": "kit-key"}},
+        "secrets": {"kit-key": "kit"},
+    }
+    """The step needs a model: the conformance kit points it at a local port nobody listens on, reaching no host."""
 
     async def execute(self, ctx: ExecutionContext) -> StepOutput:  # noqa: C901
         cfg = self.config

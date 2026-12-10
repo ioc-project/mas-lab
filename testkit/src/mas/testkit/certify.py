@@ -1,0 +1,615 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+"""Certificates: what the kit found when it checked a plugin, kept so a spec can rely on it.
+
+A certificate is one JSON file in the MAS cache, ``certificates/<kind>/<name>-<params>.json``. It says:
+
+* **who**: ``subject`` is the kind, the name, the registry urn when it has one, the class, the package and its version
+  when the class comes from an installed one, whether it is a custom plugin (given by ``module:Class`` or a file), and
+  the params it was made with;
+* **what was found**: the verdict of every invariant, and whether they all hold;
+* **what it holds for**: ``fingerprint`` is a hash of the plugin's source folder, of the kernel code its contract
+  exercises, of the kit's checks, and of the params, with the versions of the runtime and the kit;
+* **an identity**: ``id`` is the SHA-256 of the subject, the fingerprint and the verdicts.
+
+It is valid while the hashes it holds equal the ones the code has now, and its ``id`` equals the hash of its content.
+Otherwise it is ``stale`` or ``invalid`` and never trusted, only replaced by a new run. The hashes make it
+tamper-evident, not signed: anyone who can write the cache can write a certificate that hashes itself, so it is evidence
+for a developer and a CI job that run the checks, not an attestation for a third party.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib
+import importlib.metadata
+import importlib.util
+import json
+import os
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+SCHEMA = "mas-lab/certificate/1"
+
+
+@dataclass(frozen=True)
+class Kind:
+    """A plugin kind the kit has a contract for.
+
+    ``load(target)`` resolves a registered name, ``module:Class`` or ``file.py:Class`` to ``(class, name)``;
+    ``run(cls, name, params, only=None)`` runs every invariant and returns ``(id, statement, verdict, detail)`` rows;
+    ``kernel`` and ``checks`` are the source folders and files (relative to ``mas.runtime`` and ``mas.testkit``)
+    the verdicts depend on.
+    """
+
+    name: str
+    load: Callable[[str], tuple[type, str]]
+    run: Callable[..., list[tuple[str, str, str, str]]]
+    kernel: tuple[str, ...]
+    checks: tuple[str, ...]
+
+
+def _design_pattern() -> Kind:
+    from mas.testkit.contracts.design_pattern import run_invariants
+    from mas.testkit.contracts.design_pattern_world import Subject
+    from mas.testkit.contracts.dp_model import MODELS
+    from mas.testkit.validate import DEFAULT_SPEC, load_class
+
+    def run(cls: type, name: str, params: dict, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
+        from mas.testkit.contracts import design_pattern as contract
+
+        if not params and (build := getattr(contract, "subject_for", None)):
+            return run_invariants(build(cls, name, params), only)  # a registered pattern with the peers it needs
+        spec = {**DEFAULT_SPEC, "design_pattern": {"type": name, "params": params}} if params else dict(DEFAULT_SPEC)
+        subject = Subject(
+            cls, name, spec, target=f"{cls.__module__}:{cls.__qualname__}", model=name if name in MODELS else None
+        )
+        return run_invariants(subject, only)
+
+    return Kind(
+        "design_pattern",
+        load_class,
+        run,
+        ("kernel", "machines", "boundary", "schema"),
+        (
+            "contracts/base.py",
+            "contracts/design_pattern.py",
+            "contracts/design_pattern_world.py",
+            "contracts/dp_model.py",
+            "machines/__init__.py",
+            "machines/model.py",
+            "machines/dp_scheduler.py",
+        ),
+    )
+
+
+def _plain(
+    name: str, module: str, subject_cls: str, kernel: tuple[str, ...], category: str | None = None
+) -> Callable[[], Kind]:
+    """A kind whose subject is ``Subject(make, name)`` and whose plugin is made with ``cls(**params)``."""
+
+    def build() -> Kind:
+        contract = importlib.import_module(f"mas.testkit.contracts.{module}")
+
+        def load(target: str) -> tuple[type, str]:
+            if (resolve := getattr(contract, "load_target", None)) is not None:  # a kit whose subjects are not plugins
+                return resolve(target)
+            from mas.testkit.validate import load_class_of
+
+            return load_class_of(target, category or name)
+
+        def run(cls: type, plugin: str, params: dict, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
+            # A kit that needs more than ``cls(**params)`` (a world, a mesh, a directory) says how in ``subject_for``.
+            build = getattr(contract, "subject_for", None)
+            if build is not None:
+                subject = build(cls, plugin, params)
+            else:
+                subject = getattr(contract, subject_cls)(lambda **kw: cls(**{**params, **kw}), plugin)
+            return contract.run_invariants(subject, only)
+
+        checks = ("contracts/base.py", f"contracts/{module}.py", *getattr(contract, "CHECKS", ()))
+        return Kind(name, load, run, kernel, checks)
+
+    return build
+
+
+def _call_layer() -> Kind:
+    from mas.testkit.contracts.call_layer import CallLayerSubject, run_invariants
+
+    def load(target: str) -> tuple[type, str]:
+        from mas.testkit.validate import load_class_of
+
+        return load_class_of(target, "layer")
+
+    def run(cls: type, name: str, params: dict, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
+        return run_invariants(CallLayerSubject(cls, name, params), only)
+
+    return Kind("call_layer", load, run, ("layers", "engine"), ("contracts/base.py", "contracts/call_layer.py"))
+
+
+_BUILDERS: dict[str, Callable[[], Kind]] = {
+    "design_pattern": _design_pattern,
+    "system_plugin": _plain("system_plugin", "system_plugin", "SystemPluginSubject", ("system_plugins",)),
+    "receive_api": _plain("receive_api", "receive_api", "ReceiveApiSubject", ("boundary",)),
+    "governance": _plain("governance", "governance", "GovernanceSubject", ("boundary", "kernel/coupling.py")),
+    "call_layer": _call_layer,
+    "comm_pattern": _plain("comm_pattern", "comm_pattern", "CommPatternSubject", ()),
+    "checkpoint_store": _plain("checkpoint_store", "checkpoint_store", "CheckpointStoreSubject", ("session",)),
+    "context_manager": _plain("context_manager", "context_manager", "ContextManagerSubject", ("contracts",)),
+}
+
+
+def _from_catalogue(name: str) -> Callable[[], Kind] | None:
+    """A kind the catalogue declares with ``kit: {module, subject, kernel}``, built as ``Subject(make, name)``."""
+    from mas.testkit import catalog
+
+    entry = catalog.kinds().get(name)
+    kit = (entry or {}).get("kit")
+    if not kit:
+        return None
+    return _plain(name, kit["module"], kit["subject"], tuple(kit.get("kernel") or ()), entry["category"])
+
+
+def kinds() -> tuple[str, ...]:
+    """The plugin kinds the kit has a contract for."""
+    from mas.testkit import catalog
+
+    return tuple(dict.fromkeys([*_BUILDERS, *(k for k, e in catalog.kinds().items() if e.get("kit"))]))
+
+
+def kind(name: str) -> Kind | None:
+    build = _BUILDERS.get(name) or _from_catalogue(name)
+    return build() if build else None
+
+
+# ---- fingerprint -----------------------------------------------------------------------------------------------------
+
+
+def _tree(root: Path) -> list[Path]:
+    if root.is_file():
+        return [root]
+    return sorted(p for p in root.rglob("*.py") if "__pycache__" not in p.parts)
+
+
+def _name(path: Path, base: Path | None) -> str:
+    if base is None:
+        return path.name
+    try:
+        return str(path.relative_to(base))
+    except (
+        ValueError
+    ):  # a source outside the base (a library the kernel reaches): named by where it sits in its package
+        return "/".join(path.parts[-3:])
+
+
+def _digest(paths: list[Path], base: Path | None = None) -> str:
+    h = hashlib.sha256()
+    for path in paths:
+        h.update(_name(path, base).encode())
+        h.update(path.read_bytes())
+    return h.hexdigest()
+
+
+def tree_of(part: str, runtime: Path) -> list[Path]:
+    """The source files of one entry of a kind's ``kernel``: a path under ``mas.runtime``, or ``pkg:<module>`` for a
+    package or module of any distribution (a library the kernel of the kind reaches)."""
+    if part.startswith("pkg:"):
+        module = importlib.import_module(part[4:])
+        file = Path(module.__file__ or "")
+        return _tree(file.parent if file.name == "__init__.py" else file)
+    return _tree(runtime / part)
+
+
+def _sha(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def plugin_sources(cls: type) -> list[Path]:
+    """The plugin's own source: its module and the package folder around it."""
+    module = importlib.import_module(cls.__module__)
+    file = Path(getattr(module, "__file__", "") or "")
+    if not file.is_file():
+        return []
+    return _tree(file.parent)
+
+
+def _package_of(cls: type) -> tuple[str | None, str | None]:
+    """The installed distribution the class comes from and its version, when it comes from one."""
+    top = cls.__module__.split(".")[0]
+    names = importlib.metadata.packages_distributions().get(top) or []
+    if not names:
+        return None, None
+    try:
+        return names[0], importlib.metadata.version(names[0])
+    except importlib.metadata.PackageNotFoundError:
+        return names[0], None
+
+
+def _version(dist: str) -> str | None:
+    try:
+        return importlib.metadata.version(dist)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def inputs(k: Kind, cls: type) -> set[Path]:
+    """Every source file a verdict of this plugin depends on: the plugin's own, the kernel code its contract runs and
+    the checks. The same files :func:`fingerprint` hashes."""
+    import mas.runtime
+    import mas.testkit
+
+    runtime = Path(mas.runtime.__file__).parent
+    testkit = Path(mas.testkit.__file__).parent
+    kernel = [p for part in k.kernel for p in tree_of(part, runtime)]
+    return {p.resolve() for p in [*plugin_sources(cls), *kernel, *(testkit / part for part in k.checks)]}
+
+
+def _kit_file(path: Path) -> str | None:
+    """The kind a changed file of the catalogue belongs to (``catalog/contracts.d/<kind>.yaml`` or
+    ``catalog/known_findings.d/<kind>.yaml``), else ``None``."""
+    if path.suffix == ".yaml" and path.parent.name in ("contracts.d", "known_findings.d"):
+        return path.stem
+    return None
+
+
+def affected(changed: set[Path], kind_name: str, k: Kind, cls: type) -> bool:
+    """Whether a change to ``changed`` (resolved paths) can change the certificate of this plugin.
+
+    True when a file its verdict depends on changed, when its kind's catalogue or known findings changed, or when
+    the testkit's own machinery (certify, rating, report, the other top-level modules) changed."""
+    import mas.testkit
+
+    testkit = Path(mas.testkit.__file__).parent.resolve()
+    if changed & inputs(k, cls):
+        return True
+    for path in changed:
+        if _kit_file(path) == kind_name:
+            return True
+        if testkit in path.parents and path.parent == testkit:
+            return True  # certify.py, rating.py, report.py, ...: every certificate is built by them
+    return False
+
+
+def fingerprint(k: Kind, cls: type, params: dict) -> dict[str, str]:
+    """Hashes of what a verdict depends on, one per part, so a report can say which part changed."""
+    import mas.runtime
+    import mas.testkit
+
+    runtime = Path(mas.runtime.__file__).parent
+    testkit = Path(mas.testkit.__file__).parent
+    kernel = [p for part in k.kernel for p in tree_of(part, runtime)]
+    return {
+        "plugin": _digest(plugin_sources(cls)),
+        "kernel": _digest(kernel, runtime),
+        "checks": _digest([testkit / part for part in k.checks], testkit),
+        "params": _sha(params),
+    }
+
+
+def _subject(k: Kind, cls: type, name: str, target: str, params: dict, custom: bool) -> dict[str, Any]:
+    package, version = _package_of(cls)
+    urn = None
+    if not custom:
+        from mas.runtime.registry import get_registry
+
+        entries = get_registry().entries_named(name, _category(k.name))
+        urn = entries[0].urn if len(entries) == 1 else None
+    return {
+        "kind": k.name,
+        "name": name,
+        "urn": urn,
+        "class": f"{cls.__module__}:{cls.__qualname__}",
+        "package": package,
+        "version": version,
+        "custom": custom,
+        "target": target,
+        "params": params,
+    }
+
+
+def _category(kind_name: str) -> str:
+    from mas.testkit import catalog
+
+    return catalog.kinds()[kind_name]["category"]
+
+
+def _identity(cert: dict[str, Any]) -> str:
+    core = {
+        "schema": cert["schema"],
+        "subject": cert["subject"],
+        "fingerprint": cert["fingerprint"],
+        "verdicts": {i["id"]: i["verdict"] for i in cert["invariants"]},
+    }
+    return "sha256:" + _sha(core)
+
+
+# ---- store -----------------------------------------------------------------------------------------------------------
+
+
+def store_dir() -> Path:
+    """Where this machine keeps the certificates it issued (``MAS_CERTIFICATES_DIR`` overrides it)."""
+    if env := os.environ.get("MAS_CERTIFICATES_DIR"):
+        return Path(env)
+    from mas.runtime.xdg import mas_cache_root
+
+    return mas_cache_root() / "certificates"
+
+
+def shipped_dir() -> Path | None:
+    """The certificates a release ships (read only): ``MAS_SHIPPED_CERTIFICATES``, else the ``certificates`` folder of
+    the installed ``mas.ctl`` package. A shipped certificate is trusted exactly as a local one: only while every hash it
+    holds still equals the installed code."""
+    if env := os.environ.get("MAS_SHIPPED_CERTIFICATES"):
+        return Path(env)
+    spec = importlib.util.find_spec("mas.ctl")
+    if spec is None or not spec.submodule_search_locations:
+        return None
+    here = Path(next(iter(spec.submodule_search_locations))) / "certificates"
+    return here if here.is_dir() else None
+
+
+def _path(kind_name: str, name: str, params: dict, custom: bool = False) -> Path:
+    key = _sha([name, params, custom])[:12]
+    safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in name)[:60]
+    return store_dir() / kind_name / f"{safe}-{key}.json"
+
+
+def _summary(rows: list[tuple[str, str, str, str]]) -> dict[str, int]:
+    out = {"ok": 0, "skip": 0, "fail": 0, "error": 0}
+    for _, _, verdict, _ in rows:
+        out[verdict] = out.get(verdict, 0) + 1
+    return out
+
+
+def _property_summary(kind_name: str, rows: list[tuple[str, str, str, str]]) -> dict[str, Any]:
+    """The catalogue's properties of the kind by severity and tier, against these verdicts (empty: no catalogue)."""
+    from mas.testkit import catalog, rating
+
+    if kind_name not in catalog.kinds():
+        return {}
+    props = catalog.evaluate(kind_name, {i: (v, d) for i, _, v, d in rows})
+    return rating.summary(props)
+
+
+def issue(kind_name: str, target: str, params: dict | None = None, *, custom: bool | None = None) -> dict[str, Any]:
+    """Run the contract and keep the certificate. A plugin that cannot be loaded gets no certificate."""
+    k = kind(kind_name)
+    if k is None:
+        raise ValueError(f"no contract for {kind_name!r}; the kit has {', '.join(kinds())}")
+    params = dict(params or {})
+    custom = ":" in target if custom is None else custom
+    cls, name = k.load(target)
+    rows = k.run(cls, name, params)
+    cert: dict[str, Any] = {
+        "schema": SCHEMA,
+        "subject": _subject(k, cls, name, target, params, custom),
+        "issued": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "fingerprint": fingerprint(k, cls, params),
+        "versions": {"runtime": _version("mas-lab-runtime"), "testkit": _version("mas-lab-testkit")},
+        "holds": all(v in ("ok", "skip") for _, _, v, _ in rows),
+        "summary": _summary(rows),
+        "invariants": [{"id": i, "statement": st, "verdict": v, "detail": d} for i, st, v, d in rows],
+    }
+    cert["properties"] = _property_summary(kind_name, rows)
+    cert["id"] = _identity(cert)
+    path = _path(kind_name, name, params, custom)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(cert, indent=1, sort_keys=True), encoding="utf-8")
+    return cert
+
+
+def check(cert: dict[str, Any]) -> tuple[str, list[str]]:
+    """``(state, changed parts)`` of a certificate read from the store: ``valid``, ``stale`` (a part it depends on
+    changed) or ``invalid`` (it is not a certificate, or its id is not the hash of its content)."""
+    try:
+        if cert.get("schema") != SCHEMA or cert.get("id") != _identity(cert):
+            return "invalid", []
+        subject = cert["subject"]
+        k = kind(subject["kind"])
+        if k is None:
+            return "invalid", []
+        cls, _ = k.load(subject["target"])
+    except (KeyError, TypeError, SystemExit, Exception):  # noqa: BLE001  (a plugin that no longer loads is stale)
+        return "stale", ["plugin"]
+    now = fingerprint(k, cls, subject["params"])
+    changed = [part for part in now if cert["fingerprint"].get(part) != now[part]]
+    return ("stale" if changed else "valid"), changed
+
+
+def lookup(
+    kind_name: str, target: str, params: dict | None = None, *, custom: bool | None = None
+) -> tuple[str, dict | None, list[str]]:
+    """``(state, certificate, changed parts)``; state is ``no_contract``, ``missing``, ``invalid``, ``stale`` or
+    ``valid``."""
+    k = kind(kind_name)
+    if k is None:
+        return "no_contract", None, []
+    params = dict(params or {})
+    custom = ":" in target if custom is None else custom
+    cls, name = k.load(target)
+    path = _path(kind_name, name, params, custom)
+    result: tuple[str, dict | None, list[str]] = ("missing", None, [])
+    shipped = shipped_dir()
+    for candidate in (path, shipped / path.relative_to(store_dir()) if shipped else None):
+        if candidate is None or not candidate.is_file():
+            continue
+        try:
+            cert = json.loads(candidate.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            result = ("invalid", None, [])
+            continue
+        state, changed = check(cert)
+        if state == "valid":
+            return state, cert, changed
+        if result[0] == "missing" or candidate == path:
+            result = (state, cert, changed)
+    return result
+
+
+def _grade(kind_name: str, cert: dict[str, Any]) -> str | None:
+    """The rating grade of a certificate's plugin under the catalogue as it is now (``None``: no catalogue)."""
+    from mas.testkit import catalog, rating
+
+    if kind_name not in catalog.kinds():
+        return None
+    verdicts = {i["id"]: (i["verdict"], i["detail"]) for i in cert["invariants"]}
+    return rating.rate(catalog.evaluate(kind_name, verdicts))["grade"]
+
+
+def listing() -> list[dict[str, Any]]:
+    """Every certificate in the store with its state: what ``mas-ctl plugin certificates`` shows."""
+    out = []
+    shipped = shipped_dir()
+    roots = [(store_dir(), False)] + ([(shipped, True)] if shipped else [])
+    paths = [(p, ship) for root, ship in roots for p in sorted(root.rglob("*.json")) if p.name != "index.json"]
+    for path, ship in paths:
+        try:
+            cert = json.loads(path.read_text(encoding="utf-8"))
+            state, changed = check(cert)
+            subject = cert["subject"]
+        except (OSError, ValueError, KeyError, TypeError):
+            out.append({"path": str(path), "state": "invalid"})
+            continue
+        out.append(
+            {
+                "path": str(path),
+                "shipped": ship,
+                "id": cert.get("id"),
+                "kind": subject["kind"],
+                "name": subject["name"],
+                "class": subject["class"],
+                "package": subject.get("package"),
+                "version": subject.get("version"),
+                "custom": subject.get("custom"),
+                "params": subject["params"],
+                "issued": cert.get("issued"),
+                "holds": cert.get("holds"),
+                "grade": _grade(subject["kind"], cert) if state == "valid" else None,
+                "state": state,
+                "changed": changed,
+            }
+        )
+    return out
+
+
+# ---- every registered plugin ----------------------------------------------------------------------------------------
+
+
+def known_findings() -> dict[tuple[str, str, str], str]:
+    """``{(kind, plugin, invariant): reason}`` for failures that are tracked, so a release check tells a new failure
+    from an old one. An entry that no longer fails is reported by :func:`issue_all` so it is deleted."""
+    import yaml
+
+    folder = Path(__file__).with_name("catalog") / "known_findings.d"
+    out: dict[tuple[str, str, str], str] = {}
+    for path in sorted(folder.glob("*.yaml")):
+        for r in yaml.safe_load(path.read_text(encoding="utf-8")) or []:
+            out[(r["kind"], r["plugin"], r["invariant"])] = r["reason"]
+    return out
+
+
+def volatile_findings() -> set[tuple[str, str, str]]:
+    """The tracked failures that depend on the version of a library installed with the plugin (``volatile: true``): one
+    that no longer fails in this install is not an error, as a newer version may have fixed it."""
+    import yaml
+
+    folder = Path(__file__).with_name("catalog") / "known_findings.d"
+    return {
+        (r["kind"], r["plugin"], r["invariant"])
+        for path in sorted(folder.glob("*.yaml"))
+        for r in yaml.safe_load(path.read_text(encoding="utf-8")) or []
+        if r.get("volatile")
+    }
+
+
+def registered(kind_name: str) -> list[str]:
+    """Names of the registered plugins a kind covers."""
+    from mas.runtime.registry import get_registry
+    from mas.testkit import catalog
+
+    entry = catalog.kinds()[kind_name]
+    if entry.get("plugins"):  # a kind that covers some plugins of a category (the timer among the system plugins)
+        return sorted(entry["plugins"])
+    return sorted({e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == entry["category"]})
+
+
+def _is_affected(changed: set[Path], kind_name: str, name: str) -> bool:
+    """Whether a change can alter the certificate of this registered plugin (a plugin that cannot be loaded is
+    always certified, so that it is reported)."""
+    k = kind(kind_name)
+    if k is None:
+        return True
+    try:
+        cls, _ = k.load(name)
+        return affected(changed, kind_name, k, cls)
+    except (SystemExit, Exception):  # noqa: BLE001
+        return True
+
+
+def issue_all(
+    only_kinds: list[str] | None = None, *, out: Path | None = None, changed: list[Path] | None = None
+) -> dict[str, Any]:
+    """Certify every registered plugin of every kind the kit covers, with its default params.
+
+    With ``changed`` (paths, from the folder the command runs in) only the plugins those files can affect are
+    certified (see :func:`affected`); the rest are listed as ``skipped``, and known findings are checked only for the
+    plugins that were certified.
+
+    Returns ``{"certified": [...], "failed": [...], "known": [...], "unfixed": [...], "uncertifiable": [...],
+    "skipped": [...]}``;
+    ``failed`` is a failure that is not in ``known_findings.yaml``. With ``out`` the certificates go there."""
+    previous = os.environ.get("MAS_CERTIFICATES_DIR")
+    if out is not None:
+        os.environ["MAS_CERTIFICATES_DIR"] = str(out)
+    known = known_findings()
+    seen: set[tuple[str, str, str]] = set()
+    report: dict[str, list] = {
+        "certified": [],
+        "failed": [],
+        "known": [],
+        "unfixed": [],
+        "uncertifiable": [],
+        "skipped": [],
+    }
+    changed_paths = None if changed is None else {Path(p).resolve() for p in changed}
+    run: set[tuple[str, str]] = set()
+    try:
+        for kind_name in only_kinds or kinds():
+            for name in registered(kind_name):
+                if changed_paths is not None and not _is_affected(changed_paths, kind_name, name):
+                    report["skipped"].append({"kind": kind_name, "plugin": name})
+                    continue
+                run.add((kind_name, name))
+                try:
+                    cert = issue(kind_name, name)
+                except (SystemExit, Exception) as exc:  # noqa: BLE001  (a plugin the kit cannot build is reported)
+                    report["uncertifiable"].append(
+                        {"kind": kind_name, "plugin": name, "why": str(exc) or type(exc).__name__}
+                    )
+                    continue
+                bad = [i for i in cert["invariants"] if i["verdict"] in ("fail", "error")]
+                for inv in bad:
+                    key = (kind_name, name, inv["id"])
+                    seen.add(key)
+                    row = {"kind": kind_name, "plugin": name, "invariant": inv["id"], "detail": inv["detail"]}
+                    report["known" if key in known else "failed"].append(row)
+                if not bad:
+                    report["certified"].append({"kind": kind_name, "plugin": name, "id": cert["id"]})
+        if only_kinds is None:
+            report["unfixed"] = [
+                {"kind": k, "plugin": p, "invariant": i, "reason": r}
+                for (k, p, i), r in known.items()
+                if (k, p, i) not in seen
+                and (k, p, i) not in volatile_findings()
+                and (changed_paths is None or (k, p) in run)
+            ]
+    finally:
+        if out is not None:
+            if previous is None:
+                os.environ.pop("MAS_CERTIFICATES_DIR", None)
+            else:
+                os.environ["MAS_CERTIFICATES_DIR"] = previous
+    return report

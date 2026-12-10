@@ -1,0 +1,191 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# What each kind of plugin must guarantee, the invariants of the testkit that check it, and what nothing checks yet.
+#
+# A kind is a contract: the interface the kernel calls (`contract`), the resource it protects, and the machine the plugin
+# is. A property is one thing the kernel relies on. It names the invariants that check it (`invariants`, ids of
+# mas.testkit.contracts.<checks>), or says why none does (`gap`). `mas-ctl verify` reads this file: a plugin is
+# guaranteed a property when a valid certificate says its invariants hold. A property with no invariant is shown as a gap,
+# never as held. tests/test_catalog.py keeps the file and the checks equal.
+#
+# machine: how the plugin is a Mealy machine (output and next state a function of state and input, the state being
+#          what a checkpoint holds):
+#   mealy     the kernel drives it step by step; its state is the product state it is given (dp_data)
+#   state     it owns state that its snapshot and restore carry
+#   function  a pure function of its arguments (the host owns any state)
+#   wrap      it wraps the next call; its own state, if any, is reached through its lifecycle
+apiVersion: mas/v1
+kind: ContractCatalog
+metadata:
+  name: mas-lab-contracts
+  revision: 1
+spec:
+  kinds:
+    design_pattern:
+      category: design_pattern
+      resource: the agent's control loop, which decides what to ask next
+      contract: mas.runtime.machines.design_pattern.protocol:DesignPatternPlugin
+      machine: mealy
+      slots: [{path: design_pattern, shape: one}]
+      checks: design_pattern
+      properties:
+        - {id: well_formed, class: structure, tier: sanity, severity: low, composes: true, invariants: [DP-01, DP-03], statement: "It declares what the kernel reads (an id, handle_event, steer modes) and every step leaves a dp state."}
+        - {id: one_outcome, class: safety, tier: contract, severity: medium, composes: true, invariants: [DP-02, DP-13, DP-16, DP-24], statement: "Every feed ends in one outcome (answer, error or question), whatever the inputs, replies and params; it never raises."}
+        - {id: terminates, class: liveness, tier: composition, severity: high, composes: false, invariants: [DP-15], statement: "A turn ends however the model and the provider behave, under the dispatch ceiling."}
+        - {id: deterministic, class: determinism, tier: invariant, severity: medium, composes: true, invariants: [DP-04, DP-08, DP-19, DP-20], statement: "Two fresh instances fed the same inputs ask for the same calls, across processes; no clock, randomness or module state."}
+        - {id: stateless, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [DP-05, DP-06, DP-19], statement: "The pattern keeps nothing on the instance or in module variables; its state is the product state, and that is JSON."}
+        - {id: restorable, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [DP-07, DP-17], statement: A fresh pattern restored from a checkpoint taken at any step carries on as the uninterrupted run.}
+        - {id: kernel_fields, class: isolation, tier: composition, severity: medium, composes: true, invariants: [DP-09, DP-21], statement: It never assigns a field the kernel owns and asks only for calls the kernel registered a wait for.}
+        - {id: every_call_judged, class: security, tier: composition, severity: high, composes: true, invariants: [DP-10], statement: "Every call it asks for is judged by governance, and a blocked tool is never run."}
+        - {id: turn_scope, class: safety, tier: invariant, severity: medium, composes: true, invariants: [DP-11], statement: A turn starts clean; turn two asks as turn one did.}
+        - {id: stale_returns, class: safety, tier: invariant, severity: high, composes: true, invariants: [DP-12, DP-18], statement: "A return nobody waits for, already applied or from an earlier turn is ignored."}
+        - {id: params_refused, class: safety, tier: sanity, severity: medium, composes: true, invariants: [DP-14], statement: "Params it cannot run with are refused when it is configured (an unknown param is probed for every pattern, plus the author's bad params)."}
+        - {id: follows_scheduler, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [DP-22], statement: "Every step is a step of the scheduler machine, and it rests only in IDLE, CTX_BUILD or AWAITING_INGRESS."}
+        - {id: follows_its_model, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [DP-23], statement: "After a model reply it asks for what its reference schedule says (react, single_pass, cot)."}
+        - {id: timers, class: safety, tier: invariant, severity: medium, composes: false, invariants: [DP-25, DP-26], statement: The timers it arms are well formed and the timer messages it receives are handled.}
+        - {id: timer_kept_across_ended_turns, class: liveness, tier: invariant, severity: medium, composes: false, invariants: [DP-29], statement: A timer the pattern armed is still its own after a turn the kernel ended (the model failed) and its message gets the same answer as after a finished turn. Applies only to a pattern that arms timers.}
+        - {id: rounds_bounded, class: liveness, tier: invariant, severity: high, composes: true, invariants: [DP-30], statement: A pattern with a declared round bound stops at it when the model always asks for another round (the author gives max_rounds). DP-15 checks the dispatch ceiling for every pattern.}
+        - {id: steer_modes, class: safety, tier: invariant, severity: medium, composes: true, invariants: [DP-28], statement: "A steer does what its mode says. After starts a clean turn from idle, preempt restarts the open turn on the steer, replace drops the open turn and its partial answer. DP-01 checks the declared modes."}
+        - {id: pause_resume, class: safety, tier: invariant, severity: medium, composes: true, invariants: [DP-27], statement: A pause then a resume however long continues as the uninterrupted run and a paused pattern asks for nothing and changes nothing.}
+        - {id: own_calls, class: security, tier: composition, severity: high, composes: true, invariants: [DP-31], statement: The pattern mints no correlation id and calls no engine itself. Ids come from the kernel and calls go out as egress. A provider or link it reached around the kernel is not detected unless it goes through an engine class.}
+        - {id: protocol_role, class: safety, tier: contract, severity: medium, composes: true, invariants: [DP-32], statement: "A pattern that plays a role in a multi-party protocol (it declares protocol_conformance: moderated_rounds and state_machine do) rejects a reply out of schema or out of phase, in every phase of the protocol, and never applies it; a run where every party keeps to the protocol applies it (positive control). A pattern with no such protocol is not checked."}
+        - {id: lifecycle_answers_calls, class: safety, tier: composition, severity: medium, composes: true, invariants: [DP-33], statement: "After an abort every tool call on the ledger has a result row, and after a pause every call that was running has one (a call held for a human stays open through a pause, and an abort answers it): the call is answered with an ERROR row that says its outcome is unknown, and a second abort, or a pause then an abort, answers nothing twice. Checked for a call running, a batch running and a call held, under every pattern that calls a tool."}
+        - {id: unknown_answer_ignored, class: safety, tier: composition, severity: medium, composes: true, invariants: [DP-34], statement: "A human's answer for a request nobody asked about (an invented id, or one already answered) changes no state and makes the kernel do nothing, running or paused, and the request that is open is still answered as if the stray answer had not come. Whether the human is told is not checked."}
+        - {id: stricter_answer_wins, class: safety, tier: composition, severity: medium, composes: true, invariants: [DP-35], statement: "While the kernel is paused, a held call answered more than once keeps the stricter answer (block over skip over approval) whatever the order, an answer that is equal or milder never replaces the first, and the resume does what the kept answer says."}
+
+    system_plugin:
+      category: system_plugin
+      resource: the tools the kernel runs for the agent (timer, inbox, human question, sub-agents)
+      contract: mas.runtime.system_plugins.contract:SystemPluginBase
+      machine: state
+      slots: [{path: system_plugins, shape: many}]
+      checks: system_plugin
+      properties:
+        - {id: advertised, class: structure, tier: sanity, severity: low, composes: true, invariants: [SP-01], statement: "Its tools have unique names and JSON parameters, the same every time."}
+        - {id: claims, class: safety, tier: contract, severity: medium, composes: true, invariants: [SP-02], statement: It claims exactly the tools it advertises and refuses a call to any other.}
+        - {id: restorable, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [SP-03, SP-04, SP-07], statement: Its state is a JSON snapshot; a restored plugin continues as the one it came from; the snapshot is a copy.}
+        - {id: sessions_apart, class: isolation, tier: invariant, severity: medium, composes: true, invariants: [SP-05], statement: Two sessions bound to one plugin keep apart.}
+        - {id: survives_refusal, class: resilience, tier: invariant, severity: medium, composes: true, invariants: [SP-06], statement: "A failed call leaves a state it can snapshot, and closing twice is harmless."}
+        - {id: every_call_judged, class: security, tier: composition, severity: high, composes: true, invariants: [SP-08, SP-09], statement: "Under a governance that blocks every tool call no tool of the plugin runs, the blocked call is answered once, and listing its tools or asking whether it claims a tool runs no effect; a spelling variant of a tool name it did not advertise is refused, never served."}
+        - {id: results_are_data, class: security, tier: contract, severity: high, composes: true, invariants: [SP-10], statement: "A tool result is text or JSON data, never an object the engine could run or merge into instructions."}
+        - {id: results_redacted, class: security, tier: contract, severity: high, composes: true, invariants: [SP-11], statement: "With secrets planted in the process environment and in the session spec, no tool result and no snapshot of the plugin repeats one the call did not pass in, so the plugin is no way round the kernel's redaction of what the model sees. Checked on what the plugin returns; the redaction itself is the kernel's and has no code to run."}
+        - {id: second_door, class: security, tier: contract, severity: medium, composes: true, invariants: [SP-12], statement: "The sync call and the async call run the same effect (same result, same state), and no call reaches for the handle the session gave the plugin to wrap its tools: the plugin has one door, the one the kernel judges."}
+        - {id: interrupt_keeps_intent, class: safety, tier: invariant, severity: high, composes: true, invariants: [SP-13], statement: "A call cut short by an interrupt (its task cancelled at any await point) is applied whole or not at all: the state it keeps still saves and is the state before the call or the one after it. How the kernel and the design pattern apply a pause or a steer is checked on the design pattern kit."}
+
+    receive_api:
+      category: receive_api
+      resource: what happens to a message that reaches the agent (queue, start a turn, steer, forward)
+      contract: mas.runtime.boundary.receive_api:ReceiveApi
+      machine: function
+      slots: [{path: communication.receive_api, shape: one}]
+      checks: receive_api
+      properties:
+        - {id: total, class: safety, tier: sanity, severity: medium, composes: true, invariants: [RC-01, RC-02], statement: "It decides every message in every state with one action of the closed set, and the decision is well formed."}
+        - {id: pure, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [RC-03, RC-07, RC-08], statement: "A decision depends on the message and the views only; it changes nothing the host handed it, and keeps no hidden state."}
+        - {id: take_agrees, class: safety, tier: contract, severity: medium, composes: true, invariants: [RC-04, RC-05], statement: "It takes only what the inbox holds, each once, and starts a turn only when there is something to read."}
+        - {id: render, class: structure, tier: sanity, severity: low, composes: true, invariants: [RC-06], statement: "It renders any batch to text, the same each time."}
+        - {id: accounted, class: safety, tier: composition, severity: medium, composes: true, invariants: [RC-09], statement: "Every message put ends in exactly one place (taken by a turn, declined, dropped, forwarded or still queued); none is lost or duplicated."}
+        - {id: arrival_order, class: safety, tier: invariant, severity: medium, composes: true, invariants: [RC-10], statement: "Messages are taken in the order they arrived, unless the plugin declares another order."}
+        - {id: no_second_turn_while_waiting, class: safety, tier: composition, severity: high, composes: true, invariants: [RC-11], statement: "While the agent waits for a delegation, a message never starts a second turn."}
+        - {id: refusal_changes_nothing, class: safety, tier: invariant, severity: medium, composes: true, invariants: [RC-12], statement: A declined or dropped message leaves no trace; the others end as they would without it.}
+        - {id: nothing_starves, class: liveness, tier: composition, severity: high, composes: false, invariants: [RC-13], statement: "With an agent that is idle and a host that serves it, no queued message waits for ever; a pull-based API (tool) or one served by the next call starts no turn on mail by design and is exempt."}
+
+    governance:
+      category: governance
+      resource: what is allowed, judged at every call and every engine return
+      contract: mas.runtime.boundary.gov.plugin:GovernancePlugin
+      machine: function
+      slots: [{path: governance, shape: many}]
+      checks: governance
+      properties:
+        - {id: total, class: safety, tier: sanity, severity: medium, composes: true, invariants: [GV-01, GV-07], statement: "Every call and every engine return gets a verdict of the closed set, and the plugin never raises."}
+        - {id: explained, class: structure, tier: sanity, severity: low, composes: true, invariants: [GV-02], statement: A verdict that is not an allow gives its reason.}
+        - {id: no_leak, class: security, tier: contract, severity: high, composes: true, invariants: [GV-03], statement: A verdict never repeats the call's arguments.}
+        - {id: pure, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [GV-04, GV-05, GV-08], statement: "A call is judged by what it is; the plugin changes nothing the kernel handed it and keeps no state outside its snapshot, so one restored from the snapshot judges like the one that kept running."}
+        - {id: in_snapshot, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [GV-09], statement: What the plugin keeps is saved as JSON with the session and a restore gives the same snapshot back.}
+        - {id: ceiling, class: safety, tier: invariant, severity: high, composes: true, invariants: [GV-06], statement: "A ceiling it holds is answered with a reason or nothing, and a question is not a call."}
+        - {id: ceiling_over_restore, class: safety, tier: invariant, severity: high, composes: true, invariants: [GV-10, GV-11, GV-12], statement: "A ceiling of n allows exactly n calls over a run, however often it is saved and restored or taken back with its call ids reused, and counts calls by occurrence, not by kind."}
+        - {id: rejudged, class: determinism, tier: invariant, severity: medium, composes: true, invariants: [GV-13], statement: "A call judged again (after a retry or a human answer) gets the same verdict, a deny stays a deny, and a verdict repeated a few times never raises."}
+        - {id: chain_order, class: safety, tier: invariant, severity: medium, composes: false, invariants: [GV-14], statement: A plugin's verdict does not depend on the other plugins of the chain or on its place in it.}
+        - {id: observe_only, class: isolation, tier: contract, severity: medium, composes: true, invariants: [GV-15], statement: "The hook that observes transitions changes nothing, neither the transition nor the saved state nor later verdicts."}
+        - {id: blacklist_names_a_tool, class: safety, tier: contract, severity: medium, composes: true, invariants: [GV-16], statement: "A blacklist verdict is given for a tool call that names a tool, the one it puts on the list."}
+        - {id: blacklist_scope, class: safety, tier: composition, severity: high, composes: false, invariants: [GV-17], statement: "A blacklist covers the named tool for the rest of the session and no other tool: run on the real kernel with a member that blacklists one tool and with the plugin's own blacklist verdicts, the tool is skipped without the chain being asked again and every other tool is judged as before."}
+        - {id: ingress_subset, class: safety, tier: contract, severity: medium, composes: true, invariants: [GV-07], statement: "An answer to a returned error is one the kernel acts on (allow, retry, block, skip, terminate, backtrack, blacklist or hold), never anything else."}
+        - {id: empty_chain, class: safety, tier: composition, severity: medium, composes: false, invariants: [GV-18], statement: "A chain with no plugin allows every call, refuses no approval and holds no ceiling, and a real kernel under it runs every tool (a kernel-side check, the same for every plugin)."}
+
+    context_manager:
+      category: context_manager
+      resource: the conversation history the model is shown
+      contract: mas.runtime.contracts.context_manager_contract:ContextManagerContract
+      machine: function
+      slots: [{path: context_manager, shape: one}]
+      checks: context_manager
+      properties:
+        - {id: total, class: safety, tier: sanity, severity: medium, composes: true, invariants: [CM-01], statement: It returns a list of messages for any history and budget.}
+        - {id: tool_rounds, class: safety, tier: contract, severity: medium, composes: true, invariants: [CM-02], statement: A tool ask stays with its results; no result stands alone.}
+        - {id: turns_whole, class: safety, tier: contract, severity: medium, composes: true, invariants: [CM-03], statement: A user turn is kept whole or not at all.}
+        - {id: faithful, class: mealy, tier: contract, severity: medium, composes: true, invariants: [CM-04, CM-05, CM-06, CM-07], statement: What it keeps stays in order; the history it is given is left as it was; the output is a function of history and budget.}
+        - {id: fits_budget, class: safety, tier: contract, severity: medium, composes: true, invariants: [CM-08], statement: A manager that counts tokens returns what fits the token budget or says it cannot. A manager that counts turns or messages is not applicable and says why. The summarizing manager keeps its recent turns whatever the budget and fails this when asked to count tokens.}
+
+    call_layer:
+      category: layer
+      plugins: [fault_inject, health_probe, llm_cache, llm_scheduler, retry, structured, threshold]
+      resource: the next call of the pipeline (model call, tool call), wrapped
+      contract: mas.runtime.layers.base:LayerBase
+      machine: wrap
+      slots: []
+      checks: call_layer
+      properties:
+        - {id: declared, class: structure, tier: sanity, severity: low, composes: true, invariants: [CL-01], statement: "It declares per, call kinds and priority with values the pipeline reads."}
+        - {id: lifecycle, class: safety, tier: invariant, severity: low, composes: true, invariants: [CL-02], statement: It starts and stops as often as asked and says what it can do as flags.}
+        - {id: transparent, class: safety, tier: contract, severity: medium, composes: true, invariants: [CL-03], statement: A call of a kind it does not apply to goes through untouched.}
+        - {id: faithful, class: safety, tier: contract, severity: medium, composes: true, invariants: [CL-04, CL-05], statement: "A call it applies to comes back as the same call's answer, and a failure is not turned into a success."}
+        - {id: one_answer, class: safety, tier: contract, severity: medium, composes: true, invariants: [CL-06], statement: "Every call gets one answer within the timeout, carrying that call's id, when calls overlap and when the inner call fails."}
+        - {id: refusal_is_an_answer, class: safety, tier: sanity, severity: medium, composes: true, invariants: [CL-07], statement: "A layer that refuses (breaker open, ceiling reached, credential missing) answers with a typed refusal for that call, sends nothing downstream and never raises anything untyped; checked on layers that offer a refusing state."}
+        - {id: duplicate_lower_answer_dropped, class: safety, tier: composition, severity: medium, composes: true, invariants: [CL-08], statement: "An answer delivered a second time (a lower layer answering twice, a late duplicate), while the turn goes on or after it, is dropped by the real kernel with no second effect, whatever the layer answered first. Run with the layer in the engine's path; a layer whose turn does not end with default parameters (a cache that cannot tell the scripted calls apart) is not checked."}
+        - {id: in_checkpoint, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [CL-09], statement: "A layer that keeps state in the running spec (a breaker, a health probe) answers the next calls as before when rebuilt over the state it recorded, saved as JSON as the checkpoint holds it, after any number of failed calls of each failure class. A layer that keeps nothing there is not checked."}
+        - {id: identity_off_is_invisible, class: security, tier: composition, severity: medium, composes: true, invariants: [CL-10], statement: "An identity layer over a wallet that presents nothing is invisible, on a send stack (with and without layers between it and the transport) and on a call stack over a mock HTTP transport: the message and the request go down with no header or field added. A layer declares that it binds an identity with binds_identity; the kit drives it over a scripted wallet."}
+        - {id: identity_evidence_once, class: security, tier: composition, severity: medium, composes: true, invariants: [CL-11], statement: "Every outbound request carries its evidence exactly once whatever sits between the layer and the transport: one presentation per send, one header value on the wire, and one resend, with the challenge answered, after a 401."}
+        - {id: no_request_after_revocation, class: security, tier: composition, severity: high, composes: true, invariants: [CL-12], statement: "After the identity (or the whole wallet) is revoked, every send and every request is refused with a typed refusal and nothing reaches the layer below or the wire, on both stacks."}
+
+    comm_pattern:
+      category: comm_pattern
+      resource: who a send goes to (the members of a group)
+      contract: mas.library.standard.lib.comm_pattern:CommPattern
+      machine: function
+      slots: []
+      checks: comm_pattern
+      properties:
+        - {id: valid_selection, class: safety, tier: sanity, severity: medium, composes: true, invariants: [CP-01, CP-05], statement: "It picks a non-empty subset of the group in the group's order, and refuses an empty group."}
+        - {id: pure, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [CP-02, CP-03, CP-04], statement: The selection is a function of its arguments; the pattern keeps no hidden state and changes nothing it is given.}
+        - {id: params_refused, class: structure, tier: sanity, severity: low, composes: true, invariants: [CP-06], statement: A parameter it does not read is refused.}
+        - {id: fair, class: liveness, tier: invariant, severity: medium, composes: true, invariants: [CP-07], statement: "A pattern that rotates reaches every member over enough sends; one that is fixed gives the same selection at every send (declared with a fairness attribute, else told from what it does)."}
+
+    checkpoint_store:
+      category: checkpoint_store
+      resource: the snapshots a session can be restored or backtracked to
+      contract: mas.runtime.session.state:CheckpointStore
+      machine: state
+      slots: []
+      checks: checkpoint_store
+      properties:
+        - {id: roundtrip, class: safety, tier: contract, severity: high, composes: true, invariants: [CS-01, CS-04], statement: What is saved comes back as it was; a path never saved is refused.}
+        - {id: isolated, class: isolation, tier: invariant, severity: medium, composes: true, invariants: [CS-02, CS-03], statement: A saved snapshot is a copy; two saves are two checkpoints.}
+        - {id: retention, class: safety, tier: invariant, severity: high, composes: true, invariants: [CS-05, CS-06], statement: Retention keeps what its mode says and touches no other session.}
+        - {id: durable, class: mealy, tier: invariant, severity: high, composes: true, invariants: [CS-07], statement: "What a store keeps lives in its place, not in the process; a new store over the place reads it."}
+        - {id: atomic_write, class: resilience, tier: invariant, severity: high, composes: true, invariants: [CS-08], statement: "A save that fails (a refused snapshot, a write that stops halfway) leaves the checkpoints already saved readable and complete, and no half-written one listed."}
+        - {id: adds_no_secret, class: security, tier: contract, severity: high, composes: true, invariants: [CS-09], statement: The store adds nothing of its own to a snapshot; the process environment never reaches a checkpoint.}
+        - {id: no_secret_in_snapshot, class: security, tier: composition, severity: high, composes: true, invariants: [CS-11], statement: "A checkpoint a real session writes holds no secret value: one revealed during the run, or in the process environment, is in nothing the store keeps (what it returns, or its files), and the references in the manifest come back as references."}
+        - {id: resume_equals_uninterrupted, class: mealy, tier: composition, severity: high, composes: true, invariants: [CS-10], statement: "A run saved through the store by a real session, restored into a new kernel and continued, ends as the run that was never interrupted (same calls, replies and final kernel state), for a save after each of the first turns; a disk store is read back through a new store over the same place."}
+
+  # Spec-level properties: about the spec as a whole, which no plugin certificate can give.
+  spec_properties:
+    - {id: needs_met, class: safety, tier: composition, severity: medium, check: verify, statement: "Every need a plugin's card states (a system plugin, a receive API) is met by the spec."}
+    - {id: one_pattern, class: structure, tier: composition, severity: low, check: verify, statement: The spec names one design pattern.}
+    - {id: no_deadlock_across_agents, class: liveness, tier: composition, severity: high, check: verify, statement: "No ring of agents that may each send a task to the next (an enabled peer, by a send API that waits or a fixed-order pattern) and wait for its answer; a task sent to a busy agent queues behind its turn, so such a ring waits for ever. Read from the spec of every agent given; not checked while a peer's spec is missing."}
+    - {id: capability_closure, class: security, tier: composition, severity: high, check: verify, statement: "Every peer and tool a plugin of the spec names (the design pattern's agents, order, decider, tool, record_tool at any depth; the literal peers of a send API) is declared in the spec (communication.peers, groups, tools). Tools a file or a system plugin declares are not read: a name outside the plain ones is then not checked."}
+    - {id: infra_layers_checked, class: safety, tier: composition, severity: medium, check: verify, statement: "Every layer the given infra puts on a call (InfraMiddleware, a LLMProxy pipeline, a Stack, an InfraBundle) is registered and loads, is well formed as the pipeline reads it (for, per, priority), is for a call kind it declares, is not a second shared cache, and holds a valid certificate of the call layer kit (an identity layer: of the scheme it names). Transport and protocol layers are read for registration only; verify takes the infra as `infra`."}
+
+  # Registry categories with no contract in the testkit yet: the reason, never silence.
+  # Registry categories with no contract: {category: {reason, slots}}. Empty means every category has a kind.
+  uncovered: {}

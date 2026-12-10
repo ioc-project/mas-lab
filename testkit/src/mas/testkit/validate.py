@@ -1,0 +1,314 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+"""Check a plugin against the invariants of its contract: ``mas-testkit validate design_pattern TARGET``.
+
+TARGET is a registered pattern name (``react``), ``package.module:Class`` or ``path/to/file.py:Class``. The exit code is
+0 when every invariant holds, 1 when one fails or cannot run, 2 for a bad command line.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+from mas.testkit import certify, verify
+from mas.testkit import report as report_mod
+from mas.testkit.contracts import base
+from mas.testkit.contracts.design_pattern import INVARIANTS, _digest, export_traces, run_invariants
+from mas.testkit.contracts.design_pattern_world import Subject
+from mas.testkit.contracts.dp_model import MODELS
+
+DEFAULT_SPEC = {"communication": {"peers": ["b", "c"]}}
+PLAIN_KINDS = tuple(k for k in certify.kinds() if k != "design_pattern")
+
+
+def load_class(target: str) -> tuple[type, str]:
+    """Resolve TARGET to ``(class, name the kernel is configured with)``."""
+    return load_class_of(target, "design_pattern")
+
+
+def load_class_of(target: str, category: str) -> tuple[type, str]:
+    """Resolve a registered name, ``module:Class`` or ``file.py:Class`` of a plugin category."""
+    if ":" not in target:
+        from mas.runtime.registry import get_registry
+
+        registry = get_registry()
+        variant = registry.resolve_by_type(category, target) or registry.resolve(f"mas.{category}.{target}")
+        if variant is None:
+            raise SystemExit(f"error: no registered {category} {target!r}; give module:Class or file.py:Class")
+        return variant.load_class(), target
+    where, _, attr = target.partition(":")
+    if where.endswith(".py"):
+        path = Path(where).resolve()
+        spec = importlib.util.spec_from_file_location(path.stem, path)
+        if spec is None or spec.loader is None:
+            raise SystemExit(f"error: cannot load {where}")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[path.stem] = module
+        spec.loader.exec_module(module)
+    else:
+        module = importlib.import_module(where)
+    try:
+        cls = getattr(module, attr)
+    except AttributeError:
+        raise SystemExit(f"error: {where} has no {attr}") from None
+    # The kernel loads a registered pattern when it is configured, then the kit puts the class under test in its place.
+    if category != "design_pattern":
+        return cls, getattr(cls, "name", "") or cls.__name__
+    from mas.runtime.registry import get_registry
+
+    return cls, get_registry().default_for("design_pattern")
+
+
+def _load_spec(raw: str | None) -> dict:
+    if not raw:
+        return dict(DEFAULT_SPEC)
+    text = raw if raw.lstrip().startswith("{") else Path(raw).read_text(encoding="utf-8")
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"error: --spec is neither a JSON file nor JSON: {exc}") from None
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="mas-testkit validate", description=__doc__)
+    sub = parser.add_subparsers(dest="kind", required=True)
+    dp = sub.add_parser("design_pattern", help="check a design pattern plugin")
+    dp.add_argument("target")
+    dp.add_argument(
+        "--spec", help="the agent spec to run it under (JSON or a file); params go in design_pattern.params"
+    )
+    dp.add_argument("--bad-params", help="JSON list of params the pattern must refuse")
+    dp.add_argument("--reply", help="what the simulated model answers when it is done (default: the word answer)")
+    dp.add_argument("--only", action="append", help="run only this invariant id (repeatable)")
+    dp.add_argument("--model", choices=MODELS, help="the reference schedule it follows (react, single_pass, cot)")
+    dp.add_argument(
+        "--trace",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="DIR",
+        help="print the failing trace of each violation; with DIR also write every scenario's run there as JSON",
+    )
+    dp.add_argument("--details", action="store_true", help="show every invariant's message, skipped ones too")
+    dp.add_argument("--json", action="store_true", dest="as_json")
+    for plain in PLAIN_KINDS:
+        sp = sub.add_parser(plain, help=f"check a {plain.replace('_', ' ')} plugin")
+        sp.add_argument("target")
+        sp.add_argument("--params", help="JSON settings the plugin is made with")
+        sp.add_argument("--only", action="append", help="run only this invariant id (repeatable)")
+        sp.add_argument("--trace", action="store_true", help="print the failing trace of each violation")
+        sp.add_argument("--details", action="store_true", help="show every invariant's message, skipped ones too")
+        sp.add_argument("--json", action="store_true", dest="as_json")
+    cert = sub.add_parser("certify", help="check a plugin and keep the certificate")
+    cert.add_argument("plugin_kind", choices=certify.kinds())
+    cert.add_argument("target")
+    cert.add_argument("--params", help="JSON params the plugin is configured with")
+    cert.add_argument("--trace", action="store_true", help="print the failing trace of each violation")
+    cert.add_argument("--details", action="store_true", help="show every invariant's message, skipped ones too")
+    cert.add_argument("--json", action="store_true", dest="as_json")
+    allp = sub.add_parser("certify-all", help="certify every registered plugin of every kind the kit covers")
+    allp.add_argument("--out", help="write the certificates to this folder (a release ships them)")
+    allp.add_argument("--kind", action="append", dest="only_kinds", help="only this kind (repeatable)")
+    allp.add_argument(
+        "--changed",
+        metavar="FILE",
+        help="certify only the plugins these changed files can affect: FILE lists one path per line ('-' is stdin)",
+    )
+    allp.add_argument("--json", action="store_true", dest="as_json")
+    sub.add_parser("certificates", help="list the certificates kept, with their state").add_argument(
+        "--json", action="store_true", dest="as_json"
+    )
+    ver = sub.add_parser(
+        "verify",
+        help="what is guaranteed about a spec; reads {agents, run, strict, complete, infra} as JSON on stdin",
+    )
+    ver.add_argument("--json", action="store_true", dest="as_json")
+    ver.add_argument("--trace", action="store_true", help="name the command that shows each failing trace")
+    ver.add_argument("--details", action="store_true", help="show each violated invariant's message")
+    exp = sub.add_parser("export-machine", help="write the table of a Mealy machine as JSON or a graph")
+    exp.add_argument("name", help="a machine of the kit (activation, dp_scheduler, timer_inbox)")
+    exp.add_argument("--format", choices=("json", "dot"), default="json")
+    exp.add_argument("--depth", type=int, help="json and dot: only the states reached in this many inputs")
+    chk = sub.add_parser(
+        "check-graph", help="check a state graph dumped as JSON is exactly the machine's reachable graph"
+    )
+    chk.add_argument(
+        "file", help="JSON: {machine, initial, states: [{var: value}], edges: [{from, to, input?, output?}]}"
+    )
+    chk.add_argument("--machine", help="the machine (default: the file's own `machine`)")
+    chk.add_argument("--depth", type=int, help="compare the states reached in this many inputs (default: all)")
+    chk.add_argument("--driven-only", action="store_true", help="leave out the inputs the kit cannot feed to the code")
+    chk.add_argument("--ignore-loops", action="store_true", help="leave out the edges that end where they began")
+    digest = sub.add_parser("digest")  # what the hash-seed check runs in a child process
+    digest.add_argument("target")
+    digest.add_argument("--spec")
+    digest.add_argument("--reply")
+    args = parser.parse_args(argv)
+    if args.kind == "export-machine":
+        return _export_machine(args)
+    if args.kind == "check-graph":
+        return _check_graph(args)
+    if args.kind == "digest":
+        cls, name = load_class(args.target)
+        print(json.dumps(_digest(Subject(cls, name, _load_spec(args.spec), reply=args.reply)), sort_keys=True))
+        return 0
+
+    if args.kind == "verify":
+        payload = json.loads(sys.stdin.read() or "{}")
+        report = verify.verify(
+            payload.get("agents") or {},
+            run=bool(payload.get("run")),
+            strict=bool(payload.get("strict")),
+            complete=bool(payload.get("complete")),
+            require=payload.get("require") or None,
+            infra=payload.get("infra"),
+        )
+        print(
+            json.dumps(report, indent=2)
+            if args.as_json
+            else verify.render(
+                report,
+                verbose=bool(payload.get("verbose")),
+                gaps=bool(payload.get("gaps")),
+                details=bool(payload.get("details")) or args.details,
+                trace=bool(payload.get("trace")) or args.trace,
+            )
+        )
+        return 0 if report["ok"] else 1
+    if args.kind == "certify-all":
+        changed = None
+        if args.changed:
+            text = sys.stdin.read() if args.changed == "-" else Path(args.changed).read_text(encoding="utf-8")
+            changed = [Path(line.strip()) for line in text.splitlines() if line.strip()]
+        report = certify.issue_all(args.only_kinds, out=Path(args.out) if args.out else None, changed=changed)
+        print(json.dumps(report, indent=2) if args.as_json else _print_all(report))
+        return 1 if report["failed"] or report["unfixed"] else 0
+    if args.kind == "certificates":
+        rows = certify.listing()
+        if args.as_json:
+            print(json.dumps(rows, indent=2))
+        for r in [] if args.as_json else rows:
+            who = f"{r.get('kind', '?')} {r.get('name', '?')} {r.get('version') or '-'}"
+            print(f"{r['state']:8} {r.get('grade') or '-':2} {who} {r.get('id', '')[:19]}")
+        return 1 if any(r["state"] == "invalid" for r in rows) else 0
+    if args.kind == "certify":
+        cert = certify.issue(args.plugin_kind, args.target, json.loads(args.params or "{}"))
+        rows = [(i["id"], i["statement"], i["verdict"], i["detail"]) for i in cert["invariants"]]
+        data = report_mod.build(
+            args.plugin_kind, cert["subject"]["name"], rows, traces=base.TRACES, with_traces=args.trace
+        )
+        data["certificate"] = cert["id"]
+        if args.as_json:
+            print(json.dumps({**cert, "report": data}, indent=2))
+        else:
+            print(report_mod.render(data, details=args.details, trace=args.trace))
+            print(f"certificate {cert['id']}")
+        return 0 if cert["holds"] else 1
+    if args.kind in PLAIN_KINDS:
+        return _validate_plain(args)
+    if args.only and (unknown := set(args.only) - set(INVARIANTS)):
+        parser.error(f"unknown invariant {sorted(unknown)}; known: {', '.join(INVARIANTS)}")
+    cls, name = load_class(args.target)
+    bad = json.loads(args.bad_params) if args.bad_params else None
+    target = args.target if ":" in args.target else f"{cls.__module__}:{cls.__qualname__}"
+    model = args.model or (args.target if args.target in MODELS else None)
+    subject = Subject(cls, name, _load_spec(args.spec), bad, target=target, model=model, reply=args.reply)
+    report = run_invariants(subject, args.only)
+    if args.trace:
+        out = Path(args.trace)
+        out.mkdir(parents=True, exist_ok=True)
+        for run in export_traces(subject):
+            (out / f"{run['pattern']}.{run['name']}.json").write_text(json.dumps(run, indent=1), encoding="utf-8")
+    return _print_report("design_pattern", report, args.target, args.as_json, args.details, args.trace is not None)
+
+
+def _machine(name: str):
+    from mas.testkit import machines
+
+    try:
+        return machines.get(name)
+    except KeyError as exc:
+        raise SystemExit(f"error: {exc.args[0]}") from None
+
+
+def _export_machine(args: argparse.Namespace) -> int:
+    from mas.testkit.machines import export
+
+    machine = _machine(args.name)
+    if args.format == "dot":
+        print(export.to_dot(machine, args.depth), end="")
+    else:
+        print(json.dumps(export.to_json(machine, args.depth), indent=1))
+    return 0
+
+
+def _check_graph(args: argparse.Namespace) -> int:
+    from mas.testkit.machines import export
+
+    try:
+        graph = json.loads(Path(args.file).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"error: cannot read {args.file}: {exc}") from None
+    name = args.machine or (graph.get("machine") if isinstance(graph, dict) else None)
+    if not name:
+        raise SystemExit("error: the graph names no machine; give --machine")
+    machine = _machine(name)
+    diffs = export.compare(machine, graph, args.depth, driven_only=args.driven_only, ignore_loops=args.ignore_loops)
+    depth = "all" if args.depth is None else args.depth
+    if diffs:
+        print(f"{machine.name}: the graph is not the table's (depth {depth}), {len(diffs)} differences")
+        for line in diffs[:50]:
+            print(f"  {line}")
+        return 1
+    print(f"{machine.name}: the graph is exactly the table's (depth {depth})")
+    return 0
+
+
+def _print_all(report: dict) -> str:
+    lines = [f"{len(report['certified'])} plugins certified"]
+    if report.get("skipped"):
+        lines.append(f"{len(report['skipped'])} plugins skipped: no changed file can affect them")
+    for key, label in (
+        ("failed", "FAILED"),
+        ("known", "known "),
+        ("unfixed", "FIXED, delete it from known_findings.d"),
+        ("uncertifiable", "not certifiable"),
+    ):
+        for r in report[key]:
+            what = r.get("invariant") or r.get("why")
+            lines.append(f"  {label} {r['kind']} {r['plugin']} {what} {r.get('detail', '')[:100]}".rstrip())
+    return "\n".join(lines)
+
+
+def _print_report(
+    kind: str,
+    report: list[tuple[str, str, str, str]],
+    target: str,
+    as_json: bool,
+    details: bool = False,
+    trace: bool = False,
+) -> int:
+    """The report of one check: grouped by severity, class and tier with the rating, the violated properties, and,
+    on request, every message (``details``) and the failing trace of each violation (``trace``)."""
+    data = report_mod.build(kind, target, report, traces=base.TRACES, with_traces=trace)
+    if as_json:
+        print(json.dumps({"target": target, "ok": data["ok"], **data}, indent=2))
+    else:
+        print(report_mod.render(data, details=details, trace=trace))
+    return 0 if data["ok"] else 1
+
+
+def _validate_plain(args: argparse.Namespace) -> int:
+    k = certify.kind(args.kind)
+    cls, name = k.load(args.target)
+    report = k.run(cls, name, json.loads(args.params or "{}"), args.only)
+    return _print_report(args.kind, report, args.target, args.as_json, args.details, args.trace)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

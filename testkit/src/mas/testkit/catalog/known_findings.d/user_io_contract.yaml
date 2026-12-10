@@ -1,0 +1,1 @@
+- {kind: user_io_contract, plugin: registry, invariant: UI-06, reason: "RegistryUserIOContract hands the registry the caller's metadata, and the registry copies it one level deep (dict(metadata)): a list or map inside the metadata is shared with the caller, who can change it later"}

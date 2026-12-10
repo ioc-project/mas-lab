@@ -1,0 +1,23 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+spec:
+  kinds:
+    skill_catalog:
+      category: skill_catalog
+      resource: the list of skills the model is told it may activate (name and when-to-use only)
+      contract: mas.runtime.contracts.context_contract:ContextContract
+      machine: function
+      slots: [{path: skills, shape: many}]
+      checks: skill_catalog
+      kit: {module: skill_catalog, subject: SkillCatalogSubject, kernel: [contracts/context_contract.py]}
+      properties:
+        - {id: declared_only, class: security, tier: contract, severity: high, composes: true, invariants: [KC-01], statement: "It lists the skills the manifest declares with their description, and no skill that is only on disk."}
+        - {id: tier_one_only, class: safety, tier: contract, severity: medium, composes: true, invariants: [KC-02], statement: Nothing of a skill body reaches the catalog; the body comes only from an activation.}
+        - {id: pure, class: determinism, tier: contract, severity: medium, composes: true, invariants: [KC-03], statement: "The catalog text is a function of the manifest and the skills on disk, the same from any instance."}
+        - {id: missing_refused, class: safety, tier: sanity, severity: medium, composes: true, invariants: [KC-04], statement: "A declared skill that is not on disk is refused when the catalog is built, naming it."}
+        - {id: empty_when_unused, class: safety, tier: contract, severity: medium, composes: true, invariants: [KC-05], statement: With no skill declared it adds nothing to the context.}
+        - {id: no_forged_entry, class: security, tier: sanity, severity: high, composes: true, invariants: [KC-06], statement: One entry per skill; the text of a skill cannot forge the entry of another.}
+        - {id: part_shape, class: structure, tier: sanity, severity: low, composes: true, invariants: [KC-07], statement: "It contributes context parts with text, from the skills source."}
+        - {id: fresh_on_change, class: liveness, tier: invariant, severity: low, composes: true, invariants: [KC-08], statement: A catalog is a snapshot of its build; a skill edited on disk afterwards changes a catalog built later and not the one already built.}
+        - {id: description_bounded, class: resilience, tier: sanity, severity: medium, composes: true, invariants: [KC-09], statement: "A very long skill description is cut, so the catalog stays within a fixed size."}
+        - {id: compatible_backends, class: structure, tier: sanity, severity: low, composes: true, invariants: [KC-10], statement: "Over every other registered skill backend (adk, langchain) the catalog is the same text with the same registry records (name, description, compatibility, allowed tools), and a missing skill is refused the same way."}

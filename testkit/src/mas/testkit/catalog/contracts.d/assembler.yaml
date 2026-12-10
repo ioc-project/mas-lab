@@ -1,0 +1,23 @@
+spec:
+  kinds:
+    assembler:
+      category: assembler
+      resource: the prompt an agent sends to its model, assembled from the history, the memory and the skills within the token budget
+      contract: mas.library.standard.plugins.context.assembler:ContextAssemblerPlugin
+      machine: function
+      slots: [{path: assembler, shape: one}]
+      checks: assembler
+      kit: {module: assembler, subject: AssemblerSubject, kernel: [boundary/context, session]}
+      properties:
+        - {id: sendable, class: safety, tier: sanity, severity: medium, composes: true, invariants: [AS-01, AS-09], statement: "The payload is a list of role and content messages a provider can take, every tool call paired with its one result, never empty; or the call is refused because the newest messages do not fit."}
+        - {id: ends_with_user, class: safety, tier: contract, severity: medium, composes: true, invariants: [AS-02], statement: "The payload ends with the user's current message, whole and unchanged, whatever is dropped."}
+        - {id: one_system, class: structure, tier: sanity, severity: low, composes: true, invariants: [AS-03], statement: "At most one system message, first, carrying every system context line and memory seed of the session."}
+        - {id: keeps_what_fits, class: safety, tier: contract, severity: medium, composes: true, invariants: [AS-04], statement: "When all fits the window nothing is dropped, and the history comes back whole and in order."}
+        - {id: oldest_first, class: safety, tier: contract, severity: medium, composes: true, invariants: [AS-05], statement: "When the window is too small the oldest rows go first and whole tool groups go together; what is kept is the newest rows, contiguous."}
+        - {id: within_budget, class: safety, tier: contract, severity: medium, composes: true, invariants: [AS-06], statement: The prompt is never larger than the window less the reserve; it drops or refuses with the trim error.}
+        - {id: function_of_context, class: determinism, tier: contract, severity: medium, composes: true, invariants: [AS-07], statement: The assembler is a function of the context; one that has served other contexts answers as a fresh one.}
+        - {id: reads_only, class: isolation, tier: contract, severity: medium, composes: true, invariants: [AS-08, AS-12], statement: "It reads the session and does not change it, and the payload is its own copy, so a layer editing the payload does not edit the committed history."}
+        - {id: conversation_only, class: security, tier: contract, severity: medium, composes: true, invariants: [AS-10], statement: The model sees conversation only; no kernel bookkeeping key rides on a message.}
+        - {id: survives_compaction, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [AS-11], statement: Compacting the committed history keeps the next assembly sendable and ending with the user's message.}
+        - {id: telemetry_side_channels, class: structure, tier: sanity, severity: low, composes: true, invariants: [AS-13], statement: "What the assembler leaves on the session for telemetry tells the truth; the trim report is empty when nothing was dropped and counts the dropped messages when some were, and the context parts are plain records."}
+        - {id: legacy_pre_llm_hook, class: structure, tier: sanity, severity: low, composes: true, invariants: [AS-14], statement: "The older on_pre_llm_call hook, driven over a messages list, also gives a sendable payload: it ends with the user's message unchanged, pairs every tool call with its result, keeps one system message, and a fresh instance answers the same."}

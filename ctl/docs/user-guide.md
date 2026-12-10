@@ -74,6 +74,7 @@ Run `mas-ctl --help` and `mas-ctl <command> --help` for all options.
 - `infra list` (alias `list-bundles`) — infra bundles
 - `registry list`, `registry query` — plugin registry introspection
 - `plugin list`, `plugin enable`, `plugin doctor` — plugin inspection and checks
+- `verify SPEC` — what the plugins of a spec guarantee; `verify --plugin KIND TARGET` — check one plugin, e.g. a design pattern, against its invariants ([Validate a design pattern](../../docs/references/design-patterns-validate.md))
 - `serve` — expose an agent through the endpoint plugin its infra selects
 - `checkpoint` (`list`, `show`, `fork`, `resume`) — session checkpoints
 - `control` (`attach`, `inspect`, `pause`, `resume`, `steer`, `snapshot`, ...) — drive a running session

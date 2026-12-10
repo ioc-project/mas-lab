@@ -1,0 +1,1 @@
+- {kind: llm_provider, plugin: cache, invariant: LP-14, reason: "a cached answer is returned without the finish reason of the first answer (a hit never says it stopped on a limit)"}

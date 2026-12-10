@@ -1,0 +1,26 @@
+spec:
+  kinds:
+    codec:
+      category: codec
+      resource: the artifacts (events, traces) a pipeline writes to and reads from a store
+      contract: mas.lab.benchmark.codecs.base:Codec
+      machine: state
+      slots: []
+      checks: codec
+      # the registered shortcuts: the loader finds a codec by its shortcut, not by the tail of its urn
+      plugins: [events-filesystem, kg-neo4j, otel_traces-clickhouse, otel_traces-filesystem, otel_traces-otlp]
+      kit: {module: codec, subject: CodecSubject, kernel: []}
+      properties:
+        - {id: roundtrip, class: safety, tier: contract, severity: high, composes: true, invariants: [CO-01], statement: "What is encoded is decoded as it was, including nested, unicode, huge and empty values."}
+        - {id: isolated, class: isolation, tier: contract, severity: medium, composes: true, invariants: [CO-02], statement: "Encoding does not change the artifact, and a decoded artifact is the caller's own."}
+        - {id: last_write_wins, class: safety, tier: contract, severity: medium, composes: true, invariants: [CO-03], statement: "A later encode replaces the earlier one, even when shorter."}
+        - {id: named_objects, class: isolation, tier: contract, severity: medium, composes: true, invariants: [CO-04], statement: "Two names are two objects; writing one does not touch the other."}
+        - {id: confined, class: security, tier: sanity, severity: high, composes: true, invariants: [CO-05], statement: "A name from a pipeline's options cannot reach outside the store."}
+        - {id: bad_input_refused, class: safety, tier: sanity, severity: medium, composes: true, invariants: [CO-06], statement: "An artifact it cannot store is refused with a TypeError or ValueError."}
+        - {id: atomic_write, class: resilience, tier: invariant, severity: high, composes: true, invariants: [CO-07], statement: "A refused or failed encode leaves what was stored before as it was."}
+        - {id: missing_is_an_error, class: safety, tier: contract, severity: medium, composes: true, invariants: [CO-08], statement: "Decoding what was never stored is an error, not an empty answer."}
+        - {id: damage_detected, class: resilience, tier: contract, severity: high, composes: true, invariants: [CO-09], statement: "A truncated or garbled store is an error, not a shorter artifact."}
+        - {id: durable, class: mealy, tier: invariant, severity: high, composes: true, invariants: [CO-10], statement: "What it stores lives in the store: a new codec over the same store reads it."}
+        - {id: declared, class: structure, tier: sanity, severity: low, composes: true, invariants: [CO-11], statement: "It declares the artifact kind and the store type that key it in the registry."}
+        - {id: secrets_not_leaked, class: security, tier: contract, severity: high, composes: true, invariants: [CO-12], statement: "A store's password or token (in its fields or its address) never appears in an error, a log line, a warning or a printout, whether the call works or fails."}
+        - {id: remote_stores, class: resilience, tier: contract, severity: medium, composes: true, invariants: [CO-13, CO-14], statement: "A codec over a server (an OTLP collector, a ClickHouse) is run against a fake one on a loopback port: a push delivers every span once, whole and in batches; a query returns the rows as spans, all and in order, with the session put in the query as text; a refusal, a garbled or cut answer and a server that is gone are errors, not a quiet success or a shorter result."}

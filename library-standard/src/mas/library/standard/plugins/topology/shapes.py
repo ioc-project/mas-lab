@@ -27,6 +27,8 @@ class FullMesh(Topology):
     """Every agent reaches every other, one channel per pair."""
 
     kind: ClassVar[str] = "full_mesh"
+    guarantees: ClassVar[tuple[str, ...]] = ("connected", "symmetric")
+    """What holds at every roster size: read by the conformance kit."""
     allowed: ClassVar[frozenset[str]] = frozenset({"group"})
 
     def groups(self, agents: Sequence[str], params: Mapping[str, Any]) -> dict[str, list[str]]:
@@ -42,6 +44,8 @@ class Star(Topology):
     """One hub and the other agents as leaves. The hub reaches the leaves; ``directed: false`` lets leaves answer."""
 
     kind: ClassVar[str] = "star"
+    guarantees: ClassVar[tuple[str, ...]] = ("connected", "tree")
+    """What holds at every roster size: read by the conformance kit."""
     allowed: ClassVar[frozenset[str]] = frozenset({"hub", "directed"})
 
     def check(self, agents: Sequence[str], params: Mapping[str, Any]) -> list[str]:
@@ -70,6 +74,8 @@ class Ring(Topology):
     """
 
     kind: ClassVar[str] = "ring"
+    guarantees: ClassVar[tuple[str, ...]] = ("connected", "symmetric", "degree<=2")
+    """What holds at every roster size: read by the conformance kit."""
     allowed: ClassVar[frozenset[str]] = frozenset({"directed"})
 
     def channels(self, agents: Sequence[str], params: Mapping[str, Any]) -> list[Channel]:
@@ -90,6 +96,8 @@ class Pipeline(Topology):
     """A path: each agent hands over to the next, in roster order or in ``order``."""
 
     kind: ClassVar[str] = "pipeline"
+    guarantees: ClassVar[tuple[str, ...]] = ("connected", "tree", "degree<=2", "linear")
+    """What holds at every roster size: read by the conformance kit."""
     allowed: ClassVar[frozenset[str]] = frozenset({"order", "directed"})
 
     def check(self, agents: Sequence[str], params: Mapping[str, Any]) -> list[str]:
@@ -115,6 +123,8 @@ class Custom(Topology):
     """The channels written out: ``links`` is a list of ``[a, b]`` pairs, ``directed`` says whether they are one-way."""
 
     kind: ClassVar[str] = "custom"
+    guarantees: ClassVar[tuple[str, ...]] = ("connected", "tree")
+    """What holds at every roster size: read by the conformance kit."""
     allowed: ClassVar[frozenset[str]] = frozenset({"links", "directed"})
 
     @staticmethod

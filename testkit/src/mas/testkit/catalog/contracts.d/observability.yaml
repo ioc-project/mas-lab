@@ -1,0 +1,24 @@
+spec:
+  kinds:
+    observability:
+      category: observability
+      resource: a sink that records what the run does, beside the kernel log
+      contract: mas.runtime.boundary.obs.observability_plugin:ObservabilityPlugin
+      machine: function
+      slots: [{path: observability, shape: many}]
+      checks: observability
+      kit: {module: observability, subject: ObservabilitySubject, kernel: [boundary/obs]}
+      properties:
+        - {id: never_raises, class: safety, tier: sanity, severity: medium, composes: true, invariants: [OB-01], statement: A sink takes any transition and any record without raising into the run.}
+        - {id: changes_nothing, class: isolation, tier: contract, severity: medium, composes: true, invariants: [OB-02, OB-12], statement: "A sink does not change what it is given, so every other sink and the live stream see the same event and record, and the kernel log is untouched."}
+        - {id: in_order, class: safety, tier: invariant, severity: medium, composes: true, invariants: [OB-03, OB-12], statement: "What a sink writes is in the order it was told, and beside a sink that raises it still sees every transition in order."}
+        - {id: attribution, class: safety, tier: contract, severity: low, composes: true, invariants: [OB-04], statement: "A record names the agent, the session and the task of its event, and an event is not written twice."}
+        - {id: deterministic, class: determinism, tier: contract, severity: low, composes: true, invariants: [OB-05], statement: Two fresh sinks fed the same events write the same records.}
+        - {id: agents_apart, class: isolation, tier: invariant, severity: medium, composes: true, invariants: [OB-06, OB-10], statement: "One agent's records are the same alone as with other agents' events between, and several threads feeding a sink mix nothing."}
+        - {id: failing_emitter, class: resilience, tier: composition, severity: high, composes: true, invariants: [OB-07], statement: One emitter failing stops no other and does not raise into the run.}
+        - {id: records_whole, class: safety, tier: contract, severity: medium, composes: true, invariants: [OB-08], statement: "A record a library publishes is written whole, every field kept, once."}
+        - {id: lifecycle, class: mealy, tier: invariant, severity: low, composes: true, invariants: [OB-09], statement: Flush and close can be repeated; after close nothing is lost and a second close does no harm.}
+        - {id: plain_data, class: structure, tier: sanity, severity: low, composes: true, invariants: [OB-11], statement: "What a sink writes is plain data, every record a dict that serialises to JSON."}
+        - {id: no_secret, class: security, tier: contract, severity: high, composes: true, invariants: [OB-13], statement: "A secret handed in as an opaque value, in a transition or a record at any depth, is written opaque: nothing a sink wrote holds its bytes. A secret typed into free text cannot be told from prose and is not checked."}
+        - {id: category_filter, class: structure, tier: sanity, severity: low, composes: true, invariants: [OB-14], statement: "A sink that filters by category (it declares categories_include and categories_exclude) drops a category it excludes, writes only a category it includes, lets exclude win and changes nothing else; a sink with no such declaration is not checked."}
+        - {id: otel_sink, class: structure, tier: sanity, severity: low, composes: true, invariants: [OB-15], statement: "A sink that exports to a collector (the subject gives a factory taking an endpoint) delivers what it saw to a loopback collector, sends no secret, and a collector that is down raises nothing into the run and holds it only briefly. The kit runs a loopback collector; the OpenTelemetry sink of the telemetry library is held to it in its test."}

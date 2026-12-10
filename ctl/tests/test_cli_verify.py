@@ -1,0 +1,140 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+"""``mas-ctl verify`` reads the agents of a manifest and hands their specs to the testkit."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+from click.testing import CliRunner
+from mas.ctl.cli.commands import verify as command
+
+AGENT = """\
+apiVersion: mas/v1
+kind: Agent
+metadata:
+  name: demo
+spec:
+  description: demo agent
+  models:
+    - model: gpt-4o-mini
+  design_pattern: react
+  system_plugins: [timer]
+"""
+
+
+def test_verify_hands_the_spec_to_the_testkit(tmp_path: Path, monkeypatch) -> None:
+    manifest = tmp_path / "agent.yaml"
+    manifest.write_text(AGENT)
+    seen: dict = {}
+
+    def fake_run(cmd, *, input, **_):  # noqa: A002
+        seen["cmd"], seen["payload"] = cmd, json.loads(input)
+        return subprocess.CompletedProcess(cmd, 3)
+
+    monkeypatch.setattr(command.subprocess, "run", fake_run)
+    result = CliRunner().invoke(command.verify_cmd, [str(manifest), "--run", "--strict", "--json"])
+    assert result.exit_code == 3  # the testkit's verdict is the command's
+    assert seen["cmd"][-3:] == ["mas.testkit.validate", "verify", "--json"]
+    assert seen["payload"]["run"] is True
+    assert seen["payload"]["strict"] is True
+    spec = seen["payload"]["agents"]["demo"]["spec"]
+    assert (spec["design_pattern"]["type"], spec["system_plugins"]) == ("react", ["timer"])
+
+
+def test_verify_finds_nothing_when_the_pattern_needs_nothing(tmp_path: Path, monkeypatch) -> None:
+    manifest = tmp_path / "agent.yaml"
+    manifest.write_text(AGENT.replace("[timer]", "[]"))
+    seen: dict = {}
+    monkeypatch.setattr(
+        command.subprocess,
+        "run",
+        lambda cmd, *, input, **_: seen.update(payload=json.loads(input)) or subprocess.CompletedProcess(cmd, 0),  # noqa: A002
+    )
+    CliRunner().invoke(command.verify_cmd, [str(manifest)])
+    assert seen["payload"]["agents"]["demo"]["findings"] == []  # react asks for nothing
+
+
+def test_a_manifest_that_does_not_validate_is_an_error(tmp_path: Path) -> None:
+    manifest = tmp_path / "agent.yaml"
+    manifest.write_text(AGENT.replace("  description: demo agent\n", ""))
+    result = CliRunner().invoke(command.verify_cmd, [str(manifest)])
+    assert result.exit_code != 0
+    assert "description" in result.output
+
+
+def _record(monkeypatch) -> dict:
+    seen: dict = {}
+
+    def fake_run(cmd, **kwargs):
+        seen["cmd"], seen["input"] = cmd, kwargs.get("input")
+        return subprocess.CompletedProcess(cmd, 1)
+
+    monkeypatch.setattr(command.subprocess, "run", fake_run)
+    monkeypatch.setattr("mas.runtime.secrets.child_env", lambda *_a, **_k: {})  # no host environment in a unit test
+    return seen
+
+
+def test_verify_plugin_runs_the_checks_of_one_plugin(monkeypatch) -> None:
+    seen = _record(monkeypatch)
+    result = CliRunner().invoke(
+        command.verify_cmd, ["--plugin", "design_pattern", "react", "--details", "--trace", "--only", "DP-1", "--json"]
+    )
+    assert result.exit_code == 1  # the testkit's verdict
+    assert seen["input"] is None
+    assert seen["cmd"][-8:] == [
+        "mas.testkit.validate",
+        "design_pattern",
+        "react",
+        "--only",
+        "DP-1",
+        "--trace",
+        "--details",
+        "--json",
+    ]
+
+
+def test_verify_plugin_trace_dir_goes_to_a_design_pattern(monkeypatch) -> None:
+    seen = _record(monkeypatch)
+    CliRunner().invoke(command.verify_cmd, ["--plugin", "design_pattern", "react", "--trace-dir", "out"])
+    assert seen["cmd"][-2:] == ["--trace", "out"]
+    refused = CliRunner().invoke(command.verify_cmd, ["--plugin", "timer", "timer", "--trace-dir", "out"])
+    assert refused.exit_code == 2 and "design_pattern" in refused.output
+
+
+def test_verify_plugin_certify_keeps_a_certificate(monkeypatch) -> None:
+    seen = _record(monkeypatch)
+    CliRunner().invoke(command.verify_cmd, ["--plugin", "timer", "timer", "--certify", "--params", '{"a": 1}'])
+    assert seen["cmd"][-6:] == ["mas.testkit.validate", "certify", "timer", "timer", "--params", '{"a": 1}']
+
+
+def test_verify_plugin_refuses_the_options_of_a_spec(monkeypatch) -> None:
+    seen = _record(monkeypatch)
+    result = CliRunner().invoke(command.verify_cmd, ["--plugin", "timer", "timer", "--gaps", "--require", "x"])
+    assert result.exit_code == 2 and "--require" in result.output and "--gaps" in result.output
+    assert not seen
+
+
+def test_the_options_of_a_plugin_need_plugin(tmp_path: Path, monkeypatch) -> None:
+    manifest = tmp_path / "agent.yaml"
+    manifest.write_text(AGENT)
+    seen = _record(monkeypatch)
+    result = CliRunner().invoke(command.verify_cmd, [str(manifest), "--certify"])
+    assert result.exit_code == 2 and "--plugin" in result.output
+    assert not seen
+
+
+def test_a_missing_spec_points_to_plugin(monkeypatch) -> None:
+    seen = _record(monkeypatch)
+    result = CliRunner().invoke(command.verify_cmd, ["react"])
+    assert result.exit_code == 2 and "verify --plugin KIND react" in result.output
+    assert not seen
+
+
+def test_plugin_has_no_validate_command() -> None:
+    from mas.ctl.cli.commands import plugin
+
+    assert "validate" not in plugin.plugin_group.commands
+    assert "certificates" in plugin.plugin_group.commands

@@ -1,0 +1,496 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+"""The webserver conformance kit.
+
+A webserver plugin serves an ASGI application on a host and a port for ``agent_expose`` plugins:
+``serve_background(app, host=, port=)`` returns at once with a handle whose ``close()`` stops it. What an exposure
+relies on: the application answers on the port it was given, its lifespan starts once and ends on close, a failing
+route is one failed request and not a dead server, many requests at once get their own answers, two servers in a
+process are independent, a port already taken is not stolen, and closing returns promptly, can be repeated and frees
+the port.
+
+The kit is hermetic: it serves a tiny application on ``127.0.0.1`` on a free port and calls it from the same process.
+``serve_blocking`` has no handle to stop it, so the kit runs it in a child process (the plugin is rebuilt there from its
+module and class name) and stops it as an operator does, with an interrupt, and then with a terminate signal.
+
+Run it from the command line, ``mas-ctl verify --plugin webserver uvicorn``, or in pytest::
+
+    class TestMyServer(WebserverConformance):
+        plugin_class = MyServer
+"""
+
+from __future__ import annotations
+
+import socket
+import threading
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from typing import Any
+
+import pytest
+from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+
+INVARIANTS, invariant = make_registry()
+
+HOST = "127.0.0.1"
+
+
+@dataclass
+class KitApp:
+    """A raw ASGI application: ``/echo?v=x`` answers ``<name>:x``, ``/boom`` raises, ``/slow`` waits a little."""
+
+    name: str = "app"
+    events: list[str] = field(default_factory=list)
+    echo: bool = False
+    """Print each lifespan event on a line of its own (for a child process whose events the kit reads)."""
+
+    def _say(self, event: str) -> None:
+        if self.echo:
+            print(f"KIT-EVENT {event}", flush=True)
+
+    async def __call__(self, scope: dict, receive: Callable, send: Callable) -> None:
+        if scope["type"] == "lifespan":
+            while True:
+                message = await receive()
+                if message["type"] == "lifespan.startup":
+                    self.events.append("startup")
+                    self._say("startup")
+                    await send({"type": "lifespan.startup.complete"})
+                elif message["type"] == "lifespan.shutdown":
+                    self.events.append("shutdown")
+                    self._say("shutdown")
+                    await send({"type": "lifespan.shutdown.complete"})
+                    return
+        if scope["path"] == "/boom":
+            raise RuntimeError("APP-FAILED-WITH-DETAIL /private/path")
+        if scope["path"] == "/slow":
+            import asyncio
+
+            await asyncio.sleep(1.5)
+        from urllib.parse import unquote
+
+        query = unquote(scope.get("query_string", b"").decode())
+        body = f"{self.name}:{query.removeprefix('v=')}".encode()
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/plain")]})
+        await send({"type": "http.response.body", "body": body})
+
+
+@dataclass
+class WebserverSubject:
+    make: Callable[[], Any]
+    name: str
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind((HOST, 0))
+        return int(s.getsockname()[1])
+
+
+def _get(port: int, path: str = "/echo?v=x", timeout: float = 5.0) -> tuple[int, str]:
+    import httpx
+
+    r = httpx.get(f"http://{HOST}:{port}{path}", timeout=timeout)
+    return r.status_code, r.text
+
+
+def _wait_up(port: int, timeout: float = 10.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection((HOST, port), timeout=0.2):
+                return
+        except OSError:
+            time.sleep(0.05)
+    raise AssertionError(f"nothing listens on {HOST}:{port} {timeout:.0f}s after serve_background returned")
+
+
+def _is_down(port: int) -> bool:
+    try:
+        with socket.create_connection((HOST, port), timeout=0.3):
+            return False
+    except OSError:
+        return True
+
+
+def _wait_down(port: int, timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if _is_down(port):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def _serve(s: WebserverSubject, app: Any, port: int) -> Any:
+    started = time.monotonic()
+    handle = s.make().serve_background(app, host=HOST, port=port)
+    took = time.monotonic() - started
+    assert took < 5, f"serve_background took {took:.1f}s to return: it blocks the caller"
+    assert callable(getattr(handle, "close", None)), "serve_background returned a handle with no close()"
+    return handle
+
+
+def _close(handle: Any) -> None:
+    try:
+        handle.close()
+    except Exception:  # noqa: BLE001  (WS-02 reports a handle that cannot close)
+        pass
+
+
+@invariant("WS-01", "The application answers on the host and the port it was given, with the response it made.")
+def _serves(s: WebserverSubject) -> None:
+    app, port = KitApp("one"), free_port()
+    handle = _serve(s, app, port)
+    try:
+        _wait_up(port)
+        for query in ("x", "hello", "a-b_c", "1" * 3000):
+            status, body = _get(port, f"/echo?v={query}")
+            assert status == 200 and body == f"one:{query}", f"/echo?v={query[:20]} answered {status} {body[:40]!r}"
+    finally:
+        _close(handle)
+
+
+@invariant("WS-02", "Closing stops it: the port is refused, close can be repeated, and the port can be served again.")
+def _close_frees(s: WebserverSubject) -> None:
+    port = free_port()
+    handle = _serve(s, KitApp("a"), port)
+    _wait_up(port)
+    started = time.monotonic()
+    handle.close()
+    took = time.monotonic() - started
+    assert took < 10, f"close() took {took:.1f}s"
+    assert _wait_down(port), "the port still accepts connections after close()"
+    try:
+        handle.close()
+    except Exception as exc:
+        raise AssertionError(f"a second close() raised {type(exc).__name__}: {exc}") from exc
+    again = _serve(s, KitApp("b"), port)
+    try:
+        _wait_up(port)
+        assert _get(port) == (200, "b:x"), "the port was not free to serve again"
+    finally:
+        _close(again)
+
+
+@invariant("WS-03", "The application's lifespan starts once before it answers and ends once when the server closes.")
+def _lifespan(s: WebserverSubject) -> None:
+    app, port = KitApp("l"), free_port()
+    handle = _serve(s, app, port)
+    try:
+        _wait_up(port)
+        _get(port)
+        _get(port)
+        assert app.events == ["startup"], f"before close, the lifespan saw {app.events}"
+    finally:
+        handle.close()
+    deadline = time.monotonic() + 5
+    while "shutdown" not in app.events and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert app.events == ["startup", "shutdown"], f"the lifespan saw {app.events}"
+
+
+@invariant(
+    "WS-04",
+    "A route that fails is one failed request: a 500 that shows nothing of the failure, and the server serves on.",
+)
+def _failure(s: WebserverSubject) -> None:
+    port = free_port()
+    handle = _serve(s, KitApp("f"), port)
+    try:
+        _wait_up(port)
+        status, body = _get(port, "/boom")
+        assert status >= 500, f"a failing route answered {status}"
+        assert "APP-FAILED" not in body and "private/path" not in body and "Traceback" not in body, (
+            f"the failure shows in the response: {body[:80]!r}"
+        )
+        assert _get(port) == (200, "f:x"), "the server did not serve after a route failed"
+    finally:
+        _close(handle)
+
+
+@invariant("WS-05", "Requests at once get their own answers, and a slow one does not hold the others back.")
+def _concurrent(s: WebserverSubject) -> None:
+    port = free_port()
+    handle = _serve(s, KitApp("c"), port)
+    try:
+        _wait_up(port)
+        with ThreadPoolExecutor(12) as pool:
+            slow = pool.submit(_get, port, "/slow?v=s")
+            started = time.monotonic()
+            got = list(pool.map(lambda i: _get(port, f"/echo?v=q{i}"), range(40)))
+            fast_took = time.monotonic() - started
+            assert not slow.done(), "the slow request finished before the fast ones (the test did not overlap them)"
+            assert slow.result() == (200, "c:s"), "the slow request was not answered"
+        assert got == [(200, f"c:q{i}") for i in range(40)], "concurrent requests were answered with each other's text"
+        assert fast_took < 1.2, f"40 fast requests took {fast_took:.1f}s next to one slow request"
+    finally:
+        _close(handle)
+
+
+@invariant(
+    "WS-06",
+    "Two servers in one process are independent: each serves its own application and closing one leaves the other.",
+)
+def _two_servers(s: WebserverSubject) -> None:
+    pa, pb = free_port(), free_port()
+    ha, hb = _serve(s, KitApp("A"), pa), _serve(s, KitApp("B"), pb)
+    try:
+        _wait_up(pa)
+        _wait_up(pb)
+        assert _get(pa) == (200, "A:x") and _get(pb) == (200, "B:x"), "a server answered for the other's application"
+        ha.close()
+        assert _wait_down(pa), "the first server is still up after its close"
+        assert _get(pb) == (200, "B:x"), "closing one server stopped the other"
+    finally:
+        _close(ha)
+        _close(hb)
+
+
+@invariant(
+    "WS-07",
+    "A port already served is not taken over: the first server keeps answering, and closing the second leaves it.",
+)
+def _port_taken(s: WebserverSubject) -> None:
+    port = free_port()
+    first = _serve(s, KitApp("first"), port)
+    try:
+        _wait_up(port)
+        second = _serve(s, KitApp("second"), port)
+        time.sleep(0.5)
+        try:
+            for _ in range(5):
+                assert _get(port) == (200, "first:x"), "a second server on a taken port answered instead of the first"
+        finally:
+            _close(second)
+        assert _get(port) == (200, "first:x"), "closing the second server stopped the first"
+    finally:
+        _close(first)
+
+
+@invariant("WS-08", "Closing returns promptly even when a client holds a connection open.")
+def _close_with_client(s: WebserverSubject) -> None:
+    import httpx
+
+    port = free_port()
+    handle = _serve(s, KitApp("k"), port)
+    client = httpx.Client(base_url=f"http://{HOST}:{port}", timeout=5)
+    try:
+        _wait_up(port)
+        assert client.get("/echo?v=x").text == "k:x"  # the connection stays open (keep-alive)
+        started = time.monotonic()
+        handle.close()
+        took = time.monotonic() - started
+        assert took < 10, f"close() with a client connected took {took:.1f}s"
+        assert _wait_down(port, 10.0), "the port still accepts connections after close() with a client connected"
+    finally:
+        client.close()
+        _close(handle)
+
+
+@invariant("WS-09", "It leaves no thread behind: after close the threads it started are gone.")
+def _no_thread_left(s: WebserverSubject) -> None:
+    before = {t.ident for t in threading.enumerate()}
+    port = free_port()
+    handle = _serve(s, KitApp("t"), port)
+    _wait_up(port)
+    _get(port)
+    handle.close()
+    _wait_down(port)
+    deadline = time.monotonic() + 5
+    extra: list[str] = []
+    while time.monotonic() < deadline:
+        extra = [
+            t.name
+            for t in threading.enumerate()
+            if t.ident not in before and t.is_alive() and not t.name.startswith("asyncio_")
+        ]
+        if not extra:
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"threads still alive after close: {extra}")
+
+
+_CHILD = """
+import importlib, sys
+from mas.testkit.contracts.webserver import HOST, KitApp
+module, _, qualname = sys.argv[1].partition(":")
+cls = importlib.import_module(module)
+for part in qualname.split("."):
+    cls = getattr(cls, part)
+cls().serve_blocking(KitApp("blocking", echo=True), host=HOST, port=int(sys.argv[2]))
+print("KIT-EVENT returned", flush=True)
+"""
+
+
+@invariant(
+    "WS-10",
+    "serve_blocking serves until it is told to stop: it does not return while serving, and an interrupt or a "
+    "terminate signal ends it promptly, with the lifespan closed and the port freed.",
+)
+def _blocking(s: WebserverSubject) -> None:
+    import os
+    import signal
+    import subprocess
+    import sys
+
+    cls = type(s.make())
+    if not callable(getattr(cls, "serve_blocking", None)):
+        raise NotChecked("the plugin has no serve_blocking")
+    if cls.__module__ in ("__main__", "builtins") or "<locals>" in cls.__qualname__:
+        raise NotChecked("the class cannot be imported by name in a child process")
+    if sys.platform == "win32":
+        raise NotChecked("the child is stopped with POSIX signals")
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        port = free_port()
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
+        child = subprocess.Popen(  # noqa: S603
+            [sys.executable, "-c", _CHILD, f"{cls.__module__}:{cls.__qualname__}", str(port)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            text=True,
+        )
+        try:
+            deadline = time.monotonic() + 15.0
+            while child.poll() is None and _is_down(port) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if child.poll() is not None:
+                out, err = child.communicate()
+                raise AssertionError(
+                    f"serve_blocking returned (code {child.returncode}) before it was told to stop: "
+                    f"{(out + err)[-300:]!r}"
+                )
+            _wait_up(port, 1.0)
+            assert _get(port) == (200, "blocking:x"), "serve_blocking did not answer the application it was given"
+            time.sleep(0.3)
+            assert child.poll() is None, "serve_blocking returned while it was still serving"
+            child.send_signal(sig)
+            try:
+                out, err = child.communicate(timeout=6)
+            except subprocess.TimeoutExpired as exc:
+                child.kill()
+                child.communicate()
+                raise AssertionError(f"serve_blocking did not end within 6 s of {sig.name}") from exc
+            assert "KIT-EVENT shutdown" in out, (
+                f"{sig.name} ended serve_blocking without closing the application's lifespan: {out[-200:]!r}"
+            )
+            assert _wait_down(port, 3.0), f"the port still accepts connections after {sig.name} ended it"
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.communicate()
+
+
+def _other_address() -> str | None:
+    """An address of this machine that is not loopback, or None when it has none (no traffic is sent to find it)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("192.0.2.1", 9))
+            ip = probe.getsockname()[0]
+    except OSError:
+        return None
+    return None if ip.startswith("127.") or ip == "0.0.0.0" else ip
+
+
+def _reachable(ip: str, port: int) -> bool:
+    try:
+        with socket.create_connection((ip, port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+@invariant(
+    "WS-11",
+    "The host it is given decides who can reach it, and the port speaks plain http: a server on all interfaces "
+    "answers on this machine's other address, one on loopback does not, and a TLS handshake or other bytes sent "
+    "to the port cost that connection, never the server.",
+)
+def _interfaces_and_tls(s: WebserverSubject) -> None:
+    import ssl
+
+    other = _other_address()
+    checked = False
+    if other is not None:
+        port = free_port()
+        handle = s.make().serve_background(KitApp("wide"), host="0.0.0.0", port=port)  # noqa: S104
+        try:
+            _wait_up(port)
+            assert _get(port)[1] == "wide:x", "a server on all interfaces does not answer on loopback"
+            assert _reachable(other, port), f"a server given 0.0.0.0 does not answer on {other}"
+        finally:
+            _close(handle)
+        port = free_port()
+        handle = s.make().serve_background(KitApp("tight"), host=HOST, port=port)
+        try:
+            _wait_up(port)
+            assert not _reachable(other, port), f"a server given {HOST} answers on {other}: it is open to the network"
+        finally:
+            _close(handle)
+        checked = True
+    port = free_port()
+    handle = s.make().serve_background(KitApp("plain"), host=HOST, port=port)
+    try:
+        _wait_up(port)
+        context = ssl.create_default_context()
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        started = time.monotonic()
+        try:
+            with socket.create_connection((HOST, port), timeout=3) as raw:
+                raw.settimeout(3)
+                with context.wrap_socket(raw, server_hostname="localhost"):
+                    raise AssertionError("a TLS handshake with a server that speaks plain http succeeded")
+        except (ssl.SSLError, OSError):
+            pass
+        assert time.monotonic() - started < 4, "a TLS handshake held the connection open"
+        for junk in (
+            b"\x16\x03\x01\x00\xa5" + b"\x01" * 300,
+            b"\x00" * 4096,
+            b"GET / HTTP/9.9\r\n\r\n",
+            b"\xff" * 70000,
+        ):
+            try:
+                with socket.create_connection((HOST, port), timeout=2) as raw:
+                    raw.settimeout(2)
+                    raw.sendall(junk)
+                    raw.recv(4096)
+            except OSError:
+                pass
+        status, body = _get(port)
+        assert (status, body) == (200, "plain:x"), f"after TLS and junk bytes the server answers {status} {body!r}"
+    finally:
+        _close(handle)
+    if not checked:
+        raise NotChecked("this machine has no address other than loopback: only the plain http half was checked")
+
+
+def run_invariants(subject: WebserverSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
+    return run_all(INVARIANTS, subject, only)
+
+
+class WebserverConformance:
+    """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
+
+    plugin_class: type | None = None
+    plugin_name: str | None = None
+
+    def make_plugin(self):
+        assert self.plugin_class is not None, "set plugin_class or override make_plugin"
+        return self.plugin_class()
+
+    def _subject(self) -> WebserverSubject:
+        return WebserverSubject(self.make_plugin, self.plugin_name or self.plugin_class.__name__)
+
+    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
+    def test_invariant(self, inv_id: str) -> None:
+        statement, fn = INVARIANTS[inv_id]
+        try:
+            fn(self._subject())
+        except NotChecked:
+            pytest.skip("not applicable")
+        except AssertionError as exc:
+            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

@@ -163,6 +163,17 @@ class CIPlotStep(FigureStep):
     """Compute confidence intervals across runs and render a figure."""
 
     type = "ci_plot"
+    KIT_EXECUTE = {
+        "config": {"data": "results.csv"},
+        "files": {
+            "results.csv": (
+                "scenario,item_group,metric,value,run_idx\n"
+                "A,g,m,0.5,0\nA,g,m,0.7,1\nA,g,m,0.6,2\n"
+                "B,g,m,0.9,0\nB,g,m,0.8,1\nB,g,m,0.85,2\n"
+            )
+        },
+    }
+    """A config and an input that let the conformance kit run execute in a sandbox."""
     HONORS = frozenset({"labels", "title", "subtitle", "xlabel", "ylabel", "caption"})
 
     async def execute(self, ctx: "ExecutionContext") -> StepOutput:

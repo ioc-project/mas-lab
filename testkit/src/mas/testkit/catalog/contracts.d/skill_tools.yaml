@@ -1,0 +1,22 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+spec:
+  kinds:
+    skill_tools:
+      category: skill_tools
+      resource: the tools the model uses to activate a skill and read its files
+      contract: mas.runtime.contracts.tool_contract:ToolContract
+      machine: function
+      slots: []
+      checks: skill_tools
+      kit: {module: skill_tools, subject: SkillToolsSubject, kernel: [contracts/tool_contract.py]}
+      properties:
+        - {id: offered_when_used, class: security, tier: contract, severity: medium, composes: true, invariants: [KT-01], statement: "The tools are offered only when a skill is registered, and activate_skill names the valid skills."}
+        - {id: tiered_disclosure, class: safety, tier: contract, severity: medium, composes: true, invariants: [KT-02], statement: An activation returns the body and names the bundled resources without loading them.}
+        - {id: errors_are_values, class: safety, tier: sanity, severity: medium, composes: true, invariants: [KT-03, KT-09], statement: Any input the model sends is answered with an error value and never an exception; a tool that is not its own is left to the next provider.}
+        - {id: confined, class: security, tier: sanity, severity: high, composes: true, invariants: [KT-04, KT-05], statement: "A file is read and listed from the skill's own directory only, not by .., an absolute path or a link."}
+        - {id: session_scoped, class: isolation, tier: invariant, severity: medium, composes: true, invariants: [KT-06, KT-07], statement: "A second activation in a session does not load the body again, another session is not told it did, and the plugin keeps nothing between sessions."}
+        - {id: inputs_untouched, class: isolation, tier: contract, severity: low, composes: true, invariants: [KT-08], statement: A call leaves the arguments it was given as they were.}
+        - {id: unload_permitted, class: security, tier: sanity, severity: high, composes: true, invariants: [KT-10], statement: "An unload is refused unless the agent allowed it, and then it unpins the skill."}
+        - {id: allowed_tools_enforced, class: security, tier: composition, severity: high, composes: true, invariants: [KT-12], statement: "While a skill with an allowed-tools list is active, a tool call outside the union of the lists of the active skills (and the skill tools) is refused with a reason that names the skill and not the arguments; an unload lifts the restriction and a checkpoint restore brings it back. Needs the opt-in governance plugin gov_skill_allowed_tools; a plugin set that has none leaves it not checked."}
+        - {id: bodies_bounded, class: resilience, tier: sanity, severity: medium, composes: true, invariants: [KT-11], statement: A very large skill body or file is cut or refused before it enters the context.}

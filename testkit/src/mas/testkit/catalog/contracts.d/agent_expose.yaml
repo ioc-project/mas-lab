@@ -1,0 +1,21 @@
+spec:
+  kinds:
+    agent_expose:
+      category: agent_expose
+      resource: the face an agent shows to its callers, an application that serves its card and takes its messages
+      contract: library_ioa.plugins.a2a.exposure:A2AExposure
+      machine: function
+      slots: []
+      checks: agent_expose
+      kit: {module: agent_expose, subject: AgentExposeSubject, kernel: [boundary/agentcomm]}
+      properties:
+        - {id: public_card, class: security, tier: contract, severity: high, composes: true, invariants: [AE-01], statement: The card names the agent and holds nothing the agent keeps private.}
+        - {id: round_trip, class: safety, tier: contract, severity: medium, composes: true, invariants: [AE-02], statement: A message reaches the agent once with its text as written and the answer comes back.}
+        - {id: delivered_once, class: safety, tier: invariant, severity: medium, composes: true, invariants: [AE-03], statement: A message id run again in the same conversation is not run again; the caller gets the first answer.}
+        - {id: conversations_apart, class: isolation, tier: invariant, severity: high, composes: true, invariants: [AE-04], statement: "Conversations are apart, the agent is told the caller's conversation, and an id made to look internal is refused."}
+        - {id: failure_hidden, class: security, tier: contract, severity: high, composes: true, invariants: [AE-05], statement: "An agent that fails gives the caller a failure with none of its detail, and the next message is served."}
+        - {id: junk_refused, class: resilience, tier: sanity, severity: medium, composes: true, invariants: [AE-06], statement: "A request it cannot read is refused without running the agent or crashing, and it keeps serving."}
+        - {id: building_is_free, class: isolation, tier: invariant, severity: medium, composes: true, invariants: [AE-07], statement: Building opens no listener and two applications from one exposure share no state.}
+        - {id: concurrent, class: safety, tier: invariant, severity: medium, composes: true, invariants: [AE-08], statement: Callers at once never swap answers.}
+        - {id: bad_endpoint, class: structure, tier: sanity, severity: low, composes: true, invariants: [AE-09], statement: "An exposure that declares bad_settings (constructor arguments it must refuse) refuses each with ValueError at construction or when building, opens no listener, and accepts its good_settings. An exposure that declares none is not checked; the contract itself does not say which values are bad."}
+        - {id: other_wires, class: structure, tier: sanity, severity: low, composes: true, invariants: [AE-10], statement: "Every other wire an exposure declares (wires; the kit speaks JSON-RPC and the HTTP+JSON binding) carries the same contract: a message reaches the agent once with its text and conversation, a repeated id runs once, a failing agent leaks no detail, unreadable input is refused without running the agent and the next call is served. A declared wire the kit has no client for is not checked."}

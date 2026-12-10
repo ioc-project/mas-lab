@@ -1,0 +1,20 @@
+spec:
+  kinds:
+    hitl_contract:
+      category: hitl_contract
+      resource: the question a tool asks a human and the answer that resumes the agent
+      contract: mas.runtime.contracts.user_communication_contract:HITLContract
+      machine: state
+      slots: []
+      checks: hitl_contract
+      kit: {module: hitl_contract, subject: HitlContractSubject, kernel: [boundary/hitl, contracts/user_communication_contract.py]}
+      properties:
+        - {id: answer_shape, class: safety, tier: sanity, severity: low, composes: true, invariants: [HC-01], statement: "It answers a mapping with a text choice, and text steering when it has any, for any question; a non-interactive contract always answers."}
+        - {id: faithful, class: safety, tier: contract, severity: medium, composes: true, invariants: [HC-02], statement: What the person chose and said comes back unchanged.}
+        - {id: ends_unanswered, class: liveness, tier: invariant, severity: high, composes: true, invariants: [HC-03], statement: "When nobody answers, the request ends with TimeoutError at its timeout, never with an approval."}
+        - {id: closed, class: safety, tier: invariant, severity: medium, composes: true, invariants: [HC-04, HC-08], statement: "A request that timed out or was answered is closed, nothing stays pending and a late or repeated answer is refused."}
+        - {id: own_answer, class: isolation, tier: invariant, severity: high, composes: true, invariants: [HC-05, HC-06], statement: "Each request gets the answer given to it, asked again under one key or at the same time as others; no approval is kept beyond its request."}
+        - {id: inputs_kept, class: mealy, tier: contract, severity: low, composes: true, invariants: [HC-07], statement: It changes neither the choices nor the context it is given.}
+        - {id: choice_offered, class: safety, tier: composition, severity: medium, composes: true, invariants: [HC-10], statement: "What the person is shown is what the tool asked: through the real tool wrapper the pending request holds the question, its type, the choices in order and the context, and the answer comes back to the tool whole. Whether an answer outside the choices is valid stays with the tool that asked; a contract that answers by itself is checked to give a mapping with a text choice."}
+        - {id: paused_answer_kept, class: safety, tier: composition, severity: high, composes: true, invariants: [HC-11], statement: "An answer given while the asking call is held up (a paused agent), after the request is open and before the call waits, is not lost: it is delivered once when the call goes on. The kernel side of a pause is checked in the hitl_responder kit against the real kernel."}
+        - {id: unknown_id_error, class: safety, tier: sanity, severity: medium, composes: true, invariants: [HC-09], statement: "An answer to a request never asked, or differing from an open one by session, agent or id, is refused with KeyError and leaves the open requests as they were."}

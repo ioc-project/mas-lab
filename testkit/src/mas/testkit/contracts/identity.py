@@ -1161,3 +1161,119 @@ class SchemeConformance(SchemeInvariants):
             assert exc.code in {"revoked", "no_credential"}, f"a revoked delegation answered {exc.code}"
         else:
             raise AssertionError("an identity derived from a revoked identity still presents")
+
+    # --- the layer that binds the scheme to a send stack --------------------------------------------
+
+    def layer_class(self) -> type:
+        """The identity layer the binding checks drive; a test of the kit puts a broken one here."""
+        from mas.library.standard.plugins.identity.layer import IdentityLayer
+
+        return IdentityLayer
+
+    def _layer(self, scheme: IdentityScheme, *, use: str = "") -> tuple[Any, Any, Any]:
+        """``(layer, lower, caller)``: the layer over ``scheme`` bound to a lower layer that records what reaches it."""
+        from mas.library.standard.lib.identity.caller import Caller
+        from mas.library.standard.lib.stack import Layer
+
+        class Lower(Layer):
+            needs_lower = False
+            endpoint = "https://peer.example"
+
+            def __init__(self) -> None:
+                super().__init__()
+                self.sent: list[Any] = []
+
+            async def asend(self, envelope: Any) -> Any:
+                self.sent.append(envelope)
+                return "ok"
+
+        caller = Caller("rec1", scheme)
+        layer = self.layer_class()(
+            identity="rec1",
+            scheme="under-test",
+            caller=caller,
+            audience={"protocol": "a2a", "target": "https://peer.example"},
+            use=use,
+        )
+        lower = Lower()
+        layer.bind(lower)
+        return layer, lower, caller
+
+    def _envelope(self, n: int) -> Any:
+        from mas.library.standard.lib.stack import Envelope
+
+        return Envelope(payload=f"message {n}", meta={"message_id": f"m{n}", "context_id": "c1"})
+
+    def _send(self, layer: Any, envelope: Any) -> Any:
+        return run(layer.asend(envelope))
+
+    def test_an_identity_layer_presents_once_per_send(self) -> None:
+        """A send through the identity layer asks the wallet to present once, and sends one message."""
+        if isinstance(self.make_scheme(), VerifierOnly) or not self._requests():
+            raise pytest.skip.Exception("a scheme that only verifies presents nothing")
+        scheme = self.make_scheme()
+        layer, lower, caller = self._layer(scheme)
+        phases: list[str] = []
+        real = caller.present
+
+        async def counting(req: Any, **kw: Any) -> Any:
+            phases.append(str(req.get("phase", "initiate")))
+            return await real(req, **kw)
+
+        caller.present = counting
+        for n in range(3):
+            before = (len(phases), len(lower.sent))
+            try:
+                self._send(layer, self._envelope(n))
+            except Exception as exc:  # noqa: BLE001  (a wallet may refuse a plain send; that is not this check)
+                raise pytest.skip.Exception(f"the scheme refuses a plain send ({type(exc).__name__})") from exc
+            asked = phases[before[0] :]
+            assert asked.count("initiate") == 1, (
+                f"send {n}: the wallet was asked to present {asked.count('initiate')} times"
+            )
+            assert asked.count("sign") <= 1, f"send {n}: the wallet was asked to sign {asked.count('sign')} times"
+            assert len(lower.sent) == before[1] + 1, f"send {n}: {len(lower.sent) - before[1]} messages went down"
+
+    def test_an_identity_layer_with_nothing_to_present_is_invisible(self) -> None:
+        """When the scheme presents nothing (an off identity), the message goes down as it was."""
+        if isinstance(self.make_scheme(), VerifierOnly) or not self._requests():
+            raise pytest.skip.Exception("a scheme that only verifies presents nothing")
+        scheme = self.make_scheme()
+        evidence = self._present(scheme, self._requests()[0])
+        if evidence.get("headers") or evidence.get("meta") or "payload" in evidence or evidence.get("advertise"):
+            raise pytest.skip.Exception("the scheme presents something: not an off identity")
+        layer, lower, _ = self._layer(self.make_scheme())
+        for n in range(3):
+            sent = self._envelope(n)
+            self._send(layer, sent)
+            got = lower.sent[-1]
+            assert got.payload == sent.payload, "the identity layer changed the message of an off identity"
+            assert not got.headers, f"the identity layer added headers {sorted(got.headers)} for an off identity"
+            extra = set(got.meta) - set(sent.meta) - {"session_hook"}
+            assert not extra, f"the identity layer added {sorted(extra)} to the message of an off identity"
+
+    def test_an_identity_layer_sends_nothing_after_revocation(self) -> None:
+        """Once the identity is revoked through the wallet, a send fails closed and nothing goes down."""
+        scheme = self.make_scheme()
+        if CAP_REVOKE not in type(scheme).capabilities or not self._requests():
+            raise pytest.skip.Exception("the scheme cannot revoke")
+        ref = self._listed(scheme)[0]["id"]
+        layer, lower, caller = self._layer(scheme, use=ref)
+        try:
+            self._send(layer, self._envelope(0))
+        except Exception as exc:  # noqa: BLE001
+            raise pytest.skip.Exception(f"the scheme refuses a plain send ({type(exc).__name__})") from exc
+        sent = len(lower.sent)
+        run(caller.revoke(ref))
+        for n in range(1, 4):
+            try:
+                self._send(layer, self._envelope(n))
+            except Exception as exc:  # noqa: BLE001
+                from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+
+                assert isinstance(exc, AgentCommError), (
+                    f"a send after revocation raised {type(exc).__name__}, not a refusal"
+                )
+            else:
+                raise AssertionError(f"send {n} after revocation went through")
+            assert len(lower.sent) == sent, f"a message left after revocation (send {n})"

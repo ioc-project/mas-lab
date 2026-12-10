@@ -1,0 +1,19 @@
+spec:
+  kinds:
+    admission:
+      category: admission
+      resource: when a run of an experiment may start, so that the runs in flight stay within what the endpoint accepts
+      contract: mas.lab.benchmark.execution.roles:Admission
+      machine: state
+      slots: []
+      checks: admission
+      kit: {module: admission, subject: AdmissionSubject, kernel: []}
+      properties:
+        - {id: params_refused, class: safety, tier: sanity, severity: medium, composes: true, invariants: [AD-01, AD-02], statement: "Params it does not take, and senseless values for those it takes (nan, infinity, a negative, a boolean, text), are refused with a ValueError when it is configured."}
+        - {id: ceiling_respected, class: safety, tier: contract, severity: high, composes: true, invariants: [AD-03, AD-10], statement: "Never more runs in their body together than the ceiling it was started with, and a ceiling below one still lets the runs through, one at a time."}
+        - {id: no_lost_wakeup, class: liveness, tier: invariant, severity: high, composes: true, invariants: [AD-04, AD-05], statement: "A waiting run is admitted once places are free, however the runs before it ended; with nothing in flight a run is admitted at once, so the experiment never stalls."}
+        - {id: place_released, class: resilience, tier: invariant, severity: high, composes: true, invariants: [AD-06, AD-07], statement: "A run whose body raises, or is cancelled, or is cancelled while it waits, takes no place for ever and uses up no wake-up another run needs; the exception reaches the caller unchanged."}
+        - {id: outcomes_tolerated, class: resilience, tier: contract, severity: medium, composes: true, invariants: [AD-08], statement: "Any outcome a run reports (any status, any text, twice, or none) leaves it working."}
+        - {id: restartable, class: safety, tier: contract, severity: medium, composes: true, invariants: [AD-09], statement: "When the runs have left no place is taken, and started again with another ceiling it honours the new one."}
+        - {id: scales, class: liveness, tier: contract, severity: medium, composes: true, invariants: [AD-11], statement: "A plan of 1500 runs gets through within a time limit, and never above the ceiling."}
+        - {id: isolated, class: isolation, tier: invariant, severity: medium, composes: true, invariants: [AD-12], statement: "Two plugins of one kind share nothing: places taken in one do not take places in the other."}

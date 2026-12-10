@@ -1,0 +1,20 @@
+spec:
+  kinds:
+    control_protocol:
+      category: control_protocol
+      resource: the wire on which an outside client drives a running agent system through its control object
+      contract: mas.runtime.boundary.control.contract:ControlContract
+      machine: function
+      slots: []
+      checks: control_protocol
+      kit: {module: control_protocol, subject: ControlProtocolSubject, kernel: [boundary/control]}
+      properties:
+        - {id: round_trip, class: safety, tier: contract, severity: medium, composes: true, invariants: [CP2-01, CP2-07], statement: "A call reaches the control object with the session and arguments as sent, and its answer comes back as plain JSON whatever the object returns."}
+        - {id: verbs_only, class: security, tier: sanity, severity: high, composes: true, invariants: [CP2-02], statement: "Only control verbs can be called; a private name, a dunder or an attribute is refused and the object untouched."}
+        - {id: token_gate, class: security, tier: sanity, severity: high, composes: true, invariants: [CP2-03], statement: "With an attach token, a missing or wrong one is refused before the control object is touched."}
+        - {id: typed_errors, class: safety, tier: contract, severity: low, composes: true, invariants: [CP2-04], statement: The control object's typed refusals come back typed; any other failure comes back as an error named by its type.}
+        - {id: hostile_input, class: resilience, tier: sanity, severity: medium, composes: true, invariants: [CP2-05], statement: A request it cannot read costs that connection and never the server.}
+        - {id: answers_matched, class: isolation, tier: invariant, severity: medium, composes: true, invariants: [CP2-06], statement: "Each answer is for its request, the id comes back, and callers at once never swap answers."}
+        - {id: lifecycle, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [CP2-08], statement: "Closing leaves no listener and no socket file, twice does no harm, and the server can start again."}
+        - {id: bad_setup, class: structure, tier: sanity, severity: low, composes: true, invariants: [CP2-09], statement: "A setup that cannot work, a unix path with a host or neither, is an error at construction."}
+        - {id: exchange_streaming, class: liveness, tier: composition, severity: medium, composes: true, invariants: [CP2-10], statement: "The exchange stream is the session's own and lives as long as its subscriber: driven with the real exchange hub over a unix socket, a wrong token is refused and subscribes nothing, a subscriber is sent the buffered records (marked replay) and then each new record of its session in order and no other session's, calls still work while a stream is open, and hanging up leaves no subscription on the hub."}

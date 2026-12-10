@@ -1,0 +1,53 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+#
+# Every registered plugin is checked against the invariants of its contract (testkit/) whenever the
+# code it runs on changes. A pull request certifies only the plugins its changed files can affect; a push to
+# main, a release tag and a manual run certify all of them, and the certificates a release ships come from that run.
+name: Plugin certificates
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "runtime/src/**"
+      - "library-*/src/**"
+      - "lab/components/*/src/**"
+      - "testkit/**"
+      - ".github/workflows/plugin-certificates.yml"
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  certify:
+    name: Certify every registered plugin
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-mas
+        with:
+          install-dev: "true"
+      - name: List the changed files
+        if: github.event_name == 'pull_request'
+        run: git diff --name-only "${{ github.event.pull_request.base.sha }}" HEAD > changed-files.txt
+      # Fails on a plugin that breaks an invariant of its contract and is not in known_findings.d/<kind>.yaml,
+      # and on a known finding that no longer fails (delete it from the file).
+      - name: Certify
+        run: task certify-all OUT=certificates ${{ github.event_name == 'pull_request' && 'CHANGED=changed-files.txt' || '' }}
+      - name: Testkit tests (every kit catches its broken plugins)
+        run: task verify-testkit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-certificates
+          path: certificates/
+          if-no-files-found: ignore
+          retention-days: 90

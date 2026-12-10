@@ -1,0 +1,25 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+spec:
+  kinds:
+    agent_loop:
+      category: agent_loop
+      resource: the seam between a task a host hands over and the loop that runs it (the kernel, or an external harness)
+      contract: mas.runtime.boundary.loop:AgentLoop
+      machine: function
+      slots: []
+      checks: agent_loop
+      kit: {module: agent_loop, subject: AgentLoopSubject, kernel: [boundary/loop.py]}
+      properties:
+        - {id: identity, class: structure, tier: sanity, severity: low, composes: true, invariants: [AL-01], statement: It has a hyphenated loop id that is its registered name.}
+        - {id: reply_shape, class: structure, tier: sanity, severity: low, composes: true, invariants: [AL-02], statement: A reply is a LoopReply with string text and context id and tuples of dicts for artifacts and events.}
+        - {id: faithful, class: safety, tier: contract, severity: medium, composes: true, invariants: [AL-03, AL-04], statement: "The task text reaches the harness whole, the reply comes back whole, and the conversation id is kept."}
+        - {id: stateless, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [AL-05], statement: "The loop keeps nothing between tasks, so a used loop answers as a fresh one."}
+        - {id: concurrent_tasks, class: isolation, tier: invariant, severity: medium, composes: true, invariants: [AL-06], statement: Tasks that run at once each get the reply of their own task.}
+        - {id: failure_is_loop_error, class: safety, tier: contract, severity: medium, composes: true, invariants: [AL-07], statement: When the harness fails the loop raises LoopError and nothing else.}
+        - {id: no_credential_in_error, class: security, tier: contract, severity: high, composes: true, invariants: [AL-08], statement: A failure does not carry the caller's headers or identity.}
+        - {id: close_safe, class: resilience, tier: invariant, severity: low, composes: true, invariants: [AL-09], statement: "close can be called before any task, after tasks and twice."}
+        - {id: bounded, class: liveness, tier: invariant, severity: high, composes: true, invariants: [AL-12], statement: "A harness that never answers, one that never stops writing and a task over the size cap each end in LoopError within the time the loop promises, twice in a row, and close then returns and leaves no process. Run for the loops that give a hostile build with small caps (the stdio harness; the a2a harness over a silent loopback peer for the hang case); a loop that gives none is not checked."}
+        - {id: process_released, class: resilience, tier: invariant, severity: medium, composes: true, invariants: [AL-10], statement: "After its tasks, a task that failed and close, a loop has left no process, child or zombie behind; checked over the process table with the registered stdio harness variants and a stub peer."}
+        - {id: governed_boundary, class: security, tier: composition, severity: high, composes: true, invariants: [AL-13], statement: "Under the host's governed wrapper (the real one, over the loop) a task that governance blocks, holds, retries, terminates, skips or fails on never reaches the loop, an allowed one does and is answered as by the loop alone; and the host's own builder (loop_from_spec) returns the loop only behind that wrapper, for loops that give a spec binding."}
+        - {id: environment_closed, class: security, tier: contract, severity: high, composes: true, invariants: [AL-11], statement: A harness starts with exactly the environment the loop was given and inherits nothing of the host's own; checked for the stdio harness over a harness that reports its environment.}

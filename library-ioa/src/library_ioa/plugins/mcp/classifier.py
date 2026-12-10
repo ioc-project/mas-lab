@@ -27,6 +27,10 @@ _MAPPED: tuple[str, ...] = ()
 class MCPTransportClassifier:
     protocol = "mcp"
     sdk_distribution = "mcp"
+    # Spans of calls the hooks already report: the classifier drops them, so a call gives one event.
+    hooked_spans = tuple(
+        {"name": f"{method} echo", "attributes": {"mcp.method.name": method}} for method in sorted(_HOOKED)
+    )
 
     def scope_names(self) -> tuple[str, ...]:
         return (SCOPE,)
