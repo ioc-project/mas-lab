@@ -4,7 +4,7 @@
   "title": "Run Info Artefact",
   "description": "Schema for run_info.json: which experiment row used which run-cache entry, and when. Written by the benchmark executor in each run folder (item{N}/r{K}/run_info.json), never in the shared cache entry, whose run.json says what was run.",
   "type": "object",
-  "required": ["run_hash", "experiment", "scenario", "item_id", "run_idx", "source", "status", "recorded_at"],
+  "required": ["run_hash", "experiment", "scenario", "item_id", "run_idx", "status", "recorded_at"],
   "additionalProperties": false,
   "properties": {
     "run_hash": {
@@ -31,11 +31,6 @@
       "type": "integer",
       "minimum": 0,
       "description": "0-based run index within the item (r{run_idx+1} folder name)."
-    },
-    "source": {
-      "type": "string",
-      "enum": ["live", "cached"],
-      "description": "live: this row ran the MAS and built the entry; cached: it reused the entry."
     },
     "status": {
       "type": "string",

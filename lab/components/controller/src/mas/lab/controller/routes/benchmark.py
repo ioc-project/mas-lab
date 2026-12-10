@@ -294,22 +294,26 @@ async def get_experiment_file(experiment_name: str, path: str):
 
 @router.delete("/api/experiments/{experiment_name}", tags=["Benchmark"])
 async def delete_experiment(experiment_name: str):
-    """Delete an experiment's results and clear the trace cache."""
+    """Delete an experiment's results and each trace-cache entry no other results folder uses."""
+    # Frozen runs (`mas-lab benchmark freeze`) and the cache entries they hold stay.
+    from mas.lab.benchmark.cache.refs import holds_frozen, remove_runs, run_dirs
+
     mas_lab_root = MAS_LAB_ROOT
     exp_dir = mas_lab_root / "labs" / experiment_name
     if not exp_dir.exists() or not exp_dir.is_dir():
         raise HTTPException(status_code=404, detail=f"Experiment '{experiment_name}' not found")
-
-    shutil.rmtree(exp_dir)
-
     cache_dir = mas_lab_root / "data" / "trace-cache"
-    cache_cleared = False
-    if cache_dir.exists():
-        shutil.rmtree(cache_dir)
-        cache_cleared = True
+    if holds_frozen(exp_dir, cache_dir):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Experiment '{experiment_name}' has frozen runs: run `mas-lab benchmark unfreeze` first",
+        )
+
+    removed = remove_runs(run_dirs(exp_dir), cache_dir)
+    shutil.rmtree(exp_dir)
 
     return {
         "deleted": experiment_name,
         "experiment_path": str(exp_dir),
-        "trace_cache_cleared": cache_cleared,
+        "trace_cache_entries_removed": len(removed),
     }

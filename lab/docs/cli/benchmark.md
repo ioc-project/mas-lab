@@ -24,6 +24,7 @@ mas-lab benchmark [COMMAND] [ARGS]...
 | `follow` | Progress while a run is active | [follow](benchmark-follow.md) |
 | `analyze` | Regenerate plots | [analyze](benchmark-analyze.md) |
 | `clean` | Remove run data | [clean](benchmark-clean.md) |
+| `freeze` / `unfreeze` | Keep runs as the good ones | [freeze](benchmark-freeze.md), [unfreeze](benchmark-unfreeze.md) |
 | `export` / `import` | Archive | [export](benchmark-export.md) |
 | `pipeline` | Standalone pipeline YAML | [pipeline](benchmark-pipeline.md) |
 | `step` | List / show / restart steps | [step](benchmark-step.md) |

@@ -243,6 +243,7 @@ nav:
           - Package docs: references/runtime.md
       - Lab:
           - Experiment: manifests/experiment.md
+          - How the run cache works: references/run-cache.md
           - Scenario generators: manifests/scenario-generator.md
           - Schedulers: manifests/scheduler.md
           - Executors: manifests/executor.md

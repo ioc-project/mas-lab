@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import logging
 import shutil
-from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Optional
@@ -63,7 +62,12 @@ def find_stale_scenario_dirs(
     output_dir: Path,
     active_scenario_ids: Iterable[str],
 ) -> list[Path]:
-    """Scenario folders under *output_dir* that are absent from the experiment YAML."""
+    """Scenario folders under *output_dir* that are absent from the experiment YAML.
+
+    A folder that holds a frozen run is never stale: frozen runs are kept.
+    """
+    from mas.lab.benchmark.cache.refs import holds_frozen
+
     active = set(active_scenario_ids)
     stale: list[Path] = []
     if not output_dir.is_dir():
@@ -75,81 +79,9 @@ def find_stale_scenario_dirs(
             continue
         if child.name in active:
             continue
-        if is_scenario_output_dir(child):
+        if is_scenario_output_dir(child) and not holds_frozen(child):
             stale.append(child)
     return stale
-
-
-def _run_refs(root: Path) -> dict[Path, str]:
-    """Map each run directory under *root* to the trace-cache hash it uses.
-
-    A run points at its cache entry by a ``.run_ref`` file or by a ``traces`` symlink into the
-    entry. Either one counts, once per run directory.
-    """
-    refs: dict[Path, str] = {}
-    root = root.expanduser().resolve()
-    if not root.is_dir():
-        return refs
-    for ref_file in root.rglob(".run_ref"):
-        try:
-            run_hash = ref_file.read_text(encoding="utf-8").strip()
-        except OSError:
-            continue
-        if run_hash:
-            refs[ref_file.parent.resolve()] = run_hash
-    for link in root.rglob("traces"):
-        if not link.is_symlink():
-            continue
-        try:
-            target = link.resolve()
-        except OSError:
-            continue
-        if target.name == "traces" and target.parent.name:
-            refs.setdefault(link.parent.resolve(), target.parent.name)
-    return refs
-
-
-def reference_roots(output_dir: Path) -> list[Path]:
-    """Every place a results folder that shares the trace cache can live.
-
-    The folder's siblings, the labs and runs roots of the workspace, and the folder itself. A cache
-    entry is only removed when none of them still points at it.
-    """
-    from mas.lab.paths import benchmark_search_roots
-
-    roots: list[Path] = []
-    for candidate in (output_dir.parent, output_dir, *benchmark_search_roots()):
-        resolved = candidate.expanduser().resolve()
-        if resolved not in roots:
-            roots.append(resolved)
-    return roots
-
-
-def collect_trace_cache_refs(search_roots: Iterable[Path]) -> Counter[str]:
-    """Count the runs under *search_roots* that point at each trace-cache hash.
-
-    Roots may overlap (a root inside another one); a run directory is counted once.
-    """
-    runs: dict[Path, str] = {}
-    for root in search_roots:
-        runs.update(_run_refs(root))
-    return Counter(runs.values())
-
-
-def hashes_orphaned_after_removal(
-    removed: Iterable[Path],
-    search_roots: Iterable[Path],
-) -> list[str]:
-    """Trace-cache hashes referenced only by runs under *removed* (scenario or run directories).
-
-    Call it BEFORE the directories are deleted: after that no reference is left to read.
-    """
-    all_refs = collect_trace_cache_refs(search_roots)
-    removed_runs: dict[Path, str] = {}
-    for directory in removed:
-        removed_runs.update(_run_refs(directory))
-    removed_refs = Counter(removed_runs.values())
-    return sorted(h for h, n in removed_refs.items() if all_refs.get(h, 0) == n)
 
 
 def clean_stale_scenarios(
@@ -160,9 +92,12 @@ def clean_stale_scenarios(
     trace_cache_dir: Optional[Path] = None,
     clean_trace_cache: bool = True,
     dry_run: bool = False,
-    search_roots: Optional[Iterable[Path]] = None,
 ) -> StaleCleanReport:
-    """Remove scenario output dirs no longer declared in the experiment YAML."""
+    """Remove scenario output dirs no longer declared in the experiment YAML.
+
+    With *clean_trace_cache*, a run-cache entry goes too once none of its refs is left.
+    """
+    from mas.lab.benchmark.cache.refs import remove_runs, run_dirs
     from mas.lab.benchmark.cli.common import _get_trace_cache_dir
 
     report = StaleCleanReport(dry_run=dry_run)
@@ -170,30 +105,19 @@ def clean_stale_scenarios(
     if not report.stale_scenario_dirs:
         return report
 
-    search = list(search_roots or reference_roots(output_dir))
-    orphaned = hashes_orphaned_after_removal(report.stale_scenario_dirs, search) if clean_trace_cache else []
-
+    runs = [run_dir for sc_dir in report.stale_scenario_dirs for run_dir in run_dirs(sc_dir)]
+    removed = remove_runs(runs, _get_trace_cache_dir(trace_cache_dir), entries=clean_trace_cache, dry_run=dry_run)
+    report.removed_trace_cache_hashes = [entry.name for entry in removed]
+    report.removed_scenario_dirs = list(report.stale_scenario_dirs)
     if dry_run:
-        report.removed_scenario_dirs = list(report.stale_scenario_dirs)
-        report.removed_trace_cache_hashes = orphaned
         return report
 
     for sc_dir in report.stale_scenario_dirs:
         shutil.rmtree(sc_dir)
-        report.removed_scenario_dirs.append(sc_dir)
 
     csv_path = output_dir / "results.csv"
     if csv_path.is_file():
         csv_path.unlink()
-
-    if clean_trace_cache and orphaned:
-        tc_root = _get_trace_cache_dir(trace_cache_dir)
-        for run_hash in orphaned:
-            tc_entry = tc_root / run_hash
-            if tc_entry.is_dir():
-                report.removed_trace_cache_hashes.append(run_hash)
-                shutil.rmtree(tc_entry)
-
     return report
 
 

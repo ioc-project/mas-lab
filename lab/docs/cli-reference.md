@@ -108,6 +108,7 @@ mas-lab benchmark run exp.yaml \
 | `mas-lab benchmark follow YAML` | Progress while a run is active |
 | `mas-lab benchmark analyze ID` | Regenerate plots from existing output |
 | `mas-lab benchmark clean …` | Remove run data |
+| `mas-lab benchmark freeze RESULTS_DIR` / `unfreeze RESULTS_DIR` | Keep runs as the good ones: never rerun, overwritten or cleaned |
 | `mas-lab benchmark export ID -o RUN.tar.gz` | Pack a run into a portable archive |
 | `mas-lab benchmark import RUN.tar.gz` | Restore a portable archive locally |
 | `mas-lab benchmark publish-hf RUN.tar.gz --repo-id ORG/REPO` | Upload an archive tarball to a Hugging Face dataset repo |

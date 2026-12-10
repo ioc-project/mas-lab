@@ -21,8 +21,8 @@ def clean_command(args) -> int:
     For each matched scenario directory under ``<output_dir>/<scenario>/``:
 
     * All ``item*/r*`` run directories (``run_info.json``, ``metrics.json``,
-      symlinked ``traces/``, ``.run_ref``) are removed.
-    * The corresponding global trace-cache entry (``trace_cache()/<hash>/``)
+      symlinked ``traces/``, ``.run_ref``) are removed, except frozen ones.
+    * Each run-cache entry (``trace_cache()/<hash>/``) left with no live ref
       is removed, unless ``--keep-traces`` is given.
 
     After the run dirs are gone, the next ``mas-lab benchmark run`` will
@@ -41,8 +41,6 @@ def clean_command(args) -> int:
     # Wipe ALL scenarios (full reset, keeps experiment dir)
     mas-lab benchmark clean labs/design-space.lab/01-design-patterns/experiment.yaml
     """
-    import shutil
-
     experiment_yaml = Path(args.experiment_yaml).resolve()
     dry_run: bool = args.dry_run
     keep_traces: bool = args.keep_traces
@@ -91,53 +89,31 @@ def clean_command(args) -> int:
         print("Nothing to clean.")
         return 0
 
+    from mas.lab.benchmark.cache.refs import entry_of, is_frozen, remove_runs
+
     tc_root = _get_trace_cache_dir()
-    from mas.lab.benchmark.stale_cleanup import hashes_orphaned_after_removal, reference_roots
-
-    search_roots = reference_roots(output_dir)
-
-    total_runs = 0
-    total_tc_entries = 0
-    pending_removals: list[tuple[Path, str | None]] = []
+    runs: list[Path] = []
 
     for sc_dir in scenario_dirs:
         print(f"\nScenario: {sc_dir.name}  ({sc_dir})")
-        run_dirs = sorted(sc_dir.glob("item*/r*"))
-
-        for run_dir in run_dirs:
-            if not run_dir.is_dir():
+        for run_dir in sorted(p for p in sc_dir.glob("item*/r*") if p.is_dir()):
+            if is_frozen(run_dir, tc_root):
+                print(f"  {run_dir.relative_to(output_dir)}  frozen, kept (mas-lab benchmark unfreeze to clean it)")
                 continue
-            total_runs += 1
+            entry = entry_of(run_dir, tc_root)
+            print(f"  {run_dir.relative_to(output_dir)}  hash={entry.name if entry else '(none)'}")
+            runs.append(run_dir)
 
-            tc_hash: str | None = None
-            run_ref = run_dir / ".run_ref"
-            if run_ref.exists():
-                tc_hash = run_ref.read_text().strip()
-
-            print(f"  {run_dir.relative_to(output_dir)}  hash={tc_hash or '(none)'}")
-            pending_removals.append((run_dir, tc_hash))
-
-    # Decide which cache entries nobody else references BEFORE any run directory is deleted:
-    # afterwards there is no reference left to read, and the answer would be wrong.
-    orphaned: list[str] = []
-    if not keep_traces:
-        orphaned = hashes_orphaned_after_removal([run_dir for run_dir, _ in pending_removals], search_roots)
-
+    # An entry goes with the last of its refs (run folders here or in any other results folder).
+    removed = remove_runs(runs, tc_root, entries=not keep_traces, dry_run=dry_run)
+    for entry in removed:
+        print(f"    trace-cache: {entry}")
+    total_runs, total_tc_entries = len(runs), len(removed)
     if not dry_run:
-        for run_dir, _ in pending_removals:
-            shutil.rmtree(run_dir)
         for sc_dir in scenario_dirs:
             for item_dir in sorted(sc_dir.glob("item*")):
                 if item_dir.is_dir() and not any(item_dir.iterdir()):
                     item_dir.rmdir()
-
-    for tc_hash in orphaned:
-        tc_entry = tc_root / tc_hash
-        if tc_entry.exists():
-            total_tc_entries += 1
-            print(f"    trace-cache: {tc_entry}")
-            if not dry_run:
-                shutil.rmtree(tc_entry)
 
     # results.csv is stale once runs are gone — remove it so it gets regenerated
     csv_path = output_dir / "results.csv"

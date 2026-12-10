@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import logging
-import os
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -427,36 +426,6 @@ def run_identity(
     }
 
 
-def link_trace_to_cache_entry(
-    run_output_dir: Path,
-    global_run_dir: Path,
-    run_hash: str,
-) -> None:
-    """Create a symlink ``run_output_dir/traces → global_run_dir/traces``.
-
-    Falls back to a ``.run_ref`` file (containing the hash) on systems where
-    cross-device symlinks are not supported.
-    """
-    global_traces = global_run_dir / "traces"
-    global_traces.mkdir(parents=True, exist_ok=True)
-
-    traces_link = run_output_dir / "traces"
-    if traces_link.is_symlink():
-        if traces_link.resolve() == global_traces.resolve():
-            return  # already linked correctly
-        traces_link.unlink()
-    elif traces_link.exists() and not traces_link.is_symlink():
-        # Real directory — already populated by a non-cached run; leave it.
-        (run_output_dir / ".run_ref").write_text(run_hash + "\n")
-        return
-
-    try:
-        traces_link.symlink_to(os.path.relpath(global_traces.resolve(), run_output_dir.resolve()))
-    except OSError:
-        logger.debug("symlink to trace cache failed; using .run_ref pointer", exc_info=True)
-    (run_output_dir / ".run_ref").write_text(run_hash + "\n")
-
-
 def _first_user_prompt_text(user: Any) -> str:
     """Extract the lead prompt string from a run-input ``inputs.user`` value.
 
@@ -486,10 +455,13 @@ def write_cache_inputs(
     """Write what was run into the cache entry a live run builds (``run.json``, ``inputs.json``).
 
     Static: the same for every experiment that reuses the entry (the inputs, the model, the seed, the
-    MAS app, manifest and overlay). Which experiment, scenario or run used the entry, and when, goes
+    MAS app, manifest and overlay, and the MAS Lab version that built it, see
+    :mod:`~mas.lab.benchmark.cache.version`). Which experiment, scenario or run used the entry, and when, goes
     in the run folder (:func:`write_run_info`), not here: several experiments can share one entry.
     """
     import json
+
+    from mas.lab.benchmark.cache.version import mas_lab_build
 
     _llm = flavour_info.get("llm") if isinstance(flavour_info.get("llm"), dict) else {}
     prov: dict[str, Any] = {
@@ -501,6 +473,7 @@ def write_cache_inputs(
         "api_base": _llm.get("api_base", flavour_info.get("api_base", "")),
         "prompt": _first_user_prompt_text(run_input.get("inputs", {}).get("user")),
         "model_seed": model_seed,
+        **mas_lab_build(),
     }
     if mas:
         prov["mas"] = {k: v for k, v in mas.items() if v}
@@ -548,15 +521,15 @@ def write_run_info(
     item_id: Any,
     run_idx: int,
     *,
-    source: str,
     status: str,
     elapsed_ms: float = 0.0,
 ) -> None:
     """Write ``run_info.json`` in the run folder: which experiment row used which cache entry, and when.
 
     Dynamic, per experiment: it never goes in the shared cache entry, whose ``run.json`` says what was
-    run. ``source`` is ``live`` (this row ran the MAS) or ``cached`` (it reused the entry); ``status``
-    is the outcome the row reports; ``elapsed_ms`` how long the MAS took when the entry was built.
+    run. Whether this row built the entry or reused it does not matter: every run folder that points at
+    an entry is one of its refs (:mod:`~mas.lab.benchmark.cache.refs`). ``status`` is the outcome the row
+    reports; ``elapsed_ms`` how long the MAS took when the entry was built.
     """
     import json
 
@@ -566,7 +539,6 @@ def write_run_info(
         "scenario": scenario_id,
         "item_id": str(item_id),
         "run_idx": run_idx,
-        "source": source,
         "status": status,
         "elapsed_ms": round(float(elapsed_ms), 1),
         "recorded_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),

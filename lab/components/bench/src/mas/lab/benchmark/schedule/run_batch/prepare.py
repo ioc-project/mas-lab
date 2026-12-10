@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json as _json
 import logging
-import shutil as _shutil
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -115,13 +114,14 @@ def setup_output_dir(
     logger.info("Benchmark: %s", recorded_path(output_dir))
 
     if force:
+        from mas.lab.benchmark.cache.refs import remove_unfrozen
+        from mas.lab.benchmark.cache.trace_store import get_trace_cache_dir
+
+        _cache = get_trace_cache_dir(explicit=loaded.trace_cache_dir)  # frozen runs are refs in their entries
         for _child in output_dir.iterdir():
             if _child.name in ("metadata.yaml", ".cache", "_repro"):
                 continue
-            if _child.is_dir():
-                _shutil.rmtree(_child)
-            else:
-                _child.unlink()
+            remove_unfrozen(_child, _cache)  # frozen run folders stay
         logger.info("--force: cleaned %s", output_dir)
 
     return output_dir, csv_path, _mas_meta
