@@ -5,11 +5,15 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Awaitable, Callable
 
 from mas.lab.benchmark.execution.completeness import invoke_is_complete
 from mas.lab.benchmark.execution.retry import runner_outcome
 from mas.lab.benchmark.execution.roles import AttemptResult, NoParams
+
+RUNNER_GRACE_S = 5.0
+"""How long past its deadline the runner may take to unwind and report its own error."""
 
 
 class NativeExecutor(NoParams):
@@ -22,7 +26,7 @@ class NativeExecutor(NoParams):
 
     async def attempt(
         self,
-        do_run: Callable[[], dict],
+        do_run: Callable[[float], dict],
         *,
         before_attempt: Callable[[], Awaitable[None]] | None = None,
     ) -> AttemptResult:
@@ -33,8 +37,10 @@ class NativeExecutor(NoParams):
                 # The MAS never starts on unprepared state, and a retry would not repair it.
                 return AttemptResult({}, "error", str(exc), "", fatal=True)
         limit = float(self.timeout_s)
+        deadline = time.monotonic() + limit  # the one deadline: the runner stops its turns at it
         try:
-            result = await asyncio.wait_for(asyncio.to_thread(do_run), timeout=limit)
+            # The runner ends itself at the deadline and says why; only a thread stuck past the grace is abandoned.
+            result = await asyncio.wait_for(asyncio.to_thread(do_run, deadline), timeout=limit + RUNNER_GRACE_S)
         except TimeoutError:
             return AttemptResult(
                 {},

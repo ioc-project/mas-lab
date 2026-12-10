@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import asyncio
 
-from mas.ctl.executor.stacks import ChainHandles
+import pytest
+from mas.ctl.executor.stacks import ChainHandles, bind_drain_timeout, reset_drain_timeout
 from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
+from mas.runtime.boundary.agentcomm.protocol import AgentCommError
 
 
 def _turn(log: list[tuple[str, str]]):
@@ -64,7 +66,7 @@ def test_drain_waits_for_every_busy_host_and_repeats_until_all_are_quiet() -> No
         def async_idle(self) -> bool:
             return self.busy_for <= 0
 
-        def wait_quiet(self) -> None:
+        def wait_quiet(self, timeout_s: float) -> None:
             self.waited += 1
             self.busy_for -= 1
 
@@ -82,3 +84,41 @@ def test_a_session_with_no_turn_yet_has_no_inbox_to_hand_out() -> None:
     handles.run_turn = _turn([])
     handles.session_id = "s1"
     assert handles.host_of("a") is handles.hosts["a"]
+
+
+def test_the_run_sets_the_drain_timeout_and_one_inbox_may_use_all_of_it() -> None:
+    class Slow:
+        given: list[float] = []
+
+        def async_idle(self) -> bool:
+            return True
+
+        def wait_quiet(self, timeout_s: float) -> None:
+            self.given.append(timeout_s)
+
+    assert ChainHandles().turn_wait_s == 120.0
+    token = bind_drain_timeout(600)
+    try:
+        handles = ChainHandles()
+    finally:
+        reset_drain_timeout(token)
+    assert handles.turn_wait_s == 600.0
+    assert handles.turn_lock("a").wait_s == 600.0
+    host = Slow()
+    handles.hosts["a"] = host
+    handles.drain()
+    assert host.given and host.given[0] > 590  # not capped at a fixed per-agent wait
+
+
+def test_drain_fails_once_the_run_budget_is_spent() -> None:
+    class Stuck:
+        def async_idle(self) -> bool:
+            return False
+
+        def wait_quiet(self, timeout_s: float) -> None:
+            assert timeout_s <= 0.05
+
+    handles = ChainHandles(turn_wait_s=0.05)
+    handles.hosts["a"] = Stuck()
+    with pytest.raises(AgentCommError, match="did not drain"):
+        handles.drain()

@@ -379,6 +379,10 @@ class ExperimentExecutorSpec:
     timeout: int = 300
     """Per-run timeout in seconds (in-process attempt and worker pool)."""
 
+    drain_timeout: Optional[int] = None
+    """Seconds a run waits for its inboxes to empty after the answer (and a request for a busy agent).
+    ``None`` uses ``timeout``."""
+
     runner: str = DEFAULT_LAB_RUNNER_ID
     """Application runner registry id. Not the executor plugin id."""
 
@@ -404,10 +408,14 @@ class ExperimentExecutorSpec:
         timeout_raw = 300 if normalized.get("timeout") is None else normalized["timeout"]
         if isinstance(timeout_raw, bool) or not isinstance(timeout_raw, int) or timeout_raw < 1:
             raise ValueError(f"executor.timeout must be an integer >= 1, got {timeout_raw!r}")
+        drain_raw = normalized.get("drain_timeout")
+        if drain_raw is not None and (isinstance(drain_raw, bool) or not isinstance(drain_raw, int) or drain_raw < 1):
+            raise ValueError(f"executor.drain_timeout must be an integer >= 1, got {drain_raw!r}")
         return cls(
             plugin=plugin,
             params=params,
             timeout=timeout_raw,
+            drain_timeout=drain_raw,
             runner=str(normalized.get("runner") or DEFAULT_LAB_RUNNER_ID),
             reset_state=bool(normalized.get("reset_state", False)),
             worker_processes=validate_worker_processes(normalized.get("worker_processes", 1)),

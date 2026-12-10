@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -29,7 +30,7 @@ from mas.ctl.executor.mas_session import (
     resolve_entry_pattern_plugin_id,
     wire_peer_delegation,
 )
-from mas.ctl.executor.stacks import ChainHandles, ChainStartError
+from mas.ctl.executor.stacks import ChainHandles, ChainStartError, bind_drain_timeout, reset_drain_timeout
 from mas.ctl.executor.subagent_spawner import wire_subagent_spawning
 from mas.ctl.infra.bind import BindError, bind_session, flavour_spec_of
 from mas.ctl.infra.identities import agency_ids, declared_entry_id
@@ -312,6 +313,7 @@ class MasBenchRunner:
 
         _cache_token = bind_batch_cache(batch_cache) if batch_cache is not None else None
         _seed_token = bind_run_seed(kwargs.get("model_seed"))
+        _drain_token = bind_drain_timeout(kwargs.get("drain_timeout"))
         try:
             try:
                 resolved = self._resolve_target(
@@ -380,11 +382,13 @@ class MasBenchRunner:
                     turn_guard=resolved.turn_guard,
                     turn_end_inbox=resolved.turn_end_inbox,
                     chains=resolved.chains,
+                    run_deadline=kwargs.get("run_deadline"),
                 )
             finally:
                 resolved.chains.close()
             return self._with_bench_metadata(result, run_seed=run_seed)
         finally:
+            reset_drain_timeout(_drain_token)
             reset_run_seed(_seed_token)
             if _cache_token is not None:
                 reset_batch_cache(_cache_token)
@@ -842,7 +846,10 @@ class MasBenchRunner:
         turn_guard: Any = None,
         turn_end_inbox: Any = None,
         chains: ChainHandles | None = None,
+        run_deadline: float | None = None,
     ) -> RunResult:
+        """``run_deadline`` (``time.monotonic()``): when the attempt's ``executor.timeout`` ends. Each turn and the
+        inbox drain get only the time left; at the deadline the running turn is cancelled and the run is an error."""
         from mas.ctl.session.observability import setup_observability
         from mas.ctl.ui.stdout import StdoutConversationDisplay
 
@@ -890,20 +897,32 @@ class MasBenchRunner:
         contents = list(turns) if turns is not None else list(queries)
         if len(contents) < len(queries):
             contents.extend(queries[len(contents) :])
+
+        def left() -> float | None:
+            return None if run_deadline is None else run_deadline - time.monotonic()
+
+        outcome = ("success", "")  # how the run ends, as the trace's end event says it
         try:
             try:
                 results = [
-                    controller.run_turn(q, content=content if content != q else None)
+                    controller.run_turn(q, content=content if content != q else None, timeout_s=left())
                     for q, content in zip(queries, contents, strict=False)
                 ]
                 if chains is not None:
-                    chains.drain()  # an async inbox may still hold work when the entry has answered
+                    chains.drain(timeout_s=left())  # an async inbox may still hold work when the entry has answered
+            except Exception as exc:
+                if run_deadline is None or time.monotonic() < run_deadline:
+                    outcome = ("error", str(exc))
+                    raise
+                # the finally blocks cancel what still runs: the turn's loop, then the inboxes (``chains.close``)
+                outcome = ("timeout", "run reached its executor.timeout")
+                return RunResult(content="", status="error", error=outcome[1])
             finally:
-                close_observability(controller)
+                close_observability(controller, *outcome)
                 for recorder in scoped_recorders:
-                    recorder.close()
+                    recorder.close(*outcome)
                 if obs_pipeline is not None:
-                    obs_pipeline.close()
+                    obs_pipeline.close(*outcome)
                 ensure_live_otel_span_files(events_path, obs_cfg)
 
             if checkpoint_save and store is not None:
@@ -916,6 +935,7 @@ class MasBenchRunner:
             instance.stop()
 
         text = run_answer(results[-1].text if results else "", chains)
+        error = run_failure(chains)
 
         meta: dict[str, Any] = {"run_seed": run_seed, "turns": len(queries)}
         if topology:
@@ -923,7 +943,8 @@ class MasBenchRunner:
 
         return RunResult(
             content=text,
-            status="ok",
+            status="error" if error else "ok",
+            error=error or None,
             artifacts=_events_artifacts(events_path, config, spec_path),
             metadata={**meta, "session_id": managed_session.session_id},
         )
@@ -933,6 +954,12 @@ def run_answer(last_text: str, chains: ChainHandles | None) -> str:
     """What ``reply`` told the user, in order (``mas-ctl run-mas`` prints the same), else the last turn's text."""
     said = [text for to, _sender, text in chains.answers if to == "user"] if chains is not None else []
     return "\n\n".join(said) if said else last_text
+
+
+def run_failure(chains: ChainHandles | None) -> str:
+    """Why the run failed, or ``""``: a user was told that a turn failed (a ``turn_end`` ``error`` action)."""
+    told = [text for to, _sender, text in chains.mailbox.failures if to == "user"] if chains is not None else []
+    return told[-1] if told else ""
 
 
 def select_mas_runner(*, runtime_id: str | None = None) -> MasBenchRunner:

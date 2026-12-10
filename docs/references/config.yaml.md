@@ -73,6 +73,7 @@ The `mas_ctl.trace*` keys, and the rest of the `mas_ctl` map used by chat and ru
 | `runtime_id` | string | none | Kernel or runtime id override |
 | `runtime_profile` | string | none | Path to a runtime-profile manifest |
 | `cache` | `read-only` | not set | `read-only` answers from the recorded answers only: no model call, no cache write, no API key, like `--cache-read-only`. Not set: call the model, replaying a recorded answer first. `--cache-write` on the command line overrides it. |
+| `drain_timeout` | number | `120` | `run-mas`: seconds the run waits for its agents' inboxes to empty after the answer, and a request waits for a busy agent's turn. Past it the run fails with `inbox did not drain`. A lab run uses `executor.drain_timeout` instead. |
 | `trace` | `off` · `summary` · `full` or bool | `off` | Human exchange log on **stderr**. `true` means `summary`. `full` dumps payloads. Color is **not** implied. |
 | `trace_timestamps` | bool | `true` when tracing | UTC time and elapsed time on each exchange |
 | `trace_color` | bool | `false` | ANSI color. Opt-in. Same as `--trace-color`. |

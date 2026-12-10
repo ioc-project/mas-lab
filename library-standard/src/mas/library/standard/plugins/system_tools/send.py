@@ -19,7 +19,14 @@ from mas.library.standard.lib.comm.group_send import GroupSend
 from mas.library.standard.lib.comm.headers import merge_headers
 from mas.library.standard.lib.comm.payload import intents_honoured_by
 from mas.library.standard.lib.comm.send_async import asend_via
-from mas.library.standard.lib.comm.turn_end import END_HEADER, check_end, current_turn_id, note_end
+from mas.library.standard.lib.comm.turn_end import (
+    BOUND_HEADER,
+    END_HEADER,
+    TURN_ERROR_HEADER,
+    check_end,
+    current_turn_id,
+    note_end,
+)
 from mas.library.standard.lib.stack.layer import LinkIdentity
 from mas.library.standard.plugins.send_api.builtin import (
     USER_ADDRESS,
@@ -168,7 +175,8 @@ class SendTool:
         self._descriptions: dict[str, str] = {}
         self.live: Callable[[], Mapping[str, str]] | None = None  # live subagent ids -> description, set by the host
         self.live_groups: Callable[[], Mapping[str, Sequence[str]]] | None = None  # group -> live subagent ids
-        self.answers: Callable[[str, str, str], None] | None = None  # (to, sender, text) put in the run's user mailbox
+        # (to, sender, text, failed=) put in the run's user mailbox; ``failed``: it tells of a turn that failed
+        self.answers: Callable[..., None] | None = None
         self._accepted: WeakKeyDictionary[Any, dict[str, frozenset[str]]] = WeakKeyDictionary()
         self._groups = GroupSend()
 
@@ -445,7 +453,9 @@ class SendTool:
         if is_user_address(target):
             if self.answers is None:
                 return "[send] there is no user mailbox in this run"
-            self.answers(target, view.agent_id, message)
+            marks = headers or {}  # a request at its bound is how a ring ends: not a failure of the run
+            failed = TURN_ERROR_HEADER in marks and BOUND_HEADER not in marks
+            self.answers(target, view.agent_id, message, failed=failed)
             return "delivered"
         fallback = (view.manifest or {}).get("spec") if view.manifest else None
         spec = current_spec_for_advertise(ctx, fallback if isinstance(fallback, dict) else None)

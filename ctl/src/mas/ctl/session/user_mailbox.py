@@ -18,11 +18,14 @@ class UserMailbox:
         """``limit``: keep only the newest entries nobody listened for (a server that runs for long); none: keep all."""
         self.limit = limit
         self.answers: list[tuple[str, str, str]] = []  # (to, agent, text) nobody was listening for, in order
+        self.failures: list[tuple[str, str, str]] = []  # (to, agent, text) of what told a user that a turn failed
         self._guard = threading.Lock()
         self._listeners: dict[str, list[Callable[[str], None]]] = {}
 
-    def say(self, to: str, agent: str, text: str) -> None:
+    def say(self, to: str, agent: str, text: str, *, failed: bool = False) -> None:
         with self._guard:
+            if failed:
+                self.failures.append((str(to), str(agent), str(text)))
             listeners = self._listeners.get(str(to))
             listener = listeners[-1] if listeners else None
             if listener is None:

@@ -235,7 +235,7 @@ async def test_a_send_to_the_user_lands_in_the_run_mailbox_or_is_refused_without
     ctx = _ctx()
     assert "no user mailbox" in await tool.asend("user", "hi", ctx=ctx)
     said: list[tuple[str, str, str]] = []
-    tool.answers = lambda to, sender, text: said.append((to, sender, text))
+    tool.answers = lambda to, sender, text, **_: said.append((to, sender, text))
     assert await tool.asend("user", "hi", ctx=ctx) == "delivered"
     assert said == [("user", "boss", "hi")]
 
@@ -246,7 +246,7 @@ async def test_a_reply_goes_to_whoever_sent_the_message_and_a_send_over_one_addr
     workers = _Workers()
     tool = _tool(workers)
     said: list[tuple[str, str, str]] = []
-    tool.answers = lambda to, sender, text: said.append((to, sender, text))
+    tool.answers = lambda to, sender, text, **_: said.append((to, sender, text))
     tool.configure(
         comm=LocalAgentComm(workers),
         routes=None,

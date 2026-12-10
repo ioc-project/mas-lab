@@ -45,6 +45,7 @@ class Wallet(MockScripted):
         self.facts = dict(facts or {})
         self.facts_by_id = {k: dict(v) for k, v in (facts_by_id or {}).items()}
         self.delay, self.error, self.ids, self.calls = delay, error, ids, 0
+        self.refs: list[str] = []  # the identity each describe asked for
         self.status = "active"  # what the wallet lists for every identity; a test sets it to say it was revoked
 
     def identities(self) -> list[IdentityInfo]:
@@ -52,6 +53,7 @@ class Wallet(MockScripted):
 
     async def describe(self, ref: str) -> PublicView:
         self.calls += 1
+        self.refs.append(ref)
         if self.delay:
             await asyncio.sleep(self.delay)
         if self.error is not None:
@@ -124,7 +126,8 @@ def test_a_wallet_covers_a_requirement_when_any_one_of_its_identities_does() -> 
     gate, *_ = rig(wallet, refresh_after_s=0)
     warm(gate)
     assert decide(gate)[0] is GovDecision.ALLOW
-    assert wallet.calls == 2
+    gate.settle()  # the decision starts a refresh in a worker thread; wait for it before reading the wallet
+    assert set(wallet.refs) == {"low", "high"}
 
 
 def test_a_requirement_can_name_one_identity_of_the_wallet() -> None:
@@ -134,7 +137,8 @@ def test_a_requirement_can_name_one_identity_of_the_wallet() -> None:
     gate, *_ = rig(wallet, req, refresh_after_s=0)
     warm(gate)
     assert decide(gate)[2] == "scope_uncovered:group"
-    assert wallet.calls == 1
+    gate.settle()  # the decision starts a refresh in a worker thread; wait for it before reading the wallet
+    assert set(wallet.refs) == {"low"}  # the one identity the requirement names, never "high"
 
 
 def test_no_identity_when_the_agent_holds_no_wallet_for_the_record() -> None:

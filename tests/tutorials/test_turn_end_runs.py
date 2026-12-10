@@ -118,7 +118,8 @@ def test_in_pass_mode_every_send_is_the_termination(tmp_path: Path) -> None:
     assert turns == ["a", "c"]
 
 
-def test_a_second_termination_and_any_send_after_it_are_refused(tmp_path: Path) -> None:
+def test_a_turn_that_passed_its_token_makes_no_more_model_calls(tmp_path: Path) -> None:
+    """Kills: the model called again after the send that ended its turn (db ran query_db twice after it)."""
     _three(tmp_path, FIXED + SEND)
     plan = [
         ("send", {"to": "c", "message": "yours", "end": True}),
@@ -128,7 +129,7 @@ def test_a_second_termination_and_any_send_after_it_are_refused(tmp_path: Path) 
     done, turns, results = _run(tmp_path, {"a": plan})
     assert done.returncode == 0, done.stderr
     assert turns == ["a", "c"]
-    assert all("already ended" in r for r in results["a"][1:])
+    assert "a" not in results  # a's model never saw the result of its send: it was not called again
 
 
 def test_reply_is_a_termination_by_nature(tmp_path: Path) -> None:

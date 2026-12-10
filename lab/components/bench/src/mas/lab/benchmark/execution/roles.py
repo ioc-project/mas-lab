@@ -109,7 +109,7 @@ class Executor(Protocol):
 
     async def attempt(
         self,
-        do_run: Callable[[], dict],
+        do_run: Callable[[float], dict],
         *,
         before_attempt: Callable[[], Awaitable[None]] | None = None,
     ) -> AttemptResult: ...

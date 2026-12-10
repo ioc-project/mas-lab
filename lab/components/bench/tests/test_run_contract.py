@@ -485,7 +485,7 @@ async def _one_attempt(before: int):
     retrier = resolve_role_plugin("retrier", "native")
     retrier.validate_params({"max_attempts": 2, "backoff_s": 0})
     return await run_with_retrier(
-        resolve_executor("native"), retrier, lambda: {"status": "ok", "content": "x"}, attempts_before=before
+        resolve_executor("native"), retrier, lambda _d: {"status": "ok", "content": "x"}, attempts_before=before
     )
 
 

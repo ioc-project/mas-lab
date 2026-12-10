@@ -30,9 +30,11 @@ from mas.library.standard.lib.comm.message import bound_envelope
 from mas.library.standard.lib.comm.payload import MAX_MESSAGE_SIZE
 from mas.library.standard.lib.comm.turn_end import (
     _TURN,
+    BOUND_HEADER,
     REPLY,
     SENT,
     TURN_ERROR_HEADER,
+    BoundReached,
     TurnLog,
     answers_user,
     check_end,
@@ -598,21 +600,26 @@ class ReceiveHost(Stateful):
                 return False
         return self.counts.pending == 0
 
-    def wait_quiet(self) -> bool:
-        """Drain ``inbox``/``hybrid`` workers: return when every worker is idle and nothing is pending.
+    def wait_quiet(self, timeout_s: float | None = None) -> bool:
+        """Drain ``inbox``/``hybrid`` workers for up to ``timeout_s`` (the caller's run budget).
 
-        There is no time limit; the run's own timeout bounds a run that never goes idle.
-        On-delegation leftover inform does not hold the run."""
+        Without a time, wait until every worker is idle (the run's own timeout bounds a run that never goes idle).
+        With a time, raise ``AgentCommError`` when the workers are not idle by then.
+        On-delegation leftover inform does not hold the run.
+        """
         if not self._async_agents():
             if self.quiet():
                 self._mark_quiet()
             self.raise_unrecovered()
             return True
-        while not self._async_idle():
+        deadline = float("inf") if timeout_s is None else time.monotonic() + max(0.0, float(timeout_s))
+        while time.monotonic() < deadline:
+            if self._async_idle():
+                self._mark_quiet()
+                self.raise_unrecovered()
+                return True
             time.sleep(0.05)
-        self._mark_quiet()
-        self.raise_unrecovered()
-        return True
+        raise AgentCommError("inbox did not drain")
 
     def raise_unrecovered(self) -> None:
         """A failed inbox turn nobody recovered from (no later turn of that agent worked) fails the run."""
@@ -883,14 +890,15 @@ class ReceiveHost(Stateful):
             while not self._stop.is_set() and await asyncio.to_thread(self._serve_one, key, plugin):
                 pass
 
-    def _serve_one(self, key: tuple[str, str], plugin: ReceiveApi) -> bool:
-        """Run one batch for ``key`` if the plugin says so. False when there is nothing more to do now."""
+    def _serve_one(self, key: tuple[str, str], plugin: ReceiveApi, *, waited: bool = False) -> bool:
+        """Run one batch for ``key`` if the plugin says so, or, ``waited``, because it waited for the agent's turn.
+        False when there is nothing more to do now."""
         agent_id, session = key
         if (*key, "") in self._inflight:
             return False
         view = self.view(agent_id, session)
         agent = AgentView(status="idle", turn_count=self._turns.get(key, 0))
-        if not view.pending or not plugin.activate(view, agent):
+        if not view.pending or not (waited or plugin.activate(view, agent)):
             return False
         want: set[str] = set()
         for item in plugin.take(view):
@@ -925,7 +933,7 @@ class ReceiveHost(Stateful):
                 return True
             self._event("take", batch[0])
             lead = batch[0]
-            token = _CALLER_LOOP.set(self._worker_loop)
+            token = _CALLER_LOOP.set(self._worker_loop or _CALLER_LOOP.get())
             try:
                 with (
                     bound_envelope(lead),
@@ -1032,7 +1040,7 @@ class ReceiveHost(Stateful):
         failure: Exception | None = None
         if stop is not None:
             self._event_turn(key, tid, stop.reason)
-            failure = AgentCommError(f"the request reached its bound ({stop.reason}); the last message was: {text}")
+            failure = BoundReached(f"the request reached its bound ({stop.reason}); the last message was: {text}")
         return self._finish(key, log, lambda: "" if failure is not None else run(text), failure)
 
     def _finish(self, key: tuple[str, str], log: TurnLog, run: Callable[[], Any], failure: Exception | None) -> Any:
@@ -1050,6 +1058,12 @@ class ReceiveHost(Stateful):
                 with self._lock:
                     self._paused[key] = (log, inbound_send())
                 return result
+            if failure is not None and log.sent:  # the termination stands: what failed after it is only recorded
+                logger.info("turn_end.after_end turn=%s error=%s", log.tid, failure)
+                self.events.append(
+                    InboxEvent("turn_end.after_end", id=log.tid, session=key[1], sender=key[0], reason=str(failure))
+                )
+                failure = None
             outcome = (
                 ERROR
                 if failure
@@ -1130,6 +1144,8 @@ class ReceiveHost(Stateful):
             made = None
         if made is not None and call is not None:
             headers = {TURN_ERROR_HEADER: key[0]} if failure is not None else None
+            if headers is not None and isinstance(failure, BoundReached):
+                headers[BOUND_HEADER] = key[0]
             body = f"{key[0]} failed: {failure}" if failure is not None else text
             self._check_sent(self._wait(call(made.name, {"message": body, **made.args}, headers)))
         elif failure is not None:
@@ -1177,12 +1193,29 @@ class ReceiveHost(Stateful):
             while len(self.ingress) > REQUEST_LIMIT:
                 self.ingress.pop(next(iter(self.ingress)))
         token = _CALLER_LOOP.set(loop)
+        self._enter(key)  # the agent is busy: a message for it waits in its queue and runs after this turn
         try:
             headers = merge_headers({"traceparent": traceparent})
-            with self.mailbox.lock(key[1], key[0]), _bound_validated(headers):
+            # an agent with a turn_end runs one turn at a time with its inbox turns (I1), as before
+            lock = self.mailbox.lock(key[1], key[0]) if key[0] in self._turn_ends else nullcontext()
+            with lock, _bound_validated(headers):
                 return self._run_turn(key, run, text, delegated=False, headers=headers)
         finally:
-            _CALLER_LOOP.reset(token)
+            self._leave(key)
+            try:
+                self._serve_waiting(key)
+            finally:
+                _CALLER_LOOP.reset(token)
+
+    def _serve_waiting(self, key: tuple[str, str]) -> None:
+        """Run what waited in the queue of ``key`` while its turn ran: its worker does, or this thread when the
+        agent's receive API has none (``on-delegation``), one turn per batch until the queue is empty."""
+        plugin = self.plugin_for(key[0])
+        if _wakes_on_enqueue(plugin):
+            self._wake(*key)
+            return
+        while self._serve_one(key, plugin, waited=True):
+            pass
 
     def _enter(self, key: tuple[str, str], context: str = "") -> None:
         with self._lock:

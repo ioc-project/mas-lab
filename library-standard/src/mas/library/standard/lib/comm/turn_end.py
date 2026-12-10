@@ -26,7 +26,15 @@ SENT = "send"
 RECEIVE_API = {"type": "inbox", "params": {"merge": "per_message"}}
 
 END_HEADER = "x-mas-end"  # on a send that is the turn's termination
+PASSED = "The turn ended with its send: it passed its token."  # its answer: a model loop stops at its termination
 TURN_ERROR_HEADER = "x-mas-turn-error"  # on the message a default action sends for a turn that failed: the agent
+# beside it when the request reached its bound: how a ring ends, so a user told of it is not told of a failure
+BOUND_HEADER = "x-mas-turn-bound"
+
+
+class BoundReached(AgentCommError):
+    """The request reached its bound: its turn starts no run and goes the error path."""
+
 
 Sent = tuple[str, str, str]  # (recipient, intent, message id) of a delivered termination
 
@@ -75,6 +83,12 @@ def note_end(sender: str, recipient: str, intent: str, message_id: str, headers:
     entry = (recipient, intent, message_id)
     if log is not None and log.agent == sender and END_HEADER in (headers or {}) and entry not in log.sent:
         log.sent.append(entry)
+
+
+def turn_ended(agent: str) -> bool:
+    """True when ``agent``'s current turn already made its termination (it passed its token)."""
+    log = _TURN.get()
+    return log is not None and log.agent == agent and bool(log.sent)
 
 
 def current_turn_id(sender: str) -> str:

@@ -200,3 +200,29 @@ def test_child_instance_with_its_own_binding_does_not_replace_the_session_config
         if inst.obs_plugin_set is not None:
             inst.obs_plugin_set.close()
         emit.reset()
+
+
+def test_the_end_event_says_how_the_run_ended() -> None:
+    seen: list[dict] = []
+
+    class _Op:
+        def record_session(self, kind, **fields):
+            seen.append({"kind": kind, **fields})
+
+        def pop_call_frame(self, _id): ...
+
+        def push_call_frame(self, _id): ...
+
+        def drain_plugin_queue(self): ...
+
+        def shutdown_plugin_worker(self): ...
+
+        def unsubscribe(self, _p): ...
+
+    for args, want in [((), ("success", None)), (("timeout", "late"), ("timeout", "late"))]:
+        seen.clear()
+        plugin_set = ObsPluginSet(plugins=[])
+        plugin_set.begin_run(_Op())
+        plugin_set.close(*args)
+        end = [e for e in seen if e["kind"] == "mas_call_end"][0]
+        assert (end["status"], end.get("error")) == want

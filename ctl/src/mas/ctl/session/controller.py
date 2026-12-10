@@ -162,8 +162,9 @@ class SessionController:
     # Held for every user turn when set: the lock a Flavour chain's requests to this agent take too
     # (``ChainHandles.turn_lock``), so a served agent never runs two turns at once.
     turn_guard: TurnGuard | None = field(default=None, repr=False, compare=False)
-    # The inbox of this agent when it ends its turns through a ``turn_end``: a user input then runs inside it,
-    # like a message does, so its end is decided (passed on, remembered, bounded) the same way.
+    # The inbox of this agent: a user input runs inside it, like a message does, so the agent is busy for the
+    # inbox while it runs (a message for it waits and runs after it) and, with a ``turn_end``, its end is decided
+    # (passed on, remembered, bounded) the same way.
     turn_end_inbox: Any | None = field(default=None, repr=False, compare=False)
     # The user address of the endpoint this controller serves (stdio, a socket, a protocol stack): ``user``, or
     # ``user:<id>`` for one of several users. What the request's agents say to the user is delivered there.
@@ -424,26 +425,27 @@ class SessionController:
         sender: str = "",
         intent: str = "",
         message_id: str = "",
+        timeout_s: float | None = None,
     ) -> TurnResult:
         """Sync entry for callers that are not async: :meth:`arun_turn` on this controller's own loop.
 
         ``dequeued`` says ``text`` was already taken off the session's turn queue by
-        the caller (the A2A mailbox), so it is not queued again.
+        the caller (the A2A mailbox), so it is not queued again. With ``timeout_s`` the turn is cancelled when
+        the time is up and ``TimeoutError`` is raised.
         """
-        return self._bridge.run(
-            self.arun_turn(
-                text,
-                turn_id=turn_id,
-                auto_hitl=auto_hitl,
-                parent_call_id=parent_call_id,
-                upstream_correlation_id=upstream_correlation_id,
-                dequeued=dequeued,
-                content=content,
-                sender=sender,
-                intent=intent,
-                message_id=message_id,
-            )
+        turn = self.arun_turn(
+            text,
+            turn_id=turn_id,
+            auto_hitl=auto_hitl,
+            parent_call_id=parent_call_id,
+            upstream_correlation_id=upstream_correlation_id,
+            dequeued=dequeued,
+            content=content,
+            sender=sender,
+            intent=intent,
+            message_id=message_id,
         )
+        return self._bridge.run(turn if timeout_s is None else asyncio.wait_for(turn, max(0.0, timeout_s)))
 
     def _reject_if_paused(self) -> None:
         session = self.managed_session
@@ -536,7 +538,7 @@ class SessionController:
                     message_id=message_id,
                 )
                 inbox = self.turn_end_inbox
-                if inbox is None or sender or dequeued or not inbox.has_turn_end(self.agent_id):
+                if inbox is None or sender or dequeued:
                     return self._or_held(await turn(text))
                 return self._or_held(await self._arun_in_inbox(inbox, turn, text, turn_id))
 
@@ -869,15 +871,15 @@ class SessionController:
         return gov_is_hitl_pending(self.instance.kernel.q)
 
 
-def close_observability(controller: SessionController) -> None:
+def close_observability(controller: SessionController, status: str = "success", error: str = "") -> None:
     from mas.runtime.layers.lifecycle import call_stop
 
     call_stop(controller.instance)
     controller._bridge.close()
     if controller.obs_recorder is not None:
-        controller.obs_recorder.close()
+        controller.obs_recorder.close(status, error)
     elif hasattr(controller.instance, "obs_plugin_set") and controller.instance.obs_plugin_set:
-        controller.instance.obs_plugin_set.close()
+        controller.instance.obs_plugin_set.close(status, error)
 
 
 def run_session_loop(
