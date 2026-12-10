@@ -209,7 +209,6 @@ async def restart_mas_run(
 ) -> bool:
     """Clear one run's traces and re-invoke the MAS batch loop."""
     import re
-    import shutil
 
     match = re.match(r"^(.+)__item(.+)__r(\d+)$", run_id)
     if not match:
@@ -222,12 +221,18 @@ async def restart_mas_run(
     sc_spec = exp.get_scenario(scenario_id)
     sc_dir = sc_spec.output_dir_name if sc_spec else scenario_id
     run_output_dir = run_dir / sc_dir / f"item{item_id}" / f"r{run_num}"
-    trace_dir = run_output_dir / "traces"
 
-    if trace_dir.exists():
-        shutil.rmtree(trace_dir)
-    elif run_output_dir.exists():
-        shutil.rmtree(run_output_dir)
+    from mas.lab.benchmark.cache.refs import empty_entry, entry_is_frozen, entry_of, is_frozen, remove_runs
+
+    if is_frozen(run_output_dir):
+        raise ValueError(f"run {run_id} is frozen: run `mas-lab benchmark unfreeze {run_output_dir}` first")
+    # The run's cache entry is emptied too (its refs stay), or the batch would replay it instead of running again.
+    entry = entry_of(run_output_dir)
+    if entry is not None and entry.is_dir():
+        if entry_is_frozen(entry):
+            raise ValueError(f"run {run_id} uses run-cache entry {entry.name}, frozen by another results folder")
+        empty_entry(entry)
+    remove_runs([run_output_dir], entries=False)
 
     from mas.lab.benchmark.schedule.run_batch import run_mas_benchmark
 

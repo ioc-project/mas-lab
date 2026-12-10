@@ -14,11 +14,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
+from mas.lab.benchmark.cache.refs import drop_ref, empty_entry, entry_is_frozen, entry_of, frozen_entry, link_run
 from mas.lab.benchmark.cache.trace_store import (
     compute_run_hash,
     extract_flavour_info,
     get_trace_cache_dir,
-    link_trace_to_cache_entry,
     run_identity,
     with_infra_file_digests,
     with_infra_overrides,
@@ -149,14 +149,6 @@ def _mirror_result(global_run_dir: Path, run_output_dir: Path) -> None:
     tmp.replace(target)
 
 
-def _empty_entry(entry: Path) -> None:
-    """Delete the cache entry and start an empty one: a live run owns the whole entry."""
-    import shutil
-
-    shutil.rmtree(entry, ignore_errors=True)
-    entry.mkdir(parents=True)
-
-
 @dataclass
 class ExecutionResult:
     """Aggregated results from the run loop."""
@@ -186,16 +178,6 @@ def close_exit_stack(stack: Any) -> BaseException | None:
         if isinstance(exc, (KeyboardInterrupt, asyncio.CancelledError)):
             return exc
     return None
-
-
-def _run_ref_is_stale(run_output_dir: Path, run_hash: str) -> bool:
-    """True when the run folder points at a different content hash than the run we are about to do."""
-    ref = run_output_dir / ".run_ref"
-    try:
-        recorded = ref.read_text(encoding="utf-8").strip() if ref.is_file() else ""
-    except OSError:
-        return False
-    return bool(recorded) and recorded != run_hash
 
 
 async def execute_batch(
@@ -294,6 +276,7 @@ async def _execute_batch(
     _exit_stack.callback(_release_batch_cache)
 
     results_rows: list = []
+    _frozen_hits: list[str] = []
     total_ok = 0
     total_fail = 0
 
@@ -716,7 +699,7 @@ async def _execute_batch(
         _v2_keys.append(_v2_key)
         _use_cache = _cache_policy != "disabled"
 
-        def _write_run_info(source: str, run_status: str) -> None:
+        def _write_run_info(run_status: str) -> None:
             try:
                 _took = float(
                     _json.loads((_global_run_dir / "result.json").read_text(encoding="utf-8")).get("elapsed_ms") or 0
@@ -730,14 +713,13 @@ async def _execute_batch(
                 scenario_id,
                 item_id,
                 run_idx,
-                source=source,
                 status=run_status,
                 elapsed_ms=_took,
             )
 
         def _start_entry() -> None:
             """Empty the entry and write what this run runs: the entry is this run's alone."""
-            _empty_entry(_global_run_dir)
+            empty_entry(_global_run_dir)
             write_cache_inputs(
                 _global_run_dir,
                 _run_hash,
@@ -764,8 +746,14 @@ async def _execute_batch(
         if _global_result_path.exists() and not _global_result_ok:
             logger.debug("Cache miss (prior run incomplete): hash=%s", _run_hash[:12])
 
-        _global_hit = (
-            ((_use_cache and not force) or _run_hash in _built_here)
+        # A frozen run folder keeps the entry it points at (whatever the hash, --force or cache policy);
+        # an entry a frozen run holds is reused, never rebuilt.
+        _frozen_entry = frozen_entry(run_output_dir, _trace_cache)
+        _points_at = getattr(entry_of(run_output_dir, _trace_cache), "name", None)
+        _hit_dir = _frozen_entry or _global_run_dir
+        _reusable = _use_cache and not force
+        _global_hit = _frozen_entry is not None or (
+            (_reusable or _run_hash in _built_here or entry_is_frozen(_global_run_dir))
             and _cached_events.exists()
             and _cached_events.stat().st_size > 0
             and _global_result_ok
@@ -779,7 +767,7 @@ async def _execute_batch(
             # past the global lookup for the current hash, so that link is a different, stale run:
             # a changed config, overlay, fixture script or environment must run again.
             and not _events_path.parent.is_symlink()
-            and not _run_ref_is_stale(run_output_dir, _run_hash)
+            and _points_at in (None, _run_hash)
             and _events_path.exists()
             and _events_path.stat().st_size > 0
             and run_dir_is_complete(run_output_dir)
@@ -812,10 +800,13 @@ async def _execute_batch(
             return
         if _global_hit or _local_hit:
             _src = "cached:" + _run_hash[:8] if _global_hit else "local"
-            if _global_hit:
-                # A hit writes nothing in the entry; the run folder points at it.
-                link_trace_to_cache_entry(run_output_dir, _global_run_dir, _run_hash)
-                _write_run_info("cached", "ok")
+            if _frozen_entry is not None:
+                _src = "frozen:" + _frozen_entry.name[:8]  # a frozen run folder is left as it is
+                _frozen_hits.append(f"{scenario_id}/item{item_id}/r{run_idx + 1}")
+            elif _global_hit:
+                # A hit writes nothing in the entry but the ref of the run folder that points at it.
+                link_run(run_output_dir, _global_run_dir)
+                _write_run_info("ok")
                 _mirror_result(_global_run_dir, run_output_dir)
             if progress:
                 print(f"  ⏩  [{scenario_id}] item={item_id} run={run_idx + 1} ({_src}, skipping)")
@@ -823,12 +814,12 @@ async def _execute_batch(
                 from mas.lab.benchmark.schedule.whatif import checkpoint_key, publish_named_checkpoints
 
                 publish_named_checkpoints(
-                    run_checkpoint_dir=_global_run_dir / "checkpoints",
+                    run_checkpoint_dir=_hit_dir / "checkpoints",
                     output_dir=output_dir,
                     names=_sc_whatif.produce_checkpoints,
                     key=checkpoint_key(item, run_idx),
                 )
-            resolved_events = _cached_events if _global_hit else _events_path
+            resolved_events = _hit_dir / "traces" / "events.jsonl" if _global_hit else _events_path
             async with _io_lock:
                 results_rows.append(
                     _run_result_row(
@@ -861,7 +852,7 @@ async def _execute_batch(
                             continue
                         if isinstance(rec, dict):
                             _live_sink.emit(rec)
-                replay_cached_environment(_global_run_dir)
+                replay_cached_environment(_hit_dir)
             except Exception:
                 logger.debug("cache-hit stream replay skipped", exc_info=True)
             terminal_run(_v2_key, "cached")
@@ -869,7 +860,9 @@ async def _execute_batch(
                 await _live_post.on_terminal(_v2_key, "cached")
             return
 
-        # The run folder will describe this run: drop what it says about an earlier one.
+        # The run folder will describe this run: drop what it says about an earlier one, and its ref there.
+        if _points_at not in (None, _run_hash):
+            drop_ref(run_output_dir, _trace_cache / _points_at)
         for _name in ("result.json", "run_info.json", ".run_ref"):
             _old = run_output_dir / _name
             if _old.is_symlink() or _old.is_file():
@@ -1250,8 +1243,8 @@ async def _execute_batch(
         if status == "ok":
             _built_here.add(_run_hash)
         # The run folder points at the entry this run just wrote.
-        link_trace_to_cache_entry(run_output_dir, _global_run_dir, _run_hash)
-        _write_run_info("live", status)
+        link_run(run_output_dir, _global_run_dir)
+        _write_run_info(status)
         _mirror_result(_global_run_dir, run_output_dir)
         trace_path = str(_cached_events)
         # The result is on disk before the run is announced as terminal, so whoever reacts to the event
@@ -1344,6 +1337,13 @@ async def _execute_batch(
                 timeout_s=float(_executor.timeout or 300),
             )
         await _dispatch_all()
+        if _frozen_hits:
+            logger.warning(
+                "%d frozen run(s) were kept as they are, not rerun (--force and a changed run hash do not reach them), "
+                "so they can skew these results: %s. `mas-lab benchmark unfreeze RESULTS_DIR` releases them.",
+                len(_frozen_hits),
+                ", ".join(_frozen_hits[:5]) + (" ..." if len(_frozen_hits) > 5 else ""),
+            )
 
         _plan_order = {(sid, itm.get("id", 0), ridx + 1): idx for idx, (sid, itm, ridx) in enumerate(_execution_plan)}
         results_rows.sort(

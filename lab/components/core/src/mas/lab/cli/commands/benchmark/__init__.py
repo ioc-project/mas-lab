@@ -12,6 +12,7 @@ from .clean import clean_cmd
 from .daemon import daemon_group
 from .export_cmd import export_cmd
 from .follow import follow_cmd
+from .freeze import freeze_cmd, unfreeze_cmd
 from .import_cmd import import_cmd
 from .import_hf import import_hf_cmd
 from .list_cmd import list_cmd
@@ -46,6 +47,8 @@ group.add_command(publish_hf_cmd)
 group.add_command(import_hf_cmd)
 group.add_command(follow_cmd)
 group.add_command(clean_cmd)
+group.add_command(freeze_cmd)
+group.add_command(unfreeze_cmd)
 group.add_command(step_info_cmd)
 group.add_command(step_group)
 group.add_command(pipeline_group)
@@ -68,6 +71,8 @@ __all__ = [
     "import_hf_cmd",
     "follow_cmd",
     "clean_cmd",
+    "freeze_cmd",
+    "unfreeze_cmd",
     "step_info_cmd",
     "step_group",
     "pipeline_group",

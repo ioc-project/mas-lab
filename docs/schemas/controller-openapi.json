@@ -1835,7 +1835,7 @@
           "Benchmark"
         ],
         "summary": "Delete Experiment",
-        "description": "Delete an experiment's results and clear the trace cache.",
+        "description": "Delete an experiment's results and each trace-cache entry no other results folder uses.",
         "operationId": "delete_experiment_api_experiments__experiment_name__delete",
         "deprecated": true,
         "parameters": [

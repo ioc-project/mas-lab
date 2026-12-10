@@ -1,18 +1,18 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
+"""Benchmark run statistics helpers."""
 
 from __future__ import annotations
 
 import logging
-
-logger = logging.getLogger(__name__)
-
-"""Benchmark run statistics helpers."""
-
+from collections import Counter
 from pathlib import Path
 from typing import Dict, Optional
 
 from mas.lab import paths as _paths
+
+logger = logging.getLogger(__name__)
+
 
 def count_cached_runs(run_dir: Path, trace_cache_root: Optional[Path] = None) -> tuple[int, int]:
     """Return (cached, total) run counts for *run_dir*.
@@ -23,6 +23,7 @@ def count_cached_runs(run_dir: Path, trace_cache_root: Optional[Path] = None) ->
     *trace_cache_root*.
     """
     import json as _json
+
     if trace_cache_root is None:
         trace_cache_root = _paths.trace_cache()
     total = 0
@@ -36,8 +37,30 @@ def count_cached_runs(run_dir: Path, trace_cache_root: Optional[Path] = None) ->
             if run_hash and (trace_cache_root / run_hash).exists():
                 cached += 1
         except Exception:
-            logger.debug('suppressed', exc_info=True)
+            logger.debug("suppressed", exc_info=True)
     return cached, total
+
+
+def run_cache_versions(run_dir: Path, trace_cache_root: Optional[Path] = None) -> Counter:
+    """Runs per MAS Lab build (``version (commit)``) of the run-cache entries *run_dir* uses."""
+    from mas.lab.benchmark.cache.refs import entry_of, run_dirs
+    from mas.lab.benchmark.cache.version import entry_build
+
+    versions: Counter = Counter()
+    for run in run_dirs(run_dir):
+        entry = entry_of(run, trace_cache_root)
+        if entry is None or not entry.is_dir():
+            continue
+        build = entry_build(entry)
+        versions[f"{build['mas_lab_version']} ({build['mas_lab_commit'][:12]})"] += 1
+    return versions
+
+
+def count_frozen_runs(run_dir: Path, trace_cache_root: Optional[Path] = None) -> int:
+    """Number of frozen run folders in (or at) *run_dir*."""
+    from mas.lab.benchmark.cache.refs import is_frozen, run_dirs
+
+    return sum(1 for run in run_dirs(run_dir) if is_frozen(run, trace_cache_root))
 
 
 def read_quality_stats(run_dir: Path) -> Optional[Dict[str, int]]:

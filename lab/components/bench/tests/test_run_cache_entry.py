@@ -83,7 +83,8 @@ def _entries(tmp_path: Path) -> list[Path]:
 
 
 def _snapshot(entry: Path) -> dict[str, tuple[bytes, int]]:
-    files = [p for p in sorted(entry.rglob("*")) if p.is_file()]
+    """What an entry (or run folder) holds, without the refs of the run folders that use it."""
+    files = [p for p in sorted(entry.rglob("*")) if p.is_file() and p.relative_to(entry).parts[0] != "refs"]
     return {str(p.relative_to(entry)): (p.read_bytes(), p.stat().st_mtime_ns) for p in files}
 
 
@@ -184,12 +185,12 @@ def test_two_experiments_share_an_entry_and_each_keeps_its_own_run_info(tmp_path
     assert not {"experiment", "scenario", "referenced_at"} & set(run)
 
     # Each run folder says which experiment row used the entry, as a file of its own.
-    for out, name, source in (("out", "entry", "live"), ("out-other", "other", "cached")):
+    for out, name in (("out", "entry"), ("out-other", "other")):
         info_path = _run_folder(tmp_path, out=out) / "run_info.json"
         assert info_path.is_file() and not info_path.is_symlink()
         info = json.loads(info_path.read_text())
-        assert (info["experiment"], info["scenario"], info["source"], info["status"]) == (name, "a", source, "ok")
-        assert info["run_hash"] == entry.name
+        assert (info["experiment"], info["scenario"], info["status"]) == (name, "a", "ok")
+        assert info["run_hash"] == entry.name and "source" not in info
 
 
 def test_a_failed_run_still_says_what_was_run(tmp_path: Path, monkeypatch) -> None:
@@ -197,4 +198,4 @@ def test_a_failed_run_still_says_what_was_run(tmp_path: Path, monkeypatch) -> No
     (entry,) = _entries(tmp_path)
     assert json.loads((entry / "run.json").read_text())["run_hash"] == entry.name
     info = json.loads((_run_folder(tmp_path) / "run_info.json").read_text())
-    assert (info["source"], info["status"]) == ("live", "error")
+    assert info["status"] == "error"

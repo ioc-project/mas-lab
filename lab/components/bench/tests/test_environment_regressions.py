@@ -1303,13 +1303,12 @@ def test_mas_lab_validate_path_raises_on_a_bad_environment(tmp_path: Path) -> No
         validate_manifest(data, source="e.yaml", kind="experiment", strict=True, resolve_refs=False, base_dir=tmp_path)
 
 
-def test_a_run_folder_that_links_to_another_hash_is_stale(tmp_path: Path) -> None:
-    from mas.lab.benchmark.schedule.run_batch.execute import _run_ref_is_stale
+def test_a_run_folder_names_its_entry(tmp_path: Path) -> None:
+    from mas.lab.benchmark.cache.refs import entry_of
 
-    assert _run_ref_is_stale(tmp_path, "abc") is False  # no pointer: nothing to compare
+    assert entry_of(tmp_path, tmp_path / "cache") is None  # no pointer
     (tmp_path / ".run_ref").write_text("abc\n", encoding="utf-8")
-    assert _run_ref_is_stale(tmp_path, "abc") is False
-    assert _run_ref_is_stale(tmp_path, "def") is True
+    assert entry_of(tmp_path, tmp_path / "cache") == tmp_path / "cache" / "abc"
 
 
 def test_a_worker_process_batch_refuses_an_environment_it_could_not_run() -> None:

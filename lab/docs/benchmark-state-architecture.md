@@ -44,9 +44,15 @@ The cache root resolves in this order:
 3. `MAS_TRACE_CACHE`
 4. `$XDG_CACHE_HOME/mas/traces/`
 
-`mas-lab config` prints the effective path. Run directories can hold `.run_ref` files that point into the cache instead of copying the JSONL.
+`mas-lab config` prints the effective path. A run folder points into the cache (`.run_ref` and a `traces` link) instead of copying the JSONL, and the entry keeps one ref per run folder that uses it (`<entry>/refs/`). [How the run cache works](../../docs/references/run-cache.md) explains hashes, refs, cleaning and freezing.
 
 Configure: [docs/user-config.md](../../docs/user-config.md).
+
+A cache entry holds what was run (`run.json`, `inputs.json`) and what it produced (`result.json`, `traces/`). Which experiment, scenario and run used it is in the run folder's `run_info.json`: several experiments can share one entry.
+
+### Frozen runs
+
+`mas-lab benchmark freeze RESULTS_DIR` keeps the runs of a results folder as the good ones: the ref of each run folder that finished `ok` becomes a frozen ref. A frozen run is a hit even with `--force` or a changed run hash, and nothing rewrites it; an entry with a frozen ref is reused, never emptied. `--force`, `benchmark clean` and the stale-scenario clean skip frozen runs and frozen entries. `mas-lab benchmark unfreeze RESULTS_DIR` turns them back into plain refs ([freeze](cli/benchmark-freeze.md)).
 
 ## Advisory lock
 

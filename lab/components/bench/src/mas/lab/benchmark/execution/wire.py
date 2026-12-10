@@ -240,8 +240,11 @@ def merge_results(sources: Sequence[Path], dest: Path) -> dict[str, int]:
 
     A run folder that finished ``ok`` is never replaced by one that did not. Between
     two folders of the same standing the later source wins. A link into the trace cache
-    is followed so the merged tree stands alone; links elsewhere are skipped.
+    is followed so the merged tree stands alone; links elsewhere are skipped. A frozen run
+    folder in ``dest`` is kept. A merged run folder that names a run-cache entry is one of its refs.
     """
+    from mas.lab.benchmark.cache.refs import REF, add_ref, entry_of, is_frozen, remove_runs
+
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     copied = replaced = kept = 0
@@ -255,14 +258,17 @@ def merge_results(sources: Sequence[Path], dest: Path) -> dict[str, int]:
                     target = dest / scenario_dir.name / item_dir.name / run_dir.name
                     incoming_ok = result_is_complete(read_result(run_dir))
                     if target.exists():
-                        if result_is_complete(read_result(target)) and not incoming_ok:
+                        if is_frozen(target) or (result_is_complete(read_result(target)) and not incoming_ok):
                             kept += 1
                             continue
-                        shutil.rmtree(target)
+                        remove_runs([target], entries=False)
                         replaced += 1
                     else:
                         copied += 1
                     shutil.copytree(
                         run_dir, target, symlinks=False, ignore=_safe_links(source), ignore_dangling_symlinks=True
                     )
+                    entry = entry_of(target)
+                    if entry is not None and entry.is_dir():
+                        add_ref(target, entry, REF)  # a copy is a plain ref, never a frozen one
     return {"copied": copied, "replaced": replaced, "kept": kept}

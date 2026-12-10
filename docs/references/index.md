@@ -63,6 +63,7 @@ The execution kernel, contracts, and plugins (`mas-runtime`, `mas-ctl`).
 | Reliability (retries, circuit, `error_policy`, logging) | [reliability.md](reliability.md) |
 | Hardening: the production posture and its named checks | [hardening.md](hardening.md) |
 | LLM response cache (`llm_cache` infra middleware) | [llm-cache.md](llm-cache.md) |
+| Run cache of `mas-lab benchmark run`: run hash, refs, clean, force, freeze | [run-cache.md](run-cache.md) |
 | Communication headers | [comm-headers.md](comm-headers.md) |
 | Communication stack | [comm-stack.md](comm-stack.md) |
 | Agent loop (front or drive another harness) | [agent-loop.md](agent-loop.md) |

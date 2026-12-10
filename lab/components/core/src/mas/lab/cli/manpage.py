@@ -425,6 +425,18 @@ CLI_MAN_PAGES: tuple[ManPage, ...] = (
         "benchmark",
     ),
     ManPage(
+        "mas-lab benchmark freeze",
+        "lab/docs/cli/benchmark-freeze.md",
+        "Keep the runs of a results folder as the good ones",
+        "benchmark",
+    ),
+    ManPage(
+        "mas-lab benchmark unfreeze",
+        "lab/docs/cli/benchmark-unfreeze.md",
+        "Let benchmark run rerun, overwrite or clean frozen runs again",
+        "benchmark",
+    ),
+    ManPage(
         "mas-lab benchmark step-info",
         "lab/docs/cli/benchmark-step-info.md",
         "Show registered pipeline step types",

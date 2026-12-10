@@ -704,9 +704,9 @@ def export_command(args) -> int:
                 if Path(entry["original_path"]).is_dir():
                     continue
                 tar.add(entry["original_path"], arcname=entry["archive_path"], filter=_anonymous)
-            # Add trace-cache entries
+            # Add trace-cache entries, without their refs: they name this machine's run folders
             for tc_dir in trace_dirs:
-                tar.add(tc_dir, arcname=f"trace-cache/{tc_dir.name}", filter=_anonymous)
+                tar.add(tc_dir, arcname=f"trace-cache/{tc_dir.name}", filter=_entry_member)
     finally:
         manifest_path.unlink(missing_ok=True)
 
@@ -758,6 +758,13 @@ def _anonymous(member: tarfile.TarInfo) -> tarfile.TarInfo:
     member.uid = member.gid = 0
     member.uname = member.gname = ""
     return member
+
+
+def _entry_member(member: tarfile.TarInfo) -> tarfile.TarInfo | None:
+    """Archive filter of a trace-cache entry: its ``refs`` stay out (they name this machine's run folders)."""
+    from mas.lab.benchmark.cache.refs import REFS
+
+    return None if PurePosixPath(member.name).parts[2:3] == (REFS,) else _anonymous(member)
 
 
 def _relocate_trace_paths(results_csv: Path, trace_cache: Path, entry_names: set[str]) -> None:
@@ -1003,6 +1010,14 @@ def import_command(args) -> int:
     results_csv = bench_target / "results.csv"
     if results_csv.is_file() and tc_entry_names:
         _relocate_trace_paths(results_csv, trace_cache_target, set(tc_entry_names))
+
+    # Each imported run folder is a ref of the entry it names.
+    from mas.lab.benchmark.cache.refs import add_ref, entry_of, run_dirs
+
+    for imported in run_dirs(bench_target):
+        entry = entry_of(imported, trace_cache_target)
+        if entry is not None and entry.is_dir():
+            add_ref(imported, entry)
 
     # Count cached entries AFTER import
     cached_after = sum(1 for name in tc_entry_names if (trace_cache_target / name).exists())

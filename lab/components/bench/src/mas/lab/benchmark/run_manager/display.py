@@ -1,6 +1,5 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-
 """Benchmark run display formatting."""
 
 from __future__ import annotations
@@ -12,7 +11,12 @@ from typing import Optional
 
 from mas.lab.benchmark.metadata import BenchmarkMetadata, BenchmarkStatus
 from mas.lab.benchmark.run_manager.models import BenchmarkRunInfo
-from mas.lab.benchmark.run_manager.stats import count_cached_runs, read_quality_stats
+from mas.lab.benchmark.run_manager.stats import (
+    count_cached_runs,
+    count_frozen_runs,
+    read_quality_stats,
+    run_cache_versions,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -139,6 +143,15 @@ def format_run_details(
         if total > 0:
             pct = int(cached / total * 100)
             lines.append(f"Cache: {cached}/{total} runs available ({pct}%)")
+        versions = run_cache_versions(run_dir, trace_cache_root=trace_cache_root)
+        if versions:
+            lines.append("MAS Lab: " + ", ".join(f"{v}: {n} runs" for v, n in sorted(versions.items())))
+        frozen = count_frozen_runs(run_dir, trace_cache_root=trace_cache_root)
+        if frozen:
+            lines.append(
+                f"⚠ {frozen} frozen run(s): kept as they are, never rerun, even with --force"
+                " (mas-lab benchmark unfreeze to release them)"
+            )
 
         if metadata.status == BenchmarkStatus.RUNNING and metadata.eta_seconds:
             if metadata.eta_seconds < 60:
