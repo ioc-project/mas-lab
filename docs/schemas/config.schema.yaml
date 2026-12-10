@@ -56,6 +56,13 @@ properties:
           - type: string
             enum: [off, summary, full]
         default: off
+      drain_timeout:
+        type: number
+        exclusiveMinimum: 0
+        default: 120
+        description: >
+          run-mas: seconds the run waits for its inboxes to empty after the
+          answer, and a request waits for a busy agent's turn.
       trace_timestamps:
         type: boolean
         default: true

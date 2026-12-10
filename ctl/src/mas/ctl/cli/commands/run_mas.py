@@ -136,6 +136,7 @@ def run_mas_cmd(
         workspace = WorkspaceConfig.load(session.manifest_dir or session.original_cwd)
         workspace = workspace.with_cli_overrides(overrides)
         user = UserConfig.load()
+        mas_ctl = mas_ctl_from_configs(user.mas_ctl, workspace.mas_ctl)
         trace = resolve_trace_settings(
             trace_mode=trace_mode,
             no_trace=no_trace,
@@ -144,7 +145,7 @@ def run_mas_cmd(
             trace_timestamps=trace_timestamps,
             trace_engine=trace_engine,
             trace_color=trace_color,
-            mas_ctl=mas_ctl_from_configs(user.mas_ctl, workspace.mas_ctl),
+            mas_ctl=mas_ctl,
             verbose=verbose,
         )
         deployment_path = None
@@ -155,9 +156,11 @@ def run_mas_cmd(
                 manifest_dir=session.manifest_dir,
             )
 
+        from mas.ctl.executor.stacks import bind_drain_timeout, reset_drain_timeout
         from mas.runtime.engine.run_seed import bind_run_seed, reset_run_seed
 
         seed_token = bind_run_seed(seed)
+        drain_token = bind_drain_timeout(mas_ctl.get("drain_timeout"))
         try:
             rc = execute_run_mas(
                 session.local_manifest,
@@ -185,5 +188,6 @@ def run_mas_cmd(
                 **trace.as_session_kwargs(),
             )
         finally:
+            reset_drain_timeout(drain_token)
             reset_run_seed(seed_token)
     raise SystemExit(rc)

@@ -284,6 +284,7 @@ async def _execute_batch(
     _executor = exp.executor
     _executor_plugin = resolve_executor(_executor.plugin)
     _executor_plugin.timeout_s = float(_executor.timeout or 300)
+    _drain_timeout = _executor.drain_timeout or _executor.timeout  # the inboxes may use the whole run
     _retrier = validated_plugin("retrier", exp.retry.plugin, dict(exp.retry.params))
     _plan_kw = plan_kwargs(exp, plugin_override=scheduler)
     _effective_scheduler = _plan_kw["schedule"].get("plugin")
@@ -619,7 +620,6 @@ async def _execute_batch(
                 checkpoint_id = Path(forked_from_checkpoint).stem
         if not prompt:
             raise ValueError(f"dataset item {item_id!r} has an empty inputs.user prompt")
-        t0 = _time.monotonic()
         error: Optional[str] = None
         output = ""
         status = "ok"
@@ -888,6 +888,7 @@ async def _execute_batch(
         async with _sem:
             if _pause > 0:
                 await asyncio.sleep(_pause)
+            t0 = _time.monotonic()  # the run starts here: the wait for a free slot is not its time
 
             # A live run replaces the whole entry: the old one is deleted now, and at the end the
             # entry holds what this run produced, a failed run included.
@@ -920,12 +921,13 @@ async def _execute_batch(
                 _watch = asyncio.create_task(_publish_ready())
             try:
 
-                def _do_mas_run() -> dict:
+                def _do_mas_run(_run_deadline: float) -> dict:
                     from mas.lab.benchmark.environment.attach import run_with_cleanups
 
-                    return run_with_cleanups(_do_mas_run_body)
+                    return run_with_cleanups(lambda pending: _do_mas_run_body(pending, _run_deadline))
 
-                def _do_mas_run_body(_pending: list) -> dict:
+                def _do_mas_run_body(_pending: list, _run_deadline: float) -> dict:
+                    # the executor's deadline: the runner cancels its turns when it ends (this thread is not killed)
                     from mas.lab.benchmark.pipeline.ui_bridge import forward_native_to_channel
                     from mas.lab.runners.infer import infer_runner_id
                     from mas.runtime.boundary.obs.event_stream import (
@@ -983,6 +985,7 @@ async def _execute_batch(
                                             "experiment_default_model": getattr(exp, "model", None),
                                             "experiment_model_slots": getattr(exp, "model_slots", None),
                                             "model_seed": None if exp.seed is None else exp.seed + run_idx,
+                                            "drain_timeout": _drain_timeout,
                                             "workspace_root": str(experiment_yaml.parent),
                                             "controls": list(loaded.controls or ()),
                                             "overrides": list(loaded.run_overrides or ()),
@@ -1111,12 +1114,14 @@ async def _execute_batch(
                             "experiment_default_model": getattr(exp, "model", None),
                             "experiment_model_slots": getattr(exp, "model_slots", None),
                             "model_seed": None if exp.seed is None else exp.seed + run_idx,
+                            "drain_timeout": _drain_timeout,
                             "workspace_root": experiment_yaml.parent,
                             "controls": control_refs_for_run(
                                 loaded=list(loaded.controls or ()),
                                 control_path=_ctl_path,
                             ),
                             "overrides": list(loaded.run_overrides or ()),
+                            "run_deadline": _run_deadline,
                         },
                     )
                     try:

@@ -16,6 +16,7 @@ _OLD_DESIGN_PARAM_KEYS = ("couplings", "vary", "pin_scenarios", "pin_items")
 _OLD_SCHEDULE_ORDER_KEYS = ("ordering", "strategy")
 EXECUTOR_HOST_KEYS = (
     "timeout",
+    "drain_timeout",
     "runner",
     "reset_state",
     "worker_processes",

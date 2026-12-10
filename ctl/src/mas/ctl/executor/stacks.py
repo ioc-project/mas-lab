@@ -8,6 +8,7 @@ import logging
 import threading
 import time
 from collections.abc import Iterator, Mapping
+from contextvars import ContextVar, Token
 from typing import Any
 
 from mas.ctl.compose.models import ResolvedInfra
@@ -31,6 +32,22 @@ from mas.runtime.boundary.agentcomm.routing import AgentCommRoute
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_DRAIN_TIMEOUT_S = 120.0
+_drain_timeout: ContextVar[float | None] = ContextVar("mas_drain_timeout", default=None)
+
+
+def bind_drain_timeout(seconds: float | None) -> Token:
+    """The run's wait for its inboxes to empty (and for a busy agent's turn), for the sessions opened from here on.
+
+    Set by whoever starts the run: ``mas-ctl run-mas`` from ``mas_ctl.drain_timeout``, the lab from
+    ``executor.drain_timeout`` (else ``executor.timeout``). ``None`` keeps the default (120 s).
+    """
+    return _drain_timeout.set(None if seconds is None else float(seconds))
+
+
+def reset_drain_timeout(token: Token) -> None:
+    _drain_timeout.reset(token)
+
 
 class ChainStartError(RuntimeError):
     """The Flavour's chain could not start: a missing secret, an unreachable node, a bad layer param."""
@@ -50,11 +67,12 @@ class ChainHandles(Mapping[str, StackHandle]):
     session that wait for a human, by agent.
     """
 
-    def __init__(self, turn_wait_s: float = 120.0) -> None:
+    def __init__(self, turn_wait_s: float | None = None) -> None:
         self._handles: dict[str, StackHandle] = {}
         self._turn_locks: dict[str, TurnGuard] = {}
         self._turn_locks_guard = threading.Lock()
-        self.turn_wait_s = float(turn_wait_s)
+        bound = _drain_timeout.get() if turn_wait_s is None else turn_wait_s
+        self.turn_wait_s = DEFAULT_DRAIN_TIMEOUT_S if bound is None else float(bound)
         self.hosts: dict[str, Any] = {}
         self.contexts = ContextPool()  # the instances of the run by (agent, context id)
         self.run_turn: Any = None
@@ -76,12 +94,12 @@ class ChainHandles(Mapping[str, StackHandle]):
             else:
                 self.delegations_failed += 1
 
-    def answer(self, to: str, sender: str, text: str) -> None:
+    def answer(self, to: str, sender: str, text: str, *, failed: bool = False) -> None:
         """The user mailbox: what an agent said to a user (``user`` or ``user:<id>``) from any turn. A plain ``user``
         is the user of the request the turn belongs to: the endpoint that request came in by."""
         if to == "user":
             to = self.ingress.get(trace_of(merge_headers(None).get("traceparent")), to)
-        self.mailbox.say(to, sender, text)
+        self.mailbox.say(to, sender, text, failed=failed)
 
     @property
     def answers(self) -> list[tuple[str, str, str]]:
@@ -127,20 +145,22 @@ class ChainHandles(Mapping[str, StackHandle]):
             return None
         return self.inbox_host(agent_id, self.run_turn, self.session_id)
 
-    def drain(self) -> None:
+    def drain(self, timeout_s: float | None = None) -> None:
         """Wait until every async inbox of the session is empty (``inbox``, ``hybrid``); no-op for the rest.
 
         Raises ``AgentCommError`` when they do not empty in time. The run driver calls this before it closes.
         A turn of one agent may fill another's inbox, so the pass repeats until none was busy. A ring of agents
         takes as many passes as it has turns: the wait is a time (``turn_wait_s``), not a count of passes.
+        Each inbox may use what is left of it, so one slow turn does not fail the run while time remains.
         """
-        deadline = time.monotonic() + self.turn_wait_s
+        limit = self.turn_wait_s if timeout_s is None else min(self.turn_wait_s, timeout_s)
+        deadline = time.monotonic() + limit
         while True:
             hosts = list(self.hosts.values())
             for host in hosts:  # an idle host still says whether a turn of it failed and nobody recovered
                 waiter = getattr(host, "wait_quiet", None)
                 if callable(waiter):
-                    waiter()
+                    waiter(max(0.0, deadline - time.monotonic()))
             # a turn of a host waited for may have filled one already waited for: look at all of them again
             if all(getattr(host, "async_idle", lambda: True)() for host in hosts):
                 return

@@ -249,11 +249,18 @@ def test_a_backtrack_inside_the_process_leaves_the_live_inbox_alone() -> None:
     assert item.envelope is not None and item.envelope.body == "live"
 
 
-def test_wait_quiet_without_workers() -> None:
+def test_wait_quiet_without_workers_and_with_a_worker_that_cannot_drain() -> None:
     plain = ReceiveHost(SessionTurnMailbox())
     assert plain.wait_quiet()
     assert plain.wait_quiet()  # a second call does not repeat the marker
     assert [event.kind for event in plain.events].count("run.quiet") == 1
+
+    stuck = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Inbox())
+    stuck.start_worker("b", "s1")  # no turn is bound: nothing can run
+    stuck.put(_env(id="1", fields={"intent": "inform"}))
+    with pytest.raises(AgentCommError, match="did not drain"):
+        stuck.wait_quiet(timeout_s=0.2)
+    stuck.close()
 
 
 def test_a_worker_runs_a_rendered_batch() -> None:

@@ -195,10 +195,29 @@ def test_a_send_that_ends_the_turn_forwards_nothing(make_net: Any) -> None:
 @pytest.mark.parametrize("second", ["a3", "a2"])
 def test_two_sends_that_end_the_turn_refuse_the_second(make_net: Any, second: str) -> None:
     net = make_net(["a1", "a2", "a3"], {"a1": _to("a2")}, ends={"a1": ["a2", second]})
-    with pytest.raises(AgentCommError, match="already ended"):
-        net.hosts["a1"].run_request("a1", SESSION, "go")
+    net.hosts["a1"].run_request("a1", SESSION, "go")  # the refusal comes after the termination: it stands
     assert net.count("a2") == 1 and net.count("a3") == 0
     assert net.sends == []
+    assert [e.reason for e in _events(net.hosts["a1"], "turn_end.after_end")] == [
+        "this turn already ended: it passed its token and sends nothing more"
+    ]
+
+
+def test_a_turn_that_fails_after_its_termination_ends_with_it(make_net: Any) -> None:
+    """Kills: an empty model reply after a pass send failed the turn, its error call was refused as a second send
+    ('this turn already ended') and the run failed."""
+    net = make_net(["a1", "a2"], {"a1": _to("a2", error="send")}, ends={"a1": ["a2"]})
+    inner = net.hosts["a1"]._runs[("a1", SESSION)]
+
+    def run(text: str) -> str:
+        inner(text)
+        raise RuntimeError("agent 'a1' turn failed: The agent ended without a text answer")
+
+    net.hosts["a1"].bind("a1", SESSION, run)
+    net.hosts["a1"].run_request("a1", SESSION, "go")
+    assert net.count("a2") == 1 and net.sends == []  # the token went on once; no error call
+    assert _outcomes(net, "a1") == ["send"]
+    assert len(_events(net.hosts["a1"], "turn_end.after_end")) == 1
 
 
 def test_nothing_is_sent_after_the_turn_ended(make_net: Any) -> None:
@@ -589,6 +608,7 @@ def test_a_request_past_its_deadline_starts_no_more_turns(make_net: Any) -> None
     answers = net.answers()
     assert [(agent, "deadline" in text) for agent, text in answers] == [("a1", True)]
     assert net.turns == dict.fromkeys(RING, 1)  # the request came back to a1 too late for a second lap
+    assert net.sent_headers[-1] == {"x-mas-turn-error": "a1", "x-mas-turn-bound": "a1"}  # a ring ends
 
 
 def test_a_reply_call_in_a_turn_the_user_started_is_its_result_and_not_sent_again(make_net: Any) -> None:
@@ -640,7 +660,8 @@ def test_an_error_call_never_starts_another_error_call(make_net: Any) -> None:
     while time.time() < end and not _events(net.hosts["a2"], "refuse"):  # a2's error turn failed and went up
         time.sleep(0.02)
     time.sleep(0.3)  # time for a loop to show itself
-    assert net.sent_headers == [{"x-mas-turn-error": "a1"}]  # a2's turn after it fails and goes up, nothing more
+    # a2's turn after it fails and goes up, nothing more
+    assert net.sent_headers == [{"x-mas-turn-error": "a1", "x-mas-turn-bound": "a1"}]
     assert net.turns == {"a1": 2, "a2": 2}
 
 

@@ -105,7 +105,7 @@ def test_unknown_executor_names_the_registered_list() -> None:
 def _flaky(fail_times: int):
     calls = {"n": 0}
 
-    def run() -> dict:
+    def run(_d: float = 0.0) -> dict:
         calls["n"] += 1
         if calls["n"] <= fail_times:
             return {"status": "error", "content": "LLM request failed: HTTP 503"}
@@ -172,3 +172,10 @@ def test_execution_timeout_and_schedule_timeout_is_an_error(tmp_path: Path) -> N
             tmp_path,
             "  execution:\n    timeout: 12\n  schedule:\n    timeout: 9\n",
         )
+
+
+def test_drain_timeout_is_an_executor_key() -> None:
+    assert ExperimentExecutorSpec.from_dict({}).drain_timeout is None
+    assert ExperimentExecutorSpec.from_dict({"timeout": 900, "drain_timeout": 600}).drain_timeout == 600
+    with pytest.raises(ValueError, match="drain_timeout"):
+        ExperimentExecutorSpec.from_dict({"drain_timeout": 0})

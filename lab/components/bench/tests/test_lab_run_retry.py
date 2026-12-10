@@ -37,7 +37,7 @@ def test_lab_run_error_is_retryable_for_llm_and_not_auth() -> None:
 async def test_retries_then_succeeds_and_reports_each_retry() -> None:
     calls = {"n": 0}
 
-    def flaky() -> dict:
+    def flaky(_d: float = 0.0) -> dict:
         calls["n"] += 1
         if calls["n"] < 3:
             return {"status": "error", "content": "LLM request failed: HTTP 503"}
@@ -66,7 +66,7 @@ async def test_retries_then_succeeds_and_reports_each_retry() -> None:
 async def test_hidden_failure_is_not_retried_when_fatal() -> None:
     calls = {"n": 0}
 
-    def fatal() -> dict:
+    def fatal(_d: float = 0.0) -> dict:
         calls["n"] += 1
         return {"status": "ok", "content": "LLM request failed: HTTP 401 (authentication/authorization). Check key"}
 
@@ -78,7 +78,7 @@ async def test_hidden_failure_is_not_retried_when_fatal() -> None:
 async def test_exception_is_retried() -> None:
     calls = {"n": 0}
 
-    def boom() -> dict:
+    def boom(_d: float = 0.0) -> dict:
         calls["n"] += 1
         if calls["n"] == 1:
             raise ConnectionError("Connection refused")
@@ -94,13 +94,16 @@ async def test_failing_before_attempt_is_final() -> None:
         raise RuntimeError("pre step failed")
 
     out = await run_with_retrier(
-        resolve_executor("native"), _retrier(max_attempts=3, backoff_s=0), lambda: {"status": "ok"}, before_attempt=bad
+        resolve_executor("native"),
+        _retrier(max_attempts=3, backoff_s=0),
+        lambda _d: {"status": "ok"},
+        before_attempt=bad,
     )
     assert out.status == "error" and out.attempts == 1 and "pre step failed" in out.error
 
 
 @pytest.mark.asyncio
-async def test_a_hanging_run_times_out_each_attempt() -> None:
+async def test_a_hanging_run_times_out_each_attempt(monkeypatch) -> None:
     import time
 
     from mas.library.lab.plugins.executors.native import NativeExecutor
@@ -108,8 +111,9 @@ async def test_a_hanging_run_times_out_each_attempt() -> None:
     calls = {"n": 0}
     plugin = NativeExecutor()
     plugin.timeout_s = 0.05
+    monkeypatch.setattr("mas.library.lab.plugins.executors.native.RUNNER_GRACE_S", 0.0)
 
-    def hang() -> dict:
+    def hang(_d: float = 0.0) -> dict:
         calls["n"] += 1
         time.sleep(0.4)
         return {"status": "ok", "content": "late"}
@@ -169,7 +173,7 @@ async def test_collated_peer_failure_fails_the_run_through_the_executor() -> Non
 
     calls = {"n": 0}
 
-    def once_via() -> dict:
+    def once_via(_d: float = 0.0) -> dict:
         calls["n"] += 1
         return {"status": "ok", "content": via}
 
@@ -178,7 +182,7 @@ async def test_collated_peer_failure_fails_the_run_through_the_executor() -> Non
 
     calls["n"] = 0
 
-    def once_403() -> dict:
+    def once_403(_d: float = 0.0) -> dict:
         calls["n"] += 1
         return {"status": "ok", "content": llm_403}
 
@@ -187,7 +191,7 @@ async def test_collated_peer_failure_fails_the_run_through_the_executor() -> Non
 
     calls["n"] = 0
 
-    def flaky_503() -> dict:
+    def flaky_503(_d: float = 0.0) -> dict:
         calls["n"] += 1
         if calls["n"] == 1:
             return {"status": "ok", "content": llm_503}
@@ -202,7 +206,7 @@ async def test_collated_peer_failure_fails_the_run_through_the_executor() -> Non
         "llm_cache miss (raise_on_miss=true) for key abc"
     )
 
-    def once_miss() -> dict:
+    def once_miss(_d: float = 0.0) -> dict:
         calls["n"] += 1
         return {"status": "ok", "content": f"plan\n{miss}\n408"}
 

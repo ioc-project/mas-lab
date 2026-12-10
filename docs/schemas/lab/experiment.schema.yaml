@@ -963,6 +963,12 @@ $defs:
         minimum: 1
         default: 300
         description: "Per-run timeout in seconds (worker pool)."
+      drain_timeout:
+        type: integer
+        minimum: 1
+        description: >
+          Seconds a run waits for its inboxes to empty after the answer, and a
+          request waits for a busy agent's turn. Omitted: timeout.
       runner:
         type: string
         minLength: 1

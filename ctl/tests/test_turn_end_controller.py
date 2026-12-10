@@ -91,7 +91,7 @@ def test_a_user_turn_past_its_bound_runs_no_turn_and_returns_what_the_inbox_said
     asyncio.run(controller.arun_turn("go", turn_id="t1", auto_hitl=False))
     again = asyncio.run(controller.arun_turn("go", turn_id="t1", auto_hitl=False))  # the same request, at its bound
     assert again.responses[0].finish_reason == "error" and "round_limit" in again.text
-    assert [headers for _, _, headers, _ in calls] == [None, {"x-mas-turn-error": "a1"}]
+    assert [headers for _, _, headers, _ in calls] == [None, {"x-mas-turn-error": "a1", "x-mas-turn-bound": "a1"}]
 
 
 def test_a_peer_turn_that_waits_for_a_human_ends_once_when_the_operator_answers_the_entry() -> None:

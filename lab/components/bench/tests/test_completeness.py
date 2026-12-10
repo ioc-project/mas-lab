@@ -120,5 +120,5 @@ async def test_executor_incomplete_result_is_retried_then_stops() -> None:
 
     retrier = resolve_role_plugin("retrier", "native")
     retrier.validate_params({"max_attempts": 3, "backoff_s": 0})
-    out = await run_with_retrier(Picky(), retrier, lambda: {})
+    out = await run_with_retrier(Picky(), retrier, lambda _d: {})
     assert (out.status, out.attempts, calls["n"]) == ("ok", 2, 2)

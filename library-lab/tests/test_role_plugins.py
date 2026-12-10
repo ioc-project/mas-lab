@@ -125,11 +125,11 @@ def test_schedulers_order_the_same_runs_three_ways() -> None:
 
 def test_executor_runs_once_and_reports_each_way_a_run_ends() -> None:
     plugin = NativeExecutor()
-    ok = asyncio.run(plugin.attempt(lambda: {"status": "ok", "content": "done"}))
+    ok = asyncio.run(plugin.attempt(lambda _d: {"status": "ok", "content": "done"}))
     assert (ok.status, ok.output, ok.fatal) == ("ok", "done", False)
     assert plugin.is_complete({}, status="ok") and not plugin.is_complete({}, status="error")
 
-    def boom() -> dict:
+    def boom(_d: float) -> dict:
         raise ConnectionError("down")
 
     failed = asyncio.run(plugin.attempt(boom))
@@ -138,19 +138,23 @@ def test_executor_runs_once_and_reports_each_way_a_run_ends() -> None:
     async def broken() -> None:
         raise RuntimeError("pre failed")
 
-    pre = asyncio.run(plugin.attempt(lambda: {"status": "ok"}, before_attempt=broken))
+    pre = asyncio.run(plugin.attempt(lambda _d: {"status": "ok"}, before_attempt=broken))
     assert pre.fatal and "pre failed" in pre.error
 
     import time
 
     plugin.timeout_s = 0.05
+    from mas.library.lab.plugins.executors import native as _native
 
-    def hang() -> dict:
+    _native.RUNNER_GRACE_S = 0.0
+
+    def hang(_d: float) -> dict:
         time.sleep(0.4)
         return {"status": "ok", "content": "late"}
 
     timed_out = asyncio.run(plugin.attempt(hang))
     assert timed_out.status == "error" and "timed out" in timed_out.error
+    _native.RUNNER_GRACE_S = 5.0
 
 
 # -- retrier --------------------------------------------------------------------------------------
@@ -241,3 +245,40 @@ def test_ranking_selectors_refuse_an_unscored_scenario_and_accept_an_empty_pool(
         with pytest.raises(ValueError, match="no score for scenario"):
             selector.select(_pool(), SelectContext({"s0": 1.0}, {}))
         assert selector.select([], SelectContext({}, {})) == []
+
+
+def test_executor_gives_the_runner_one_deadline_and_ignores_a_stale_thread() -> None:
+    import time
+
+    from mas.library.lab.plugins.executors import native
+
+    plugin = NativeExecutor()
+    plugin.timeout_s = 0.2
+    seen: list[float] = []
+    now = time.monotonic()
+
+    def runner(deadline: float) -> dict:
+        seen.append(deadline)
+        time.sleep(0.3)  # past the deadline: the runner reports its own error
+        return {"status": "error", "content": "run reached its executor.timeout"}
+
+    done = asyncio.run(plugin.attempt(runner))
+    assert 0.1 < seen[0] - now < 0.4
+    assert "executor.timeout" in done.error and "timed out" not in done.error
+
+    # a thread stuck past the grace is abandoned; what it returns later reaches no one
+    native.RUNNER_GRACE_S = 0.05
+    try:
+        late: list[str] = []
+
+        def stuck(_deadline: float) -> dict:
+            time.sleep(0.6)
+            late.append("wrote")
+            return {"status": "ok", "content": "late"}
+
+        gone = asyncio.run(plugin.attempt(stuck))
+        assert gone.status == "error" and "timed out" in gone.error and gone.output == ""
+        time.sleep(0.6)
+        assert gone.status == "error"
+    finally:
+        native.RUNNER_GRACE_S = 5.0

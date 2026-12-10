@@ -201,11 +201,25 @@ async def test_reply_to_an_agent_outside_the_view_is_the_run_user_not_user_colon
         allowed_peers=["b"],
         apis=[Reply({})],
     )
-    tool.answers = lambda to, sender, text: answers.append((to, text))
+    tool.answers = lambda to, sender, text, **_: answers.append((to, text))
     with bound_inbound(sender="c", intent="publish"):
         out = await tool.acall_delegate_tool("reply", {"message": "back"})
     assert out == "delivered"
     assert answers == [("user", "back")]
+
+
+async def test_a_send_to_the_user_that_tells_of_a_failed_turn_is_marked_failed() -> None:
+    from mas.library.standard.lib.comm.turn_end import BOUND_HEADER, TURN_ERROR_HEADER
+
+    said: list[tuple[str, bool]] = []
+    comm = LocalAgentComm(lambda *_a, **_k: "ok")
+    tool = SendTool(comm=comm, routes={}, allowed_peers=[], apis=[Send({})])
+    tool.answers = lambda to, sender, text, failed=False: said.append((text, failed))
+    await tool.acall_delegate_tool("send", {"to": "user", "message": "fine"})
+    await tool.acall_delegate_tool("send", {"to": "user", "message": "a failed"}, headers={TURN_ERROR_HEADER: "a"})
+    bound = {TURN_ERROR_HEADER: "a", BOUND_HEADER: "a"}  # a ring that reached its bound ends: it did not fail
+    await tool.acall_delegate_tool("send", {"to": "user", "message": "a at its bound"}, headers=bound)
+    assert said == [("fine", False), ("a failed", True), ("a at its bound", False)]
 
 
 async def test_reply_with_to_user_answers_the_run_user_even_when_a_peer_started_the_turn() -> None:
@@ -222,7 +236,7 @@ async def test_reply_with_to_user_answers_the_run_user_even_when_a_peer_started_
     tool = SendTool(
         comm=comm, routes={"b": AgentCommRoute("b", "local", comm)}, allowed_peers=["b"], apis=[Reply({"to": ["user"]})]
     )
-    tool.answers = lambda to, sender, text: answers.append((to, text))
+    tool.answers = lambda to, sender, text, **_: answers.append((to, text))
     with bound_inbound(sender="b", intent="publish"):
         assert await tool.acall_delegate_tool("reply", {"message": "final"}) == "delivered"
     assert answers == [("user", "final")] and sent == []
@@ -306,7 +320,7 @@ async def test_a_turn_has_one_termination_and_sends_nothing_after_it() -> None:
         apis=[Reply({"to": ["user"]}), Send({"peers": ["b"]})],
     )
     told: list[str] = []
-    tool.answers = lambda to, sender, text: told.append(text)
+    tool.answers = lambda to, sender, text, **_: told.append(text)
     ctx = SimpleNamespace(agent_id="a", manifest=None)
     log = TurnLog("a", tid="turn-1")
     token = _TURN.set(log)

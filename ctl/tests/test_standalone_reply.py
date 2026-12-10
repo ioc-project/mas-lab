@@ -38,7 +38,7 @@ def _instance(send_api: list[str] | None, tmp_path: Path, monkeypatch: pytest.Mo
 def test_a_lone_agent_with_reply_says_to_the_sender_of_its_message(tmp_path: Path, monkeypatch) -> None:
     leaf = _instance(["reply"], tmp_path, monkeypatch)
     said: list[tuple[str, str, str]] = []
-    leaf.delegation.answers = lambda to, sender, text: said.append((to, sender, text))
+    leaf.delegation.answers = lambda to, sender, text, **_: said.append((to, sender, text))
     assert leaf.delegation.offers_api_tool("reply")
     with bound_inbound(sender="alice", intent="task"):
         out = asyncio.run(leaf.delegation.acall_delegate_tool("reply", {"message": "hello"}, ctx=None))

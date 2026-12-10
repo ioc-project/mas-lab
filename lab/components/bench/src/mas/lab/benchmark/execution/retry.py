@@ -97,7 +97,7 @@ class RunOutcome:
 async def run_with_retrier(
     executor: Executor,
     retrier: Retrier,
-    do_run: Callable[[], dict],
+    do_run: Callable[[float], dict],
     *,
     attempts_before: int = 0,
     before_attempt: Callable[[], Awaitable[None]] | None = None,

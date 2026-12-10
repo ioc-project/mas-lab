@@ -110,11 +110,13 @@ class ObsPluginSet:
         # path) establishes that ordering for every agent sharing this set.
         op.drain_plugin_queue()
 
-    def end_run(self) -> None:
+    def end_run(self, status: str = "success", error: str = "") -> None:
+        """Close the run's call span; ``status`` is how the run ended (success, error, timeout, cancelled)."""
         op = self._operator
         if op is None or not self._mas_call_id:
             return
-        op.record_session("mas_call_end", call_id=self._mas_call_id, status="success")
+        fields = {"error": error} if error else {}
+        op.record_session("mas_call_end", call_id=self._mas_call_id, status=status, **fields)
         op.pop_call_frame(self._mas_call_id)
         self._mas_call_id = ""
         self._run_started = False
@@ -125,11 +127,11 @@ class ObsPluginSet:
         for plugin in self.plugins:
             plugin.flush()
 
-    def close(self) -> None:
+    def close(self, status: str = "success", error: str = "") -> None:
         if self._closed:
             return
         self._closed = True
-        self.end_run()
+        self.end_run(status, error)
         self.flush()
         for plugin in self.plugins:
             plugin.close()

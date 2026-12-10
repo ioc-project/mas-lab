@@ -671,6 +671,19 @@ def test_run_answer_is_what_reply_told_the_user_else_the_last_turn():
     assert run_answer("last turn", chains) == "first\n\nsecond"
 
 
+def test_a_run_that_told_the_user_a_turn_failed_is_a_failed_run():
+    """A turn's ``error`` action that answers the user ends the run with a failure text: the run failed."""
+    from mas.ctl.benchmark.runner import run_failure
+    from mas.ctl.executor.stacks import ChainHandles
+
+    chains = ChainHandles()
+    chains.answer("user", "a", "first")
+    assert run_failure(chains) == ""
+    chains.answer("user", "db", "db failed: model down", failed=True)
+    assert run_failure(chains) == "db failed: model down"
+    assert chains.answers[-1] == ("user", "db", "db failed: model down")  # still what the run answers
+
+
 def test_a_loaded_mas_runs_whatever_its_file_is_named(tmp_path: Path):
     """The runtime dict of a loaded MAS carries no ``kind``: the file on disk says it is a MAS, not its name."""
     from mas.ctl.benchmark.runner_dispatch import mas_manifest_path
@@ -682,3 +695,18 @@ def test_a_loaded_mas_runs_whatever_its_file_is_named(tmp_path: Path):
     agent = tmp_path / "agent.yaml"
     agent.write_text("kind: Agent\nmetadata:\n  name: a\n", encoding="utf-8")
     assert mas_manifest_path({LOADED_MAS_RAW_KEY: True, "agents": []}, agent) is None
+
+
+def test_a_lab_run_opens_its_chains_with_the_drain_timeout_it_was_given(tmp_path: Path):
+    from mas.ctl.executor.stacks import ChainHandles
+
+    seen: list[float] = []
+
+    def resolve(self, **_kw):
+        seen.append(ChainHandles().turn_wait_s)
+        return RunResult(content="", status="error", error="stop")
+
+    with patch.object(MasBenchRunner, "_resolve_target", resolve):
+        MasBenchRunner().run("hi", config={}, spec_path=tmp_path / "mas.yaml", output_dir=tmp_path, drain_timeout=900)
+        MasBenchRunner().run("hi", config={}, spec_path=tmp_path / "mas.yaml", output_dir=tmp_path)
+    assert seen == [900.0, 120.0]
