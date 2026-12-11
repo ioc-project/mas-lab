@@ -478,6 +478,13 @@ properties:
           executor runs a run once; this decides about another attempt, in this
           process or in a later CI round (`mas-lab benchmark runs retry`).
 
+      admission:
+        $ref: "#/$defs/experiment_admission"
+        description: >
+          When a run may start: an admission plugin and its params. `fixed` (default) admits
+          schedule.parallel_scenarios runs at once; `gauss` measures the rate of model calls
+          and admits runs while it stays under a target with probability 1 - epsilon. Never delays a model call.
+
       analyzer:
         $ref: "#/$defs/experiment_analyzer"
         description: "Who reads the results tree (analyzer plugin). Never runs a run."
@@ -930,6 +937,25 @@ $defs:
           Retrier attributes, validated at config load. `native`: `max_attempts`
           (total tries, the first included; default 3; 1 disables retry) and
           `backoff_s` (base delay, doubled each time; default 2.0).
+
+  experiment_admission:
+    type: object
+    additionalProperties: false
+    properties:
+      plugin:
+        type: string
+        minLength: 1
+        default: fixed
+        description: Registered admission plugin id (fixed, gauss).
+      params:
+        type: object
+        additionalProperties: true
+        description: >
+          `gauss`: `target` (model calls per second the endpoint accepts, required), `sigmas` (margin in
+          standard deviations, default 3) or `epsilon` (the same as a probability, 0.00135 is 3 sigma; not
+          both), `window_s` (measure window, default 1: match how the endpoint counts), `growth` (share of the
+          runs in flight a window may add, default 0.5), `start` (runs admitted before there is a measure,
+          default 1). `fixed` takes none.
 
   experiment_analyzer:
     type: object

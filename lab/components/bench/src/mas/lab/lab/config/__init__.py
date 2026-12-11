@@ -110,6 +110,7 @@ MASExperimentConfig YAML structure::
 from .artifact_types import list_artifact_types, register_artifact_type
 from .execution import (
     EmulationSpec,
+    ExperimentAdmissionSpec,
     ExperimentAnalyzerSpec,
     ExperimentDesignSpec,
     ExperimentExecutorSpec,
@@ -144,6 +145,7 @@ __all__ = [
     "ArtifactSpec",
     "EmulationSpec",
     "ExperimentDesignSpec",
+    "ExperimentAdmissionSpec",
     "ExperimentAnalyzerSpec",
     "ExperimentExecutorSpec",
     "ExperimentRetrySpec",

@@ -329,6 +329,8 @@ class _PluginBlock:
     """Experiment key, for messages."""
     ROLE: ClassVar[str]
     """Plugin type the ``plugin`` id is resolved in."""
+    DEFAULT: ClassVar[str] = "native"
+    """Plugin id used when the block names none."""
 
     plugin: str = "native"
     params: Dict[str, Any] = field(default_factory=dict)
@@ -339,7 +341,7 @@ class _PluginBlock:
         from mas.lab.benchmark.execution.roles import validated_plugin
         from mas.lab.lab.config.normalize import normalize_plugin_block
 
-        block = normalize_plugin_block(data, what=cls.BLOCK, where=where, default="native")
+        block = normalize_plugin_block(data, what=cls.BLOCK, where=where, default=cls.DEFAULT)
         validated_plugin(cls.ROLE, block["plugin"], block["params"])
         return cls(plugin=block["plugin"], params=dict(block["params"]))
 
@@ -351,6 +353,18 @@ class ExperimentRetrySpec(_PluginBlock):
 
     BLOCK: ClassVar[str] = "retry"
     ROLE: ClassVar[str] = "retrier"
+
+
+@dataclass
+class ExperimentAdmissionSpec(_PluginBlock):
+    """When a run may start. ``fixed`` (default): ``schedule.parallel_scenarios`` runs at once. ``gauss``:
+    measures the rate of model calls, admits runs while it stays under ``target`` with probability 1 - ``epsilon``."""
+
+    BLOCK: ClassVar[str] = "admission"
+    ROLE: ClassVar[str] = "admission"
+    DEFAULT: ClassVar[str] = "fixed"
+
+    plugin: str = "fixed"
 
 
 @dataclass

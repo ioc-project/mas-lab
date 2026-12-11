@@ -116,6 +116,7 @@ class SchedulerPolicy:
     provider: str = ""
     state_path: Path | None = None
     timeout_s: float = 300.0
+    burst: float = 0.0  # token-bucket size in calls; 0 = a minute of calls (or max_in_flight, if larger)
 
     @classmethod
     def from_params(cls, params: dict[str, Any] | None = None) -> "SchedulerPolicy":
@@ -141,6 +142,7 @@ class SchedulerPolicy:
         path_raw = params.get("state_path") or params.get("path")
         raw_timeout = params.get("timeout_s")
         timeout_s = 300.0 if raw_timeout is None else float(raw_timeout)
+        burst = float(params.get("burst") or 0.0)
         return cls(
             max_in_flight=max(0, flight),
             requests_per_minute=max(0.0, rpm),
@@ -149,10 +151,17 @@ class SchedulerPolicy:
             provider=provider,
             state_path=resolve_state_path(path_raw) if path_raw else resolve_state_path(),
             timeout_s=max(0.05, timeout_s),
+            burst=max(0.0, burst),
         )
 
     def enabled(self) -> bool:
         return self.max_in_flight > 0 or self.requests_per_minute > 0
+
+    def capacity(self) -> float:
+        """Calls the bucket holds: ``burst`` when set (1 spaces calls evenly), else a minute of calls."""
+        if self.burst > 0:
+            return max(1.0, self.burst)
+        return max(self.requests_per_minute, float(self.max_in_flight or self.requests_per_minute), 1.0)
 
     def bucket_key(self, *, model: str = "", provider: str = "", user: str = "") -> str:
         parts: list[str] = []
@@ -239,23 +248,27 @@ def _live_leases(bucket: dict[str, Any]) -> list[dict[str, Any]]:
     return live
 
 
-def _try_take(policy: SchedulerPolicy, key: str) -> float | None:
-    """Acquire one slot. Return ``None`` on success, else seconds to wait."""
+_SLOW_WAIT_S = 1.0  # a call that waited longer than this for a slot counts as slow
+
+
+def _try_take(policy: SchedulerPolicy, key: str, waited: float = 0.0) -> float | None:
+    """Acquire one slot. Return ``None`` on success, else seconds to wait. ``waited`` is what this call waited."""
     path = policy.state_path or resolve_state_path()
     with _locked_state(path) as data:
         buckets = data.setdefault("buckets", {})
         now = time.time()
         bucket = buckets.get(key) or {
-            "tokens": float(policy.requests_per_minute or policy.max_in_flight or 1),
+            "tokens": policy.capacity()
+            if policy.burst > 0
+            else float(policy.requests_per_minute or policy.max_in_flight or 1),
             "updated": now,
             "leases": [],
         }
         rpm = policy.requests_per_minute
         if rpm > 0:
             elapsed = max(0.0, now - float(bucket.get("updated") or now))
-            capacity = max(rpm, float(policy.max_in_flight or rpm), 1.0)
             bucket["tokens"] = min(
-                capacity,
+                policy.capacity(),
                 float(bucket.get("tokens") or 0.0) + elapsed * (rpm / 60.0),
             )
         bucket["updated"] = now
@@ -269,6 +282,10 @@ def _try_take(policy: SchedulerPolicy, key: str) -> float | None:
             bucket["in_flight"] = len(leases)
             if rpm > 0:
                 bucket["tokens"] = float(bucket.get("tokens") or 0.0) - 1.0
+            # What the pacing cost the calls, shared by every process through this file.
+            bucket["waited_calls"] = int(bucket.get("waited_calls") or 0) + 1
+            bucket["waited_s"] = float(bucket.get("waited_s") or 0.0) + waited
+            bucket["slow_calls"] = int(bucket.get("slow_calls") or 0) + (1 if waited > _SLOW_WAIT_S else 0)
             buckets[key] = bucket
             return None
         bucket["leases"] = leases
@@ -276,8 +293,8 @@ def _try_take(policy: SchedulerPolicy, key: str) -> float | None:
         buckets[key] = bucket
         if not flight_ok:
             return 0.05
-        if rpm > 0:
-            return min(1.0, max(0.02, 60.0 / rpm))
+        if rpm > 0:  # until the next token: the calls leave one by one, not all on the next poll
+            return min(1.0, max(0.005, (1.0 - float(bucket.get("tokens") or 0.0)) * 60.0 / rpm))
         return 0.05
 
 
@@ -316,10 +333,11 @@ def acquire(
     if pol is None or not pol.enabled():
         return None
     key = pol.bucket_key(model=model, provider=provider, user=user)
-    deadline = time.monotonic() + pol.timeout_s
+    began = time.monotonic()
+    deadline = began + pol.timeout_s
     while True:
         with _LOCK:
-            wait = _try_take(pol, key)
+            wait = _try_take(pol, key, time.monotonic() - began)
         if wait is None:
             return key
         if time.monotonic() >= deadline:
@@ -327,7 +345,7 @@ def acquire(
                 f"llm_scheduler timed out waiting for slot key={key!r} "
                 f"(max_in_flight={pol.max_in_flight}, rpm={pol.requests_per_minute})"
             )
-        time.sleep(wait)
+        time.sleep(min(wait, max(0.0, deadline - time.monotonic())))  # never past the bound
 
 
 async def acquire_async(
@@ -343,10 +361,11 @@ async def acquire_async(
     if pol is None or not pol.enabled():
         return None
     key = pol.bucket_key(model=model, provider=provider, user=user)
-    deadline = time.monotonic() + pol.timeout_s
+    began = time.monotonic()
+    deadline = began + pol.timeout_s
     while True:
         with _LOCK:
-            wait = _try_take(pol, key)
+            wait = _try_take(pol, key, time.monotonic() - began)
         if wait is None:
             return key
         if time.monotonic() >= deadline:
@@ -354,7 +373,32 @@ async def acquire_async(
                 f"llm_scheduler timed out waiting for slot key={key!r} "
                 f"(max_in_flight={pol.max_in_flight}, rpm={pol.requests_per_minute})"
             )
-        await asyncio.sleep(wait)
+        await asyncio.sleep(min(wait, max(0.0, deadline - time.monotonic())))  # never past the bound
+
+
+def wait_totals(path: str | Path | None = None) -> tuple[int, float, int]:
+    """Calls that took a slot, the seconds they waited, and how many waited over a second: the sum over the
+    buckets of the shared store, so it counts every process. Take it before and after a batch and give both to
+    ``wait_summary``."""
+    store = resolve_state_path(path)
+    try:
+        buckets = json.loads(store.read_text(encoding="utf-8") or "{}").get("buckets") or {}
+    except (OSError, ValueError, AttributeError):
+        return 0, 0.0, 0
+    rows = [b for b in buckets.values() if isinstance(b, dict)]
+    return (
+        sum(int(b.get("waited_calls") or 0) for b in rows),
+        sum(float(b.get("waited_s") or 0.0) for b in rows),
+        sum(int(b.get("slow_calls") or 0) for b in rows),
+    )
+
+
+def wait_summary(before: tuple[int, float, int], after: tuple[int, float, int]) -> str:
+    """What pacing cost the calls between two ``wait_totals``; empty when no call took a slot."""
+    calls, seconds, slow = after[0] - before[0], after[1] - before[1], after[2] - before[2]
+    if calls <= 0:
+        return ""
+    return f"{calls} calls paced, mean wait {seconds / calls:.2f} s, {slow} waited over {_SLOW_WAIT_S:.0f} s"
 
 
 def release(key: str | None, *, policy: SchedulerPolicy | None = None) -> None:

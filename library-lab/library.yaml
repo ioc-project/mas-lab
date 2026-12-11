@@ -37,6 +37,7 @@ types:
   - scheduler
   - executor
   - retrier
+  - admission
   - run_selector
   - analyzer
 
@@ -472,6 +473,15 @@ plugins:
     name: native
     module: mas.library.lab.plugins.retriers.native
     class: NativeRetrier
+
+  - type: admission
+    name: fixed
+    module: mas.library.lab.plugins.admission.fixed
+    class: FixedAdmission
+  - type: admission
+    name: gauss
+    module: mas.library.lab.plugins.admission.gauss
+    class: GaussAdmission
 
   - type: run_selector
     name: remaining

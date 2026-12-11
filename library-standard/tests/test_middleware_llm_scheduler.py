@@ -19,6 +19,8 @@ from mas.library.standard.lib.llm_scheduler import (
     install_policy,
     llm_slot,
     reset_policy,
+    wait_summary,
+    wait_totals,
 )
 from mas.library.standard.plugins.infra.llm_cache import LlmCacheMiddleware
 from mas.library.standard.plugins.infra.llm_scheduler import LlmSchedulerMiddleware
@@ -317,3 +319,66 @@ def test_default_user_never_replaces_an_override() -> None:
 def test_unknown_override_is_refused() -> None:
     with pytest.raises(ValueError, match="unknown llm_scheduler override"):
         install_overrides({"rpmm": 1})
+
+
+def _release_times(policy: SchedulerPolicy, threads: int, each: int) -> list[float]:
+    stamps: list[float] = []
+    guard = threading.Lock()
+
+    def worker() -> None:
+        for _ in range(each):
+            with llm_slot(model="m", provider="p", policy=policy):
+                with guard:
+                    stamps.append(time.monotonic())
+
+    pool = [threading.Thread(target=worker) for _ in range(threads)]
+    [t.start() for t in pool]
+    [t.join() for t in pool]
+    return sorted(stamps)
+
+
+def test_burst_one_spaces_calls_evenly_whatever_the_callers() -> None:
+    policy = SchedulerPolicy.from_params({"max_in_flight": 0, "requests_per_minute": 1800, "burst": 1})  # 30/s
+    stamps = _release_times(policy, threads=4, each=4)
+    gaps = [b - a for a, b in zip(stamps, stamps[1:], strict=False)]
+    assert min(gaps) >= 0.8 / 30  # never closer than one spacing: the endpoint sees no burst
+    assert stamps[-1] - stamps[0] >= 15 / 30 * 0.9  # and the rate is the configured one, not slower or faster
+
+
+def test_without_burst_the_bucket_holds_a_minute_of_calls_and_lets_them_through_at_once() -> None:
+    policy = SchedulerPolicy.from_params({"max_in_flight": 0, "requests_per_minute": 1800})
+    stamps = _release_times(policy, threads=4, each=4)
+    assert stamps[-1] - stamps[0] < 0.25  # 16 calls in no time: the old behaviour, unchanged
+
+
+def test_what_pacing_cost_the_calls_is_counted_across_processes(tmp_path: Path) -> None:
+    state = tmp_path / "sched.json"
+    install_overrides({"state_path": str(state)})
+    before = wait_totals()
+    assert before == (0, 0.0, 0)
+    code = (
+        "import sys; from mas.library.standard.lib.llm_scheduler import SchedulerPolicy, llm_slot\n"
+        "p = SchedulerPolicy.from_params({'max_in_flight': 0, 'requests_per_minute': 1200, 'burst': 1,"
+        " 'state_path': sys.argv[1]})\n"
+        "for _ in range(5):\n"
+        "    with llm_slot(model='m', provider='p', policy=p): pass\n"
+    )
+    procs = [subprocess.Popen([sys.executable, "-c", code, str(state)]) for _ in range(2)]
+    assert all(proc.wait(timeout=20) == 0 for proc in procs)
+    calls, seconds, slow = wait_totals()
+    assert calls == 10 and seconds > 0.2 and slow == 0  # the second process waited behind the first
+    text = wait_summary(before, (calls, seconds, slow))
+    assert text.startswith("10 calls paced, mean wait") and "waited over 1 s" in text
+    assert wait_summary((10, 1.0, 0), (10, 1.0, 0)) == ""
+
+
+def test_a_call_that_cannot_get_a_slot_in_time_fails_instead_of_waiting_on() -> None:
+    """The bound on the delay is ``timeout_s``: past it the call raises, it is not released in a burst."""
+    policy = SchedulerPolicy.from_params({"max_in_flight": 0, "requests_per_minute": 30, "burst": 1, "timeout_s": 0.3})
+    with llm_slot(model="m", provider="p", policy=policy):
+        pass
+    began = time.monotonic()
+    with pytest.raises(TimeoutError):
+        with llm_slot(model="m", provider="p", policy=policy):  # the next token is two seconds away
+            pass
+    assert time.monotonic() - began < 1.0

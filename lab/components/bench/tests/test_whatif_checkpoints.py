@@ -152,7 +152,7 @@ def test_publish_does_not_treat_a_longer_name_as_a_shorter_one(tmp_path: Path) -
 def test_wait_dependencies_is_outside_the_parallel_slot() -> None:
     src = Path(__file__).resolve().parents[1] / "src/mas/lab/benchmark/schedule/run_batch/execute.py"
     text = src.read_text(encoding="utf-8")
-    assert text.index("await _wait_dependencies") < text.index("async with _sem:")
+    assert text.index("await _wait_dependencies") < text.index("async with _admission.slot()")
 
 
 @pytest.mark.parametrize("name", ["../x", "a/b", ".hidden", "", "x" * 80])

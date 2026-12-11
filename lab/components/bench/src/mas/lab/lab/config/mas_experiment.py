@@ -11,6 +11,7 @@ from mas.lab.manifests import load_experiment_data
 
 from .execution import (
     EmulationSpec,
+    ExperimentAdmissionSpec,
     ExperimentAnalyzerSpec,
     ExperimentDesignSpec,
     ExperimentExecutorSpec,
@@ -53,6 +54,9 @@ class MASExperimentConfig(MASRunBase):
 
     retry: ExperimentRetrySpec = field(default_factory=ExperimentRetrySpec)
     """Whether a failed run runs again (retrier plugin)."""
+
+    admission: ExperimentAdmissionSpec = field(default_factory=ExperimentAdmissionSpec)
+    """When a run may start (admission plugin; default: ``schedule.parallel_scenarios`` at once)."""
 
     analyzer: ExperimentAnalyzerSpec = field(default_factory=ExperimentAnalyzerSpec)
     """Who reads the results tree (analyzer plugin)."""
@@ -178,6 +182,10 @@ class MASExperimentConfig(MASRunBase):
             },
             where=str(path),
         )
+        admission = ExperimentAdmissionSpec.from_dict(
+            exp_data["admission"] if isinstance(exp_data.get("admission"), dict) else None,
+            where=str(path),
+        )
         analyzer = ExperimentAnalyzerSpec.from_dict(
             exp_data["analyzer"] if isinstance(exp_data.get("analyzer"), dict) else None,
             where=str(path),
@@ -229,6 +237,7 @@ class MASExperimentConfig(MASRunBase):
             design=design,
             executor=executor,
             retry=retry,
+            admission=admission,
             analyzer=analyzer,
             bench_emulation=bench_emulation,
             replay=replay,

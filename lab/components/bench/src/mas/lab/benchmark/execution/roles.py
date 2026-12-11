@@ -10,7 +10,9 @@ process or on its own machine.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
@@ -145,6 +147,53 @@ class Retrier(Protocol):
     def validate_params(self, params: dict[str, Any]) -> None: ...
 
     def decide(self, history: Sequence[AttemptRecord]) -> RetryDecision: ...
+
+
+class CallMeter:
+    """Counts the model calls an experiment starts (one ``llm_call_start`` record each), from any thread.
+
+    It counts engine calls, not HTTP attempts: a retry inside one call is not seen, a call answered from the
+    provider cache is.
+    """
+
+    def __init__(self) -> None:
+        self._n = 0
+        self._lock = threading.Lock()
+
+    def note(self, record: Mapping[str, Any]) -> None:
+        if record.get("kind") == "llm_call_start":
+            with self._lock:
+                self._n += 1
+
+    def count(self) -> int:
+        return self._n
+
+
+class AdmissionSlot(Protocol):
+    """A run's place in flight. The host reports the run's outcome before it leaves."""
+
+    def report(self, status: str, error: str = "") -> None: ...
+
+
+class Admission(Protocol):
+    """Decides when a run may start, so the experiment stays under what its resources accept.
+
+    Not a scheduler and not a queue: it never holds a model call, only the start of a run, and the
+    order of the runs is the scheduler's. ``start`` gives the ceiling (``schedule.parallel_scenarios``)
+    the plugin never goes above, and ``calls``: how many model calls the experiment has started so far,
+    counted by the host, from which a plugin measures a rate. ``slot()`` is an async context manager:
+    entering waits until the run may start, leaving frees its place, and ``report`` tells the plugin how
+    the run ended (a refusal is a congestion signal). The plugin keeps its own state and decides again when
+    a run ends and on its own timer; the host never asks it for a number.
+    """
+
+    plugin_id: str
+
+    def validate_params(self, params: dict[str, Any]) -> None: ...
+
+    def start(self, ceiling: int, calls: Callable[[], int]) -> None: ...
+
+    def slot(self) -> AbstractAsyncContextManager[AdmissionSlot]: ...
 
 
 @dataclass(frozen=True)
