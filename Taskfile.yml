@@ -10,6 +10,8 @@ vars:
   # are added, never lower them. The target is 90.
   PACKAGE_FLOOR_CTL: "85"
   PACKAGE_FLOOR_LAB: "67"
+  # One pytest worker per core (pytest-xdist, in install-dev). Tests use per-test tmp paths and ports.
+  XDIST: "-n auto"
 
 tasks:
   default:
@@ -44,7 +46,7 @@ tasks:
       - uv pip install -e "library-ioa[slim]"
       - uv pip install -e "library-kg[norm,validation]"
       - uv pip install -e "library-telemetry[observe]"
-      - uv pip install pytest pytest-asyncio pytest-cov pytest-timeout "import-linter>=2.16" pyyaml click python-dotenv jsonschema httpx httpx2 certifi truststore pyarrow opentelemetry-sdk opentelemetry-exporter-otlp-proto-http ruff
+      - uv pip install pytest pytest-asyncio pytest-cov pytest-timeout pytest-xdist "import-linter>=2.16" pyyaml click python-dotenv jsonschema httpx httpx2 certifi truststore pyarrow opentelemetry-sdk opentelemetry-exporter-otlp-proto-http ruff
 
   mcp-conformance:
     desc: "Compatibility alias for the standalone MCP compliance workflow"
@@ -142,7 +144,7 @@ tasks:
           lab/tests/benchmark/test_experiment_schema.py \
           ctl/tests/ \
           $cov \
-          -q --tb=line
+          {{.XDIST}} -q --tb=line
 
   verify-runtime:
     desc: "runtime/tests — optional coverage on kernel and machines"
@@ -156,7 +158,7 @@ tasks:
         if [ "{{.COVERAGE}}" = "1" ]; then
           cov="--cov=mas.runtime.kernel --cov=mas.runtime.machines --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=0"
         fi
-        {{.VENV}}/pytest runtime/tests/ $cov -q --tb=line --durations=20
+        {{.VENV}}/pytest runtime/tests/ $cov {{.XDIST}} -q --tb=line --durations=20
       - |
         if [ "{{.COVERAGE}}" = "1" ]; then
           python3 scripts/diff_cover_changed.py --coverage coverage.xml --fail-under 90 \
@@ -180,7 +182,7 @@ tasks:
         if [ "{{.COVERAGE}}" = "1" ]; then
           cov="--cov=mas.ctl.workspace --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=0"
         fi
-        {{.VENV}}/pytest ctl/tests/ $cov -q --tb=line --durations=20
+        {{.VENV}}/pytest ctl/tests/ $cov {{.XDIST}} -q --tb=line --durations=20
       - |
         if [ "{{.COVERAGE}}" = "1" ]; then
           python3 scripts/diff_cover_changed.py --coverage coverage.xml --fail-under 90 \
@@ -208,7 +210,7 @@ tasks:
           lab/components/core/tests/ \
           lab/components/bench/tests/ \
           lab/tests/benchmark/test_experiment_schema.py \
-          $cov -q --tb=line --durations=20
+          $cov {{.XDIST}} -q --tb=line --durations=20
       - |
         if [ "{{.COVERAGE}}" = "1" ]; then
           python3 scripts/diff_cover_changed.py --coverage coverage.xml --fail-under 90 \
@@ -266,7 +268,7 @@ tasks:
           --cov-report=term-missing \
           --cov-report=xml:coverage.xml \
           --cov-fail-under=0 \
-          -q --tb=line
+          {{.XDIST}} -q --tb=line
       - python3 scripts/diff_cover_changed.py --coverage coverage.xml --fail-under {{.FAIL_UNDER}} --prefix {{.LIB}}/src/
 
   test-library:
@@ -275,7 +277,7 @@ tasks:
     vars:
       LIB: "{{.LIB}}"
     cmds:
-      - "{{.VENV}}/pytest {{.LIB}}/tests -q --tb=line"
+      - "{{.VENV}}/pytest {{.LIB}}/tests {{.XDIST}} -q --tb=line"
 
   install-free-threaded:
     desc: "Install the components that support the free-threaded build (.github/python-support.json) from wheels only."
@@ -326,7 +328,7 @@ tasks:
     desc: "All controller unit tests (FastAPI routes, daemon IPC, workers, discovery, manifests)"
     deps: [install-dev]
     cmds:
-      - "{{.VENV}}/pytest lab/components/controller/tests/ -q --tb=line"
+      - "{{.VENV}}/pytest lab/components/controller/tests/ {{.XDIST}} -q --tb=line"
 
   verify-demo-ui:
     desc: "Demo UI host unit tests (node --test)"
@@ -335,22 +337,22 @@ tasks:
     dir: demo-ui
 
   verify-tutorials:
-    desc: "Tutorial integration tests (subprocess CLI; no mas-lab-tutorial package required)"
+    desc: "Tutorial integration tests (subprocess CLI; no mas-lab-tutorial package required). SHARD=I/N runs one part of N."
     deps: [install-dev]
     cmds:
-      - "{{.VENV}}/pytest tests/tutorials/ -q --tb=line -n auto"
+      - "{{.VENV}}/pytest tests/tutorials/ {{.XDIST}} {{if .SHARD}}--shard {{.SHARD}}{{end}} -q --tb=line"
 
   verify-lab-smoke:
     desc: "Per-lab smoke run + post-pipeline + envelope parity + cache invalidation"
     deps: [install-dev]
     cmds:
-      - "{{.VENV}}/pytest tests/test_lab_smoke_benchmark.py tests/test_envelope_prompt_parity.py tests/test_lab_cache_invalidation.py -q --tb=line"
+      - "{{.VENV}}/pytest tests/test_lab_smoke_benchmark.py tests/test_envelope_prompt_parity.py tests/test_lab_cache_invalidation.py {{.XDIST}} -q --tb=line"
 
   verify-golden-runs:
     desc: "Golden events.jsonl fingerprint parity for all labs in labs.yaml manifest"
     deps: [install-dev]
     cmds:
-      - "{{.VENV}}/pytest tests/test_golden_run_events.py tests/test_golden_labs_run.py tests/test_lab_golden_manifest.py lab/components/bench/tests/test_golden_labs.py -q --tb=line"
+      - "{{.VENV}}/pytest tests/test_golden_run_events.py tests/test_golden_labs_run.py tests/test_lab_golden_manifest.py lab/components/bench/tests/test_golden_labs.py {{.XDIST}} -q --tb=line"
 
   verify-paper-labs:
     desc: "Dry-run paper lab experiments (design-space, lifecycle-control, extensions)"

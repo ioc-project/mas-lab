@@ -62,7 +62,9 @@ SUITE_ROWS = (
     {"flag": "controller", "name": "Controller", "task": "verify-controller"},
     {"flag": "smoke", "name": "Lab smoke", "task": "verify-lab-smoke"},
     {"flag": "golden", "name": "Golden runs", "task": "verify-golden-runs"},
-    {"flag": "tutorials", "name": "Tutorials", "task": "verify-tutorials"},
+    # The tutorial tests are the longest suite and CPU bound: two runners take half each.
+    {"flag": "tutorials", "name": "Tutorials (1/2)", "task": "verify-tutorials", "args": "SHARD=1/2"},
+    {"flag": "tutorials", "name": "Tutorials (2/2)", "task": "verify-tutorials", "args": "SHARD=2/2"},
     {"flag": "validate", "name": "Dry-run", "task": "validate"},
     {"flag": "hitl", "name": "HITL", "task": "verify-hitl"},
 )

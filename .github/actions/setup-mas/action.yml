@@ -44,10 +44,10 @@ runs:
         test "$got" = "$WANTED"
 
     - name: Install go-task
-      shell: bash
-      run: |
-        sh -c "$(curl --location https://taskfile.dev/install.sh)" -- -d -b "${{ runner.temp }}/bin"
-        echo "${{ runner.temp }}/bin" >> "$GITHUB_PATH"
+      uses: arduino/setup-task@v2
+      with:
+        version: 3.x
+        repo-token: ${{ github.token }}
 
     - name: Install dev environment
       if: ${{ inputs.install-dev == 'true' }}

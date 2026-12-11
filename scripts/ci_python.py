@@ -60,7 +60,9 @@ def build_matrices(support: dict) -> dict[str, object]:
         for row in ci_paths.LIBRARY_ROWS
     ]
     suite = [
-        {"python": v, "name": f"{row['name']} {v}", "task": row["task"]} for v in edges for row in ci_paths.SUITE_ROWS
+        {"python": v, "name": f"{row['name']} {v}", "task": row["task"], "args": row.get("args", "")}
+        for v in edges
+        for row in ci_paths.SUITE_ROWS
     ]
     return {
         "default": support["default"],

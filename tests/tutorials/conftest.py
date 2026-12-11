@@ -16,6 +16,28 @@ import pytest
 from tutorial_support import T01, T02, T03
 
 
+def pytest_addoption(parser):
+    parser.addoption(
+        "--shard",
+        default="",
+        help="I/N: run only the I-th of N equal parts of the tutorial tests (CI runs the parts on separate runners)",
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    """Keep every N-th test, starting at the I-th, so the parts are about the same size."""
+    spec = config.getoption("--shard")
+    if not spec:
+        return
+    index, _, count = spec.partition("/")
+    part, parts = int(index), int(count)
+    if not 1 <= part <= parts:
+        raise pytest.UsageError(f"--shard {spec}: expected I/N with 1 <= I <= N")
+    kept = [item for position, item in enumerate(items) if position % parts == part - 1]
+    config.hook.pytest_deselected(items=[item for item in items if item not in kept])
+    items[:] = kept
+
+
 @pytest.fixture
 def t01_dir():
     return T01
