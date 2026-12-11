@@ -800,6 +800,7 @@ def extract_agent_overlay_fanout(overlay: dict[str, Any], mas: dict[str, Any]) -
     target_name = _overlay_target_name(overlay)
     raw_patch = _overlay_patch_body(overlay)
     inline_overrides = list((overlay.get("spec") or {}).get("overrides") or [])
+    _check_override_targets(inline_overrides, target_name)
     matched = 0
     out: dict[str, Any] = {}
     for row in rows:
@@ -1234,6 +1235,22 @@ def _overlay_target_name(overlay: dict[str, Any]) -> str | None:
     return None
 
 
+def _check_override_targets(overrides: list[str] | tuple[str, ...], target_name: str | None) -> None:
+    """An override of an Agent overlay that selects an agent (``.mas.agent[db]``) must select the overlay's own
+    ``target.name``: the overlay applies it to every agent it targets, so any other selector would patch them all."""
+    from mas.ctl.overrides.parser import parse_override
+
+    for source in overrides:
+        selected = parse_override(str(source)).path.target_name
+        if selected is None or selected == target_name:
+            continue
+        where = f"targets {target_name!r}" if target_name else "has no target.name"
+        raise OverlayTargetError(
+            f"target.kind: Agent overlay {where} and its override {source!r} selects agent {selected!r}: "
+            f"set target.name: {selected}, or write the path from the agent (.agent.spec...)"
+        )
+
+
 def _row_matches_agent_target(row: dict[str, Any], target_name: str) -> bool:
     keys = {
         str(row.get("id") or "").strip(),
@@ -1284,6 +1301,7 @@ def fanout_agent_overlay(base: dict[str, Any], overlay: dict[str, Any]) -> dict[
 
 def fanout_agent_overrides(base: dict[str, Any], overrides: tuple[str, ...], target_name: str | None) -> dict[str, Any]:
     """Apply root-qualified Agent overrides to selected MAS agency rows."""
+    _check_override_targets(overrides, target_name)
     merged = deepcopy(base)
     spec = merged.setdefault("spec", {})
     rows = _nested_agent_rows(spec if isinstance(spec, dict) else {})
