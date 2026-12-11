@@ -3,6 +3,7 @@
 #
 # Path filters live on jobs (scripts/ci_paths.py), not on `on:`.
 # The repository ruleset on main requires the exact check name ci-summary.
+# Lint runs beside the test jobs, not before them; ci-summary still needs it.
 name: Test
 
 on:
@@ -82,7 +83,7 @@ jobs:
 
   docs:
     name: Docs
-    needs: [changes, lint]
+    needs: [changes]
     if: needs.changes.outputs.docs == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -101,7 +102,7 @@ jobs:
 
   unit:
     name: ${{ matrix.name }}
-    needs: [changes, lint]
+    needs: [changes]
     if: needs.changes.outputs.unit == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -127,7 +128,7 @@ jobs:
   # version matrix runs weekly and before a release (python-matrix.yml).
   unit-311:
     name: Unit (3.11)
-    needs: [changes, lint]
+    needs: [changes]
     if: needs.changes.outputs.unit_311 == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -141,7 +142,7 @@ jobs:
 
   suite:
     name: ${{ matrix.name }}
-    needs: [changes, lint]
+    needs: [changes]
     if: needs.changes.outputs.suite == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -153,11 +154,11 @@ jobs:
       - uses: ./.github/actions/setup-mas
         with:
           install-dev: "true"
-      - run: task ${{ matrix.task }}
+      - run: task ${{ matrix.task }} ${{ matrix.args }}
 
   library:
     name: Library (${{ matrix.name }})
-    needs: [changes, lint]
+    needs: [changes]
     if: needs.changes.outputs.library == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -181,7 +182,7 @@ jobs:
 
   demo-ui:
     name: Demo UI
-    needs: [changes, lint]
+    needs: [changes]
     if: needs.changes.outputs.demo_ui == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -196,7 +197,7 @@ jobs:
 
   compliance:
     name: Compliance
-    needs: [changes, lint]
+    needs: [changes]
     if: ${{ needs.changes.outputs.mcp == 'true' || needs.changes.outputs.a2a == 'true' }}
     uses: ./.github/workflows/compliance.yml
     with:

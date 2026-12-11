@@ -49,7 +49,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           install-dev: "true"
-      - run: task ${{ matrix.task }}
+      - run: task ${{ matrix.task }} ${{ matrix.args }}
 
   library:
     name: Library ${{ matrix.name }}
@@ -82,7 +82,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           install-dev: "true"
-      - run: task ${{ matrix.task }}
+      - run: task ${{ matrix.task }} ${{ matrix.args }}
 
   # Partial support: the components in .github/python-support.json, with the GIL forced off.
   # Informational until the known failures in docs/python-support.md are fixed; it does not block a release.
