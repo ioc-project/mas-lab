@@ -11,6 +11,7 @@ def agent_card_from_manifest(
     url: str,
     grpc_url: str | None = None,
     capabilities: dict[str, Any] | None = None,
+    media_types: list[str] | None = None,
 ) -> AgentCard:
     metadata = manifest.get("metadata") or {}
     spec = manifest.get("spec") or {}
@@ -83,8 +84,8 @@ def agent_card_from_manifest(
             extended_agent_card=bool(capability_spec.get("extendedAgentCard", False)),
             extensions=list(capability_spec.get("extensions") or []),
         ),
-        default_input_modes=["text/plain"],
-        default_output_modes=["text/plain"],
+        default_input_modes=["text/plain", *(media_types or [])],
+        default_output_modes=["text/plain", *(media_types or [])],
         skills=skills,
     )
 

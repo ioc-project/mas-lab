@@ -43,7 +43,10 @@ class A2AAgentComm(LinkIdentity, AgentCommContract):
         headers: dict[str, Any] | None = None,
         timeout: float | None = None,
         allowed_origins: list[str] | None = None,
+        services: Mapping[str, str] | None = None,
     ) -> None:
+        # service name -> the media type of the part that carries it; the peer's card lists the same types
+        self.services = {str(name): str(media) for name, media in (services or {}).items()}
         self.endpoint = url
         self._client = A2AClient(url=url, headers=headers, timeout=timeout, allowed_origins=allowed_origins)
         self._client.peer_id = url
@@ -77,6 +80,9 @@ class A2AAgentComm(LinkIdentity, AgentCommContract):
     def honoured_send_intents(self) -> frozenset[str]:
         return self.HONOURED_SEND_INTENTS
 
+    def honoured_send_services(self) -> frozenset[str]:
+        return frozenset(self.services)
+
     async def asend(
         self,
         target_agent_id: str,
@@ -100,6 +106,11 @@ class A2AAgentComm(LinkIdentity, AgentCommContract):
         # auth-required task on the task it came from
         extra = dict(context.metadata) if context is not None else {}
         hook: dict[str, Any] = {}
+        service = str(getattr(context, "service", "") or "")
+        if service:
+            if service not in self.services:
+                raise AgentCommError(f"service {service!r} is not supported")
+            hook["media_type"] = self.services[service]
         if context is not None and context.session_hook is not None:
             hook["session_hook"] = context.session_hook
         if context is not None and context.message_id:

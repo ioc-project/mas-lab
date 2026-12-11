@@ -48,6 +48,7 @@ def merge_send_context(
         fields=fields,
         message_id=message_id,
         metadata=context.metadata if context is not None else {},
+        service=context.service if context is not None else "",
         session_hook=context.session_hook if context is not None else None,
     )
 

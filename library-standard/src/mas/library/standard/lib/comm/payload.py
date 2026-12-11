@@ -48,6 +48,12 @@ def intents_honoured_by(communication: Any) -> frozenset[str]:
     return TASK_ONLY_INTENTS
 
 
+def services_honoured_by(communication: Any) -> frozenset[str]:
+    """The non-default services a link can carry (none unless it says so)."""
+    hook = getattr(communication, "honoured_send_services", None)
+    return frozenset(str(name) for name in hook()) if callable(hook) else frozenset()
+
+
 def _as_intent_set(raw: Iterable[object]) -> frozenset[str]:
     return frozenset(str(item) for item in raw)
 

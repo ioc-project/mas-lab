@@ -17,7 +17,7 @@ from weakref import WeakKeyDictionary
 
 from mas.library.standard.lib.comm.group_send import GroupSend
 from mas.library.standard.lib.comm.headers import merge_headers
-from mas.library.standard.lib.comm.payload import intents_honoured_by
+from mas.library.standard.lib.comm.payload import intents_honoured_by, services_honoured_by
 from mas.library.standard.lib.comm.send_async import asend_via
 from mas.library.standard.lib.comm.turn_end import (
     BOUND_HEADER,
@@ -370,6 +370,7 @@ class SendTool:
         message: object,
         *,
         intent: str = "task",
+        service: str = "",
         ctx: SendToolContext | None = None,
     ) -> _Prepare | str:
         target = str(target_agent_id or "").strip()
@@ -388,6 +389,8 @@ class SendTool:
         communication, protocol = self._resolve(target, ctx=ctx)
         if kind not in intents_honoured_by(communication):
             return f"[send] intent {kind!r} is not supported on this link"
+        if service and service not in services_honoured_by(communication):
+            return f"[send] service {service!r} is not supported on this link"
         return communication, protocol, payload, kind
 
     def _send_kwargs(
@@ -400,6 +403,7 @@ class SendTool:
         context_id: str,
         headers: dict[str, str] | None,
         intent: str,
+        service: str = "",
         mode: str = "",
         sender: str = "",
         message_id: str = "",
@@ -415,7 +419,7 @@ class SendTool:
             extra["context_id"] = context_id
         if "context" in accepted:
             extra["context"] = SendContext(
-                intent=intent, headers=outgoing, mode=mode, sender=sender, message_id=message_id
+                intent=intent, headers=outgoing, mode=mode, sender=sender, message_id=message_id, service=service
             )
         if "headers" in accepted:
             extra["headers"] = outgoing
@@ -427,6 +431,7 @@ class SendTool:
         message: str,
         *,
         intent: str = "task",
+        service: str = "",
         mode: str = "",
         correlation_id: int = 0,
         caller_call_id: str = "",
@@ -476,6 +481,7 @@ class SendTool:
                         member,
                         message,
                         intent=intent,
+                        service=service,
                         mode=mode,
                         correlation_id=correlation_id,
                         caller_call_id=caller_call_id,
@@ -486,7 +492,7 @@ class SendTool:
                     )
 
                 return await self._groups.send(target, members, spec, send_one, key=context_id or message)
-        prepared = self._prepare(target_agent_id, message, intent=intent, ctx=ctx)
+        prepared = self._prepare(target_agent_id, message, intent=intent, service=service, ctx=ctx)
         if isinstance(prepared, str):
             return prepared
         communication, protocol, payload, kind = prepared
@@ -499,6 +505,7 @@ class SendTool:
             context_id=context_id,
             headers=headers,
             intent=kind,
+            service=service,
             mode=mode,
             sender=view.agent_id,
             message_id=message_id,
@@ -633,7 +640,7 @@ class SendTool:
             resolved = self._bind(parsed.target, tool_name, ctx, parsed.ends)
             if resolved.startswith("[send]"):
                 return resolved
-            parsed = Call(resolved, parsed.message, parsed.intent, parsed.ends)
+            parsed = Call(resolved, parsed.message, parsed.intent, parsed.ends, parsed.service)
         offered = self.offers_api_tool(tool_name) and not bound and not is_user_address(parsed.target)
         refused = self._outside_view(parsed.target, ctx) if offered else ""
         if refused:
@@ -645,6 +652,7 @@ class SendTool:
             parsed.target,
             parsed.message,
             intent=parsed.intent,
+            service=parsed.service,
             correlation_id=correlation_id,
             caller_call_id=caller_call_id,
             headers=marks,

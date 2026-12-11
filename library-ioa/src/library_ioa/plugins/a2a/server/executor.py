@@ -257,6 +257,7 @@ class MasLabAgentExecutor(AgentExecutor):
 
     async def _emit_result(self, context: RequestContext, event_queue: EventQueue, result: Any) -> None:
         text = result.get("text") if isinstance(result, dict) else result
+        media = str(result.get("media_type") or "") if isinstance(result, dict) else ""
         artifacts = result.get("artifacts") if isinstance(result, dict) else None
         task_state = result.get("task_state") if isinstance(result, dict) else None
         user = context.call_context.user if context.call_context is not None else None
@@ -334,22 +335,24 @@ class MasLabAgentExecutor(AgentExecutor):
                 )
             return
         if has_task:
-            await event_queue.enqueue_event(
-                new_text_status_update_event(
-                    task_id=context.task_id,
-                    context_id=task_context,
-                    state=TaskState.TASK_STATE_COMPLETED,
-                    text=str(text or ""),
-                )
-            )
-            return
-        await event_queue.enqueue_event(
-            new_text_message(
-                text=str(text),
-                context_id=context_id,
+            done = new_text_status_update_event(
                 task_id=context.task_id,
+                context_id=task_context,
+                state=TaskState.TASK_STATE_COMPLETED,
+                text=str(text or ""),
             )
+            for part in done.status.message.parts:
+                part.media_type = media or part.media_type
+            await event_queue.enqueue_event(done)
+            return
+        reply = new_text_message(
+            text=str(text),
+            context_id=context_id,
+            task_id=context.task_id,
         )
+        for part in reply.parts:
+            part.media_type = media or part.media_type
+        await event_queue.enqueue_event(reply)
 
     @staticmethod
     def _task_state(value: Any) -> TaskState | None:
