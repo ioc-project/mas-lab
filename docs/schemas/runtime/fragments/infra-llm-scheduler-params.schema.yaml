@@ -18,6 +18,12 @@ properties:
     type: number
     minimum: 0
     description: Token-bucket RPM. 0 is concurrency-only.
+  burst:
+    type: number
+    minimum: 0
+    description: >
+      Token-bucket size in calls. 0 (default) holds a minute of calls, so a burst of that many passes at
+      once; 1 spaces calls evenly at requests_per_minute.
   keys:
     type: array
     items:

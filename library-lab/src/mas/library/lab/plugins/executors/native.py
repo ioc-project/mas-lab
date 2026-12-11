@@ -11,6 +11,12 @@ from collections.abc import Awaitable, Callable
 from mas.lab.benchmark.execution.completeness import invoke_is_complete
 from mas.lab.benchmark.execution.retry import runner_outcome
 from mas.lab.benchmark.execution.roles import AttemptResult, NoParams
+from mas.runtime.reliability.classify import is_gateway_refused_text
+
+REFUSED_NOTE = (
+    " [run left in error: the endpoint's gateway refused a call, so the load was over what it accepts; "
+    "lower schedule.parallel_scenarios, or use `admission: {plugin: gauss}`, then retry with `mas-lab benchmark runs`]"
+)
 
 RUNNER_GRACE_S = 5.0
 """How long past its deadline the runner may take to unwind and report its own error."""
@@ -50,4 +56,8 @@ class NativeExecutor(NoParams):
         except Exception as exc:
             return AttemptResult({}, "error", str(exc))
         status, error, output = runner_outcome(result)
+        if status == "error" and is_gateway_refused_text(error):
+            # Final here: a retry would run at the same load and its wait would stretch the run's time.
+            # The run ends in error with the reason; `mas-lab benchmark runs retry` runs it in a later round.
+            return AttemptResult(result, status, error + REFUSED_NOTE, output, fatal=True)
         return AttemptResult(result, status, error, output)

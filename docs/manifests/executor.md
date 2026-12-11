@@ -55,7 +55,7 @@ class Direct:
 `is_complete` must never report an incomplete run as complete. The host
 marks that run `error` and the retrier may schedule it again. See
 [completeness](completeness.md). `fatal=True` on a result (a failed `pre`
-step, for instance) tells every retrier that no retry can repair it.
+step, for instance) tells every retrier that no retry can repair it. `native` marks a run a gateway refused (`gateway refused` in its error) `fatal` for the same process: a retry would run at the same load. The run ends in `error` with the reason, and `mas-lab benchmark runs retry` runs it in a later round (see [admission](admission.md)).
 
 The plugin never reads the experiment file. It never writes `result.json`.
 

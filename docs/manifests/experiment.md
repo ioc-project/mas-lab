@@ -634,6 +634,23 @@ experiment:
 
 A retrier decides whether a failed run runs again. `max_attempts` / `retry_backoff_s` on the old `execution` / `schedule` blocks load into `retry.params` with a deprecation warning. Write a retrier: [retrier.md](retrier.md). Run rounds in CI: [ci-sharding.md](ci-sharding.md).
 
+### `admission`
+
+```yaml
+experiment:
+  schedule: {parallel_scenarios: 32}   # the ceiling
+  admission:
+    plugin: gauss            # registered admission id; omit for fixed (parallel_scenarios runs at once)
+    params:
+      target: 12             # model calls per second the endpoint accepts
+      sigmas: 3              # margin in standard deviations (or epsilon: 0.00135, the same as a probability)
+      window_s: 1            # measure window: match how the endpoint counts
+      growth: 0.5            # a window adds at most this share of the runs in flight
+      start: 2               # runs admitted before there is a measure
+```
+
+Admission decides when a run may start, so the experiment stays under what its endpoint accepts (an LLM gateway's rate or concurrency limit). It is not a scheduler and not a queue: no model call is ever held back, only the start of a run. `fixed` admits `schedule.parallel_scenarios` runs at once. `gauss` counts the model calls the experiment starts (one per engine call: a retry inside a call is not seen), measures the rate of one run per window, and admits more runs only while the expected rate plus a margin of `z` deviations (`z` from `epsilon`) stays under `target`. The plugin does not grow while no call is counted, always admits one run when none is running, and never goes above `parallel_scenarios`. When a gateway refuses a call (a 401 or 403 that is an HTML page or comes from an `awselb` server), it lowers its target to the load it had then (room for one run at least), and the target heals back toward `target`. Runs already in flight finish. A run a gateway refused ends in `error` with the reason, and is not retried in the process; `mas-lab benchmark runs retry` runs it again. Write an admission plugin: [admission.md](admission.md).
+
 ### `analyzer`
 
 ```yaml

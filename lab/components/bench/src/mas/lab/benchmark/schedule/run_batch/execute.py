@@ -29,7 +29,7 @@ from mas.lab.benchmark.cache.trace_store import (
 from mas.lab.benchmark.execution import build_execution_plan, plan_kwargs
 from mas.lab.benchmark.execution.completeness import result_file_is_complete, run_dir_is_complete
 from mas.lab.benchmark.execution.retry import run_with_retrier
-from mas.lab.benchmark.execution.roles import PlannedRun, resolve_executor, validated_plugin
+from mas.lab.benchmark.execution.roles import CallMeter, PlannedRun, resolve_executor, validated_plugin
 from mas.lab.benchmark.execution.wire import select_runs
 from mas.lab.benchmark.schedule.run_batch.load import LoadedExperiment
 from mas.lab.benchmark.schedule.run_batch.prepare import PreparedBatch
@@ -312,7 +312,9 @@ async def _execute_batch(
     _parallel = max(1, _schedule.parallel_scenarios or 1)
     _pause = max(0.0, _schedule.pause_between_runs or 0.0)
     _worker_max_runs = _executor.worker_max_runs
-    _sem = asyncio.Semaphore(_parallel)
+    _admission = validated_plugin("admission", exp.admission.plugin, dict(exp.admission.params))
+    _model_calls = CallMeter()  # model calls the experiment started: the load an admission plugin measures
+    _admission.start(_parallel, _model_calls.count)
 
     _io_lock = asyncio.Lock()
     # Two runs with the same hash share one cache entry: the second waits for the first and reuses
@@ -435,7 +437,12 @@ async def _execute_batch(
     from mas.lab.benchmark.pipeline.ui_bridge import LiveRunSink
 
     _live_sink = LiveRunSink()
-    set_channel_emitter(_live_sink.emit)
+
+    def _metered_emit(record: dict, **kw: Any) -> None:
+        _model_calls.note(record)
+        _live_sink.emit(record, **kw)
+
+    set_channel_emitter(_metered_emit)
 
     if _worker_processes > 1:
         from mas.lab.benchmark.schedule.run_batch.workers import require_cores, require_worker_safe
@@ -463,6 +470,7 @@ async def _execute_batch(
         )
         print(f"  {skipped} items skipped by scenario")
         print(f"  parallel   : {_parallel}   pause: {_pause}s   retry: {exp.retry.plugin} {dict(exp.retry.params)}")
+        print(f"  admission  : {exp.admission.plugin} {dict(exp.admission.params)}")
         if _worker_processes > 1:
             print(f"  workers    : {_worker_processes} processes")
         if _emulation:
@@ -884,7 +892,7 @@ async def _execute_batch(
                     run_output_dir,
                 )
 
-        async with _sem:
+        async with _admission.slot() as _slot:
             if _pause > 0:
                 await asyncio.sleep(_pause)
             t0 = _time.monotonic()  # the run starts here: the wait for a free slot is not its time
@@ -1224,6 +1232,7 @@ async def _execute_batch(
             finally:
                 if _watch is not None:
                     _watch.cancel()
+                _slot.report(status, error or "")
                 _live_events = _global_run_dir / "traces" / "events.jsonl"
                 if status == "ok" and _live_events.is_file() and _live_events.stat().st_size > 0:
                     from mas.ctl.benchmark.runner import (
@@ -1337,10 +1346,20 @@ async def _execute_batch(
             _run_pool = RunWorkerPool(
                 _worker_processes,
                 max_runs=int(_worker_max_runs or 0),
-                on_event=_live_sink.emit,
+                on_event=_metered_emit,
                 timeout_s=float(_executor.timeout or 300),
             )
+        from mas.lab.benchmark.execution.pacing import pacing_totals
+
+        _paced_before = pacing_totals()
         await _dispatch_all()
+        if progress:
+            for _label, _line in (
+                ("admission", getattr(_admission, "summary", lambda: "")()),
+                ("pacing", pacing_totals(_paced_before)),
+            ):
+                if _line:
+                    print(f"  {_label:<10} : {_line}")
         if _frozen_hits:
             logger.warning(
                 "%d frozen run(s) were kept as they are, not rerun (--force and a changed run hash do not reach them), "

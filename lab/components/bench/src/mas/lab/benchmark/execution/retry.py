@@ -15,6 +15,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from mas.lab.benchmark.execution.roles import MAX_SPENT_ATTEMPTS, AttemptRecord, Executor, Retrier
+from mas.runtime.reliability.classify import is_gateway_refused_text
 
 _FATAL_RUN_MARKERS = (
     "tls certificate verification failed",
@@ -57,7 +58,7 @@ def lab_run_error_is_retryable(error: str, *, status: str) -> bool:
     if status != "error":
         return False
     text = (error or "").lower()
-    if "gateway refused" in text:  # a gateway's 403 (no provider reason) clears with time, unlike a bad key
+    if is_gateway_refused_text(text):  # a gateway's 403 (no provider reason) clears with time, unlike a bad key
         return True
     return not any(marker in text for marker in _FATAL_RUN_MARKERS)
 

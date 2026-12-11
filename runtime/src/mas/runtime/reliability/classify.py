@@ -358,18 +358,25 @@ def _macos_install_certificates_hint() -> str:
 
 
 GATEWAY_REFUSED = "gateway refused"  # in the failure text: a refusal no provider gave; the lab retries it
+_GATEWAY_REFUSED_SENTENCE = f"the call was {GATEWAY_REFUSED} ("  # the whole sentence the classifier writes
+
+
+def is_gateway_refused_text(text: str) -> bool:
+    """True when a failure text says a gateway refused the call: the classifier's own sentence, not the two words."""
+    return _GATEWAY_REFUSED_SENTENCE in str(text).lower()
 
 
 def is_gateway_refusal(response: Any) -> bool:
-    """True for a 403 whose body is not a provider's JSON error: a gateway, a WAF or a rate limiter in front of the
-    endpoint refused the call. That refusal depends on time and load, not on the key, so it is retried. A 401 is
-    always a refused credential."""
+    """True for a 401 or 403 that no provider gave: the ``server`` header is an AWS load balancer (it sets it only
+    on its own responses), or the body is an HTML page. Such a refusal depends on time and load, not on the key.
+    A provider's JSON error, plain text or an empty body is a refused credential."""
     with __import__("contextlib").suppress(Exception):
-        if response.status_code != 403:
+        if response.status_code not in (401, 403):
             return False
-        data = response.json()
-        return not (isinstance(data, dict) and (data.get("error") or data.get("message") or data.get("detail")))
-    return True
+        if str(response.headers.get("server", "")).lower().startswith("awselb"):
+            return True
+        return response.text.lstrip().startswith("<")
+    return False
 
 
 def _extract_api_error_message(response: Any) -> str:

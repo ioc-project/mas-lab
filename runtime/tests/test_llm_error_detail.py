@@ -48,3 +48,15 @@ def test_a_gateway_refusal_is_transient_and_a_provider_refusal_is_not() -> None:
     provider = classify_http_exception(_error(403, json={"error": {"message": "invalid key"}}))
     assert provider.failure_class == FailureClass.FATAL and provider.code == "HTTP_403"
     assert "gateway refused" not in classify_llm_http_error(_error(403, json={"error": {"message": "invalid key"}}))
+
+
+def test_a_load_balancer_page_or_header_is_a_gateway_refusal_for_401_and_403() -> None:
+    from mas.runtime.reliability.classify import is_gateway_refusal
+
+    assert is_gateway_refusal(_error(401, text="<html><h1>401 Authorization Required</h1></html>").response)
+    assert is_gateway_refusal(_error(403, json={"error": "x"}, headers={"server": "awselb/2.0"}).response)
+    assert not is_gateway_refusal(_error(401, json={"error": {"message": "bad key"}}).response)
+    assert not is_gateway_refusal(_error(401, text="Invalid API key").response)
+    assert not is_gateway_refusal(_error(403, json={"Message": "denied"}).response)
+    assert not is_gateway_refusal(None)
+    assert not is_gateway_refusal(_error(500, text="<html>oops</html>").response)
