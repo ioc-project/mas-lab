@@ -53,6 +53,12 @@ Pipeline shortcuts (which YAML each command wraps):
 | [`telemetry inspect`](https://github.com/ioc-project/mas-lab/blob/main/library-telemetry/docs/cli/inspect.md) / [`errors`](https://github.com/ioc-project/mas-lab/blob/main/library-telemetry/docs/cli/errors.md) / [`conversation`](https://github.com/ioc-project/mas-lab/blob/main/library-telemetry/docs/cli/conversation.md) / [`calls`](https://github.com/ioc-project/mas-lab/blob/main/library-telemetry/docs/cli/calls.md) / [`kinds`](https://github.com/ioc-project/mas-lab/blob/main/library-telemetry/docs/cli/kinds.md) | Inspection |
 | [`telemetry show`](https://github.com/ioc-project/mas-lab/blob/main/lab/docs/cli/telemetry-show.md) | Native events.jsonl summary |
 
+## trace
+
+| Command | Summary |
+|---------|---------|
+| `trace compress PATH...` | Compress `events.jsonl` and `streams/` files under PATH in place, one file at a time, each checked by reading it back before it replaces the original. `--dry-run` reports the saving and changes nothing; `--min-age` skips files a run may still write; safe to repeat or interrupt. |
+
 ## kg
 
 | Command | Summary |

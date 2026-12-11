@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, Literal
 
 from mas.runtime.registry import import_late
+from mas.runtime.trace_io import open_trace
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +56,7 @@ def run_verify_events(
 
     # Count events
     event_count = 0
-    with events_path.open() as fh:
+    with open_trace(events_path) as fh:
         for line in fh:
             if line.strip():
                 event_count += 1

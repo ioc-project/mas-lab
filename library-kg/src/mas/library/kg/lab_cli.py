@@ -15,6 +15,7 @@ from typing import Any
 
 import click
 from mas.runtime.registry import import_late
+from mas.runtime.trace_io import read_trace_text
 
 from mas.library.kg.core.event_mappings import parse_categories
 from mas.library.kg.infra import resolve_neo4j_conn as _resolve_neo4j_conn
@@ -35,7 +36,7 @@ def _infer_run_id_from_events(events_path: str, session_id: str | None) -> str:
         return session_id
 
     path = Path(events_path).expanduser().resolve()
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in read_trace_text(path).splitlines():
         line = line.strip()
         if not line:
             continue

@@ -14,6 +14,7 @@ from mas.runtime.boundary.obs.binding import ObservabilityBinding
 from mas.runtime.boundary.obs.operator import ObservabilityOperator
 from mas.runtime.boundary.obs.plugins import ObsPluginSet, build_observability_plugins
 from mas.runtime.schema.observability import ObsEventKind
+from mas.runtime.trace_io import read_trace_text
 
 
 @dataclass
@@ -43,7 +44,7 @@ def test_shared_plugin_set_close_emits_mas_call_end(tmp_path) -> None:
     shared_set.close()
 
     events_path = tmp_path / "events.jsonl"
-    kinds = [json.loads(line)["kind"] for line in events_path.read_text().splitlines() if line.strip()]
+    kinds = [json.loads(line)["kind"] for line in read_trace_text(events_path).splitlines() if line.strip()]
     assert kinds.count("mas_call_start") == 1
     assert kinds.count("mas_call_end") == 1
 

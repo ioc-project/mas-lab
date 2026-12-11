@@ -1,6 +1,5 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-from __future__ import annotations
 """ExtractTraceStatsStep — extract per-run governance and trajectory metrics
 from events.jsonl trace files.
 
@@ -49,6 +48,8 @@ Example YAML::
       config: {}   # writes results/trace_stats.csv
 """
 
+from __future__ import annotations
+
 import csv
 import json
 import logging
@@ -65,6 +66,7 @@ from mas.lab.benchmark.pipeline.artifact_paths import (
 )
 from mas.lab.benchmark.schema.validation import check_trace_integrity
 from mas.library.lab.steps.services.metric_event import publish_metric_record
+from mas.runtime.trace_io import open_trace
 
 logger = logging.getLogger(__name__)
 
@@ -188,9 +190,7 @@ def fold_trace_event(stats: Dict[str, Any], event: Dict[str, Any]) -> None:
     if kind == "governance_policy" and event.get("outcome") == "fired":
         stats["n_governance_fired"] = int(stats.get("n_governance_fired") or 0) + 1
     if kind == "governance_event":
-        stats["n_checks_passed"] = int(stats.get("n_checks_passed") or 0) + int(
-            event.get("checks_passed") or 0
-        )
+        stats["n_checks_passed"] = int(stats.get("n_checks_passed") or 0) + int(event.get("checks_passed") or 0)
     if kind == "tool_call_start":
         stats["n_tool_calls"] = int(stats.get("n_tool_calls") or 0) + 1
     if kind == "llm_call_start":
@@ -202,9 +202,7 @@ def fold_trace_event(stats: Dict[str, Any], event: Dict[str, Any]) -> None:
         _fold_usage(stats, event)
     if kind == "context_part_contributed":
         stats["n_context_parts"] = int(stats.get("n_context_parts") or 0) + 1
-        stats["n_context_tokens"] = int(stats.get("n_context_tokens") or 0) + int(
-            event.get("token_estimate") or 0
-        )
+        stats["n_context_tokens"] = int(stats.get("n_context_tokens") or 0) + int(event.get("token_estimate") or 0)
 
 
 def _iter_jsonl_batches(events_path: Path, batch_size: int = 256) -> list:
@@ -218,7 +216,7 @@ def _iter_jsonl_batches(events_path: Path, batch_size: int = 256) -> list:
     batches: list = []
     batch: list = []
     try:
-        with open(events_path) as fh:
+        with open_trace(events_path) as fh:
             for line in fh:
                 line = line.strip()
                 if not line:
@@ -360,7 +358,10 @@ class ExtractTraceStatsStep(PipelineStep):
         run_glob: str = config.get("run_glob", "r*")
 
         fieldnames = [
-            "scenario", "item", "item_group", "run",
+            "scenario",
+            "item",
+            "item_group",
+            "run",
             "run_hash",
             *_TRACE_METRIC_KEYS,
         ]
@@ -369,7 +370,8 @@ class ExtractTraceStatsStep(PipelineStep):
 
         # Discover scenarios
         scenario_dirs = sorted(
-            d for d in output_dir.iterdir()
+            d
+            for d in output_dir.iterdir()
             if d.is_dir()
             and not d.name.startswith(".")
             and d.name not in ("results", "data", "logs", "metadata.yaml")
@@ -398,18 +400,20 @@ class ExtractTraceStatsStep(PipelineStep):
                         try:
                             _run_hash = run_ref_f.read_text(encoding="utf-8").strip()
                         except Exception:
-                            logger.debug('suppressed', exc_info=True)
+                            logger.debug("suppressed", exc_info=True)
                     stats = _extract_stats(events_path)
                     if not stats:
                         continue
-                    rows.append({
-                        "scenario": scenario,
-                        "item": item,
-                        "item_group": _item_group(item),
-                        "run": _run_index(run_dir.name),
-                        "run_hash": _run_hash,
-                        **stats,
-                    })
+                    rows.append(
+                        {
+                            "scenario": scenario,
+                            "item": item,
+                            "item_group": _item_group(item),
+                            "run": _run_index(run_dir.name),
+                            "run_hash": _run_hash,
+                            **stats,
+                        }
+                    )
                     publish_metric_record(
                         "trace_stats",
                         {key: stats[key] for key in _TRACE_METRIC_KEYS if key in stats},
@@ -430,6 +434,7 @@ class ExtractTraceStatsStep(PipelineStep):
         # use @extract-trace-stats instead of a file path reference.
         try:
             import pandas as pd
+
             df = pd.DataFrame(rows, columns=fieldnames)
         except ImportError:
             df = None

@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 
 import pytest
+from mas.runtime.trace_io import read_trace_text
 from scaling_support import (
     isolate_lab_env,
     lab_ports,
@@ -41,6 +42,6 @@ async def test_native_entry_in_the_agent_manifest_keeps_the_run_events_file(
     out = await run_scaling_lab(scaling_lab, tmp_path, limit=1)
     events = Path(results_rows(out)[0]["trace_path"])
     assert events.is_file(), "the run has its own events file"
-    kinds = [json.loads(line).get("kind", "") for line in events.read_text(encoding="utf-8").splitlines() if line]
+    kinds = [json.loads(line).get("kind", "") for line in read_trace_text(events).splitlines() if line]
     assert "llm_call_end" in kinds
     assert not (scaling_lab / "traces" / "events.jsonl").exists(), "no stray file next to the manifest"

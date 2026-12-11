@@ -98,6 +98,11 @@ LAZY_COMMANDS: dict[str, tuple[str, str, str]] = {
     ),
     "infra": ("workspace", "infra_group", "Infrastructure bundle discovery."),
     "flavour": ("workspace", "flavour_group", "Flavour manifests."),
+    "trace": (
+        "trace",
+        "trace_group",
+        "Trace files: dump one as plain JSONL (to grep it).",
+    ),
     "secrets": (
         "secrets",
         "secrets_group",

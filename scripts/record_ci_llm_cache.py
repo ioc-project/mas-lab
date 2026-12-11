@@ -31,6 +31,7 @@ import tempfile
 from pathlib import Path
 
 import yaml
+from mas.runtime.trace_io import read_trace_text
 
 REPO = Path(__file__).resolve().parents[1]
 WRITE = REPO / "tests" / "fixtures" / "llm-cache" / "ci-write.yaml"
@@ -148,7 +149,7 @@ def _event_kinds(path: Path) -> list[str]:
     kinds: list[str] = []
     if not path.is_file():
         return kinds
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in read_trace_text(path).splitlines():
         line = line.strip()
         if not line:
             continue

@@ -542,10 +542,14 @@ def test_build_safe_env_merges_extra():
 
 
 def test_posix_set_limits_is_callable():
-    from sandbox.runner import _posix_set_limits
+    # The limits are for a child about to exec. They cannot be raised again, so applying them
+    # here would cap the memory and CPU time of the whole test run: apply them in a child.
+    import subprocess
+    import sys
 
-    # Should not raise even on platforms without resource module
-    _posix_set_limits()
+    code = "from sandbox.runner import _posix_set_limits; _posix_set_limits()"
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
 
 
 # ---------------------------------------------------------------------------

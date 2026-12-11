@@ -4,7 +4,7 @@
 -->
 # CLI observability
 
-This page explains how to record what a run did. It covers the `events.jsonl` run log, the exchange log, and the flags and manifest settings that control them. Read it before you check an experiment result. Part of [References → CLI](../references/index.md#cli). Topic index: [command line](index.md).
+This page explains how to record what a run did. It covers the `events.jsonl` run log, the exchange log, and the flags and manifest settings that control them. Read it before you check an experiment result. Part of [References → CLI](../references/index.md#cli). How `events.jsonl` is stored (zstd, `traces:` in `config.yaml`) and how to read or compress it: [Trace files](../references/traces.md). Topic index: [command line](index.md).
 
 Terms: a *manifest* is a YAML file that declares an agent or a MAS. An *overlay* is a small YAML file merged on top of a manifest. A *session* is one conversation with an agent. See the [glossary](../glossary.md).
 

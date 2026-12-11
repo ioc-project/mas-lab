@@ -23,6 +23,7 @@ from mas.runtime.boundary.obs.event_stream import publish_event
 from mas.runtime.boundary.obs.observability_plugin import ObservabilityPlugin
 from mas.runtime.boundary.obs.transition import TransitionEvent
 from mas.runtime.schema.transport import TransportEvent
+from mas.runtime.trace_io import DEFAULT_LEVEL
 from mas.runtime.transport.config import NATIVE_SINK_NAMES, plugin_cfg
 from mas.runtime.transport.emit import bind_sink, unbind_sink
 
@@ -230,7 +231,14 @@ class NativeObservabilityPlugin(ObservabilityPlugin):
         emitters = []
         if binding.stdout:
             emitters.append(StdoutJsonlEmitter())
-        emitters.insert(0, JsonlFileEmitter(events_path))
+        emitters.insert(
+            0,
+            JsonlFileEmitter(
+                events_path,
+                compression=str(native_cfg.get("compression") or "zstd"),
+                level=int(native_cfg.get("compression_level") or DEFAULT_LEVEL),
+            ),
+        )
 
         include, exclude = _parse_categories(native_cfg.get("categories"))
         mas_id = str(native_cfg.get("app_name") or native_cfg.get("mas_id") or "")

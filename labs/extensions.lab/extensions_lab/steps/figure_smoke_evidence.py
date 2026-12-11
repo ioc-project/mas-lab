@@ -45,6 +45,7 @@ from mas.lab.benchmark.pipeline.artifact_paths import (
     resolve_step_input_path,
 )
 from mas.lab.paths import read_results_rows
+from mas.runtime.trace_io import open_trace
 
 if TYPE_CHECKING:
     from mas.lab.benchmark.pipeline.executor import ExecutionContext
@@ -86,7 +87,7 @@ def _build_tool_counts(
         if scenario not in counts or not tp or not Path(tp).exists() or key in seen:
             continue
         seen.add(key)
-        for line in open(tp):
+        for line in open_trace(tp):
             try:
                 ev = json.loads(line)
             except Exception:

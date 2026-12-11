@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from mas.library.standard.plugins.observability.native_plugin import NativeObservabilityPlugin
 from mas.runtime.schema.transport import MESSAGE_SENT, SOURCE_HOOK, TransportEvent
+from mas.runtime.trace_io import read_trace_text
 from mas.runtime.transport import emit
 from mas.runtime.transport.config import ProtocolTransportConfig, TransportObservabilityConfig
 from mas.runtime.transport.emit import emit_transport
@@ -51,7 +52,8 @@ def test_emit_writes_a_native_record_and_from_binding_reads_the_path(tmp_path) -
         plugin.emit(event)
         plugin.categories_exclude = ()
         plugin.emit(SimpleNamespace(to_record=lambda: (_ for _ in ()).throw(RuntimeError("no"))))
-        records = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+        plugin.flush()
+        records = [json.loads(line) for line in read_trace_text(path).splitlines() if line.strip()]
         assert records and records[0]["kind"] == MESSAGE_SENT
     finally:
         plugin.close()

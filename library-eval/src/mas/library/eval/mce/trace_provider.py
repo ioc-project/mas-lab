@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from mas.runtime.trace_io import open_trace
+
 
 class MASTraceProvider:
     """MCE ``DataProvider`` that reads a JSONL trace produced by EventRecorder.
@@ -61,7 +63,7 @@ class MASTraceProvider:
             raise FileNotFoundError(f"Trace file not found: {trace_path}")
 
         events: list[dict] = []
-        with trace_path.open(encoding="utf-8") as fh:
+        with open_trace(trace_path) as fh:
             for line in fh:
                 line = line.strip()
                 if line:

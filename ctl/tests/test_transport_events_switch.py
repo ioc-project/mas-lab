@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -13,6 +12,7 @@ from mas.ctl.session.manifest_config import observability_config_from_manifest
 from mas.ctl.session.observability import setup_instance_obs
 from mas.runtime.boundary.obs.operator import ObservabilityOperator
 from mas.runtime.schema.transport import MESSAGE_SENT, SOURCE_HOOK, TransportEvent
+from mas.runtime.trace_io import load_events
 from mas.runtime.transport import emit
 
 
@@ -35,7 +35,7 @@ def _reset_bus():
 
 
 def _records(path: Path) -> list[dict]:
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return load_events(path)
 
 
 @pytest.mark.parametrize("transport_on", [False, True])

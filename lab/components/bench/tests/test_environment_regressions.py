@@ -1120,6 +1120,7 @@ def test_a_sealed_stream_starts_over_when_the_same_run_begins_again(tmp_path: Pa
     )
     from mas.lab.benchmark.pipeline.keys import run_key_from_parts
     from mas.lab.benchmark.pipeline.lifecycle import begin_run, terminal_run
+    from mas.runtime.trace_io import read_trace_text
 
     channel = make_channel(log_root=tmp_path / "streams")
     set_channel(channel)
@@ -1141,7 +1142,7 @@ def test_a_sealed_stream_starts_over_when_the_same_run_begins_again(tmp_path: Pa
         assert channel.final_digest(key.stream_id()) != first_digest
         reset_stream_id(token)
         lines = (tmp_path / "streams").glob("*.jsonl")
-        assert all(sum(1 for _ in open(path)) <= 4 for path in lines)  # the file did not keep growing
+        assert all(len(read_trace_text(path).splitlines()) <= 4 for path in lines)  # the file did not keep growing
     finally:
         assert get_channel() is channel
         set_channel(None)

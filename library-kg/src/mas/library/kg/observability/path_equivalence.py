@@ -65,6 +65,7 @@ def _lab_graphs(
     from mas.library.telemetry.conversion.replay import replay_events_file
     from mas.library.telemetry.conversion.session import runtime_events_path
     from mas.library.telemetry.conversion.topology import derive_app_name
+    from mas.runtime.trace_io import read_trace_text
     from norm import RealtimeKG, normalize, realtime_record_to_span
 
     run_id = next((str(e["run_id"]) for e in events if e.get("run_id")), "run")
@@ -87,9 +88,7 @@ def _lab_graphs(
         def read(path: Path) -> list[dict[str, Any]]:
             if not path.exists():
                 return []
-            return [
-                json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line
-            ]
+            return [json.loads(line) for line in read_trace_text(path).splitlines() if line]
 
         rows = to_clickhouse_spans(read(spans))
         records = [realtime_record_to_span(r) for r in read(runtime_events_path(spans))]

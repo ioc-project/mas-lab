@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Sequence
 
 from mas.runtime.registry import import_late
+from mas.runtime.trace_io import load_events, read_trace_text
 
 from mas.library.kg.artifact import KGArtifact
 from mas.library.kg.core.event_mappings import parse_categories
@@ -28,17 +29,7 @@ logger = logging.getLogger(__name__)
 
 def load_events_jsonl(path: str | Path) -> List[Dict[str, Any]]:
     """Load raw ObsEvents from a JSONL trace file."""
-    p = Path(path)
-    events: List[Dict[str, Any]] = []
-    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            events.append(json.loads(line))
-        except json.JSONDecodeError:
-            continue
-    return events
+    return load_events(path)
 
 
 def stream_events_jsonl(path: str | Path) -> Iterator[Dict[str, Any]]:
@@ -65,7 +56,7 @@ def _coerce_records(raw_input: Any) -> List[Dict[str, Any]]:
     if isinstance(raw_input, (str, Path)):
         path = Path(raw_input)
         if path.is_file():
-            text = path.read_text(encoding="utf-8").strip()
+            text = read_trace_text(path).strip()
             if not text:
                 return []
             if text.startswith("["):

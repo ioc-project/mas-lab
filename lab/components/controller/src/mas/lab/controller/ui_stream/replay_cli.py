@@ -34,6 +34,7 @@ from mas.lab.controller.ui_stream.ui_trace import (
 )
 from mas.runtime import hostenv
 from mas.runtime.reliability.classify import shown_urls
+from mas.runtime.trace_io import read_trace_text
 
 DEFAULT_REPLAY_TIME = 15.0
 
@@ -48,7 +49,7 @@ def ingest_url(url: str | None = None) -> str:
 
 def load_records(path: Path) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in read_trace_text(path).splitlines():
         line = line.strip()
         if not line:
             continue

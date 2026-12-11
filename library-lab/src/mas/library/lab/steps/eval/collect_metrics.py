@@ -103,6 +103,7 @@ from mas.library.lab.steps.data.to_dataframe import (
 # mid-execution. (This is the one runtime-spec utility a bench step needs; it
 # ideally belongs in a shared low-level package rather than mas.runtime.)
 from mas.runtime.spec.source import resolve_path_ref
+from mas.runtime.trace_io import read_trace_text
 
 if TYPE_CHECKING:
     from mas.lab.benchmark.pipeline.executor import ExecutionContext
@@ -218,7 +219,7 @@ class CollectMetricsStep(PipelineStep):
                             run_info.setdefault("status", _result.get("status", ""))
                         _events_path = _cache_dir / "traces" / "events.jsonl"
                         if _events_path.exists():
-                            for _line in _events_path.read_text(encoding="utf-8").splitlines():
+                            for _line in read_trace_text(_events_path).splitlines():
                                 _line = _line.strip()
                                 if not _line:
                                     continue

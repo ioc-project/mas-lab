@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 from mas.library.eval.errors import judge_error_text
 from mas.library.eval.mce.catalog import METRIC_REGISTRY as METRIC_REGISTRY
 from mas.library.eval.mce.catalog import run_mce_class
+from mas.runtime.trace_io import open_trace
 from metrics_computation_engine.entities.models.session import SessionEntity
 from metrics_computation_engine.models.eval import MetricResult
 from metrics_computation_engine.models.requests import LLMJudgeConfig
@@ -86,7 +87,7 @@ def build_session_from_trace(
         raise FileNotFoundError(f"Trace file not found: {trace_path}")
 
     raw_traces: List[Dict[str, Any]] = []
-    with trace_path.open(encoding="utf-8") as fh:
+    with open_trace(trace_path) as fh:
         for line in fh:
             line = line.strip()
             if not line:

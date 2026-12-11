@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 from mas.lab.benchmark.schedule.run_batch import run_mas_benchmark
+from mas.runtime.trace_io import read_trace_text
 
 
 @pytest.fixture(autouse=True)
@@ -287,7 +288,7 @@ def test_kill_switch_cancels_a_decode_that_is_in_flight(tmp_path: Path, monkeypa
     assert done["payload"]["cancelled"] == 1  # the decode was in flight and was cancelled
     row = next(csv.DictReader((output / "results.csv").open()))
     assert "cancel" in row["output"].lower()  # the turn ended on the cancel; it never reached a tool call
-    events = (next((tmp_path / "traces").glob("*/traces/events.jsonl"))).read_text(encoding="utf-8")
+    events = read_trace_text(next((tmp_path / "traces").glob("*/traces/events.jsonl")))
     assert '"tool_call_start"' not in events
 
 

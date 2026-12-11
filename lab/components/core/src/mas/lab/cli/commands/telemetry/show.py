@@ -1,27 +1,33 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
 """``mas-lab telemetry show`` command."""
+
 from __future__ import annotations
 
 import click
+from mas.runtime.trace_io import open_trace
 
 
 @click.command("show")
 @click.argument("trace_file", type=click.Path(exists=True, dir_okay=False))
 @click.option(
-    "--filter", "-f", "event_filter",
+    "--filter",
+    "-f",
+    "event_filter",
     default=None,
     help="Filter events by kind prefix (e.g. 'tool_call', 'memory_', 'llm_call').",
 )
 @click.option(
-    "--format", "out_format",
+    "--format",
+    "out_format",
     type=click.Choice(["text", "json"]),
     default="text",
     show_default=True,
     help="Output format.",
 )
 @click.option(
-    "--limit", "-n",
+    "--limit",
+    "-n",
     type=int,
     default=None,
     help="Show at most N events.",
@@ -48,7 +54,7 @@ def show_cmd(
     import json as _json
 
     events = []
-    with open(trace_file) as fh:
+    with open_trace(trace_file) as fh:
         for line in fh:
             line = line.strip()
             if not line:
@@ -64,10 +70,7 @@ def show_cmd(
 
     # Apply filter
     if event_filter:
-        events = [
-            e for e in events
-            if (e.get("kind", "") or e.get("event", "")).startswith(event_filter)
-        ]
+        events = [e for e in events if (e.get("kind", "") or e.get("event", "")).startswith(event_filter)]
 
     if limit is not None:
         events = events[:limit]
@@ -122,4 +125,3 @@ def show_cmd(
                     detail_parts.append(f"{key}={val}")
             detail = "  ".join(detail_parts) if detail_parts else ""
             click.echo(f"[{ts}] {kind:30s} agent={agent:20s} {detail}")
-

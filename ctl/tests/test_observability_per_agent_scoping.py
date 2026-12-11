@@ -27,6 +27,7 @@ from mas.ctl.session.observability import (
 from mas.runtime.boundary.obs.binding import ObservabilityBinding
 from mas.runtime.boundary.obs.operator import ObservabilityOperator
 from mas.runtime.boundary.obs.plugins import ObsPluginSet, build_observability_plugins
+from mas.runtime.trace_io import read_trace_text
 
 
 @dataclass
@@ -139,7 +140,7 @@ def test_finalize_scoped_observability_emits_isolated_trace(tmp_path) -> None:
         recorder.close()
 
     events_path = tmp_path / "own.jsonl"
-    kinds = [json.loads(line)["kind"] for line in events_path.read_text().splitlines() if line.strip()]
+    kinds = [json.loads(line)["kind"] for line in read_trace_text(events_path).splitlines() if line.strip()]
     assert kinds.count("mas_call_start") == 1
     assert kinds.count("mas_call_end") == 1
 
@@ -180,8 +181,8 @@ def test_mixed_run_shared_and_scoped_both_emit_independently(tmp_path) -> None:
     assert own_path.exists()
     assert shared_path.exists()
 
-    own_kinds = [json.loads(line)["kind"] for line in own_path.read_text().splitlines() if line.strip()]
-    shared_kinds = [json.loads(line)["kind"] for line in shared_path.read_text().splitlines() if line.strip()]
+    own_kinds = [json.loads(line)["kind"] for line in read_trace_text(own_path).splitlines() if line.strip()]
+    shared_kinds = [json.loads(line)["kind"] for line in read_trace_text(shared_path).splitlines() if line.strip()]
     # Each run bracket recorded exactly once, in its own file — neither run's
     # events leaked into the other's sink.
     assert own_kinds.count("mas_call_start") == 1

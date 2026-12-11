@@ -13,10 +13,11 @@ Start here.  Most callers only need :func:`build_span_set_from_events` /
 
 from __future__ import annotations
 
-import json
 import logging
 from pathlib import Path
 from typing import Any, Dict, Iterator, List
+
+from mas.runtime.trace_io import load_events
 
 logger = logging.getLogger(__name__)
 
@@ -28,17 +29,7 @@ logger = logging.getLogger(__name__)
 
 def load_events_jsonl(path: str | Path) -> List[Dict[str, Any]]:
     """Load native events from a JSONL trace file (skips blank / bad lines)."""
-    p = Path(path)
-    events: List[Dict[str, Any]] = []
-    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            events.append(json.loads(line))
-        except json.JSONDecodeError:
-            continue
-    return events
+    return load_events(path)
 
 
 def stream_events_jsonl(path: str | Path) -> Iterator[Dict[str, Any]]:

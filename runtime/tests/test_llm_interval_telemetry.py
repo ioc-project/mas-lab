@@ -14,10 +14,11 @@ from mas.library.standard.plugins.observability.native_plugin import NativeObser
 from mas.runtime.driver.instance import RuntimeInstance
 from mas.runtime.engine.simulated import SimulatedEngine
 from mas.runtime.schema.ingress import EngineIoReturn
+from mas.runtime.trace_io import read_trace_text
 
 
 def _records(path: Path) -> list[dict]:
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    return [json.loads(line) for line in read_trace_text(path).splitlines() if line.strip()]
 
 
 def _native_plugin(path: Path) -> NativeObservabilityPlugin:

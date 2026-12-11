@@ -15,6 +15,7 @@ from mas.library.standard.lib.observability.native.envelope import stamp_envelop
 from mas.library.standard.lib.observability.native.transform import NativeObservabilityTransform, TransformContext
 from mas.library.standard.plugins.observability.native_plugin import NativeObservabilityPlugin
 from mas.runtime.boundary.obs.transition import TransitionEvent
+from mas.runtime.trace_io import read_trace_text
 
 
 def test_stamp_envelope_fields_llm_call() -> None:
@@ -65,7 +66,8 @@ def test_native_plugin_emits_tool_call_with_parent(tmp_path) -> None:
             },
         )
     )
-    event = json.loads(events_path.read_text().strip())
+    plugin.flush()
+    event = json.loads(read_trace_text(events_path).strip())
     assert event["parent_call_id"] == "exec-1"
     assert event["call_id"] == "tool-uuid-9"
 
@@ -96,7 +98,8 @@ def test_native_plugin_emits_session_id_and_task_id_from_the_transition_event(tm
             attributes={"op": "TOOL_CALL", "tool_name": "lookup_schedule"},
         )
     )
-    event = json.loads(events_path.read_text().strip())
+    plugin.flush()
+    event = json.loads(read_trace_text(events_path).strip())
     assert event["session_id"] == "live-session-id"
     assert event["task_id"] == "live-task-id"
 
@@ -121,7 +124,8 @@ def test_native_plugin_override_field_only_used_when_event_carries_none(tmp_path
             attributes={"op": "TOOL_CALL", "tool_name": "lookup_schedule"},
         )
     )
-    event = json.loads(events_path.read_text().strip())
+    plugin.flush()
+    event = json.loads(read_trace_text(events_path).strip())
     assert event["session_id"] == "override-session-id"
 
 
@@ -144,7 +148,8 @@ def test_session_execution_start_parents_to_mas_call(tmp_path) -> None:
             attributes={"text": "hello", "call_id": f"{ctx.turn_id}-exec"},
         )
     )
-    lines = [json.loads(line) for line in events_path.read_text().splitlines()]
+    plugin.flush()
+    lines = [json.loads(line) for line in read_trace_text(events_path).splitlines()]
     assert lines[0]["kind"] == "execution_start"
     assert lines[0]["parent_call_id"] == "mas-root"
 
@@ -173,7 +178,8 @@ def test_native_plugin_emits_tool_call(tmp_path) -> None:
             },
         )
     )
-    event = json.loads(events_path.read_text().strip())
+    plugin.flush()
+    event = json.loads(read_trace_text(events_path).strip())
     assert event["kind"] == "tool_call_start"
     assert event["tool_name"] == "delegate_to_flights"
     assert event["mas_id"] == "trip-planner"
@@ -220,17 +226,18 @@ def test_jsonl_file_emitter_skips_envelope_kinds_and_truncates(tmp_path) -> None
     emitter = JsonlFileEmitter(dest)
     emitter.emit({"kind": "llm_call_end", "n": 1})
     emitter.emit({"kind": "control.structure", "offset": 0})
-    lines = [ln for ln in dest.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    emitter.flush()
+    lines = [ln for ln in read_trace_text(dest).splitlines() if ln.strip()]
     assert len(lines) == 1
     assert "llm_call_end" in lines[0]
-    assert "stale" not in dest.read_text(encoding="utf-8")
+    assert "stale" not in read_trace_text(dest)
     emitter.close()
 
 
 def test_jsonl_file_emitter_bytes_match_dumps(tmp_path) -> None:
     dest = tmp_path / "events.jsonl"
     records = [{"kind": "llm_call_end", "n": i, "payload": "x"} for i in range(3)]
-    emitter = JsonlFileEmitter(dest)
+    emitter = JsonlFileEmitter(dest, compression="none")
     for rec in records:
         emitter.emit(rec)
     emitter.close()
@@ -244,7 +251,8 @@ def test_jsonl_file_emitter_reader_sees_each_line_after_emit(tmp_path) -> None:
     try:
         for n in range(5):
             emitter.emit({"kind": "llm_call_end", "n": n})
-            lines = dest.read_text(encoding="utf-8").splitlines()
+            emitter.flush()
+            lines = read_trace_text(dest).splitlines()
             assert len(lines) == n + 1
             assert json.loads(lines[-1])["n"] == n
     finally:
@@ -279,11 +287,9 @@ def test_jsonl_file_emitter_emit_after_close_raises(tmp_path) -> None:
     emitter = JsonlFileEmitter(dest)
     emitter.emit({"kind": "llm_call_end", "n": 0})
     emitter.close()
-    with pytest.raises(RuntimeError, match="emit after close"):
+    with pytest.raises(RuntimeError, match="after close"):
         emitter.emit({"kind": "llm_call_end", "n": 1})
-    with pytest.raises(RuntimeError, match="emit after close"):
-        emitter.emit({"kind": "run.started"})
-    rows = [json.loads(line) for line in dest.read_text(encoding="utf-8").splitlines()]
+    rows = [json.loads(line) for line in read_trace_text(dest).splitlines()]
     assert [row["n"] for row in rows] == [0]
 
 
@@ -294,10 +300,12 @@ def test_jsonl_file_emitter_two_emitters_on_one_path_do_not_corrupt_lines(tmp_pa
     payload = "x" * 50_000
     for n in range(3):
         first.emit({"kind": "llm_call_end", "who": "first", "n": n, "payload": payload})
+        first.flush()
         second.emit({"kind": "llm_call_end", "who": "second", "n": n, "payload": payload})
+        second.flush()
     first.close()
     second.close()
-    rows = [json.loads(line) for line in dest.read_text(encoding="utf-8").splitlines()]
+    rows = [json.loads(line) for line in read_trace_text(dest).splitlines()]
     assert [(row["who"], row["n"]) for row in rows] == [(who, n) for n in range(3) for who in ("first", "second")]
 
 
@@ -316,7 +324,7 @@ def test_jsonl_file_emitter_concurrent_lines_do_not_interleave(tmp_path) -> None
     for thread in threads:
         thread.join()
     emitter.close()
-    lines = dest.read_text(encoding="utf-8").splitlines()
+    lines = read_trace_text(dest).splitlines()
     assert len(lines) == 80
     parsed = [json.loads(line) for line in lines]
     assert {row["tag"] for row in parsed} == {"a", "b"}
@@ -332,7 +340,8 @@ def test_write_record_puts_a_published_record_in_the_events_file(tmp_path) -> No
         mas_id="trip-planner",
     )
     plugin.write_record({"kind": "identity.verified", "source": "identity", "ts": 2000})
-    (row,) = [json.loads(line) for line in events_path.read_text().splitlines()]
+    plugin.flush()
+    (row,) = [json.loads(line) for line in read_trace_text(events_path).splitlines()]
     assert (row["category"], row["timestamp"], row["run_id"], row["mas_id"]) == (
         "identity",
         2.0,

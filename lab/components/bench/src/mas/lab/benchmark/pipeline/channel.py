@@ -5,17 +5,16 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import threading
 from collections import defaultdict
 from contextvars import ContextVar, Token
-from dataclasses import dataclass, field, replace
-from io import TextIOWrapper
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Literal, Protocol
 
 from mas.lab.benchmark.pipeline.digest import rolling_digest
+from mas.runtime.trace_io import DEFAULT_LEVEL, TraceWriter, read_events
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +34,6 @@ class StreamFrame:
     body: dict[str, Any]
     first_offset: int = 0
     n: int = 1
-    encoded: str = field(default="", repr=False, compare=False)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -132,8 +130,6 @@ class InprocChannel:
                 first_offset=offset,
                 n=1,
             )
-            encoded = json.dumps(frame.as_dict(), ensure_ascii=False, default=str) + "\n"
-            frame = replace(frame, encoded=encoded)
             state.records.append(frame)
             state.digest = digest
             waiters = list(state.waiters)
@@ -309,16 +305,6 @@ class InprocChannel:
             return list(state.records)
 
 
-class _OpenLog:
-    """One line-buffered append handle and the lock that serializes its writes."""
-
-    __slots__ = ("handle", "lock")
-
-    def __init__(self, handle: TextIOWrapper) -> None:
-        self.handle = handle
-        self.lock = threading.Lock()
-
-
 class LogChannel:
     """Durable segment store that also serves from_offset to late subscribers.
 
@@ -327,11 +313,20 @@ class LogChannel:
     raises; it does not reopen the file.
     """
 
-    def __init__(self, root: Path, inner: InprocChannel | None = None) -> None:
+    def __init__(
+        self,
+        root: Path,
+        inner: InprocChannel | None = None,
+        *,
+        compression: str = "zstd",
+        level: int = DEFAULT_LEVEL,
+    ) -> None:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.inner = inner or InprocChannel()
-        self._files: dict[str, _OpenLog] = {}
+        self._compression = compression
+        self._level = level
+        self._files: dict[str, TraceWriter] = {}
         self._files_lock = threading.Lock()
         self._closed = False
 
@@ -339,39 +334,28 @@ class LogChannel:
         safe = stream_id.replace("/", "_").replace("#", "_")
         return self.root / f"{safe}.jsonl"
 
-    def _open_log(self, stream_id: str) -> _OpenLog:
+    def _open_log(self, stream_id: str) -> TraceWriter:
         if self._closed:
             raise RuntimeError("LogChannel.publish after close")
         with self._files_lock:
             existing = self._files.get(stream_id)
-            if existing is not None and not existing.handle.closed:
-                return existing
-            path = self._path(stream_id)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            handle = path.open("a", encoding="utf-8", buffering=1)
-            log = _OpenLog(handle)
-            self._files[stream_id] = log
-            return log
+            if existing is None:
+                existing = self._files[stream_id] = TraceWriter(
+                    self._path(stream_id), compression=self._compression, level=self._level
+                )
+            return existing
 
     def _close_log(self, stream_id: str) -> None:
         with self._files_lock:
             log = self._files.pop(stream_id, None)
-        if log is None:
-            return
-        with log.lock:
-            if not log.handle.closed:
-                log.handle.flush()
-                log.handle.close()
+        if log is not None:
+            log.close()
 
     def publish_frame_sync(self, stream_id: str, record: dict[str, Any]) -> StreamFrame:
         if self._closed:
             raise RuntimeError("LogChannel.publish after close")
         frame = self.inner.publish_frame_sync(stream_id, record)
-        log = self._open_log(stream_id)
-        line = frame.encoded or json.dumps(frame.as_dict(), ensure_ascii=False, default=str) + "\n"
-        with log.lock:
-            log.handle.write(line)
-            log.handle.flush()
+        self._open_log(stream_id).write(frame.as_dict(), into="body")
         return frame
 
     def publish_sync(self, stream_id: str, record: dict[str, Any]) -> int:
@@ -425,10 +409,7 @@ class LogChannel:
         if not path.is_file():
             return []
         out: list[StreamFrame] = []
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            data = json.loads(line)
+        for data in read_events(path):
             out.append(
                 StreamFrame(
                     stream_id=data["stream_id"],
@@ -515,7 +496,13 @@ def frame_at(channel: TelemetryChannel, stream_id: str, offset: int) -> StreamFr
     return None
 
 
-def install_channel(settings: Any | None = None, *, cache_root: Path | None = None) -> TelemetryChannel:
+def install_channel(
+    settings: Any | None = None,
+    *,
+    cache_root: Path | None = None,
+    compression: str = "zstd",
+    level: int = DEFAULT_LEVEL,
+) -> TelemetryChannel:
     """Install a process-wide channel if one is not already bound.
 
     When *cache_root* is given, the log under that root wins over a channel
@@ -536,7 +523,7 @@ def install_channel(settings: Any | None = None, *, cache_root: Path | None = No
                 existing.close()
             except Exception:
                 logger.debug("previous channel close skipped", exc_info=True)
-        channel = make_channel(log_root=wanted)
+        channel = make_channel(log_root=wanted, compression=compression, level=level)
         try:
             channel.bind_loop(asyncio.get_event_loop())
         except Exception:
@@ -545,7 +532,7 @@ def install_channel(settings: Any | None = None, *, cache_root: Path | None = No
         return channel
     if existing is not None:
         return existing
-    channel = make_channel(log_root=Path.home() / ".cache" / "mas-lab" / "streams")
+    channel = make_channel()
     try:
         channel.bind_loop(asyncio.get_event_loop())
     except Exception:
@@ -585,7 +572,9 @@ def reset_stream_id(token: Token) -> None:
     _current_stream_id.reset(token)
 
 
-def make_channel(*, log_root: Path | None = None) -> CompositeChannel:
+def make_channel(
+    *, log_root: Path | None = None, compression: str = "zstd", level: int = DEFAULT_LEVEL
+) -> CompositeChannel:
     inproc = InprocChannel()
-    log = LogChannel(log_root, inner=inproc) if log_root is not None else None
+    log = LogChannel(log_root, inner=inproc, compression=compression, level=level) if log_root is not None else None
     return CompositeChannel(inproc, log)

@@ -130,6 +130,7 @@ _add_if_importable("serve", "mas.lab.cli.commands.serve", "serve_cmd")
 _add_if_importable("benchmark", "mas.lab.cli.commands.benchmark", "group")
 _add_if_importable("plot", "mas.lab.cli.commands.plot", "plot_group")
 _add_if_importable("telemetry", "mas.lab.cli.commands.telemetry", "telemetry_group")
+_add_if_importable("trace", "mas.lab.cli.commands.trace", "trace_group")
 _add_if_importable("run", "mas.lab.cli.commands.run", "run_group")
 _add_if_importable("pipe", "mas.lab.cli.commands.pipe", "pipe_group")
 

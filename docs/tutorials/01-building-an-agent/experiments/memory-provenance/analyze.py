@@ -12,11 +12,13 @@ Extracts from events.jsonl:
 import json
 from pathlib import Path
 
+from mas.runtime.trace_io import open_trace
+
 
 def parse_trace(events_path: str) -> dict:
     """Parse events.jsonl into a per-turn analysis structure."""
     events = []
-    with open(events_path) as f:
+    with open_trace(events_path) as f:
         for line in f:
             if line.strip():
                 events.append(json.loads(line))

@@ -58,6 +58,8 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from mas.runtime.trace_io import read_trace_text
+
 logger = logging.getLogger(__name__)
 
 
@@ -248,7 +250,7 @@ def _llm_output_text(event: dict[str, Any]) -> str:
 
 def _load_events(path: Path) -> list[dict[str, Any]]:
     events = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in read_trace_text(path).splitlines():
         line = line.strip()
         if line:
             try:

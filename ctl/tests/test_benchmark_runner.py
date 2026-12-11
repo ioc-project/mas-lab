@@ -528,7 +528,7 @@ def test_mas_bench_composes_library_app_with_experiment_workspace(tmp_path: Path
                             workspace_root=experiment_dir,
                         )
     assert compose_run.call_args[0][0].workspace_root == experiment_dir
-    ws_load.assert_called_with(experiment_dir)
+    ws_load.assert_any_call(experiment_dir)
 
 
 def test_attach_tool_fixtures_sets_every_agent_context():

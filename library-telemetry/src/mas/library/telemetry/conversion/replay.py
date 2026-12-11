@@ -18,6 +18,7 @@ from typing import Any, Dict
 
 from mas.library.telemetry.conversion.layers import ExportLayers
 from mas.library.telemetry.conversion.session import create_otel_export
+from mas.runtime.trace_io import open_trace
 
 logger = logging.getLogger(__name__)
 
@@ -202,7 +203,7 @@ def replay_events_file(
 
 def _read_events(path: Path) -> "list[Dict[str, Any]]":
     events: list[Dict[str, Any]] = []
-    with open(path, encoding="utf-8") as fh:
+    with open_trace(path) as fh:
         for line in fh:
             line = line.strip()
             if not line:

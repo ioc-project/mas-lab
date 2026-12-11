@@ -13,6 +13,7 @@ from mas.library.standard.lib.observability.emit import JsonlFileEmitter
 from mas.library.standard.plugins.observability.native_plugin import NativeObservabilityPlugin
 from mas.runtime.boundary.obs.event_stream import EventStream, reset_event_stream, set_event_stream
 from mas.runtime.boundary.obs.operator import ObservabilityOperator
+from mas.runtime.trace_io import read_trace_text
 
 
 def _plugin(path: Path) -> tuple[NativeObservabilityPlugin, ObservabilityOperator]:
@@ -38,7 +39,7 @@ def test_an_identity_event_is_written_to_events_jsonl_and_published_once(tmp_pat
         op.unsubscribe(plugin)
         plugin.close()
     assert live == [event]  # the stream (and a lab's channel behind it) gets it once
-    (line,) = path.read_text(encoding="utf-8").splitlines()
+    (line,) = read_trace_text(path).splitlines()
     row = json.loads(line)
     assert (row["kind"], row["category"], row["code"], row["actor"]) == (
         "identity.present",
@@ -60,7 +61,7 @@ def test_two_runs_in_one_process_keep_their_own_identity_events(tmp_path: Path) 
     contextvars.copy_context().run(run, "one")
     contextvars.copy_context().run(run, "two")
     for name in ("one", "two"):
-        assert [json.loads(x)["actor"] for x in (tmp_path / f"{name}.jsonl").read_text().splitlines()] == [name]
+        assert [json.loads(x)["actor"] for x in read_trace_text(tmp_path / f"{name}.jsonl").splitlines()] == [name]
 
 
 def test_no_plugin_bound_means_nothing_is_written_and_nothing_fails() -> None:

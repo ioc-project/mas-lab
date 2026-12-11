@@ -1,9 +1,9 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
 
-from __future__ import annotations
-
 """Normalize and compare events.jsonl for golden-run regression tests."""
+
+from __future__ import annotations
 
 import hashlib
 import json
@@ -11,20 +11,24 @@ import re
 from pathlib import Path
 from typing import Any, Iterator
 
+from mas.runtime.trace_io import read_trace_text
+
 # Fields that vary run-to-run but carry no semantic signal for parity tests.
-_STRIP_KEYS = frozenset({
-    "timestamp",
-    "run_id",
-    "turn_id",
-    "call_id",
-    "session_id",
-    "task_id",
-    "trace_id",
-    "span_id",
-    "created_at",
-    "referenced_at",
-    "executed_at",
-})
+_STRIP_KEYS = frozenset(
+    {
+        "timestamp",
+        "run_id",
+        "turn_id",
+        "call_id",
+        "session_id",
+        "task_id",
+        "trace_id",
+        "span_id",
+        "created_at",
+        "referenced_at",
+        "executed_at",
+    }
+)
 
 _UUID_RE = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
@@ -95,14 +99,12 @@ def normalize_events_lines(lines: Iterator[str]) -> list[dict[str, Any]]:
             continue
         if isinstance(event, dict):
             normalized.append(_normalize_event(event))
-    normalized.sort(
-        key=lambda e: (e.get("agent_id", ""), e.get("kind", ""), json.dumps(e, sort_keys=True))
-    )
+    normalized.sort(key=lambda e: (e.get("agent_id", ""), e.get("kind", ""), json.dumps(e, sort_keys=True)))
     return normalized
 
 
 def normalize_events_file(path: Path) -> list[dict[str, Any]]:
-    return normalize_events_lines(path.read_text(encoding="utf-8").splitlines())
+    return normalize_events_lines(read_trace_text(path).splitlines())
 
 
 def events_fingerprint(events: list[dict[str, Any]]) -> str:
@@ -118,7 +120,7 @@ def compare_events_files(actual: Path, expected: Path) -> tuple[bool, str]:
         return True, ""
     if len(act) != len(exp):
         return False, f"event count {len(act)} != {len(exp)}"
-    for i, (a, e) in enumerate(zip(act, exp)):
+    for i, (a, e) in enumerate(zip(act, exp, strict=False)):
         if a != e:
             return False, _first_event_diff(i, a, e)
     return False, "fingerprint mismatch"

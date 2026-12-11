@@ -33,6 +33,7 @@ from typing import Any
 import yaml
 from mas.library.eval.evaluator import MetricScore
 from mas.library.eval.metrics import EvalMetric, MetricContext, RunInputs
+from mas.runtime.trace_io import read_trace_text
 
 _LAB_ROOT = Path(__file__).resolve().parents[1]
 _DEFAULT_DATASET = _LAB_ROOT / "datasets" / "crowd-questions.yaml"
@@ -48,7 +49,7 @@ def normalize(text: Any) -> str:
 
 def read_events(path: Path) -> list[dict[str, Any]]:
     events = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in read_trace_text(path).splitlines():
         if line.strip():
             record = json.loads(line)
             if isinstance(record, dict):

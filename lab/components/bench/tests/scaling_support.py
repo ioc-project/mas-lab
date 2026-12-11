@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from mas.lab.paths import read_results_rows
+from mas.runtime.trace_io import read_trace_text
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "scaling_lab"
 WALL_CLOCK_GROUP = "wall-clock"
@@ -122,7 +123,9 @@ def isolate_lab_env(monkeypatch: Any, tmp_path: Path) -> None:
     write_file_secret(secrets, "openai", "test-key")
     ws = tmp_path / "workspace"
     ws.mkdir(parents=True, exist_ok=True)
-    (ws / "config.yaml").write_text(f"secrets:\n  dir: {secrets}\n", encoding="utf-8")
+    (ws / "config.yaml").write_text(
+        f"secrets:\n  dir: {secrets}\ntraces: {{streams: true}}\n", encoding="utf-8"
+    )  # the tests read the stream log
     monkeypatch.setenv("MAS_WORKSPACE_ROOT", str(ws))
     monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
     monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
@@ -240,7 +243,7 @@ def _tool_codes(events_path: Path) -> list[str]:
     codes: list[str] = []
     if not events_path.is_file():
         return codes
-    for line in events_path.read_text(encoding="utf-8").splitlines():
+    for line in read_trace_text(events_path).splitlines():
         if not line.strip():
             continue
         try:
@@ -281,7 +284,7 @@ def event_profile(row: dict[str, str]) -> tuple[Any, ...]:
     events = trace if trace.name == "events.jsonl" else (trace / "events.jsonl" if trace.is_dir() else trace)
     kinds: Counter[str] = Counter()
     if events.is_file():
-        for line in events.read_text(encoding="utf-8").splitlines():
+        for line in read_trace_text(events).splitlines():
             if line.strip():
                 kinds[str(json.loads(line).get("kind") or "")] += 1
     return (
@@ -309,7 +312,7 @@ def stream_profile(cache_dir: Path) -> list[tuple[Any, ...]]:
     streams = cache_dir / "streams"
     for path in sorted(streams.glob("*.jsonl")) if streams.is_dir() else []:
         kinds: Counter[str] = Counter()
-        for line in path.read_text(encoding="utf-8").splitlines():
+        for line in read_trace_text(path).splitlines():
             if line.strip():
                 record = json.loads(line)
                 kinds[str(record.get("kind") or "")] += 1
