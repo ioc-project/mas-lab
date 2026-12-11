@@ -635,3 +635,53 @@ def test_override_sets_the_count_of_an_agency_entry(selector: str) -> None:
 def test_override_refuses_a_count_that_is_not_one_to_256(value: str) -> None:
     with pytest.raises(ValueError, match="count"):
         apply_cli_overrides(_COUNT_MAS, (f".mas.spec.agency.agents[id=worker].count={value}",), root="mas")
+
+
+def _agent_overlay_with_override(override: str, target_name: str | None = None) -> dict:
+    target = {"kind": "Agent", **({"name": target_name} if target_name else {})}
+    return {
+        "apiVersion": "mas/v1",
+        "kind": "Overlay",
+        "metadata": {"name": "o"},
+        "spec": {"target": target, "patch": {}, "overrides": [override]},
+    }
+
+
+_REF_ROWS_MAS = {
+    "apiVersion": "mas/v1",
+    "kind": "MAS",
+    "spec": {"agency": {"agents": [{"id": "db", "ref": "agents/db.yaml"}, {"id": "telemetry", "ref": "t.yaml"}]}},
+}
+_INLINE_ROWS_MAS = {
+    "apiVersion": "mas/v1",
+    "kind": "MAS",
+    "spec": {
+        "agency": {
+            "agents": [
+                {"id": "db", "kind": "Agent", "spec": {"llm": {"max_tokens": 1}}},
+                {"id": "telemetry", "kind": "Agent", "spec": {"llm": {"max_tokens": 1}}},
+            ]
+        }
+    },
+}
+
+
+@pytest.mark.parametrize("base", [_REF_ROWS_MAS, _INLINE_ROWS_MAS], ids=["ref-rows", "inline-rows"])
+@pytest.mark.parametrize("target_name", [None, "telemetry"])
+def test_agent_overlay_override_that_selects_another_agent_is_refused(base: dict, target_name: str | None) -> None:
+    """Kills: `.mas.agent[db]` in an Agent overlay with no target.name patched every agent of the MAS."""
+    from mas.ctl.overlay import loaded_agent_patches
+    from mas.ctl.overlay.merge import OverlayTargetError
+
+    overlay = _agent_overlay_with_override(".mas.agent[db].spec.llm.max_tokens=99", target_name)
+    apply = loaded_agent_patches if base is _REF_ROWS_MAS else merge_overlay  # ref rows patch when the files load
+    with pytest.raises(OverlayTargetError, match=r"selects agent 'db': set target.name: db"):
+        apply(overlay, base) if apply is loaded_agent_patches else apply(base, overlay)
+
+
+@pytest.mark.parametrize("override", [".mas.agent[db].spec.llm.max_tokens=99", ".mas.agent[*].spec.llm.max_tokens=99"])
+def test_agent_overlay_override_of_its_own_agent_or_every_agent_applies(override: str) -> None:
+    overlay = _agent_overlay_with_override(override, "db" if "[db]" in override else None)
+    merged = merge_overlay(_INLINE_ROWS_MAS, overlay)
+    tokens = {row["id"]: row["spec"]["llm"]["max_tokens"] for row in merged["spec"]["agency"]["agents"]}
+    assert tokens == ({"db": 99, "telemetry": 1} if "[db]" in override else {"db": 99, "telemetry": 99})
