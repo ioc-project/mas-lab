@@ -32,6 +32,9 @@ from .skill_plugin_registry import SkillPluginRegistry, coerce_skill_impl
 
 logger = logging.getLogger(__name__)
 
+#: The one tool this plugin defines (``list_tools``); ``gov_skill_allowed_tools`` names it from here.
+RUN_SKILL_SCRIPT_TOOL = "run_skill_script"
+
 
 class RunSkillScriptPlugin(ToolContract):
     """ToolContract providing run_skill_script — executes bundled skill scripts.
@@ -61,7 +64,7 @@ class RunSkillScriptPlugin(ToolContract):
     def list_tools(self) -> list[dict[str, Any]]:
         return [
             {
-                "name": "run_skill_script",
+                "name": RUN_SKILL_SCRIPT_TOOL,
                 "description": (
                     "Execute a support script from a skill's scripts/ directory, or "
                     "a one-off package command (uvx, npx, bunx, pipx run, deno run, "
@@ -125,7 +128,7 @@ class RunSkillScriptPlugin(ToolContract):
         ]
 
     def on_execute_tool(self, tool_name: str, arguments: dict[str, Any], **kwargs: Any) -> Any:
-        if tool_name != "run_skill_script":
+        if tool_name != RUN_SKILL_SCRIPT_TOOL:
             return None
         ctx = kwargs.get("ctx")
         registry = getattr(ctx, "skill_registry", None)
@@ -226,6 +229,8 @@ class RunSkillScriptPlugin(ToolContract):
         if self._state_root is None:
             self._state_root = Path(tempfile.mkdtemp(prefix="mas-skill-state-")).resolve()
         key = session_id if session_id and Path(session_id).name == session_id and session_id not in (".", "..") else ""
+        if "\x00" in key or len(key) > 200:  # not a usable folder name: use the instance's own directory
+            key = ""
         session_dir = self._state_root / (key or self._instance_key)
         session_dir.mkdir(parents=True, exist_ok=True)
         return session_dir
@@ -289,7 +294,10 @@ class RunSkillScriptPlugin(ToolContract):
         # Accept "scripts/<name>" as well as "<name>": one leading "scripts/" is stripped, then the guard.
         script_name = script.removeprefix("scripts/")
         # Path traversal guard
-        script_path = guard_path_traversal(script_name, scripts_dir)
+        try:
+            script_path = guard_path_traversal(script_name, scripts_dir)
+        except (OSError, ValueError):  # a NUL, or a name too long for the filesystem
+            script_path = None
         if script_path is None:
             return {"error": f"Invalid script name: {script!r} (must be plain filename, no path separators)"}
 
@@ -298,7 +306,11 @@ class RunSkillScriptPlugin(ToolContract):
         except OSError as exc:
             return {"error": f"Cannot create the state directory for skill {skill!r}: {failure_reason(exc)}"}
 
-        if not script_path.is_file():
+        try:
+            is_script = script_path.is_file()
+        except (OSError, ValueError):
+            is_script = False
+        if not is_script:
             available = sorted(p.name for p in scripts_dir.iterdir() if p.is_file())
             return {
                 "error": f"Script {script!r} not found in skill {skill!r}/scripts/",

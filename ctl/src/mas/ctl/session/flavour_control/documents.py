@@ -48,6 +48,7 @@ def validate_control_document(data: Any, path: Path) -> dict[str, Any]:
         except ValueError as exc:
             raise ControlError(f"Control {str(path)!r} is invalid: {exc}") from exc
     from mas.ctl.session.flavour_control.plugins import (
+        drop_absent_optional,
         duplicate_plugin_id_findings,
         keyed_items,
         priority_findings,
@@ -55,6 +56,9 @@ def validate_control_document(data: Any, path: Path) -> dict[str, Any]:
         undeclared_path_findings,
     )
 
+    meta = data.get("metadata")
+    spec = drop_absent_optional(spec, control=str(meta.get("name") or "") if isinstance(meta, dict) else "")
+    data = {**data, "spec": spec}
     for where, message in [*duplicate_plugin_id_findings(spec), *priority_findings(spec)]:
         raise ControlError(f"Control {str(path)!r} {where} {message}")
 

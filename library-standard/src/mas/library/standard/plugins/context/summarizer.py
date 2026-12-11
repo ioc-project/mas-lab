@@ -14,6 +14,7 @@ context manager — not a standalone spec slot.
 from __future__ import annotations
 
 import inspect
+import json
 import logging
 from typing import Any
 
@@ -23,12 +24,39 @@ from mas.runtime.contracts.content_types import text_of
 _log = logging.getLogger(__name__)
 
 
+_CALL_ARGS_CHARS = 200
+
+
+def _call_view(call: Any) -> str:
+    """``name(arguments)`` of one tool call, the arguments cut short."""
+    if not isinstance(call, dict):
+        return str(call)[:_CALL_ARGS_CHARS]
+    fn = call.get("function") if isinstance(call.get("function"), dict) else call
+    name = str(fn.get("name") or "?")
+    args = fn.get("arguments", fn.get("args", ""))
+    if not isinstance(args, str):
+        try:
+            args = json.dumps(args, ensure_ascii=False, default=str)
+        except (TypeError, ValueError):
+            args = str(args)
+    if len(args) > _CALL_ARGS_CHARS:
+        args = args[:_CALL_ARGS_CHARS] + "..."
+    return f"{name}({args})"
+
+
 def _text_view(messages: list[dict[str, Any]]) -> str:
-    """Text-only view of a conversation. A summary never carries media."""
+    """Text-only view of a conversation. A summary never carries media.
+
+    The tool calls a message made are shown by name and a short rendering of their arguments.
+    """
     lines: list[str] = []
     for msg in messages:
         role = str(msg.get("role") or "?")
         body = text_of(msg.get("content"), media="placeholder")
+        calls = msg.get("tool_calls")
+        if isinstance(calls, list) and calls:
+            shown = "; ".join(_call_view(c) for c in calls)
+            body = f"{body}\n[tool calls: {shown}]" if body else f"[tool calls: {shown}]"
         lines.append(f"{role}: {body}")
     return "\n".join(lines)
 

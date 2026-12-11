@@ -190,7 +190,8 @@ class NativeSkillPlugin(SkillPlugin):
         """Execute a script via sandbox.run_script() (POSIX rlimit)."""
         entry = self._entry(skill_name)
         skill_dir = entry.metadata.path
-        script_path = skill_dir / "scripts" / script_name
+        # Confined to the skill's own scripts/ folder: no "..", no absolute path, no link out.
+        script_path = guard_resource_realpath(skill_dir / "scripts", script_name)
 
         if not script_path.exists():
             msg = f"Script not found: {script_name}"

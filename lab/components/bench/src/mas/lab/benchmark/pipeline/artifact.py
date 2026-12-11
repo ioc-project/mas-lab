@@ -4,11 +4,12 @@
 
 from __future__ import annotations
 
+import copy
 import logging
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Callable, Literal
+from typing import Any, AsyncIterator, Literal
 
-from mas.lab.benchmark.pipeline.channel import StreamFrame, TelemetryChannel, get_channel
+from mas.lab.benchmark.pipeline.channel import TelemetryChannel, get_channel
 from mas.lab.benchmark.pipeline.digest import rolling_digest
 from mas.lab.benchmark.pipeline.keys import RunKey
 
@@ -140,6 +141,8 @@ class Artifact:
     def _append_records(self, records: list[dict[str, Any]]) -> None:
         if self._sealed:
             raise ArtifactError(f"artifact {self.name} is sealed")
+        # the artifact owns its records: a caller that edits what it appended must not change them
+        records = copy.deepcopy(records)
         for checked in validate_batch(self.spec, records, start_offset=self._offset):
             if checked is None:
                 continue
@@ -163,7 +166,7 @@ class Artifact:
                 payload = {
                     "kind": f"artifact.{self.spec.mode}",
                     "artifact": self.name,
-                    "record": checked,
+                    "record": copy.deepcopy(checked),
                 }
                 try:
                     chan.publish_sync(self.stream_id, payload)
@@ -221,15 +224,15 @@ class Artifact:
 
     def latest(self) -> dict[str, Any] | None:
         if self.spec.mode == "snapshot":
-            return self._latest
-        return self._records[-1] if self._records else None
+            return copy.deepcopy(self._latest)
+        return copy.deepcopy(self._records[-1]) if self._records else None
 
     def records(self) -> list[dict[str, Any]]:
-        return list(self._records)
+        return copy.deepcopy(self._records)
 
     async def batches(self, size: int = 64) -> AsyncIterator[list[dict[str, Any]]]:
         batch: list[dict[str, Any]] = []
-        for rec in self._records:
+        for rec in copy.deepcopy(self._records):
             batch.append(rec)
             if len(batch) >= size:
                 yield batch
@@ -238,13 +241,13 @@ class Artifact:
             yield batch
 
     async def __aiter__(self) -> AsyncIterator[dict[str, Any]]:
-        for rec in self._records:
+        for rec in copy.deepcopy(self._records):
             yield rec
 
     def materialize(self) -> list[dict[str, Any]]:
         if not self._sealed and self.spec.shape != "snapshot":
             raise ArtifactError(f"{self.name} is not sealed")
-        return list(self._records)
+        return copy.deepcopy(self._records)
 
     def to_pandas(self):
         import pandas as pd
@@ -282,13 +285,9 @@ def plan_time_check(edges: list[tuple[ArtifactType, ArtifactType]]) -> list[str]
     warnings: list[str] = []
     for producer, consumer in edges:
         if producer.name != consumer.name and producer.shape != consumer.shape:
-            warnings.append(
-                f"shape mismatch {producer.name}:{producer.shape} -> {consumer.name}:{consumer.shape}"
-            )
+            warnings.append(f"shape mismatch {producer.name}:{producer.shape} -> {consumer.name}:{consumer.shape}")
         if consumer.version and producer.version and consumer.version > producer.version:
-            warnings.append(
-                f"version {producer.name} v{producer.version} not accepted by consumer v{consumer.version}"
-            )
+            warnings.append(f"version {producer.name} v{producer.version} not accepted by consumer v{consumer.version}")
     return warnings
 
 

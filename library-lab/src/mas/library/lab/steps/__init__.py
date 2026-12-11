@@ -24,7 +24,6 @@ from mas.library.lab.steps.data.dataset import DatasetStep
 from mas.library.lab.steps.data.deserialize import DeserializeStep
 from mas.library.lab.steps.data.diff_trajectories import DiffTrajectoriesStep
 from mas.library.lab.steps.data.embed_trajectories import EmbedStep
-from mas.library.lab.steps.data.experiment import ExperimentStep
 from mas.library.lab.steps.data.gather_level import GatherLevelStep
 from mas.library.lab.steps.data.generate_dataset import GenerateDatasetStep
 from mas.library.lab.steps.data.join_dataframe import JoinDataFrameStep
@@ -44,8 +43,8 @@ from mas.library.lab.steps.extract.trajectories import ExtractTrajectoriesStep
 from mas.library.lab.steps.services.events_to_otel import EventsToOtelStep
 from mas.library.lab.steps.services.export_otel import ExportOtelStep
 from mas.library.lab.steps.services.service_start import ServiceStartStep
-from mas.library.lab.steps.services.shell import ShellStep
 from mas.library.lab.steps.services.service_stop import ServiceStopStep
+from mas.library.lab.steps.services.shell import ShellStep
 from mas.library.lab.steps.viz.ci_plot import CIPlotStep
 from mas.library.lab.steps.viz.metrics_comparison_plot import MetricsComparisonPlotStep
 from mas.library.lab.steps.viz.pipeline_diagram import PipelineDiagramStep
@@ -72,7 +71,6 @@ __all__ = [
     "EvalMceStep",
     "MetricsToDataFrameStep",
     "EventsToOtelStep",
-    "ExperimentStep",
     "ExportOtelStep",
     "ExtractMealyStatsStep",
     "ExtractSysStatsStep",

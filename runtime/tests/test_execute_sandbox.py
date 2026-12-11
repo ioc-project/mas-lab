@@ -65,3 +65,27 @@ async def test_mcp_style_tool_provider_still_runs_inside_sandbox() -> None:
 def test_sandbox_from_name_passthrough() -> None:
     box = sandbox_from_name("none")
     assert box.run(lambda: 7) == 7
+
+
+def test_spec_key_selects_the_sandbox(tmp_path: Path) -> None:
+    from mas.runtime.boundary.sandbox import PassthroughSandbox, parse_sandbox_spec, sandbox_from_spec
+
+    assert sandbox_from_spec(None) is None  # no key: nothing changes
+    assert isinstance(sandbox_from_spec("none"), PassthroughSandbox)
+    box = sandbox_from_spec("workdir", base_dir=tmp_path)
+    assert isinstance(box, WorkdirSandbox) and box.root == (tmp_path / "sandbox").resolve()
+    box = sandbox_from_spec({"plugin": "workdir", "root": "jail"}, base_dir=tmp_path)
+    assert box.root == (tmp_path / "jail").resolve()
+    assert box.confines_writes is False  # the only shipped sandbox says so
+    assert parse_sandbox_spec({"plugin": "workdir"}) == ("workdir", None)
+
+
+def test_spec_key_refuses_what_it_cannot_apply(tmp_path: Path) -> None:
+    import pytest
+    from mas.runtime.boundary.sandbox import parse_sandbox_spec, sandbox_from_spec
+
+    with pytest.raises(ValueError, match="unknown plugin 'bubblewrap'"):
+        sandbox_from_spec("bubblewrap", base_dir=tmp_path)
+    for bad in (3, {"root": "x"}, {"plugin": "workdir", "typo": 1}, {"plugin": "workdir", "root": ""}, ""):
+        with pytest.raises(ValueError, match="execute_sandbox"):
+            parse_sandbox_spec(bad)

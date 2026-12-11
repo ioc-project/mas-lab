@@ -6,10 +6,9 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from dp_kernel_driver import Driver, driver
 from mas.library.standard.plugins.design_patterns.orchestrated_rounds import DeterministicOrchestratedRoundsPlugin
-from mas.runtime.schema.egress import RaiseBoundaryError
-from mas.runtime.schema.ingress import CtxAssemblyComplete, UserInputReceived
 
 PEERS = ["boss", "w1", "w2"]
 LONG = "a finding that is longer than twenty characters"
@@ -41,12 +40,10 @@ def _round(d: Driver, findings: tuple[str, str] = (LONG, LONG)) -> None:
 
 
 def _refused(peers: list[str], params: dict | None) -> str:
-    d = driver(DeterministicOrchestratedRoundsPlugin, peers, params=params)
-    d.feed(UserInputReceived(user_turn_id="u1", text="q"))
-    out = d.kernel.transition(CtxAssemblyComplete(collect_id="u1"))
-    errors = [s for s in out.egress if isinstance(s, RaiseBoundaryError)]
-    assert [e.code for e in errors] == ["PLUGIN_ERROR"] and not d.calls
-    return errors[0].message
+    """The reason the kernel refuses these params when it is configured, before any message."""
+    with pytest.raises(ValueError) as refused:
+        driver(DeterministicOrchestratedRoundsPlugin, peers, params=params)
+    return str(refused.value)
 
 
 def test_the_plan_is_asked_of_the_lead_with_the_worker_count() -> None:

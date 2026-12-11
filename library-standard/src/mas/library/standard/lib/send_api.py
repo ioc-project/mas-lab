@@ -31,6 +31,9 @@ class SendBase:
 
     def __post_init__(self) -> None:
         self.params = dict(self.params or {})
+        # The addresses of the last view this entry was shown: a name in it is judged as the peer or the group it is.
+        self._known_peers: frozenset[str] = frozenset()
+        self._known_groups: frozenset[str] = frozenset()
         unknown = sorted(set(self.params) - self.allowed - _COMMON)
         if unknown:
             raise SendApiError(
@@ -58,11 +61,27 @@ class SendBase:
         return isinstance(self.groups, str) or any(fnmatchcase(address, p) for p in self.groups)
 
     def selects(self, address: str) -> bool:
-        """True when ``address`` may be one this entry offers (a peer or a group it lets through)."""
+        """True when ``address`` may be one this entry offers (a peer or a group it lets through).
+
+        A name the last view shows as a peer (and not as a group) is judged by ``peers``, and a group by ``groups``;
+        a name the view does not show is judged by either (so before any view was shown, an address passes when
+        ``peers`` or ``groups`` lets it through).
+        """
+        peer, group = address in self._known_peers, address in self._known_groups
+        if peer and not group:
+            return self._peer_ok(address)
+        if group and not peer:
+            return self._group_ok(address)
         return self._peer_ok(address) or self._group_ok(address)
+
+    def remember(self, view: AddressView) -> None:
+        """Keep the addresses of ``view`` (the engine shows it before every call) for :meth:`selects`."""
+        self._known_peers = frozenset((*view.peers, *view.others))
+        self._known_groups = frozenset((*view.groups, *view.generated))
 
     def select(self, view: AddressView) -> AddressView:
         """``view`` as this entry offers it: its ``peers`` and its ``groups``."""
+        self.remember(view)
         if self.peer_patterns is None and self.groups == "declared":
             return view
         peers = (

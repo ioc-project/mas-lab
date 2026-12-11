@@ -411,6 +411,8 @@ class ReceiveHost(Stateful):
         self._failed_turns: dict[str, BaseException] = {}
         # (agent, session, id) -> (wall-clock due time, its asyncio token): the timers armed by the ``timer`` plugin
         self._timers: dict[tuple[str, str, str], tuple[float, object]] = {}
+        # Timers past their token check, whose message is about to be put: a cancel can no longer stop them.
+        self._firing: dict[tuple[str, str, str], object] = {}
         self._lock = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
         self.state = InboxState(host=self)
@@ -685,9 +687,15 @@ class ReceiveHost(Stateful):
         return True
 
     def cancel_timer(self, agent_id: str, session: str, timer: str) -> bool:
-        """Drop timer ``timer``; False when it was not armed."""
+        """Drop timer ``timer``. True only when nothing will be delivered for it; False when it was not armed or
+        it is already firing (its message is being put, so the cancel came too late)."""
+        key = (str(agent_id), str(session), str(timer))
         with self._lock:
-            return self._timers.pop((str(agent_id), str(session), str(timer)), None) is not None
+            armed = self._timers.get(key)
+            if armed is None or self._firing.get(key) is armed[1]:
+                return False
+            del self._timers[key]
+            return True
 
     def timers_of(self, agent_id: str, session: str) -> dict[str, float]:
         """The armed timers of ``agent_id`` in ``session``: id -> wall-clock due time."""
@@ -698,6 +706,7 @@ class ReceiveHost(Stateful):
         with self._lock:
             if self._stop.is_set() or self._timers.get(key, (0.0, None))[1] is not token:
                 return  # replaced, cancelled, or the host is closing
+            self._firing[key] = token  # from here a cancel returns False: the message is delivered
         agent_id, session, timer = key
         env = Envelope(
             id=f"timer-{uuid.uuid4().hex}",
@@ -716,6 +725,8 @@ class ReceiveHost(Stateful):
             with self._lock:
                 if self._timers.get(key, (0.0, None))[1] is token:
                     del self._timers[key]
+                if self._firing.get(key) is token:
+                    del self._firing[key]
 
     def _async_idle(self) -> bool:
         with self._lock:
@@ -837,6 +848,7 @@ class ReceiveHost(Stateful):
             env.body,
             source="channel" if env.channel else "peer",
             at=at,
+            clamp=True,  # the plugin chose the place from a view the worker may have drained since
             actor=env.sender,
             agent_id=env.recipient,
             envelope=env,

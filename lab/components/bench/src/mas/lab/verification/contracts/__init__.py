@@ -3,9 +3,8 @@
 """
 Contract testing framework for Agent-Runtime implementations.
 
-This module provides formal contract testing capabilities to verify that
-agent implementations satisfy the theoretical guarantees of Theorem 1 and 2
-from the MaskAT formal verification paper.
+This module provides contract testing capabilities to verify that
+agent implementations keep the guarantees their contracts state.
 
 The framework consists of:
 - ContractLoader: Loads YAML contract specifications
@@ -15,19 +14,19 @@ The framework consists of:
 
 Usage:
     from mas.lab.contracts import ContractExecutor
-    
+
     executor = ContractExecutor()
     results = executor.run_contract_tests(
         contract_path="contracts/no-pii-leakage.yaml",
         implementation=MyGovernanceHook()
     )
-    
+
     print(results.summary())
 """
 
-from .loader import ContractLoader
-from .generator import TestGenerator
 from .executor import ContractExecutor
+from .generator import TestGenerator
+from .loader import ContractLoader
 from .reporter import ComplianceReporter
 
 __all__ = ["ContractLoader", "TestGenerator", "ContractExecutor", "ComplianceReporter"]

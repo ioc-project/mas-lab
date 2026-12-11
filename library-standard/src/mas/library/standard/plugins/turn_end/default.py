@@ -13,6 +13,7 @@ Pure: no I/O, no clock.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from typing import Any
 
@@ -52,8 +53,10 @@ class DefaultCall:
     ) -> None:
         if max_turns is not None and (isinstance(max_turns, bool) or not isinstance(max_turns, int) or max_turns < 1):
             raise TurnEndError("turn_end max_turns must be an integer of at least 1")
-        if max_s is not None and (isinstance(max_s, bool) or not isinstance(max_s, (int, float)) or max_s <= 0):
-            raise TurnEndError("turn_end max_s must be a positive number")
+        if max_s is not None and (
+            isinstance(max_s, bool) or not isinstance(max_s, (int, float)) or not math.isfinite(max_s) or max_s <= 0
+        ):
+            raise TurnEndError("turn_end max_s must be a positive number, not nan or infinity")
         for name, value, least in (("max_delegations", max_delegations, 0), ("max_depth", max_depth, 1)):
             if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < least):
                 raise TurnEndError(f"turn_end {name} must be an integer of at least {least}")

@@ -11,7 +11,6 @@ import pytest
 from agentskills import parse_skill_frontmatter
 from mas.runtime.contracts.context_contract import ContextPart
 from mas.runtime.registry import get_registry
-from mas.testkit.certify import known_findings
 from mas.testkit.contracts.skill_catalog import (
     INVARIANTS,
     SkillCatalogConformance,
@@ -182,17 +181,10 @@ def _registered() -> list[str]:
 
 # A finding: a skill's description is copied into the catalog as it is, so a description with a line break
 # followed by "- **name**: ..." adds an entry for a skill that does not exist.
-FINDINGS: dict[tuple[str, str], str] = {
-    (p, i): reason for (k, p, i), reason in known_findings().items() if k == "skill_catalog"
-}
-
-
 def _params():
     for name in _registered():
         for inv_id in INVARIANTS:
-            reason = FINDINGS.get((name, inv_id))
-            mark = [pytest.mark.xfail(strict=True, reason=reason)] if reason else []
-            yield pytest.param(name, inv_id, marks=mark, id=f"{name}-{inv_id}")
+            yield pytest.param(name, inv_id, id=f"{name}-{inv_id}")
 
 
 @pytest.mark.parametrize(("name", "inv_id"), list(_params()))

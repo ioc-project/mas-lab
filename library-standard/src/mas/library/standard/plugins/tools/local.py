@@ -220,6 +220,24 @@ class LocalToolProvider:
                 raise ManifestToolLoadError(f"Tool instance {instance!r} failed to describe itself: {exc}") from exc
         return result
 
+    def tool_timeout_s(self, tool_name: str, *, ctx: Any = None) -> float | None:
+        """Seconds one call of *tool_name* may take, as the tool declares it, or ``None`` (no limit).
+
+        The ``timeout_seconds`` of its ``kind: Tool`` manifest wins; else the tool's own
+        ``get_timeout_seconds()`` hint. System plugin tools are not bounded here.
+        """
+        raw = (self._tool_contracts.get(tool_name) or {}).get("timeout_seconds")
+        if raw is None:
+            owner = self._owner_of(tool_name, ctx)
+            getter = getattr(owner, "get_timeout_seconds", None)
+            try:
+                raw = getter() if callable(getter) else None
+            except Exception:
+                raw = None
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw <= 0:
+            return None
+        return float(raw)
+
     def call_tool(self, tool_name: str, arguments: dict[str, Any], **kwargs: Any) -> Any:
         """A sync caller's way in: runs :meth:`acall_tool` on this provider's own loop."""
         return self._bridge.run(self.acall_tool(tool_name, arguments, **kwargs))

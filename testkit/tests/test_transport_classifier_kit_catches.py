@@ -200,18 +200,6 @@ class TestGoodConformance(TransportClassifierConformance):
     plugin_class = Good
 
 
-FINDINGS = {
-    ("mcp", "TC-06"): (
-        "MCPTransportClassifier emits a transport.session event for an 'initialize' span before it checks the scope: "
-        "a span of another library is claimed (intake routes by scope, so it does not reach it today)"
-    ),
-    ("mcp", "TC-07"): (
-        "the MCP discovery alias renames the attribute agent_id, but the hook lifts agent_id into the event's own "
-        "field before it builds the event, so the rename never applies (agent.name comes from the event field)"
-    ),
-}
-
-
 def _registered() -> list[str]:
     return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "transport_classifier")
 
@@ -219,8 +207,7 @@ def _registered() -> list[str]:
 def _cases():
     for name in _registered():
         for inv_id in INVARIANTS:
-            mark = [pytest.mark.xfail(strict=True, reason=FINDINGS[name, inv_id])] if (name, inv_id) in FINDINGS else []
-            yield pytest.param(name, inv_id, marks=mark, id=f"{name}-{inv_id}")
+            yield pytest.param(name, inv_id, id=f"{name}-{inv_id}")
 
 
 @pytest.mark.parametrize(("name", "inv_id"), list(_cases()))

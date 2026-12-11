@@ -338,7 +338,10 @@ def test_every_registered_loop_has_a_variant() -> None:
     assert {v(Path("."))[0] for v in VARIANTS.values()} == set(_registered())
 
 
-@pytest.mark.skipif(not Path("/bin/cat").exists() or not Path("/usr/bin/false").exists(), reason="needs /bin/cat")
+def test_the_posix_tools_the_stdio_variants_run_exist() -> None:
+    assert Path("/bin/cat").exists() and Path("/usr/bin/false").exists()
+
+
 @pytest.mark.parametrize("variant", list(VARIANTS))
 def test_registered_loop_holds(variant: str, tmp_path: Path) -> None:
     name, make, failing = VARIANTS[variant](tmp_path)

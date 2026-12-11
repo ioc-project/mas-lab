@@ -81,6 +81,7 @@ Extension properties (`x-*`) are allowed and ignored by the runtime.
 | `memory` | string \| string[] \| object | no | — | Memory backend configuration. Not used yet: the schema accepts it, the runtime ignores it. See [`MemoryConfig`](#memoryconfig). |
 | `working_memory` | object | no | — | Cross-turn history persistence for delegated agents. See [`WorkingMemory`](#workingmemory). |
 | `checkpoint` | object | no | `{mode: none}` | Session checkpoint (saved session state) cadence, retention, portability, and automatic resume. See [checkpoint.md](checkpoint.md). |
+| `execute_sandbox` | string \| object | no | — | The `execute_sandbox` plugin that runs tool bodies after governance said ALLOW: a name (`workdir`) or `{plugin, root}` (`root` defaults to `./sandbox`). Absent or `none`: no sandbox. `workdir` sets the working directory and environment and does **not** confine writes (`confines_writes = False`); `confined` runs the body in a child process the OS stops from writing outside `root` (macOS Seatbelt, Linux Landlock) and fails at session start where it has no backend, never running unconfined. Neither confines reads or the network. An unknown name fails at session start. See [hardening.md](../references/hardening.md#resource-limits). |
 | `skills` | `string[]` | no | `[]` | Skills to activate. A skill is a packaged instruction bundle the agent loads on demand. Use a bare name or `@library/name`. Resolution order: app-local, libraries, packages. See [system-plugins.md](system-plugins.md#implicit-enablement). |
 | `tools_ref` | `string` \| null | no | `null` | Logical tool-set name for an infra `ToolRegistry`: a lowercase id such as `web-tools`, with no paths or extensions. Not used yet: the schema validates it, and this release loads no tools from it. |
 | `tools` | `Tool[]` | no | `[]` | Per-agent application tool declarations (a tool is a function the LLM can call), in three forms. See [`Tool`](#tool). Syscalls are `spec.system_plugins`; a `{kind: system, name}` entry is its deprecated spelling. |
@@ -652,9 +653,9 @@ Controls how conversation history stays within the model's context window. It de
 
 Strategies:
 
-- `summarising` keeps the last `keep_turns` turns verbatim. It replaces older ones with an LLM summary. This is compaction.
+- `summarising` keeps the last `keep_turns` turns verbatim. It replaces older ones with an LLM summary. This is compaction. When the summary and the verbatim turns still exceed the token budget, the oldest verbatim turns are dropped, with a warning.
 - `sliding-window` drops turns older than the window.
-- `stack` keeps everything, or the last `max_messages`.
+- `stack` keeps everything, or the newest whole user turns that fit in `max_messages`.
 
 Full reference: [context-assembly.md](context-assembly.md) and [summarization.md](summarization.md).
 
@@ -679,7 +680,7 @@ The `ContextManagerPlugin` receives these as constructor kwargs. All fields are 
 | ------- | ------ | ------------- |
 | `max_turns` | `integer` ≥ 1 | Sliding-window — maximum prior user turns; alias for `keep_turns`. |
 | `window_size` | `integer` ≥ 1 | Sliding-window — alias for `keep_turns`. |
-| `max_messages` | `integer` ≥ 1 | Stack context manager — cap on total past messages. |
+| `max_messages` | `integer` ≥ 1 | Stack context manager — cap on total past messages; it keeps whole user turns, so a turn that does not fit is dropped whole. |
 | `summary_threshold` | `integer` ≥ 0 | Summarising — token estimate that triggers compaction; `0` uses the derived model context window. |
 | `keep_turns` | `integer` ≥ 1, default `10` | Summarising — recent user turns kept verbatim. |
 | `hysteresis_ratio` | number [0–1], default `0.1` | Summarising — reuse the cached summary until near the safety-bounded hard budget. |
@@ -898,7 +899,7 @@ Each strategy maps onto a context manager: `keep_recent` to `stack`, `sliding_wi
 
 **Strategies:**
 
-- `keep_recent` caps total messages at `max_messages`. It makes no LLM call.
+- `keep_recent` caps total messages at `max_messages`, keeping whole user turns (a turn that does not fit is dropped whole). It makes no LLM call.
 - `sliding_window` keeps the last `window_size` exchange pairs. It makes no LLM call.
 - `summarize` compresses older turns into one summary block and keeps `keep_turns` recent pairs verbatim. The summary uses `model` if set, else the summarizer model slot, else this agent's turn model. Without a live model, it drops older turns instead.
 
@@ -1146,20 +1147,20 @@ Control-plane knobs:
 
 - `retry` is applied by the runtime reliability layer (LLM HTTP and tool dispatch).
 - `circuit_breaker` loads a library plugin (default `threshold`).
-- `budget` and `rate_limiter` are accepted by the schema, but no shipped plugin enforces them in this release. Call ceilings are the `budget` governance plugin in a [Control](control.md).
+- `budget` and `rate_limiter` are accepted by the schema and read by nothing. Call, token and cost ceilings are the `budget` governance plugin in a [Control](control.md).
 
 Set a key to `null` to disable it. Full tables: [reliability.md](../references/reliability.md).
 
 | Key | Fields | Description |
 | ----- | -------- | ------------- |
-| `budget` | `max_tokens: integer`, `max_cost_usd: number` | Planned token or cost budget. Not used yet. |
+| `budget` | `max_tokens: integer`, `max_cost_usd: number` | Read by nothing here. Token and cost limits are enforced by the `budget` governance plugin in a [Control](control.md) (`max_tokens`, `max_cost_usd`; see [budget.md](https://github.com/ioc-project/mas-lab/blob/main/library-standard/src/mas/library/standard/plugins/governance/budget.md)). |
 | `retry` | `llm` / `tools`: `max_attempts`, `backoff_s`, `backoff_multiplier`, `jitter`, `retry_on`, `require_idempotent`, `max_backoff_s`, `honor_retry_after`, `max_retry_after_s` | Infra re-issue budget. LLM default 4 attempts on `transient`+`unavailable` (429/5xx, timeout, connect-refused); tools 2 attempts on `transient`+`unavailable` when idempotent. |
 | `circuit_breaker` | `plugin`, `enabled`, `failure_threshold`, `reset_timeout_s`, `on` | Off unless this key is present. Loads the `threshold` circuit-breaker plugin. |
 | `rate_limiter` | `requests_per_minute: integer` | Planned LLM call-rate limit. Not used yet. |
 
 #### Not used yet
 
-`control.budget` and `control.rate_limiter` are accepted by the schema. No shipped plugin enforces them.
+`control.budget` and `control.rate_limiter` are accepted by the schema and read by nothing. Token and cost limits are the `budget` governance plugin (`max_tokens`, `max_cost_usd`) in a Control; there is no rate limiter key.
 
 Failure classes used by `retry_on` and `on`: `transient`, `unavailable`,
 `application`, `fatal` ([reliability.md § Failure classes](../references/reliability.md#failure-classes)).

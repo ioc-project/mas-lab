@@ -236,9 +236,9 @@ class TestUnwindBatches:
         batches = _edge_unwind_batches(edges, id_to_type={"annotation-1": "CallAnnotation"})
         cyphers = [c for c, _ in batches]
         # Changed to MERGE to prevent silent edge deletion when endpoints don't exist
-        # Note: unlabeled pattern uses {{id:}} in f-string which becomes single {id:} in output
+        # the unlabelled endpoint is a plain string: single braces ({{ is invalid Cypher)
         assert any(
-            "MERGE (a {{id: row.from_id}})" in c and "MERGE (b:CallAnnotation {id: row.to_id})" in c
+            "MERGE (a {id: row.from_id})" in c and "MERGE (b:CallAnnotation {id: row.to_id})" in c
             for c in cyphers
         )
 
@@ -626,3 +626,156 @@ class TestRunNeo4jDumpStep:
 
         with pytest.raises(ValueError, match="Either session_id or run_id"):
             run_neo4j_dump(output_path=str(tmp_path / "out.json"))
+
+
+def test_an_edge_between_unlabelled_endpoints_is_valid_cypher():
+    """An endpoint with no label (its id is in no node of the push) is ``(a {id: row.from_id})``.
+
+    The pattern was once written ``{{id: ...}}`` in a plain string: invalid Cypher for a database.
+    """
+    from mas.library.kg.neo4j.push import _edge_unwind_batches
+
+    edges = [{"from_id": "x-1", "to_id": "y-1", "edge_type": "refers_to"}]
+    ((cypher, params),) = _edge_unwind_batches(edges, {})
+    assert "MERGE (a {id: row.from_id})" in cypher
+    assert "MERGE (b {id: row.to_id})" in cypher
+    assert "{{" not in cypher and "}}" not in cypher
+    assert params["rows"][0]["from_id"] == "x-1"
+    # a labelled endpoint next to an unlabelled one
+    ((labelled, _),) = _edge_unwind_batches(edges, {"x-1": "Session"})
+    assert (
+        "MERGE (a:Session {id: row.from_id})" in labelled
+        and "MERGE (b {id: row.to_id})" in labelled
+    )
+    # and the in-memory Neo4j of the testkit, which accepts only valid statements, takes it
+    fake = pytest.importorskip("mas.testkit.contracts.fake_neo4j")
+    server = fake.FakeNeo4j()
+    graph = fake._Graph()
+    server._execute(graph, cypher, params)
+    assert len(graph.edges) == 1
+
+
+# ---------------------------------------------------------------------------
+# identifiers that go into Cypher text, and property values that are not scalars
+# ---------------------------------------------------------------------------
+
+_EVIL = "Agent) DETACH DELETE (x"
+
+
+class TestCypherIdentifiers:
+    def test_malicious_node_label_is_refused_everywhere(self):
+        from mas.library.kg.neo4j.push import (
+            _index_nodes_by_type,
+            _node_unwind_batches,
+            build_merge_statements,
+        )
+
+        node = {"id": "n1", "node_type": _EVIL}
+        with pytest.raises(ValueError, match="not a valid Neo4j identifier"):
+            build_merge_statements([node], [])
+        with pytest.raises(ValueError, match="not a valid Neo4j identifier"):
+            _index_nodes_by_type([node])
+        with pytest.raises(ValueError, match="not a valid Neo4j identifier"):
+            _node_unwind_batches({_EVIL: [node]})
+
+    def test_malicious_relationship_type_is_refused_everywhere(self):
+        from mas.library.kg.neo4j.push import _edge_unwind_batches, build_merge_statements
+
+        edge = {"from_id": "a", "to_id": "b", "edge_type": "X]->() DETACH DELETE (z) //"}
+        with pytest.raises(ValueError, match="not a valid Neo4j identifier"):
+            _edge_unwind_batches([edge], {"a": "Agent", "b": "Agent"})
+        with pytest.raises(ValueError, match="not a valid Neo4j identifier"):
+            build_merge_statements([], [edge])
+
+    def test_malicious_endpoint_label_is_refused(self):
+        from mas.library.kg.neo4j.push import _edge_unwind_batches, _endpoint_pattern
+
+        edge = {"from_id": "a", "to_id": "b", "edge_type": "calls"}
+        with pytest.raises(ValueError, match="not a valid Neo4j identifier"):
+            _edge_unwind_batches([edge], {"a": _EVIL, "b": "Agent"})
+        with pytest.raises(ValueError, match="not a valid Neo4j identifier"):
+            _endpoint_pattern("a", "a", {"a": _EVIL})
+
+    def test_malicious_property_key_cannot_leave_its_quotes_in_a_display_statement(self):
+        from mas.library.kg.neo4j.push import build_merge_statements
+
+        stmts = build_merge_statements(
+            [{"id": "n1", "node_type": "Agent", "a` = 1 DETACH DELETE n //": "v"}],
+            [{"from_id": "n1", "to_id": "n1", "edge_type": "calls", "k` x": "v"}],
+        )
+        assert "n.`a`` = 1 DETACH DELETE n //` = " in stmts[0]
+        assert "{`k`` x`: " in stmts[1]
+
+    def test_valid_identifiers_pass(self):
+        from mas.library.kg.neo4j.push import _ident
+
+        assert _ident("label", "LLMCall_2") == "LLMCall_2"
+        for bad in ("", "1a", "a-b", "a b", None, 3):
+            with pytest.raises(ValueError):
+                _ident("label", bad)
+
+
+class TestNonScalarProperties:
+    def test_tuple_set_datetime_decimal_bytes_path_are_stored_not_raised(self):
+        import datetime
+        import decimal
+        import pathlib
+
+        from mas.library.kg.neo4j.push import _JSON_PREFIX, _neo4j_props
+
+        got = _neo4j_props(
+            {
+                "t": (1, 2),
+                "s": {"b", "a"},
+                "d": datetime.datetime(2026, 1, 2, 3, 4, 5),
+                "dec": decimal.Decimal("1.5"),
+                "by": b"hi",
+                "p": pathlib.PurePosixPath("/x/y"),
+                "nested": {"when": datetime.date(2026, 1, 2), "v": (1,)},
+            }
+        )
+        assert json.loads(got["t"][len(_JSON_PREFIX) :]) == [1, 2]
+        assert json.loads(got["s"][len(_JSON_PREFIX) :]) == ["a", "b"]
+        assert (
+            got["d"] == "2026-01-02T03:04:05"
+            and got["dec"] == "1.5"
+            and got["by"] == "hi"
+            and got["p"] == "/x/y"
+        )
+        assert json.loads(got["nested"][len(_JSON_PREFIX) :]) == {"when": "2026-01-02", "v": [1]}
+
+    def test_a_container_that_is_not_json_is_an_error_that_says_so(self):
+        from mas.library.kg.neo4j.push import _neo4j_props
+
+        with pytest.raises(ValueError, match="cannot be stored"):
+            _neo4j_props({"k": {(1, 2): "tuple key"}})
+
+    def test_dry_run_and_real_push_write_the_same_edge_properties(self):
+        from mas.library.kg.neo4j.push import _edge_unwind_batches, build_merge_statements
+
+        edge = {"from_id": "a", "to_id": "b", "edge_type": "calls", "w": (1, 2), "n": 3}
+        nodes = [{"id": "a", "node_type": "Agent"}, {"id": "b", "node_type": "Agent"}]
+        stmt = build_merge_statements(nodes, [edge])[-1]
+        ((_, params),) = _edge_unwind_batches([edge], {"a": "Agent", "b": "Agent"})
+        real = params["rows"][0]["props"]
+        assert set(real) == {"w", "n"}
+        assert "`w`: " in stmt and "`n`: 3" in stmt
+        assert json.dumps(real["w"]) in stmt
+
+    def test_dump_returns_text_that_only_looks_like_the_prefix(self):
+        from mas.library.kg.neo4j.push import _deserialize_neo4j_props
+
+        got = _deserialize_neo4j_props(
+            {
+                "a": "__json__:not json at all",
+                "b": "__json__:42",
+                "c": '__json__:{"x": 1}',
+                "d": "plain",
+            }
+        )
+        assert got == {
+            "a": "__json__:not json at all",
+            "b": "__json__:42",
+            "c": {"x": 1},
+            "d": "plain",
+        }

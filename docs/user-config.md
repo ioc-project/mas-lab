@@ -138,6 +138,13 @@ Complete tables: [config.yaml](references/config.yaml.md#mas_ctl) ·
 
 ## Configuration Discovery
 
+A project is a lab: the directory with `config.yaml`. Commands find it by
+walking up from the current directory. A walk stops at that directory or at
+your home directory, which is never itself a lab: a `config.yaml` in your home
+directory or above it is never read as a project config (your user config lives in
+`$XDG_CONFIG_HOME/mas/config.yaml`). Hidden folders (names starting with a dot)
+are not part of a lab and are skipped.
+
 The runtime searches for infra manifests in this order:
 
 1. **CLI flag**: `--infra-ref <path>`

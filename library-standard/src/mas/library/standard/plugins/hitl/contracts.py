@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import threading
+from copy import deepcopy
 from typing import Any
 
 from mas.runtime.boundary.hitl.registry import HitlResolverRegistry, get_hitl_resolver_registry
@@ -62,9 +63,7 @@ class RegistryHitlContract:
 
         if not did_resolve:
             try:
-                self._registry.resolve(
-                    session_id, agent_id, correlation_id, choice="__timeout__", steering="timeout"
-                )
+                self._registry.resolve(session_id, agent_id, correlation_id, choice="__timeout__", steering="timeout")
             except KeyError:
                 pass
             raise TimeoutError(
@@ -130,8 +129,8 @@ class RegistryUserIOContract:
             correlation_id=correlation_id,
             message=message,
             user_name=requesting_user_id,
-            involved_agents=involved_agents,
-            metadata=metadata,
+            involved_agents=list(involved_agents),
+            metadata=deepcopy(metadata),
         )
 
 

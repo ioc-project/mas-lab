@@ -2,7 +2,7 @@
   Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
   SPDX-License-Identifier: Apache-2.0
 -->
-# Hardening: limits and guards are spec
+# Hardening for production
 
 MAS Lab sets no limit of its own, so a first experiment is never cut by a limit its author has not met yet. The cost:
 a run that loops spends tokens until you stop it. Hardening closes that gap without a second mechanism. It is not a
@@ -19,14 +19,15 @@ row). `prod-hardened` is `prod` plus the `with-hardened` Control on every agent:
 | At most 50 model calls and 100 tool calls per run | `budget` in `controls/with-hardened.yaml` |
 | A tool the agent did not declare is refused | `gov_no_undeclared_tool` in the same Control |
 | A `send` to a peer the agent does not list is refused | `gov_no_undeclared_peer` in the same Control |
+| A skill may call only the tools its `allowed-tools` list names, while it is active | `gov_skill_allowed_tools` in the same Control, an `optional: true` row: skipped when library-skills is not installed ([Control](../manifests/control.md#optional-plugins)) |
 | A transient or unavailable engine error is retried, a fatal one stops | `retry_on_error` in the same Control |
 
 Change a value for one agent with `settings` on the Control row, or write your own Control file
 ([control.md](../manifests/control.md)).
 
-## Limits an agent spec carries
+## The levers
 
-Each of these is unset by default. Set it where it belongs: in the agent manifest, the infra manifest or the runtime
+Every hardening lever, beyond the guards `prod-hardened` turns on. Each of these is unset by default. Set it where it belongs: in the agent manifest, the infra manifest or the runtime
 configuration, or in an overlay you write, apply with `-o` and keep next to the deployment, so the production values
 live in one reviewable file. The table says which.
 
@@ -38,7 +39,13 @@ live in one reviewable file. The table says which.
 | Dispatch steps | `max_steps` of the `react` or `state_machine` `design_pattern` | no cap |
 | Run time (lab) | `executor.timeout` in the experiment | no limit |
 | Wait for an inbox or a busy agent | `mas_ctl.drain_timeout` in `config.yaml`, or `executor.timeout` in a lab | no limit |
-| Tool call | `timeout_seconds` on a tool; `timeout` on an MCP tool server | no limit of its own |
+| Tool call | `timeout_seconds` on a tool, `engine.timeout`; `timeout` on an MCP tool server | no limit of its own. A local call past it is cancelled and answered with an error row (`tool 'x' timed out after N s`); the smaller of the two applies. A sync tool in a worker thread cannot be stopped: its thread finishes and its result is dropped |
+| Tokens and cost per run | `budget` `max_tokens`, `max_cost_usd` in a Control | no ceiling. Summed from the usage the model calls reported; the next LLM call after the limit is refused (`budget exceeded: N of M tokens used`). Cost needs a known price (catalog or `models.generation.pricing`) |
+| Wall-clock of the whole session | `budget` `max_session_s` in a Control | no limit. Checked at each LLM or tool call; past it every call is refused and the run ends with `session-limit:time`. A call in flight is not interrupted |
+| Peak memory and CPU time of the run | `resource_limit` `max_rss_mb`, `max_cpu_s` in a Control | no limit. Checked before each LLM and tool call; the run ends with `resource-limit:rss` or `resource-limit:cpu` |
+| Memory and CPU of a skill script | `resource_limit` `tool_max_memory_mb`, `tool_max_cpu_s` | the fixed 512 MiB and 60 s. These values lower them, never raise them. Memory is address space: enforced on Linux, accepted and not enforced on macOS |
+| Trace size on disk | `traces.max_bytes` in `config.yaml` ([traces.md](traces.md)) | no cap. The file gets one `trace_truncated` record (`reason: trace_max_bytes`) and no more; the run goes on |
+| Where a tool body may write | `spec.execute_sandbox: confined` (or `{plugin: confined, root: ./sandbox}`) in the Agent | no sandbox: a tool body runs in the lab process with its rights. `confined` makes the kernel refuse a write outside the root (an absolute path, `..`, a symlink): Seatbelt on macOS, Landlock on Linux (5.13+). With no backend the session fails to start and never runs unconfined. `workdir` only sets the directory and confines nothing |
 | Hosts a tool call may reach | `gov_egress_allowlist` with `allowed_hosts` in a Control | any host |
 
 A production overlay for an agent that spawns subagents and reasons with `react` looks like this. The list of
@@ -89,3 +96,51 @@ spec:
 
 The temperature a spec sets is sent on every model call. `mas-ctl compile` writes the value a run will use
 (`temperature`, with `context_window`, `max_tokens`, `on_truncation`) in each model row that names a model.
+
+## Resource limits
+
+### Measure a run
+
+```bash
+mas-ctl chat agent.yaml --events -q "hello"                      # writes traces/events.jsonl
+mas-ctl trace dump traces/events.jsonl                           # plain JSON lines, pipe to jq
+mas-lab telemetry show traces/events.jsonl --filter tool_call    # summary of the log
+```
+
+What the log holds ([observability.md](../cli/observability.md)): `llm_call_end` carries `tokens_used`
+(prompt, completion, total) and `latency_ms`; `tool_call_end` carries `latency_ms`; `execution_start` and
+`execution_end` give the wall-clock of an agent invocation; counting `llm_call_start` and `tool_call_start` gives
+the calls.
+
+The log also holds the peak memory and CPU time of the run when `MAS_SYS_STATS=1` is set in the host environment (the numbers are process-wide peaks since the process started, not per run). At its end the run then writes one `sys_stats` record whose
+`stats` has `rss_peak_mb` and `cpu_s` (the lab process) and `children_rss_peak_mb` and `children_cpu_s` (the
+child processes it started: skill script subprocesses and other tool bodies that ended). `mas-lab telemetry show
+events.jsonl` prints the maximum of each under "Resources", so the maximum consumption of a run is one command.
+
+```bash
+mas-lab telemetry show traces/events.jsonl --filter sys_stats --format json     # the raw record
+```
+
+The numbers come from the operating system through the standard `resource` module (nothing to install), so they
+are absent on Windows. Peak memory is the largest the process has had, not a reading at the end: a process that
+runs several runs (a benchmark worker with many items) reports the largest of them. A child still running when
+the record is written is not counted yet.
+
+For a benchmark, the pipeline steps `extract_trace_stats` (one row per run: `duration_s`, `n_llm_calls`,
+`n_tool_calls`, `prompt_tokens`, `completion_tokens`, `total_tokens`) and `extract_mealy_stats` (per agent:
+`execution_ms`, `llm_total_ms`, `tool_total_ms`, counts) write CSV files under `results/`. Take the maximum
+of a column over every scenario, item and run.
+
+### Recipe: measure, then set the limit above the maximum
+
+1. Run the real workload (or the benchmark) with events on, several runs per item.
+2. Read the maximum of each quantity: LLM calls, tool calls, total tokens, `duration_s`, the longest `llm_call_end.latency_ms`, and the peak memory and CPU time from `sys_stats` (`mas-lab telemetry show`).
+3. Set each limit to a margin above that maximum (for example twice the observed maximum for call counts and `max_s`, and the longest observed latency plus slack for timeouts). A limit at the maximum fails the first unlucky run; far above it protects nothing.
+4. Re-run: a limit that triggers shows as `budget exceeded`, `session-limit:time` or a `round_limit`/`deadline` failure in the log, and a timed-out tool as `timed out after N s` in its result row. Revisit after any change of model, prompt or tools.
+
+### Gaps: limits that do not exist
+
+- Memory and CPU limits are checked between calls, not continuously: one long LLM or tool call can pass `max_rss_mb` or `max_cpu_s` before the run is stopped. There is no limit on the memory or CPU of a tool body other than a skill script (an in-process tool shares the lab's numbers), and the child numbers count only children that have ended. Windows has no `resource` module: nothing is recorded or checked there.
+- Tool isolation is write confinement only. `spec.execute_sandbox: confined` stops a tool body from writing outside its root (macOS Seatbelt, Linux Landlock); it does not confine reads, the network (`confines_network` is not declared), signals to other processes, memory or CPU (`timeout_s` and, on Linux, `max_memory_bytes` are constructor options, not manifest keys yet), and it is not a container. `workdir` confines nothing. Without `spec.execute_sandbox`, a tool body runs in the lab process with its rights. No bubblewrap or container plugin exists.
+- The token limit sees only usage a provider reports and only the model calls that reach the reply path: the history summarizer's tokens are not added. A `max_session_s` or tool timeout bounds nothing while the process waits inside a call that has no timeout of its own: keep `proxy.timeout` and MCP `timeout` set. `control.budget` of an Agent spec stays unread; use the plugin.
+- The trace cap truncates the trace, it does not stop the run, and it covers `events.jsonl` only, not the conversation archive or other files a run writes.

@@ -178,3 +178,58 @@ def test_compress_tree_handles_a_frozen_read_only_run(tmp_path):
         assert oct(events.stat().st_mode & 0o777) == "0o444" and oct(folder.stat().st_mode & 0o777) == "0o555"
     finally:
         folder.chmod(0o755)
+
+
+def _big(i: int) -> dict:
+    import hashlib
+
+    return {"kind": "x", "i": i, "text": hashlib.sha256(str(i).encode()).hexdigest() * 8}
+
+
+@pytest.mark.parametrize("compression", ["zstd", "none"])
+def test_max_bytes_stops_the_file_with_one_typed_marker(tmp_path, compression: str) -> None:
+    path = tmp_path / "events.jsonl"
+    writer = TraceWriter(path, compression=compression, frame_bytes=1, max_bytes=3000)
+    for i in range(60):
+        writer.write(_big(i))
+    writer.close()
+    assert writer.truncated == "trace_max_bytes"
+    records = load_events(path)
+    marker = records[-1]
+    assert marker["kind"] == "trace_truncated" and marker["reason"] == "trace_max_bytes"
+    assert marker["max_bytes"] == 3000 and marker["dropped"] > 0
+    assert [r["i"] for r in records[:-1]] == list(range(len(records) - 1))  # a clean prefix
+    assert len(records) - 1 < 60
+    assert path.stat().st_size <= 3000 + 400  # the cap plus one marker
+    assert sum(1 for r in records if r["kind"] == "trace_truncated") == 1
+
+
+def test_no_max_bytes_writes_everything(tmp_path) -> None:
+    path = tmp_path / "events.jsonl"
+    writer = TraceWriter(path)
+    for i in range(60):
+        writer.write(_big(i))
+    writer.close()
+    assert writer.truncated is None and len(load_events(path)) == 60
+
+
+@pytest.mark.parametrize("bad", [0, -5, True])
+def test_max_bytes_must_be_a_positive_integer(tmp_path, bad: object) -> None:
+    with pytest.raises(ValueError, match="max_bytes"):
+        TraceWriter(tmp_path / "e.jsonl", max_bytes=bad)  # type: ignore[arg-type]
+
+
+def test_a_zstd_frame_that_crosses_the_cap_is_cut_to_the_records_that_fit(tmp_path) -> None:
+    # Kills: the frame crossing the cap being dropped whole, losing up to a frame (256 KB) of the newest records.
+    path = tmp_path / "events.jsonl"
+    writer = TraceWriter(path, max_bytes=3000)  # the default frame size: every record sits in one buffered frame
+    for i in range(60):
+        writer.write(_big(i))
+    writer.close()
+    records = load_events(path)
+    kept = [r for r in records if r["kind"] == "x"]
+    assert writer.truncated == "trace_max_bytes" and records[-1]["kind"] == "trace_truncated"
+    assert [r["i"] for r in kept] == list(range(len(kept)))  # a clean prefix
+    assert len(kept) > 3  # about 3 KB of records are kept, not none
+    assert records[-1]["dropped"] == 60 - len(kept)
+    assert path.stat().st_size <= 3000 + 400

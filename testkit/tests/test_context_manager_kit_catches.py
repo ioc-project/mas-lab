@@ -170,16 +170,11 @@ def test_registered_context_manager_holds(name: str) -> None:
     assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []
 
 
-@pytest.mark.xfail(strict=True, reason="a stack capped at max_messages cuts a user turn in two, as its docs say")
 def test_a_capped_stack_keeps_user_turns_whole() -> None:
     (row,) = run_invariants(ContextManagerSubject(lambda: StackConversation(max_messages=3), "stack"), ["CM-03"])
     assert row[2] == "ok", row[3]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the summarizing manager keeps the recent turns whatever the budget and does not say it cannot fit",
-)
 def test_the_summarizing_manager_returns_what_fits_its_token_budget() -> None:
     from mas.library.standard.plugins.context.conversation import SummarizingConversation
 

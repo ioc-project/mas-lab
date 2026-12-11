@@ -67,6 +67,28 @@ async def test_fault_inject_ainvoke_injects() -> None:
     hit = await wrapped.ainvoke(InvokeEngineIo(correlation_id=1, op="LLM_CALL"))
     assert hit.response_kind == "ERROR"
     assert "async fault" in (hit.text or "")
+    # The refusal names its class and code, so a retry or a breaker can key off it
+    assert hit.failure_class == "transient" and hit.failure_code == "503"
+
+
+async def test_fault_inject_uses_every_status_code_in_turn_with_the_class_of_each() -> None:
+    # kills: status_codes read for its first entry only, so a list of codes behaved as the first one
+    wrapped = FaultInjectMiddleware.wrap(_EchoEngine(), {"rate": 1.0, "status_codes": [503, 429, 400]})
+    seen = []
+    for n in range(4):
+        hit = await wrapped.ainvoke(InvokeEngineIo(correlation_id=n + 1, op="LLM_CALL"))
+        seen.append((hit.failure_code, hit.failure_class, (hit.text or "").split(":")[0]))
+    assert seen == [
+        ("503", "transient", "503"),
+        ("429", "transient", "429"),
+        ("400", "application", "400"),
+        ("503", "transient", "503"),
+    ]
+    # a call that is not injected does not use up a code
+    calm = FaultInjectMiddleware.wrap(_EchoEngine(), {"rate": 0.0, "status_codes": [500, 400]})
+    await calm.ainvoke(InvokeEngineIo(correlation_id=1, op="LLM_CALL"))
+    calm.rate = 1.0
+    assert (await calm.ainvoke(InvokeEngineIo(correlation_id=2, op="LLM_CALL"))).failure_code == "500"
 
 
 async def test_fault_inject_exchange_preview_prefixes_inner() -> None:
@@ -182,8 +204,10 @@ async def test_llm_cache_ainvoke_raise_on_miss(tmp_path) -> None:
         inner,
         {"cache_path": str(tmp_path / "empty.json"), "raise_on_miss": True},
     )
-    with pytest.raises(RuntimeError, match="llm_cache miss"):
+    with pytest.raises(RuntimeError, match="llm_cache miss") as caught:
         await wrapped.ainvoke(InvokeEngineIo(correlation_id=3, op="LLM_CALL"))
+    # A typed failure: nothing retries a miss that will not heal without a cache change
+    assert caught.value.failure_class.value == "fatal" and caught.value.code == "CACHE_MISS"
 
 
 async def test_llm_cache_copies_legacy_key_into_routed_slot(tmp_path) -> None:

@@ -81,16 +81,20 @@ class CacheLLMProvider:
         **kwargs: Any,
     ) -> dict[str, Any]:
         params = completion_cache_params(temperature=temperature, max_tokens=max_tokens, **kwargs)
+        # computed once: it hashes the whole prompt
+        key = llm_cache_key(model, messages, tools, params=params) if self.allow_read or self.allow_write else ""
         if self.allow_read:
             content, cached_usage, _source = lookup_response(self._cache, model, messages, tools=tools, params=params)
             cached = assistant_message_from_cache_content(content)
             if cached is not None:
                 if cached_usage:
                     cached["usage"] = cached_usage
+                finish_reason = self._stored_finish_reason(key)
+                if finish_reason:
+                    cached["finish_reason"] = finish_reason
                 cached["_mas_cache_status"] = "hit"
                 return cached
             if self.raise_on_miss:
-                key = llm_cache_key(model, messages, tools, params=params)
                 raise RuntimeError(
                     f"llm_cache miss (raise_on_miss=true) for key {key}: "
                     "no recorded answer for this prompt. To call the model, "
@@ -109,26 +113,24 @@ class CacheLLMProvider:
             message = dict(message)
             message["_mas_cache_status"] = "miss"
         if self.allow_write and self.cache_path:
-            self._persist_message(model, messages, tools, message, params=params)
+            self._persist_message(key, message)
         return message
 
-    def _persist_message(
-        self,
-        model: str,
-        messages: list[dict[str, Any]],
-        tools: list[dict[str, Any]] | None,
-        message: dict[str, Any],
-        *,
-        params: dict[str, Any] | None = None,
-    ) -> None:
-        cache_key = llm_cache_key(model, messages, tools, params=params)
+    def _stored_finish_reason(self, key: str) -> str:
+        entry = self._cache.get(key)
+        value = entry.get("finish_reason") if isinstance(entry, dict) else None
+        return value if isinstance(value, str) else ""
+
+    def _persist_message(self, cache_key: str, message: dict[str, Any]) -> None:
         usage = message.get("usage") or {}
         tool_calls = message.get("tool_calls") or []
+        finish = {"finish_reason": message["finish_reason"]} if isinstance(message.get("finish_reason"), str) else {}
         if tool_calls:
             self._cache[cache_key] = {
                 "tool_calls": tool_calls,
                 "usage": usage,
                 "source": "cache",
+                **finish,
             }
             persist_cache(self.cache_path, self._cache)
             return
@@ -141,5 +143,6 @@ class CacheLLMProvider:
             "content": text,
             "usage": usage,
             "source": "cache",
+            **finish,
         }
         persist_cache(self.cache_path, self._cache)

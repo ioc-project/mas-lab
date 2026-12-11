@@ -132,7 +132,7 @@ Governance and observability live in a Control (agent keys still work, deprecate
 3. **Harness compositions**: named combinations whose leaves are operations or slots (`react`, `subagents`, `recovery`, `detective`, `whatif`, `plan_mode`, `evolution`). See `mas.runtime.harness`.
 4. **Library and product**: skills, related filesystem adapters, execute sandboxes, lab steps. These are not envelope slots. Kernel product state `Q` does not store them.
 
-After an ALLOW decision, tool execution may run inside an `ExecuteSandbox` (workdir or host jail). Coding-agent workspaces are snapshotted as related state (fingerprint and locator; `git_worktree` or `copy_dir` adapters). See [Snapshots vs checkpoints](snapshots.md).
+After an ALLOW decision, tool execution may run inside an `ExecuteSandbox` (workdir or host jail). The `workdir` sandbox only sets the working directory and `MAS_EXECUTE_ROOT` for the call: it does not confine writes, and a body that writes by an absolute path or with `..` writes outside it (the sandbox declares `confines_writes = False`; only a sandbox that declares `True` is held to that rule by the kit). Coding-agent workspaces are snapshotted as related state (fingerprint and locator; the `copy_dir` adapter). See [Snapshots vs checkpoints](snapshots.md).
 
 ## Copy-on-write
 

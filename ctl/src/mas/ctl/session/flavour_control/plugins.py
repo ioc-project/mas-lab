@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,8 @@ from mas.ctl.session.flavour_control.documents import control_file
 from mas.ctl.session.flavour_control.error import ControlError
 from mas.ctl.session.flavour_control.selectors import agent_matches
 from mas.ctl.session.flavour_control.spec import GOVERNANCE, OBSERVABILITY
+
+_log = logging.getLogger(__name__)
 
 
 def parse_plugin_item(item: Any) -> tuple[str, dict[str, Any]]:
@@ -100,6 +103,42 @@ def _construct_pipeline_plugin(cls: type, params: dict[str, Any]) -> None:
         pass
     except (SpecBindingError, TypeError, ValueError) as exc:
         raise ControlError(str(exc)) from exc
+
+
+def drop_absent_optional(spec: dict[str, Any], *, control: str = "") -> dict[str, Any]:
+    """The Control spec without the ``optional: true`` plugins no installed library provides.
+
+    ``optional`` is a plugin config key, like ``priority``: ``- gov_skill_allowed_tools: {optional: true}``.
+    An absent optional plugin is skipped with no error but a WARNING that names it and the Control (*control*), so a
+    protection that is not applied is never silent; one that is installed keeps its row
+    without the key, which is not a plugin parameter. A plugin registered under another type still fails.
+    """
+    from mas.runtime.registry import get_registry
+
+    out = dict(spec)
+    for key in (OBSERVABILITY, GOVERNANCE):
+        if key not in spec:
+            continue
+        kept: list[Any] = []
+        for item in _as_plugin_list(spec[key]):
+            name, cfg = parse_plugin_item(item)
+            if "optional" not in cfg:
+                kept.append(item)
+                continue
+            if not isinstance(cfg["optional"], bool):
+                raise ControlError(f"plugin {name!r}: optional is true or false")
+            rest = {k: v for k, v in cfg.items() if k != "optional"}
+            if cfg["optional"] and not get_registry().entries_named(name):
+                _log.warning(
+                    "Control %r: optional %s plugin %r is not installed, so it is not applied",
+                    control or "<unnamed>",
+                    key,
+                    name,
+                )
+                continue
+            kept.append({name: rest} if rest else name)
+        out[key] = kept
+    return out
 
 
 def plugin_entry(item: Any) -> dict[str, Any]:

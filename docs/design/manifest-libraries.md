@@ -58,7 +58,7 @@ Other top-level keys: `schemes`, `description`, `dependencies`, `apps`, `dataset
 2. **Workspace config**: the `config.yaml` `manifest_libraries:` search folders.
 3. **Installed libraries**: the `mas.runtime.manifest_libraries` entry points. They serve only as a **locator** for the library folder. The runtime does not import plugin code to find it.
 4. **`MAS_LIBRARY_PATHS`**: path-separated directories for local and development libraries.
-5. **Ancestor walk** from the anchor or current directory, looking for a `library.yaml`. It stops at `.git`.
+5. **Ancestor walk** from the anchor or current directory, looking for a `library.yaml`. It stops at a `.lab` directory and at the user's home directory.
 
 A local, unpackaged plugin library is therefore a folder with a `library.yaml` on one of these paths. It needs no `pip install` and no entry point. One library with a broken import never prevents discovery of the others.
 

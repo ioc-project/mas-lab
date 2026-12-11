@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
-from sandbox.runner import DEFAULT_TIMEOUT_S
+from sandbox.runner import DEFAULT_TIMEOUT_S, run_bounded
 
 logger = logging.getLogger(__name__)
 
@@ -485,20 +485,17 @@ def run_script_from_source(
         env = child_env(safe_extra) if safe_extra else child_env()
 
         try:
-            result = subprocess.run(
+            returncode, out, err = run_bounded(
                 cmd,
-                capture_output=True,
-                text=True,
                 timeout=timeout,
                 env=env,
                 cwd=str(cwd) if cwd is not None else None,
-                check=False,
             )
             return {
-                "exit_code": result.returncode,
-                "stdout": result.stdout,
-                "stderr": result.stderr,
-                "ok": result.returncode == 0,
+                "exit_code": returncode,
+                "stdout": out,
+                "stderr": err,
+                "ok": returncode == 0,
             }
         except subprocess.TimeoutExpired:
             return {

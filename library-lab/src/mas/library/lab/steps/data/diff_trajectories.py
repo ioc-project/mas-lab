@@ -1,6 +1,5 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-from __future__ import annotations
 """DiffTrajectoriesStep — compare trajectory.json files across benchmark runs.
 
 Configuration
@@ -20,13 +19,15 @@ Example YAML::
       depends_on: [extract-trajectories]
 """
 
+from __future__ import annotations
+
 import json
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Dict, List
 
-from mas.lab.benchmark.pipeline.artifact_paths import resolve_step_artifact_path
 from mas.lab.benchmark.pipeline import PipelineStep, StepOutput
+from mas.lab.benchmark.pipeline.artifact_paths import resolve_step_artifact_path
 
 if TYPE_CHECKING:
     from mas.lab.benchmark.pipeline import ExecutionContext
@@ -46,10 +47,10 @@ def _run_key(run_dir: Path, match_on: List[str]) -> tuple:
     return tuple(parts)
 
 
-def _collect_trajectories(root: Path) -> Dict[tuple, Path]:
+def _collect_trajectories(root: Path, match_on: List[str] | None = None) -> Dict[tuple, Path]:
     out: Dict[tuple, Path] = {}
     for path in root.rglob("trajectory.json"):
-        key = _run_key(path.parent, ["item", "r"])
+        key = _run_key(path.parent, match_on or ["item", "r"])
         out[key] = path
     return out
 
@@ -76,20 +77,20 @@ class DiffTrajectoriesStep(PipelineStep):
 
     async def execute(self, ctx: "ExecutionContext") -> StepOutput:
         cfg = self.config
-        baseline_dir = Path(cfg.get("baseline_dir", ""))
-        candidate_dir = Path(cfg.get("candidate_dir", ""))
+        if not cfg.get("baseline_dir") or not cfg.get("candidate_dir"):
+            raise ValueError(f"DiffTrajectoriesStep '{self.name}': baseline_dir and candidate_dir are required")
+        baseline_dir = Path(cfg["baseline_dir"])
+        candidate_dir = Path(cfg["candidate_dir"])
         if not baseline_dir.is_dir() or not candidate_dir.is_dir():
-            raise ValueError(
-                f"DiffTrajectoriesStep '{self.name}': baseline_dir and candidate_dir must exist"
-            )
+            raise ValueError(f"DiffTrajectoriesStep '{self.name}': baseline_dir and candidate_dir must exist")
 
         match_on = list(cfg.get("match_on", ["item", "r"]))
         output_path = resolve_step_artifact_path(
             ctx, None, self.name, "trajectory_diff.json", cfg, name_keys=(), mkdir=True
         )
 
-        baseline = _collect_trajectories(baseline_dir)
-        candidate = _collect_trajectories(candidate_dir)
+        baseline = _collect_trajectories(baseline_dir, match_on)
+        candidate = _collect_trajectories(candidate_dir, match_on)
 
         records: List[Dict[str, Any]] = []
         for key, base_path in sorted(baseline.items()):
@@ -116,4 +117,4 @@ class DiffTrajectoriesStep(PipelineStep):
             len(records),
             output_path,
         )
-        return StepOutput(data=payload, artifacts=[str(output_path)])
+        return StepOutput(data=payload, files=[output_path])

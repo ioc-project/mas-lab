@@ -1,1 +1,0 @@
-- {kind: assembler, plugin: assembler, invariant: AS-12, reason: "the assembled payload holds the committed history's own message objects"}

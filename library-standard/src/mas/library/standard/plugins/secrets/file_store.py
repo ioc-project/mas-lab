@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import errno
 import os
+import re
 import stat
 import sys
 from pathlib import Path
@@ -23,11 +24,12 @@ from typing import Hashable
 
 from mas.runtime.secrets.errors import SecretDenied, SecretMissing
 from mas.runtime.secrets.mode import check_private_mode
-from mas.runtime.secrets.ref import SecretRef
+from mas.runtime.secrets.ref import NAME_PATTERN, SecretRef
 from mas.runtime.secrets.store import SecretInfo
 from mas.runtime.secrets.value import SecretValue, clean_secret_bytes
 
 DEFAULT_MAX_BYTES = 1_048_576
+_NAME_RE = re.compile(NAME_PATTERN)
 _NO_STORE = "the secret store directory does not exist; run `mas-ctl secrets init`"
 _FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
 
@@ -65,6 +67,10 @@ class FileSecretStore:
         return (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
 
     def _open(self, ref: SecretRef, *, read: bool) -> tuple[bytes, os.stat_result]:
+        for token in (ref.name, ref.key):
+            # A ref built past SecretRef's own check must not leave the store: no separator, no dots-only name.
+            if not isinstance(token, str) or not _NAME_RE.match(token):
+                raise SecretDenied(ref, "is not a valid secret name")
         if sys.platform == "win32" and not self.allow_loose_permissions:
             raise SecretDenied(ref, "has no permission checks on Windows; set allow_loose_permissions")
         try:

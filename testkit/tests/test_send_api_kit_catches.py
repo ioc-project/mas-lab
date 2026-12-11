@@ -211,30 +211,13 @@ class TestGoodConformance(SendApiConformance):
     plugin_class = Good
 
 
-# Registered send APIs that break an invariant: a finding, kept visible, never weakened away.
-KNOWN = {
-    (
-        "send",
-        "SN-05",
-    ): "with `peers` set, a call to a peer of the view outside `peers` is still resolved (groups accept any name)",
-    ("send_to", "SN-05"): "send_to_<peer> resolves for a peer of the view that `peers` leaves out",
-    (
-        "delegate_to",
-        "SN-05",
-    ): "with `groups: []`, delegate_to_<group> still resolves to a group the entry does not offer",
-    ("send", "SN-06"): "`end` is honoured when the tool does not declare it (no turn_end in the manifest)",
-}
-
-
 def _registered() -> list[str]:
     return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "send_api")
 
 
 @pytest.mark.parametrize("inv_id", list(INVARIANTS))
 @pytest.mark.parametrize("name", _registered())
-def test_registered_send_api_holds(name: str, inv_id: str, request: pytest.FixtureRequest) -> None:
-    if (name, inv_id) in KNOWN:
-        request.applymarker(pytest.mark.xfail(strict=True, reason=KNOWN[(name, inv_id)]))
+def test_registered_send_api_holds(name: str, inv_id: str) -> None:
     cls = get_registry().resolve_by_type("send_api", name).load_class()
     (row,) = run_invariants(SendApiSubject(cls, name), [inv_id])
     assert row[2] in ("ok", "skip"), f"{inv_id}: {row[3]}"

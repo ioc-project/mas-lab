@@ -79,6 +79,37 @@ def check_template(name: str, template: str, allowed: frozenset[str]) -> None:
         raise ValueError(f"params.{name} uses {unknown}; it can use {sorted(allowed)}")
 
 
+# Params every pattern may be given: the kernel reads them (the dispatch-loop cap, extra CoT passes, parallel tools).
+KERNEL_PARAMS = frozenset({"max_steps", "max_cot_pass", "parallel", "strict_params"})
+
+_warned_unknown: set[tuple[str, tuple[str, ...]]] = set()
+
+
+def refuse_unknown_params(
+    plugin_id: str, config: KernelConfig, known: Any, *, strict_by_default: bool = True
+) -> dict[str, Any]:
+    """The params the agent spec gives the pattern; ValueError when one is not in ``known`` (the names it reads).
+
+    ``params.strict_params`` overrides *strict_by_default*. A pattern that never checked its params before passes
+    ``strict_by_default=False``: an unknown param is then logged once as a warning and the spec still runs, so an
+    existing spec is not refused (at start, resume or fork) until it asks for ``strict_params: true``.
+    """
+    spec = config.agent_spec if isinstance(config.agent_spec, dict) else {}
+    binding = spec.get("design_pattern")
+    given = binding.get("params") if isinstance(binding, dict) else None
+    given = dict(given) if isinstance(given, dict) else {}
+    allowed = set(known) | KERNEL_PARAMS
+    unknown = sorted(str(k) for k in set(given) - allowed)
+    if unknown:
+        message = f"{plugin_id}: unknown params {unknown} (known: {sorted(allowed)})"
+        if bool(given.get("strict_params", strict_by_default)):
+            raise ValueError(message)
+        if (plugin_id, tuple(unknown)) not in _warned_unknown:
+            _warned_unknown.add((plugin_id, tuple(unknown)))
+            logging.getLogger(__name__).warning("%s; ignored (set params.strict_params: true to refuse them)", message)
+    return given
+
+
 class _DeterministicBase(DesignPatternPlugin):
     """Base class for all deterministic (non-LLM-driven) collaboration patterns.
 
@@ -129,13 +160,19 @@ class _DeterministicBase(DesignPatternPlugin):
         binding = spec.get("design_pattern")
         given = binding.get("params") if isinstance(binding, dict) else None
         given = dict(given) if isinstance(given, dict) else {}
-        unknown = sorted(set(given) - set(self.PARAMS))
+        unknown = sorted(set(given) - set(self.PARAMS) - KERNEL_PARAMS)
         if unknown:
             known = sorted(self.PARAMS) or "none"
             raise ValueError(f"{self.plugin_id}: unknown params {unknown} (known: {known})")
-        params = {**self.PARAMS, **given}
+        params = {**self.PARAMS, **{k: v for k, v in given.items() if k in self.PARAMS}}
         self._check_params(params, participants)
         return params
+
+    def validate_params(self, config: KernelConfig) -> None:
+        """Refuse unknown params, and params that name no peer, when the kernel is configured."""
+        participants = self._participants_from_spec(config)
+        if participants:
+            self._params(config, participants)
 
     def _check_params(self, params: dict[str, Any], participants: list[str]) -> None:
         """Override to check the params against the turn's participants; raise ValueError to refuse them."""

@@ -12,7 +12,6 @@ from types import SimpleNamespace
 import pytest
 from mas.runtime.registry import get_registry
 from mas.runtime.system_plugins.contract import SystemPluginBase, ToolDefinition, UnknownSystemToolError
-from mas.testkit.certify import known_findings
 from mas.testkit.contracts.timer import INVARIANTS, SimulatedInbox, TimerConformance, TimerSubject, run_invariants
 
 
@@ -323,22 +322,8 @@ MUTANTS = [
 ]
 
 
-# What the receive host does that breaks an invariant for every plugin over it, until it is fixed (known_findings.d).
-HOST_FINDINGS = {i for k, _p, i in known_findings() if k == "timer"}
-
-
 def test_timer_is_correct() -> None:
-    assert {i: verdict(Timer, i) for i in INVARIANTS if i not in HOST_FINDINGS} == {
-        i: "ok" for i in INVARIANTS if i not in HOST_FINDINGS
-    }
-
-
-@pytest.mark.parametrize("inv_id", sorted(HOST_FINDINGS) or ["TM-15"])
-def test_timer_is_correct_over_the_host_once_it_is_fixed(inv_id: str) -> None:
-    got = verdict(Timer, inv_id)
-    if got != "ok" and inv_id in HOST_FINDINGS:
-        pytest.xfail("the receive host breaks it until the host fix")
-    assert got == "ok"
+    assert {i: verdict(Timer, i) for i in INVARIANTS} == dict.fromkeys(INVARIANTS, "ok")
 
 
 @pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])
@@ -352,15 +337,6 @@ def test_every_invariant_has_a_mutant() -> None:
 
 class TestTimerConformance(TimerConformance):
     plugin_class = Timer
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        try:
-            super().test_invariant(inv_id)
-        except AssertionError:
-            if inv_id in HOST_FINDINGS:
-                pytest.xfail("the receive host breaks it until the host fix")
-            raise
 
 
 class RealInbox:
@@ -413,4 +389,4 @@ def _timer_class():
 @pytest.mark.parametrize("world", [SimulatedInbox, RealInbox], ids=["simulated-inbox", "real-inbox"])
 def test_registered_timer_plugin_holds(world) -> None:
     rows = run_invariants(TimerSubject(_timer_class(), "timer", world))
-    assert [(i, v, d) for i, _, v, d in rows if v != "ok" and i not in HOST_FINDINGS] == []
+    assert [(i, v, d) for i, _, v, d in rows if v != "ok"] == []

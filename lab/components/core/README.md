@@ -136,7 +136,7 @@ mas-lab config --json
 
 ## Contract verification framework
 
-`lab/components/core` includes a contract verification engine derived from the MaskAT paper. It supports three contract types:
+`lab/components/core` includes a contract verification engine for contract-based testing. It supports three contract types:
 
 | Contract | What it checks |
 |----------|----------------|

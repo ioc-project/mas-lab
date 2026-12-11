@@ -42,6 +42,11 @@ class KernelConfig:
     # Worker threads shared by sync plugins other than tools (engine.sync_threads). Placement only.
     # None leaves the process-wide pool as it is, so a child driver without the setting cannot shrink a parent's.
     sync_threads: int | None = None
+    # Seconds one provider tool call may take (RuntimeEngine engine.timeout). None: no limit.
+    engine_timeout_s: float | None = None
+    # Off: only ``engine.timeout`` bounds a tool call. On (``engine.enforce_tool_timeouts``): the tool's own
+    # ``timeout_seconds`` (manifest or ``get_timeout_seconds()``) bounds it too. Those were only advertised before.
+    enforce_tool_timeouts: bool = False
     engine_queue_depth: int = DEFAULT_ENGINE_QUEUE_DEPTH
     max_auto_steps: int | None = DEFAULT_MAX_AUTO_STEPS
     policy_engine: GovernancePolicyEngine | None = field(default=None, compare=False)

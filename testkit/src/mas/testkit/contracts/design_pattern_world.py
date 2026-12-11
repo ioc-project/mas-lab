@@ -245,8 +245,12 @@ def fresh_plugin(subject: Subject, like=None):
 
 def instance(subject: Subject, *, engine: Engine | None = None, **cfg) -> RuntimeInstance:
     """A kernel under the pattern, with its steps recorded in ``inst.steps``."""
-    config = KernelConfig(pattern_plugin_id=subject.name, agent_id="a", agent_spec=subject.spec, **cfg)
+    # The kernel first loads the registered pattern ``name`` stands for (the default one for a custom class), which
+    # must not judge the params of the class under test: the config gets them once the class has taken its place.
+    bare = {**subject.spec, "design_pattern": {**(subject.spec.get("design_pattern") or {}), "params": {}}}
+    config = KernelConfig(pattern_plugin_id=subject.name, agent_id="a", agent_spec=bare, **cfg)
     inst = RuntimeInstance.from_parts(engine=engine or Engine(), config=config)
+    object.__setattr__(config, "agent_spec", subject.spec)
     if subject.reply is not None:
         inst.driver.engine.reply = subject.reply
     inst.kernel.plugin = fresh_plugin(subject)

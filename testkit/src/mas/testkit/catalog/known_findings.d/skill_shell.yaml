@@ -1,5 +1,0 @@
-#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
-#  SPDX-License-Identifier: Apache-2.0
-- {kind: skill_shell, plugin: shell, invariant: KS-04, reason: "run_skill_script raises OSError for a long script name and ValueError for a NUL in it"}
-- {kind: skill_shell, plugin: shell, invariant: KS-12, reason: "a script's whole output is kept: 16 MiB printed on each stream come back in the answer, with no cut"}
-- {kind: skill_shell, plugin: shell, invariant: KS-13, reason: "at the timeout only the script is killed: a process it started keeps running"}

@@ -32,7 +32,7 @@ The `source/` bundle is an allowlist, not a copy of the tree. A file is
 included only if it sits under one of `agents`, `apps`, `configs`, `data`,
 `datasets`, `experiments`, `overlays`, `pipelines`, `prompts`, `skills`,
 `tools` and has one of the suffixes `.yaml .yml .json .toml .csv .md .txt
-.py .sh .jinja .j2`. Directories such as `.git`, `.venv`, `node_modules` and
+.py .sh .jinja .j2`. Hidden directories (names starting with a dot), `node_modules` and
 cache folders are skipped, along with `.env*` files, SSH keys, and
 certificate or key files (`.pem .key .crt .cer .csr .p12 .pfx .jks .der`).
 If a sensitive file still reaches the bundle, the export fails and writes no

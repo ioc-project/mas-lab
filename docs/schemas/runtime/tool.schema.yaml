@@ -155,7 +155,9 @@ properties:
         type: integer
         minimum: 1
         maximum: 3600
-        description: "Wall-clock limit advertised to the model. Unset: no limit. The local tool provider does not enforce it."
+        description: >
+          Max wall-clock time of one call, in seconds. The engine cancels a call past it and answers it
+          with an error result (code TOOL_TIMEOUT). Unset means no limit.
 
       title:
         type: string

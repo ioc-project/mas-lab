@@ -13,7 +13,6 @@ import pytest
 from mas.lab.benchmark.pipeline.artifact import Artifact, ArtifactError
 from mas.lab.lab.config import artifact_types as at
 from mas.lab.lab.config.artifact_types import list_artifact_types
-from mas.testkit.certify import known_findings
 from mas.testkit.contracts.artifact import INVARIANTS, ArtifactConformance, ArtifactSubject, run_invariants, subject_for
 
 GOOD = {
@@ -83,6 +82,12 @@ def strict_uri(name: str, ref: dict | None = None) -> str:
     return at.artefact_uri(name, ref)
 
 
+def loose_uri(name: str, ref: dict | None = None) -> str:
+    """The identity joined by / and # with nothing refused (what the registered one used to do)."""
+    data = {"experiment": "experiment", "scenario": "scenario", "test": "", "run": "", "attempt": 1, **(ref or {})}
+    return f"artifact://{data['experiment']}/{data['scenario']}/{data['test']}/{data['run']}/{name}#{data['attempt']}"
+
+
 def same_uri(name: str, ref: dict | None = None) -> str:
     return strict_uri(name, {k: v for k, v in (ref or {}).items() if k != "run"})
 
@@ -125,27 +130,22 @@ def stream_of(spec_mode: str = "append", sealed_ok: bool = False, digest: str = 
 
 
 class CopyingArtifact(Artifact):
-    """The lab's stream, holding copies: what a caller appends or reads is not the stream's own record."""
-
-    def _append_records(self, records):
-        super()._append_records(copy.deepcopy(records))
-
-    def records(self):
-        return copy.deepcopy(super().records())
+    """The lab's stream, which copies what a caller appends or reads."""
 
 
 class AliasesTheCaller(CopyingArtifact):
     """Keeps the very dict the caller appended."""
 
     def _append_records(self, records):
-        Artifact._append_records(self, records)
+        super()._append_records(records)
+        self._records[-len(records) :] = records
 
 
 class HandsOutItsRecords(CopyingArtifact):
     """Answers a new list of its own dicts: a caller that edits a record edits the stream."""
 
     def records(self):
-        return Artifact.records(self)
+        return list(self._records)
 
 
 def at_stream(name: str):
@@ -254,7 +254,7 @@ MUTANTS = [
     ("WrongFormat", {"persist": persist_wrong_format}, "AR-13"),
     ("DropsRecords", {"persist": persist_first_only}, "AR-13"),
     ("OpenAfterSeal", {"stream": stream_of(sealed_ok=True)}, "AR-09"),
-    ("LooseUri", {"uri": at.artefact_uri}, "AR-10"),
+    ("LooseUri", {"uri": loose_uri}, "AR-10"),
     ("MissingSchema", {**with_schema("absent.json")}, "AR-11"),
     ("EscapingSchema", {**with_schema("../good.json")}, "AR-11"),
     ("NotJsonSchema", {**with_schema("notjson.json")}, "AR-11"),
@@ -310,18 +310,11 @@ class TestGoodConformance(ArtifactConformance):
         return ArtifactSubject(self.make_info, "trace", uri=strict_uri, stream=at_stream)
 
 
-# A finding: artefact_uri builds the identity by joining its parts with / and #, and refuses none of them.
-FINDINGS: dict[tuple[str, str], str] = {
-    (p, i): reason for (k, p, i), reason in known_findings().items() if k == "artifact"
-}
-
-
+# Findings the kit reports on a registered type: none are open (the list is read from the catalog).
 def _params():
     for name in sorted(list_artifact_types()):
         for inv_id in INVARIANTS:
-            reason = FINDINGS.get((name, inv_id))
-            mark = [pytest.mark.xfail(strict=True, reason=reason)] if reason else []
-            yield pytest.param(name, inv_id, marks=mark, id=f"{name}-{inv_id}")
+            yield pytest.param(name, inv_id, id=f"{name}-{inv_id}")
 
 
 @pytest.mark.parametrize(("name", "inv_id"), list(_params()))

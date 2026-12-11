@@ -9,12 +9,11 @@ from typing import Any
 
 import pytest
 
-pytest.importorskip("mas.lab.benchmark.pipeline.core", reason="the lab bench component is not on the path")
-
-from mas.lab.benchmark.pipeline.core import ConfigParam, PipelineStep  # noqa: E402
-from mas.lab.benchmark.pipeline.models import StepOutput  # noqa: E402
-from mas.runtime.registry import get_registry  # noqa: E402
-from mas.testkit.contracts.step import (  # noqa: E402
+# The lab bench component is installed by `task install-dev`; a missing one is an error, not a skipped file.
+from mas.lab.benchmark.pipeline.core import ConfigParam, PipelineStep
+from mas.lab.benchmark.pipeline.models import StepOutput
+from mas.runtime.registry import get_registry
+from mas.testkit.contracts.step import (
     INVARIANTS,
     StepConformance,
     StepSubject,
@@ -309,32 +308,5 @@ def _params():
 @pytest.mark.parametrize(("name", "inv_id"), list(_params()))
 def test_registered_step_holds(name: str, inv_id: str) -> None:
     cls: Any = get_registry().resolve_by_type("step", name).load_class()
-    if (name, inv_id) in FINDINGS:
-        pytest.xfail(f"FINDING: {FINDINGS[name, inv_id]}")
     (row,) = run_invariants(subject_for(cls, name, {}), [inv_id])
     assert row[2] in ("ok", "skip"), f"{inv_id}: {row[3]}"
-
-
-FINDINGS = {
-    (
-        "diff_trajectories",
-        "ST-15",
-    ): "execute with an empty config crashes with a TypeError (StepOutput has no 'artifacts' field)",  # noqa: E501
-    (
-        "experiment",
-        "ST-15",
-    ): "execute with an empty config crashes with an UnboundLocalError ('dataset') instead of a ValueError",  # noqa: E501
-}
-
-
-@pytest.mark.parametrize(
-    ("name", "inv_id"),
-    [
-        pytest.param(n, i, marks=pytest.mark.xfail(strict=True, reason=f"FINDING: {w}"))
-        for (n, i), w in FINDINGS.items()
-    ],
-)
-def test_registered_step_finding(name: str, inv_id: str) -> None:
-    cls: Any = get_registry().resolve_by_type("step", name).load_class()
-    (row,) = run_invariants(subject_for(cls, name, {}), [inv_id])
-    assert row[2] == "ok", row[3]

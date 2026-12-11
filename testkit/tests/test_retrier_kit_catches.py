@@ -213,14 +213,6 @@ class TestGoodConformance(RetrierConformance):
     plugin_class = Good
 
 
-FINDINGS = {
-    "native": {
-        "RT-02": "a retry-after hint in the error text, however large, becomes the wait: one hostile or broken endpoint sleeps the run for years",  # noqa: E501
-        "RT-10": "backoff_s accepts nan and infinity, so a decision can carry a nan or infinite wait",
-    }
-}
-
-
 def _registered() -> list[str]:
     return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "retrier")
 
@@ -228,20 +220,5 @@ def _registered() -> list[str]:
 @pytest.mark.parametrize("name", _registered())
 def test_registered_retrier_holds(name: str) -> None:
     cls = get_registry().resolve_by_type("retrier", name).load_class()
-    known = FINDINGS.get(name, {})
     rows = run_invariants(RetrierSubject(cls, name))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip") and i not in known] == []
-
-
-@pytest.mark.parametrize(
-    ("name", "inv_id"),
-    [
-        pytest.param(n, i, marks=pytest.mark.xfail(strict=True, reason=f"FINDING: {why}"))
-        for n, found in FINDINGS.items()
-        for i, why in found.items()
-    ],
-)
-def test_registered_retrier_finding(name: str, inv_id: str) -> None:
-    cls = get_registry().resolve_by_type("retrier", name).load_class()
-    (row,) = run_invariants(RetrierSubject(cls, name), [inv_id])
-    assert row[2] == "ok", row[3]
+    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []

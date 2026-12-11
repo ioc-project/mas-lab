@@ -342,12 +342,6 @@ class TestGoodConformance(LlmProviderConformance):
     build = staticmethod(_build(GoodProvider))
 
 
-# Registered providers that break an invariant: a finding, kept visible, never weakened away.
-KNOWN: dict[tuple[str, str], str] = {
-    ("cache", "LP-14"): "a cached answer is returned without the finish reason of the first answer",
-}
-
-
 def _registered() -> list[str]:
     return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "llm_provider")
 
@@ -358,8 +352,6 @@ def test_seventeen_registered_providers_are_run() -> None:
 
 @pytest.mark.parametrize("inv_id", list(INVARIANTS))
 @pytest.mark.parametrize("name", _registered())
-def test_registered_provider_holds(name: str, inv_id: str, request: pytest.FixtureRequest) -> None:
-    if (name, inv_id) in KNOWN:
-        request.applymarker(pytest.mark.xfail(strict=True, reason=KNOWN[(name, inv_id)]))
+def test_registered_provider_holds(name: str, inv_id: str) -> None:
     (row,) = run_invariants(LlmProviderSubject(lambda: None, name), [inv_id])
     assert row[2] in ("ok", "skip"), f"{inv_id}: {row[3]}"

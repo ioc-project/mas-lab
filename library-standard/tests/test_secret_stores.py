@@ -268,3 +268,15 @@ def test_file_store_refuses_an_unsafe_layout(tmp_path: Path) -> None:
     root.chmod(0o755)
     with pytest.raises(SecretDenied, match="group or world"):
         store.get(SecretRef("real"))
+
+
+@pytest.mark.skipif(_WIN, reason="no mode bits on Windows")
+@pytest.mark.parametrize("name", ["../outside", "keyed/../../outside", "..", "a/b"])
+def test_file_store_refuses_a_name_that_leaves_the_store(tmp_path: Path, name: str) -> None:
+    root = _secret_dir(tmp_path)
+    _write(tmp_path / "outside", "v-outside", mode=0o400)
+    ref = object.__new__(SecretRef)  # past SecretRef's own check
+    for attr, value in (("name", name), ("key", "value"), ("optional", False), ("prefix", "")):
+        object.__setattr__(ref, attr, value)
+    with pytest.raises(SecretDenied):
+        FileSecretStore(root).get(ref)

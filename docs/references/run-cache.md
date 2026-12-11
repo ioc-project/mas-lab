@@ -72,10 +72,10 @@ What to do about it:
 
 A live run writes the MAS Lab build that built the entry in its `run.json`:
 
-- `mas_lab_version` is fine grained, as `git describe` gives it: the last release, the commits since it and the commit, for example `0.2.0-37-ge5fdf686` (`-dirty` when the tree had local changes). Outside a git checkout it is the package version.
-- `mas_lab_commit` is the full git commit, or `unknown` when it cannot be read.
+- `mas_lab_version` is the installed package version (for example `0.2.0`).
+- `mas_lab_commit` is the build hash: a 16-character SHA-256 prefix of the contents of the `.py` files of the `mas.lab` and `mas.runtime` packages, computed once per process. The key keeps its old name for compatibility. MAS Lab does not use git, so two installs of the same source have the same build hash, and an edit to that source changes it. It is `unknown` when the source cannot be read.
 
-It is a record, not a gate. A newer MAS Lab always reuses an entry an older one built, so the version only grows and nothing warns about it. You use it after the fact: when a bug is found in some commit, `mas-lab benchmark show RUN` tells which entries of a results folder were built before or after it, so you know whether your results are affected and which to rerun with `--force`.
+It is a record, not a gate. A newer MAS Lab always reuses an entry an older one built, so the version only grows and nothing warns about it. You use it after the fact: when a bug is found in some build, `mas-lab benchmark show RUN` tells which entries of a results folder were built by it, so you know whether your results are affected and which to rerun with `--force`.
 
 ```text
 Cache: 12/12 runs available (100%)

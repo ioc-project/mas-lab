@@ -22,6 +22,7 @@ types:
   - skill_shell
   - skill_impl
   - system_plugin
+  - governance
 
 plugins:
   - type: skill_catalog
@@ -61,6 +62,20 @@ plugins:
     urn: mas.system_plugin.run_skill_script
     module: mas.library.skills.plugins.system_tools
     class: RunSkillScriptSystemPlugin
+
+  - type: governance
+    name: gov_skill_allowed_tools
+    urn: mas.gov.skill_allowed_tools
+    description: >
+      Hardened mode: BLOCK a tool call outside the allowed-tools of the active skills (plus the skill tools).
+      The agentskills.io spec defines allowed-tools as pre-approved tools (a permission grant), and the default
+      treats it as informational; this plugin enforces it as a restriction. A skill with no list restricts
+      nothing. Unloading a skill lifts its part.
+    module: mas.library.skills.plugins.gov_skill_allowed_tools
+    class: SkillAllowedToolsPlugin
+    shortcuts:
+      - gov_skill_allowed_tools
+      - skill_allowed_tools
 
   - type: skill_impl
     name: native

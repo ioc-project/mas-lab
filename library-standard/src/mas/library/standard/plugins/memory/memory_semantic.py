@@ -101,6 +101,7 @@ class SemanticDocument:
     metadata: str = "{}"
     created_at: float = 0.0
     updated_at: float = 0.0
+    version: int = 1  # a checkpoint made before documents were versioned has none: it loads as 1
 
 
 @dataclass
@@ -141,7 +142,7 @@ class SemanticMemoryState(PluginState):
         self.documents = [
             SemanticDocument(*row)
             for row in conn.execute(
-                "SELECT id, source, content, metadata, created_at, updated_at FROM documents ORDER BY rowid"
+                "SELECT id, source, content, metadata, created_at, updated_at, version FROM documents ORDER BY rowid"
             )
         ]
         self.chunks = [
@@ -162,9 +163,12 @@ class SemanticMemoryState(PluginState):
             conn.execute("DELETE FROM chunks")
             conn.execute("DELETE FROM documents")
             conn.executemany(
-                "INSERT INTO documents (id, source, content, metadata, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                [(d.id, d.source, d.content, d.metadata, d.created_at, d.updated_at) for d in self.documents],
+                "INSERT INTO documents (id, source, content, metadata, created_at, updated_at, version) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (d.id, d.source, d.content, d.metadata, d.created_at, d.updated_at, d.version)
+                    for d in self.documents
+                ],
             )
             conn.executemany(
                 "INSERT INTO chunks (id, doc_id, text, embedding, char_start, char_end, token_estimate, created_at) "
@@ -316,9 +320,13 @@ class SemanticMemoryPlugin(MemoryProviderPlugin, ContextContract, Stateful):
                 content TEXT NOT NULL,
                 metadata TEXT DEFAULT '{}',
                 created_at REAL NOT NULL,
-                updated_at REAL NOT NULL
+                updated_at REAL NOT NULL,
+                version INTEGER NOT NULL DEFAULT 1
             )
         """)
+        # A store made before documents were versioned has no such column: add it.
+        if "version" not in {row[1] for row in self._conn.execute("PRAGMA table_info(documents)")}:
+            self._conn.execute("ALTER TABLE documents ADD COLUMN version INTEGER NOT NULL DEFAULT 1")
 
         self._conn.execute("""
             CREATE TABLE IF NOT EXISTS chunks (
@@ -372,7 +380,7 @@ class SemanticMemoryPlugin(MemoryProviderPlugin, ContextContract, Stateful):
         metadata: Optional[Dict[str, Any]] = None,
         doc_id: Optional[str] = None,
     ) -> str:
-        """Index a document: chunk it, embed it, store it."""
+        """Index a document: chunk it, embed it, store it. A rewrite of the same id moves its version on."""
         self._ensure_initialized()
         assert self._conn is not None
 
@@ -382,10 +390,12 @@ class SemanticMemoryPlugin(MemoryProviderPlugin, ContextContract, Stateful):
         now = time.time()
         meta_json = json.dumps(metadata or {})
 
+        row = self._conn.execute("SELECT version FROM documents WHERE id = ?", (doc_id,)).fetchone()
+        version = (int(row[0]) + 1) if row else 1
         self._conn.execute(
-            "INSERT OR REPLACE INTO documents (id, source, content, metadata, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (doc_id, source, content, meta_json, now, now),
+            "INSERT OR REPLACE INTO documents (id, source, content, metadata, created_at, updated_at, version) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (doc_id, source, content, meta_json, now, now, version),
         )
 
         self._conn.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
@@ -538,7 +548,12 @@ class SemanticMemoryPlugin(MemoryProviderPlugin, ContextContract, Stateful):
             content = text_of(content)
 
         doc_id = self.index_document(source=source, content=str(content), metadata=metadata, doc_id=doc_id)
-        return {"status": "ok", "key": doc_id, "version": 1}
+        row = (
+            self._conn.execute("SELECT version FROM documents WHERE id = ?", (doc_id,)).fetchone()
+            if self._conn
+            else None
+        )
+        return {"status": "ok", "key": doc_id, "version": int(row[0]) if row else 1}
 
     # ------------------------------------------------------------------
     # ContextContract: inject search results into prompt

@@ -53,7 +53,16 @@ def test_overlay_dir_files_are_overlay_or_control() -> None:
 def test_with_hardened_control_sets_governance_and_retry() -> None:
     doc = yaml.safe_load((CONTROLS / "with-hardened.yaml").read_text(encoding="utf-8"))
     names = [g if isinstance(g, str) else next(iter(g)) for g in doc["spec"]["governance"]]
-    assert names == ["gov_no_undeclared_tool", "gov_no_undeclared_peer", "budget", "retry_on_error"]
+    assert names == [
+        "gov_no_undeclared_tool",
+        "gov_no_undeclared_peer",
+        "budget",
+        "retry_on_error",
+        "gov_skill_allowed_tools",
+    ]
+    # the skills plugin is an optional row, named by id only: no library-skills import or dependency here
+    assert doc["spec"]["governance"][-1] == {"gov_skill_allowed_tools": {"optional": True}}
+    assert "mas.library.skills" not in (CONTROLS / "with-hardened.yaml").read_text(encoding="utf-8")
     retry_on_error = next(
         item for item in doc["spec"]["governance"] if isinstance(item, dict) and "retry_on_error" in item
     )
@@ -114,7 +123,13 @@ def test_the_hardened_control_replaces_agent_governance() -> None:
     assert applied["spec"]["governance"] == ["sample_governance"]
     lists = control_lists_for_agent([row], agent_id="telemetry", entry_id="telemetry")
     names = [g if isinstance(g, str) else next(iter(g)) for g in lists["governance"]]
-    assert names == ["budget", "gov_no_undeclared_peer", "gov_no_undeclared_tool", "retry_on_error"]
+    # gov_skill_allowed_tools is an optional row: present only when library-skills is installed
+    assert [n for n in names if n != "gov_skill_allowed_tools"] == [
+        "budget",
+        "gov_no_undeclared_peer",
+        "gov_no_undeclared_tool",
+        "retry_on_error",
+    ]
 
 
 def test_hardened_then_native_keeps_both() -> None:

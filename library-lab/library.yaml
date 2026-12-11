@@ -121,12 +121,6 @@ plugins:
     attributes:
       worker_safe: true
   - type: step
-    name: experiment
-    module: mas.library.lab.steps.data.experiment
-    class: ExperimentStep
-    attributes:
-      worker_safe: true
-  - type: step
     name: export_otel
     module: mas.library.lab.steps.services.export_otel
     class: ExportOtelStep

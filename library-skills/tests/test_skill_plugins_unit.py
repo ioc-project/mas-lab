@@ -357,8 +357,8 @@ class TestLangChainSkillPlugin:
         with patch(_LIST_SKILLS_PATCH, return_value=[_DEEPAGENTS_SKILL]):
             plugin.discover(tmp_path)
         with patch(_BACKEND_READ_PATCH, return_value="print('hello from deepagents')"):
-            with patch("mas.library.skills.plugins.skill_plugin_base.subprocess.run") as mock_run:
-                mock_run.return_value = MagicMock(returncode=0, stdout="hello\n", stderr="")
+            with patch("mas.library.skills.plugins.skill_plugin_base.run_bounded") as mock_run:
+                mock_run.return_value = (0, "hello\n", "")
                 result = plugin.run_script("my-skill", "main.py")
         assert result["ok"] is True
         cmd = mock_run.call_args[0][0]
@@ -481,8 +481,8 @@ class TestADKSkillPlugin:
         mock_skill.resources.get_script.return_value = mock_script
         plugin = ADKSkillPlugin(base_dir=tmp_path)
         plugin._discover_with(tmp_path, MagicMock(return_value=mock_skill))
-        with patch("mas.library.skills.plugins.skill_plugin_base.subprocess.run") as mock_run:
-            mock_run.return_value = MagicMock(returncode=0, stdout="hello\n", stderr="")
+        with patch("mas.library.skills.plugins.skill_plugin_base.run_bounded") as mock_run:
+            mock_run.return_value = (0, "hello\n", "")
             result = plugin.run_script("s", "main.py")
         assert result["ok"] is True
         cmd = mock_run.call_args[0][0]

@@ -1257,3 +1257,25 @@ def test_the_cache_provider_kind_warns_once_with_its_registry_text(caplog: pytes
                 CacheLLMProvider(None)
     assert caplog.text.count("llm_provider kind cache") == 1
     assert "Use the llm_cache layer" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"content": "cut"},
+        {
+            "content": None,
+            "tool_calls": [{"id": "1", "type": "function", "function": {"name": "f", "arguments": "{}"}}],
+        },
+    ],
+)
+async def test_cache_hit_keeps_the_finish_reason_of_the_first_answer(tmp_path, answer) -> None:
+    cache_path = tmp_path / "llm-cache.json"
+    inner = _StubInner({"role": "assistant", "finish_reason": "length", **answer})
+    messages = [{"role": "user", "content": "hi"}]
+    first = await CacheLLMProvider(inner, cache_path=cache_path).achat_completion(model="m", messages=messages)
+    # a new instance reads the file: the reason survives the disk, not only the memory
+    hit = await CacheLLMProvider(_StubInner({}), cache_path=cache_path).achat_completion(model="m", messages=messages)
+    assert hit["_mas_cache_status"] == "hit"
+    assert first["finish_reason"] == hit["finish_reason"] == "length"

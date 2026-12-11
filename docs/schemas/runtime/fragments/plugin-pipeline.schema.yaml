@@ -9,7 +9,7 @@ description: >
   this schema validates shape only (bare id, or a single id-keyed config
   object), not plugin identity. Any registered plugin is valid here without
   editing this file. Governance config may set priority (integer, higher
-  runs first among plugins on the same transition, default 0).
+  runs first among plugins on the same transition, default 0). An observability or governance row of a Control may set optional: true.
 type: array
 items:
   oneOf:
@@ -27,4 +27,10 @@ items:
               Higher runs first among governance plugins that attach to the
               same transition. Default 0. Same-priority order is the plugin id.
             default: 0
+          optional:
+            type: boolean
+            description: >
+              Observability and governance rows of a Control only. True: when no installed library provides the
+              plugin, the row is skipped with no error but a warning that names it and the Control. Default false (an unknown plugin is refused). Not passed to the plugin.
+            default: false
         additionalProperties: true

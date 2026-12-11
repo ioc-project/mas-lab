@@ -18,6 +18,7 @@ from mas.library.standard.lib.observability.emit import (
 )
 from mas.library.standard.lib.observability.native.emit_transition import project_transition
 from mas.library.standard.lib.observability.native.transform import NativeObservabilityTransform, TransformContext
+from mas.library.standard.lib.observability.plain import plain_data
 from mas.runtime.boundary.obs.binding import ObservabilityBinding
 from mas.runtime.boundary.obs.event_stream import publish_event
 from mas.runtime.boundary.obs.observability_plugin import ObservabilityPlugin
@@ -28,6 +29,9 @@ from mas.runtime.transport.config import NATIVE_SINK_NAMES, plugin_cfg
 from mas.runtime.transport.emit import bind_sink, unbind_sink
 
 _logger = logging.getLogger(__name__)
+
+
+_plain = plain_data  # the shared helper, under the name this module has always used
 
 
 def _parse_categories(raw: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -99,7 +103,7 @@ class NativeObservabilityPlugin(ObservabilityPlugin):
                 "mas_id": self.mas_id,
             }
             if self._category_allowed(rec) and self._fanout is not None:
-                self._fanout.emit(rec)
+                self._fanout.emit(_plain(rec))  # type: ignore[arg-type]
         except Exception:
             _logger.debug("record write failed", exc_info=True)
 
@@ -111,6 +115,7 @@ class NativeObservabilityPlugin(ObservabilityPlugin):
             rec.setdefault("mas_id", self.mas_id)
             if not self._category_allowed(rec):
                 return
+            rec = _plain(rec)  # type: ignore[assignment]
             if self._fanout is not None:
                 self._fanout.emit(rec)
             publish_event(rec)
@@ -175,6 +180,7 @@ class NativeObservabilityPlugin(ObservabilityPlugin):
         ):
             if not self._category_allowed(rec):
                 continue
+            rec = _plain(rec)  # type: ignore[assignment]
             if self._fanout is not None:
                 self._fanout.emit(rec)
             try:
@@ -231,12 +237,18 @@ class NativeObservabilityPlugin(ObservabilityPlugin):
         emitters = []
         if binding.stdout:
             emitters.append(StdoutJsonlEmitter())
+        max_bytes = native_cfg.get("max_bytes")
+        if max_bytes is not None and (isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 1):
+            raise ValueError(
+                f"observability.native.max_bytes must be an integer >= 1, got {max_bytes!r}; leave it out for no cap"
+            )
         emitters.insert(
             0,
             JsonlFileEmitter(
                 events_path,
                 compression=str(native_cfg.get("compression") or "zstd"),
                 level=int(native_cfg.get("compression_level") or DEFAULT_LEVEL),
+                max_bytes=max_bytes,
             ),
         )
 

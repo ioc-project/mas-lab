@@ -273,6 +273,11 @@ class RefusesUnknownParams(ReactPlugin):
             raise ValueError(f"unknown params {sorted(params)}")
 
 
+class AcceptsAnyParams(ReactPlugin):
+    def validate_params(self, config):
+        return None
+
+
 class WritesKernelField(ReactPlugin):
     def handle_event(self, q, run, event, *, config):
         q.gov_state = "IDLE"
@@ -353,6 +358,9 @@ class StaysEvaluating(ReactPlugin):
 
 
 class RaisesOnJunkParams(ReactPlugin):
+    def validate_params(self, config):
+        return None  # accepts them at configuration, and raises in the turn
+
     def handle_event(self, q, run, event, *, config):
         params = (config.agent_spec.get("design_pattern") or {}).get("params")
         if isinstance(params, dict) and "__junk__" in params:
@@ -562,14 +570,14 @@ def test_the_simulated_model_answers_what_the_pattern_asks_for() -> None:
 
 
 def test_params_that_are_accepted_turn_the_params_check_red() -> None:
-    assert verdict(ReactPlugin, "DP-14", bad_params=[{"nonsense": 1}])[0] == "fail"
+    assert verdict(AcceptsAnyParams, "DP-14", bad_params=[{"nonsense": 1}])[0] == "fail"
     assert verdict(RefusesUnknownParams, "DP-14", bad_params=[{"nonsense": 1}])[0] == "ok"
 
 
 def test_the_params_check_probes_an_unknown_param_when_no_bad_params_are_given() -> None:
     assert verdict(RefusesUnknownParams, "DP-14")[0] == "ok"
-    got, detail = verdict(ReactPlugin, "DP-14")
-    assert (got, "__unknown_param__" in detail) == ("fail", True)  # see KERNEL_DEFECTS
+    got, detail = verdict(AcceptsAnyParams, "DP-14")
+    assert (got, "__unknown_param__" in detail) == ("fail", True)
 
 
 def test_a_pattern_that_remembers_its_timer_and_bounds_its_rounds_passes_everything() -> None:
@@ -583,34 +591,17 @@ def test_a_pattern_that_remembers_its_timer_and_bounds_its_rounds_passes_everyth
     assert verdict(ReactPlugin, "DP-30")[0] == "skip"
 
 
-# Invariants the kernel itself breaks for every pattern on this base: a turn the driver gives up on
-# stays open (DP-16), a restore after a step changes the run (DP-17), and params a pattern cannot run with
-# are refused only at the first message (DP-24), as is an unknown param (DP-14: only the branch
-# fix/dp-kernel-findings refuses it when the kernel is configured, and then only for the deterministic_*
-# patterns: the model-driven ones, react and the like, still accept it). An abort leaves the tool calls it
-# interrupts, or holds, without a result row (DP-33), and while paused a stricter answer given after a milder one does
-# not replace it (DP-35: skip then block keeps the skip). DP-34 (an answer for an unknown request) holds. The kernel
-# fix empties this set: each of these then passes, and is deleted here and from known_findings.d.
-KERNEL_DEFECTS = {"DP-14", "DP-16", "DP-17", "DP-24", "DP-33", "DP-35"}
+# The kernel breaks none of the invariants any more.
+KERNEL_DEFECTS: set[str] = set()
 
 
 def test_the_unmutated_pattern_passes_everything() -> None:
-    report = run_invariants(Subject(ReactPlugin, "react", SPEC))
-    assert [r for r in report if r[2] not in ("ok", "skip") and r[0] not in KERNEL_DEFECTS] == []
+    assert [r for r in run_invariants(Subject(ReactPlugin, "react", SPEC)) if r[2] not in ("ok", "skip")] == []
 
 
 class TestReactConformance(DesignPatternConformance):
     pattern_class = ReactPlugin
     pattern_name = "react"
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        try:
-            super().test_invariant(inv_id)
-        except AssertionError:
-            if inv_id in KERNEL_DEFECTS:
-                pytest.xfail("the kernel breaks it until the kernel fix")
-            raise
 
 
 def test_the_command_line_reports_and_exits(capsys: pytest.CaptureFixture[str]) -> None:
@@ -697,7 +688,7 @@ def test_every_registered_pattern_passes(name: str, cls: type, spec: dict) -> No
     name = name.split(":")[0]
     target = f"{cls.__module__}:{cls.__qualname__}"
     report = run_invariants(Subject(cls, name, spec, target=target, model=name if name in MODELS else None))
-    assert [(i, d) for i, _, v, d in report if v not in ("ok", "skip") and i not in KERNEL_DEFECTS] == []
+    assert [(i, d) for i, _, v, d in report if v not in ("ok", "skip")] == []
 
 
 def test_the_trace_option_writes_every_scenario_as_json(tmp_path) -> None:

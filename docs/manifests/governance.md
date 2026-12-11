@@ -51,7 +51,9 @@ Without `error_recovery_plugin`, an `ERROR` follows `gov_ingress_profile` (defau
 | Plugin | Role | Card |
 |--------|------|------|
 | `gov_no_undeclared_tool` | Egress BLOCK if the tool name was not in this LLM call's `tools` list. | [no-undeclared-tool.md](https://github.com/ioc-project/mas-lab/blob/main/library-standard/src/mas/library/standard/plugins/governance/no-undeclared-tool.md) |
-| `budget` | Egress TERMINATE when admitted LLM or tool calls reach the ceiling. Reads the kernel accounting map. | [budget.md](https://github.com/ioc-project/mas-lab/blob/main/library-standard/src/mas/library/standard/plugins/governance/budget.md) |
+| `gov_skill_allowed_tools` (shortcut `skill_allowed_tools`) | Egress BLOCK of a tool outside the `allowed-tools` of the active skills, plus the skill tools. The agentskills.io spec defines `allowed-tools` as pre-approved tools (a permission grant); by default the lab treats it as informational, and this plugin, part of the hardened overlay, enforces it as a restriction (stricter than the spec). A skill with no list restricts nothing; unloading a skill lifts its part. Option `enabled: false` switches it off. From `library-skills`. | [Skills user guide](https://github.com/ioc-project/mas-lab/blob/main/library-skills/docs/user-guide.md) |
+| `budget` | Egress TERMINATE when admitted LLM or tool calls reach the ceiling, when the tokens or dollars the model calls reported reach `max_tokens` / `max_cost_usd`, or when the session has run `max_session_s` seconds (reason `session-limit:time`). Reads the kernel accounting map. | [budget.md](https://github.com/ioc-project/mas-lab/blob/main/library-standard/src/mas/library/standard/plugins/governance/budget.md) |
+| `resource_limit` | Egress TERMINATE when the process (or a child it started) passes `max_rss_mb` of peak memory or `max_cpu_s` of CPU time, with the reason `resource-limit:rss` or `resource-limit:cpu`. `tool_max_cpu_s` and `tool_max_memory_mb` lower the limits of skill script subprocesses. Unset means no limit. | [resource_limit.md](https://github.com/ioc-project/mas-lab/blob/main/library-standard/src/mas/library/standard/plugins/governance/resource_limit.md) |
 | `gov_no_undeclared_peer` | Egress BLOCK if leftover `delegate_to_*` names a dest not in this agent's `delegates_to`. | [no-undeclared-peer.md](https://github.com/ioc-project/mas-lab/blob/main/library-standard/src/mas/library/standard/plugins/governance/no-undeclared-peer.md) |
 | `retry_on_error` | Ingress: `error_policy.<class>` maps to allow, retry, block, or skip. Egress always passes. | [retry-on-error.md](https://github.com/ioc-project/mas-lab/blob/main/library-standard/src/mas/library/standard/plugins/governance/retry-on-error.md) |
 | `backtrack_on_error` | Ingress: retries an identical engine error, then requests a session rollback once the repeat threshold is reached. Configure it with a `backtrack` stanza key. | [governance README](https://github.com/ioc-project/mas-lab/blob/main/library-standard/src/mas/library/standard/plugins/governance/README.md) |
@@ -84,7 +86,7 @@ The `with-hardened` Control sets this up for you:
 2. The `budget` plugin is set to `max_llm_calls: 50` and `max_tool_calls: 100`.
 3. Infra retry defaults to 4 LLM and 2 tool attempts. The circuit breaker is `standard:llm-proxy-hardened` (and `standard:tool-server-hardened`), not this Control.
 
-Details: [reliability.md](../references/reliability.md#with-hardened).
+Details: [reliability.md](../references/reliability.md#with-hardened). Every hardening lever, with how to turn it on and its default: [Hardening for production](../references/hardening.md#the-levers). `with-hardened` also lists `gov_skill_allowed_tools` as an optional row: it is on when library-skills is installed and skipped otherwise.
 
 ### Trace events
 
@@ -128,6 +130,12 @@ each call is authorized on its own: a denied sibling goes back to the model as
 its result, and the allowed calls still run. HITL and `TERMINATE` still stop
 the batch.
 
+Egress `BLOCK` on an operation that is not a tool call, such as the model call, has no
+tool result to carry the reason. The turn ends cleanly with a recoverable boundary error
+`GOV_BLOCK` whose message is the policy reason; the user gets no client response, the
+ledger keeps no dangling row, and the session stays usable: the next user input starts a
+fresh turn.
+
 `hitl_mode: auto_deny` refuses the tool and ends the turn with that denial as
 the user-visible answer. Optional steering is appended to the denial. `SKIP`
 injects optional steering as the tool result and lets the model continue.
@@ -152,7 +160,7 @@ The hook sees egress holds only (tool calls and the other egress operations). It
 
 ### How far an approval reaches
 
-By default an approval covers exactly the call it was asked for: the next tool call of the turn is evaluated again, and a plugin can hold it again. `hitl_once_per_turn: true` is the turn-wide choice (see the table above); there is no second switch. An approval answers a hold only: it never overrides a `BLOCK`, `SKIP`, `TERMINATE` or `BLACKLIST` from any plugin (egress, and later ingress plugins after a result hold has been answered this turn). An approval not used by its call (for example the tool was blacklisted meanwhile) is dropped, not carried to the next call. Several holds can be pending at once (the results of a parallel batch each ask): each is answered by its own request id. A pause keeps pending holds. An answer given while paused is applied once, when the session resumes; an abort drops them.
+By default an approval covers exactly the call it was asked for: the next tool call of the turn is evaluated again, and a plugin can hold it again. `hitl_once_per_turn: true` is the turn-wide choice (see the table above); there is no second switch. An approval answers a hold only: it never overrides a `BLOCK`, `SKIP`, `TERMINATE` or `BLACKLIST` from any plugin (egress, and later ingress plugins after a result hold has been answered this turn). An approval not used by its call (for example the tool was blacklisted meanwhile) is dropped, not carried to the next call. Several holds can be pending at once (the results of a parallel batch each ask): each is answered by its own request id. A pause keeps pending holds. An answer given while paused is applied once, when the session resumes; an abort drops them (and answers the calls it drops in the ledger with an error row that says their outcome is unknown). While paused, the stricter of two answers to one hold wins: a block over a skip, a skip over an approval, in either order. An answer for a request id nobody asked about changes nothing and is logged as a warning that names the id.
 
 ### No operator
 

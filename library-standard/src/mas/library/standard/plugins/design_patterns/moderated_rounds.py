@@ -281,6 +281,18 @@ class ModeratedRoundsPlugin(StateMachinePlugin):
         },
         "applied": _kit_applied,
     }
+    TABLE_KEYS = frozenset(
+        {
+            "decider",
+            "order",
+            "confirmers",
+            "hide_from_confirmers",
+            "record_tool",
+            "max_rounds",
+            "opening_from",
+            *raw_params,
+        }
+    )
 
     def definition(self, config: KernelConfig, participants: list[str]) -> dict[str, Any]:
         spec = getattr(config, "agent_spec", None) or {}

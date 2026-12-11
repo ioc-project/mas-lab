@@ -12,7 +12,7 @@ from library_ioa.plugins.mcp.aliases import alias_table as mcp_alias_table
 from library_ioa.plugins.mcp.classifier import MCPTransportClassifier
 from library_ioa.plugins.slim.aliases import alias_table as slim_alias_table
 from library_ioa.plugins.slim.classifier import SlimTransportClassifier
-from mas.runtime.schema.transport import INTERNAL, SESSION
+from mas.runtime.schema.transport import DISCOVERY, INTERNAL, SESSION
 from mas.runtime.transport.classifier import Drop, Emit, Passthrough, SpanView
 
 FIXTURES = Path(__file__).resolve().parents[2] / "library-telemetry" / "tests" / "transport" / "fixtures"
@@ -94,9 +94,11 @@ def test_classifiers_advertise_scope_range_and_aliases() -> None:
     hooked = _view(attributes={"mcp.method.name": "tools/call"})
     assert isinstance(mcp.classify_start(hooked), Drop)
     assert isinstance(mcp.classify_start(_view()), Passthrough)
-    init = mcp.classify_end(_view(attributes={"mcp.method.name": "initialize"}))
+    init = mcp.classify_end(_view(scope_name="mcp-python-sdk", attributes={"mcp.method.name": "initialize"}))
     assert isinstance(init, Emit) and init.event_fields["kind"] == SESSION
     assert isinstance(mcp.classify_end(_view(name="other", scope_name="not-mcp")), Passthrough)
+    foreign_init = _view(scope_name="not-mcp", attributes={"mcp.method.name": "initialize"})
+    assert isinstance(mcp.classify_end(foreign_init), Passthrough)
 
     slim = SlimTransportClassifier()
     assert slim.scope_names() == ()
@@ -115,3 +117,9 @@ def test_sdk_span_never_emits_message_kind() -> None:
         for decision in (classifier.classify_start(view), classifier.classify_end(view)):
             if isinstance(decision, Emit):
                 assert not str(decision.event_fields.get("kind") or "").startswith("transport.message")
+
+
+def test_mcp_alias_does_not_rename_identity_fields_the_hook_lifts_out() -> None:
+    attrs = mcp_alias_table().events[DISCOVERY].attributes
+    assert "agent_id" not in attrs
+    assert attrs["tools"] == "capability.content"

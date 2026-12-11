@@ -73,8 +73,8 @@ Matching Controls union the two lists by plugin id (sets; a later
 Control's config for the same id wins). Governance plugins that attach to the
 same transition run in `priority` order (higher first, default 0; same-priority
 order is the plugin id). `priority` is an integer; anything else is refused when the
-Control loads and by `mas-ctl validate`. Call ceilings are the `budget` governance plugin
-(`max_llm_calls`, `max_tool_calls`), not a Control key. `--without-gov` turns governance plugins off;
+Control loads and by `mas-ctl validate`. Call, token, cost and session-time ceilings are the `budget` governance plugin
+(`max_llm_calls`, `max_tool_calls`, `max_tokens`, `max_cost_usd`, `max_session_s`), not a Control key. `--without-gov` turns governance plugins off;
 `--no-events` and `--events-format` replace event plugins.
 
 `spec.plugins`, `spec.control`, and `spec.impair` on a Control are leftover and refused.
@@ -94,6 +94,20 @@ another source. `--events` only forces recording. `--events-file` and
 when it is not in the set; none of the three replaces a plugin. The whole
 Control is in the run hash, including a `native` `categories` filter (a list
 or `{include, exclude}`).
+
+## Optional plugins
+
+A plugin row of `observability` or `governance` may set `optional: true` in its config (like `priority`). When no
+installed library provides the plugin, the row is skipped: no error, one warning that names the plugin and the Control. When it is installed, the row is
+used and `optional` is not passed to the plugin. Without it an unknown plugin is refused. Name the plugin by id only, so
+the Control needs no package dependency.
+
+```yaml
+spec:
+  governance:
+  - gov_skill_allowed_tools:
+      optional: true     # on when library-skills is installed, skipped otherwise
+```
 
 ## Design rules
 

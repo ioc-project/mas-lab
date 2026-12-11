@@ -69,3 +69,22 @@ def test_unknown_type_has_empty_format() -> None:
     spec = ArtifactSpec(name="x", type="not-a-registered-type")
     assert spec.format == ""
     assert spec.relative_path() == Path("x")
+
+
+def test_artifact_owns_its_records_and_digest_survives_caller_edits() -> None:
+    from mas.lab.benchmark.pipeline.artifact import Artifact, get_artifact_type
+    from mas.lab.benchmark.pipeline.keys import run_key_from_parts
+
+    art = Artifact(
+        name="trace",
+        key=run_key_from_parts(experiment="e", scenario="s", item="t", run="r", attempt=1),
+        spec=get_artifact_type("trace"),
+        channel=None,
+    )
+    row = {"kind": "node", "id": "n1", "tags": ["a"]}
+    art.append(row)
+    row["tags"].append("edited-by-the-caller")
+    held = art.records()
+    held[0]["tags"].append("edited-by-the-reader")
+    assert art.records() == [{"kind": "node", "id": "n1", "tags": ["a"]}]
+    assert art.latest() == {"kind": "node", "id": "n1", "tags": ["a"]}

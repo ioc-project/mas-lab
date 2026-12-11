@@ -5,9 +5,12 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import logging
 import random
+import threading
 import uuid
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, ClassVar
@@ -28,7 +31,7 @@ from mas.library.standard.lib.comm.payload import (
     require_honoured_intent,
     send_result,
 )
-from mas.library.standard.lib.comm.receive_host import bind_host_loop, ensure_receive_host
+from mas.library.standard.lib.comm.receive_host import SEEN_LIMIT, bind_host_loop, ensure_receive_host
 from mas.library.standard.lib.comm.send_context import align_send
 from mas.library.standard.lib.stack.layer import ChainMember
 from mas.runtime.aio import acall
@@ -323,6 +326,8 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
         self._sticky: dict[str, str] = {}
         self._started = False
         self._stopped = False
+        self._taken: OrderedDict[tuple[str, str, str], concurrent.futures.Future[str]] = OrderedDict()
+        self._taken_lock = threading.Lock()
         self.reply_timeout_s = None if reply_timeout_s is None else float(reply_timeout_s)
         self.session_id = str(session_id or "").strip()
         self.state = LinkState(link=self)
@@ -500,11 +505,58 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
             )[0]
         )
 
+    async def _once(self, key: tuple[str, str, str], run: Callable[[], Awaitable[str]]) -> str:
+        """Run ``run`` for a message id not taken yet; a resend of the id gets the first answer, not a new turn.
+
+        A run that failed is forgotten, so a retry runs. A first run that is cancelled is forgotten too, and the
+        resends that were waiting for it do not inherit the cancellation: one of them takes over and runs.
+        The table keeps the replies of the last ``SEEN_LIMIT`` ids in memory, whatever their size."""
+        while True:
+            with self._taken_lock:
+                prior = self._taken.get(key)
+                if prior is None:
+                    mine: concurrent.futures.Future[str] = concurrent.futures.Future()
+                    self._taken[key] = mine
+                    while len(self._taken) > SEEN_LIMIT:
+                        self._taken.popitem(last=False)
+            if prior is None:
+                break
+            try:
+                # shielded: a waiter that is cancelled must not cancel the run the others wait for
+                return await asyncio.shield(asyncio.wrap_future(prior))
+            except asyncio.CancelledError:
+                if not prior.cancelled():
+                    raise  # this waiter itself was cancelled
+                # the first run was cancelled: look again, and run it here if no one else has
+        try:
+            result = await run()
+        except BaseException as exc:
+            with self._taken_lock:
+                if self._taken.get(key) is mine:
+                    self._taken.pop(key, None)
+            if isinstance(exc, asyncio.CancelledError):
+                mine.cancel()
+            else:
+                mine.set_exception(exc)
+            raise
+        mine.set_result(result)
+        return result
+
     async def _areceive_request(self, envelope: dict[str, Any]) -> str:
         self._require_live()
         with self._inbound(envelope), bound_headers(envelope.get("headers")):
             if self._on_request is not None:
-                return await acall(self._on_request, str(envelope["task"]), **self._handler_kwargs(envelope))
+                handle = self._on_request
+
+                async def run() -> str:
+                    return await acall(handle, str(envelope["task"]), **self._handler_kwargs(envelope))
+
+                mid = str(envelope.get("id") or "")
+                if not mid:
+                    return await run()
+                return await self._once(
+                    (str(envelope.get("session") or ""), str(envelope.get("sender") or ""), mid), run
+                )
             host = self._inbox_host()
             if host is not None:
                 env, _ignored = message_envelope(

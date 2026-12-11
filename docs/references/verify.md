@@ -181,9 +181,8 @@ fails them.
 
 Each kind has a pytest mixin (`<Kind>Conformance`) and runs from `mas-ctl verify --plugin KIND TARGET`. Every kit is
 mutation-tested: each invariant has a deliberately broken plugin that must turn it red, and every registered plugin must
-pass, except the findings listed in `testkit/src/mas/testkit/catalog/known_findings.d/<kind>.yaml`. A finding marked
-`volatile: true` depends on the version of a library installed with the plugin: `certify-all` does not fail when a newer
-version has fixed it.
+pass. There is no list of failures to tolerate: a plugin that breaks an invariant fails the certification, and the fix
+goes in the same change that adds or tightens the invariant.
 
 `verify` reads the agent spec, so it covers the plugins an agent names. The call pipeline sits in the infra, which it does
 not read yet (a spec-level gap). Where a catalogue entry has a gap, `mas-ctl verify --complete` fails until it is closed.
@@ -208,12 +207,38 @@ python -m mas.testkit.validate check-graph graph.json --machine activation  # an
 changes. A push to main, a release tag and a manual run certify every registered plugin of every kind with its default
 params. A pull request certifies only the plugins its changed files can affect (`task certify-all CHANGED=file`, where
 the file lists one changed path per line): a plugin is certified again when a file its certificate hashes changed (its own
-source, the kernel code its contract runs, the kit's checks), when its kind's `contracts.d` or `known_findings.d` entry
-changed, or when the testkit's own modules changed; the others are reported as skipped. The run fails on a plugin that
-breaks an invariant and is not a known finding, and on a known finding that no longer fails. `task certify-all OUT=dir`
+source, the kernel code its contract runs, the kit's checks), when its kind's `contracts.d` entry
+changed, when a file of the testkit that belongs to no single kind changed (its machinery, the catalogue, the mocks'
+data, `contracts/base.py`), or when a contract, mock or machine this kind imports, directly or through another
+module, changed (`identity_invariants.py` reaches every identity scheme); the others are reported as skipped. The
+fingerprint of a certificate hashes the same files, so a certificate goes stale exactly when `certify-all` would run it again. The run fails on a plugin that
+breaks an invariant, and on a plugin the kit cannot build (`--allow-uncertifiable` is for a machine without the optional
+libraries; CI never passes it). `JOBS=n` certifies n kinds at once, each kind in a process of its own, and `task certify-all`
+fails when it certifies nothing outside a `CHANGED` run, when a `--kind` names no kind the kit covers, when `JOBS` is below one, and
+for a kind whose process raised, died or ran over its time limit (that kind is named, the others keep their results). `task certify-all OUT=dir`
 keeps the certificates; a release ships them in the `mas-ctl` package (`mas/ctl/certificates/`), where `verify` and
 `mas-ctl plugin certificates` read them next to the ones kept locally. A shipped certificate is trusted like a local one:
 only while the plugin source, the kernel code it exercises, the kit's checks and the params still hash to what it holds.
+
+### The testkit's own tests
+
+The kits are themselves tested: each one must turn its deliberately broken plugins red and keep the registered ones green
+(`testkit/tests`, `task verify-testkit`; `TESTS='paths'` runs only those files, `XDIST='-n 4'` sets the processes). The
+`Testkit tests` job of the same workflow runs them beside the certification, not after it, and chooses what to run with
+`scripts/ci_testkit_tests.py`:
+
+| What changed | What runs |
+| --- | --- |
+| push to main, a release tag, a manual run | every kit test |
+| the testkit's machinery or shared data, a shared test helper, `runtime/`, `ctl/`, packaging (`pyproject.toml`, `uv.lock`, `Taskfile.yml`), `.github/actions/`, the selection scripts or the workflow, the source or `pyproject.toml` of a library or lab component | every kit test |
+| a contract, mock or machine of the testkit | the tests that name its kit, and those of every kit whose contract imports it, directly or not (a shared helper such as `contracts/base.py` reaches them all) |
+| a `contracts.d` entry | the tests that name its kit |
+| a kit test file | that file |
+| anything else (docs, other tests) | none |
+
+A deleted file counts as a change. The paths that start the workflow are the ones the selector reacts to; a test keeps
+the two lists equal. A test file that skips on a missing library is an error, not a skipped file, and no kit test may
+mark an expected failure or keep a table of tolerated findings: a plugin that breaks an invariant makes a test red.
 
 
 ## What the report shows

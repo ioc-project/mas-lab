@@ -20,6 +20,7 @@ from mas.runtime.engine.llm_cache import (
     middleware_cache_serialize,
     persist_cache,
 )
+from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn
 
@@ -154,7 +155,11 @@ class LlmCacheMiddleware(LayerLifecycle):
             self._log_miss(key, preview)
             self._record_strict_miss(io)
             shown = preview if len(preview) <= 4000 else preview[:4000] + "\n…"
-            raise RuntimeError(f"llm_cache miss (raise_on_miss=true) for key {key}\n{shown}")
+            raise ClassifiedFailure(
+                f"llm_cache miss (raise_on_miss=true) for key {key}\n{shown}",
+                failure_class=FailureClass.FATAL,
+                code="CACHE_MISS",
+            )
         ret = await ainvoke_call(self.inner, io)
         if self.allow_read:
             events = [*ret.cache_events, {"layer": "infra_llm_cache", "status": "miss"}]

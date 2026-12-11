@@ -20,7 +20,6 @@ def test_resolve_labs_dir_from_project_config_yaml(tmp_path, monkeypatch):
     _pin_xdg(fake_home, monkeypatch)
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / ".git").mkdir()
     (repo / WORKSPACE_CONFIG_FILENAME).write_text(
         "paths:\n  labs_dir: data/benchmarks\n  cache_dir: data/cache\n  runs_dir: data/runs\n",
         encoding="utf-8",
@@ -37,7 +36,6 @@ def test_resolve_labs_dir_from_project_config_yaml(tmp_path, monkeypatch):
 def test_legacy_mas_workspace_yaml_is_ignored(tmp_path, monkeypatch):
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / ".git").mkdir()
     (repo / LEGACY_WORKSPACE_CONFIG_FILENAME).write_text("paths:\n  labs_dir: legacy-out\n", encoding="utf-8")
     fake_home = tmp_path / "home"
     fake_home.mkdir()
@@ -108,7 +106,6 @@ def test_default_paths_use_xdg_layout(tmp_path, monkeypatch):
 def test_trace_cache_honours_workspace_cache_dir(tmp_path, monkeypatch):
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / ".git").mkdir()
     (repo / WORKSPACE_CONFIG_FILENAME).write_text("paths:\n  cache_dir: data/cache\n", encoding="utf-8")
     monkeypatch.chdir(repo)
     monkeypatch.delenv("MAS_TRACE_CACHE", raising=False)

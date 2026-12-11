@@ -12,7 +12,6 @@ from typing import Any
 import pytest
 from mas.library.eval.metrics import EvalMetric, MetricContext, RunInputs
 from mas.runtime.registry import get_registry
-from mas.testkit.certify import known_findings
 from mas.testkit.contracts.eval_metric import (
     INVARIANTS,
     EvalMetricConformance,
@@ -259,6 +258,5 @@ def _registered() -> list[str]:
 @pytest.mark.parametrize("name", _registered())
 def test_registered_metric_holds(name: str) -> None:
     cls = get_registry().resolve(f"mas.eval_metric.{name}").load_class()
-    known = {i for (k, p, i) in known_findings() if k == "eval_metric" and p == name}
     rows = run_invariants(subject_for(cls, name, {}))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip") and i not in known] == []
+    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []

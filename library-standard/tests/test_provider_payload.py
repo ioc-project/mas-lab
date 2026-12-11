@@ -409,3 +409,29 @@ def test_token_estimate_ignores_provider_state() -> None:
 
     base = {"role": "assistant", "content": "x", "tool_calls": []}
     assert estimate_tokens([{**base, "provider_state": {"blob": "y" * 4000}}]) == estimate_tokens([base])
+
+
+async def test_a_capped_stack_never_starts_in_the_middle_of_a_turn_and_is_never_empty() -> None:
+    # Kills: a cut that landed inside a turn, and a newest turn longer than the cap that emptied the history.
+    past: list[dict[str, Any]] = []
+    for i in range(4):
+        past.extend(_tool_turn(f"call_{i}"))
+    per_turn = len(_tool_turn("x"))
+    assert per_turn > 1
+    for cap in range(1, len(past)):
+        kept = await settle(StackConversation(max_messages=cap).manage_history(past, budget_tokens=0))
+        assert kept and kept == past[len(past) - len(kept) :]  # never empty: the newest turn is always there
+        assert kept[0]["role"] == "user"  # a window starts at a user message, never in the middle of a turn
+        assert len(kept) <= max(cap, per_turn)  # the cap, or the newest turn alone when it is longer
+
+
+async def test_a_capped_stack_keeps_whole_user_turns() -> None:
+    # Kills: a cap that cut a user turn in two (the cut landed between a turn's messages).
+    past: list[dict[str, Any]] = []
+    for i in range(4):
+        past.extend(_tool_turn(f"call_{i}"))
+    per_turn = len(_tool_turn("x"))
+    for cap in range(1, len(past) + 1):
+        kept = await settle(StackConversation(max_messages=cap).manage_history(past, budget_tokens=0))
+        assert len(kept) % per_turn == 0 and (len(kept) <= cap or len(kept) == per_turn)
+        assert kept == past[len(past) - len(kept) :]

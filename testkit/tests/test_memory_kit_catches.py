@@ -12,7 +12,6 @@ from typing import Any
 import pytest
 from mas.runtime.registry import get_registry
 from mas.runtime.state.fields import PluginState, Stateful, state_field
-from mas.testkit.certify import known_findings
 from mas.testkit.contracts.memory import INVARIANTS, MemoryConformance, MemorySubject, run_invariants
 
 
@@ -306,17 +305,10 @@ def _registered() -> list[str]:
 
 
 # A finding: the semantic plugin states ``version: 1`` on every write, also on the rewrite of a key.
-FINDINGS: dict[tuple[str, str], str] = {
-    (p, i): reason for (k, p, i), reason in known_findings().items() if k == "memory"
-}
-
-
 def _params():
     for name in _registered():
         for inv_id in INVARIANTS:
-            reason = FINDINGS.get((name, inv_id))
-            mark = [pytest.mark.xfail(strict=True, reason=reason)] if reason else []
-            yield pytest.param(name, inv_id, marks=mark, id=f"{name}-{inv_id}")
+            yield pytest.param(name, inv_id, id=f"{name}-{inv_id}")
 
 
 @pytest.mark.parametrize(("name", "inv_id"), list(_params()))

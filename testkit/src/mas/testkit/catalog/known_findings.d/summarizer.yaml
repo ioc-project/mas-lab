@@ -1,1 +1,0 @@
-- {kind: summarizer, plugin: llm, invariant: SM-08, reason: "LlmSummarizer shows the summary call only the text of each message (_text_view): an assistant message that is only tool calls becomes a bare role line, so the name and arguments of a call the history made never reach the model"}

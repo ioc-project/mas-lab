@@ -54,6 +54,8 @@ class MCPTransportClassifier:
         method = str(span.attributes.get("mcp.method.name") or "")
         if method in _HOOKED:
             return Drop()
+        if span.scope_name != SCOPE:
+            return Passthrough()
         if method == "initialize":
             return Emit(
                 {
@@ -64,8 +66,6 @@ class MCPTransportClassifier:
                     "attributes": {"span_name": span.name, "method": method},
                 }
             )
-        if span.scope_name != SCOPE:
-            return Passthrough()
         return Emit(
             {
                 "kind": INTERNAL,

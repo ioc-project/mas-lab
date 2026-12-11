@@ -185,3 +185,44 @@ def test_resume_from_checkpoint_rebuilds_session_from_embedded_manifest(tmp_path
     assert session.controller._turn == 5
     assert session.instance.loaded == {"q": {"position": 5}, "run": {}}
     assert session.working_memory.get("portable-session", "agent").turn_history == [("q1", "a1")]
+
+
+def test_spec_execute_sandbox_is_set_on_the_session(tmp_path) -> None:
+    from mas.library.standard.plugins.sandbox.workdir import WorkdirSandbox
+
+    manager = SessionManager()
+    plain = manager.create(*_factory({}, ""), {"spec": {}}, session_id="plain")
+    assert plain.execute_sandbox is None  # no key: no sandbox, as before
+    jail = tmp_path / "jail"
+    chosen = manager.create(
+        *_factory({}, ""),
+        {"spec": {"execute_sandbox": {"plugin": "workdir", "root": str(jail)}}},
+        session_id="chosen",
+    )
+    assert isinstance(chosen.execute_sandbox, WorkdirSandbox) and chosen.execute_sandbox.root == jail
+
+
+def test_a_relative_sandbox_root_is_the_same_from_any_working_directory(tmp_path, monkeypatch) -> None:
+    # Kills: a relative root (or the default "sandbox") resolving against the current directory, so one spec
+    # sandboxed a different folder depending on where the command was run.
+    lab = tmp_path / "lab"
+    (lab / "a").mkdir(parents=True)
+    (lab / "b").mkdir()
+    (lab / "config.yaml").write_text("paths: {}\n", encoding="utf-8")
+    spec = {"spec": {"execute_sandbox": {"plugin": "WorkDir", "root": "./jail"}}}
+    default_root = {"spec": {"execute_sandbox": "workdir"}}
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    roots = []
+    for cwd in (lab / "a", lab / "b"):
+        monkeypatch.chdir(cwd)
+        manager = SessionManager()
+        first = manager.create(*_factory({}, ""), spec, session_id="s1").execute_sandbox.root
+        second = manager.create(*_factory({}, ""), default_root, session_id="s2").execute_sandbox.root
+        roots.append((first, second))
+    assert roots[0] == roots[1] == ((lab / "jail").resolve(), (lab / "sandbox").resolve())
+    # An explicit base wins, whatever the working directory.
+    monkeypatch.chdir(lab / "a")
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    chosen = SessionManager(base_dir=other).create(*_factory({}, ""), spec, session_id="s3")
+    assert chosen.execute_sandbox.root == (other / "jail").resolve()

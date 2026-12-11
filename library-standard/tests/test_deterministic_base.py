@@ -15,8 +15,7 @@ from mas.library.standard.plugins.design_patterns.single import DeterministicSin
 from mas.library.standard.plugins.design_patterns.utils import majority_vote, normalize_answer
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.kernel.state import DpState
-from mas.runtime.schema.egress import RaiseBoundaryError
-from mas.runtime.schema.ingress import CtxAssemblyComplete, UserInputReceived
+from mas.runtime.schema.ingress import CtxAssemblyComplete
 
 
 def test_a_checkpoint_restored_mid_turn_into_a_new_plugin_finishes_the_turn() -> None:
@@ -113,13 +112,10 @@ def test_linear_handoff_is_a_param_and_a_failed_stage_ends_the_chain() -> None:
     assert d.answer == "=== a ===\nA\n\n=== b (failure) ===\ngone"
 
 
-def test_an_unknown_param_or_placeholder_ends_the_turn_with_a_plugin_error() -> None:
+def test_an_unknown_param_or_placeholder_is_refused_when_configured() -> None:
     for params in ({"handof": "x"}, {"handoff": "{question}"}):
-        d = driver(DeterministicLinearPlugin, ["a"], params=params)
-        d.feed(UserInputReceived(user_turn_id="u1", text="q"))
-        out = d.kernel.transition(CtxAssemblyComplete(collect_id="u1"))
-        assert [s.code for s in out.egress if isinstance(s, RaiseBoundaryError)] == ["PLUGIN_ERROR"], params
-        assert not d.calls
+        with pytest.raises(ValueError, match="handoff"):
+            driver(DeterministicLinearPlugin, ["a"], params=params)
 
 
 def test_single_returns_a_failure_labelled_not_as_the_answer() -> None:

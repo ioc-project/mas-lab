@@ -20,12 +20,14 @@ the credential would go to the collector from the environment, outside the secre
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from mas.library.standard.lib.observability.native.emit_transition import project_transition
 from mas.library.standard.lib.observability.native.transform import NativeObservabilityTransform, TransformContext
+from mas.library.standard.lib.observability.plain import plain_data
 from mas.library.telemetry.conversion.layers import ExportLayers, parse_export_layers
 from mas.library.telemetry.conversion.session import OtelExport, check_otlp_headers, create_otel_export
 from mas.runtime import hostenv
@@ -102,6 +104,11 @@ class OtelObservabilityPlugin(ObservabilityPlugin):
     realtime: bool = False
     _export: OtelExport | None = field(default=None, init=False, repr=False)
     _alias_tables: dict[str, Any] = field(default_factory=dict, init=False, repr=False)
+    # One transform context per agent: a context holds one agent's visit (its exec call, its State chain, its call ids),
+    # so events of another agent never go through it. The session-wide ``shared`` registry is common to all.
+    _agent_contexts: dict[str, TransformContext] = field(default_factory=dict, init=False, repr=False)
+    # The converter and the contexts are not safe for two threads at once: one event is converted at a time.
+    _lock: Any = field(default_factory=threading.RLock, init=False, repr=False)
 
     def __post_init__(self) -> None:
         bind_sink(self)
@@ -115,18 +122,30 @@ class OtelObservabilityPlugin(ObservabilityPlugin):
             file_exporter.set_path(self.spans_path)
             file_exporter.reset()
 
+    def _context_for(self, event: TransitionEvent) -> TransformContext:
+        """The transform context of the agent the event comes from (the sink's own agent has ``self.context``)."""
+        agent = event.agent_id
+        if not agent or agent == self.context.agent_id:
+            return self.context
+        ctx = self._agent_contexts.get(agent)
+        if ctx is None:
+            ctx = TransformContext(agent_id=agent, run_id=self.context.run_id, shared=self.context.shared)
+            self._agent_contexts[agent] = ctx
+        return ctx
+
     def on_transition(self, event: TransitionEvent) -> None:
         if self.converter is None:
             return
-        for rec in project_transition(
-            event,
-            transforms=[self.native_transform],
-            ctx=self.context,
-            mas_id=self.mas_id,
-            session_id=event.session_id or self.session_id,
-            task_id=event.task_id,
-        ):
-            self.converter.process_event(rec)
+        with self._lock:
+            for rec in project_transition(
+                event,
+                transforms=[self.native_transform],
+                ctx=self._context_for(event),
+                mas_id=self.mas_id,
+                session_id=event.session_id or self.session_id,
+                task_id=event.task_id,
+            ):
+                self.converter.process_event(rec)
 
     def write_record(self, record: dict[str, Any]) -> None:
         """A record a library published (an identity event) as one point span, whatever its kind.
@@ -142,17 +161,19 @@ class OtelObservabilityPlugin(ObservabilityPlugin):
         when = record.get("ts")
         ts_ns = int(when) * 1_000_000 if isinstance(when, int) else time.time_ns()
         kind = str(record.get("kind") or "record")
-        self.converter.point_span(
-            "Record",
-            {
-                "mas.boundary": "Record",
-                "mas.record.kind": kind,
-                "mas.record.source": str(record.get("source") or ""),
-                "mas.record.content": json.dumps(record, sort_keys=True, default=str),
-            },
-            ts_ns=ts_ns,
-            attach_to_root=True,
-        )
+        content = json.dumps(plain_data(record), sort_keys=True, default=str)
+        with self._lock:
+            self.converter.point_span(
+                "Record",
+                {
+                    "mas.boundary": "Record",
+                    "mas.record.kind": kind,
+                    "mas.record.source": str(record.get("source") or ""),
+                    "mas.record.content": content,
+                },
+                ts_ns=ts_ns,
+                attach_to_root=True,
+            )
 
     def emit(self, event: TransportEvent) -> None:
         """Transport bus sink: observe-sdk aliases SCOPE's norm already reads."""

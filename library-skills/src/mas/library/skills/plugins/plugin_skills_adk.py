@@ -30,6 +30,7 @@ from .skill_plugin_base import (
     SkillMetadata,
     SkillPlugin,
     guard_relative_name,
+    guard_resource_realpath,
     run_script_from_source,
     split_resource_category,
 )
@@ -162,6 +163,8 @@ class ADKSkillPlugin(SkillPlugin):
             raise ValueError(msg)
 
         category, name = split_resource_category(resource_path)
+        # ADK follows links when it loads a folder: refuse a file whose real path leaves the skill.
+        guard_resource_realpath(self._skill_paths[skill_name], resource_path)
 
         if category == "references":
             content = skill.resources.get_reference(name)

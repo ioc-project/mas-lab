@@ -128,7 +128,7 @@ Every decision is emitted as a `governance_decision` observability event with `h
 
 ## Plugin registry (v2)
 
-The registry maps contract IDs to Python modules and, where applicable, to Mealy and TLA machines. A Mealy machine is a state machine whose output depends on its state and input. The registered contracts in this release:
+The registry maps contract IDs to Python modules and, where applicable, to Mealy machines. A Mealy machine is a state machine whose output depends on its state and input. The registered contracts in this release:
 
 | ID | Role |
 | --- | --- |

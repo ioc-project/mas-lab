@@ -8,11 +8,19 @@ from __future__ import annotations
 import json
 
 import pytest
+from mas.library.skills.plugins.sk_tools import SkillToolsPlugin
 from mas.testkit import catalog, certify, report, verify
 from mas.testkit.contracts import base
 from mas.testkit.validate import main
+from skill_tools_bases import RaisesOnBadName
 
 KIND = "skill_tools"
+
+
+class Crashes(RaisesOnBadName, SkillToolsPlugin):
+    """A deliberately broken plugin: a tool name the file system cannot take is raised."""
+
+
 # KT-10 is a high-severity property, KT-03 and KT-11 medium ones
 FAILED = {"KT-10": "an unload was accepted without permission", "KT-03": "read_skill_file raised OSError"}
 
@@ -112,7 +120,7 @@ def test_run_all_keeps_the_trace_of_a_failure_and_clears_it_next_time() -> None:
 
 
 def test_the_command_line_default_trace_details_and_json(capsys, tmp_path) -> None:
-    target = "mas.library.skills.plugins.sk_tools:SkillToolsPlugin"  # the shipped one has known findings
+    target = f"{__name__}:Crashes"  # a plugin that breaks invariants
     assert main([KIND, target]) == 1
     short = capsys.readouterr().out
     assert "by severity:" in short and "re-run with --trace for the failing trace" in short
@@ -169,7 +177,7 @@ def test_verify_lists_violations_by_severity_and_points_to_the_trace(monkeypatch
 @pytest.mark.parametrize("flag", ["--trace", "--details"])
 def test_certify_takes_the_same_flags(flag, capsys, tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(certify, "store_dir", lambda: tmp_path / "store")
-    target = "mas.library.skills.plugins.sk_tools:SkillToolsPlugin"
+    target = f"{__name__}:Crashes"
     assert main(["certify", KIND, target, flag]) == 1
     out = capsys.readouterr().out
     assert "by severity:" in out and "certificate sha256:" in out

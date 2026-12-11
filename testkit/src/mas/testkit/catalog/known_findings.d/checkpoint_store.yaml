@@ -1,2 +1,0 @@
-- {kind: checkpoint_store, plugin: disk, invariant: CS-08, reason: "writes the checkpoint file in place: a write that fails halfway destroys the previous checkpoint"}
-- {kind: checkpoint_store, plugin: hybrid, invariant: CS-08, reason: "writes the checkpoint file in place: a write that fails halfway destroys the previous checkpoint"}

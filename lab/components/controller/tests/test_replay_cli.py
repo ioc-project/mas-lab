@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from mas.lab.controller.ui_stream.artefact_bind import (
     canonical_artefact,
     graph_from_steps,
@@ -651,6 +652,21 @@ def test_incomplete_pipeline_shard_is_not_cached(tmp_path: Path) -> None:
     )
     digest = envelopes_digest(read_ui_trace(dest)["runtime"])
     assert cached_pipeline_files(dest, digest) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "ref"),
+    [
+        ("a#2", {}),
+        ("custom.chat", {"run": "r/1"}),
+        ("custom.chat", {"experiment": "e#1"}),
+        ("custom.chat", {"scenario": ".."}),
+        ("custom.chat", {"test": "x\\y"}),
+    ],
+)
+def test_artefact_uri_refuses_what_would_read_back_as_other_fields(name: str, ref: dict) -> None:
+    with pytest.raises(ValueError):
+        artefact_uri(name, ref)
 
 
 def test_artefact_uri_and_stream_roundtrip() -> None:

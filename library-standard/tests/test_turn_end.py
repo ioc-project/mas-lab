@@ -742,3 +742,11 @@ def test_an_end_send_that_cannot_be_addressed_is_refused_and_sends_nothing() -> 
     host.run_request("a1", SESSION, "go")
     assert told == ["[send] more than one address: name one in `to`"]
     assert [dest for dest, *_ in link.sent] == ["a2"]  # only the turn end call: the refused send ended nothing
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_default_refuses_a_non_finite_max_s(bad: float) -> None:
+    from mas.library.standard.plugins.turn_end.default import DefaultCall
+
+    with pytest.raises(TurnEndError):
+        DefaultCall(max_s=bad)

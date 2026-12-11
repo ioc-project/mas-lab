@@ -25,6 +25,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import os
 import threading
 import time
@@ -34,6 +35,8 @@ from typing import Any, TextIO
 
 import zstandard
 from mas.runtime.aio import new_thread
+
+logger = logging.getLogger(__name__)
 
 BLOB_MIN = 256
 LIST_MIN = 1024
@@ -258,7 +261,16 @@ class TraceWriter:
     written as whole frames (256 KB or half a second, whichever is first, on the
     next record, and on ``flush`` / ``close``). The file is truncated when the
     writer is created.
+
+    ``max_bytes`` caps the file on disk (compressed size for zstd); ``None``, the default, is no cap. A write that
+    would take the file past the cap is not made: the writer appends one ``trace_truncated`` record
+    (``reason: trace_max_bytes``, ``max_bytes``, ``bytes_written``, ``dropped``), drops every later record, and
+    sets :attr:`truncated`. The file ends at most one marker (a few hundred bytes) over the cap. A zstd frame that
+    would cross the cap is cut to the records that fit and written as a smaller last frame; only the rest is dropped.
     """
+
+    TRUNCATED_KIND = "trace_truncated"
+    TRUNCATED_REASON = "trace_max_bytes"
 
     def __init__(
         self,
@@ -267,9 +279,16 @@ class TraceWriter:
         compression: str = "zstd",
         level: int = DEFAULT_LEVEL,
         frame_bytes: int = _FLUSH_BYTES,
+        max_bytes: int | None = None,
     ) -> None:
         if compression not in ("zstd", "none"):
             raise ValueError(f"traces.compression must be 'zstd' or 'none', not {compression!r}")
+        if max_bytes is not None and (isinstance(max_bytes, bool) or int(max_bytes) < 1):
+            raise ValueError(f"traces.max_bytes must be an integer >= 1 (or unset for no cap), not {max_bytes!r}")
+        self.max_bytes = None if max_bytes is None else int(max_bytes)
+        self.truncated: str | None = None  # the reason, once the cap stopped the file
+        self._disk = 0
+        self._dropped = 0
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._cctx = zstandard.ZstdCompressor(level=int(level)) if compression == "zstd" else None
@@ -287,12 +306,18 @@ class TraceWriter:
         with self._lock:
             if self._fd is None:
                 raise RuntimeError("TraceWriter.write after close")
+            if self.truncated:
+                self._dropped += 1
+                return
             if self._cctx is None:  # "none" is the old format: plain lines, every value in full
                 packed = record
             else:
                 packed = {**record, into: self._packer.pack(record[into])} if into else self._packer.pack(record)
             data = (json.dumps(packed, default=str) + "\n").encode("utf-8")
             if self._cctx is None:
+                if self.max_bytes is not None and self._disk + len(data) > self.max_bytes:
+                    self._truncate(1)
+                    return
                 self._write(data)
                 return
             self._buf.append(data)
@@ -306,13 +331,54 @@ class TraceWriter:
     def _write(self, data: bytes) -> None:
         view = memoryview(data)
         while view:
-            view = view[os.write(self._fd, view) :]
+            written = os.write(self._fd, view)
+            self._disk += written
+            view = view[written:]
+
+    def _truncate(self, dropped: int) -> None:
+        """Stop the file at the cap: one marker record, then nothing more is written."""
+        self.truncated = self.TRUNCATED_REASON
+        self._dropped += dropped
+        marker = {
+            "kind": self.TRUNCATED_KIND,
+            "reason": self.TRUNCATED_REASON,
+            "max_bytes": self.max_bytes,
+            "bytes_written": self._disk,
+            "dropped": self._dropped,
+            "ts": int(time.time() * 1000),
+        }
+        line = (json.dumps(marker) + "\n").encode("utf-8")
+        self._write(self._cctx.compress(line) if self._cctx is not None else line)
+        logger.warning(
+            "trace %s reached traces.max_bytes=%s: later records are not written (%s bytes on disk)",
+            self.path,
+            self.max_bytes,
+            self._disk,
+        )
 
     def _flush(self) -> None:
         self._timer = None
-        if self._buf and self._cctx is not None:
-            self._write(self._cctx.compress(b"".join(self._buf)))
+        if self._buf and self._cctx is not None and not self.truncated:
+            frame = self._cctx.compress(b"".join(self._buf))
+            if self.max_bytes is not None and self._disk + len(frame) > self.max_bytes:
+                kept = self._records_that_fit()
+                if kept:
+                    self._write(self._cctx.compress(b"".join(self._buf[:kept])))
+                self._truncate(len(self._buf) - kept)
+            else:
+                self._write(frame)
         self._buf, self._size, self._last = [], 0, time.monotonic()
+
+    def _records_that_fit(self) -> int:
+        """How many of the buffered records, from the oldest, make a frame that stays within the cap."""
+        low, high = 0, len(self._buf) - 1  # the whole buffer is known not to fit
+        while low < high:
+            mid = (low + high + 1) // 2
+            if self._disk + len(self._cctx.compress(b"".join(self._buf[:mid]))) <= self.max_bytes:
+                low = mid
+            else:
+                high = mid - 1
+        return low
 
     def _flush_later(self) -> None:
         """Runs in a thread started by ``write``: what is still buffered after half a second goes to disk."""

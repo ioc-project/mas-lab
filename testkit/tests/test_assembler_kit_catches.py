@@ -98,7 +98,10 @@ class ChangesSession(Good):
 
 
 class Shares(ContextAssemblerPlugin):
-    pass
+    async def assemble_messages(self, ctx, **kw):
+        out = await super().assemble_messages(ctx, **kw)
+        held = list(ctx.committed_messages)
+        return [next((h for h in held if h == m), m) for m in out]  # the committed history's own objects
 
 
 class EmptyForNothing(Good):
@@ -221,19 +224,13 @@ class TestGoodConformance(AssemblerConformance):
     plugin_class = Good
 
 
-# Registered plugins that break an invariant: a finding, kept visible, never weakened away.
-KNOWN = {("assembler", "AS-12"): "the assembled payload holds the committed history's own message objects"}
-
-
 def _registered() -> list[str]:
     return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "assembler")
 
 
 @pytest.mark.parametrize("inv_id", list(INVARIANTS))
 @pytest.mark.parametrize("name", _registered())
-def test_registered_assembler_holds(name: str, inv_id: str, request: pytest.FixtureRequest) -> None:
-    if (name, inv_id) in KNOWN:
-        request.applymarker(pytest.mark.xfail(strict=True, reason=KNOWN[(name, inv_id)]))
+def test_registered_assembler_holds(name: str, inv_id: str) -> None:
     cls = get_registry().resolve_by_type("assembler", name).load_class()
     (row,) = run_invariants(AssemblerSubject(cls, name), [inv_id])
     assert row[2] in ("ok", "skip"), f"{inv_id}: {row[3]}"

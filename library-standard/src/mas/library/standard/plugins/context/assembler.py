@@ -75,6 +75,7 @@ The conversation-history transformation always runs (not gated by the marker).
 
 from __future__ import annotations
 
+import copy
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -383,8 +384,17 @@ class ContextAssemblerPlugin(BasePlugin):
                 ),
             )
         )
+        # Rows the context manager removed from the history the model sees (a turn that does not fit, a summary
+        # in place of many rows). The view it is applied to is the session's own, so later assemblies start from
+        # the shorter history: the count is kept on the session and reported with what the token budget drops.
+        view_dropped = int(getattr(ctx, "history_rows_dropped", 0) or 0)
         if managed != past:
+            view_dropped += max(0, len(past) - len(managed))
             apply_request_view(ctx, managed, manifest=manifest)
+            try:
+                ctx.history_rows_dropped = view_dropped
+            except (AttributeError, TypeError):
+                pass
         pinned_ids = {
             str(part.get("section_id") or "")
             for part in part_usage
@@ -447,11 +457,16 @@ class ContextAssemblerPlugin(BasePlugin):
                         scale,
                     )
             self._trim_reported = dropped
+            if view_dropped:
+                trim_report["dropped_messages"] = dropped + view_dropped
             ctx.context_usage_trimmed = trim_report
         else:
             messages = messages + wm_messages
+            if view_dropped:
+                ctx.context_usage_trimmed = {"dropped_messages": view_dropped}
 
-        return sanitize_provider_messages(messages)
+        # The payload is the request's own copy: a layer that edits a message must not edit the committed history.
+        return copy.deepcopy(sanitize_provider_messages(messages))
 
     async def compact_committed_history(self, ctx: Any, *, manifest: Optional[Dict[str, Any]] = None) -> None:
         """Fold the covering set after a turn commit; next request is re-assembled."""

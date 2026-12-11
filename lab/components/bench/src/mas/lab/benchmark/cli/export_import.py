@@ -18,6 +18,7 @@ from typing import Any, cast
 from mas.lab.benchmark.cli.common import _get_trace_cache_dir, _resolve_run_manager_dir
 from mas.lab.benchmark.run_manager import BenchmarkRunManager
 from mas.lab.paths import read_results_rows, trace_path_cell
+from mas.runtime.workspace_config import find_project_root
 
 logger = logging.getLogger(__name__)
 
@@ -87,10 +88,7 @@ def _find_workspace_root(start: Path) -> Path | None:
     current = start.resolve()
     if current.is_file():
         current = current.parent
-    for candidate in (current, *current.parents):
-        if (candidate / ".git").exists() or (candidate / "pyproject.toml").exists():
-            return candidate
-    return None
+    return find_project_root(current)
 
 
 def _slugify(value: str) -> str:
@@ -169,11 +167,17 @@ def _is_sensitive_source_path(path: Path) -> bool:
     return False
 
 
-def _is_collectable_source_path(path: Path, *, workspace_root: Path | None) -> bool:
+def _is_collectable_source_path(path: Path, *, workspace_root: Path | None, hidden_base: Path | None = None) -> bool:
+    """Whether ``path`` may go into the bundle.
+
+    Inside a lab (``workspace_root``) the top-level allowlist applies. With no lab root, ``hidden_base`` (the folder
+    the walk started from) stands in for it: a hidden component below it is skipped just the same.
+    """
     try:
         resolved = path.resolve(strict=False)
     except OSError:
         return False
+    hidden_scope: tuple[str, ...] = ()
     if workspace_root is not None:
         try:
             rel = resolved.relative_to(workspace_root)
@@ -181,18 +185,31 @@ def _is_collectable_source_path(path: Path, *, workspace_root: Path | None) -> b
             return False
         if rel.parts and rel.parts[0] not in _SOURCE_ALLOWED_TOP_LEVEL_DIRS:
             return False
+        hidden_scope = rel.parts
+    elif hidden_base is not None:
+        try:
+            hidden_scope = resolved.relative_to(hidden_base.resolve(strict=False)).parts
+        except ValueError:
+            hidden_scope = resolved.parts
     if any(part.lower() in _SOURCE_EXCLUDE_DIRS for part in resolved.parts):
+        return False
+    # Hidden folders are not part of a lab's spec.
+    if any(part.startswith(".") for part in hidden_scope):
         return False
     if _is_sensitive_source_path(resolved):
         return False
     return True
 
 
-def _iter_allowed_source_files(root: Path, *, workspace_root: Path | None) -> list[Path]:
+def _iter_allowed_source_files(
+    root: Path, *, workspace_root: Path | None, hidden_base: Path | None = None
+) -> list[Path]:
     resolved_root = root.resolve(strict=False)
     if not resolved_root.exists():
         return []
-    if not _is_collectable_source_path(resolved_root, workspace_root=workspace_root):
+    if hidden_base is None:
+        hidden_base = resolved_root
+    if not _is_collectable_source_path(resolved_root, workspace_root=workspace_root, hidden_base=hidden_base):
         return []
 
     files: list[Path] = []
@@ -204,6 +221,7 @@ def _iter_allowed_source_files(root: Path, *, workspace_root: Path | None) -> li
             if _is_collectable_source_path(
                 (current_path / dirname).resolve(strict=False),
                 workspace_root=workspace_root,
+                hidden_base=hidden_base,
             )
         ]
 
@@ -300,13 +318,14 @@ def _collect_source_bundle(experiment_yaml: Path) -> dict[str, Any]:
     from mas.runtime.spec.yaml_errors import safe_yaml_load
 
     workspace_root = _find_workspace_root(experiment_yaml)
+    hidden_base = experiment_yaml.resolve().parent  # no lab root: hidden folders below here are still skipped
     source_entries: dict[str, dict[str, Any]] = {}
     pending_yaml: list[Path] = [experiment_yaml.resolve()]
     seen_yaml: set[Path] = set()
 
     def _add_entry(path: Path, *, kind: str | None = None) -> None:
         resolved = path.resolve(strict=False)
-        if not _is_collectable_source_path(resolved, workspace_root=workspace_root):
+        if not _is_collectable_source_path(resolved, workspace_root=workspace_root, hidden_base=hidden_base):
             return
 
         if resolved.is_file():
@@ -320,7 +339,7 @@ def _collect_source_bundle(experiment_yaml: Path) -> dict[str, Any]:
                     }
             return
 
-        for candidate in _iter_allowed_source_files(resolved, workspace_root=workspace_root):
+        for candidate in _iter_allowed_source_files(resolved, workspace_root=workspace_root, hidden_base=hidden_base):
             arcname = _archive_source_path(candidate, workspace_root).as_posix()
             source_entries[arcname] = {
                 "original_path": str(candidate),

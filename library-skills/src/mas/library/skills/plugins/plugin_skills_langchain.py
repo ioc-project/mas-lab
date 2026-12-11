@@ -47,6 +47,7 @@ from .skill_plugin_base import (
     SkillMetadata,
     SkillPlugin,
     guard_relative_name,
+    guard_resource_realpath,
     run_script_from_source,
     split_resource_category,
 )
@@ -159,6 +160,8 @@ class LangChainSkillPlugin(SkillPlugin):
                 continue
             # rel path from skill root: "scripts/main.py"
             rel = vpath[len(skill_dir) :]
+            if not rel:
+                continue
             resources[rel] = self.base_dir / vpath.lstrip("/")
 
         return resources
@@ -245,6 +248,8 @@ class LangChainSkillPlugin(SkillPlugin):
             raise ValueError(msg)
 
         split_resource_category(resource_path)
+        # The backend follows links: refuse a file whose real path leaves the skill.
+        guard_resource_realpath(self._metadata_cache[skill_name].path, resource_path)
 
         backend = self._get_backend()
         vpath = f"{self._skill_dir(skill_name)}{resource_path}"

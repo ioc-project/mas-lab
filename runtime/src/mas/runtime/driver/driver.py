@@ -514,6 +514,7 @@ class KernelDriver(Lifecycle):
 
         if queue:
             self._abandon_in_flight_calls("step budget exhausted")
+            self.kernel.abandon_turn()  # else the kernel waits for calls nobody answers and ignores the next input
             trace.boundary_errors.append(
                 RaiseBoundaryError(
                     code="STEP_BUDGET_EXHAUSTED",

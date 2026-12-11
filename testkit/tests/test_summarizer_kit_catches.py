@@ -202,19 +202,9 @@ def _registered() -> list[str]:
     return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "summarizer")
 
 
-KNOWN = {
-    (
-        "llm",
-        "SM-08",
-    ): "the summary call shows the model the text of each message only: a tool call with no text is a bare role line"
-}
-
-
 @pytest.mark.parametrize("inv_id", list(INVARIANTS))
 @pytest.mark.parametrize("name", _registered())
-def test_registered_summarizer_holds(name: str, inv_id: str, request: pytest.FixtureRequest) -> None:
-    if (name, inv_id) in KNOWN:
-        request.applymarker(pytest.mark.xfail(strict=True, reason=KNOWN[(name, inv_id)]))
+def test_registered_summarizer_holds(name: str, inv_id: str) -> None:
     cls = get_registry().resolve_by_type("summarizer", name).load_class()
     (row,) = run_invariants(SummarizerSubject(cls, name), [inv_id])
     assert row[2] in ("ok", "skip"), f"{inv_id}: {row[3]}"

@@ -9,11 +9,11 @@ import tempfile
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
 from mas.library.skills.plugins.plugin_skills_native import NativeSkillPlugin
 from mas.runtime.registry import get_registry
-from mas.testkit.certify import known_findings, volatile_findings
 from mas.testkit.contracts import skill_world as w
 from mas.testkit.contracts.skill_impl import (
     INVARIANTS,
@@ -22,6 +22,7 @@ from mas.testkit.contracts.skill_impl import (
     run_invariants,
     subject_for,
 )
+from sandbox import run_script
 
 
 class Good(NativeSkillPlugin):
@@ -80,8 +81,22 @@ class Inverted(Good):
         return {**got, "ok": not got["ok"]}
 
 
-class RunsAnywhere(NativeSkillPlugin):
-    """The shipped native plugin: a script name is joined to the folder without a check."""
+class RunsAnywhere(Good):
+    """A script name is joined to the folder without a check."""
+
+    def run_script(self, skill_name, script_name, args=None, timeout=30, env_extra=None, stdin=""):
+        path = self._entry(skill_name).metadata.path / "scripts" / script_name
+        if not path.exists():
+            raise FileNotFoundError(script_name)
+        got = run_script(
+            script_path=path,
+            args=args or [],
+            cwd=self.get_working_dir(),
+            timeout=timeout,
+            env_extra=env_extra or {},
+            stdin=stdin,
+        )
+        return {"exit_code": got.exit_code, "stdout": got.stdout, "stderr": got.stderr, "ok": got.ok}
 
 
 class IgnoresTimeout(Good):
@@ -139,6 +154,10 @@ class Floods(Good):
     """Keeps all the output of a script."""
 
     cap = None
+
+    def run_script(self, *a, **k):
+        with mock.patch("sandbox.runner.MAX_STREAM_BYTES", 1 << 30):
+            return super().run_script(*a, **k)
 
 
 class DropsStdin(Good):
@@ -210,11 +229,6 @@ class TestGoodConformance(SkillImplConformance):
 # Findings: native joins a script name to the skill folder without a check, so ../ or an absolute path runs a file
 # outside the skill; adk and langchain follow a link inside references/ to a file outside the skill; langchain
 # names an empty resource in an activation.
-FINDINGS: dict[tuple[str, str], str] = {
-    (p, i): reason for (k, p, i), reason in known_findings().items() if k == "skill_impl"
-}
-
-
 def _registered() -> list[str]:
     return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "skill_impl")
 
@@ -222,11 +236,7 @@ def _registered() -> list[str]:
 def _params():
     for name in _registered():
         for inv_id in INVARIANTS:
-            reason = FINDINGS.get((name, inv_id))
-            # a finding that a newer version of the library may fix is not an error when it no longer fails
-            volatile = ("skill_impl", name, inv_id) in volatile_findings()
-            mark = [pytest.mark.xfail(strict=not volatile, reason=reason)] if reason else []
-            yield pytest.param(name, inv_id, marks=mark, id=f"{name}-{inv_id}")
+            yield pytest.param(name, inv_id, id=f"{name}-{inv_id}")
 
 
 @pytest.mark.parametrize(("name", "inv_id"), list(_params()))

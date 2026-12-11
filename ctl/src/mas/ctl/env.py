@@ -9,6 +9,7 @@ from pathlib import Path
 
 from mas.runtime import hostenv
 from mas.runtime.envkeys import LLM_KEYS
+from mas.runtime.workspace_config import find_project_root
 
 logger = logging.getLogger(__name__)
 
@@ -111,10 +112,9 @@ def load_dotenv(
     candidates.append(base / ".env")
     if manifest_dir:
         candidates.append(manifest_dir / ".env")
-        for parent in [manifest_dir, *manifest_dir.parents]:
-            if (parent / ".git").exists() or parent == parent.parent:
-                candidates.append(parent / ".env")
-                break
+        lab_root = find_project_root(manifest_dir)
+        if lab_root is not None:
+            candidates.append(lab_root / ".env")
 
     for path in candidates:
         resolved = path.resolve()

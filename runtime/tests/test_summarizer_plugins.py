@@ -28,12 +28,12 @@ async def test_drop_summarizer_keeps_recent_turns() -> None:
         spec={"type": "summarising", "params": {"keep_turns": 1, "summarizer": "drop"}},
     )
     past = [
-        {"role": "user", "content": "old " + "x" * 80},
+        {"role": "user", "content": "old " + "x" * 400},
         {"role": "assistant", "content": "a"},
         {"role": "user", "content": "new"},
         {"role": "assistant", "content": "b"},
     ]
-    out = await settle(cm.manage_history(past, budget_tokens=1))
+    out = await settle(cm.manage_history(past, budget_tokens=40))
     assert [m["content"] for m in out] == ["new", "b"]
 
 
@@ -43,12 +43,12 @@ async def test_llm_summarizer_uses_engine() -> None:
         engine=_Engine(),
     )
     past = [
-        {"role": "user", "content": "old " + "x" * 80},
+        {"role": "user", "content": "old " + "x" * 400},
         {"role": "assistant", "content": "a"},
         {"role": "user", "content": "new"},
         {"role": "assistant", "content": "b"},
     ]
-    out = await settle(cm.manage_history(past, budget_tokens=1))
+    out = await settle(cm.manage_history(past, budget_tokens=40))
     assert out[0]["role"] == "system"
     assert "sum:" in out[0]["content"]
     assert out[-1]["content"] == "b"
@@ -60,12 +60,12 @@ async def test_llm_summarizer_without_engine_drops(caplog: pytest.LogCaptureFixt
     )
     assert isinstance(cm, SummarizingConversation)
     past = [
-        {"role": "user", "content": "old " + "x" * 80},
+        {"role": "user", "content": "old " + "x" * 400},
         {"role": "assistant", "content": "a"},
         {"role": "user", "content": "new"},
     ]
     with caplog.at_level("WARNING"):
-        out = await settle(cm.manage_history(past, budget_tokens=1))
+        out = await settle(cm.manage_history(past, budget_tokens=40))
     assert [m["role"] for m in out] == ["user"]
     assert out[0]["content"] == "new"
     assert any("no engine" in rec.message for rec in caplog.records)
@@ -141,16 +141,16 @@ async def test_llm_summarizer_raw_model_override() -> None:
     assert cm._summarizer.model == "gpt-4o-mini"
     assert cm._summarizer.model_source == "override"
     past = [
-        {"role": "user", "content": "old " + "x" * 80},
+        {"role": "user", "content": "old " + "x" * 400},
         {"role": "assistant", "content": "a"},
         {"role": "user", "content": "new"},
         {"role": "assistant", "content": "b"},
     ]
-    out = await settle(cm.manage_history(past, budget_tokens=1))
+    out = await settle(cm.manage_history(past, budget_tokens=40))
     assert "gpt-4o-mini" in out[0]["content"]
     assert engine.seen[0][1] == "gpt-4o-mini"
     assert cm.last_compaction_metadata["model"] == "gpt-4o-mini"
-    assert cm.last_compaction_metadata["threshold"] == 1
+    assert cm.last_compaction_metadata["threshold"] == 40
 
 
 def test_llm_summarizer_top_level_model_shorthand() -> None:
@@ -238,13 +238,13 @@ async def test_compaction_logs_threshold_and_model(caplog: pytest.LogCaptureFixt
         engine=engine,
     )
     past = [
-        {"role": "user", "content": "old " + "x" * 80},
+        {"role": "user", "content": "old " + "x" * 400},
         {"role": "assistant", "content": "a"},
         {"role": "user", "content": "new"},
         {"role": "assistant", "content": "b"},
     ]
     with caplog.at_level("INFO"):
-        await settle(cm.manage_history(past, budget_tokens=1))
+        await settle(cm.manage_history(past, budget_tokens=40))
     assert any("compacted" in rec.message and "gpt-4o-mini" in rec.message for rec in caplog.records)
     assert any("estimated_tokens=" in rec.message for rec in caplog.records)
 

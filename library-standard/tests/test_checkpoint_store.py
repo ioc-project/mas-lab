@@ -52,3 +52,21 @@ def test_json_store_runs_the_payload_validator(tmp_path: Path) -> None:
     store.payload_validator = reject
     with pytest.raises(ValueError, match="bad checkpoint"):
         store.load_payload(path)
+
+
+def test_json_store_failed_write_keeps_the_previous_checkpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    import mas.library.standard.lib.atomic_write as checkpoint  # the shared writer the store uses
+
+    store = JsonCheckpointStore(tmp_path)
+    path = store.save({"version": 2, "kernel": {"n": 1}}, label="same")
+
+    def broken_fsync(fd: int) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(checkpoint.os, "fsync", broken_fsync)
+    with pytest.raises(OSError):
+        store.save({"version": 2, "kernel": {"n": 2}}, label="same")
+    assert json.loads(path.read_text(encoding="utf-8"))["kernel"] == {"n": 1}
+    assert sorted(p.name for p in tmp_path.iterdir()) == [path.name]

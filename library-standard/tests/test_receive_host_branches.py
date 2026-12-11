@@ -314,6 +314,60 @@ def test_a_timer_is_a_message_from_the_agent_itself_at_its_due_time(plugin: obje
         host.close()
 
 
+def test_a_cancel_that_lands_while_a_timer_fires_says_false_and_the_message_is_delivered() -> None:
+    # Kills: cancel_timer returning True between the token check and the put, so the caller believes nothing will
+    # arrive although the message is delivered.
+    host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Inbox())
+    turns: list[str] = []
+    host.bind("b", "s1", lambda text: turns.append(text) or text)
+    host.start_worker("b", "s1")
+    answers: list[bool] = []
+    real_put = host.put
+
+    def put_after_a_cancel(env, **kwargs):
+        answers.append(host.cancel_timer("b", "s1", "t"))  # the cancel comes in the window
+        return real_put(env, **kwargs)
+
+    host.put = put_after_a_cancel  # type: ignore[method-assign]
+    try:
+        assert host.set_timer("b", "s1", "t", 0.01)
+        assert host.wait_quiet(3.0)
+        assert answers == [False] and turns == ["t"]
+        assert host._firing == {} and host._timers == {}
+        assert not host.cancel_timer("b", "s1", "t")  # nothing armed any more
+    finally:
+        host.close()
+
+
+def test_a_replacement_armed_while_the_old_timer_fires_can_be_cancelled_and_never_delivers() -> None:
+    # Kills: cancel_timer answering False for a timer that merely shares its key with one that is firing: the
+    # replacement is a different timer (its own token) and a cancel in time must stop it.
+    host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Inbox())
+    turns: list[str] = []
+    host.bind("b", "s1", lambda text: turns.append(text) or text)
+    host.start_worker("b", "s1")
+    answers: list[bool] = []
+    real_put = host.put
+
+    def put_while_replaced(env, **kwargs):
+        if not answers:  # the first timer is mid-delivery: arm a replacement for the same key, then cancel it
+            assert host.set_timer("b", "s1", "t", 60)
+            assert ("b", "s1", "t") in host._firing and host._firing[("b", "s1", "t")] is not host._timers[
+                ("b", "s1", "t")
+            ][1]
+            answers.append(host.cancel_timer("b", "s1", "t"))
+        return real_put(env, **kwargs)
+
+    host.put = put_while_replaced  # type: ignore[method-assign]
+    try:
+        assert host.set_timer("b", "s1", "t", 0.01)
+        assert host.wait_quiet(3.0)
+        assert answers == [True] and turns == ["t"]  # the firing one was delivered once; the replacement is gone
+        assert host._firing == {} and host._timers == {}
+    finally:
+        host.close()
+
+
 def test_a_timer_is_replaced_cancelled_kept_in_a_checkpoint_and_needs_an_async_receive_api() -> None:
     now = [1000.0]
     host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Inbox(), clock=lambda: now[0])

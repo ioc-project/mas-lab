@@ -8,6 +8,7 @@ import copy
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 import pytest
 from mas.library.skills.plugins.sk_tools import SkillToolsPlugin
@@ -15,7 +16,6 @@ from mas.runtime.boundary.gov.policy import EgressIntentView
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.registry import get_registry
-from mas.testkit.certify import known_findings
 from mas.testkit.contracts.skill_tools import (
     INVARIANTS,
     SKILL_SYSTEM_TOOLS,
@@ -23,6 +23,7 @@ from mas.testkit.contracts.skill_tools import (
     SkillToolsSubject,
     run_invariants,
 )
+from skill_tools_bases import RaisesOnBadName
 
 
 class Good(SkillToolsPlugin):
@@ -41,8 +42,16 @@ class Good(SkillToolsPlugin):
         return got
 
 
+class Crashes(RaisesOnBadName, Good):
+    """A name the file system cannot take is raised, not answered."""
+
+
 class Whole(Good):
     cap = None
+
+    def on_execute_tool(self, tool_name: str, arguments: dict[str, Any], **kwargs: Any) -> Any:
+        with mock.patch("mas.library.skills.plugins.sk_tools.MAX_SKILL_TEXT_CHARS", 1 << 30):
+            return super().on_execute_tool(tool_name, arguments, **kwargs)
 
 
 class OffersAlways(Good):
@@ -243,7 +252,7 @@ def verdict(cls: type, inv_id: str, gate: Any = Reference) -> str:
 MUTANTS = [
     (OffersAlways, "KT-01"),
     (LoadsResources, "KT-02"),
-    (SkillToolsPlugin, "KT-03"),
+    (Crashes, "KT-03"),
     (Unguarded, "KT-04"),
     (ListsOutside, "KT-05"),
     (NoDedup, "KT-06"),
@@ -288,8 +297,7 @@ def test_a_subject_with_no_gate_skips_the_allowed_tools_check() -> None:
 
 def test_the_registered_allowed_tools_gate_holds() -> None:
     variant = get_registry().resolve_by_type("governance", "gov_skill_allowed_tools")
-    if variant is None:
-        pytest.skip("the governance plugin gov_skill_allowed_tools is not in this tree")
+    assert variant is not None, "the governance plugin gov_skill_allowed_tools is registered by the library"
     assert verdict(Good, "KT-12", variant.load_class()) == "ok"
 
 
@@ -324,17 +332,10 @@ def _registered() -> list[str]:
 
 # A finding: read_skill_file lets the file system's own error out when the model sends a path of 300 characters or
 # more (OSError, file name too long) or one with a NUL (ValueError), instead of answering with an error value.
-FINDINGS: dict[tuple[str, str], str] = {
-    (p, i): reason for (k, p, i), reason in known_findings().items() if k == "skill_tools"
-}
-
-
 def _params():
     for name in _registered():
         for inv_id in INVARIANTS:
-            reason = FINDINGS.get((name, inv_id))
-            mark = [pytest.mark.xfail(strict=True, reason=reason)] if reason else []
-            yield pytest.param(name, inv_id, marks=mark, id=f"{name}-{inv_id}")
+            yield pytest.param(name, inv_id, id=f"{name}-{inv_id}")
 
 
 @pytest.mark.parametrize(("name", "inv_id"), list(_params()))

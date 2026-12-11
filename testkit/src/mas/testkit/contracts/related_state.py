@@ -85,8 +85,6 @@ def _set(p: Any, files: dict[str, bytes]) -> None:
     """Make the workspace hold exactly *files*."""
     root = Path(p.root)
     for child in list(root.iterdir()) if root.exists() else []:
-        if child.name == ".git":
-            continue
         shutil.rmtree(child) if child.is_dir() else child.unlink()
     for rel, data in files.items():
         f = root / rel
@@ -96,11 +94,7 @@ def _set(p: Any, files: dict[str, bytes]) -> None:
 
 def _tree(p: Any) -> dict[str, bytes]:
     root = Path(p.root)
-    return {
-        str(f.relative_to(root)): f.read_bytes()
-        for f in sorted(root.rglob("*"))
-        if f.is_file() and ".git" not in f.relative_to(root).parts
-    }
+    return {str(f.relative_to(root)): f.read_bytes() for f in sorted(root.rglob("*")) if f.is_file()}
 
 
 def _names(files: dict[str, bytes]) -> str:
@@ -240,7 +234,7 @@ def _foreign(s: RelatedStateSubject) -> None:
     name = p.name
     refs = {
         "no fingerprint, no locator": RelatedStateRef(plugin=name, fingerprint=""),
-        "an unknown fingerprint": RelatedStateRef(plugin=name, fingerprint="0" * 40, adapter="git"),
+        "an unknown fingerprint": RelatedStateRef(plugin=name, fingerprint="0" * 40, adapter="other"),
         "an unknown fingerprint, copy adapter": RelatedStateRef(plugin=name, fingerprint="f" * 64, adapter="copy_dir"),
         "a fingerprint that is not hex": RelatedStateRef(plugin=name, fingerprint="../../etc", adapter=""),
         "a locator that is not its own": RelatedStateRef(
@@ -248,7 +242,7 @@ def _foreign(s: RelatedStateSubject) -> None:
         ),
         "only a locator, elsewhere": RelatedStateRef(plugin=name, fingerprint="", locator=str(decoy)),
         "another plugin's ref": RelatedStateRef(
-            plugin="someone-else", fingerprint="1" * 40, locator=str(decoy), adapter="git"
+            plugin="someone-else", fingerprint="1" * 40, locator=str(decoy), adapter="other"
         ),
     }
     try:
@@ -535,21 +529,12 @@ def _kernel_untouched(s: RelatedStateSubject) -> None:
 
 
 def subject_for(cls: type, plugin_name: str, params: dict) -> RelatedStateSubject:
-    """The subject of a registered plugin: a workspace (a git repository for the git one) and a cache, new each time."""
-    import subprocess
+    """The subject of a registered plugin: a workspace and a cache, new each time."""
 
     def make() -> Any:
         tmp = _fresh_root()
         if plugin_name == "copy_dir":
             return cls(tmp / "ws", tmp / "cache", **params)
-        if plugin_name == "git_worktree":
-            from mas.runtime import hostenv
-
-            if not hostenv.installed():  # git is run with the host's environment, which a check run has not installed
-                hostenv.install(os.environ)
-            (tmp / "ws").mkdir()
-            subprocess.run(["git", "init", "-q", str(tmp / "ws")], check=True)
-            return cls(tmp / "ws", **params)
         raise NotChecked(f"{plugin_name} is not built by the kit: it needs a workspace the kit cannot make")
 
     return RelatedStateSubject(make, plugin_name)

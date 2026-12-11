@@ -59,6 +59,7 @@ from typing import Any
 
 from mas.lab.benchmark.codecs.base import Codec
 from mas.lab.infra.datastore import DatastoreSpec
+from mas.library.standard.lib.atomic_write import write_atomic
 from mas.runtime.registry import import_late
 from mas.runtime.trace_io import open_trace
 
@@ -141,6 +142,9 @@ class OtlpOtelCodec(Codec):
                 dry_run=bool(opts.get("dry_run", False)),
                 batch_size=int(opts.get("batch_size", 200)),
             )
+        if result["status"] == "error":
+            # a refusing or unreachable collector must not look like a delivered push
+            raise RuntimeError(f"OtlpOtelCodec: the collector at {endpoint} did not take the spans: {result['detail']}")
         logger.info("OtlpOtelCodec: %s (%s)", result["detail"], result["status"])
 
     def decode(self, **_: Any) -> Any:
@@ -204,12 +208,68 @@ class ClickHouseOtelCodec(Codec):
         return fetch_spans(conn, str(key), by=by, app_name=app_name, table=table, password=conn["password"])
 
 
+def _inside(store_path: Any, filename: Any) -> Path:
+    """``store_path / filename``, refused (ValueError) when it is not a plain path inside the store."""
+    base = Path(store_path).resolve()
+    if not isinstance(filename, str) or not filename or "\x00" in filename:
+        raise ValueError(f"filename must be a non-empty name inside the store, got {filename!r}")
+    target = (base / filename).resolve()
+    if Path(filename).is_absolute() or target == base or base not in target.parents:
+        raise ValueError(f"filename {filename!r} is outside the store {str(base)!r}")
+    return target
+
+
+def _write_jsonl_atomic(out: Path, artifact: Any) -> None:
+    """Write a list as JSONL (or copy a file) to a temp file beside ``out``, then replace ``out``.
+
+    The artifact is checked and serialized first, so a refused or failed encode leaves the earlier file as it was.
+    """
+    if isinstance(artifact, list):
+        text, source = "".join(json.dumps(item) + "\n" for item in artifact), None
+    elif isinstance(artifact, (str, Path)):
+        text, source = None, artifact
+    else:
+        raise TypeError(f"expected list[dict] or Path, got {type(artifact)!r}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    write_atomic(out, text=text, copy_from=source)
+
+
 # ---------------------------------------------------------------------------
 # ("otel_traces", "filesystem")  — encode + decode
 # ---------------------------------------------------------------------------
 
 
-class FilesystemOtelCodec(Codec):
+class _FilesystemJsonlCodec(Codec):
+    """Write/read JSONL on the local filesystem: the part the two filesystem codecs share.
+
+    The ``store`` spec must have ``type: filesystem`` and ``path`` pointing to a directory. Individual files are
+    named via ``opts.filename`` (``default_filename`` when absent). A subclass names the artifact it holds and may
+    change how a file is opened for reading.
+    """
+
+    store_type: str = "filesystem"
+    default_filename: str = ""
+
+    def _open(self, path: Path) -> Any:
+        return open(path)
+
+    def encode(self, artifact: Any, **opts: Any) -> None:
+        out = _inside(self.store.path, opts.get("filename", self.default_filename))
+        try:
+            _write_jsonl_atomic(out, artifact)
+        except TypeError as exc:
+            raise TypeError(f"{type(self).__name__}.encode: {exc}") from None
+        logger.info("%s: stored %s → %s", type(self).__name__, self.artifact_kind, out)
+
+    def decode(self, **opts: Any) -> list[dict[str, Any]]:
+        path = _inside(self.store.path, opts.get("filename", self.default_filename))
+        if not path.exists():
+            raise FileNotFoundError(f"{type(self).__name__}: file not found: {path}")
+        with self._open(path) as fh:
+            return [json.loads(line) for line in fh if line.strip()]
+
+
+class FilesystemOtelCodec(_FilesystemJsonlCodec):
     """Write/read OTel spans as JSONL on the local filesystem.
 
     The ``store`` spec must have ``type: filesystem`` and ``path`` pointing to
@@ -221,34 +281,7 @@ class FilesystemOtelCodec(Codec):
     """
 
     artifact_kind: str = "otel_traces"
-    store_type: str = "filesystem"
-
-    def encode(self, artifact: Any, **opts: Any) -> None:
-        filename: str = opts.get("filename", "otel_spans.jsonl")
-        base = Path(self.store.path)
-        base.mkdir(parents=True, exist_ok=True)
-        out = base / filename
-
-        if isinstance(artifact, (str, Path)):
-            import shutil
-
-            shutil.copy2(artifact, out)
-            logger.info("FilesystemOtelCodec: copied %s → %s", artifact, out)
-        elif isinstance(artifact, list):
-            with open(out, "w") as fh:
-                for item in artifact:
-                    fh.write(json.dumps(item) + "\n")
-            logger.info("FilesystemOtelCodec: wrote %d spans → %s", len(artifact), out)
-        else:
-            raise TypeError(f"FilesystemOtelCodec.encode: expected list[dict] or Path, got {type(artifact)!r}")
-
-    def decode(self, **opts: Any) -> list[dict[str, Any]]:
-        filename: str = opts.get("filename", "otel_spans.jsonl")
-        path = Path(self.store.path) / filename
-        if not path.exists():
-            raise FileNotFoundError(f"FilesystemOtelCodec: file not found: {path}")
-        with open(path) as fh:
-            return [json.loads(line) for line in fh if line.strip()]
+    default_filename: str = "otel_spans.jsonl"
 
 
 # ---------------------------------------------------------------------------
@@ -256,7 +289,7 @@ class FilesystemOtelCodec(Codec):
 # ---------------------------------------------------------------------------
 
 
-class FilesystemEventsCodec(Codec):
+class FilesystemEventsCodec(_FilesystemJsonlCodec):
     """Write/read raw events (``events.jsonl`` format) on the local filesystem.
 
     Extra ``opts``::
@@ -265,31 +298,7 @@ class FilesystemEventsCodec(Codec):
     """
 
     artifact_kind: str = "events"
-    store_type: str = "filesystem"
+    default_filename: str = "events.jsonl"
 
-    def encode(self, artifact: Any, **opts: Any) -> None:
-        filename: str = opts.get("filename", "events.jsonl")
-        base = Path(self.store.path)
-        base.mkdir(parents=True, exist_ok=True)
-        out = base / filename
-
-        if isinstance(artifact, (str, Path)):
-            import shutil
-
-            shutil.copy2(artifact, out)
-            logger.info("FilesystemEventsCodec: copied %s → %s", artifact, out)
-        elif isinstance(artifact, list):
-            with open(out, "w") as fh:
-                for item in artifact:
-                    fh.write(json.dumps(item) + "\n")
-            logger.info("FilesystemEventsCodec: wrote %d events → %s", len(artifact), out)
-        else:
-            raise TypeError(f"FilesystemEventsCodec.encode: expected list[dict] or Path, got {type(artifact)!r}")
-
-    def decode(self, **opts: Any) -> list[dict[str, Any]]:
-        filename: str = opts.get("filename", "events.jsonl")
-        path = Path(self.store.path) / filename
-        if not path.exists():
-            raise FileNotFoundError(f"FilesystemEventsCodec: file not found: {path}")
-        with open_trace(path) as fh:
-            return [json.loads(line) for line in fh if line.strip()]
+    def _open(self, path: Path) -> Any:
+        return open_trace(path)  # a trace may be compressed

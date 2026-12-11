@@ -197,7 +197,17 @@ class Hoards(Good):
 
 
 class NoGuard(FileSecretStore):
-    """The file store as it is: it trusts that a ref is a name."""
+    """The file store without its name check: it trusts that a ref is a name."""
+
+    def _open(self, ref, *, read):
+        from mas.library.standard.plugins.secrets import file_store
+
+        real = file_store._NAME_RE
+        file_store._NAME_RE = re.compile(r"(?s).*")
+        try:
+            return super()._open(ref, read=read)
+        finally:
+            file_store._NAME_RE = real
 
 
 def verdict(cls: type, inv_id: str) -> str:
@@ -253,14 +263,6 @@ def test_good_is_checked_through_a_lambda() -> None:
     assert {i: v for i, _, v, _ in rows} == dict.fromkeys(INVARIANTS, "ok")
 
 
-FINDINGS = {
-    ("file", "SS-09"): (
-        "FileSecretStore joins ref.name to its directory without checking the name: a ref built past SecretRef's own "
-        "check ('../outside', an absolute path, 'keyed/../../x') is served from outside the store"
-    ),
-}
-
-
 def _registered() -> list[str]:
     return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "secret_store")
 
@@ -268,8 +270,7 @@ def _registered() -> list[str]:
 def _cases():
     for name in _registered():
         for inv_id in INVARIANTS:
-            mark = [pytest.mark.xfail(strict=True, reason=FINDINGS[name, inv_id])] if (name, inv_id) in FINDINGS else []
-            yield pytest.param(name, inv_id, marks=mark, id=f"{name}-{inv_id}")
+            yield pytest.param(name, inv_id, id=f"{name}-{inv_id}")
 
 
 @pytest.mark.parametrize(("name", "inv_id"), list(_cases()))

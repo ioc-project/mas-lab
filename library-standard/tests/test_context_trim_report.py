@@ -78,3 +78,16 @@ async def test_a_newest_message_that_alone_does_not_fit_fails_the_call_in_every_
         ctx = AutoCtxAssembler(last_user_text=huge, committed_messages=[])
         with pytest.raises(ContextTrimmedError, match="alone.*return less from the tool"):
             await assemble_llm_messages(ctx, manifest=_manifest(**params), resolved_model="m")
+
+
+async def test_the_summarizing_manager_trims_the_turns_it_keeps_to_the_token_budget() -> None:
+    # Kills: recent turns returned over the token budget with nothing said.
+    from mas.library.standard.plugins.context.conversation import SummarizingConversation
+    from mas.runtime.engine.llm_output_limits import estimate_prompt_tokens
+
+    history = _history(12)
+    manager = SummarizingConversation(keep_turns=6)
+    budget = estimate_prompt_tokens(history) // 4
+    kept = await manager.manage_history(history, budget)
+    assert kept and estimate_prompt_tokens(kept) <= budget
+    assert kept == history[len(history) - len(kept) :]

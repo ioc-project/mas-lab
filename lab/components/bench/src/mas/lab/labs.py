@@ -1,12 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
 
-from __future__ import annotations
-
-import logging
-
-logger = logging.getLogger(__name__)
-
 """High-level object model for navigating lab experiments and their results.
 
 Provides ``Lab → Experiment → Scenario → Run`` navigation with artifact
@@ -42,13 +36,14 @@ Example::
     tidy = exp.collect_dataframe('metrics.json', flatten='session')
 """
 
+from __future__ import annotations
+
 import json
-import re
+import logging
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional, Union
+from typing import Any, Dict, Iterator, List, Optional, Union
 
 import pandas as pd
-
 from mas.lab.benchmark.results import (
     ExperimentResults,
     ItemView,
@@ -56,7 +51,10 @@ from mas.lab.benchmark.results import (
     ScenarioView,
 )
 
+logger = logging.getLogger(__name__)
+
 # ── Palette ──────────────────────────────────────────────────────────────────
+
 
 class Palette:
     """Auto-assigning color palette — maps string keys to hex colors.
@@ -73,8 +71,16 @@ class Palette:
     """
 
     _COLORS = [
-        "#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd",
-        "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf",
+        "#1f77b4",
+        "#ff7f0e",
+        "#2ca02c",
+        "#d62728",
+        "#9467bd",
+        "#8c564b",
+        "#e377c2",
+        "#7f7f7f",
+        "#bcbd22",
+        "#17becf",
     ]
 
     def __init__(self) -> None:
@@ -108,9 +114,11 @@ class Palette:
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 
+
 def _load_experiment_yaml(yaml_path: Path) -> Dict[str, Any]:
     """Load experiment YAML without triggering the full MASExperimentConfig machinery."""
     import yaml
+
     with open(yaml_path) as f:
         raw = yaml.safe_load(f) or {}
     # Top-level key is either "experiment:" or bare dict
@@ -118,6 +126,7 @@ def _load_experiment_yaml(yaml_path: Path) -> Dict[str, Any]:
 
 
 # ── Artifact types ────────────────────────────────────────────────────────────
+
 
 class DataFrameArtifact:
     """A parquet or CSV file that loads as a :class:`~pandas.DataFrame`.
@@ -164,7 +173,9 @@ class PlotFile:
 
     def display(self, width: int = 900) -> None:
         """Render inline in a Jupyter notebook."""
-        from IPython.display import display as _display, Image, SVG, HTML
+        from IPython.display import HTML, SVG, Image
+        from IPython.display import display as _display
+
         if self.format == "svg":
             _display(SVG(filename=str(self.path)))
         elif self.format == "html":
@@ -177,6 +188,7 @@ class PlotFile:
 
 
 # ── QuerySet ─────────────────────────────────────────────────────────────────
+
 
 class QuerySet:
     """Fluent collection of :class:`Run` objects.
@@ -198,9 +210,7 @@ class QuerySet:
 
     def one(self) -> "Run":
         if len(self._runs) != 1:
-            raise ValueError(
-                f"QuerySet.one() expected exactly 1 run, got {len(self._runs)}"
-            )
+            raise ValueError(f"QuerySet.one() expected exactly 1 run, got {len(self._runs)}")
         return self._runs[0]
 
     def first(self) -> Optional["Run"]:
@@ -233,6 +243,7 @@ class QuerySet:
 
 
 # ── Run ───────────────────────────────────────────────────────────────────────
+
 
 class Run:
     """One agent execution (wraps :class:`~mas.lab.benchmark.results.RunView`).
@@ -287,12 +298,13 @@ class Run:
             return {}
         try:
             from mas.lab.paths import trace_cache
+
             cache_hash = run_ref.read_text(encoding="utf-8").strip()
             result_path = trace_cache() / cache_hash / "result.json"
             if result_path.exists():
                 return json.loads(result_path.read_text(encoding="utf-8"))
         except Exception:
-            logger.debug('suppressed', exc_info=True)
+            logger.debug("suppressed", exc_info=True)
         return {}
 
     def artifacts(
@@ -312,10 +324,7 @@ class Run:
         if name is not None:
             matches = [a for a in arts if a.name == name]
             if not matches:
-                raise KeyError(
-                    f"No artifact {name!r} in run {self.run_id!r} "
-                    f"(available: {[a.name for a in arts]})"
-                )
+                raise KeyError(f"No artifact {name!r} in run {self.run_id!r} (available: {[a.name for a in arts]})")
             return matches[0]
         return arts
 
@@ -324,6 +333,7 @@ class Run:
 
 
 # ── Scenario ──────────────────────────────────────────────────────────────────
+
 
 class Scenario:
     """One scenario (configuration variant) inside an experiment.
@@ -362,12 +372,14 @@ class Scenario:
             for rv in item.runs:
                 ri = rv.load_json("run_info.json")
                 if ri:
-                    tests.append({
-                        "item_id": item.item_id,
-                        "run_id": rv.run_id,
-                        "input": ri.get("input") or ri.get("user_prompt", ""),
-                        "model": ri.get("model", ""),
-                    })
+                    tests.append(
+                        {
+                            "item_id": item.item_id,
+                            "run_id": rv.run_id,
+                            "input": ri.get("input") or ri.get("user_prompt", ""),
+                            "model": ri.get("model", ""),
+                        }
+                    )
                     break  # one representative per item
         return tests
 
@@ -376,6 +388,7 @@ class Scenario:
 
 
 # ── Experiment ────────────────────────────────────────────────────────────────
+
 
 class Experiment:
     """One experiment configuration and results.
@@ -499,10 +512,7 @@ class Experiment:
         if name is not None:
             matches = [a for a in arts if a.name == name]
             if not matches:
-                raise KeyError(
-                    f"No artifact {name!r} in {self.name!r} (available: "
-                    f"{[a.name for a in arts]})"
-                )
+                raise KeyError(f"No artifact {name!r} in {self.name!r} (available: {[a.name for a in arts]})")
             return matches[0]
         return arts
 
@@ -520,17 +530,14 @@ class Experiment:
     def __repr__(self) -> str:
         try:
             n_scenarios = len(self.results.scenarios)
-            n_runs = sum(
-                len(item.runs)
-                for sc in self.results.scenarios
-                for item in sc.items
-            )
+            n_runs = sum(len(item.runs) for sc in self.results.scenarios for item in sc.items)
             return f"Experiment(name={self.name!r}, scenarios={n_scenarios}, runs={n_runs})"
         except Exception:
             return f"Experiment(name={self.name!r})"
 
 
 # ── Lab ───────────────────────────────────────────────────────────────────────
+
 
 class Lab:
     """Top-level access point for a ``.lab`` directory.
@@ -586,7 +593,7 @@ class Lab:
                     for sc in exp.scenarios:
                         _ = p[sc.name]  # trigger assignment
             except Exception:
-                logger.debug('suppressed', exc_info=True)
+                logger.debug("suppressed", exc_info=True)
             self._palette = p
         return self._palette
 
@@ -613,20 +620,14 @@ class Lab:
         if len(prefix_matches) == 1:
             return Experiment(prefix_matches[0])
         if len(prefix_matches) > 1:
-            raise KeyError(
-                f"Ambiguous prefix {name!r}: matches "
-                f"{[p.parent.name for p in prefix_matches]}"
-            )
+            raise KeyError(f"Ambiguous prefix {name!r}: matches {[p.parent.name for p in prefix_matches]}")
 
         # 3. substring
         sub_matches = [p for p in candidates if name in p.parent.name]
         if len(sub_matches) == 1:
             return Experiment(sub_matches[0])
         if len(sub_matches) > 1:
-            raise KeyError(
-                f"Ambiguous name {name!r}: matches "
-                f"{[p.parent.name for p in sub_matches]}"
-            )
+            raise KeyError(f"Ambiguous name {name!r}: matches {[p.parent.name for p in sub_matches]}")
 
         raise KeyError(f"No experiment matching {name!r} under {self.path}")
 
@@ -636,14 +637,14 @@ class Lab:
 
     def _discover_experiment_yamls(self) -> List[Path]:
         """Discover experiment manifests anywhere under the lab (explicit ``experiment:`` key)."""
-        from mas.lab.controller.lab_registry import _DISCOVERY_SKIP_DIRS, _iter_library_yaml
         from mas.ctl.validate.schemas import declared_kind
+        from mas.lab.controller.lab_registry import _DISCOVERY_SKIP_DIRS, _iter_library_yaml
         from mas.runtime.spec.source import load_yaml_file
 
         yamls: List[Path] = []
         for path in _iter_library_yaml(self.path):
             rel_parts = path.relative_to(self.path).parts
-            if _DISCOVERY_SKIP_DIRS.intersection(rel_parts):
+            if _DISCOVERY_SKIP_DIRS.intersection(rel_parts) or any(p.startswith(".") for p in rel_parts):
                 continue
             try:
                 doc = load_yaml_file(path)
@@ -663,7 +664,7 @@ class Lab:
 
 # ── artifact collection ───────────────────────────────────────────────────────
 
-_DF_SUFFIXES  = {".parquet", ".csv"}
+_DF_SUFFIXES = {".parquet", ".csv"}
 _PLOT_SUFFIXES = {".png", ".svg", ".html"}
 
 

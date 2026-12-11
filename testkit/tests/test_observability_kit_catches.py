@@ -347,22 +347,9 @@ class TestGoodConformance(ObservabilityConformance):
     plugin_class = Good
 
 
-# Registered plugins that break an invariant: a finding, kept visible, never weakened away.
-KNOWN = {
-    (
-        "native",
-        "OB-07",
-    ): "a failing emitter makes on_transition raise before the other emitters and the stream get the record",
-    (
-        "native",
-        "OB-11",
-    ): "a record holding a non-string dict key or a cycle is handed to the emitters, which cannot write it",
-}
-
-
 def _otel_sink(tmp_path_factory: pytest.TempPathFactory):
     """The OpenTelemetry sink of library-telemetry, on a spans file and, when asked, a collector."""
-    pytest.importorskip("opentelemetry.sdk")
+    import opentelemetry.sdk  # noqa: F401  (installed by `task install-dev`; missing is an error)
     from mas.library.standard.lib.observability.native.transform import TransformContext
     from mas.library.telemetry.plugins.otel_plugin import create_otel_plugin
 
@@ -384,28 +371,20 @@ def _registered() -> list[str]:
 
 @pytest.mark.parametrize("inv_id", list(INVARIANTS))
 @pytest.mark.parametrize("name", _registered())
-def test_registered_sink_holds(name: str, inv_id: str, request: pytest.FixtureRequest) -> None:
-    if (name, inv_id) in KNOWN:
-        request.applymarker(pytest.mark.xfail(strict=True, reason=KNOWN[(name, inv_id)]))
+def test_registered_sink_holds(name: str, inv_id: str) -> None:
     cls = get_registry().resolve_by_type("observability", name).load_class()
     (row,) = run_invariants(ObservabilitySubject(cls, name), [inv_id])
     assert row[2] in ("ok", "skip"), f"{inv_id}: {row[3]}"
 
 
 # The OpenTelemetry sink is not in the registry (it needs the telemetry library); it is held to the same invariants.
-KNOWN_OTEL: dict[str, str] = {}
-
-
 @pytest.mark.parametrize("inv_id", list(INVARIANTS))
 def test_otel_sink_holds(
     inv_id: str,
     tmp_path_factory: pytest.TempPathFactory,
-    request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_TIMEOUT", "1")  # the exporter's own deadline: a dead collector is short
-    if inv_id in KNOWN_OTEL:
-        request.applymarker(pytest.mark.xfail(strict=True, reason=KNOWN_OTEL[inv_id]))
     make = _otel_sink(tmp_path_factory)
     sub = ObservabilitySubject(make, "otel", make_exporting=make)
     (row,) = run_invariants(sub, [inv_id])

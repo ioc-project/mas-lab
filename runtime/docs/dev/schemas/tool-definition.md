@@ -49,7 +49,7 @@ class AddTool(ToolContract):
 | `Input` (nested `BaseModel`) or `get_parameters_schema()` | no | Parameter schema (the nested model is the recommended style; overriding `get_parameters_schema()` with hand-written JSON Schema is the legacy style) |
 | `execute(**kwargs)` | yes | Synchronous implementation; returns a `dict` |
 | `is_idempotent()`, `is_read_only()`, `is_destructive()`, `is_open_world()` | no | Hints for retry and governance; `None` means unspecified |
-| `get_timeout_seconds()` | no | Per-tool default timeout |
+| `get_timeout_seconds()` | no | Per-tool timeout in seconds. The engine cancels a call past it (the `kind: Tool` `timeout_seconds` wins when both are set) |
 | `get_output_schema()`, `get_title()`, `get_semantics()` | no | Optional advertise extras |
 
 Tools that serve several call names override `list_tools()` and `call_tool()` directly.

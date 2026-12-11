@@ -60,7 +60,7 @@ def ensure_inside(root: Path, target: Path) -> Path:
 
 
 def is_hidden_under(root: Path, target: Path) -> bool:
-    """True when any relative part is a dot-directory (staging leftovers, ``.git``)."""
+    """True when any relative part is a dot-directory (staging leftovers, tool caches)."""
     try:
         rel = target.resolve().relative_to(root.resolve())
     except ValueError:

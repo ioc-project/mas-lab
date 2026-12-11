@@ -1,2 +1,0 @@
-- {kind: observability, plugin: native, invariant: OB-07, reason: "a failing emitter makes on_transition raise before the other emitters and the stream get the record"}
-- {kind: observability, plugin: native, invariant: OB-11, reason: "a record holding a non-string dict key or a cycle is handed to the emitters, which cannot write it"}

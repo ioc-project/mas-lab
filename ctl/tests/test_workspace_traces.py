@@ -19,12 +19,37 @@ def _workspace(tmp_path, text: str):
 
 
 def test_default_is_zstd(tmp_path):
-    assert _workspace(tmp_path, "paths: {}\n").traces == {"compression": "zstd", "level": 3}
+    assert _workspace(tmp_path, "paths: {}\n").traces == {"compression": "zstd", "level": 3, "max_bytes": None}
 
 
 def test_config_chooses_plain_or_a_level(tmp_path):
     assert _workspace(tmp_path, "traces: {compression: none}\n").traces["compression"] == "none"
     assert _workspace(tmp_path, "traces: {level: 9}\n").traces["level"] == 9
+
+
+def test_max_bytes_is_a_positive_integer_or_unset(tmp_path):
+    assert _workspace(tmp_path, "traces: {max_bytes: 5000}\n").traces["max_bytes"] == 5000
+    for bad in ("0", "-1", "big", "true", "1.5"):
+        with pytest.raises(ValueError, match="max_bytes"):
+            _ = _workspace(tmp_path, f"traces: {{max_bytes: {bad}}}\n").traces
+
+
+def test_max_bytes_reaches_the_native_sink_and_truncates_the_trace(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "config.yaml").write_text("traces: {max_bytes: 2000, compression: none}\n", encoding="utf-8")
+    binding = obs_config_to_binding(ObservabilityConfig(enabled=True, plugins=["native"]))
+    assert binding.plugin_configs["native"]["max_bytes"] == 2000
+
+    from mas.library.standard.plugins.observability.native_plugin import NativeObservabilityPlugin
+    from mas.runtime.trace_io import load_events
+
+    plugin = NativeObservabilityPlugin.from_binding(binding, base_dir=tmp_path, agent_id="a")
+    for i in range(100):
+        plugin._fanout.emit({"kind": "tool_call_end", "tool_name": "t", "i": i, "pad": "x" * 100})
+    plugin.close()
+    records = load_events(tmp_path / "traces" / "events.jsonl")
+    assert records[-1]["kind"] == "trace_truncated" and records[-1]["reason"] == "trace_max_bytes"
+    assert len(records) < 100
 
 
 def test_unknown_compression_is_refused(tmp_path):

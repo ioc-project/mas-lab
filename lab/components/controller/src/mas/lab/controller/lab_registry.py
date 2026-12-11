@@ -122,7 +122,7 @@ def _iter_lab_dirs(search: Path):
 _YAML_SUFFIXES = frozenset({".yaml", ".yml"})
 """Directories that group manifests by role (path convention — filenames are free)."""
 _TYPED_DIRS = frozenset({"datasets", "overlays", "flavours", "infra", "apps"})
-_DISCOVERY_SKIP_DIRS = _TYPED_DIRS | {".git", "node_modules", "__pycache__", ".cache"}
+_DISCOVERY_SKIP_DIRS = _TYPED_DIRS | {"node_modules", "__pycache__", ".cache"}
 
 _MAS_MANIFEST_NAMES = ("mas.yaml", "mas-bench.yaml")
 
@@ -150,7 +150,7 @@ def _iter_manifest_files(lib_dir: Path, expected_kind: str, *, parent_dir: str |
         if parent_dir is not None:
             if parent_dir not in rel_parts:
                 continue
-        elif _DISCOVERY_SKIP_DIRS.intersection(rel_parts):
+        elif _DISCOVERY_SKIP_DIRS.intersection(rel_parts) or any(p.startswith(".") for p in rel_parts):
             continue
         try:
             doc = load_yaml_file(path)

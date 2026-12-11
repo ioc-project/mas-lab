@@ -217,25 +217,7 @@ def test_registered_generator_holds(name: str) -> None:
 
 
 # A design with the right keys and the wrong types is a user error the host reports as a ValueError at config load.
-# These generators let it through validate_params and fail in generate with a TypeError or AttributeError.
-MALFORMED_ESCAPES = {"coupled", "one_factor"}
-
-
-@pytest.mark.parametrize(
-    "name",
-    [
-        pytest.param(
-            n,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="FINDING: a malformed design (wrong types) passes validate_params and fails in generate with a TypeError, not a ValueError",  # noqa: E501
-            ),
-        )
-        if n in MALFORMED_ESCAPES
-        else n
-        for n in _registered()
-    ],
-)
+@pytest.mark.parametrize("name", _registered())
 def test_registered_generator_refuses_a_malformed_design(name: str) -> None:
     subject = _subject(name, bad_designs=REGISTERED[name].get("malformed", []))
     (row,) = run_invariants(subject, ["SG-07"])

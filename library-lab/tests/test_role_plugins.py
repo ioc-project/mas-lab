@@ -282,3 +282,35 @@ def test_executor_gives_the_runner_one_deadline_and_ignores_a_stale_thread() -> 
         assert gone.status == "error"
     finally:
         native.RUNNER_GRACE_S = 5.0
+
+
+def test_retrier_caps_the_wait_and_refuses_a_non_finite_backoff() -> None:
+    retrier = _retrier(max_attempts=3, backoff_s=1)
+    huge = retrier.decide([AttemptRecord("error", "HTTP 429 retry-after: 99999999999")])
+    assert huge.retry and huge.delay_s == 24 * 3600.0
+    for bad in (float("nan"), float("inf"), -float("inf")):
+        with pytest.raises(ValueError):
+            NativeRetrier().validate_params({"backoff_s": bad})
+
+
+def test_executor_gives_text_for_an_empty_content_and_a_reason_for_a_bare_exception() -> None:
+    plugin = NativeExecutor()
+    none = asyncio.run(plugin.attempt(lambda _d: {"status": "ok", "content": None}))
+    assert none.output == ""
+
+    def bare(_d: float) -> dict:
+        raise RuntimeError()
+
+    assert asyncio.run(plugin.attempt(bare)).error == "RuntimeError"
+
+
+def test_generators_refuse_designs_of_the_wrong_types_with_a_value_error() -> None:
+    for gen, bad in (
+        (CoupledGenerator, {"couplings": 5}),
+        (CoupledGenerator, {"couplings": ["s1"]}),
+        (CoupledGenerator, {"couplings": [{"scenario": "s1", "items": 7}]}),
+        (OneFactorGenerator, {"vary": {"axis": "item", "values": 5}}),
+        (OneFactorGenerator, {"vary": {"axis": "scenario", "values": ["s1"]}, "pin_items": 3}),
+    ):
+        with pytest.raises(ValueError):
+            gen().validate_params(bad)

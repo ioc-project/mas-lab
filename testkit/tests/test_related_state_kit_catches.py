@@ -13,10 +13,8 @@ from pathlib import Path
 
 import pytest
 from mas.library.standard.plugins.related_state.copy_dir import CopyDirRelatedState
-from mas.library.standard.plugins.related_state.git_worktree import GitWorktreeRelatedState
 from mas.runtime import hostenv
 from mas.runtime.boundary.related_state import RelatedStateRef
-from mas.testkit.certify import known_findings
 from mas.testkit.contracts.related_state import (
     INVARIANTS,
     RelatedStateConformance,
@@ -364,26 +362,8 @@ class TestGoodConformance(RelatedStateConformance):
 # ---- the registered plugins ----------------------------------------------------------------------------------------
 
 
-def _git_plain_dir() -> GitWorktreeRelatedState:
-    return GitWorktreeRelatedState(Path(tempfile.mkdtemp(prefix="mas-kit-rs-")) / "ws")
-
-
 REGISTERED = {
     "copy_dir": lambda: subject_for(CopyDirRelatedState, "copy_dir", {}).make(),
-    "git_worktree": lambda: subject_for(GitWorktreeRelatedState, "git_worktree", {}).make(),
-}
-
-# What a registered plugin does that breaks an invariant: reported, not hidden.
-FINDINGS: dict[str, dict[str, str]] = {}
-for (_kind, _plugin, _inv), _why in known_findings().items():
-    if _kind == "related_state":
-        FINDINGS.setdefault(_plugin, {})[_inv] = _why
-# git_worktree over a folder that is not a git repository falls back to a content hash and its restore does nothing.
-NOT_A_REPO = {
-    "RL-02": "restore is a no-op without git: the workspace is not put back",
-    "RL-05": "restore is a no-op without git: the workspace is not put back",
-    "RL-06": "restore is a no-op without git: the workspace is not put back",
-    "RL-09": "restore is a no-op without git: the workspace is not put back",
 }
 
 
@@ -396,29 +376,5 @@ def test_every_registered_plugin_is_covered() -> None:
 
 @pytest.mark.parametrize("name", sorted(REGISTERED))
 def test_registered_plugin_holds(name: str) -> None:
-    known = FINDINGS.get(name, {})
     rows = run_invariants(subject_for(type(REGISTERED[name]()), name, {}))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip") and i not in known] == []
-
-
-@pytest.mark.parametrize(
-    ("name", "make", "inv_id", "why"),
-    [
-        pytest.param(n, REGISTERED[n], i, why, marks=pytest.mark.xfail(strict=True, reason=f"FINDING: {why}"))
-        for n, found in FINDINGS.items()
-        for i, why in found.items()
-    ]
-    + [
-        pytest.param(
-            "git_worktree (not a repository)",
-            _git_plain_dir,
-            i,
-            why,
-            marks=pytest.mark.xfail(strict=True, reason=f"FINDING: {why}"),
-        )
-        for i, why in NOT_A_REPO.items()
-    ],
-)
-def test_registered_plugin_finding(name: str, make, inv_id: str, why: str) -> None:
-    (row,) = run_invariants(RelatedStateSubject(make, name), [inv_id])
-    assert row[2] == "ok", row[3]
+    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []

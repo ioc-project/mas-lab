@@ -4,12 +4,20 @@
 
 from __future__ import annotations
 
+import time
+from typing import Any
+
+from mas.library.standard.lib.limits import number_limit
 from mas.runtime.boundary.gov.policy import EgressIntentView
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.state.accounting import ACCOUNTING_MAP
 
 PLUGIN_ID = "budget"
+
+
+def _limit(name: str, raw: object) -> float | None:
+    return number_limit("budget", name, raw, allow_zero=True)
 
 
 def _ceiling(name: str, raw: object) -> int | None:
@@ -24,15 +32,28 @@ _RESPOND_TEXT = {
     "LLM_CALL": "Budget exceeded: max LLM calls reached.",
     "TOOL_CALL": "Budget exceeded: max tool calls reached.",
 }
+_RESPOND_TEXT_USAGE = "Budget exceeded: max tokens or cost reached."
+_RESPOND_INTERNAL_USAGE = "LLM budget exceeded (max_tokens or max_cost_usd)"
+_RESPOND_TEXT_SESSION = "Budget exceeded: session time limit reached."
+_RESPOND_INTERNAL_SESSION = "LLM call refused: session time limit reached (max_session_s)"
+# The typed reason of a session that ran out of time: it opens the governance decision's reason.
+SESSION_DEADLINE = "session-limit:time"
 _RESPOND_INTERNAL_TEXT = "LLM call budget exceeded (spec.budget.max_llm_calls)"
 
 
 class BudgetPlugin:
-    """Stop a run once it has issued ``max_llm_calls`` LLM calls or ``max_tool_calls`` tool calls.
+    """Stop a run once it has issued ``max_llm_calls`` LLM calls or ``max_tool_calls`` tool calls, or used
+    ``max_tokens`` tokens or ``max_cost_usd`` dollars, or once the session has run ``max_session_s`` seconds.
 
-    A field left unset has no limit. Counts come from the kernel accounting map; the plugin keeps
-    none. A call already counted (the same operation and correlation id, judged again after a human
-    approval) passes. The plugin passes every other operation.
+    A field left unset has no limit. Tokens and cost are what the model calls reported so far (the kernel
+    adds them when a reply is accepted), so the call that crosses the limit completes and the next LLM
+    call is the one refused. The cost counts calls whose model has a known price; once a call of an
+    unknown price has run, a ``max_cost_usd`` limit cannot be checked and refuses the next call.
+    The session clock starts when the plugin is built (the session's governance is built at its start;
+    a run restored from a checkpoint starts a new clock) and is read at each LLM or tool call: a call in
+    flight is not interrupted, every later one is refused with a reason that starts ``session-limit:time``.
+    Counts come from the kernel accounting map; the plugin keeps none. A call already counted (the same
+    operation and correlation id, judged again after a human approval) passes. The plugin passes every other operation.
 
     ``on_exceeded`` says what the run does at the ceiling. ``terminate`` (default) ends the run with
     the reason ``budget exceeded: N of M ... used``. ``respond`` is what the Agent ``spec.budget``
@@ -47,10 +68,18 @@ class BudgetPlugin:
         self,
         max_llm_calls: int | None = None,
         max_tool_calls: int | None = None,
+        max_tokens: int | None = None,
+        max_cost_usd: float | None = None,
+        max_session_s: float | None = None,
         on_exceeded: str = "terminate",
     ) -> None:
         self.max_llm_calls = _ceiling("max_llm_calls", max_llm_calls)
         self.max_tool_calls = _ceiling("max_tool_calls", max_tool_calls)
+        self.max_tokens = _ceiling("max_tokens", max_tokens)
+        self.max_cost_usd = _limit("max_cost_usd", max_cost_usd)
+        self.max_session_s = _limit("max_session_s", max_session_s)
+        self._clock = time.monotonic  # replaced by tests
+        self._started = self._clock()
         if on_exceeded not in {"terminate", "respond"}:
             raise ValueError(f"budget.on_exceeded must be 'terminate' or 'respond', got {on_exceeded!r}")
         self.on_exceeded = on_exceeded
@@ -62,21 +91,55 @@ class BudgetPlugin:
             return self.max_tool_calls, "tool calls"
         return None
 
+    def _usage_refusal(self, accounting: Any, agent: str) -> str | None:
+        """The reason tokens or cost used so far are over their limit, or ``None``. Holds no value of the call."""
+        if self.max_tokens is not None:
+            used = int(accounting.usage.get((agent, "total_tokens"), 0))
+            if used >= self.max_tokens:
+                return f"budget exceeded: {used} of {self.max_tokens} tokens used"
+        if self.max_cost_usd is not None:
+            unpriced = int(accounting.usage.get((agent, "unpriced_calls"), 0))
+            if unpriced:
+                return (
+                    f"budget cannot check max_cost_usd: {unpriced} LLM calls had no known price "
+                    "(set the model pricing, or drop max_cost_usd)"
+                )
+            spent = float(accounting.usage.get((agent, "cost_usd"), 0))
+            if spent >= self.max_cost_usd:
+                return f"budget exceeded: ${spent:.4f} of ${self.max_cost_usd:.4f} used"
+        return None
+
+    def _session_over(self) -> bool:
+        return self.max_session_s is not None and self._clock() - self._started >= self.max_session_s
+
     def admission_refusal(
         self, op: str, cid: int | None, *, config: KernelConfig, internal: bool = False
     ) -> str | None:
         """The reason one more call of *op* is over the ceiling, or ``None``. A call counted under *cid* is not."""
         slot = self._cap(op)
-        if slot is None or slot[0] is None:
+        if slot is None:
             return None
-        cap, label = slot
         accounting = config.state.view(ACCOUNTING_MAP)
         if cid is not None and (op, cid) in accounting.seen:
+            return None
+        respond = self.on_exceeded == "respond"
+        if self._session_over():
+            if respond:
+                return _RESPOND_INTERNAL_SESSION if internal else _RESPOND_TEXT_SESSION
+            return f"{SESSION_DEADLINE}: the session reached its time limit of {self.max_session_s:g} s"
+        if op == "LLM_CALL" and (self.max_tokens is not None or self.max_cost_usd is not None):
+            over = self._usage_refusal(accounting, config.agent_id)
+            if over is not None:
+                if respond:
+                    return _RESPOND_INTERNAL_USAGE if internal else _RESPOND_TEXT_USAGE
+                return over
+        cap, label = slot
+        if cap is None:
             return None
         used = int(accounting.calls.get((config.agent_id, op), 0))
         if used < cap:
             return None
-        if self.on_exceeded == "respond":
+        if respond:
             return _RESPOND_INTERNAL_TEXT if internal else _RESPOND_TEXT[op]
         return f"budget exceeded: {used} of {cap} {label} used"
 

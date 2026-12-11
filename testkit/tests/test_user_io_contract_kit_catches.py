@@ -179,19 +179,10 @@ def _registered() -> list[str]:
     return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "user_io_contract")
 
 
-FINDINGS = {
-    ("registry", "UI-06"): (
-        "RegistryUserIOContract hands the registry the caller's metadata, and the registry copies it one level deep "
-        "(dict(metadata)): a list or map inside the metadata is shared with the caller, who can change it later"
-    ),
-}
-
-
 def _cases():
     for name in _registered():
         for inv_id in INVARIANTS:
-            mark = [pytest.mark.xfail(strict=True, reason=FINDINGS[name, inv_id])] if (name, inv_id) in FINDINGS else []
-            yield pytest.param(name, inv_id, marks=mark, id=f"{name}-{inv_id}")
+            yield pytest.param(name, inv_id, id=f"{name}-{inv_id}")
 
 
 @pytest.mark.parametrize(("name", "inv_id"), list(_cases()))

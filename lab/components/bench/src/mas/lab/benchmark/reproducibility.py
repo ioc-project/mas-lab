@@ -81,49 +81,17 @@ class ExperimentMetadata:
 
 
 def load_mas_lab_version() -> str:
-    """Load MAS-Lab version from __version__ or git HEAD."""
-    try:
-        from mas.lab import __version__
+    """The installed MAS Lab package version (``unknown`` when not installed)."""
+    from mas.lab.benchmark.cache.version import package_version
 
-        return __version__
-    except (ImportError, AttributeError):
-        logger.debug("suppressed", exc_info=True)
-
-    # Fallback: read git HEAD
-    try:
-        git_dir = Path(__file__).parent.parent.parent.parent.parent / ".git" / "HEAD"
-        if git_dir.exists():
-            ref = git_dir.read_text().strip()
-            if ref.startswith("ref:"):
-                ref_path = Path(__file__).parent.parent.parent.parent.parent / ".git" / ref.split()[-1]
-                if ref_path.exists():
-                    return ref_path.read_text().strip()[:8]
-    except Exception:
-        logger.debug("suppressed", exc_info=True)
-
-    return "unknown"
+    return package_version()
 
 
 def get_framework_commit() -> str:
-    """Get MAS Framework commit hash."""
-    try:
-        import subprocess
+    """The MAS Lab build hash: a short content hash of the installed mas.lab and mas.runtime source."""
+    from mas.lab.benchmark.cache.version import source_hash
 
-        from mas.runtime.secrets import child_env
-
-        result = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            env=child_env(),
-            cwd=Path(__file__).parent.parent.parent.parent,
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        if result.returncode == 0:
-            return result.stdout.strip()[:8]
-    except Exception:
-        logger.debug("suppressed", exc_info=True)
-    return "unknown"
+    return source_hash()
 
 
 class MetadataWriter:

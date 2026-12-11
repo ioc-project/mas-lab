@@ -240,7 +240,6 @@ def _seam_bind_agent(tmp_path: Path, spec: dict) -> tuple[Callable[[], object], 
 def _seam_workspace_config(tmp_path: Path, spec: dict) -> tuple[Callable[[], object], Path]:
     from mas.ctl.workspace.config import WorkspaceConfig
 
-    (tmp_path / ".git").mkdir()
     path = _write(tmp_path / "config.yaml", {"kind": "UserConfig", "mas_ctl": spec})
     return lambda: WorkspaceConfig.load(tmp_path), path
 

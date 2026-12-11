@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections import defaultdict
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -56,6 +57,28 @@ _ROLE_TO_LABEL = {
 }
 
 
+_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _ident(kind: str, value: Any) -> str:
+    """A label or relationship type for Cypher text: a plain identifier, or a clear error.
+
+    Labels and types cannot be query parameters, so they are interpolated; anything outside
+    ``[A-Za-z_][A-Za-z0-9_]*`` could close the clause and add its own, and is refused.
+    """
+    if not isinstance(value, str) or not _IDENT.match(value):
+        raise ValueError(
+            f"{kind} {value!r} is not a valid Neo4j identifier (letters, digits and underscore, "
+            "not starting with a digit): refused rather than written into a query"
+        )
+    return value
+
+
+def _quote_key(key: Any) -> str:
+    """A property key as a backtick-quoted Cypher name (doubled inside)."""
+    return "`" + str(key).replace("`", "``") + "`"
+
+
 def _endpoint_pattern(var: str, node_id: str, id_to_type: Dict[str, str], role: str = "") -> str:
     """Cypher node pattern for an edge endpoint, labeled with its real,
     most-specific type when known.
@@ -68,6 +91,7 @@ def _endpoint_pattern(var: str, node_id: str, id_to_type: Dict[str, str], role: 
     """
     label = id_to_type.get(node_id) or _ROLE_TO_LABEL.get(role, "")
     if label:
+        _ident("node label", label)
         return f"({var}:{label} {{id: {json.dumps(node_id)}}})"
     return f"({var} {{id: {json.dumps(node_id)}}})"
 
@@ -81,35 +105,64 @@ _JSON_PREFIX = "__json__:"
 # ---------------------------------------------------------------------------
 
 
+def _plain_text(v: Any) -> str:
+    if isinstance(v, (bytes, bytearray)):
+        return bytes(v).decode("utf-8", errors="replace")
+    iso = getattr(v, "isoformat", None)
+    return iso() if callable(iso) else str(v)
+
+
+def _json_default(v: Any) -> Any:
+    """What ``json.dumps`` does with a value it cannot encode: a set is a sorted list, else text."""
+    if isinstance(v, (set, frozenset)):
+        return sorted(v, key=repr)
+    return _plain_text(v)
+
+
 def _neo4j_props(d: Dict[str, Any]) -> Dict[str, Any]:
     """Return Neo4j-safe properties.
 
     * Scalar values stored as-is.
-    * Dicts and lists JSON-serialized with ``__json__:`` prefix so the dump
-      step can round-trip them.
-    * None and non-serializable types silently dropped.
+    * Dicts, lists, tuples and sets are JSON-serialized with the ``__json__:`` prefix so the dump
+      step can round-trip them (a tuple or set comes back as a list; a member JSON cannot encode is
+      stored as its text).
+    * Any other value (datetime, Decimal, bytes, Path, ...) is stored as its text (``isoformat`` for
+      a date).
+    * None is left out: Neo4j has no null property.
+    * A container that cannot be made JSON at all (for example a dict with tuple keys) is an error,
+      never a property left out of the node.
     """
     out: Dict[str, Any] = {}
     for k, v in d.items():
+        if v is None:
+            continue
         if isinstance(v, _SCALAR):
             out[k] = v
-        elif isinstance(v, (dict, list)):
+        elif isinstance(v, (dict, list, tuple, set, frozenset)):
             try:
-                out[k] = _JSON_PREFIX + json.dumps(v, ensure_ascii=False)
-            except (TypeError, ValueError):
-                pass
+                out[k] = _JSON_PREFIX + json.dumps(v, ensure_ascii=False, default=_json_default)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"property {k!r} is not JSON and cannot be stored: {exc}") from exc
+        else:
+            out[k] = _plain_text(v)
     return out
 
 
 def _deserialize_neo4j_props(props: Dict[str, Any]) -> Dict[str, Any]:
-    """Inverse of ``_neo4j_props`` — restore dict/list values from ``__json__:`` strings."""
+    """Inverse of ``_neo4j_props`` — restore dict/list values from ``__json__:`` strings.
+
+    A string that only looks like the prefix (its rest is not JSON, or is JSON but neither an object
+    nor a list) is a plain text value and comes back as it is: one such value must not break a dump.
+    """
     out: Dict[str, Any] = {}
     for k, v in props.items():
         if isinstance(v, str) and v.startswith(_JSON_PREFIX):
             try:
-                out[k] = json.loads(v[len(_JSON_PREFIX) :])
+                parsed = json.loads(v[len(_JSON_PREFIX) :])
             except (ValueError, TypeError):
                 out[k] = v
+                continue
+            out[k] = parsed if isinstance(parsed, (dict, list)) else v
         else:
             out[k] = v
     return out
@@ -133,7 +186,7 @@ def _index_nodes_by_type(
     id_to_type: Dict[str, str] = {}
     unknown_types: set[str] = set()
     for n in nodes:
-        node_type = n.get("node_type", "ExecutionElement")
+        node_type = _ident("node_type", n.get("node_type", "ExecutionElement"))
         if node_type not in _KNOWN_NODE_TYPES:
             unknown_types.add(node_type)
         nodes_by_type[node_type].append(n)
@@ -167,21 +220,23 @@ def build_merge_statements(
             if not nid:
                 continue
             props = _neo4j_props({k: v for k, v in node.items() if k != "node_type"})
-            props_str = ", ".join(f"n.{k} = {json.dumps(v)}" for k, v in props.items())
+            props_str = ", ".join(f"n.{_quote_key(k)} = {json.dumps(v)}" for k, v in props.items())
             stmts.append(
                 f"MERGE (n:{node_type} {{id: {json.dumps(nid)}}})"
                 + (f" SET {props_str}" if props_str else "")
             )
     for edge in edges:
-        et = edge["edge_type"]
+        et = _ident("edge_type", edge["edge_type"])
         from_id = str(edge.get("from_id") or edge.get("source") or "")
         to_id = str(edge.get("to_id") or edge.get("target") or "")
         if not from_id or not to_id:
             continue
         _skip = {"edge_type", "from_id", "to_id", "source", "target", "from_type", "to_type"}
-        extra = {k: v for k, v in edge.items() if k not in _skip and isinstance(v, _SCALAR)}
+        extra = _neo4j_props(
+            {k: v for k, v in edge.items() if k not in _skip}
+        )  # the same properties the push writes
         rel_props = (
-            " {" + ", ".join(f"{k}: {json.dumps(v)}" for k, v in extra.items()) + "}"
+            " {" + ", ".join(f"{_quote_key(k)}: {json.dumps(v)}" for k, v in extra.items()) + "}"
             if extra
             else ""
         )
@@ -205,6 +260,7 @@ def _node_unwind_batches(
 ) -> _NodeBatch:
     batches: _NodeBatch = []
     for node_type, nodes in nodes_by_type.items():
+        _ident("node_type", node_type)
         rows = []
         for node in nodes:
             nid = node.get("id")
@@ -237,7 +293,7 @@ def _edge_unwind_batches(
     _SKIP = frozenset({"edge_type", "from_id", "to_id", "source", "target", "from_type", "to_type"})
     groups: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = defaultdict(list)
     for edge in edges:
-        et = edge["edge_type"]
+        et = _ident("edge_type", edge["edge_type"])
         from_id = str(edge.get("from_id") or edge.get("source") or "")
         to_id = str(edge.get("to_id") or edge.get("target") or "")
         if not from_id or not to_id:
@@ -247,6 +303,9 @@ def _edge_unwind_batches(
             str(edge.get("from_type") or ""), ""
         )
         to_label = id_to_type.get(to_id) or _ROLE_TO_LABEL.get(str(edge.get("to_type") or ""), "")
+        for lbl in (from_label, to_label):
+            if lbl:
+                _ident("node label", lbl)
         groups[(et, from_label, to_label)].append(
             {"from_id": from_id, "to_id": to_id, "props": extra}
         )
@@ -258,9 +317,9 @@ def _edge_unwind_batches(
         # MERGE will create missing endpoint nodes with minimal properties (id + label only).
         # This ensures referential integrity - edges are never silently dropped.
         a_pattern = (
-            f"(a:{from_label} {{id: row.from_id}})" if from_label else "(a {{id: row.from_id}})"
+            f"(a:{from_label} {{id: row.from_id}})" if from_label else "(a {id: row.from_id})"
         )
-        b_pattern = f"(b:{to_label} {{id: row.to_id}})" if to_label else "(b {{id: row.to_id}})"
+        b_pattern = f"(b:{to_label} {{id: row.to_id}})" if to_label else "(b {id: row.to_id})"
         cypher = (
             f"UNWIND $rows AS row\n"
             f"MERGE {a_pattern}\n"

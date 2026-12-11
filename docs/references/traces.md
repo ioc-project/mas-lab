@@ -31,9 +31,11 @@ In `config.yaml` (workspace or user):
 traces:
   compression: zstd   # zstd (default) or none
   level: 3            # zstd level
+  max_bytes: 500000000   # optional cap on one run's events.jsonl on disk; unset (default) is no cap
 ```
 
 - `compression: none` is the old format exactly: plain lines, every value in full. Use it when other tools read `events.jsonl` with a plain `open()` and you cannot change them yet.
+- `max_bytes` caps the size on disk of each run's `events.jsonl` (the compressed size for zstd). Unset, the default, is no cap. A write that would take the file past the cap is not made: the file gets one last record `{"kind": "trace_truncated", "reason": "trace_max_bytes", "max_bytes": ..., "bytes_written": ..., "dropped": ...}`, every later record is dropped, and a warning is logged. The file ends at most one marker line over the cap, and the zstd frame that crossed the cap (up to 256 KB or half a second of records) is dropped whole. The run itself goes on; it is the trace that stops. A native observability sink can also take `max_bytes` in its own `spec.observability` entry. `mas-lab telemetry show` prints the marker.
 - Only `mas-ctl` reads the file. The runtime and plugins get the setting as an argument.
 
 ## Reading traces

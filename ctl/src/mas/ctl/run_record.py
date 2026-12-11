@@ -11,8 +11,9 @@ A lab run keeps the same files in its run-cache entry, so one reader opens eithe
 from __future__ import annotations
 
 import functools
+import hashlib
+import importlib
 import json
-import subprocess
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -24,40 +25,53 @@ from typing import Any
 UNKNOWN = "unknown"
 
 
-def _git(*args: str) -> str | None:
-    try:
-        from mas.runtime.secrets import child_env
-
-        done = subprocess.run(
-            ["git", *args],
-            cwd=Path(__file__).parent,
-            env=child_env(),
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-    except (OSError, subprocess.SubprocessError, RuntimeError):  # RuntimeError: no host environment installed
-        return None
-    return done.stdout.strip() or None if done.returncode == 0 else None
+#: The packages whose source makes up the build hash.
+HASHED_PACKAGES = ("mas.lab", "mas.runtime")
+HASH_LENGTH = 16
 
 
 @functools.lru_cache(maxsize=1)
-def mas_lab_build() -> dict[str, str]:
-    """``{"mas_lab_version": ..., "mas_lab_commit": ...}`` of this MAS Lab; ``unknown`` when not found.
+def source_hash() -> str:
+    """Short content hash of the installed ``mas.lab`` and ``mas.runtime`` ``.py`` files (``unknown``: none found).
 
-    The version is fine grained, as ``git describe`` gives it: the last release, the commits since it and the
-    commit (``0.2.0-37-ge5fdf686``, ``-dirty`` when the tree had local changes); outside a git checkout it is the
-    package version. A record, not a gate: use it after a bug is found, to tell which runs it can have touched."""
-    commit = _git("rev-parse", "HEAD")
-    version = _git("describe", "--tags", "--long", "--dirty", "--match", "v[0-9]*") if commit else None
-    if version:
-        version = version.removeprefix("v")
-    else:
+    File contents are hashed, never mtimes or sizes, with their paths relative to the package, so the hash is the same
+    for the same source wherever it is installed. MAS Lab does not use git: the build is read from what is installed."""
+    digest = hashlib.sha256()
+    found = False
+    for package in HASHED_PACKAGES:
         try:
-            version = metadata.version("mas-lab-ctl")
+            paths = list(importlib.import_module(package).__path__)
+        except (ImportError, AttributeError):
+            continue
+        for root in sorted({Path(p) for p in paths}):
+            for file in sorted(root.rglob("*.py")):
+                try:
+                    data = file.read_bytes()
+                except OSError:
+                    continue
+                digest.update(f"{package}/{file.relative_to(root).as_posix()}\0".encode())
+                digest.update(hashlib.sha256(data).digest())
+                found = True
+    return digest.hexdigest()[:HASH_LENGTH] if found else UNKNOWN
+
+
+@functools.lru_cache(maxsize=1)
+def package_version() -> str:
+    """The installed MAS Lab package version, ``unknown`` when it is not installed."""
+    for dist in ("mas-lab-ctl", "mas-lab-component-bench", "mas-lab"):
+        try:
+            return metadata.version(dist)
         except metadata.PackageNotFoundError:
-            version = UNKNOWN
-    return {"mas_lab_version": version, "mas_lab_commit": commit or UNKNOWN}
+            continue
+    return UNKNOWN
+
+
+def mas_lab_build() -> dict[str, str]:
+    """``{"mas_lab_version": ..., "mas_lab_commit": ...}`` of this MAS Lab: the package version and the build hash
+    (the key keeps its old name for compatibility). A record, not a gate: use it after a bug is found, to tell which
+    runs it can have touched. ``run.json`` of a standalone run also carries the hash as ``source_hash``; it is
+    computed once per process (about 0.2 s on first use: it reads every ``.py`` of the two packages)."""
+    return {"mas_lab_version": package_version(), "mas_lab_commit": source_hash()}
 
 
 def model_data_of_agents(specs: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -120,6 +134,7 @@ class RunFolder:
             "model": info.get("model"),
             "model_seed": info.get("seed"),
             **mas_lab_build(),
+            "source_hash": source_hash(),  # the build hash under its own name; ``mas_lab_commit`` is its old alias
         }
         record = {key: value for key, value in record.items() if value not in (None, [], "")}
         model_data = model_data_of_agents({str(aid): _agent_spec(inst) for aid, inst in (instances or {}).items()})

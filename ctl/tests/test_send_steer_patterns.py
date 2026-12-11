@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 
 import pytest
 from mas.ctl.session.controller import SessionController
@@ -102,7 +103,7 @@ class _Display:
 
 def _live_session(pattern: str, session_id: str, *, engine: object | None = None, config: KernelConfig | None = None):
     instance = RuntimeInstance.from_parts(
-        config=config or KernelConfig(),
+        config=replace(config or KernelConfig(), pattern_plugin_id=pattern),
         engine=engine or SimulatedEngine(llm_next_step=lambda _cid: "STOP", stop_text="ok"),
         enable_observability=False,
         enable_coordination=False,

@@ -23,6 +23,20 @@ from mas.runtime.spec.gov import parse_gov_spec
 SessionFactory = Callable[[dict[str, Any], str], tuple[Any, Any]]
 
 
+def _sandbox_of(manifest_content: dict[str, Any], base_dir: Path | None = None) -> Any | None:
+    """The execute sandbox the agent spec selects (``spec.execute_sandbox``), or ``None`` when it names none.
+
+    A relative ``root`` (and the default ``sandbox``) is taken from *base_dir*, so the same spec gives the same
+    root from any working directory.
+    """
+    from mas.runtime.boundary.sandbox import sandbox_from_spec
+
+    spec = (manifest_content or {}).get("spec") or {}
+    if not isinstance(spec, dict):
+        return None
+    return sandbox_from_spec(spec.get("execute_sandbox"), base_dir=base_dir)
+
+
 @dataclass
 class SessionManager:
     """Create, resume, and fork sessions using a caller-owned runtime factory."""
@@ -34,6 +48,17 @@ class SessionManager:
     snapshot_tree: SnapshotTree = field(default_factory=SnapshotTree)
     spec_log: SpecRevisionLog = field(default_factory=SpecRevisionLog)
     control_events: list[ControlEvent] = field(default_factory=list)
+    # Where a relative ``execute_sandbox`` root starts: the manifest's or lab's directory. None: the lab root
+    # found from the working directory when first needed, else that directory. Resolved once.
+    base_dir: Path | None = None
+
+    def _sandbox_base(self) -> Path:
+        if self.base_dir is None:
+            from mas.runtime.workspace_config import find_project_root
+
+            self.base_dir = find_project_root() or Path.cwd()
+        self.base_dir = Path(self.base_dir).expanduser().resolve()
+        return self.base_dir
 
     def create(
         self,
@@ -59,6 +84,7 @@ class SessionManager:
                 parse_gov_spec((manifest_content.get("spec") or {}).get("governance")).backtrack or {}
             ),
         )
+        session.execute_sandbox = _sandbox_of(manifest_content, self._sandbox_base())
         session.snapshot_tree = self.snapshot_tree
         session.spec_log = self.spec_log
         rev = self.spec_log.materialize(resolved_id, manifest_content)
@@ -218,6 +244,7 @@ class SessionManager:
                 parse_gov_spec((manifest_content.get("spec") or {}).get("governance")).backtrack or {}
             ),
         )
+        session.execute_sandbox = _sandbox_of(manifest_content, self._sandbox_base())
         # The maps decode and apply before the kernel loads and before the session is registered: a corrupt
         # checkpoint raises here, the instance built for it is stopped, and nothing is left in ``self.sessions``.
         try:

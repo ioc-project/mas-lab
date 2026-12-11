@@ -108,10 +108,7 @@ Restore also restores the spec revision current at that node. The same tools are
 
 ## Related workspace state
 
-File bytes are not part of kernel state. A `RelatedStatePlugin` (plugin type `related_state`) stores a fingerprint and a locator on the snapshot. `library-standard` ships two adapters:
-
-- **git_worktree**: runs `commit-tree` onto `refs/mas-lab/...` with a private index. It does not move `HEAD` or the user index.
-- **copy_dir**: copies a directory by content hash. Use it in tests and on hosts without git.
+File bytes are not part of kernel state. A `RelatedStatePlugin` (plugin type `related_state`) stores a fingerprint and a locator on the snapshot. `library-standard` ships one adapter, **copy_dir**: it copies a directory by content hash under the MAS cache. MAS Lab does not use git.
 
 Restore replays those adapters. `SnapshotTree.from_events` rebuilds the tree identity from trace events. Bodies stay on the snapshot or the adapter.
 

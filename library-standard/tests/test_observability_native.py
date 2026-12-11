@@ -358,3 +358,133 @@ def test_write_record_never_raises_into_the_run(tmp_path) -> None:
     )
     plugin.write_record(None)  # type: ignore[arg-type]  # a record that cannot be written is dropped
     assert not (tmp_path / "events.jsonl").exists() or (tmp_path / "events.jsonl").read_text() == ""
+
+
+class _Failing:
+    def emit(self, record: dict) -> None:
+        raise OSError("the disk is full")
+
+    def flush(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+def test_a_failing_emitter_does_not_stop_the_others_or_raise_into_the_run(tmp_path) -> None:
+    # Kills: the first failing emitter making on_transition raise, so the next emitters never got the record.
+    path = tmp_path / "events.jsonl"
+    plugin = NativeObservabilityPlugin(emitters=[_Failing(), JsonlFileEmitter(path)], mas_id="m")
+    plugin.on_transition(
+        TransitionEvent(
+            contract_id="tool",
+            mealy_symbol="TOOL_CALL",
+            phase="start",
+            agent_id="a",
+            run_id="r",
+            correlation_id=1,
+            call_id="c1",
+            boundary_kind="engine.io",
+            attributes={"op": "TOOL_CALL", "tool_name": "t"},
+        )
+    )
+    plugin.close()
+    assert read_trace_text(path).strip()
+    assert plugin._fanout.failures >= 1
+
+
+def test_a_record_with_non_string_keys_or_a_cycle_is_written_as_plain_data(tmp_path) -> None:
+    path = tmp_path / "events.jsonl"
+    plugin = NativeObservabilityPlugin(emitters=[JsonlFileEmitter(path)], mas_id="m")
+    loop: dict = {}
+    loop["self"] = loop
+    plugin.write_record({"kind": "k", "x": {("a", "b"): 1}, "loop": loop})
+    plugin.close()
+    (line,) = read_trace_text(path).strip().splitlines()
+    rec = json.loads(line)
+    assert rec["x"] == {"('a', 'b')": 1}
+    assert rec["loop"]["self"] == "<circular>"
+
+
+def test_a_fan_out_whose_only_emitter_fails_raises_instead_of_losing_the_record(caplog) -> None:
+    # Kills: every Exception swallowed, so a run with one failing emitter kept going with no trace and no error.
+    from mas.library.standard.lib.observability.emit import FanOutEmitter
+
+    fan = FanOutEmitter(_Failing())
+    with pytest.raises(OSError, match="disk is full"):
+        fan.emit({"kind": "x"})
+    assert fan.failures == 1
+
+    both = FanOutEmitter(_Failing(), _Failing())
+    with pytest.raises(OSError):
+        both.emit({"kind": "x"})
+    assert both.failures == 2
+
+
+def test_a_fan_out_keeps_isolating_while_one_emitter_works_and_logs_each_distinct_failure(caplog, tmp_path) -> None:
+    from mas.library.standard.lib.observability.emit import FanOutEmitter
+
+    class _Other:
+        def emit(self, record: dict) -> None:
+            raise ValueError("different")
+
+        def flush(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    got: list[dict] = []
+
+    class _Good(_Failing):
+        def emit(self, record: dict) -> None:
+            got.append(record)
+
+    fan = FanOutEmitter(_Failing(), _Other(), _Good())
+    with caplog.at_level("DEBUG"):
+        fan.emit({"n": 1})
+        fan.emit({"n": 2})
+    assert [r["n"] for r in got] == [1, 2] and fan.failures == 4
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 2  # each distinct failure once at WARNING
+    assert sorted(fan.failure_counts.values()) == [2, 2]
+
+
+def test_emit_after_close_raises_through_a_fan_out(tmp_path) -> None:
+    # Kills: an emit after close that vanished in the fan out
+    from mas.library.standard.lib.observability.emit import FanOutEmitter
+
+    fan = FanOutEmitter(JsonlFileEmitter(tmp_path / "events.jsonl"))
+    fan.close()
+    with pytest.raises(Exception):  # noqa: B017  (the writer's own error)
+        fan.emit({"kind": "x"})
+
+
+@pytest.mark.parametrize("bad", [0, -1, True, "10", 1.5])
+def test_a_max_bytes_that_is_not_a_positive_integer_is_refused_not_read_as_no_cap(tmp_path, bad) -> None:
+    # Kills: `max_bytes: 0` silently turned into "no cap" while the writer itself rejects anything below 1.
+    from mas.runtime.boundary.obs.binding import ObservabilityBinding
+
+    binding = ObservabilityBinding(
+        plugins=["native"], plugin_configs={"native": {"max_bytes": bad}}, events_file=str(tmp_path / "e.jsonl")
+    )
+    with pytest.raises(ValueError, match="max_bytes"):
+        NativeObservabilityPlugin.from_binding(binding, base_dir=tmp_path, agent_id="a")
+    ok = ObservabilityBinding(
+        plugins=["native"], plugin_configs={"native": {"max_bytes": 1000}}, events_file=str(tmp_path / "e.jsonl")
+    )
+    NativeObservabilityPlugin.from_binding(ok, base_dir=tmp_path, agent_id="a").close()
+
+
+def test_plain_data_does_not_copy_a_record_that_is_already_plain() -> None:
+    # Kills: a deep copy of every record on the hot path
+    from mas.library.standard.lib.observability.plain import plain_data
+
+    rec = {"kind": "x", "n": [1, {"a": None, "b": "s"}], "t": 1.5}
+    assert plain_data(rec) is rec
+    messy = {"t": (1, 2), 3: {"s": {1}}}
+    got = plain_data(messy)
+    assert got == {"t": [1, 2], "3": {"s": [1]}} and got is not messy
+    loop: dict = {}
+    loop["self"] = loop
+    assert plain_data(loop) == {"self": "<circular>"}

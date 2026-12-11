@@ -20,6 +20,8 @@ for a developer and a CI job that run the checks, not an attestation for a third
 
 from __future__ import annotations
 
+import ast
+import functools
 import hashlib
 import importlib
 import importlib.metadata
@@ -235,56 +237,122 @@ def _version(dist: str) -> str | None:
         return None
 
 
-def inputs(k: Kind, cls: type) -> set[Path]:
-    """Every source file a verdict of this plugin depends on: the plugin's own, the kernel code its contract runs and
-    the checks. The same files :func:`fingerprint` hashes."""
-    import mas.runtime
+_KIND_SPECIFIC = ("contracts", "mocks", "machines")  # folders whose modules belong to the kinds that import them
+
+
+def _testkit_root() -> Path:
     import mas.testkit
 
-    runtime = Path(mas.runtime.__file__).parent
-    testkit = Path(mas.testkit.__file__).parent
-    kernel = [p for part in k.kernel for p in tree_of(part, runtime)]
-    return {p.resolve() for p in [*plugin_sources(cls), *kernel, *(testkit / part for part in k.checks)]}
+    return Path(mas.testkit.__file__).parent.resolve()
 
 
-def _kit_file(path: Path) -> str | None:
-    """The kind a changed file of the catalogue belongs to (``catalog/contracts.d/<kind>.yaml`` or
-    ``catalog/known_findings.d/<kind>.yaml``), else ``None``."""
-    if path.suffix == ".yaml" and path.parent.name in ("contracts.d", "known_findings.d"):
-        return path.stem
+def _shared(path: Path, root: Path) -> bool:
+    """Whether a file of the kit changes the verdict of every plugin: anything under the kit's source except the
+    modules of ``contracts/``, ``mocks/`` and ``machines/`` (a package's ``__init__`` is shared), and except the
+    ``contracts.d`` entry of a kind, which belongs to that kind alone."""
+    try:
+        rel = path.relative_to(root)
+    except ValueError:
+        return False
+    if "__pycache__" in rel.parts:
+        return False
+    if len(rel.parts) == 3 and rel.parts[:2] == ("catalog", "contracts.d"):
+        return False
+    return not (
+        len(rel.parts) == 2 and rel.parts[0] in _KIND_SPECIFIC and rel.suffix == ".py" and rel.stem != "__init__"
+    )
+
+
+@functools.lru_cache(maxsize=None)
+def _imports(path: str, mtime_ns: int) -> frozenset[str]:  # noqa: ARG001  (mtime_ns keys the cache on the file's state)
+    """The ``mas.testkit`` modules a source file imports, anywhere in it (a lazy import counts)."""
+    file = Path(path)
+    tree = ast.parse(file.read_text(encoding="utf-8"))
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found.update(a.name for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                parts = ["mas", "testkit", *file.relative_to(_testkit_root()).parent.parts]
+                base = ".".join([*parts[: len(parts) - node.level + 1], *([base] if base else [])])
+            found.add(base)
+            found.update(f"{base}.{a.name}" for a in node.names)
+    return frozenset(m for m in found if m == "mas.testkit" or m.startswith("mas.testkit."))
+
+
+def _module_file(module: str, root: Path) -> Path | None:
+    if len(parts := module.split(".")) < 3:  # ``mas.testkit`` itself: its ``__init__`` is shared, so always an input
+        return None
+    rel = Path(*parts[2:])
+    for candidate in (root / rel.with_suffix(".py"), root / rel / "__init__.py"):
+        if candidate.is_file():
+            return candidate
     return None
+
+
+def kit_closure(roots: list[Path]) -> set[Path]:
+    """The kit source files ``roots`` import, directly or not, with the roots themselves (and the ``__init__`` of every
+    package on the way, which Python runs first)."""
+    root = _testkit_root()
+    todo = [p.resolve() for p in roots if p.is_file()]
+    seen: set[Path] = set()
+    while todo:
+        path = todo.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        for module in _imports(str(path), path.stat().st_mtime_ns):
+            if (file := _module_file(module, root)) is not None:
+                todo.append(file.resolve())
+    return seen
+
+
+def _kit_inputs(k: Kind) -> list[Path]:
+    """The kit's source a verdict of this kind depends on: everything shared (the machinery, the catalogue, the
+    shared data), the kind's own ``contracts.d`` entry, and the contracts, mocks and machines its checks import,
+    transitively. Another kind's contract and catalogue entry are not in it."""
+    root = _testkit_root()
+    shared = [p for p in root.rglob("*") if p.is_file() and "__pycache__" not in p.parts and _shared(p, root)]
+    own = root / "catalog" / "contracts.d" / f"{k.name}.yaml"
+    closure = kit_closure([root / part for part in k.checks])
+    return sorted({*(p.resolve() for p in shared), *([own.resolve()] if own.is_file() else []), *closure})
+
+
+def inputs(k: Kind, cls: type) -> set[Path]:
+    """Every source file a verdict of this plugin depends on: the plugin's own, the kernel code its contract runs and
+    the kit's (see :func:`_kit_inputs`). The same files :func:`fingerprint` hashes."""
+    import mas.runtime
+
+    runtime = Path(mas.runtime.__file__).parent
+    kernel = [p for part in k.kernel for p in tree_of(part, runtime)]
+    return {p.resolve() for p in [*plugin_sources(cls), *kernel, *_kit_inputs(k)]}
 
 
 def affected(changed: set[Path], kind_name: str, k: Kind, cls: type) -> bool:
     """Whether a change to ``changed`` (resolved paths) can change the certificate of this plugin.
 
-    True when a file its verdict depends on changed, when its kind's catalogue or known findings changed, or when
-    the testkit's own machinery (certify, rating, report, the other top-level modules) changed."""
-    import mas.testkit
-
-    testkit = Path(mas.testkit.__file__).parent.resolve()
+    True when a file its verdict depends on changed (:func:`inputs`), or a file of the kit changed that is not
+    another kind's alone (a deleted file included): the machinery, the catalogue, the shared data. A change to the
+    contract, mock or machine of another kind that this kind does not import affects it not."""
+    root = _testkit_root()
     if changed & inputs(k, cls):
         return True
-    for path in changed:
-        if _kit_file(path) == kind_name:
-            return True
-        if testkit in path.parents and path.parent == testkit:
-            return True  # certify.py, rating.py, report.py, ...: every certificate is built by them
-    return False
+    own = root / "catalog" / "contracts.d" / f"{kind_name}.yaml"
+    return any(path == own or _shared(path, root) for path in changed)
 
 
 def fingerprint(k: Kind, cls: type, params: dict) -> dict[str, str]:
     """Hashes of what a verdict depends on, one per part, so a report can say which part changed."""
     import mas.runtime
-    import mas.testkit
 
     runtime = Path(mas.runtime.__file__).parent
-    testkit = Path(mas.testkit.__file__).parent
     kernel = [p for part in k.kernel for p in tree_of(part, runtime)]
     return {
         "plugin": _digest(plugin_sources(cls)),
         "kernel": _digest(kernel, runtime),
-        "checks": _digest([testkit / part for part in k.checks], testkit),
+        "checks": _digest(_kit_inputs(k), _testkit_root()),
         "params": _sha(params),
     }
 
@@ -498,33 +566,6 @@ def listing() -> list[dict[str, Any]]:
 # ---- every registered plugin ----------------------------------------------------------------------------------------
 
 
-def known_findings() -> dict[tuple[str, str, str], str]:
-    """``{(kind, plugin, invariant): reason}`` for failures that are tracked, so a release check tells a new failure
-    from an old one. An entry that no longer fails is reported by :func:`issue_all` so it is deleted."""
-    import yaml
-
-    folder = Path(__file__).with_name("catalog") / "known_findings.d"
-    out: dict[tuple[str, str, str], str] = {}
-    for path in sorted(folder.glob("*.yaml")):
-        for r in yaml.safe_load(path.read_text(encoding="utf-8")) or []:
-            out[(r["kind"], r["plugin"], r["invariant"])] = r["reason"]
-    return out
-
-
-def volatile_findings() -> set[tuple[str, str, str]]:
-    """The tracked failures that depend on the version of a library installed with the plugin (``volatile: true``): one
-    that no longer fails in this install is not an error, as a newer version may have fixed it."""
-    import yaml
-
-    folder = Path(__file__).with_name("catalog") / "known_findings.d"
-    return {
-        (r["kind"], r["plugin"], r["invariant"])
-        for path in sorted(folder.glob("*.yaml"))
-        for r in yaml.safe_load(path.read_text(encoding="utf-8")) or []
-        if r.get("volatile")
-    }
-
-
 def registered(kind_name: str) -> list[str]:
     """Names of the registered plugins a kind covers."""
     from mas.runtime.registry import get_registry
@@ -549,40 +590,112 @@ def _is_affected(changed: set[Path], kind_name: str, name: str) -> bool:
         return True
 
 
+def _issue_kind_worker(args: tuple) -> dict[str, Any]:
+    """One kind in its own process (``issue_all(jobs=N)``): the report of that kind."""
+    kind_name, out, changed = args
+    return issue_all([kind_name], out=out, changed=changed, jobs=1)
+
+
+KIND_TIMEOUT = 1800.0  # seconds a kind may take in its process before it is reported as not certified
+
+
+def _plugins_of(kind_name: str) -> list[str]:
+    """The plugins to blame when a whole kind failed: its registered ones, or ``*`` when even that cannot be read."""
+    try:
+        return registered(kind_name) or ["*"]
+    except (SystemExit, Exception):  # noqa: BLE001
+        return ["*"]
+
+
+def _issue_parallel(
+    names: list[str], out: Path | None, changed: list[Path] | None, jobs: int, kind_timeout: float | None
+) -> dict[str, list]:
+    """``issue_all`` with the kinds spread over ``jobs`` processes. Each kind gets a fresh process (no state leaks from
+    one kind to the next); a kind whose process raised, died or ran past ``kind_timeout`` is reported as
+    ``uncertifiable`` on its own, and the kinds that finished keep their results."""
+    import multiprocessing
+    from concurrent.futures import ProcessPoolExecutor
+    from concurrent.futures import TimeoutError as FutureTimeout
+    from concurrent.futures.process import BrokenProcessPool
+
+    merged: dict[str, list] = {"certified": [], "failed": [], "uncertifiable": [], "skipped": []}
+    pool = ProcessPoolExecutor(max_workers=jobs, mp_context=multiprocessing.get_context("spawn"), max_tasks_per_child=1)
+    timed_out = False
+    try:
+        futures = {k: pool.submit(_issue_kind_worker, (k, out, changed)) for k in names}
+        for kind_name, future in futures.items():
+            why = None
+            try:
+                part = future.result(timeout=kind_timeout)
+            except FutureTimeout:
+                timed_out = True
+                why = f"the process certifying this kind did not finish within {kind_timeout:g} seconds"
+            except BrokenProcessPool:
+                why = (
+                    "a certifying process died (BrokenProcessPool) while this kind was running or queued: "
+                    "this kind did not finish, and it may not be the one that killed the process"
+                )
+            except Exception as exc:  # noqa: BLE001  (a kind that raised: it is reported, the others are kept)
+                why = f"certifying this kind raised {type(exc).__name__}: {exc}".rstrip(": ")
+            if why is not None:
+                part = {"uncertifiable": [{"kind": kind_name, "plugin": n, "why": why} for n in _plugins_of(kind_name)]}
+            for key in merged:
+                merged[key].extend(part.get(key, []))
+    finally:
+        if timed_out:  # a process still running a kind that timed out would hold the exit of the pool
+            for process in list((getattr(pool, "_processes", None) or {}).values()):
+                process.terminate()
+        pool.shutdown(wait=not timed_out, cancel_futures=True)
+    return merged
+
+
 def issue_all(
-    only_kinds: list[str] | None = None, *, out: Path | None = None, changed: list[Path] | None = None
+    only_kinds: list[str] | None = None,
+    *,
+    out: Path | None = None,
+    changed: list[Path] | None = None,
+    jobs: int = 1,
+    kind_timeout: float | None = KIND_TIMEOUT,
 ) -> dict[str, Any]:
     """Certify every registered plugin of every kind the kit covers, with its default params.
 
     With ``changed`` (paths, from the folder the command runs in) only the plugins those files can affect are
-    certified (see :func:`affected`); the rest are listed as ``skipped``, and known findings are checked only for the
-    plugins that were certified.
+    certified (see :func:`affected`); the rest are listed as ``skipped``.
 
-    Returns ``{"certified": [...], "failed": [...], "known": [...], "unfixed": [...], "uncertifiable": [...],
-    "skipped": [...]}``;
-    ``failed`` is a failure that is not in ``known_findings.yaml``. With ``out`` the certificates go there."""
+    Returns ``{"certified": [...], "failed": [...], "uncertifiable": [...], "skipped": [...]}``. ``failed`` is every
+    violated invariant: there is no list of failures to tolerate. ``uncertifiable`` is a plugin the kit could not
+    build, a kind that has no registered plugin, or a kind whose process did not finish. With ``out`` the certificates
+    go there. With ``jobs`` above one, the kinds are certified in that many processes at once, each kind in a process
+    of its own: the plugins of a kind share nothing with those of another, so the report is the same. A kind that is
+    not one of :func:`kinds` is an error (``ValueError``)."""
+    if jobs < 1:
+        raise ValueError(f"jobs must be at least 1, not {jobs}")
+    names = list(only_kinds or kinds())
+    if unknown := [n for n in names if n not in kinds()]:
+        raise ValueError(f"no contract for {', '.join(map(repr, unknown))}; the kit has {', '.join(kinds())}")
+    if jobs > 1:
+        return _issue_parallel(names, out, changed, jobs, kind_timeout)
     previous = os.environ.get("MAS_CERTIFICATES_DIR")
     if out is not None:
         os.environ["MAS_CERTIFICATES_DIR"] = str(out)
-    known = known_findings()
-    seen: set[tuple[str, str, str]] = set()
     report: dict[str, list] = {
         "certified": [],
         "failed": [],
-        "known": [],
-        "unfixed": [],
         "uncertifiable": [],
         "skipped": [],
     }
     changed_paths = None if changed is None else {Path(p).resolve() for p in changed}
-    run: set[tuple[str, str]] = set()
     try:
-        for kind_name in only_kinds or kinds():
-            for name in registered(kind_name):
+        for kind_name in names:
+            plugins = registered(kind_name)
+            if not plugins:
+                report["uncertifiable"].append(
+                    {"kind": kind_name, "plugin": "*", "why": "the kind has no registered plugin to certify"}
+                )
+            for name in plugins:
                 if changed_paths is not None and not _is_affected(changed_paths, kind_name, name):
                     report["skipped"].append({"kind": kind_name, "plugin": name})
                     continue
-                run.add((kind_name, name))
                 try:
                     cert = issue(kind_name, name)
                 except (SystemExit, Exception) as exc:  # noqa: BLE001  (a plugin the kit cannot build is reported)
@@ -592,20 +705,10 @@ def issue_all(
                     continue
                 bad = [i for i in cert["invariants"] if i["verdict"] in ("fail", "error")]
                 for inv in bad:
-                    key = (kind_name, name, inv["id"])
-                    seen.add(key)
                     row = {"kind": kind_name, "plugin": name, "invariant": inv["id"], "detail": inv["detail"]}
-                    report["known" if key in known else "failed"].append(row)
+                    report["failed"].append(row)
                 if not bad:
                     report["certified"].append({"kind": kind_name, "plugin": name, "id": cert["id"]})
-        if only_kinds is None:
-            report["unfixed"] = [
-                {"kind": k, "plugin": p, "invariant": i, "reason": r}
-                for (k, p, i), r in known.items()
-                if (k, p, i) not in seen
-                and (k, p, i) not in volatile_findings()
-                and (changed_paths is None or (k, p) in run)
-            ]
     finally:
         if out is not None:
             if previous is None:

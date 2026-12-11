@@ -45,7 +45,11 @@ def _safe_segment(value: Any, *, unset: str = UNSET) -> str:
 
 
 def artefact_uri(name: str, ref: dict[str, Any] | None = None) -> str:
-    """Canonical artefact identity: ``artifact://experiment/scenario/item/run/name#attempt``."""
+    """Canonical artefact identity: ``artifact://experiment/scenario/item/run/name#attempt``.
+
+    A coordinate with ``/``, ``#`` or a backslash (or a dot segment), and a name with ``#``, would read back as other
+    fields: ``ValueError`` is raised for them.
+    """
     from mas.lab.benchmark.pipeline.keys import run_key_from_parts
 
     data = dict(ref or {})
@@ -56,7 +60,18 @@ def artefact_uri(name: str, ref: dict[str, Any] | None = None) -> str:
         run=str(data.get("run") or ""),
         attempt=int(data.get("attempt") or 1),
     )
-    return key.artifact_uri(str(name or "").strip())
+    name = str(name or "").strip()
+    for what, value in (
+        ("experiment", key.experiment),
+        ("scenario", key.scenario),
+        ("test", key.item),
+        ("run", key.run),
+    ):
+        if "/" in value or "#" in value or "\\" in value or value in {".", ".."} or value != value.strip():
+            raise ValueError(f"invalid artefact {what} {value!r}: it cannot hold / # or \\ or be a dot segment")
+    if "#" in name:
+        raise ValueError(f"invalid artefact name {name!r}: it cannot hold #")
+    return key.artifact_uri(name)
 
 
 def parse_artefact_uri(uri: str) -> dict[str, str]:

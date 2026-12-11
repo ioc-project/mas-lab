@@ -68,6 +68,12 @@ class ManifestToolProvider:
     def has_tools(self) -> bool:
         return self._registry.has_tools()
 
+    def tool_timeout_s(self, tool_name: str, *, ctx: Any = None) -> float | None:
+        """The ``timeout_seconds`` a local tool declares (its ``kind: Tool`` manifest or its own hint), or ``None``."""
+        local = self._local_provider()
+        lookup = getattr(local, "tool_timeout_s", None)
+        return lookup(tool_name, ctx=ctx) if callable(lookup) else None
+
     def declare_tools(self, registry: Any, *, agent_id: str = "") -> None:
         """Walk overlay providers; a Stateful tool opts in, ToolContract does not change."""
         for provider in self._registry.providers():

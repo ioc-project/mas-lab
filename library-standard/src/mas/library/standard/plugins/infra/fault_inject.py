@@ -11,13 +11,19 @@ from typing import Any
 from mas.library.standard.lib.stack.call import LayerLifecycle
 from mas.runtime.engine.ainvoke import ainvoke_call, apreview_call
 from mas.runtime.engine.call_kinds import call_kind_matches
+from mas.runtime.reliability.classes import FailureClass
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn
 
 
 @dataclass
 class FaultInjectMiddleware(LayerLifecycle):
-    """Inject random LLM failures — chaos-lite in front of any provider."""
+    """Inject random LLM failures — chaos-lite in front of any provider.
+
+    ``rate`` is the chance that a call is failed. Each injected failure takes the next code of ``status_codes`` in
+    turn (the list is used round-robin, from the first), so a list of codes is exercised in order: 429 and 5xx are
+    transient failures, any other code an application failure.
+    """
 
     per = "destination"
     call_kinds = ("llm",)
@@ -31,6 +37,7 @@ class FaultInjectMiddleware(LayerLifecycle):
     message: str = "injected fault"
     seed: int | None = None
     _rng: Any = field(default=None, init=False, repr=False)
+    _injected: int = field(default=0, init=False, repr=False)  # failures injected so far: picks the next code
 
     @classmethod
     def wrap(
@@ -70,11 +77,16 @@ class FaultInjectMiddleware(LayerLifecycle):
 
     async def ainvoke(self, io: InvokeEngineIo) -> EngineIoReturn:
         if call_kind_matches(io.op, self.call_kinds) and self.rate > 0 and self._draw() < self.rate:
-            code = self.status_codes[0] if self.status_codes else 503
+            code = self.status_codes[self._injected % len(self.status_codes)] if self.status_codes else 503
+            self._injected += 1
             return EngineIoReturn(
                 correlation_id=io.correlation_id,
                 response_kind="ERROR",
                 next_step="STOP",
                 text=f"{code}: {self.message}",
+                failure_class=(
+                    FailureClass.TRANSIENT if code == 429 or code >= 500 else FailureClass.APPLICATION
+                ).value,
+                failure_code=str(code),
             )
         return await ainvoke_call(self.inner, io)

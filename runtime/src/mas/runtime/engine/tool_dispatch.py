@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import inspect
 import json
@@ -132,6 +133,22 @@ def tool_is_idempotent(tool: str, spec: dict[str, Any] | None) -> bool:
     return False
 
 
+def _tool_timeout(
+    provider: Any, tool: str, ctx: Any, engine_s: float | None, *, honour_hints: bool = False
+) -> float | None:
+    """The seconds one call of *tool* may take. By default only the deployment's ``engine.timeout``.
+
+    With ``honour_hints`` (``engine.enforce_tool_timeouts``) the smaller of that and the tool's own
+    ``timeout_seconds`` (its ``kind: Tool`` manifest or ``get_timeout_seconds()`` hint). Those hints
+    were only advertised before, so they are not enforced unless the deployment asks. ``None`` is no limit."""
+    own = None
+    lookup = getattr(provider, "tool_timeout_s", None) if honour_hints else None
+    if callable(lookup):
+        own = lookup(tool, ctx=ctx)
+    bounds = [float(b) for b in (own, engine_s) if b is not None and b > 0]
+    return min(bounds) if bounds else None
+
+
 async def _acall_provider(
     provider: Any,
     tool: str,
@@ -141,10 +158,12 @@ async def _acall_provider(
     user: str,
     caller_call_id: str,
     media_store: Any = None,
+    timeout_s: float | None = None,
+    honour_tool_timeouts: bool = False,
 ) -> str:
     from mas.runtime.contracts.tool_contract import invoke_call_tool
 
-    try:
+    async def _run() -> Any:
         acall_tool = getattr(provider, "acall_tool", None)
         if callable(acall_tool):
             from mas.runtime.engine.tool_workers import provider_ctx
@@ -152,18 +171,41 @@ async def _acall_provider(
             result = acall_tool(tool, arguments or {}, ctx=provider_ctx(provider, ctx), user=user)
             if inspect.isawaitable(result):
                 result = await result
-        else:
-            from mas.runtime.engine.tool_workers import arun_sync_tool
+            return result
+        from mas.runtime.engine.tool_workers import arun_sync_tool
 
-            result = await arun_sync_tool(
-                invoke_call_tool,
-                provider.call_tool,
-                tool,
-                arguments or {},
-                owner=provider,
-                ctx=ctx,
-                user=user,
-            )
+        return await arun_sync_tool(
+            invoke_call_tool,
+            provider.call_tool,
+            tool,
+            arguments or {},
+            owner=provider,
+            ctx=ctx,
+            user=user,
+        )
+
+    bound = _tool_timeout(provider, tool, ctx, timeout_s, honour_hints=honour_tool_timeouts)
+    try:
+        if bound is None:
+            result = await _run()
+        else:
+            deadline = asyncio.timeout(bound)
+            try:
+                async with deadline:
+                    result = await _run()
+            except TimeoutError:
+                if not deadline.expired():
+                    raise  # the tool raised it: its own error, not the engine's deadline
+                # The call is cancelled. A sync tool running in a worker thread cannot be stopped: its
+                # thread finishes alone and its result is dropped. The call's tool_concurrency slot is free at once, so
+                # the bound counts calls the engine waits for, not threads still running.
+                from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
+
+                raise ClassifiedFailure(
+                    f"tool {tool!r} timed out after {bound:g} s",
+                    failure_class=FailureClass.TRANSIENT,
+                    code="TOOL_TIMEOUT",
+                ) from None
     except (ManifestToolLoadError, UnclaimedToolError, ExplicitToolUnavailableError) as exc:
         raise ToolExecutionError(str(exc)) from exc
     return format_tool_result(result, ctx=ctx, call_id=caller_call_id, media_store=media_store)
@@ -183,6 +225,8 @@ async def aexecute_engine_tool(
     sandbox: Any = None,
     placement: Any | None = None,
     media_store: Any = None,
+    timeout_s: float | None = None,
+    honour_tool_timeouts: bool = False,
 ) -> str:
     """Async twin of :func:`execute_engine_tool`.
 
@@ -193,7 +237,13 @@ async def aexecute_engine_tool(
     deployment says (``tool_workers``: inline or thread). The tool sees the same
     sealed context either way. ExecuteSandbox wraps the body after ALLOW; it is
     not a new envelope symbol. Retry is a layer around this invoke, not a loop
-    in the engine.
+    in the engine. ``timeout_s`` (RuntimeEngine ``engine.timeout``) bounds a provider tool call;
+    with ``honour_tool_timeouts`` (``engine.enforce_tool_timeouts``) the tool's own ``timeout_seconds``
+    bounds it too, the smaller winning. Past the bound the call is cancelled and answered with a
+    ``TOOL_TIMEOUT`` failure; a ``TimeoutError`` the tool raises itself is its own error. Delegations
+    and system-plugin tools are not bounded. A sync tool cancelled this way keeps its worker thread until it
+    returns on its own (a thread cannot be stopped), but its ``tool_concurrency`` slot is free at once: the
+    bound counts the calls awaited, so a tool that outlives its timeout runs beside the next ones.
     """
     from mas.runtime.reliability.classes import ClassifiedFailure
     from mas.runtime.reliability.classify import classify_tool_exception
@@ -216,6 +266,8 @@ async def aexecute_engine_tool(
                 caller_call_id=caller_call_id,
                 sandbox=sandbox,
                 media_store=media_store,
+                timeout_s=timeout_s,
+                honour_tool_timeouts=honour_tool_timeouts,
             )
         finally:
             unbind_placement(token)
@@ -258,6 +310,8 @@ async def aexecute_engine_tool(
             user=user,
             caller_call_id=caller_call_id,
             media_store=media_store,
+            timeout_s=timeout_s,
+            honour_tool_timeouts=honour_tool_timeouts,
         )
 
     try:

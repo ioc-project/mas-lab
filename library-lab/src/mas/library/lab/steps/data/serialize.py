@@ -204,6 +204,15 @@ def _iter_channel_records(artifact: Any):
     return (native_body(frame) for frame in frames)
 
 
+def _encode_records(codec: Any, records: Any, extra_opts: dict[str, Any]) -> None:
+    """Hand records to a codec that streams them, else to one that encodes a whole list."""
+    stream = getattr(codec, "encode_iter", None)
+    if stream is not None:
+        stream(records, **extra_opts)
+    else:
+        codec.encode(list(records), **extra_opts)
+
+
 def encode_streaming(codec: Any, artifact: Any, extra_opts: dict[str, Any]) -> bool:
     """Encode from a JSONL path or live stream when possible; else whole artifact.
 
@@ -218,14 +227,14 @@ def encode_streaming(codec: Any, artifact: Any, extra_opts: dict[str, Any]) -> b
             for batch in iter_jsonl_records(path, batch_size=batch_size):
                 yield from batch
 
-        codec.encode_iter(_records(), **extra_opts)
+        _encode_records(codec, _records(), extra_opts)
         return True
     live = _iter_channel_records(artifact)
     if live is not None:
-        codec.encode_iter(live, **extra_opts)
+        _encode_records(codec, live, extra_opts)
         return True
     if isinstance(artifact, list):
-        codec.encode_iter(artifact, **extra_opts)
+        _encode_records(codec, artifact, extra_opts)
         return True
     codec.encode(artifact, **extra_opts)
     return False

@@ -26,13 +26,13 @@ shared by :func:`resolve_named_library_root` and
    separated): each entry is a library root or a parent of sibling
    library folders. Enumeration hatch; names are directory basenames.
 5. **Ancestor walk** — upward from anchors/cwd for ``library.yaml``,
-   stopping at ``.git``. Also stops at a ``.lab`` directory so a
+   stopping at the user's home directory. Also stops at a ``.lab`` directory so a
    ``library.yaml`` on the lab root is not dual-registered as both the
    lab slug and the directory stem (skipping that lab-root file is
    intentional).
 
 First-seen name wins: a lab-local library shadows an installed library
-of the same name. ``.git`` is a walk boundary, not a search root — sibling
+of the same name. The home directory is a walk boundary, not a search root — sibling
 ``library-*`` checkouts are not scanned.
 
 Every installed-library strategy is defensive: a single library with a
@@ -54,6 +54,7 @@ from pathlib import Path
 import yaml
 from mas.runtime import hostenv
 from mas.runtime.constants import LAB_CONFIG_FILENAME, LIBRARY_MANIFEST_FILENAME
+from mas.runtime.workspace_config import project_ancestors
 
 _LAB_DIR_SUFFIX = ".lab"
 
@@ -398,7 +399,7 @@ def _env_named_libraries() -> dict[str, Path]:
 
 
 def _ancestor_named_libraries(*anchors: Path | None) -> dict[str, Path]:
-    """Upward ``library.yaml`` walk. Stops at ``.git`` and ``.lab``; skips lab-root files."""
+    """Upward ``library.yaml`` walk. Stops at ``.lab`` and the home directory; skips lab-root files."""
     named: dict[str, Path] = {}
     starts = [a for a in anchors if a is not None]
     if not starts:
@@ -410,14 +411,14 @@ def _ancestor_named_libraries(*anchors: Path | None) -> dict[str, Path]:
             continue
         if not here.is_dir():
             here = here.parent
-        for parent in (here, *here.parents):
+        for parent in project_ancestors(here):
             if (parent / LIBRARY_MANIFEST_FILENAME).is_file() and not _is_lab_root(parent):
                 if parent.name and parent.name not in named:
                     named[parent.name] = parent.resolve()
-            # .git is a walk boundary. Also stop at .lab so a library.yaml on
+            # The home directory bounds the walk (project_ancestors). Also stop at .lab so a library.yaml on
             # the lab root is not dual-registered as both the lab slug and
             # the directory stem — skipping that lab-root file is intentional.
-            if (parent / ".git").is_dir() or parent.name.endswith(_LAB_DIR_SUFFIX):
+            if parent.name.endswith(_LAB_DIR_SUFFIX):
                 break
     return named
 

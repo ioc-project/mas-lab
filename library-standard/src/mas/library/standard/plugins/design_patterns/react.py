@@ -4,6 +4,9 @@
 
 from __future__ import annotations
 
+from typing import ClassVar
+
+from mas.library.standard.plugins.design_patterns.base import refuse_unknown_params
 from mas.runtime.kernel.client_response import final_answer_from_run
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.egress_gate import emit_scheduled_egress, schedule_tool_egress
@@ -37,6 +40,10 @@ from mas.runtime.schema.ingress import (
 
 class ReactPlugin(DesignPatternPlugin):
     plugin_id = "react@v1"
+    PARAMS: ClassVar[frozenset[str]] = frozenset()  # the params it reads: none
+
+    def validate_params(self, config: KernelConfig) -> None:
+        refuse_unknown_params(self.plugin_id, config, self.PARAMS, strict_by_default=False)
 
     def handle_event(
         self,
