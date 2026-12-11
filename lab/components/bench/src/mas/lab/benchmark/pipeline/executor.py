@@ -765,7 +765,7 @@ class PipelineExecutor:
         )
 
         try:
-            install_channel(pipeline_settings())
+            install_channel()
         except Exception:
             logger.debug("stream channel not installed for pipeline", exc_info=True)
 

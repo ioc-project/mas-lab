@@ -57,7 +57,7 @@ Pipeline shortcuts (which YAML each command wraps):
 
 | Command | Summary |
 |---------|---------|
-| `trace compress PATH...` | Compress `events.jsonl` and `streams/` files under PATH in place, one file at a time, each checked by reading it back before it replaces the original. `--dry-run` reports the saving and changes nothing; `--min-age` skips files a run may still write; safe to repeat or interrupt. |
+| `trace compress PATH...` | Compress `events.jsonl` files under PATH in place, one file at a time, each checked by reading it back before it replaces the original. `--dry-run` reports the saving and changes nothing; `--min-age` skips files a run may still write; safe to repeat or interrupt. |
 
 ## kg
 

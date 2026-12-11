@@ -391,24 +391,14 @@ async def _execute_batch(
                 raise RuntimeError(f"scenario {scenario_id}: producer {dep!r} ended with status {status}")
 
     from mas.lab.benchmark.pipeline.channel import get_channel, install_channel
-    from mas.lab.benchmark.pipeline.config import pipeline_settings
     from mas.lab.benchmark.pipeline.keys import run_key_from_parts
     from mas.lab.benchmark.pipeline.lifecycle import attempt_reset, begin_run, terminal_run
     from mas.runtime.boundary.obs.event_stream import set_channel_emitter
 
-    _v2_settings = pipeline_settings(exp)
     _v2_keys: list = []
     # ``disabled`` neither reads nor writes the shared cache: its entries live in the results folder.
     _cache_root = run_cache_root(exp.bench_emulation.runtime.cache, output_dir, trace_cache_dir)
-    from mas.ctl.workspace.config import WorkspaceConfig
-
-    _traces = WorkspaceConfig.load().traces
-    install_channel(
-        _v2_settings,
-        cache_root=_cache_root if _traces["streams"] else None,
-        compression=_traces["compression"],
-        level=_traces["level"],
-    )
+    install_channel()
 
     _v2_plan_keys: list = []
     for _sid, _itm, _ridx in _execution_plan:

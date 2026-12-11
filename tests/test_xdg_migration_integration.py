@@ -70,9 +70,9 @@ def test_fresh_workspace_config_yaml_writes_under_xdg_paths(tmp_path, monkeypatc
     assert ok, "benchmark run failed"
 
     canonical_trace = lab_paths.trace_cache().resolve()
-    assert canonical_trace.is_dir(), "expected XDG trace cache directory"
-    assert list(canonical_trace.iterdir()), "expected trace cache entries under XDG"
     assert canonical_trace == (fake_home / ".cache" / "mas" / "traces").resolve()
+    # the smoke experiment runs with `cache: disabled`: its entries live in the results folder
+    assert list((output_dir / ".uncached").iterdir()), "expected run entries under the results folder"
 
 
 def test_user_config_at_xdg_resolves_paths(tmp_path, monkeypatch):

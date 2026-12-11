@@ -255,10 +255,7 @@ class WorkspaceConfig:
 
     @property
     def traces(self) -> dict[str, Any]:
-        """``traces:`` block: ``compression`` (``zstd`` default, or ``none``), zstd ``level``, and ``streams``.
-
-        ``streams: true`` also writes each run's events to a ``streams/`` log (a second copy; off by default).
-        """
+        """``traces:`` block: ``compression`` (``zstd`` default, or ``none``) and zstd ``level``."""
         raw = self._data.get("traces") or {}
         raw = raw if isinstance(raw, dict) else {}
         compression = str(raw.get("compression") or "zstd").strip().lower()
@@ -267,7 +264,6 @@ class WorkspaceConfig:
         return {
             "compression": compression,
             "level": int(raw.get("level") or DEFAULT_LEVEL),
-            "streams": bool(raw.get("streams", False)),
         }
 
     @property

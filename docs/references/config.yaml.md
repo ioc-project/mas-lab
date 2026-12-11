@@ -60,7 +60,7 @@ The `mas_ctl.trace*` keys, and the rest of the `mas_ctl` map used by chat and ru
 | `aliases` | map | Runtime plugin alias to canonical URN |
 | `defaults` | object | Overrides for runtime `defaults.yaml` (`model`, `design_pattern`, `context_manager`, `assembler`) |
 | `paths` | object | `labs_dir`, `cache_dir`, `runs_dir` (else XDG / `MAS_*`) |
-| `traces` | object | How trace files are stored: `compression` (`zstd`, the default, or `none`) and zstd `level` (default 3). `streams` (default `false`) also writes each run's events to a second copy under `streams/`. `events.jsonl` keeps its name; readers open both forms. Print one as plain JSONL, even while a run writes it, with `mas-ctl trace dump -f FILE` (or `mas-lab trace dump`). Compress files already on disk with `mas-lab trace compress`. |
+| `traces` | object | How trace files are stored: `compression` (`zstd`, the default, or `none`) and zstd `level` (default 3). `events.jsonl` keeps its name; readers open both forms. Print one as plain JSONL, even while a run writes it, with `mas-ctl trace dump -f FILE` (or `mas-lab trace dump`). Compress files already on disk with `mas-lab trace compress`. |
 
 ---
 

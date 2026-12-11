@@ -42,16 +42,15 @@ class CompressReport:
 
 
 def trace_files(root: Path) -> Iterator[Path]:
-    """``events.jsonl`` files and the files of a ``streams/`` folder under *root* (symlinks are not followed)."""
+    """``events.jsonl`` files under *root* (symlinks are not followed)."""
     if root.is_file():
         yield root
         return
     for folder, _dirs, names in os.walk(root):
-        in_streams = Path(folder).name == "streams"
         for name in sorted(names):
             if name.endswith(_TMP_SUFFIX):
                 continue
-            if name == "events.jsonl" or (in_streams and name.endswith(".jsonl")):
+            if name == "events.jsonl":
                 yield Path(folder) / name
 
 

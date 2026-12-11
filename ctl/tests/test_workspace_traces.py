@@ -19,7 +19,7 @@ def _workspace(tmp_path, text: str):
 
 
 def test_default_is_zstd(tmp_path):
-    assert _workspace(tmp_path, "paths: {}\n").traces == {"compression": "zstd", "level": 3, "streams": False}
+    assert _workspace(tmp_path, "paths: {}\n").traces == {"compression": "zstd", "level": 3}
 
 
 def test_config_chooses_plain_or_a_level(tmp_path):

@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Transport-agnostic telemetry channel (in-proc + durable log)."""
+"""Telemetry channel: an in-process, ordered, replayable feed per run (no copy on disk)."""
 
 from __future__ import annotations
 
@@ -10,11 +10,9 @@ import threading
 from collections import defaultdict
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Literal, Protocol
 
 from mas.lab.benchmark.pipeline.digest import rolling_digest
-from mas.runtime.trace_io import DEFAULT_LEVEL, TraceWriter, read_events
 
 logger = logging.getLogger(__name__)
 
@@ -305,179 +303,6 @@ class InprocChannel:
             return list(state.records)
 
 
-class LogChannel:
-    """Durable segment store that also serves from_offset to late subscribers.
-
-    One line-buffered handle per stream, closed in ``seal_sync``. A stream that
-    never seals is closed by ``close`` (batch end). ``publish`` after ``close``
-    raises; it does not reopen the file.
-    """
-
-    def __init__(
-        self,
-        root: Path,
-        inner: InprocChannel | None = None,
-        *,
-        compression: str = "zstd",
-        level: int = DEFAULT_LEVEL,
-    ) -> None:
-        self.root = Path(root)
-        self.root.mkdir(parents=True, exist_ok=True)
-        self.inner = inner or InprocChannel()
-        self._compression = compression
-        self._level = level
-        self._files: dict[str, TraceWriter] = {}
-        self._files_lock = threading.Lock()
-        self._closed = False
-
-    def _path(self, stream_id: str) -> Path:
-        safe = stream_id.replace("/", "_").replace("#", "_")
-        return self.root / f"{safe}.jsonl"
-
-    def _open_log(self, stream_id: str) -> TraceWriter:
-        if self._closed:
-            raise RuntimeError("LogChannel.publish after close")
-        with self._files_lock:
-            existing = self._files.get(stream_id)
-            if existing is None:
-                existing = self._files[stream_id] = TraceWriter(
-                    self._path(stream_id), compression=self._compression, level=self._level
-                )
-            return existing
-
-    def _close_log(self, stream_id: str) -> None:
-        with self._files_lock:
-            log = self._files.pop(stream_id, None)
-        if log is not None:
-            log.close()
-
-    def publish_frame_sync(self, stream_id: str, record: dict[str, Any]) -> StreamFrame:
-        if self._closed:
-            raise RuntimeError("LogChannel.publish after close")
-        frame = self.inner.publish_frame_sync(stream_id, record)
-        self._open_log(stream_id).write(frame.as_dict(), into="body")
-        return frame
-
-    def publish_sync(self, stream_id: str, record: dict[str, Any]) -> int:
-        return self.publish_frame_sync(stream_id, record).offset
-
-    async def publish(self, stream_id: str, record: dict[str, Any]) -> int:
-        return self.publish_sync(stream_id, record)
-
-    def subscribe(self, selector=None, **kwargs):
-        return self.inner.subscribe(selector, **kwargs)
-
-    def subscribe_batches(self, selector=None, **kwargs):
-        return self.inner.subscribe_batches(selector, **kwargs)
-
-    def seal_sync(self, stream_id: str) -> str:
-        digest = self.inner.seal_sync(stream_id)
-        self._close_log(stream_id)
-        (self.root / f"{stream_id.replace('/', '_').replace('#', '_')}.digest").write_text(digest, encoding="utf-8")
-        return digest
-
-    async def seal(self, stream_id: str) -> str:
-        return self.seal_sync(stream_id)
-
-    def close(self) -> None:
-        self._closed = True
-        with self._files_lock:
-            stream_ids = list(self._files)
-        for stream_id in stream_ids:
-            self._close_log(stream_id)
-
-    def final_digest(self, stream_id: str) -> str | None:
-        return self.inner.final_digest(stream_id)
-
-    def is_sealed(self, stream_id: str) -> bool:
-        return self.inner.is_sealed(stream_id)
-
-    def reopen(self, stream_id: str) -> bool:
-        if not self.inner.reopen(stream_id):
-            return False
-        # The old epoch's file would otherwise keep growing and mix two runs' offsets.
-        self._close_log(stream_id)
-        self._path(stream_id).unlink(missing_ok=True)
-        (self.root / f"{stream_id.replace('/', '_').replace('#', '_')}.digest").unlink(missing_ok=True)
-        return True
-
-    def replay(self, stream_id: str) -> list[StreamFrame]:
-        return self.inner.replay(stream_id)
-
-    def load_file(self, stream_id: str) -> list[StreamFrame]:
-        path = self._path(stream_id)
-        if not path.is_file():
-            return []
-        out: list[StreamFrame] = []
-        for data in read_events(path):
-            out.append(
-                StreamFrame(
-                    stream_id=data["stream_id"],
-                    offset=int(data["offset"]),
-                    digest=data["digest"],
-                    kind=data["kind"],
-                    body=data["body"],
-                    first_offset=int(data.get("first_offset") or data["offset"]),
-                    n=int(data.get("n") or 1),
-                )
-            )
-        return out
-
-
-class CompositeChannel:
-    """inproc + log: publish to both; subscribe from inproc (which has the log's replay)."""
-
-    def __init__(self, inproc: InprocChannel, log: LogChannel | None = None) -> None:
-        self.inproc = inproc
-        self.log = log
-
-    def bind_loop(self, loop: asyncio.AbstractEventLoop | None = None) -> None:
-        self.inproc.bind_loop(loop)
-
-    def publish_frame_sync(self, stream_id: str, record: dict[str, Any]) -> StreamFrame:
-        if self.log is not None:
-            return self.log.publish_frame_sync(stream_id, record)
-        return self.inproc.publish_frame_sync(stream_id, record)
-
-    def publish_sync(self, stream_id: str, record: dict[str, Any]) -> int:
-        return self.publish_frame_sync(stream_id, record).offset
-
-    async def publish(self, stream_id: str, record: dict[str, Any]) -> int:
-        return self.publish_sync(stream_id, record)
-
-    def subscribe(self, selector=None, **kwargs):
-        return self.inproc.subscribe(selector, **kwargs)
-
-    def subscribe_batches(self, selector=None, **kwargs):
-        return self.inproc.subscribe_batches(selector, **kwargs)
-
-    def seal_sync(self, stream_id: str) -> str:
-        if self.log is not None:
-            return self.log.seal_sync(stream_id)
-        return self.inproc.seal_sync(stream_id)
-
-    async def seal(self, stream_id: str) -> str:
-        return self.seal_sync(stream_id)
-
-    def close(self) -> None:
-        if self.log is not None:
-            self.log.close()
-
-    def final_digest(self, stream_id: str) -> str | None:
-        return self.inproc.final_digest(stream_id)
-
-    def is_sealed(self, stream_id: str) -> bool:
-        return self.inproc.is_sealed(stream_id)
-
-    def reopen(self, stream_id: str) -> bool:
-        if self.log is not None:
-            return self.log.reopen(stream_id)
-        return self.inproc.reopen(stream_id)
-
-    def replay(self, stream_id: str) -> list[StreamFrame]:
-        return self.inproc.replay(stream_id)
-
-
 def native_body(frame: StreamFrame | dict[str, Any]) -> dict[str, Any]:
     """Unwrap a channel frame (or raw dict) to the native record body."""
     body = frame.body if isinstance(frame, StreamFrame) else frame
@@ -496,40 +321,9 @@ def frame_at(channel: TelemetryChannel, stream_id: str, offset: int) -> StreamFr
     return None
 
 
-def install_channel(
-    settings: Any | None = None,
-    *,
-    cache_root: Path | None = None,
-    compression: str = "zstd",
-    level: int = DEFAULT_LEVEL,
-) -> TelemetryChannel:
-    """Install a process-wide channel if one is not already bound.
-
-    When *cache_root* is given, the log under that root wins over a channel
-    already installed.
-    """
-    del settings
+def install_channel() -> TelemetryChannel:
+    """Install the process-wide channel if one is not already bound."""
     existing = get_channel()
-    if cache_root is not None:
-        wanted = Path(cache_root).expanduser().resolve() / "streams"
-        if (
-            isinstance(existing, CompositeChannel)
-            and existing.log is not None
-            and existing.log.root.resolve() == wanted
-        ):
-            return existing
-        if existing is not None:
-            try:
-                existing.close()
-            except Exception:
-                logger.debug("previous channel close skipped", exc_info=True)
-        channel = make_channel(log_root=wanted, compression=compression, level=level)
-        try:
-            channel.bind_loop(asyncio.get_event_loop())
-        except Exception:
-            logger.debug("channel loop bind skipped", exc_info=True)
-        set_channel(channel)
-        return channel
     if existing is not None:
         return existing
     channel = make_channel()
@@ -572,9 +366,5 @@ def reset_stream_id(token: Token) -> None:
     _current_stream_id.reset(token)
 
 
-def make_channel(
-    *, log_root: Path | None = None, compression: str = "zstd", level: int = DEFAULT_LEVEL
-) -> CompositeChannel:
-    inproc = InprocChannel()
-    log = LogChannel(log_root, inner=inproc, compression=compression, level=level) if log_root is not None else None
-    return CompositeChannel(inproc, log)
+def make_channel() -> InprocChannel:
+    return InprocChannel()

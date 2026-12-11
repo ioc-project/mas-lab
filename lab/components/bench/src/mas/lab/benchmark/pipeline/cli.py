@@ -87,9 +87,8 @@ def cmd_run(args):
 
     try:
         from mas.lab.benchmark.pipeline.channel import install_channel
-        from mas.lab.benchmark.pipeline.config import PipelineEngineSpec
 
-        install_channel(PipelineEngineSpec())
+        install_channel()
     except Exception:
         logger.debug("stream channel not installed for standalone pipeline", exc_info=True)
 

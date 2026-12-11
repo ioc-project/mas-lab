@@ -6,7 +6,7 @@
 
 ## NAME
 
-`mas-lab trace compress` — Compress events.jsonl and streams/ files in place
+`mas-lab trace compress` — Compress events.jsonl files in place
 
 ## SYNOPSIS
 
@@ -16,7 +16,7 @@ mas-lab trace compress [OPTIONS] PATHS...
 
 ## DESCRIPTION
 
-Compress `events.jsonl` and `streams/` files under each PATH, in place, one file at a time. The compressed copy is written next to the file, read back and compared with it, and only then replaces it. The file keeps its name. Files that are already compressed are skipped, so it is safe to run again or to stop it and start it again.
+Compress `events.jsonl` files under each PATH, in place, one file at a time. The compressed copy is written next to the file, read back and compared with it, and only then replaces it. The file keeps its name. Files that are already compressed are skipped, so it is safe to run again or to stop it and start it again.
 
 ## OPTIONS
 

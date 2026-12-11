@@ -246,14 +246,13 @@ def run_pipeline_worker(registry: WorkerRegistry, runner: "WorkerRunner", spec: 
         from mas.lab.benchmark.pipeline import Pipeline, PipelineExecutor
         from mas.lab.benchmark.pipeline.channel import install_channel
         from mas.lab.benchmark.pipeline.cli import _load_lab_custom_steps
-        from mas.lab.benchmark.pipeline.config import PipelineEngineSpec
         from mas.lab.lab.config import discover_lab_context, inject_lab_libraries
 
         pipeline_yaml = Path(spec["pipeline_yaml"])
         inject_lab_libraries(discover_lab_context(pipeline_yaml.resolve()))
         _load_lab_custom_steps(pipeline_yaml.resolve())
         try:
-            install_channel(PipelineEngineSpec())
+            install_channel()
         except Exception:
             pass
         pipeline = Pipeline.from_yaml(pipeline_yaml)

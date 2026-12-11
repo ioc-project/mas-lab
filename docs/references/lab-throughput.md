@@ -10,9 +10,9 @@ A **run** is one execution of the agent or MAS for a given scenario, item, and r
 
 ## Persistent append handles
 
-`JsonlFileEmitter` and the lab stream log (`LogChannel`) each keep one handle per file. A line is on disk before `emit` / `publish_sync` returns (the emitter writes each whole line unbuffered in append mode, so two emitters or threads on one path never interleave a line; the stream log handle is line-buffered and flushed), so a reader tailing the file during a run still sees it. `JsonlFileEmitter` truncates the file once, when it is created, as it always did. The emitter handle closes from the run's observability shutdown; an `emit` after `close` raises. A stream handle closes in `seal_sync`, and a stream that never seals closes at batch end; a `publish` after that `close` raises.
+`JsonlFileEmitter` keeps one handle per file. A line is on disk before `emit` / `publish_sync` returns (the emitter writes each whole line unbuffered in append mode, so two emitters or threads on one path never interleave a line), so a reader tailing the file during a run still sees it. `JsonlFileEmitter` truncates the file once, when it is created, as it always did. The emitter handle closes from the run's observability shutdown; an `emit` after `close` raises.
 
-Before this, each native event opened `traces/events.jsonl` for append, wrote one line, and closed it, and the stream log did the same. Threads overlap that wait, so scaling flattens while the process is waiting on `open`. After the handles stay open, process workers (`executor.worker_processes`) help CPU-heavy runs more than wait-heavy ones.
+Before this, each native event opened `traces/events.jsonl` for append, wrote one line, and closed it. Threads overlap that wait, so scaling flattens while the process is waiting on `open`. After the handles stay open, process workers (`executor.worker_processes`) help CPU-heavy runs more than wait-heavy ones.
 
 ## Per-batch caches
 
@@ -63,5 +63,5 @@ Importing the runtime, the lab CLI, and the default A2A plugin does not import `
 ## See also
 
 - [Experiment manifest](../manifests/experiment.md)
-- [Event model](event-model.md) (`JsonlFileEmitter`, stream log)
+- [Event model](event-model.md) (`JsonlFileEmitter`)
 - [Python versions](../python-support.md)

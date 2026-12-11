@@ -28,7 +28,7 @@ def trace_group() -> None:
 )
 @click.option("-v", "--verbose", is_flag=True, help="Print every file.")
 def compress_cmd(paths: tuple[Path, ...], level: int, dry_run: bool, min_age: float, verbose: bool) -> None:
-    """Compress events.jsonl and streams/ files under PATH, in place.
+    """Compress events.jsonl files under PATH, in place.
 
     Works one file at a time: the compressed copy is written next to the file, read
     back and compared with it, and only then replaces it. The file keeps its name.

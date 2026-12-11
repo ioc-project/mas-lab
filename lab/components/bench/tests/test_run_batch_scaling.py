@@ -10,7 +10,6 @@ import time
 from pathlib import Path
 
 import pytest
-from mas.runtime.trace_io import read_trace_text
 from scaling_support import (
     WALL_CLOCK_GROUP,
     WriteOpenCounter,
@@ -22,7 +21,6 @@ from scaling_support import (
     results_rows,
     run_scaling_lab,
     stop_spawned_listeners,
-    stream_profile,
     write_cpu_bound_dataset,
     write_opens_per_run,
 )
@@ -65,7 +63,7 @@ async def test_open_for_write_calls_per_run(scaling_lab: Path, tmp_path: Path) -
         "JsonlFileEmitter os.open must be counted"
     )
     opens = write_opens_per_run(counter, output_dir)
-    # Persistent handles: events.jsonl and the stream log open once per run.
+    # Persistent handles: events.jsonl opens once per run.
     assert opens <= 4, f"expected at most 4 open-for-write calls per run, got {opens}"
 
 
@@ -107,34 +105,10 @@ async def test_outcome_table_matches_at_worker_1_and_n(scaling_lab: Path, tmp_pa
     assert profile and all(count > 0 for *_head, count, _kinds in profile)
     assert profile == event_profile_table(out_wn_p4)
     assert profile == event_profile_table(out_wn_p1)
-    streams = stream_profile(out_w1_p4 / ".uncached")
-    assert len(streams) == _DETERMINISM_LIMIT
-    assert streams == stream_profile(out_wn_p4 / ".uncached")
-    assert streams == stream_profile(out_wn_p1 / ".uncached")
     assert [row["status"] for row in results_rows(out_wn_p4)] == ["ok"] * len(results_rows(out_wn_p4))
     rows = results_rows(out_wn_p4)
     plan = [(row["scenario"], row["item_id"], row["run"]) for row in rows]
     assert plan == sorted(plan, key=lambda key: (str(key[0]), str(key[1]), int(key[2])))
-
-
-@pytest.mark.asyncio
-async def test_worker_path_publishes_run_started(scaling_lab: Path, tmp_path: Path) -> None:
-    from mas.lab.benchmark.schedule.run_batch.workers import cpu_count
-
-    workers = min(2, cpu_count())
-    if workers < 2:
-        pytest.skip("need at least 2 CPUs for process workers")
-    output_dir = await run_scaling_lab(scaling_lab, tmp_path, parallel=1, limit=_FAST_LIMIT, worker_processes=workers)
-    rows = results_rows(output_dir)
-    assert rows and all(row["status"] == "ok" for row in rows)
-    started = 0
-    streams = output_dir / ".uncached" / "streams"
-    if streams.is_dir():
-        for path in streams.glob("*.jsonl"):
-            for line in read_trace_text(path).splitlines():
-                if '"kind": "run.started"' in line or '"kind":"run.started"' in line:
-                    started += 1
-    assert started >= len(rows), f"worker path must publish run.started per run, got {started}"
 
 
 def _child_pids() -> set[int]:
