@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from mas.runtime.contracts.content_types import content_fingerprint
 from mas.runtime.engine.exchange_preview import format_llm_messages
-from mas.runtime.engine.textual_tool_calls import recover_tool_calls_from_content
+from mas.runtime.engine.textual_tool_calls import TOOL_CALL_RECOVERY, recover_tool_calls_from_content
 
 _IMAGE = {
     "type": "image",
@@ -20,7 +20,9 @@ _LIST = [{"type": "text", "text": "see this"}, _IMAGE]
 
 def test_recover_tool_calls_reads_text_parts_not_the_list_repr():
     content = [{"type": "text", "text": "call: echo(x:1)"}]
-    tool_calls, _cleaned = recover_tool_calls_from_content(content, known_tool_names={"echo"})
+    tool_calls, _cleaned = recover_tool_calls_from_content(
+        content, known_tool_names={"echo"}, recovery=frozenset(TOOL_CALL_RECOVERY)
+    )
     assert [item["function"]["name"] for item in tool_calls] == ["echo"]
 
 

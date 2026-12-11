@@ -5,7 +5,10 @@
 Some local OpenAI-compatible backends return tool calls as plain assistant text
 (`<|tool_call>call:fn(args)<tool_call|>`, bare `name(args)`, multiline JSON, ...)
 instead of the structured ``tool_calls`` field. This module is opt-in recovery
-used by ``LiveLlmEngine`` only when structured tool calls are absent.
+used by ``LiveLlmEngine`` only when structured tool calls are absent and the
+model row turns it on (``spec.models[].tool_call_recovery``). A parse is used
+only when the reply holds nothing but calls: a reply with other text stays an
+answer, so a final answer that quotes ``name(args)`` is never lost.
 """
 
 from __future__ import annotations
@@ -30,6 +33,31 @@ _MERGED_ARG_KEY_RE = re.compile(
     r"^(?P<first_key>[A-Za-z_][A-Za-z0-9_]*)=(?P<first_value>.*),(?P<second_key>[A-Za-z_][A-Za-z0-9_]*)$",
     re.DOTALL,
 )
+_JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
+_JSON_NAME_KEYS = ("action", "tool", "name", "tool_name", "function")
+_JSON_ARG_KEYS = ("arguments", "args_object", "parameters", "input")
+
+TOOL_CALL_RECOVERY = (
+    "call_markup",
+    "bare_calls",
+    "multiline_bare_calls",
+    "xml_named_calls",
+    "json_object_calls",
+    "merged_arg_keys",
+)
+
+
+def tool_call_recovery_from_spec(raw: Any) -> frozenset[str]:
+    """``spec.models[].tool_call_recovery``: ``true`` (every heuristic), a list of names, or off."""
+    if raw is True:
+        return frozenset(TOOL_CALL_RECOVERY)
+    if not raw:
+        return frozenset()
+    names = list(raw) if isinstance(raw, (list, tuple)) else [raw]
+    unknown = [name for name in names if name not in TOOL_CALL_RECOVERY]
+    if unknown:
+        raise ValueError(f"tool_call_recovery: unknown {unknown}; use true or names from {list(TOOL_CALL_RECOVERY)}")
+    return frozenset(names)
 
 
 @dataclass(frozen=True)
@@ -137,64 +165,104 @@ def _xml_named_tool_calls(content: str, known_names: set[str]) -> tuple[list[dic
     return tool_calls, cleaned
 
 
+def _json_object_tool_calls(content: str, known_names: set[str]) -> list[dict[str, Any]]:
+    """Recover a whole JSON message naming one or more known tools."""
+    text = content.strip()
+    fence = _JSON_FENCE_RE.match(text)
+    if fence:
+        text = fence.group(1).strip()
+    if not text or text[0] not in "[{":
+        return []
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return []
+    calls: list[dict[str, Any]] = []
+    for item in value if isinstance(value, list) else [value]:
+        if not isinstance(item, dict):
+            return []
+        name_key = next((k for k in _JSON_NAME_KEYS if isinstance(item.get(k), str) and item[k] in known_names), None)
+        if name_key is None:
+            return []
+        nested = next((item[k] for k in _JSON_ARG_KEYS if isinstance(item.get(k), dict)), None)
+        arguments = dict(nested) if nested is not None else {k: v for k, v in item.items() if k != name_key}
+        calls.append(_as_tool_call(len(calls) + 1, item[name_key], arguments))
+    return calls
+
+
 def recover_tool_calls_from_content(
     content: Any,
     *,
     known_tool_names: set[str] | None = None,
     tool_schemas: dict[str, _ParamSchema] | None = None,
+    recovery: frozenset[str] | set[str] = frozenset(),
 ) -> tuple[list[dict[str, Any]], str]:
-    """Recover structured tool calls from message content, plus the leftover text."""
+    """Recover structured tool calls from message content, plus the leftover text.
+
+    Only the heuristics named in *recovery* run (none by default). Explicit
+    ``<|tool_call>`` markup is a call by construction, like a structured call.
+    Every other heuristic reads plain text, so it is used only when nothing but
+    calls is left: otherwise no call is returned and the text stays whole.
+    """
     from mas.runtime.contracts.content_types import text_of
 
     raw = text_of(content)
     cleaned = strip_channel_markup(raw)
-    blocks = _TEXT_TOOL_CALL_BLOCK_RE.findall(raw)
-    variables = _collect_text_variables(cleaned)
+    if not recovery:
+        return [], cleaned
+    known = known_tool_names or set()
     tool_schemas = tool_schemas or {}
-    tool_calls: list[dict[str, Any]] = []
+    variables = _collect_text_variables(cleaned)
 
-    for idx, item in enumerate(blocks or ([raw] if cleaned.startswith("call:") else []), start=1):
-        match = _TEXT_TOOL_CALL_RE.match(item.strip())
-        if match:
-            name = match.group("name")
-            args = _parse_textual_tool_call_args(
-                match.group("args"), variables=variables, param_schema=tool_schemas.get(name)
-            )
-            tool_calls.append(_as_tool_call(idx, name, args))
+    def call(index: int, name: str, args_raw: str) -> dict[str, Any]:
+        args = _parse_textual_tool_call_args(args_raw, variables=variables, param_schema=tool_schemas.get(name))
+        return _as_tool_call(index, name, args)
 
-    if not tool_calls:
-        for line in cleaned.splitlines():
-            match = _BARE_TOOL_CALL_RE.match(line.strip())
-            if match:
-                name = match.group("name")
-                args = _parse_textual_tool_call_args(
-                    match.group("args"), variables=variables, param_schema=tool_schemas.get(name)
-                )
-                tool_calls.append(_as_tool_call(len(tool_calls) + 1, name, args))
+    if "call_markup" in recovery:
+        blocks = _TEXT_TOOL_CALL_BLOCK_RE.findall(raw)
+        markup_calls = [
+            call(idx, match.group("name"), match.group("args"))
+            for idx, item in enumerate(blocks or ([raw] if cleaned.startswith("call:") else []), start=1)
+            if (match := _TEXT_TOOL_CALL_RE.match(item.strip()))
+        ]
+        if blocks:
+            cleaned = _TEXT_TOOL_CALL_BLOCK_RE.sub("", cleaned).strip()
+        if markup_calls:
+            return markup_calls, "" if cleaned.startswith("call:") else cleaned
 
-    if not tool_calls and known_tool_names:
-        spans: list[tuple[int, int]] = []
-        for name, args_raw, start, end in _find_multiline_bare_calls(cleaned, known_names=known_tool_names):
-            args = _parse_textual_tool_call_args(args_raw, variables=variables, param_schema=tool_schemas.get(name))
-            tool_calls.append(_as_tool_call(len(tool_calls) + 1, name, args))
-            spans.append((start, end))
-        for start, end in sorted(spans, reverse=True):
-            cleaned = (cleaned[:start] + cleaned[end:]).strip()
+    if "bare_calls" in recovery and known:
+        lines = [line.strip() for line in cleaned.splitlines() if line.strip()]
+        matches = [m if (m := _BARE_TOOL_CALL_RE.match(line)) and m.group("name") in known else None for line in lines]
+        rest = [line for line, m in zip(lines, matches, strict=True) if m is None and not _is_text_variable(line)]
+        bare = [call(i, m.group("name"), m.group("args")) for i, m in enumerate(filter(None, matches), start=1)]
+        if bare and not rest:
+            return bare, ""
 
-    if not tool_calls and known_tool_names:
-        xml_calls, cleaned = _xml_named_tool_calls(cleaned, known_tool_names)
-        tool_calls.extend(xml_calls)
+    if "multiline_bare_calls" in recovery and known:
+        found = _find_multiline_bare_calls(cleaned, known_names=known)
+        rest = cleaned
+        for _name, _args, start, end in sorted(found, key=lambda f: f[2], reverse=True):
+            rest = (rest[:start] + rest[end:]).strip()
+        if found and rest in ("", "call:"):
+            return [call(i, name, args) for i, (name, args, _s, _e) in enumerate(found, start=1)], ""
 
-    if blocks:
-        cleaned = _TEXT_TOOL_CALL_BLOCK_RE.sub("", cleaned).strip()
-    if tool_calls and cleaned.startswith("call:"):
-        cleaned = ""
-    return tool_calls, cleaned
+    if "xml_named_calls" in recovery and known:
+        xml_calls, rest = _xml_named_tool_calls(cleaned, known)
+        if xml_calls and not rest:
+            return xml_calls, ""
+
+    if "json_object_calls" in recovery and known:
+        json_calls = _json_object_tool_calls(cleaned, known)
+        if json_calls:
+            return json_calls, ""
+
+    return [], cleaned
 
 
 def maybe_recover_textual_tool_calls(
     message: dict[str, Any],
     tool_defs: list[dict[str, Any]],
+    recovery: frozenset[str] | set[str] = frozenset(),
 ) -> dict[str, Any]:
     """Apply textual tool-call recovery when the assistant message has no structured calls."""
     if message.get("tool_calls"):
@@ -209,6 +277,7 @@ def maybe_recover_textual_tool_calls(
         message.get("content"),
         known_tool_names=known_tool_names,
         tool_schemas=_build_tool_schemas(tool_defs),
+        recovery=recovery,
     )
     # Strip channel markup even when no tool call was recovered -- some backends
     # emit it on plain answers too, and it must never reach the user.
@@ -350,6 +419,11 @@ def _resolve_positional_args(
         resolved[target] = value
         used.add(target)
     return resolved
+
+
+def _is_text_variable(line: str) -> bool:
+    match = _TEXT_VAR_RE.match(line)
+    return bool(match and match.group("name").endswith("_raw"))
 
 
 def _collect_text_variables(content: str) -> dict[str, Any]:

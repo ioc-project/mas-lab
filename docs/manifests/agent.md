@@ -185,6 +185,7 @@ _Used by:_ `spec.models[]`
 | `context_window` | `integer` ≥ 1 | no | `128000` | Input context-window size for model-aware assembly. Compile fills it from the model catalog. An unknown model uses `128000`. |
 | `reasoning` | object | no | — | Thinking controls: `effort`, `budget_tokens`, `exclude`, `mode`, `think`, `include`. See [llm-reasoning.md](llm-reasoning.md). `reasoning_effort` is a deprecated alias for `reasoning.effort`. |
 | `extra` | object | no | — | Protocol-specific fields forwarded on the request body. |
+| `tool_call_recovery` | `true` or list | no | off | Read tool calls a model wrote as text. See [Textual tool calls](#textual-tool-calls). |
 
 A row also accepts these static Chat Completions sampling fields: `top_p`, `top_k`, `min_p`, `min_tokens`, `presence_penalty`, `frequency_penalty`, `repetition_penalty`, `seed`, `n`, `stop`, `logit_bias`, `logprobs`, `top_logprobs`, `parallel_tool_calls`, `response_format`, `verbosity`, `service_tier`, `store`, `metadata`, `modalities`, `prediction`, `prompt_cache_key`, `prompt_cache_retention`, `prompt_cache_breakpoints`, and `user`. The schema is [`llm-sampling.schema.yaml`](../schemas/runtime/fragments/llm-sampling.schema.yaml).
 The [model catalog](llm-model-catalog.md) records which fields each model honours. The three `prompt_cache_*` fields are explained in [llm-prompt-cache.md](llm-prompt-cache.md); how each protocol maps these fields is in [llm-providers.md](llm-providers.md).
@@ -210,6 +211,28 @@ The runtime lowers a configured budget per call so that the estimated prompt plu
 | `max_tokens` | Output budget; reasoning models may map it to `max_completion_tokens`. |
 | `max_completion_tokens` | Explicit answer plus reasoning budget. Takes precedence over `max_tokens`. |
 | `on_truncation` | `ignore`, `warn` (default), `error`, or `escalate`. Object form accepts `factor` (default 2), `max_tokens`, and `retries` (default 1). Retries count against `spec.budget.max_llm_calls`. A reply cut at the limit in the middle of a tool call is never run: `warn`, `error` and `escalate` (after its retries) fail the model call, and none of the tool calls of that reply runs. `ignore` keeps the cut call. A cut reply with no tool call: `warn` logs, `error` fails, `escalate` retries then logs, `ignore` is silent. |
+
+### Textual tool calls
+
+Some local models write a tool call as text (`get_metrics(service=api)`) instead of a structured call. MAS Lab reads such text only when the model row asks for it:
+
+```yaml
+models:
+  - id: main
+    model: gemma-4
+    tool_call_recovery: [call_markup, bare_calls]   # or true for all
+```
+
+| Name | Reads |
+| --- | --- |
+| `call_markup` | `<|tool_call>call:name(args)<tool_call|>` blocks. |
+| `bare_calls` | Lines that are only `name(args)` of a known tool. |
+| `multiline_bare_calls` | `name(...)` of a known tool spread over several lines. |
+| `xml_named_calls` | `<tool_name>body</tool_name>` of a known tool. |
+| `json_object_calls` | A whole reply that is a JSON object (or list) naming a known tool. |
+| `merged_arg_keys` | Structured arguments with a glued key such as `{"args=[...],script": ...}`. |
+
+A reply with any other text stays an answer: a final answer that quotes `get_metrics(service=api)` on its own line is kept as text. `call_markup` is the exception, as the markup is a call by construction; text around it is dropped, as for a structured call.
 
 The CLI alias `--max-tokens N` expands to `.agent.spec.models[*].max_tokens=N`. For example, `mas-ctl chat agent.yaml --max-tokens 4096` equals `--override '.agent.spec.models[*].max_tokens=4096'`. Explicit `--override` arguments apply afterward.
 The environment variables `MAS_LLM_MAX_TOKENS`, `MAS_LLM_MAX_COMPLETION_TOKENS`, and `MAS_LLM_ON_TRUNCATION` fill in settings that the model row does not declare.
