@@ -37,11 +37,16 @@ from mas.runtime.engine.llm_reasoning import (
 from mas.runtime.engine.llm_request import (
     SamplingSettings,
     extra_from_manifest,
+    model_entry_from_manifest,
     sampling_settings_from_manifest,
     sampling_temperature,
 )
 from mas.runtime.engine.run_seed import current_run_seed
-from mas.runtime.engine.textual_tool_calls import maybe_recover_textual_tool_calls, repair_merged_arg_keys
+from mas.runtime.engine.textual_tool_calls import (
+    maybe_recover_textual_tool_calls,
+    repair_merged_arg_keys,
+    tool_call_recovery_from_spec,
+)
 from mas.runtime.engine.tool_dispatch import IN_FLIGHT_TOOL, InFlightTool, ToolExecutionError
 from mas.runtime.engine.tools import openai_tools
 from mas.runtime.layers.lifecycle import Lifecycle, acall_tick
@@ -189,6 +194,8 @@ class LiveLlmEngine(Lifecycle):
     cache_write: bool = True
     stream: bool = False
     use_tool_loop: bool = False
+    # Textual tool-call heuristics turned on; None reads spec.models[].tool_call_recovery (off by default).
+    tool_call_recovery: frozenset[str] | None = None
     tool_placement: Any | None = None  # ToolPlacement from the RuntimeEngine; None = defaults
     llm_proxy: dict[str, Any] | None = None
     llm_proxies: dict[str, dict[str, Any]] | None = None
@@ -247,6 +254,9 @@ class LiveLlmEngine(Lifecycle):
         self.max_tokens = self.output_limits.max_tokens
         if self.extra_body is None:
             self.extra_body = extra_from_manifest(self.manifest, model=self.model)
+        if self.tool_call_recovery is None:
+            entry = model_entry_from_manifest(self.manifest, model=self.model) or {}
+            self.tool_call_recovery = tool_call_recovery_from_spec(entry.get("tool_call_recovery"))
         spec = ((self.manifest or {}).get("spec") or {}) if isinstance(self.manifest, dict) else {}
         if self.llm_provider is None:
             self.llm_provider = self._default_llm_provider()
@@ -802,7 +812,7 @@ class LiveLlmEngine(Lifecycle):
         pricing: dict[str, Any] | None = None,
     ) -> EngineIoReturn:
         _ = messages, answering_from_tools
-        message = maybe_recover_textual_tool_calls(message, tool_defs)
+        message = maybe_recover_textual_tool_calls(message, tool_defs, self.tool_call_recovery or frozenset())
         tool_calls = message.get("tool_calls") or []
         provider_state = message.get("provider_state")
         provider_state = dict(provider_state) if isinstance(provider_state, dict) else {}
@@ -816,7 +826,7 @@ class LiveLlmEngine(Lifecycle):
                     args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
                 except json.JSONDecodeError:
                     args = {"raw": raw_args}
-                if isinstance(args, dict):
+                if isinstance(args, dict) and "merged_arg_keys" in (self.tool_call_recovery or ()):
                     args = repair_merged_arg_keys(args)
                 parsed.append((name, args))
             if len(parsed) > 1:
