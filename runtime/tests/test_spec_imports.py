@@ -135,6 +135,10 @@ def test_threads_first_reaching_unnamed_plugins_at_run_time_do_not_deadlock():
 def test_execute_batch_imports_before_the_pool_and_runs():
     source = inspect.getsource(execute._execute_batch)
     spec_imports = source.index("import_for_spec")
+    # The lab names only its own documents; a scenario's MAS and overlays are imported by the run that uses them.
+    assert "import_for_spec, loaded.pipeline_specs, loaded.flavour)" in source
+    assert "scenario_configs" not in source[spec_imports : spec_imports + 120]
+    assert source.index("check_plugins_available(") < source.index("RunWorkerPool(")
     assert spec_imports < source.index("RunWorkerPool(")
     assert spec_imports < source.index("asyncio.create_task(_guarded")
 

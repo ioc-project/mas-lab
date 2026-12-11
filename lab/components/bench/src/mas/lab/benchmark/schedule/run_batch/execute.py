@@ -222,14 +222,18 @@ async def _execute_batch(
     scheduler: Optional[str] = None,
     data_cache_dir: Optional[Path] = None,
 ) -> ExecutionResult:
-    from mas.ctl.run_imports import import_for_spec
+    from mas.ctl.run_imports import check_plugins_available, import_for_spec
     from mas.lab.benchmark.service_manager import ServiceManager as _ServiceManager
     from mas.lab.emulation_resolver import resolve_emulation_plugins
 
     exp = loaded.exp
 
-    # What the experiment and its scenarios name is imported once, here, before any run thread starts.
-    await asyncio.to_thread(import_for_spec, exp, prepared.scenario_configs, loaded.pipeline_specs, loaded.flavour)
+    # The lab imports only what it uses itself (the pipeline steps, the flavour). A run imports what its own spec
+    # names when it starts (``session.bootstrap``), in whichever thread, spawn worker or remote host runs it, so a
+    # scenario's plugins are never imported for another scenario's runs.
+    await asyncio.to_thread(import_for_spec, loaded.pipeline_specs, loaded.flavour)
+    # A scenario that names a plugin whose library is not installed is refused now, not when its run starts.
+    check_plugins_available({sid: cfg for sid, (cfg, _path) in prepared.scenario_configs.items()})
     experiment_yaml = loaded.experiment_yaml
     from mas.lab.benchmark.host_overrides import capture as _host_capture
 
