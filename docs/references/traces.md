@@ -31,11 +31,9 @@ In `config.yaml` (workspace or user):
 traces:
   compression: zstd   # zstd (default) or none
   level: 3            # zstd level
-  streams: false      # true also writes each run's events to a streams/ copy
 ```
 
 - `compression: none` is the old format exactly: plain lines, every value in full. Use it when other tools read `events.jsonl` with a plain `open()` and you cannot change them yet.
-- `streams` is off by default. The `streams/` folder of the run cache was a second copy of every run's events, kept for subscribers of a batch; nothing read the files. Turn it on only if you need that copy.
 - Only `mas-ctl` reads the file. The runtime and plugins get the setting as an argument.
 
 ## Reading traces
@@ -59,7 +57,7 @@ mas-lab trace compress --dry-run ~/.cache/mas/traces   # report the saving, chan
 mas-lab trace compress ~/.cache/mas/traces             # do it
 ```
 
-- It finds `events.jsonl` and `streams/*.jsonl` files under each path (a run cache, a results folder, a single file) and does them one at a time.
+- It finds `events.jsonl` files under each path (a run cache, a results folder, a single file) and does them one at a time.
 - Each compressed copy is written next to the file, read back, and compared record by record with the original. Only then does it replace the original, with one rename. The file keeps its name, its modification time and its permissions (a frozen run stays read-only).
 - It never needs a second full copy of the data (the temporary copy is the small one). If you stop it, the original is untouched; run it again to continue. Files already compressed are skipped.
 - Files written in the last two minutes are skipped (`--min-age`), since a run may still be writing them.
@@ -69,8 +67,7 @@ mas-lab trace compress ~/.cache/mas/traces             # do it
 
 - **Breaking:** a plain `open()` of a trace written by this version shows compressed bytes. Change such code to `mas.runtime.trace_io` (above), or set `traces: {compression: none}`.
 - Old traces stay readable as they are. Compress them when you need the space.
-- The `streams/` copy is no longer written unless `traces.streams: true`. Existing `streams/` files can be deleted or compressed.
-- A rerun that replayed runs from the cache used to append the whole stream again to the same file (3 or 4 copies). A stream file is now rewritten from its first record.
+- The `streams/` folder (a second copy of every run's events) and `traces.streams` are gone. Live readers get the events from memory while a run executes and from `events.jsonl` after it; delete old `streams/` folders.
 - Tools that grep `events.jsonl` directly: pipe `mas-ctl trace dump` into grep instead.
 
 ## Developers

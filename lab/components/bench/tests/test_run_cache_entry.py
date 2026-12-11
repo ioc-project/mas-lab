@@ -79,7 +79,7 @@ def _run(lab: Path, tmp_path: Path, runner: _Runner, monkeypatch, *, force: bool
 
 
 def _entries(tmp_path: Path) -> list[Path]:
-    return sorted(p for p in (tmp_path / "cache").iterdir() if p.name != "streams")  # streams: the live channel
+    return sorted((tmp_path / "cache").iterdir())
 
 
 def _snapshot(entry: Path) -> dict[str, tuple[bytes, int]]:

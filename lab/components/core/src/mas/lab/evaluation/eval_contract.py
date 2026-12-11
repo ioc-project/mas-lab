@@ -34,6 +34,7 @@ ObservabilityPlugin emits:
 
 See ``mas.runtime.plugins.observability_plugin`` for the full event catalogue.
 """
+
 from __future__ import annotations
 
 import importlib
@@ -47,6 +48,7 @@ from mas.runtime.contracts.base import BasePlugin  # L3 ← correct layer; not L
 # ---------------------------------------------------------------------------
 # Shared plugin-class loader
 # ---------------------------------------------------------------------------
+
 
 def load_eval_plugin_class(spec: str, base_dir: Optional[Path] = None) -> type:
     """Load an :class:`EvalContract` subclass from a *spec* string.
@@ -88,17 +90,19 @@ def load_eval_plugin_class(spec: str, base_dir: Optional[Path] = None) -> type:
 # Metric descriptors
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class MetricSpec:
     """Description of one metric emitted by an EvalContract plugin.
 
     Consumed by the mas-lab UI evaluation pane to render the right widget.
     """
+
     name: str
     description: str
-    unit: str = ""           # e.g. "ratio", "count", "ms", "%"
-    metric_type: str = "gauge"   # "gauge" | "rate" | "histogram" | "boolean"
-    challenge: Optional[str] = None   # e.g. "C2" — links metric to a challenge
+    unit: str = ""  # e.g. "ratio", "count", "ms", "%"
+    metric_type: str = "gauge"  # "gauge" | "rate" | "histogram" | "boolean"
+    challenge: Optional[str] = None  # e.g. "C2" — links metric to a challenge
 
 
 @dataclass
@@ -109,16 +113,18 @@ class MetricValue:
     ``numerator`` / ``denominator`` are optionally exposed for rate metrics
     so the UI can display both the fraction and the raw counts.
     """
+
     name: str
     value: float
     numerator: Optional[float] = None
     denominator: Optional[float] = None
-    detail: str = ""         # human-readable explanation
+    detail: str = ""  # human-readable explanation
 
 
 # ---------------------------------------------------------------------------
 # Contract base
 # ---------------------------------------------------------------------------
+
 
 class EvalContract(BasePlugin):
     """Abstract base for evaluation plugins.
@@ -180,9 +186,10 @@ class EvalContract(BasePlugin):
     def replay_jsonl(self, path: "Any") -> None:
         """Feed all events from a JSONL file into ``on_event``."""
         import json
-        from pathlib import Path
 
-        text = Path(path).read_text(encoding="utf-8", errors="replace")
+        from mas.runtime.trace_io import read_trace_text
+
+        text = read_trace_text(path)
         separator = "\n" if "\n" in text and text.count("\n") > 1 else r"\n"
         for line in text.split(separator):
             line = line.strip()

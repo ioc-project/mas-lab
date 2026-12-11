@@ -193,7 +193,7 @@ Run-scope steps that implement `on_batch` subscribe to that run's channel while 
 
 ## Live telemetry
 
-While a MAS run is in progress, the runtime publishes native records on an in-process telemetry channel. An optional durable log lives under the trace-cache streams directory. A second process can read the WebSocket `mas-stream/1`.
+While a MAS run is in progress, the runtime publishes native records on an in-process telemetry channel. A cached run is replayed onto the same channel from its `events.jsonl`. A second process can read the WebSocket `mas-stream/1`.
 
 `extract_trace_stats` folds that stream into `kind: metric` snapshots for demo-ui.
 

@@ -1,9 +1,9 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
 
-from __future__ import annotations
-
 """Backup trace-cache entries for golden-run comparison."""
+
+from __future__ import annotations
 
 import json
 import shutil
@@ -15,10 +15,7 @@ def find_events_in_tree(root: Path) -> list[Path]:
     """Return non-empty events.jsonl files under *root*."""
     if not root.is_dir():
         return []
-    return sorted(
-        p for p in root.rglob("events.jsonl")
-        if p.is_file() and p.stat().st_size > 0
-    )
+    return sorted(p for p in root.rglob("events.jsonl") if p.is_file() and p.stat().st_size > 0)
 
 
 def _cache_entry_for_events(events_path: Path) -> Optional[Path]:
@@ -52,8 +49,7 @@ def backup_trace_cache(
         for entry in sorted(trace_cache_dir.iterdir()):
             if not entry.is_dir():
                 continue
-            # EventStream writes a sibling ``streams/`` dir; only hashed run
-            # entries belong in the golden cache backup.
+            # Only hashed run entries belong in the golden cache backup.
             run_json = entry / "run.json"
             inputs_json = entry / "inputs.json"
             has_events = (entry / "traces" / "events.jsonl").is_file()
@@ -61,12 +57,14 @@ def backup_trace_cache(
                 continue
             target = dest / entry.name
             shutil.copytree(entry, target)
-            manifest["entries"].append({
-                "run_hash": entry.name,
-                "has_run_json": run_json.is_file(),
-                "has_inputs_json": inputs_json.is_file(),
-                "has_events": has_events,
-            })
+            manifest["entries"].append(
+                {
+                    "run_hash": entry.name,
+                    "has_run_json": run_json.is_file(),
+                    "has_inputs_json": inputs_json.is_file(),
+                    "has_events": has_events,
+                }
+            )
 
     (dest / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return dest

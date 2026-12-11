@@ -3,17 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import json
-import os
 import threading
 from pathlib import Path
 
 import pytest
 from mas.lab.benchmark.pipeline.channel import (
     InprocChannel,
-    LogChannel,
     get_channel,
-    install_channel,
     make_channel,
     reset_channel,
     set_channel,
@@ -22,26 +18,23 @@ from mas.lab.benchmark.pipeline.counters import counters, reset_counters
 from mas.lab.benchmark.pipeline.digest import rolling_digest
 from mas.lab.benchmark.pipeline.keys import RunKey
 from mas.lab.benchmark.pipeline.lifecycle import attempt_reset, begin_run, terminal_run
-from mas.runtime.trace_io import read_trace_text
 
 
 @pytest.mark.asyncio
-async def test_v2_envelope_offsets_digest(tmp_path) -> None:
-    ch = make_channel(log_root=tmp_path / "streams")
+async def test_v2_envelope_offsets_digest() -> None:
+    ch = make_channel()
     sid = "exp/sc/item1/r1#1"
     bodies = [{"kind": "llm_call_end", "n": i} for i in range(5)]
     digest = ""
     for body in bodies:
         digest = rolling_digest(digest, body)
         ch.publish_sync(sid, body)
-    frames = ch.inproc.replay(sid)
+    frames = ch.replay(sid)
     assert [f.offset for f in frames] == [0, 1, 2, 3, 4]
     assert frames[-1].digest == digest
     sealed = await ch.seal(sid)
     assert sealed == digest
-    ch2 = LogChannel(tmp_path / "streams", inner=InprocChannel(), compression="none")
-    loaded = ch2.load_file(sid)
-    assert [f.digest for f in loaded] == [f.digest for f in frames]
+    assert ch.final_digest(sid) == digest
 
 
 @pytest.mark.asyncio
@@ -117,180 +110,12 @@ async def test_v2_lifecycle_once() -> None:
     assert counters().lifecycle["run.started"] == 1
 
 
-def test_log_channel_bytes_match_frame_dumps(tmp_path) -> None:
-    ch = LogChannel(tmp_path / "streams", inner=InprocChannel(), compression="none")
-    bodies = [{"kind": "llm_call_end", "n": i} for i in range(4)]
-    for body in bodies:
-        ch.publish_sync("s", body)
-    frames = ch.replay("s")
-    expected = "".join(json.dumps(frame.as_dict(), ensure_ascii=False, default=str) + "\n" for frame in frames)
-    assert read_trace_text(ch._path("s")) == expected
-    ch.seal_sync("s")
-
-
-def test_log_channel_reader_sees_each_line_after_publish(tmp_path) -> None:
-    ch = LogChannel(tmp_path / "streams", inner=InprocChannel(), compression="none")
-    path = ch._path("s")
-    for n in range(5):
-        ch.publish_sync("s", {"kind": "x", "n": n})
-        lines = read_trace_text(path).splitlines()
-        assert len(lines) == n + 1
-        assert json.loads(lines[-1])["body"]["n"] == n
-    ch.seal_sync("s")
-
-
-def test_log_channel_opens_once_per_stream_and_closes_on_seal(tmp_path, monkeypatch) -> None:
-    real_open = os.open
-    opened: list[str] = []
-
-    def counting_open(path, *args, **kwargs):  # noqa: ANN001
-        opened.append(str(path))
-        return real_open(path, *args, **kwargs)
-
-    monkeypatch.setattr(os, "open", counting_open)
-    ch = LogChannel(tmp_path / "streams", inner=InprocChannel(), compression="none")
-    for n in range(20):
-        ch.publish_sync("s", {"kind": "x", "n": n})
-    assert len([path for path in opened if Path(path).suffix == ".jsonl"]) == 1
-    writer = ch._files["s"]
-    assert writer._fd is not None
-    ch.seal_sync("s")
-    assert writer._fd is None
-    assert "s" not in ch._files
-
-
-def test_log_channel_close_closes_unsealed_handle(tmp_path) -> None:
-    ch = LogChannel(tmp_path / "streams", inner=InprocChannel(), compression="none")
-    ch.publish_sync("s", {"kind": "x", "n": 1})
-    writer = ch._files["s"]
-    assert writer._fd is not None
-    ch.close()
-    assert writer._fd is None
-    assert not ch._files
-
-
-def test_log_channel_publish_after_close_raises(tmp_path) -> None:
-    ch = LogChannel(tmp_path / "streams", inner=InprocChannel(), compression="none")
-    ch.publish_sync("s", {"kind": "x", "n": 1})
-    path = ch._path("s")
-    before = read_trace_text(path)
-    ch.close()
-    with pytest.raises(RuntimeError, match="after close"):
-        ch.publish_sync("s", {"kind": "y", "n": 2})
-    assert read_trace_text(path) == before
-    assert ch.inner.replay("s")[-1].body["kind"] == "x"
-
-
-def test_make_channel_publish_after_close_raises(tmp_path) -> None:
-    ch = make_channel(log_root=tmp_path / "streams")
-    ch.publish_sync("s", {"kind": "x"})
-    ch.close()
-    with pytest.raises(RuntimeError, match="after close"):
-        ch.publish_sync("s", {"kind": "y"})
-
-
-def test_log_channel_concurrent_streams_do_not_interleave(tmp_path) -> None:
-    ch = LogChannel(tmp_path / "streams", inner=InprocChannel(), compression="none")
-    payload = "abcdefghij" * 20
-
-    def worker(stream_id: str) -> None:
-        for n in range(40):
-            ch.publish_sync(stream_id, {"kind": "x", "n": n, "sid": stream_id, "payload": payload})
-
-    threads = [threading.Thread(target=worker, args=(sid,)) for sid in ("a", "b")]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    for sid in ("a", "b"):
-        loaded = ch.load_file(sid)
-        assert [frame.body["n"] for frame in loaded] == list(range(40))
-        assert all(frame.body["payload"] == payload for frame in loaded)
-        assert all(frame.body["sid"] == sid for frame in loaded)
-        ch.seal_sync(sid)
-
-
-def test_log_channel_line_matches_as_dict_dump(tmp_path) -> None:
-    ch = LogChannel(tmp_path / "streams", inner=InprocChannel(), compression="none")
-    frame = ch.publish_frame_sync("s", {"kind": "llm_call_end", "n": 1})
-    assert read_trace_text(ch._path("s")) == json.dumps(frame.as_dict()) + "\n"
-    ch.seal_sync("s")
-
-
-def test_json_dumps_per_event_at_most_four(tmp_path, monkeypatch) -> None:
-    import json as json_mod
-
-    ch = make_channel(log_root=tmp_path / "streams")
-    counted = {"n": 0}
-    real = json_mod.dumps
-
-    def wrapped(obj, *args, **kwargs):  # noqa: ANN001
-        counted["n"] += 1
-        return real(obj, *args, **kwargs)
-
-    monkeypatch.setattr("json.dumps", wrapped)
-    monkeypatch.setattr("mas.lab.benchmark.pipeline.digest.json.dumps", wrapped)
-    n_events = 10
-    for i in range(n_events):
-        ch.publish_frame_sync("s", {"kind": "llm_call_end", "n": i})
-    per_event = counted["n"] / n_events
-    # the digest and the log line.
-    assert per_event <= 2, f"expected at most 2 json.dumps per event, got {per_event}"
-    ch.seal_sync("s")
-
-
-def test_log_tail_returns_each_line_once(tmp_path) -> None:
-    ch = LogChannel(tmp_path / "streams", inner=InprocChannel(), compression="none")
-    for n in range(6):
-        ch.publish_sync("s", {"kind": "x", "n": n})
-    lines = read_trace_text(ch._path("s")).splitlines()
-    assert len(lines) == 6
-    assert [json.loads(line)["body"]["n"] for line in lines] == list(range(6))
-    ch.seal_sync("s")
-
-
-def test_log_channel_concurrent_writes_on_one_stream_stay_whole_lines(tmp_path) -> None:
-    ch = LogChannel(tmp_path / "streams", inner=InprocChannel(), compression="none")
-    payload = "abcdefghij" * 20
-
-    def worker(tag: str) -> None:
-        for n in range(40):
-            ch.publish_sync("s", {"kind": "x", "tag": tag, "n": n, "payload": payload})
-
-    threads = [threading.Thread(target=worker, args=(tag,)) for tag in ("a", "b")]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    lines = read_trace_text(ch._path("s")).splitlines()
-    parsed = [json.loads(line) for line in lines]
-    assert len(parsed) == 80
-    assert {row["body"]["tag"] for row in parsed} == {"a", "b"}
-    ch.seal_sync("s")
-
-
-def test_install_channel_cache_root_wins_over_existing(tmp_path: Path) -> None:
-    previous = get_channel()
-    try:
-        first = make_channel(log_root=tmp_path / "first")
-        set_channel(first)
-        first.publish_sync("old", {"kind": "x"})
-        second = install_channel(cache_root=tmp_path / "cache")
-        assert second is not first
-        second.publish_sync("s", {"kind": "run.started"})
-        second.close()
-        lines = read_trace_text(tmp_path / "cache" / "streams" / "s.jsonl")
-        assert "run.started" in lines
-    finally:
-        set_channel(previous)
-
-
 def test_reset_channel_does_not_leave_the_first_channel(tmp_path: Path) -> None:
     previous = get_channel()
     try:
-        first = make_channel(log_root=tmp_path / "a")
+        first = make_channel()
         token = set_channel(first)
-        second = make_channel(log_root=tmp_path / "b")
+        second = make_channel()
         nested = set_channel(second)
         assert get_channel() is second
         reset_channel(nested)
@@ -311,3 +136,42 @@ def test_reset_channel_does_not_leave_the_first_channel(tmp_path: Path) -> None:
         assert seen[0] is not second
     finally:
         set_channel(previous)
+
+
+@pytest.mark.asyncio
+async def test_a_live_consumer_gets_a_runs_events_in_order() -> None:
+    ch = make_channel()
+    ch.bind_loop(asyncio.get_running_loop())
+    sid = "e/s/item1/r1#1"
+    seen: list[int] = []
+
+    async def consume() -> None:
+        async for frame in ch.subscribe(sid):
+            seen.append(frame.body["n"])
+
+    task = asyncio.create_task(consume())
+    for n in range(10):  # published while the consumer waits, from a worker thread
+        await asyncio.to_thread(ch.publish_sync, sid, {"kind": "x", "n": n})
+    await ch.seal(sid)
+    await asyncio.wait_for(task, timeout=2)
+    assert seen == list(range(10))
+
+
+@pytest.mark.asyncio
+async def test_a_finished_run_is_replayed_from_its_events_file(tmp_path) -> None:
+    from mas.runtime.trace_io import TraceWriter, read_events
+
+    events = tmp_path / "events.jsonl"
+    writer = TraceWriter(events)
+    for n in range(6):
+        writer.write({"kind": "x", "n": n})
+    writer.close()
+    ch = make_channel()
+    ch.bind_loop(asyncio.get_running_loop())
+    sid = "cached"
+    for record in read_events(events):  # what a cache hit does
+        ch.publish_sync(sid, record)
+    ch.seal_sync(sid)
+    seen = [frame.body["n"] async for frame in ch.subscribe(sid)]
+    assert seen == list(range(6))
+    assert [f.offset for f in ch.replay(sid)] == list(range(6))

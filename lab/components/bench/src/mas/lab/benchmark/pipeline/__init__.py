@@ -21,7 +21,6 @@ from mas.lab.benchmark.pipeline.binding import (
 from mas.lab.benchmark.pipeline.cache import CacheManager
 from mas.lab.benchmark.pipeline.channel import (
     InprocChannel,
-    LogChannel,
     StreamFrame,
     TelemetryChannel,
     get_channel,
@@ -102,7 +101,6 @@ __all__ = [
     "ArtifactStore",
     "ArtifactType",
     "InprocChannel",
-    "LogChannel",
     "PipelineEngineSpec",
     "RunKey",
     "Scheduler",

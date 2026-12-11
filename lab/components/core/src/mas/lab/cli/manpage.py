@@ -199,7 +199,7 @@ CLI_MAN_PAGES: tuple[ManPage, ...] = (
     ManPage(
         "mas-lab trace compress",
         "lab/docs/cli/trace-compress.md",
-        "Compress events.jsonl and streams/ files in place",
+        "Compress events.jsonl files in place",
         "lab",
     ),
     ManPage(

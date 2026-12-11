@@ -122,17 +122,15 @@ def test_compress_tree_in_place_is_safe_and_idempotent(tmp_path):
     events.parent.mkdir(parents=True)
     records = _conversation()
     events.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
-    streams = tmp_path / "streams"
-    streams.mkdir()
-    frame = {"stream_id": "s", "offset": 0, "digest": "d", "kind": "k", "body": records[0]}
-    (streams / "s_1.jsonl").write_text(json.dumps(frame) + "\n", encoding="utf-8")
-    (streams / "s_1.digest").write_text("abc", encoding="utf-8")
+    second = tmp_path / "e2" / "traces" / "events.jsonl"
+    second.parent.mkdir(parents=True)
+    second.write_text(json.dumps(records[0]) + "\n", encoding="utf-8")
     link = tmp_path / "result" / "events.jsonl"
     link.parent.mkdir()
     link.symlink_to(events)
     old = os.stat(events).st_mtime
     os.utime(events, (old - 1000, old - 1000))
-    os.utime(streams / "s_1.jsonl", (old - 1000, old - 1000))
+    os.utime(second, (old - 1000, old - 1000))
     before = events.stat().st_size
 
     dry = compress_tree(tmp_path, dry_run=True)
@@ -143,8 +141,7 @@ def test_compress_tree_in_place_is_safe_and_idempotent(tmp_path):
     assert report.compressed == 2 and report.saved > 0 and events.stat().st_size < before
     assert is_zstd(events) and load_events(link) == records  # the link still works
     assert int(events.stat().st_mtime) == int(old - 1000)
-    assert load_events(streams / "s_1.jsonl") == [frame]
-    assert (streams / "s_1.digest").read_text() == "abc"
+    assert load_events(second) == [records[0]]
 
     again = compress_tree(tmp_path)
     assert again.compressed == 0 and again.skipped["already compressed"] == 2

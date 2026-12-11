@@ -123,9 +123,7 @@ def isolate_lab_env(monkeypatch: Any, tmp_path: Path) -> None:
     write_file_secret(secrets, "openai", "test-key")
     ws = tmp_path / "workspace"
     ws.mkdir(parents=True, exist_ok=True)
-    (ws / "config.yaml").write_text(
-        f"secrets:\n  dir: {secrets}\ntraces: {{streams: true}}\n", encoding="utf-8"
-    )  # the tests read the stream log
+    (ws / "config.yaml").write_text(f"secrets:\n  dir: {secrets}\n", encoding="utf-8")
     monkeypatch.setenv("MAS_WORKSPACE_ROOT", str(ws))
     monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
     monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
@@ -304,22 +302,6 @@ def event_profile_table(output_dir: Path, *, exclude_wall_clock: bool = True) ->
     )
 
 
-def stream_profile(cache_dir: Path) -> list[tuple[Any, ...]]:
-    """Kind multiset of each published run stream, sorted. The channel side of the event profile."""
-    from collections import Counter
-
-    profiles = []
-    streams = cache_dir / "streams"
-    for path in sorted(streams.glob("*.jsonl")) if streams.is_dir() else []:
-        kinds: Counter[str] = Counter()
-        for line in read_trace_text(path).splitlines():
-            if line.strip():
-                record = json.loads(line)
-                kinds[str(record.get("kind") or "")] += 1
-        profiles.append(tuple(sorted(kinds.items())))
-    return sorted(profiles)
-
-
 def outcome_table(output_dir: Path, *, exclude_wall_clock: bool = True) -> list[tuple[Any, ...]]:
     rows = results_rows(output_dir)
     out: list[tuple[Any, ...]] = []
@@ -367,7 +349,7 @@ class WriteOpenCounter:
 
 
 def write_opens_per_run(counter: WriteOpenCounter, output_dir: Path) -> int:
-    """Opens of per-run event and stream logs, divided by completed runs."""
+    """Opens of per-run event logs, divided by completed runs."""
     n_runs = max(1, len(results_rows(output_dir)))
     interesting = 0
     for path, _mode in counter.calls:
