@@ -1,6 +1,5 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-from __future__ import annotations
 """Context provenance plot — prompt inspector with provenance annotations.
 
 Renders an interactive HTML view showing the **actual assembled prompt text**
@@ -27,11 +26,14 @@ Design
 * Summary statistics at the bottom
 """
 
+from __future__ import annotations
+
 import json
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Union
 
+from mas.runtime.trace_io import open_trace
 
 __all__ = ["plot_context_provenance"]
 
@@ -39,24 +41,30 @@ __all__ = ["plot_context_provenance"]
 # ── Source category palette ───────────────────────────────────────────────
 
 _CATEGORIES: dict[str, dict[str, str]] = {
-    "SYSTEM":  {"color": "#3b82f6", "bg": "rgba(59,130,246,.12)",  "label": "System Prompt"},
-    "SKILL":   {"color": "#22c55e", "bg": "rgba(34,197,94,.12)",   "label": "Skill"},
-    "MEMORY":  {"color": "#a855f7", "bg": "rgba(168,85,247,.12)",  "label": "Memory"},
-    "TOOL":    {"color": "#f97316", "bg": "rgba(249,115,22,.12)",  "label": "Tool Result"},
-    "RAG":     {"color": "#ec4899", "bg": "rgba(236,72,153,.12)",  "label": "RAG"},
+    "SYSTEM": {"color": "#3b82f6", "bg": "rgba(59,130,246,.12)", "label": "System Prompt"},
+    "SKILL": {"color": "#22c55e", "bg": "rgba(34,197,94,.12)", "label": "Skill"},
+    "MEMORY": {"color": "#a855f7", "bg": "rgba(168,85,247,.12)", "label": "Memory"},
+    "TOOL": {"color": "#f97316", "bg": "rgba(249,115,22,.12)", "label": "Tool Result"},
+    "RAG": {"color": "#ec4899", "bg": "rgba(236,72,153,.12)", "label": "RAG"},
     "CONTEXT": {"color": "#64748b", "bg": "rgba(100,116,139,.08)", "label": "Context"},
 }
 
 CAUSE_BADGE: dict[str, str] = {
     "deterministic": "⚙",
-    "stochastic":    "🎲",
-    "explicit":      "👤",
+    "stochastic": "🎲",
+    "explicit": "👤",
 }
 
 # Placement display order (system sections first, then user)
 _PLACEMENT_ORDER = [
-    "system_preamble", "system_header", "system_body", "system_skills",
-    "system_suffix", "conversation_prepend", "user_prepend", "user_append",
+    "system_preamble",
+    "system_header",
+    "system_body",
+    "system_skills",
+    "system_suffix",
+    "conversation_prepend",
+    "user_prepend",
+    "user_append",
 ]
 
 
@@ -84,13 +92,14 @@ def _source_category(source: str, mechanism: str = "inject") -> str:
 
 # ── Data extraction ──────────────────────────────────────────────────────
 
+
 def _load_events(trace: Union[str, Path, list[dict]]) -> list[dict]:
     """Load events from JSONL file, path string, or event list."""
     if isinstance(trace, list):
         return trace
     path = Path(trace)
     events: list[dict] = []
-    with path.open() as f:
+    with open_trace(path) as f:
         for line in f:
             line = line.strip()
             if line:
@@ -129,28 +138,32 @@ def _extract_provenance_data(events: list[dict]) -> dict[str, Any]:
     calls: list[dict] = []
     for call_id, parts in sorted(by_call.items(), key=lambda kv: kv[1][0]["timestamp"]):
         meta = llm_meta.get(call_id, {})
+
         # Sort by placement order, then by source name for stability
         def _sort_key(p: dict) -> tuple:
             placement = p.get("placement", "system_body")
             idx = _PLACEMENT_ORDER.index(placement) if placement in _PLACEMENT_ORDER else 99
             return (idx, p.get("source", ""))
-        calls.append({
-            "llm_call_id": call_id,
-            "agent_id": parts[0].get("agent_id", "unknown"),
-            "timestamp": parts[0]["timestamp"],
-            "model": meta.get("model", ""),
-            "parts": sorted(parts, key=_sort_key),
-        })
+
+        calls.append(
+            {
+                "llm_call_id": call_id,
+                "agent_id": parts[0].get("agent_id", "unknown"),
+                "timestamp": parts[0]["timestamp"],
+                "model": meta.get("model", ""),
+                "parts": sorted(parts, key=_sort_key),
+            }
+        )
 
     return {"calls": calls}
 
 
 # ── HTML rendering ───────────────────────────────────────────────────────
 
+
 def _escape(s: str) -> str:
     """HTML-escape a string."""
-    return (s.replace("&", "&amp;").replace("<", "&lt;")
-             .replace(">", "&gt;").replace('"', "&quot;"))
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
 def _render_part_html(part: dict, part_idx: int) -> str:
@@ -175,26 +188,29 @@ def _render_part_html(part: dict, part_idx: int) -> str:
     evicted_cls = " evicted" if not retained else ""
 
     # Build provenance tooltip data as JSON for JS
-    prov_data = json.dumps({
-        "source": source,
-        "category": cat,
-        "mechanism": mechanism,
-        "cause": cause,
-        "cause_type": cause_type,
-        "source_type": source_type,
-        "tokens": tokens,
-        "retained": retained,
-        "section": section,
-        "placement": placement,
-        "badge": badge,
-        "eviction_reason": part.get("eviction_reason", ""),
-    }, ensure_ascii=False)
+    prov_data = json.dumps(
+        {
+            "source": source,
+            "category": cat,
+            "mechanism": mechanism,
+            "cause": cause,
+            "cause_type": cause_type,
+            "source_type": source_type,
+            "tokens": tokens,
+            "retained": retained,
+            "section": section,
+            "placement": placement,
+            "badge": badge,
+            "eviction_reason": part.get("eviction_reason", ""),
+        },
+        ensure_ascii=False,
+    )
 
     # Content display
     content_html = _escape(content) if content else "<em style='color:#64748b'>(no content captured in this trace)</em>"
 
     return (
-        f'<div class="ctx-part{evicted_cls}" data-prov=\'{_escape(prov_data)}\''
+        f"<div class=\"ctx-part{evicted_cls}\" data-prov='{_escape(prov_data)}'"
         f' style="--bar-color:{color};--bg-color:{bg}">\n'
         f'  <div class="part-header">\n'
         f'    <span class="cat-label" style="background:{color}">{_escape(cat_label)}</span>\n'
@@ -204,11 +220,11 @@ def _render_part_html(part: dict, part_idx: int) -> str:
         f'      <span class="badge cause">{badge} {_escape(cause_type)}</span>\n'
         f'      <span class="badge tokens">{tokens} tok</span>\n'
         f'      <span class="badge placement">{_escape(placement)}</span>\n'
-        + (f'      <span class="badge evicted-badge">evicted</span>\n' if not retained else '')
-        + f'    </span>\n'
-        f'  </div>\n'
+        + ('      <span class="badge evicted-badge">evicted</span>\n' if not retained else "")
+        + f"    </span>\n"
+        f"  </div>\n"
         f'  <div class="part-content"><pre>{content_html}</pre></div>\n'
-        f'</div>\n'
+        f"</div>\n"
     )
 
 
@@ -228,7 +244,7 @@ def _render_html(data: dict[str, Any], title: str = "Context Provenance") -> str
         agent = _escape(call.get("agent_id", "?"))
         model = _escape(call.get("model", ""))
         cid = call.get("llm_call_id", "")
-        short_id = cid[:16] if cid else f"call-{i+1}"
+        short_id = cid[:16] if cid else f"call-{i + 1}"
         call_tokens = sum(p.get("token_estimate", 0) for p in call["parts"])
 
         parts_html = []
@@ -247,14 +263,12 @@ def _render_html(data: dict[str, Any], title: str = "Context Provenance") -> str
         calls_html_parts.append(
             f'<details class="call-panel" open>\n'
             f'  <summary class="call-header">\n'
-            f'    <span class="call-title">LLM Call {i+1}</span>\n'
+            f'    <span class="call-title">LLM Call {i + 1}</span>\n'
             f'    <span class="call-id">{_escape(short_id)}</span>\n'
             f'    <span class="call-meta">{_escape(" · ".join(meta_parts))}</span>\n'
-            f'  </summary>\n'
-            f'  <div class="call-body">\n'
-            + "".join(parts_html)
-            + f'  </div>\n'
-            f'</details>\n'
+            f"  </summary>\n"
+            f'  <div class="call-body">\n' + "".join(parts_html) + "  </div>\n"
+            "</details>\n"
         )
 
     calls_html = "\n".join(calls_html_parts)
@@ -266,7 +280,7 @@ def _render_html(data: dict[str, Any], title: str = "Context Provenance") -> str
 
     summary_html = (
         '<div class="summary">\n'
-        '  <h2>Summary</h2>\n'
+        "  <h2>Summary</h2>\n"
         '  <div class="summary-grid">\n'
         f'    <div class="summary-card"><div class="label">LLM Calls</div>'
         f'<div class="value">{len(calls)}</div></div>\n'
@@ -278,8 +292,8 @@ def _render_html(data: dict[str, Any], title: str = "Context Provenance") -> str
         f'<div class="value" style="font-size:.78rem">{_escape(mech_items)}</div></div>\n'
         f'    <div class="summary-card"><div class="label">By Cause</div>'
         f'<div class="value" style="font-size:.78rem">{_escape(cause_items)}</div></div>\n'
-        '  </div>\n'
-        '</div>'
+        "  </div>\n"
+        "</div>"
     )
 
     return _PROMPT_INSPECTOR_TEMPLATE.format(
@@ -387,7 +401,8 @@ h1 {{ font-size: 1.3rem; font-weight: 700; color: #7dd3fc; margin-bottom: .5rem 
   z-index: 9999; pointer-events: none;
 }}
 .tt-header {{ font-weight: 700; color: #7dd3fc; margin-bottom: .4rem; font-size: .85rem }}
-.tt-cat {{ display: inline-block; font-size: .65rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 2px 8px; border-radius: 3px; color: #fff; margin-right: .4rem }}
+.tt-cat {{ display: inline-block; font-size: .65rem; font-weight: 700; letter-spacing: .06em;
+  text-transform: uppercase; padding: 2px 8px; border-radius: 3px; color: #fff; margin-right: .4rem }}
 .tt-sep {{ border: none; border-top: 1px solid #334155; margin: .4rem 0 }}
 .tt-row {{ display: flex; gap: .5rem; margin-bottom: .15rem }}
 .tt-label {{ color: #64748b; min-width: 110px; font-size: .72rem }}
@@ -422,7 +437,8 @@ h1 {{ font-size: 1.3rem; font-weight: 700; color: #7dd3fc; margin-bottom: .5rem 
   <div class="legend-item"><div class="legend-swatch" style="background:#a855f7"></div> Memory</div>
   <div class="legend-item"><div class="legend-swatch" style="background:#f97316"></div> Tool Result</div>
   <div class="legend-item"><div class="legend-swatch" style="background:#ec4899"></div> RAG</div>
-  <div class="legend-item"><div class="legend-swatch" style="background:#334155; border:1.5px dashed #94a3b8; opacity:.5"></div> Evicted</div>
+  <div class="legend-item"><div class="legend-swatch" style="background:#334155;
+      border:1.5px dashed #94a3b8; opacity:.5"></div> Evicted</div>
 </div>
 
 {calls_html}
@@ -433,7 +449,8 @@ h1 {{ font-size: 1.3rem; font-weight: 700; color: #7dd3fc; margin-bottom: .5rem 
 
 <script>
 const tooltip = document.getElementById('tooltip');
-const CAT_COLORS = {{"SYSTEM":"#3b82f6","SKILL":"#22c55e","MEMORY":"#a855f7","TOOL":"#f97316","RAG":"#ec4899","CONTEXT":"#64748b"}};
+const CAT_COLORS = {{"SYSTEM":"#3b82f6","SKILL":"#22c55e","MEMORY":"#a855f7",
+  "TOOL":"#f97316","RAG":"#ec4899","CONTEXT":"#64748b"}};
 const CAUSE_BADGE = {{"deterministic": "⚙", "stochastic": "🎲", "explicit": "👤"}};
 
 function escH(s) {{ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}
@@ -442,21 +459,30 @@ document.querySelectorAll('.ctx-part').forEach(el => {{
   const raw = el.dataset.prov;
   if (!raw) return;
   let p;
-  try {{ p = JSON.parse(raw.replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"')) }} catch {{ return }}
+  try {{ p = JSON.parse(raw.replace(/&amp;/g,'&').replace(/&lt;/g,'<')
+    .replace(/&gt;/g,'>').replace(/&quot;/g,'"')) }} catch {{ return }}
 
   el.addEventListener('mouseenter', () => {{
     const badge = p.badge || '';
     const catColor = CAT_COLORS[p.category] || '#64748b';
     let html = `<span class="tt-cat" style="background:${{catColor}}">${{escH(p.category)}}</span>`;
     html += `<span class="tt-header">${{escH(p.source)}}</span><hr class="tt-sep">`;
-    html += `<div class="tt-row"><span class="tt-label">mechanism</span><span class="tt-value">${{escH(p.mechanism)}}</span></div>`;
-    html += `<div class="tt-row"><span class="tt-label">cause</span><span class="tt-value">${{badge}} ${{escH(p.cause)}} (${{escH(p.cause_type)}})</span></div>`;
-    html += `<div class="tt-row"><span class="tt-label">source type</span><span class="tt-value">${{escH(p.source_type)}}</span></div>`;
-    html += `<div class="tt-row"><span class="tt-label">placement</span><span class="tt-value">${{escH(p.placement)}}</span></div>`;
-    html += `<div class="tt-row"><span class="tt-label">tokens</span><span class="tt-value">${{p.tokens}}</span></div>`;
-    html += `<div class="tt-row"><span class="tt-label">retained</span><span class="tt-value">${{p.retained ? '✅' : '❌ evicted'}}</span></div>`;
-    if (p.section) html += `<div class="tt-row"><span class="tt-label">section</span><span class="tt-value">${{escH(p.section)}}</span></div>`;
-    html += '<hr class="tt-sep"><div style="color:#64748b;font-size:.7rem;margin-bottom:.2rem">Provenance triplets:</div>';
+    html += `<div class="tt-row"><span class="tt-label">mechanism</span>`
+      + `<span class="tt-value">${{escH(p.mechanism)}}</span></div>`;
+    html += `<div class="tt-row"><span class="tt-label">cause</span>`
+      + `<span class="tt-value">${{badge}} ${{escH(p.cause)}} (${{escH(p.cause_type)}})</span></div>`;
+    html += `<div class="tt-row"><span class="tt-label">source type</span>`
+      + `<span class="tt-value">${{escH(p.source_type)}}</span></div>`;
+    html += `<div class="tt-row"><span class="tt-label">placement</span>`
+      + `<span class="tt-value">${{escH(p.placement)}}</span></div>`;
+    html += `<div class="tt-row"><span class="tt-label">tokens</span>`
+      + `<span class="tt-value">${{p.tokens}}</span></div>`;
+    html += `<div class="tt-row"><span class="tt-label">retained</span>`
+      + `<span class="tt-value">${{p.retained ? '✅' : '❌ evicted'}}</span></div>`;
+    if (p.section) html += `<div class="tt-row"><span class="tt-label">section</span>`
+      + `<span class="tt-value">${{escH(p.section)}}</span></div>`;
+    html += '<hr class="tt-sep">'
+      + '<div style="color:#64748b;font-size:.7rem;margin-bottom:.2rem">Provenance triplets:</div>';
     const s = escH(p.source);
     html += `<div class="triplet">(${{s}}, accessMechanism, ${{escH(p.mechanism)}})</div>`;
     html += `<div class="triplet">(${{s}}, cause, ${{escH(p.cause)}})</div>`;
@@ -485,6 +511,7 @@ document.querySelectorAll('.ctx-part').forEach(el => {{
 
 
 # ── Public API ───────────────────────────────────────────────────────────
+
 
 def plot_context_provenance(
     trace: Union[str, Path, list[dict]],

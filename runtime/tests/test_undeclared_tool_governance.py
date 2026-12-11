@@ -17,6 +17,7 @@ from mas.runtime.driver.instance import RuntimeInstance
 from mas.runtime.engine.simulated import SimulatedEngine
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
+from mas.runtime.trace_io import read_trace_text
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HARDENED_CONTROL = REPO_ROOT / "library-standard/src/mas/library/standard/controls/with-hardened.yaml"
@@ -240,7 +241,7 @@ def test_undeclared_tool_block_is_in_native_events_jsonl(tmp_path: Path) -> None
     obs.flush()
     obs.close()
 
-    records = [json.loads(line) for line in events_path.read_text().splitlines() if line.strip()]
+    records = [json.loads(line) for line in read_trace_text(events_path).splitlines() if line.strip()]
     gov = [r for r in records if r.get("kind") == "governance_decision"]
     blocked = [
         r for r in gov if r.get("decision") == "BLOCK" and "gov_no_undeclared_tool" in (r.get("policy_name") or "")

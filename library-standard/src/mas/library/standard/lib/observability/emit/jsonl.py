@@ -5,11 +5,10 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
-import threading
-from pathlib import Path
 from typing import Protocol, runtime_checkable
+
+from mas.runtime.trace_io import DEFAULT_LEVEL, TraceWriter
 
 
 def envelope_only_kind(kind: str) -> bool:
@@ -32,42 +31,27 @@ class EventEmitter(Protocol):
 class JsonlFileEmitter:
     """Append native records to ``events.jsonl``. Truncates once, when the emitter is created.
 
-    The file is opened once in append mode and kept open for the life of the
-    emitter. Each ``emit`` is one unbuffered write of one whole line, so lines
-    of two emitters (or two threads) on one path never interleave. ``close``
-    releases the handle; an ``emit`` after ``close`` raises.
+    Records are written by a :class:`mas.runtime.trace_io.TraceWriter`: large values
+    once, zstd by default (``compression="none"`` for plain text). ``close`` flushes
+    and releases the file; an ``emit`` after ``close`` raises.
     """
 
-    def __init__(self, path) -> None:
-        self._path = Path(path)
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.Lock()
-        self._fd: int | None = os.open(self._path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_TRUNC, 0o644)
+    def __init__(self, path, *, compression: str = "zstd", level: int = DEFAULT_LEVEL) -> None:
+        self._writer = TraceWriter(path, compression=compression, level=level)
 
     def emit(self, record: dict) -> None:
-        skip = envelope_only_kind(str(record.get("kind") or ""))
-        data = b"" if skip else (json.dumps(record, default=str) + "\n").encode("utf-8")
-        with self._lock:
-            if self._fd is None:
-                raise RuntimeError("JsonlFileEmitter.emit after close")
-            if skip:
-                return
-            view = memoryview(data)
-            while view:
-                view = view[os.write(self._fd, view) :]
+        if not envelope_only_kind(str(record.get("kind") or "")):
+            self._writer.write(record)
 
     def flush(self) -> None:
-        pass
+        self._writer.flush()
 
     def close(self) -> None:
-        with self._lock:
-            fd, self._fd = self._fd, None
-            if fd is not None:
-                os.close(fd)
+        self._writer.close()
 
     @property
     def path(self):
-        return self._path
+        return self._writer.path
 
 
 class StdoutJsonlEmitter:

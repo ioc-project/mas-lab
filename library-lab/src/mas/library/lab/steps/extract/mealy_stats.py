@@ -1,6 +1,5 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-from __future__ import annotations
 """ExtractMealyStatsStep — extract per-run, per-agent Mealy machine statistics
 from events.jsonl trace files.
 
@@ -68,6 +67,8 @@ Example YAML::
       config: {}   # writes results/mealy_stats.csv
 """
 
+from __future__ import annotations
+
 import csv
 import json
 import logging
@@ -76,11 +77,13 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from mas.lab.benchmark.cache.trace_store import resolve_run_events_path as _resolve_events_path
 from mas.lab.benchmark.pipeline import PipelineStep, StepOutput
 from mas.lab.benchmark.pipeline.artifact_paths import (
     resolve_step_artifact_path,
     resolve_step_root,
 )
+from mas.runtime.trace_io import open_trace
 
 logger = logging.getLogger(__name__)
 
@@ -113,7 +116,6 @@ def _run_index(run_dir: str) -> int:
     return int(m.group(1)) if m else 0
 
 
-from mas.lab.benchmark.cache.trace_store import resolve_run_events_path as _resolve_events_path
 def _extract_mealy_rows(
     scenario: str,
     item: str,
@@ -123,7 +125,7 @@ def _extract_mealy_rows(
 ) -> List[Dict[str, Any]]:
     """Parse one events.jsonl and return tidy rows, one per agent execution."""
     try:
-        with open(events_path, encoding="utf-8") as fh:
+        with open_trace(events_path) as fh:
             events = [json.loads(line) for line in fh if line.strip()]
     except Exception as exc:
         logger.warning("Failed to read %s: %s", events_path, exc)
@@ -133,7 +135,7 @@ def _extract_mealy_rows(
 
     # ── Execution spans: pair execution_start/end by call_id ─────────────────
     ex_starts: Dict[str, Dict] = {}
-    ex_ends:   Dict[str, Dict] = {}
+    ex_ends: Dict[str, Dict] = {}
     for e in events:
         if e.get("kind") == "execution_start":
             ex_starts[e["call_id"]] = e
@@ -159,30 +161,30 @@ def _extract_mealy_rows(
             exec_ms[agent] += (ee["timestamp"] - es["timestamp"]) * 1000.0
 
     # LLM calls: latency from llm_call_end.latency_ms, grouped by agent_id
-    llm_calls_n:   Dict[str, int]   = defaultdict(int)
-    llm_total_ms:  Dict[str, float] = defaultdict(float)
+    llm_calls_n: Dict[str, int] = defaultdict(int)
+    llm_total_ms: Dict[str, float] = defaultdict(float)
     for e in events:
         if e.get("kind") == "llm_call_end" and "latency_ms" in e:
             a = _agent_of(e)
-            llm_calls_n[a]  += 1
+            llm_calls_n[a] += 1
             llm_total_ms[a] += e["latency_ms"]
 
     # Tool calls: latency from tool_call_end.latency_ms
-    tool_calls_n:  Dict[str, int]   = defaultdict(int)
+    tool_calls_n: Dict[str, int] = defaultdict(int)
     tool_total_ms: Dict[str, float] = defaultdict(float)
     for e in events:
         if e.get("kind") == "tool_call_end" and "latency_ms" in e:
             a = _agent_of(e)
-            tool_calls_n[a]  += 1
+            tool_calls_n[a] += 1
             tool_total_ms[a] += e["latency_ms"]
 
     # SM processing: processing_call_end.latency_ms
-    sm_calls_n:   Dict[str, int]   = defaultdict(int)
-    sm_total_ms:  Dict[str, float] = defaultdict(float)
+    sm_calls_n: Dict[str, int] = defaultdict(int)
+    sm_total_ms: Dict[str, float] = defaultdict(float)
     for e in events:
         if e.get("kind") == "processing_call_end" and "latency_ms" in e:
             a = _agent_of(e)
-            sm_calls_n[a]  += 1
+            sm_calls_n[a] += 1
             sm_total_ms[a] += e["latency_ms"]
 
     # Inter-agent wait is not isolated in the trace schema yet; keep the column
@@ -190,16 +192,16 @@ def _extract_mealy_rows(
     comm_wait_ms: Dict[str, float] = defaultdict(float)
 
     # Governance: use governance_event (has agent_id + hook + outcome)
-    gov_n:     Dict[str, Dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    gov_n: Dict[str, Dict[str, int]] = defaultdict(lambda: defaultdict(int))
     gov_fired: Dict[str, Dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for e in events:
         if e.get("kind") != "governance_event":
             continue
-        a    = e.get("agent_id", "")
+        a = e.get("agent_id", "")
         hook = e.get("hook", "other")
         if hook not in _GOV_HOOKS:
             hook = "other"
-        gov_n[a][hook]     += 1
+        gov_n[a][hook] += 1
         if e.get("outcome") == "fired":
             gov_fired[a][hook] += 1
 
@@ -209,15 +211,15 @@ def _extract_mealy_rows(
     for e in events:
         if e.get("kind") == "routing":
             routing_sent[e.get("source_agent_id", "")] += 1
-            routing_recv[e.get("target_agent_id", "")]  += 1
+            routing_recv[e.get("target_agent_id", "")] += 1
 
     # Context: context_part_contributed per agent
-    ctx_parts:  Dict[str, int] = defaultdict(int)
+    ctx_parts: Dict[str, int] = defaultdict(int)
     ctx_tokens: Dict[str, int] = defaultdict(int)
     for e in events:
         if e.get("kind") == "context_part_contributed":
             a = _agent_of(e)
-            ctx_parts[a]  += 1
+            ctx_parts[a] += 1
             ctx_tokens[a] += int(e.get("token_estimate") or 0)
 
     # ── Build rows ────────────────────────────────────────────────────────────
@@ -234,54 +236,54 @@ def _extract_mealy_rows(
     )
 
     for agent in all_agents_union:
-        n_llm  = llm_calls_n[agent]
+        n_llm = llm_calls_n[agent]
         n_tool = tool_calls_n[agent]
-        n_sm   = sm_calls_n[agent]
+        n_sm = sm_calls_n[agent]
 
         row: Dict[str, Any] = {
-            "scenario":   scenario,
-            "item":       item,
+            "scenario": scenario,
+            "item": item,
             "item_group": item_group,
-            "run":        run_idx,
-            "agent_id":   agent,
+            "run": run_idx,
+            "agent_id": agent,
             "execution_ms": round(exec_ms.get(agent, 0.0), 3),
-            "llm_calls":    n_llm,
+            "llm_calls": n_llm,
             "llm_total_ms": round(llm_total_ms[agent], 3),
-            "llm_mean_ms":  round(llm_total_ms[agent] / n_llm, 3) if n_llm else 0.0,
-            "tool_calls":   n_tool,
+            "llm_mean_ms": round(llm_total_ms[agent] / n_llm, 3) if n_llm else 0.0,
+            "tool_calls": n_tool,
             "tool_total_ms": round(tool_total_ms[agent], 3),
-            "tool_mean_ms":  round(tool_total_ms[agent] / n_tool, 3) if n_tool else 0.0,
-            "sm_calls":      n_sm,
-            "sm_total_ms":   round(sm_total_ms[agent], 3),
+            "tool_mean_ms": round(tool_total_ms[agent] / n_tool, 3) if n_tool else 0.0,
+            "sm_calls": n_sm,
+            "sm_total_ms": round(sm_total_ms[agent], 3),
             "agent_comm_wait_ms": round(comm_wait_ms.get(agent, 0.0), 3),
-            "routing_sent":     routing_sent[agent],
+            "routing_sent": routing_sent[agent],
             "routing_received": routing_recv[agent],
-            "context_parts":  ctx_parts[agent],
+            "context_parts": ctx_parts[agent],
             "context_tokens": ctx_tokens[agent],
         }
 
         # Governance columns per hook
         for hook in _GOV_HOOKS:
             col = hook.replace("pre_agent_communication", "pre_agent_comm")
-            row[f"gov_{col}_n"]     = gov_n[agent].get(hook, 0)
+            row[f"gov_{col}_n"] = gov_n[agent].get(hook, 0)
             row[f"gov_{col}_fired"] = gov_fired[agent].get(hook, 0)
-        row["gov_other_n"]     = gov_n[agent].get("other", 0)
+        row["gov_other_n"] = gov_n[agent].get("other", 0)
         row["gov_other_fired"] = gov_fired[agent].get("other", 0)
 
         rows.append(row)
 
     # ── Per-run JSON artifact ─────────────────────────────────────────────────
     if write_per_run_json:
-        run_dir = events_path.parent.parent   # <run_dir>/traces/events.jsonl
+        run_dir = events_path.parent.parent  # <run_dir>/traces/events.jsonl
         json_path = run_dir / "mealy_stats.json"
         try:
             with open(json_path, "w", encoding="utf-8") as jf:
                 json.dump(
                     {
                         "scenario": scenario,
-                        "item":     item,
-                        "run":      run_idx,
-                        "agents":   rows,
+                        "item": item,
+                        "run": run_idx,
+                        "agents": rows,
                     },
                     jf,
                     indent=2,
@@ -293,19 +295,38 @@ def _extract_mealy_rows(
 
 
 _FIELDNAMES = [
-    "scenario", "item", "item_group", "run", "run_hash", "agent_id",
+    "scenario",
+    "item",
+    "item_group",
+    "run",
+    "run_hash",
+    "agent_id",
     "execution_ms",
-    "llm_calls", "llm_total_ms", "llm_mean_ms",
-    "tool_calls", "tool_total_ms", "tool_mean_ms",
-    "sm_calls",   "sm_total_ms", "agent_comm_wait_ms",
-    "gov_pre_execution_n",    "gov_pre_execution_fired",
-    "gov_pre_llm_call_n",     "gov_pre_llm_call_fired",
-    "gov_pre_tool_call_n",    "gov_pre_tool_call_fired",
-    "gov_pre_agent_comm_n",   "gov_pre_agent_comm_fired",
-    "gov_user_output_n",      "gov_user_output_fired",
-    "gov_other_n",            "gov_other_fired",
-    "routing_sent", "routing_received",
-    "context_parts", "context_tokens",
+    "llm_calls",
+    "llm_total_ms",
+    "llm_mean_ms",
+    "tool_calls",
+    "tool_total_ms",
+    "tool_mean_ms",
+    "sm_calls",
+    "sm_total_ms",
+    "agent_comm_wait_ms",
+    "gov_pre_execution_n",
+    "gov_pre_execution_fired",
+    "gov_pre_llm_call_n",
+    "gov_pre_llm_call_fired",
+    "gov_pre_tool_call_n",
+    "gov_pre_tool_call_fired",
+    "gov_pre_agent_comm_n",
+    "gov_pre_agent_comm_fired",
+    "gov_user_output_n",
+    "gov_user_output_fired",
+    "gov_other_n",
+    "gov_other_fired",
+    "routing_sent",
+    "routing_received",
+    "context_parts",
+    "context_tokens",
 ]
 
 
@@ -323,9 +344,9 @@ class ExtractMealyStatsStep(PipelineStep):
         )
 
         scenario_filter: Optional[List[str]] = config.get("scenarios")
-        item_glob: str    = config.get("item_glob", "item*")
-        run_glob: str     = config.get("run_glob", "r*")
-        write_json: bool  = config.get("write_per_run_json", True)
+        item_glob: str = config.get("item_glob", "item*")
+        run_glob: str = config.get("run_glob", "r*")
+        write_json: bool = config.get("write_per_run_json", True)
 
         all_rows: List[Dict[str, Any]] = []
 
@@ -359,17 +380,18 @@ class ExtractMealyStatsStep(PipelineStep):
                         try:
                             _run_hash = run_ref_f.read_text(encoding="utf-8").strip()
                         except Exception:
-                            logger.debug('suppressed', exc_info=True)
+                            logger.debug("suppressed", exc_info=True)
 
-                    rows = _extract_mealy_rows(
-                        scenario, item, run_idx, events_path, write_json
-                    )
+                    rows = _extract_mealy_rows(scenario, item, run_idx, events_path, write_json)
                     for r in rows:
                         r["run_hash"] = _run_hash
                     all_rows.extend(rows)
                     logger.debug(
                         "Extracted %d agent rows for %s/%s/r%d",
-                        len(rows), scenario, item, run_idx,
+                        len(rows),
+                        scenario,
+                        item,
+                        run_idx,
                     )
 
         with open(output_path, "w", newline="", encoding="utf-8") as fh:
@@ -377,9 +399,7 @@ class ExtractMealyStatsStep(PipelineStep):
             writer.writeheader()
             writer.writerows(all_rows)
 
-        logger.info(
-            "Wrote %d rows to %s", len(all_rows), output_path
-        )
+        logger.info("Wrote %d rows to %s", len(all_rows), output_path)
         return StepOutput(
             data={"path": str(output_path)},
             files=[output_path],

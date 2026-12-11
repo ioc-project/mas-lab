@@ -45,4 +45,5 @@ def test_plugin_set_subscribes_and_records_via_operator(tmp_path) -> None:
     op.drain_plugin_queue()  # subscribe_to enables async; drain before checking file
 
     events_path = tmp_path / "events.jsonl"
+    plugin_set.flush()
     assert events_path.stat().st_size > 0

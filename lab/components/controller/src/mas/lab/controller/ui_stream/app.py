@@ -53,6 +53,7 @@ from mas.lab.controller.ui_stream.timeline import (
 from mas.lab.controller.ui_stream.ui_trace import split_envelopes, write_ui_trace
 from mas.runtime import hostenv
 from mas.runtime.constants import WORKSPACE_CONFIG_FILENAME
+from mas.runtime.trace_io import read_trace_text
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -1233,7 +1234,7 @@ async def _start_replay(body: CommandBody, ref: DataSourceRef) -> dict[str, Any]
         )
     native = list(
         demo_records(
-            parse_jsonl(record.events.read_text(encoding="utf-8")),
+            parse_jsonl(read_trace_text(record.events)),
             extra_kinds=state.inspect_native_kinds(ref),
         )
     )
@@ -1785,7 +1786,7 @@ def _fold_run_artefact_metrics(ref: DataSourceRef) -> None:
         metrics_path = record.artefacts.get("metrics")
         artefact = metric_record_from_artefact(metrics_path) if metrics_path is not None else None
         if artefact is not None and record.events is not None and record.events.is_file():
-            events = parse_jsonl(record.events.read_text(encoding="utf-8"))
+            events = parse_jsonl(read_trace_text(record.events))
             artefact = stamp_artefact_metrics(artefact, events)
         if artefact is not None:
             extras.append(artefact)

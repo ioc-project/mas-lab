@@ -35,6 +35,7 @@ from mas.lab.benchmark.schedule.run_batch.load import LoadedExperiment
 from mas.lab.benchmark.schedule.run_batch.prepare import PreparedBatch
 from mas.lab.runners.context import RunContext
 from mas.lab.runners.invoke import invoke_runner
+from mas.runtime.trace_io import read_trace_text
 
 logger = logging.getLogger(__name__)
 
@@ -399,7 +400,15 @@ async def _execute_batch(
     _v2_keys: list = []
     # ``disabled`` neither reads nor writes the shared cache: its entries live in the results folder.
     _cache_root = run_cache_root(exp.bench_emulation.runtime.cache, output_dir, trace_cache_dir)
-    install_channel(_v2_settings, cache_root=_cache_root)
+    from mas.ctl.workspace.config import WorkspaceConfig
+
+    _traces = WorkspaceConfig.load().traces
+    install_channel(
+        _v2_settings,
+        cache_root=_cache_root if _traces["streams"] else None,
+        compression=_traces["compression"],
+        level=_traces["level"],
+    )
 
     _v2_plan_keys: list = []
     for _sid, _itm, _ridx in _execution_plan:
@@ -843,7 +852,7 @@ async def _execute_batch(
             begin_run(_v2_key)
             try:
                 if resolved_events.is_file():
-                    for line in resolved_events.read_text(encoding="utf-8").splitlines():
+                    for line in read_trace_text(resolved_events).splitlines():
                         if not line.strip():
                             continue
                         try:

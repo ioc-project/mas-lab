@@ -24,6 +24,7 @@ from mas.ctl.compose.models import ResolvedInfra
 from mas.ctl.secrets import build_resolver, write_file_secret
 from mas.ctl.workspace.config import UserConfig, WorkspaceConfig
 from mas.runtime.secrets import SecretRef, SecretResolver, SecretValue, set_process_resolver
+from mas.runtime.trace_io import read_trace_text
 from secret_fakes import CANARY
 
 URL_CANARY = "userinfo-canary-71bc"
@@ -187,7 +188,7 @@ def test_events_file_omits_the_canary(tmp_path: Path, canary_store: SecretResolv
         )
     )
     emitter.close()
-    text = events_path.read_text(encoding="utf-8")
+    text = read_trace_text(events_path)
     assert text.strip(), "the emitter wrote nothing"
     assert CANARY not in text
 

@@ -11,6 +11,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Set
 
+from mas.runtime.trace_io import open_trace
+
 from mas.library.kg._dist import extra_hint
 
 StrictnessMode = Literal["required", "recommended", "complete"]
@@ -324,9 +326,7 @@ def validate_event_json_schema(
     try:
         import jsonschema
     except ImportError as exc:
-        raise JsonSchemaUnavailable(
-            f"jsonschema not installed ({extra_hint('verify')})"
-        ) from exc
+        raise JsonSchemaUnavailable(f"jsonschema not installed ({extra_hint('verify')})") from exc
 
     if schema is None:
         if not _BUILTIN_JSON_SCHEMA.exists():
@@ -384,7 +384,7 @@ def validate_events_json_schema(events: List[Dict[str, Any]]) -> Dict[str, Any]:
 def load_events(path: Path | str) -> List[Dict[str, Any]]:
     """Load native events from a JSONL file."""
     events: List[Dict[str, Any]] = []
-    with Path(path).open(encoding="utf-8") as fh:
+    with open_trace(path) as fh:
         for line in fh:
             line = line.strip()
             if line:

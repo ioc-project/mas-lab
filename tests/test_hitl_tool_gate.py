@@ -14,6 +14,7 @@ import yaml
 from ci_llm import CI_REPLAY_YAML, isolated_mas_env, require_ci_cache, web_search_engine
 from mas.runtime.schema.hitl import HitlResolveChoice
 from mas.runtime.schema.observability import ObsEventKind
+from mas.runtime.trace_io import read_trace_text
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 T01 = REPO_ROOT / "docs" / "tutorials" / "01-building-an-agent"
@@ -34,7 +35,7 @@ def _merged_tutorial_agent() -> tuple[dict, dict]:
 
 def _event_kinds(events_path: Path) -> list[str]:
     kinds: list[str] = []
-    for line in events_path.read_text(encoding="utf-8").splitlines():
+    for line in read_trace_text(events_path).splitlines():
         line = line.strip()
         if not line:
             continue

@@ -13,6 +13,7 @@ from mas.library.standard.lib.observability.native.transform import NativeObserv
 from mas.library.standard.plugins.observability.native_plugin import NativeObservabilityPlugin
 from mas.runtime.boundary.obs.binding import ObservabilityBinding
 from mas.runtime.boundary.obs.transition import TransitionEvent
+from mas.runtime.trace_io import read_trace_text
 
 
 def test_stamp_envelope_fields_llm_call() -> None:
@@ -49,7 +50,8 @@ def test_native_jsonl_plugin_tool_call_with_arguments(tmp_path) -> None:
             },
         )
     )
-    event = json.loads(events_path.read_text().strip())
+    plugin.flush()
+    event = json.loads(read_trace_text(events_path).strip())
     assert event["kind"] == "tool_call_start"
     assert event["tool_name"] == "delegate_to_flights"
     assert event["arguments"] == {"task": "check fares"}
@@ -111,7 +113,8 @@ def test_native_jsonl_plugin_engine_io_llm(tmp_path) -> None:
             },
         )
     )
-    lines = [json.loads(line) for line in events_path.read_text().splitlines() if line.strip()]
+    plugin.flush()
+    lines = [json.loads(line) for line in read_trace_text(events_path).splitlines() if line.strip()]
     start = next(e for e in lines if e["kind"] == "llm_call_start")
     end = next(e for e in lines if e["kind"] == "llm_call_end")
     assert start["model"] == "openai/gpt-4o"
@@ -155,7 +158,8 @@ def test_native_jsonl_plugin_contract_call_alone_produces_no_llm_call(tmp_path) 
             },
         )
     )
-    assert not any("llm_call" in line for line in events_path.read_text().splitlines())
+    plugin.flush()
+    assert not any("llm_call" in line for line in read_trace_text(events_path).splitlines())
 
 
 def test_native_plugin_close_closes_jsonl_handle(tmp_path, monkeypatch) -> None:
@@ -195,7 +199,8 @@ def test_native_plugin_close_closes_jsonl_handle(tmp_path, monkeypatch) -> None:
     plugin.close()
     with pytest.raises(OSError):
         os.fstat(fd)
-    lines = [json.loads(line) for line in events_path.read_text().splitlines() if line.strip()]
+    plugin.flush()
+    lines = [json.loads(line) for line in read_trace_text(events_path).splitlines() if line.strip()]
     assert lines[0]["kind"] == "tool_call_start"
 
 

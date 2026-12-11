@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 import click
 from mas.ctl.adapters.obs.config import ObservabilityConfig
 from mas.ctl.adapters.obs.session import SessionObservabilityRecorder
+from mas.ctl.workspace.config import WorkspaceConfig
 from mas.library.standard.plugins.observability.native_plugin import NativeObservabilityPlugin
 from mas.runtime.boundary.obs.binding import ObservabilityBinding
 from mas.runtime.boundary.obs.plugins import (
@@ -51,6 +52,12 @@ def obs_config_to_binding(config: ObservabilityConfig) -> ObservabilityBinding |
     if config.events_file:
         native_cfg = dict(plugin_configs.get("native") or {})
         native_cfg.setdefault("path", config.events_file)
+        plugin_configs["native"] = native_cfg
+    if "native" in plugins:
+        traces = WorkspaceConfig.load().traces
+        native_cfg = dict(plugin_configs.get("native") or {})
+        native_cfg.setdefault("compression", traces["compression"])
+        native_cfg.setdefault("compression_level", traces["level"])
         plugin_configs["native"] = native_cfg
     transport = TransportObservabilityConfig.from_plugins(plugins, plugin_configs).overlay_cli(config.transport_cli)
     if config.transport_cli and not transport.present:

@@ -1,17 +1,20 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
 
-from __future__ import annotations
-
 """Trace loading helpers."""
+
+from __future__ import annotations
 
 import json
 from pathlib import Path
 from typing import Union
 
+from mas.runtime.trace_io import open_trace
+
 # ---------------------------------------------------------------------------
 # Loading helpers
 # ---------------------------------------------------------------------------
+
 
 def _find_trace_by_run_id(run_id: str) -> Path:
     """Search the runs root for a run directory whose name contains *run_id*.
@@ -20,6 +23,7 @@ def _find_trace_by_run_id(run_id: str) -> Path:
     ``MAS_RUNS_ROOT`` > ``MAS_DATA_ROOT/runs`` > ``runs_root()``.
     """
     from mas.lab import paths as _paths
+
     runs_root = _paths.runs_root()
     if not runs_root.exists():
         raise FileNotFoundError(f"{runs_root} not found; cannot resolve run_id '{run_id}'")
@@ -60,12 +64,13 @@ def load_trace(source: Union[str, Path]) -> list[dict]:
 
     # Auto-detect kg.json and convert to events
     if path.suffix == ".json":
-        from mas.lab.plots.kg_adapter import load_kg, kg_to_events
+        from mas.lab.plots.kg_adapter import kg_to_events, load_kg
+
         kg = load_kg(path)
         return kg_to_events(kg)
 
     events: list[dict] = []
-    with open(path, encoding="utf-8") as fh:
+    with open_trace(path) as fh:
         for line in fh:
             line = line.strip()
             if not line:

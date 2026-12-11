@@ -14,6 +14,7 @@ from typing import Any
 from mas.runtime import hostenv
 from mas.runtime.secrets.manifest import check_manifest
 from mas.runtime.spec.yaml_errors import safe_yaml_load
+from mas.runtime.trace_io import DEFAULT_LEVEL
 from mas.runtime.workspace_config import (
     _user_config_path,
     find_workspace_file,
@@ -251,6 +252,23 @@ class WorkspaceConfig:
     def mas_ctl(self) -> dict[str, Any]:
         raw = self._data.get("mas_ctl") or {}
         return dict(raw) if isinstance(raw, dict) else {}
+
+    @property
+    def traces(self) -> dict[str, Any]:
+        """``traces:`` block: ``compression`` (``zstd`` default, or ``none``), zstd ``level``, and ``streams``.
+
+        ``streams: true`` also writes each run's events to a ``streams/`` log (a second copy; off by default).
+        """
+        raw = self._data.get("traces") or {}
+        raw = raw if isinstance(raw, dict) else {}
+        compression = str(raw.get("compression") or "zstd").strip().lower()
+        if compression not in ("zstd", "none"):
+            raise ValueError(f"config.yaml traces.compression must be 'zstd' or 'none', not {compression!r}")
+        return {
+            "compression": compression,
+            "level": int(raw.get("level") or DEFAULT_LEVEL),
+            "streams": bool(raw.get("streams", False)),
+        }
 
     @property
     def cache_read_only(self) -> bool:

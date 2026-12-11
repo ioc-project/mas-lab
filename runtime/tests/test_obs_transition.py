@@ -11,6 +11,7 @@ from mas.runtime.boundary.obs.operator import ObservabilityOperator
 from mas.runtime.boundary.obs.plugins import build_observability_plugins
 from mas.runtime.boundary.obs.transition import TransitionEvent, boundary_event_to_transition
 from mas.runtime.schema.observability import ObservabilityEvent, ObsEventKind, ObsPhase
+from mas.runtime.trace_io import read_trace_text
 
 
 @dataclass
@@ -194,8 +195,9 @@ def test_native_plugin_contract_call_alone_does_not_emit_llm_call(tmp_path) -> N
     )
     op.drain_plugin_queue()
     events_path = tmp_path / "events.jsonl"
+    plugin.flush()
     assert events_path.stat().st_size > 0
-    assert not any("llm_call" in line for line in events_path.read_text().splitlines())
+    assert not any("llm_call" in line for line in read_trace_text(events_path).splitlines())
 
 
 def test_native_plugin_engine_io_is_sole_source_of_llm_call(tmp_path) -> None:
@@ -233,7 +235,9 @@ def test_native_plugin_engine_io_is_sole_source_of_llm_call(tmp_path) -> None:
         payload={"op": "LLM_CALL"},
     )
     op.drain_plugin_queue()
-    lines = (tmp_path / "events.jsonl").read_text().splitlines()
+    for plugin in plugins:
+        plugin.flush()
+    lines = read_trace_text(tmp_path / "events.jsonl").splitlines()
     starts = [line for line in lines if '"kind": "llm_call_start"' in line]
     ends = [line for line in lines if '"kind": "llm_call_end"' in line]
     assert len(starts) == 1, starts

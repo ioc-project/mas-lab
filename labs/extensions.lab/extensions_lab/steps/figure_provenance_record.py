@@ -28,6 +28,7 @@ from mas.lab.benchmark.pipeline.artifact_paths import (
     resolve_step_input_path,
 )
 from mas.lab.paths import read_results_rows
+from mas.runtime.trace_io import read_trace_text
 
 if TYPE_CHECKING:
     from mas.lab.benchmark.pipeline.executor import ExecutionContext
@@ -50,7 +51,7 @@ C_LIGHT = "#718096"
 def _load_events(rows: List[Dict[str, str]], scenario: str, item_id: str) -> List[dict]:
     row = next(r for r in rows if r["scenario"] == scenario and r["item_id"] == item_id)
     trace_path = Path(row["trace_path"])
-    return [json.loads(line) for line in trace_path.read_text().splitlines() if line.strip()]
+    return [json.loads(line) for line in read_trace_text(trace_path).splitlines() if line.strip()]
 
 
 def _segment_block(ax, y, h, label, detail, bg, border_color, border_style="-", token_str=""):

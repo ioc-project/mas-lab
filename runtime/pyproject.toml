@@ -19,6 +19,7 @@ dependencies = [
     "PyYAML>=6.0",
     "jsonschema>=4.0",
     "python-dotenv>=1.0.0",
+    "zstandard>=0.22",
 ]
 
 [project.urls]

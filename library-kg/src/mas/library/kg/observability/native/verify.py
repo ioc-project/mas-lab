@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
+from mas.runtime.trace_io import open_trace
+
 from mas.library.kg.observability.native.validate import (
     EventValidator,
     check_interval_pairing,
@@ -57,7 +59,7 @@ def verify_events_file(
     """Load events.jsonl and run full native verification."""
     src = Path(path)
     events: List[Dict[str, Any]] = []
-    with src.open(encoding="utf-8") as fh:
+    with open_trace(src) as fh:
         for lineno, line in enumerate(fh, 1):
             line = line.strip()
             if not line:

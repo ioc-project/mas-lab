@@ -65,6 +65,8 @@ The execution kernel, contracts, and plugins (`mas-runtime`, `mas-ctl`).
 | LLM response cache (`llm_cache` infra middleware) | [llm-cache.md](llm-cache.md) |
 | Ids: session, context, trace, turn, task, and how they travel | [ids.md](ids.md) |
 | Run cache of `mas-lab benchmark run`: run hash, refs, clean, force, freeze | [run-cache.md](run-cache.md) |
+| Data model: events, streams, run cache, checkpoints, LLM cache: what each holds and who owns it | [data-model.md](data-model.md) |
+| Trace files: storage format, `traces:` config, `trace dump`, `trace compress`, migration | [traces.md](traces.md) |
 | Communication headers | [comm-headers.md](comm-headers.md) |
 | Communication stack | [comm-stack.md](comm-stack.md) |
 | Agent loop (front or drive another harness) | [agent-loop.md](agent-loop.md) |

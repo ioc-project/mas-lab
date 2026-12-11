@@ -20,6 +20,7 @@ from mas.runtime.boundary.obs.plugins import ObsPluginSet, attach_observability_
 from mas.runtime.driver.instance import RuntimeInstance
 from mas.runtime.engine.simulated import SimulatedEngine
 from mas.runtime.schema.ingress import EngineIoReturn
+from mas.runtime.trace_io import read_trace_text
 
 _CALL_STARTS = {
     "mas_call_start",
@@ -67,7 +68,7 @@ def _run(tmp_path: Path) -> list[dict]:
     inst.capture_session_baseline()
     inst.run_user_text("hi")
     plugin_set.close()
-    return [json.loads(line) for line in events_path.read_text().splitlines() if line.strip()]
+    return [json.loads(line) for line in read_trace_text(events_path).splitlines() if line.strip()]
 
 
 def test_record_llm_thinking_becomes_the_llm_calls_thinking_interval(tmp_path: Path) -> None:

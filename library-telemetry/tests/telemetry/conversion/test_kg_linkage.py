@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 from mas.library.telemetry.conversion.replay import replay_events_file
+from mas.runtime.trace_io import read_trace_text
 
 _DATAFLOW = {
     "hasState",
@@ -153,7 +154,7 @@ def _otel_graph(events_path: Path, tmp_path: Path) -> tuple[list[dict], list[dic
 
 
 def test_every_native_record_names_a_call_of_the_run(tmp_path: Path) -> None:
-    events = [json.loads(line) for line in _record_run(tmp_path).read_text().splitlines() if line.strip()]
+    events = [json.loads(line) for line in read_trace_text(_record_run(tmp_path)).splitlines() if line.strip()]
     calls = {e["call_id"] for e in events if e["kind"].endswith("_start") and e.get("call_id")}
     unowned = collections.Counter(
         e["kind"]

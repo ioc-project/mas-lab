@@ -195,6 +195,19 @@ CLI_MAN_PAGES: tuple[ManPage, ...] = (
         "lab",
     ),
     ManPage("mas-lab serve", "lab/docs/cli/serve.md", "Start the benchmark UI server", "lab"),
+    ManPage("mas-lab trace", "lab/docs/cli/trace.md", "Work on trace files on disk", "lab"),
+    ManPage(
+        "mas-lab trace compress",
+        "lab/docs/cli/trace-compress.md",
+        "Compress events.jsonl and streams/ files in place",
+        "lab",
+    ),
+    ManPage(
+        "mas-lab trace dump",
+        "lab/docs/cli/trace-dump.md",
+        "Print a stored trace as plain JSONL",
+        "lab",
+    ),
     ManPage(
         "mas-lab telemetry show",
         "lab/docs/cli/telemetry-show.md",

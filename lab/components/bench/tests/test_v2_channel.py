@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import builtins
-import io
 import json
+import os
 import threading
 from pathlib import Path
 
@@ -23,6 +22,7 @@ from mas.lab.benchmark.pipeline.counters import counters, reset_counters
 from mas.lab.benchmark.pipeline.digest import rolling_digest
 from mas.lab.benchmark.pipeline.keys import RunKey
 from mas.lab.benchmark.pipeline.lifecycle import attempt_reset, begin_run, terminal_run
+from mas.runtime.trace_io import read_trace_text
 
 
 @pytest.mark.asyncio
@@ -39,7 +39,7 @@ async def test_v2_envelope_offsets_digest(tmp_path) -> None:
     assert frames[-1].digest == digest
     sealed = await ch.seal(sid)
     assert sealed == digest
-    ch2 = LogChannel(tmp_path / "streams", inner=InprocChannel())
+    ch2 = LogChannel(tmp_path / "streams", inner=InprocChannel(), compression="none")
     loaded = ch2.load_file(sid)
     assert [f.digest for f in loaded] == [f.digest for f in frames]
 
@@ -118,73 +118,66 @@ async def test_v2_lifecycle_once() -> None:
 
 
 def test_log_channel_bytes_match_frame_dumps(tmp_path) -> None:
-    ch = LogChannel(tmp_path / "streams", inner=InprocChannel())
+    ch = LogChannel(tmp_path / "streams", inner=InprocChannel(), compression="none")
     bodies = [{"kind": "llm_call_end", "n": i} for i in range(4)]
     for body in bodies:
         ch.publish_sync("s", body)
     frames = ch.replay("s")
     expected = "".join(json.dumps(frame.as_dict(), ensure_ascii=False, default=str) + "\n" for frame in frames)
-    assert ch._path("s").read_text(encoding="utf-8") == expected
+    assert read_trace_text(ch._path("s")) == expected
     ch.seal_sync("s")
 
 
 def test_log_channel_reader_sees_each_line_after_publish(tmp_path) -> None:
-    ch = LogChannel(tmp_path / "streams", inner=InprocChannel())
+    ch = LogChannel(tmp_path / "streams", inner=InprocChannel(), compression="none")
     path = ch._path("s")
     for n in range(5):
         ch.publish_sync("s", {"kind": "x", "n": n})
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = read_trace_text(path).splitlines()
         assert len(lines) == n + 1
         assert json.loads(lines[-1])["body"]["n"] == n
     ch.seal_sync("s")
 
 
-def test_log_channel_opens_once_per_stream_and_closes_on_seal(tmp_path) -> None:
-    real_open = io.open
-    calls: list[tuple[str, str]] = []
+def test_log_channel_opens_once_per_stream_and_closes_on_seal(tmp_path, monkeypatch) -> None:
+    real_open = os.open
+    opened: list[str] = []
 
-    def counting_open(file, mode="r", *args, **kwargs):  # noqa: ANN001
-        if any(flag in str(mode) for flag in ("w", "a", "x", "+")):
-            calls.append((str(file), str(mode)))
-        return real_open(file, mode, *args, **kwargs)
+    def counting_open(path, *args, **kwargs):  # noqa: ANN001
+        opened.append(str(path))
+        return real_open(path, *args, **kwargs)
 
-    io.open = counting_open  # type: ignore[assignment]
-    builtins.open = counting_open  # type: ignore[assignment]
-    try:
-        ch = LogChannel(tmp_path / "streams", inner=InprocChannel())
-        for n in range(20):
-            ch.publish_sync("s", {"kind": "x", "n": n})
-        jsonl_opens = [path for path, _mode in calls if Path(path).suffix == ".jsonl"]
-        assert len(jsonl_opens) == 1
-        handle = ch._files["s"].handle
-        assert not handle.closed
-        ch.seal_sync("s")
-        assert handle.closed
-        assert "s" not in ch._files
-    finally:
-        io.open = real_open  # type: ignore[assignment]
-        builtins.open = real_open  # type: ignore[assignment]
+    monkeypatch.setattr(os, "open", counting_open)
+    ch = LogChannel(tmp_path / "streams", inner=InprocChannel(), compression="none")
+    for n in range(20):
+        ch.publish_sync("s", {"kind": "x", "n": n})
+    assert len([path for path in opened if Path(path).suffix == ".jsonl"]) == 1
+    writer = ch._files["s"]
+    assert writer._fd is not None
+    ch.seal_sync("s")
+    assert writer._fd is None
+    assert "s" not in ch._files
 
 
 def test_log_channel_close_closes_unsealed_handle(tmp_path) -> None:
-    ch = LogChannel(tmp_path / "streams", inner=InprocChannel())
+    ch = LogChannel(tmp_path / "streams", inner=InprocChannel(), compression="none")
     ch.publish_sync("s", {"kind": "x", "n": 1})
-    handle = ch._files["s"].handle
-    assert not handle.closed
+    writer = ch._files["s"]
+    assert writer._fd is not None
     ch.close()
-    assert handle.closed
+    assert writer._fd is None
     assert not ch._files
 
 
 def test_log_channel_publish_after_close_raises(tmp_path) -> None:
-    ch = LogChannel(tmp_path / "streams", inner=InprocChannel())
+    ch = LogChannel(tmp_path / "streams", inner=InprocChannel(), compression="none")
     ch.publish_sync("s", {"kind": "x", "n": 1})
     path = ch._path("s")
-    before = path.read_text(encoding="utf-8")
+    before = read_trace_text(path)
     ch.close()
     with pytest.raises(RuntimeError, match="after close"):
         ch.publish_sync("s", {"kind": "y", "n": 2})
-    assert path.read_text(encoding="utf-8") == before
+    assert read_trace_text(path) == before
     assert ch.inner.replay("s")[-1].body["kind"] == "x"
 
 
@@ -197,7 +190,7 @@ def test_make_channel_publish_after_close_raises(tmp_path) -> None:
 
 
 def test_log_channel_concurrent_streams_do_not_interleave(tmp_path) -> None:
-    ch = LogChannel(tmp_path / "streams", inner=InprocChannel())
+    ch = LogChannel(tmp_path / "streams", inner=InprocChannel(), compression="none")
     payload = "abcdefghij" * 20
 
     def worker(stream_id: str) -> None:
@@ -217,11 +210,10 @@ def test_log_channel_concurrent_streams_do_not_interleave(tmp_path) -> None:
         ch.seal_sync(sid)
 
 
-def test_log_channel_encoded_line_matches_as_dict_dump(tmp_path) -> None:
-    ch = LogChannel(tmp_path / "streams", inner=InprocChannel())
+def test_log_channel_line_matches_as_dict_dump(tmp_path) -> None:
+    ch = LogChannel(tmp_path / "streams", inner=InprocChannel(), compression="none")
     frame = ch.publish_frame_sync("s", {"kind": "llm_call_end", "n": 1})
-    assert frame.encoded == json.dumps(frame.as_dict(), ensure_ascii=False, default=str) + "\n"
-    assert ch._path("s").read_text(encoding="utf-8") == frame.encoded
+    assert read_trace_text(ch._path("s")) == json.dumps(frame.as_dict()) + "\n"
     ch.seal_sync("s")
 
 
@@ -236,29 +228,29 @@ def test_json_dumps_per_event_at_most_four(tmp_path, monkeypatch) -> None:
         counted["n"] += 1
         return real(obj, *args, **kwargs)
 
-    monkeypatch.setattr("mas.lab.benchmark.pipeline.channel.json.dumps", wrapped)
+    monkeypatch.setattr("json.dumps", wrapped)
     monkeypatch.setattr("mas.lab.benchmark.pipeline.digest.json.dumps", wrapped)
     n_events = 10
     for i in range(n_events):
         ch.publish_frame_sync("s", {"kind": "llm_call_end", "n": i})
     per_event = counted["n"] / n_events
-    # digest + one encoded line; the log writes that line and does not dump again.
+    # the digest and the log line.
     assert per_event <= 2, f"expected at most 2 json.dumps per event, got {per_event}"
     ch.seal_sync("s")
 
 
 def test_log_tail_returns_each_line_once(tmp_path) -> None:
-    ch = LogChannel(tmp_path / "streams", inner=InprocChannel())
+    ch = LogChannel(tmp_path / "streams", inner=InprocChannel(), compression="none")
     for n in range(6):
         ch.publish_sync("s", {"kind": "x", "n": n})
-    lines = ch._path("s").read_text(encoding="utf-8").splitlines()
+    lines = read_trace_text(ch._path("s")).splitlines()
     assert len(lines) == 6
     assert [json.loads(line)["body"]["n"] for line in lines] == list(range(6))
     ch.seal_sync("s")
 
 
 def test_log_channel_concurrent_writes_on_one_stream_stay_whole_lines(tmp_path) -> None:
-    ch = LogChannel(tmp_path / "streams", inner=InprocChannel())
+    ch = LogChannel(tmp_path / "streams", inner=InprocChannel(), compression="none")
     payload = "abcdefghij" * 20
 
     def worker(tag: str) -> None:
@@ -270,7 +262,7 @@ def test_log_channel_concurrent_writes_on_one_stream_stay_whole_lines(tmp_path) 
         thread.start()
     for thread in threads:
         thread.join()
-    lines = ch._path("s").read_text(encoding="utf-8").splitlines()
+    lines = read_trace_text(ch._path("s")).splitlines()
     parsed = [json.loads(line) for line in lines]
     assert len(parsed) == 80
     assert {row["body"]["tag"] for row in parsed} == {"a", "b"}
@@ -286,7 +278,8 @@ def test_install_channel_cache_root_wins_over_existing(tmp_path: Path) -> None:
         second = install_channel(cache_root=tmp_path / "cache")
         assert second is not first
         second.publish_sync("s", {"kind": "run.started"})
-        lines = (tmp_path / "cache" / "streams" / "s.jsonl").read_text(encoding="utf-8")
+        second.close()
+        lines = read_trace_text(tmp_path / "cache" / "streams" / "s.jsonl")
         assert "run.started" in lines
     finally:
         set_channel(previous)

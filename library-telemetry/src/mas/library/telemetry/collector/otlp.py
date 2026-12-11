@@ -34,6 +34,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from mas.runtime.trace_io import load_events as _load_trace_events
+
 # ---------------------------------------------------------------------------
 # Data model
 # ---------------------------------------------------------------------------
@@ -76,8 +78,7 @@ class OtlpSpan:
 
 def load_events(path: str | Path) -> List[dict]:
     """Load all non-empty JSON lines from *path*."""
-    lines = Path(path).read_text(encoding="utf-8").splitlines()
-    return [json.loads(line) for line in lines if line.strip()]
+    return _load_trace_events(path)
 
 
 def push_spans_to_collector(
@@ -110,9 +111,7 @@ def push_spans_to_collector(
         _shift_otlp_spans_to_now(spans)
     if new_session_id:
         _rekey_otlp_session_id(spans, mas_name)
-    return _push(
-        spans, resource_attrs, endpoint, dry_run=dry_run, batch_size=batch_size
-    )
+    return _push(spans, resource_attrs, endpoint, dry_run=dry_run, batch_size=batch_size)
 
 
 def push_file(
@@ -189,9 +188,7 @@ def push_file(
             "detail": "no spans generated",
         }
 
-    return _push(
-        spans, resource_attrs, endpoint, dry_run=dry_run, batch_size=batch_size
-    )
+    return _push(spans, resource_attrs, endpoint, dry_run=dry_run, batch_size=batch_size)
 
 
 def convert_file_to_otlp_jsonl(
@@ -233,12 +230,8 @@ def convert_file_to_otlp_jsonl(
     # Native events → OTel SDK spans JSONL (accepted by push_file).
     from mas.library.telemetry.conversion.replay import replay_events_file
 
-    replay_events_file(
-        path, out_path, service_name=service_name, app_name=app_name
-    )
-    span_count = sum(
-        1 for line in out_path.read_text(encoding="utf-8").splitlines() if line.strip()
-    )
+    replay_events_file(path, out_path, service_name=service_name, app_name=app_name)
+    span_count = sum(1 for line in out_path.read_text(encoding="utf-8").splitlines() if line.strip())
     return {"spans": span_count, "status": "ok", "detail": str(out_path)}
 
 
@@ -318,9 +311,7 @@ def _sdk_spans_to_otlp(sdk_spans: List[dict]) -> List[OtlpSpan]:
                 kind=_SDK_KIND_MAP.get(raw.get("kind", ""), 1),
                 parent_span_id=parent_span_id,
                 attributes=dict(raw.get("attributes") or {}),
-                status_code=_SDK_STATUS_MAP.get(
-                    (raw.get("status") or {}).get("status_code", "UNSET"), 0
-                ),
+                status_code=_SDK_STATUS_MAP.get((raw.get("status") or {}).get("status_code", "UNSET"), 0),
             )
         )
     spans.sort(key=lambda item: (item.start_ns, item.span_id))
@@ -372,7 +363,7 @@ def _stamp_mas_name(
             raw = str(span.attributes.get(key) or "")
             prefix = f"{previous}_"
             if previous and raw.startswith(prefix):
-                span.attributes[key] = f"{mas_name}_{raw[len(prefix):]}"
+                span.attributes[key] = f"{mas_name}_{raw[len(prefix) :]}"
 
 
 # ---------------------------------------------------------------------------
@@ -402,11 +393,7 @@ def _push(
     status = "dry-run" if dry_run else ("error" if errors else "ok")
     detail = "; ".join(errors) if errors else f"{len(spans)} spans → {url}"
     session_id = next(
-        (
-            str(s.attributes.get("session.id"))
-            for s in spans
-            if s.attributes.get("session.id")
-        ),
+        (str(s.attributes.get("session.id")) for s in spans if s.attributes.get("session.id")),
         "",
     )
     return {
@@ -464,9 +451,7 @@ def _http_post_json(url: str, payload: dict) -> Optional[str]:
 _TIME_ATTRS = ("ioa_start_time", "session.started_at", "session.ended_at")
 
 
-def _shift_otlp_spans_to_now(
-    spans: List[OtlpSpan], *, now_ns: int | None = None
-) -> None:
+def _shift_otlp_spans_to_now(spans: List[OtlpSpan], *, now_ns: int | None = None) -> None:
     """Translate span times so the earliest start is *now* (relative gaps kept)."""
     dated = [s for s in spans if s.start_ns]
     if not dated:
@@ -495,9 +480,7 @@ def _shift_otlp_spans_to_now(
                     pass
 
 
-def _rekey_otlp_session_id(
-    spans: List[OtlpSpan], application_id: str, new_uuid: str | None = None
-) -> str:
+def _rekey_otlp_session_id(spans: List[OtlpSpan], application_id: str, new_uuid: str | None = None) -> str:
     """Stamp a fresh ``{application_id}_{uuid}`` on every span's session.id."""
     from mas.library.telemetry.conversion.semconv import session_id_for
 

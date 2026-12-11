@@ -43,6 +43,7 @@ from pathlib import Path
 from mas.lab.benchmark.pipeline import PipelineStep, StepOutput
 from mas.lab.benchmark.pipeline.artifact_paths import resolve_step_input_path
 from mas.lab.benchmark.pipeline.executor import ExecutionContext
+from mas.runtime.trace_io import open_trace
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +64,7 @@ def _write_agent_logs(trace_path: Path) -> dict[str, int]:
 
     buckets: dict[str, list[str]] = defaultdict(list)
 
-    with open(trace_path, encoding="utf-8") as f:
+    with open_trace(trace_path) as f:
         for line in f:
             line = line.strip()
             if not line:
@@ -145,7 +146,7 @@ class ExtractTrajectoriesStep(PipelineStep):
                     # Try to extract prompt from the first execution_start event.
                     prompt_ = ""
                     try:
-                        with open(events_file, encoding="utf-8") as ef:
+                        with open_trace(events_file) as ef:
                             for line in ef:
                                 ev = json.loads(line)
                                 if ev.get("kind") == "execution_start":

@@ -32,6 +32,7 @@ Configuration
         dataset: ./datasets/extensions-queries.yaml
         output: "results/attribution.csv"
 """
+
 from __future__ import annotations
 
 import json
@@ -40,15 +41,16 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from mas.lab.benchmark.pipeline.artifact_paths import (
-    resolve_step_artifact_path,
-    resolve_step_input_path,
-)
 from mas.lab.benchmark.pipeline import (
     PipelineStep,
     StepOutput,
     register_step_type,
 )
+from mas.lab.benchmark.pipeline.artifact_paths import (
+    resolve_step_artifact_path,
+    resolve_step_input_path,
+)
+from mas.runtime.trace_io import read_trace_text
 
 if TYPE_CHECKING:
     from mas.lab.benchmark.pipeline import ExecutionContext
@@ -116,6 +118,7 @@ def _load_dataset_groups(path: Path) -> dict[str, str]:
         return {}
     try:
         import yaml
+
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
     except Exception:
         return {}
@@ -133,7 +136,7 @@ def _load_events(p: Path) -> list[dict]:
     out: list[dict] = []
     if not p.exists():
         return out
-    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in read_trace_text(p).splitlines():
         line = line.strip()
         if not line:
             continue
@@ -167,7 +170,7 @@ class AttributionFlowStep(PipelineStep):
                 continue
             parts = run_dir.parts
             scenario = parts[-3]
-            item_id = parts[-2][len("item"):] if parts[-2].startswith("item") else parts[-2]
+            item_id = parts[-2][len("item") :] if parts[-2].startswith("item") else parts[-2]
             run_idx = parts[-1]
             events = _load_events(run_dir / "traces" / "events.jsonl")
             row = {
@@ -186,9 +189,7 @@ class AttributionFlowStep(PipelineStep):
             return StepOutput(data={"df": None}, metadata={"warning": "empty"})
 
         df = pd.DataFrame(rows)
-        output_path = resolve_step_artifact_path(
-            ctx, None, self.name, "attribution.csv", cfg, name_keys=(), mkdir=True
-        )
+        output_path = resolve_step_artifact_path(ctx, None, self.name, "attribution.csv", cfg, name_keys=(), mkdir=True)
         df.to_csv(output_path, index=False)
         logger.info("AttributionFlowStep '%s': %d runs → %s", self.name, len(df), output_path)
         return StepOutput(

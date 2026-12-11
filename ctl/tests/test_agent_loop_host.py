@@ -22,6 +22,7 @@ from mas.ctl.session.flavour import resolve_flavour
 from mas.ctl.session.loop import loop_binding, loop_from_spec
 from mas.ctl.validate import validate_data
 from mas.runtime.boundary.loop import LoopDenied, LoopTask
+from mas.runtime.trace_io import read_trace_text
 
 STUB = str(Path(__file__).resolve().parents[2] / "tests" / "support" / "stub_harness.py")
 PY = os.path.realpath(sys.executable)
@@ -171,7 +172,7 @@ def test_the_lab_loop_drives_the_stdio_harness_in_a_tiny_experiment(tmp_path: Pa
     assert result.content == "echo:what is 2+2?"
     assert result.metadata["loop"] == "stdio-harness"
     assert result.metadata["turns"] == 1
-    events = [json.loads(line) for line in (out / "traces" / "events.jsonl").read_text().splitlines() if line]
+    events = [json.loads(line) for line in read_trace_text(out / "traces" / "events.jsonl").splitlines() if line]
     (start,) = [e for e in events if e["kind"] == "execution_start"]
     assert start["loop"] == "stdio-harness"
     assert start["input"] == "what is 2+2?"

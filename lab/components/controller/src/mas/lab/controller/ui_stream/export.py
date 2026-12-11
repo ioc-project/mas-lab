@@ -24,6 +24,7 @@ from mas.lab.controller.ui_stream.replay import (
 )
 from mas.lab.controller.ui_stream.spec_snapshot import snapshot_from_records
 from mas.runtime import hostenv
+from mas.runtime.trace_io import read_trace_text
 
 BUNDLE_VERSION = 1
 
@@ -130,7 +131,7 @@ def build_bundle(
     spec: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     events_path, metrics_path, progress_path, custom_paths = resolve_trace_paths(Path(trace))
-    records = parse_jsonl(events_path.read_text(encoding="utf-8"))
+    records = parse_jsonl(read_trace_text(events_path))
     extra = trace_metric_records(metrics=metrics_path, progress=progress_path, events=records)
     for owner_path in custom_paths.values():
         extra.extend(custom_panel_records(owner_path))
@@ -202,7 +203,7 @@ def build_merged_bundle(
     merged_envelopes: list[dict[str, Any]] = []
     for scenario, trace in scenario_traces.items():
         events_path, metrics_path, progress_path, custom_paths = resolve_trace_paths(Path(trace))
-        records = parse_jsonl(events_path.read_text(encoding="utf-8"))
+        records = parse_jsonl(read_trace_text(events_path))
         extra = trace_metric_records(metrics=metrics_path, progress=progress_path, events=records)
         for owner_path in custom_paths.values():
             extra.extend(custom_panel_records(owner_path))

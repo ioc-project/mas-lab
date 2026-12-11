@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import pytest
+from mas.runtime.trace_io import read_trace_text
 from scaling_support import (
     WALL_CLOCK_GROUP,
     WriteOpenCounter,
@@ -130,7 +131,7 @@ async def test_worker_path_publishes_run_started(scaling_lab: Path, tmp_path: Pa
     streams = output_dir / ".uncached" / "streams"
     if streams.is_dir():
         for path in streams.glob("*.jsonl"):
-            for line in path.read_text(encoding="utf-8").splitlines():
+            for line in read_trace_text(path).splitlines():
                 if '"kind": "run.started"' in line or '"kind":"run.started"' in line:
                     started += 1
     assert started >= len(rows), f"worker path must publish run.started per run, got {started}"

@@ -246,6 +246,8 @@ nav:
       - Lab:
           - Experiment: manifests/experiment.md
           - How the run cache works: references/run-cache.md
+          - Data model (what is stored, by whom): references/data-model.md
+          - Trace files (storage, config, dump, compress): references/traces.md
           - Scenario generators: manifests/scenario-generator.md
           - Schedulers: manifests/scheduler.md
           - Executors: manifests/executor.md

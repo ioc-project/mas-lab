@@ -60,6 +60,7 @@ from typing import Any
 from mas.lab.benchmark.codecs.base import Codec
 from mas.lab.infra.datastore import DatastoreSpec
 from mas.runtime.registry import import_late
+from mas.runtime.trace_io import open_trace
 
 logger = logging.getLogger(__name__)
 
@@ -290,5 +291,5 @@ class FilesystemEventsCodec(Codec):
         path = Path(self.store.path) / filename
         if not path.exists():
             raise FileNotFoundError(f"FilesystemEventsCodec: file not found: {path}")
-        with open(path) as fh:
+        with open_trace(path) as fh:
             return [json.loads(line) for line in fh if line.strip()]
