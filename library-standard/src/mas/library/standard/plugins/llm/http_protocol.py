@@ -15,6 +15,7 @@ from mas.library.standard.plugins.llm.http import arequest_once
 from mas.library.standard.plugins.llm.structured import apply_structured_result, schema_from_format
 from mas.runtime.contracts.content_types import MediaStore
 from mas.runtime.engine.llm_reasoning import ReasoningSettings, coerce_reasoning_settings
+from mas.runtime.engine.llm_request import DEFAULT_TEMPERATURE
 from mas.runtime.registry.llm_model_discovery import ModelListing
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 from mas.runtime.reliability.classify import (
@@ -410,7 +411,7 @@ class HttpLlmProtocol(LayerLifecycle):
             model=kwargs.get("model") or "",
             messages=list(kwargs.get("messages") or []),
             tools=kwargs.get("tools"),
-            temperature=0.7 if kwargs.get("temperature") is None else kwargs["temperature"],
+            temperature=DEFAULT_TEMPERATURE if kwargs.get("temperature") is None else kwargs["temperature"],
             max_tokens=kwargs.get("max_tokens"),
             max_completion_tokens=kwargs.get("max_completion_tokens"),
             stream=use_stream,

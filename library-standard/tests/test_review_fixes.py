@@ -29,7 +29,6 @@ def test_a_retry_layer_params_apply_to_both_policies() -> None:
 @pytest.mark.parametrize(
     "settings",
     [
-        {"max_depth": None},
         {"max_depth": -1},
         {"max_spawns": "x"},
         {"max_spawns": True},

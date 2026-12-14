@@ -85,8 +85,7 @@ properties:
       HTTP headers for streamable-http / SSE. Auth headers are SecretRef objects.
   timeout:
     type: number
-    description: Per-call timeout in seconds (MCP read_timeout_seconds).
-    default: 30
+    description: Per-call timeout in seconds (MCP read_timeout_seconds). Unset - no limit of its own.
   follow_pagination:
     type: boolean
     default: true

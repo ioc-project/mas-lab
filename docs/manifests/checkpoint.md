@@ -205,7 +205,8 @@ Once its signature repeats, the kernel emits a backtrack boundary signal.
 The session layer then restores the retained checkpoint and injects a steering message.
 Design-pattern plugins do not own this policy.
 
-`on_cap_reached` accepts `hitl`, `terminate`, or `stop_backtracking`.
+`max_backtracks_per_session` is unset by default: automatic backtracks have no cap. Set it to bound them; the hardened posture requires it.
+`on_cap_reached` accepts `hitl`, `terminate`, or `stop_backtracking`. It applies only when a cap is set.
 `hitl` (human in the loop) hands the decision to a person.
 
 Live `/backtrack` in the same process retargets the archive **covering

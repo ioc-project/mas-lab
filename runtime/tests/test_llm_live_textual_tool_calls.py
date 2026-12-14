@@ -87,9 +87,7 @@ def test_live_engine_uses_textual_tool_call_fallback_for_tool_loop() -> None:
     ret = engine._message_to_engine_return(
         io,
         message,
-        [{"role": "user", "content": "hi"}],
         [],
-        False,
         {},
         "stop",
     )
@@ -254,7 +252,7 @@ _METRICS_TOOL = [{"type": "function", "function": {"name": "get_metrics", "param
 def _final(engine: LiveLlmEngine, content: str):
     io = InvokeEngineIo(correlation_id=9, op="LLM_CALL")
     message = {"role": "assistant", "content": content}
-    return engine._message_to_engine_return(io, message, [], _METRICS_TOOL, False, {}, "stop")
+    return engine._message_to_engine_return(io, message, _METRICS_TOOL, {}, "stop")
 
 
 def test_recovery_is_off_by_default() -> None:
@@ -305,10 +303,8 @@ def test_merged_arg_keys_repair_is_opt_in() -> None:
     io = InvokeEngineIo(correlation_id=10, op="LLM_CALL")
     off = LiveLlmEngine(use_tool_loop=True, use_cache=False)
     on = LiveLlmEngine(use_tool_loop=True, use_cache=False, tool_call_recovery=frozenset({"merged_arg_keys"}))
-    assert off._message_to_engine_return(io, message, [], _METRICS_TOOL, False, {}, "stop").tool_arguments == {
-        "a=1,b": 2
-    }
-    assert on._message_to_engine_return(io, message, [], _METRICS_TOOL, False, {}, "stop").tool_arguments == {
+    assert off._message_to_engine_return(io, message, _METRICS_TOOL, {}, "stop").tool_arguments == {"a=1,b": 2}
+    assert on._message_to_engine_return(io, message, _METRICS_TOOL, {}, "stop").tool_arguments == {
         "a": 1,
         "b": 2,
     }

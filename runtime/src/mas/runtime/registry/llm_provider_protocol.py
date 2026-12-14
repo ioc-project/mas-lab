@@ -7,6 +7,8 @@ from __future__ import annotations
 import inspect
 from typing import Any, Protocol, runtime_checkable
 
+from mas.runtime.engine.llm_request import DEFAULT_TEMPERATURE
+
 
 class MissingLLMProviderContract(TypeError):
     """Raised when an ``llm_provider`` plugin has neither ``achat_completion`` nor ``chat_completion``."""
@@ -113,7 +115,7 @@ class LLMProvider(Protocol):
         model: str,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
-        temperature: float = 0.7,
+        temperature: float = DEFAULT_TEMPERATURE,
         max_tokens: int | None = None,
         **kwargs: Any,
     ) -> dict[str, Any]:

@@ -98,6 +98,10 @@ def _capture_one(
         file=sys.stderr,
     )
 
+    from mas.runtime.entrypoint import install_host_environment
+
+    install_host_environment()  # after the isolation above: a run needs the host environment installed
+
     ok = run_benchmark_sync(
         experiment,
         force=True,

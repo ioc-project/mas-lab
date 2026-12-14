@@ -206,3 +206,17 @@ def test_hybrid_checkpoint_store_writes_memory_and_disk(tmp_path: Path) -> None:
     policy = parse_checkpoint_policy({"mode": "every_turn", "storage": "hybrid"})
     built = build_checkpoint_store(policy, tmp_path)
     assert isinstance(built, LibraryHybridCheckpointStore)
+
+
+def test_automatic_backtracks_have_no_cap_unless_the_policy_sets_one() -> None:
+    # kills: an implicit cap of 3 on automatic backtracks
+    from mas.runtime.session import BacktrackCapReached
+    from mas.runtime.session.state import Session
+
+    def session(policy: dict) -> Session:
+        return Session("s", None, None, None, None, backtrack_policy=policy, backtrack_count=50)
+
+    with pytest.raises(ValueError, match="retained checkpoint history"):  # past the cap check, nothing to restore
+        session({}).backtrack(None, automatic=True)
+    with pytest.raises(BacktrackCapReached):
+        session({"max_backtracks_per_session": 3}).backtrack(None, automatic=True)

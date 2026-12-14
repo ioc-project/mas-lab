@@ -50,6 +50,7 @@ spec:
   models:
   - model: gpt-4o
     context_window: 128000
+    temperature: 0.7
     on_truncation: warn
   description: Answer general knowledge questions.
   context:
@@ -89,8 +90,8 @@ spec:
 
 | Block | Plugin (default) | Attributes | Docs |
 |-------|-------------------|------------|------|
-| `models[].context_window`, `max_tokens`, `on_truncation` | none, none, `warn` | Written for a row that names a concrete model, from the infra `generation` block, then the model catalog. A row you wrote keeps its value. `context_window` is written only when known (an unlisted model warns at run time and uses `128000`); `max_tokens` only when something sets a cap (none is sent otherwise). A `model: any` row is filled once the model is chosen. | [agent.md](../manifests/agent.md#spec-fields) · [context-management](context-management.md) |
-| `design_pattern` | `react@v1` (registry alias `react`) | `max_steps` (dispatch-loop cap), `max_cot_pass`, `parallel` | [plugin-bindings.md § design_pattern](../manifests/plugin-bindings.md#design_pattern-default-react) |
+| `models[].context_window`, `max_tokens`, `temperature`, `on_truncation` | none, none, `0.7` (the model catalog entry may set another), `warn` | Written for a row that names a concrete model, from the infra `generation` block, then the model catalog. A row you wrote keeps its value. `context_window` is written only when known (an unlisted model warns at run time and uses `128000`); `max_tokens` only when something sets a cap (none is sent otherwise). A `model: any` row is filled once the model is chosen. | [agent.md](../manifests/agent.md#spec-fields) · [context-management](context-management.md) |
+| `design_pattern` | `react@v1` (registry alias `react`) | `max_steps` (dispatch-loop cap; unset, no limit, so compile omits it), `max_cot_pass`, `parallel` | [plugin-bindings.md § design_pattern](../manifests/plugin-bindings.md#design_pattern-default-react) |
 | `assembler` | `assembler` (`ContextAssemblerPlugin`) | `emit_segments`, `always_reassemble` — builds `messages[]`; **not** where history policy lives | [plugin-bindings.md § assembler](../manifests/plugin-bindings.md#assembler-default-assembler) · [context-assembly.md](../manifests/context-assembly.md#assembler-required-default) |
 | `communication.receive_api` | `on-delegation` | `when_busy` (`queue`; `tool` accepts only `queue`) | [Inbox](inbox.md) · [plugin-bindings.md](../manifests/plugin-bindings.md) |
 | `context_manager` | `summarising` | `keep_turns`, `hysteresis_ratio`, `summary_threshold`, `archive`, `trimmer.{max_tokens,reserve_tokens,safety_margin_ratio,on_trim}` | [plugin-bindings.md § context_manager](../manifests/plugin-bindings.md#context_manager-default-summarising) · [context-management](context-management.md) |

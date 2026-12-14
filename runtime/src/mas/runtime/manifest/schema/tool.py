@@ -217,8 +217,8 @@ class ToolSpec:
     idempotent: bool = False
     """True if the tool is safe to retry with the same arguments."""
 
-    timeout_seconds: int = 30
-    """Max allowed wall-clock execution time (seconds)."""
+    timeout_seconds: Optional[int] = None
+    """Wall-clock limit advertised to the model (seconds). ``None``: no limit."""
 
     execution_mode: str = "sync"
     """Execution contract: ``sync`` | ``async`` | ``realtime``."""
@@ -277,7 +277,7 @@ class ToolSpec:
             parameters=[ToolParameter.from_dict(p) for p in raw_params if isinstance(p, dict)],
             returns=dict(data.get("returns") or {}),
             idempotent=bool(data.get("idempotent", False)),
-            timeout_seconds=int(data.get("timeout_seconds", 30)),
+            timeout_seconds=None if data.get("timeout_seconds") is None else int(data["timeout_seconds"]),
             execution_mode=data.get("execution_mode", "sync"),
             result_mode=data.get("result_mode", "inline"),
             tool_category=data.get("tool_category"),
@@ -372,10 +372,11 @@ class ToolSpec:
             "parameters": self.to_json_schema(),
             "returns": self.returns,
             "idempotent": self.idempotent,
-            "timeout_seconds": self.timeout_seconds,
             "execution_mode": self.execution_mode,
             "result_mode": self.result_mode,
         }
+        if self.timeout_seconds is not None:
+            data["timeout_seconds"] = self.timeout_seconds
         if self.tool_category:
             data["tool_category"] = self.tool_category
         if self.events:

@@ -14,7 +14,6 @@ from mas.ctl.compile import (
     compile_manifest,
     compiled_documents,
     fill_agent_defaults,
-    fill_mas_defaults,
     resolve_layout,
     write_compiled,
 )
@@ -90,26 +89,6 @@ def test_fill_agent_defaults_fills_when_busy_from_the_named_plugin() -> None:
         }
     )
     assert kept["spec"]["communication"]["receive_api"]["params"]["when_busy"] == "busy"
-
-
-def test_fill_mas_defaults_writes_any() -> None:
-    doc = {
-        "apiVersion": "mas/v1",
-        "kind": "MAS",
-        "metadata": {"name": "team"},
-        "spec": {"agency": {"agents": []}},
-    }
-    filled = fill_mas_defaults(doc)
-    assert filled["spec"]["models"][0] == {"id": "main", "model": "any"}
-    pinned = fill_mas_defaults(
-        {
-            "apiVersion": "mas/v1",
-            "kind": "MAS",
-            "metadata": {"name": "team"},
-            "spec": {"models": [{"id": "main", "model": "gpt-4o"}]},
-        }
-    )
-    assert pinned["spec"]["models"][0]["model"] == "gpt-4o"
 
 
 def test_fill_agent_defaults_preserves_explicit_model() -> None:
@@ -432,6 +411,17 @@ def test_write_compiled_agent_file_and_mas_tree(tmp_path: Path) -> None:
     assert (mas_dir / "agents/schedule-agent/agent.yaml").is_file()
     mas_doc = yaml.safe_load((mas_dir / "mas.yaml").read_text(encoding="utf-8"))
     assert mas_doc["spec"]["agency"]["agents"][0]["ref"] == "agents/moderator/agent.yaml"
+    # a MAS file gets no models of its own, and an agent file carries no spec.agency (runtime wiring): both validate
+    assert "models" not in mas_doc["spec"]
+    agent_doc = yaml.safe_load((mas_dir / "agents/schedule-agent/agent.yaml").read_text(encoding="utf-8"))
+    assert "agency" not in agent_doc["spec"]
+
+
+def test_compile_override_on_a_mas_without_models_adds_the_row(tmp_path: Path) -> None:
+    compiled = compile_manifest(
+        TUTORIAL_2 / "mas.yaml", [], overrides=(".mas.spec.models[0].temperature=0.5",), validate=False
+    )
+    assert compiled.mas["spec"]["models"][0]["temperature"] == 0.5
 
 
 def _agent(*rows: dict) -> dict:

@@ -186,7 +186,7 @@ own turn on that agent runs (in `chat`, `tui`, `run-mas` and benchmark runs). On
 other chain an agent's link only sends, and a request that reaches it is refused.
 A delegation that comes back over a chain to an agent in the middle of its own turn
 waits for that turn to end, so do not bind a delegation cycle onto a chain. The wait
-ends after 120s (the session turn wait, the same default as `reply_timeout_s`). Over
+has no time limit unless the run sets one (`mas_ctl.drain_timeout`, or `executor.timeout` in a lab). Over
 SLIM and `local-group`, `reply_timeout_s` on the link also ends a send that got no
 reply. A chain of one row whose protocol is an `agent_comm` link
 with a `url` (an A2A server) is the A2A client of an agent at that url, the same

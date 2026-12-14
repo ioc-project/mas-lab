@@ -172,7 +172,7 @@ class SubagentsPlugin(InstanceSystemPlugin):
             if key not in self.settings:
                 continue
             value = self.settings[key]
-            if key == "max_spawns" and value is None:
+            if value is None:
                 continue  # None is unlimited
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ManifestToolLoadError(f"subagents.{key} must be a non-negative integer, got {value!r}")
@@ -186,12 +186,7 @@ class SubagentsPlugin(InstanceSystemPlugin):
         return SpawnSubagentTool(keep=bool(self.settings.get("keep")))
 
     def _ledger(self) -> SpawnLedger:
-        kwargs: dict[str, Any] = {}
-        if "max_depth" in self.settings:
-            kwargs["max_depth"] = int(self.settings["max_depth"])
-        if "max_spawns" in self.settings:
-            kwargs["max_spawns"] = self.settings["max_spawns"]
-        return SpawnLedger(**kwargs)
+        return SpawnLedger.from_params(self.settings)
 
     def bind(self, session: SessionContext) -> object:
         tool = self.make_instance(session)

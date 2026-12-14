@@ -329,8 +329,8 @@ class Session:
     ) -> Path:
         """Restore a retained checkpoint and optionally steer the next turn."""
         if automatic:
-            max_backtracks = self.backtrack_policy.get("max_backtracks_per_session", 3)
-            if self.backtrack_count >= max_backtracks:
+            max_backtracks = self.backtrack_policy.get("max_backtracks_per_session")  # unset: no limit
+            if max_backtracks is not None and self.backtrack_count >= max_backtracks:
                 raise BacktrackCapReached(self.backtrack_policy.get("on_cap_reached", "hitl"))
         if steps < 1:
             raise ValueError("backtrack steps must be at least 1")

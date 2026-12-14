@@ -23,9 +23,9 @@ _HELD: contextvars.ContextVar[frozenset[int]] = contextvars.ContextVar("mas_turn
 
 
 class TurnGuard:
-    def __init__(self, agent_id: str = "", wait_s: float = 120.0) -> None:
+    def __init__(self, agent_id: str = "", wait_s: float | None = None) -> None:
         self.agent_id = agent_id
-        self.wait_s = float(wait_s)
+        self.wait_s = None if wait_s is None else float(wait_s)  # None: wait without limit
         self._lock = threading.Lock()
 
     def _refused(self) -> AgentCommError:
@@ -37,7 +37,7 @@ class TurnGuard:
         if id(self) in held:
             yield
             return
-        if not self._lock.acquire(timeout=self.wait_s):
+        if not self._lock.acquire(timeout=-1 if self.wait_s is None else self.wait_s):
             raise self._refused()
         token = _HELD.set(held | {id(self)})
         try:
@@ -54,10 +54,10 @@ class TurnGuard:
             return
         # Poll without blocking a thread: a waiter that is cancelled (a request timed out) has acquired nothing,
         # so it cannot leave the lock held. A thread blocked in ``acquire`` would take it after the cancel.
-        deadline = time.monotonic() + self.wait_s
+        deadline = None if self.wait_s is None else time.monotonic() + self.wait_s
         delay = 0.001
         while not self._lock.acquire(blocking=False):
-            if time.monotonic() >= deadline:
+            if deadline is not None and time.monotonic() >= deadline:
                 raise self._refused()
             await asyncio.sleep(delay)
             delay = min(delay * 2, 0.02)

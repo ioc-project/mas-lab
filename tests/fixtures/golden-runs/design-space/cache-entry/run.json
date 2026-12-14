@@ -1,9 +1,17 @@
 {
-  "run_hash": "c3d3ccd4382393a05dc0",
-  "created_at": "2026-11-16T15:44:41.055247Z",
+  "run_hash": "180eb03c8cb0ec34c3eb",
+  "created_at": "2026-12-14T09:59:52.996536Z",
   "item_id": "1",
   "run_idx": 0,
   "model": "",
   "api_base": "",
-  "prompt": "What is 2+2? Use the calculator if helpful."
+  "prompt": "What is 2+2? Use the calculator if helpful.",
+  "model_seed": null,
+  "mas_lab_version": "0.2.0-230-gea20aaee-dirty",
+  "mas_lab_commit": "ea20aaee8b7fbeb680974806492219339cc55008",
+  "mas": {
+    "app": "qa-agent",
+    "mas_ref": "agent.yaml",
+    "overlay_ref": "overlays/tools.yaml"
+  }
 }

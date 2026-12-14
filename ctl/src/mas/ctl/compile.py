@@ -194,6 +194,16 @@ def _fill_model_limits(spec: dict[str, Any], infra: Any) -> None:
         for key, value in known.items():
             if value is not None:
                 row.setdefault(key, value)
+        from mas.ctl.manifest.sampling import resolve_sampling_param
+        from mas.runtime.engine.llm_request import DEFAULT_TEMPERATURE
+
+        row.setdefault(
+            "temperature",
+            # the whole spec, so a deprecated spec.llm.temperature still wins over the default, as at run time
+            resolve_sampling_param(
+                {"spec": {**spec, "models": [{**row, "model": name}]}}, "temperature", DEFAULT_TEMPERATURE, model=name
+            ),
+        )
         policy = limits.truncation
         plain = (policy.factor, policy.max_tokens, policy.retries) == (2.0, None, 1)
         row.setdefault(
@@ -217,15 +227,6 @@ def _fill_models(spec: dict[str, Any]) -> None:
     for entry in spec["models"]:
         if isinstance(entry, dict) and not str(entry.get("model") or "").strip():
             entry["model"] = ANY_MODEL
-
-
-def fill_mas_defaults(doc: dict[str, Any]) -> dict[str, Any]:
-    """Fill omitted MAS ``spec.models`` with ``any`` (local config resolves it)."""
-    out = copy.deepcopy(doc)
-    out.pop("_validation_base_dir", None)
-    spec = out.setdefault("spec", {})
-    _fill_models(spec)
-    return out
 
 
 def compile_manifest(
@@ -324,8 +325,6 @@ def compile_manifest(
         )
 
     mas, agent_patches = merge_mas_overlays(doc, loaded, overrides, validate=validate)
-    if fill_defaults:
-        mas = fill_mas_defaults(mas)
     agents, agent_ids, relpaths, agent_dirs = _load_mas_agents(mas, mas_dir=manifest.parent)
     for aid, adoc in list(agents.items()):
         agents[aid] = compile_agent(
@@ -444,10 +443,13 @@ def apply_overrides(
 
     result = document
     extra: dict[str, Any] = {}
-    if root == "agent" and not (document.get("spec") or {}).get("models"):
-        segments = (parse_override(source).path.segments for source in overrides)
-        if any(len(seg) > 1 and seg[1].name == "models" for seg in segments):
-            # Same row the defaults write for an omitted spec.models (model: any inherits).
+    if not (document.get("spec") or {}).get("models"):
+        paths = (parse_override(source).path for source in overrides)
+        if any(
+            p.root == root and p.parent is None and len(p.segments) > 1 and p.segments[1].name == "models"
+            for p in paths
+        ):
+            # The row an omitted spec.models stands for (model: any inherits).
             result = copy.deepcopy(document)
             _fill_models(result.setdefault("spec", {}))
     for source in overrides:
@@ -510,8 +512,18 @@ def compiled_documents(compiled: CompiledManifest, layout: ResolvedLayout) -> di
     docs: dict[str, dict[str, Any]] = {"mas.yaml": as_tree_mas(compiled)}
     for aid in compiled.agent_ids:
         rel = compiled.agent_relpaths.get(aid) or f"agents/{aid}.yaml"
-        docs[rel] = compiled.agents[aid]
+        docs[rel] = _without_agency(compiled.agents[aid])
     return docs
+
+
+def _without_agency(agent: dict[str, Any]) -> dict[str, Any]:
+    """An agent as a file: its ``spec.agency`` is runtime wiring copied from the MAS, not an Agent field, and a
+    run puts it back from the MAS."""
+    agent = copy.copy(agent)
+    spec = dict(agent.get("spec") or {})
+    spec.pop("agency", None)
+    agent["spec"] = spec
+    return agent
 
 
 def as_bundle_document(compiled: CompiledManifest) -> dict[str, Any]:
@@ -527,7 +539,7 @@ def as_bundle_document(compiled: CompiledManifest) -> dict[str, Any]:
     agency = spec.setdefault("agency", {})
     inlined: list[dict[str, Any]] = []
     for aid in compiled.agent_ids:
-        agent = copy.deepcopy(compiled.agents[aid])
+        agent = _without_agency(copy.deepcopy(compiled.agents[aid]))
         meta = agent.setdefault("metadata", {})
         if not meta.get("name"):
             meta["name"] = aid

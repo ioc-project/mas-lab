@@ -111,6 +111,28 @@ What MAS Lab already refuses in every posture is not repeated: plain http for a 
 non-loopback host, a SLIM shared secret under 32 bytes, a url with credentials, a header with a control
 character, `require_usage`.
 
+## Limits: none by default, set in the posture
+
+A first experiment must not be cut by a limit its author has not met yet, so MAS Lab sets no limit on its own:
+no step cap, no call ceiling, no timeout on a run, a tool or a peer, no cap on spawned subagents or on automatic
+backtracks. The cost is that a run that loops spends tokens until you stop it. The production posture closes that
+gap in the spec, not with a check: the `with-hardened` Control (what `--flavour prod` attaches) sets the call ceiling,
+and the other limits are values you write in the manifest you deploy.
+
+| Limit | Experiment default | Production posture |
+| --- | --- | --- |
+| Model and tool calls per run | no ceiling a `budget` with `max_llm_calls` or `max_tool_calls` (the `with-hardened` Control sets 50 and 100) |
+| Subagents | not granted; once granted, no cap set `max_spawns` and `max_depth` on the grant |
+| Automatic backtracks | none unless `governance.backtrack` is set; then no cap | set `max_backtracks_per_session` |
+| Dispatch loop | `design_pattern.params.max_steps` unset | covered by the call ceiling; set `max_steps` for a hard cap |
+| Run time (lab) | `executor.timeout` unset | set `executor.timeout` |
+| Wait for an inbox or a busy agent | none | bounded by `executor.timeout` / `mas_ctl.drain_timeout` |
+| Tool and MCP call | `timeout_seconds` unset; MCP `timeout` unset | set per tool or per tool server |
+
+Sampling is the other implicit rule that was removed: the temperature a spec sets is sent on every model call.
+`mas-ctl compile` writes the value a run will use (`temperature`, with `context_window`, `max_tokens`, `on_truncation`)
+in each model row that names a model.
+
 ## Caller verification and sessions
 
 An A2A row can name its callers:

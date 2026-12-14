@@ -87,8 +87,8 @@ def test_max_tokens_is_the_budget_actually_sent() -> None:
     assert llm_request_for(Reasoning(), _record(USER), "LLM_CALL").max_tokens == 900
 
 
-def test_temperature_is_zero_when_answering_from_tool_results() -> None:
-    assert llm_request_for(Leaf(), _record(TOOL_TURN), "LLM_CALL").temperature == 0.0
+def test_temperature_is_the_configured_one_after_tool_results_too() -> None:
+    assert llm_request_for(Leaf(), _record(TOOL_TURN), "LLM_CALL").temperature == 0.7
     assert llm_request_for(Leaf(), _record(USER), "LLM_CALL").temperature == 0.7
 
 
@@ -154,13 +154,6 @@ def test_return_tool_calls_single_parallel_and_none() -> None:
 def test_parallel_turn_with_no_specs_is_not_reported_as_a_single_call() -> None:
     ev = SimpleNamespace(next_step="PARALLEL_TOOL_CALLS", tool_name="stale", parallel_tools=())
     assert _llm_return_tool_calls(ev) is None
-
-
-def test_temperature_helper_is_the_one_rule_the_engine_and_the_request_share() -> None:
-    from mas.runtime.engine.llm_request import sampling_temperature
-
-    assert sampling_temperature(0.7, answering_from_tools=True) == 0.0
-    assert sampling_temperature(0.7, answering_from_tools=False) == 0.7
 
 
 async def test_snapshot_is_read_through_a_middleware_wrapper() -> None:

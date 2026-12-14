@@ -627,3 +627,8 @@ def test_experiment_yaml_worker_processes(tmp_path: Path) -> None:
     )
     cfg = MASExperimentConfig.from_yaml(path)
     assert cfg.executor.worker_processes == 1
+
+
+def test_executor_has_no_run_timeout_unless_set() -> None:
+    assert ExperimentExecutorSpec.from_dict({}).timeout is None
+    assert ExperimentExecutorSpec.from_dict({"timeout": 90}).timeout == 90

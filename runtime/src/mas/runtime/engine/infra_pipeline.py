@@ -332,13 +332,14 @@ class _ProviderCallEngine:
         if not isinstance(payload, dict):
             return ""
         from mas.runtime.engine.llm_cache import completion_cache_params, llm_cache_key
+        from mas.runtime.engine.llm_request import DEFAULT_TEMPERATURE
 
         skip = {"model", "messages", "tools", "api_key", "stream", "on_stream_chunk", "_result"}
         extra = {key: value for key, value in payload.items() if key not in skip}
-        temperature = extra.pop("temperature", 0.7)
+        temperature = extra.pop("temperature", DEFAULT_TEMPERATURE)
         max_tokens = extra.pop("max_tokens", None)
         params = completion_cache_params(
-            temperature=float(temperature) if temperature is not None else 0.7,
+            temperature=float(temperature) if temperature is not None else DEFAULT_TEMPERATURE,
             max_tokens=max_tokens,
             **extra,
         )

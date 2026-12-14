@@ -120,7 +120,7 @@ async def test_invoke_payload_matches_preview_tools_and_temperature(
 
     assert ret.text == steer
     assert captured["tools"] == _openai_tools_for_tutorial(manifest, tutorial_tool_provider)
-    assert captured["temperature"] == 0.0
+    assert captured["temperature"] == 0.7  # configured, also after a tool result
     roles = [m["role"] for m in captured["messages"]]
     assert roles.count("tool") == 1
     assert roles[-1] == "tool"
@@ -304,3 +304,15 @@ def test_hitl_egress_skip_steering_in_second_llm_payload(
 
     assert captured["n"] == 2
     assert steer in result.text
+
+
+def test_schema_temperature_default_is_the_runtime_constant() -> None:
+    # kills: the sampling schema advertising a temperature default that differs from DEFAULT_TEMPERATURE
+    from pathlib import Path
+
+    import yaml
+    from mas.runtime.engine.llm_request import DEFAULT_TEMPERATURE
+
+    path = Path(__file__).resolve().parents[1] / "docs/schemas/runtime/fragments/llm-sampling.schema.yaml"
+    schema = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert schema["properties"]["temperature"]["default"] == DEFAULT_TEMPERATURE

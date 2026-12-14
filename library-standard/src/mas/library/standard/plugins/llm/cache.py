@@ -16,6 +16,7 @@ from mas.runtime.engine.llm_cache import (
     persist_cache,
     resolve_cache_path,
 )
+from mas.runtime.engine.llm_request import DEFAULT_TEMPERATURE
 
 
 class CacheLLMProvider:
@@ -75,7 +76,7 @@ class CacheLLMProvider:
         model: str,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
-        temperature: float = 0.7,
+        temperature: float = DEFAULT_TEMPERATURE,
         max_tokens: int | None = None,
         **kwargs: Any,
     ) -> dict[str, Any]:

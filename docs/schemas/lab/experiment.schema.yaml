@@ -533,8 +533,7 @@ properties:
           timeout:
             type: integer
             minimum: 1
-            default: 300
-            description: "Per-run timeout in seconds."
+            description: "Per-run timeout in seconds. Unset: no limit."
           max_attempts:
             type: integer
             minimum: 1
@@ -884,9 +883,8 @@ $defs:
       timeout:
         type: integer
         minimum: 1
-        default: 300
         deprecated: true
-        description: "Deprecated; use executor.timeout. Still rewritten at load."
+        description: "Deprecated; use executor.timeout. Still rewritten at load. Unset: no limit."
       max_attempts:
         type: integer
         minimum: 1
@@ -987,8 +985,7 @@ $defs:
       timeout:
         type: integer
         minimum: 1
-        default: 300
-        description: "Per-run timeout in seconds (worker pool)."
+        description: "Per-run timeout in seconds (worker pool). Unset: no limit."
       drain_timeout:
         type: integer
         minimum: 1

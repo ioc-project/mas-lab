@@ -35,7 +35,7 @@ def _call_message(n: int = 1) -> dict:
 def _convert(message: dict) -> EngineIoReturn:
     engine = LiveLlmEngine(use_tool_loop=True, use_cache=False)
     io = InvokeEngineIo(correlation_id=3, op="LLM_CALL")
-    return engine._message_to_engine_return(io, message, [], [], False, {}, "tool_calls")
+    return engine._message_to_engine_return(io, message, [], {}, "tool_calls")
 
 
 def test_engine_return_defaults_and_round_trip() -> None:

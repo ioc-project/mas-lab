@@ -478,10 +478,7 @@ def prepare_delegation_entry_session(
     engine = getattr(getattr(instance, "driver", None), "engine", None)
     ledger = ledger_from_engine(engine)
     if ledger is None:
-        ledger = SpawnLedger(
-            max_depth=spawn_params.get("max_depth", 3),
-            max_spawns=spawn_params.get("max_spawns", 8),
-        )
+        ledger = SpawnLedger.from_params(spawn_params)
     materialized.materialized._subagent_spawn_ledger = ledger
     from mas.runtime.registry import get_registry
 

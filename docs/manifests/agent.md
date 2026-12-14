@@ -379,7 +379,7 @@ design_pattern:
   type: state_machine
   params:
     start: classify
-    max_steps: 20                       # state entries per turn (default 50)
+    max_steps: 20                       # state entries per turn (default: no limit)
     vars: {style: terse}                # initial variables
     states:
       classify:

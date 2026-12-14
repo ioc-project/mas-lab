@@ -96,7 +96,7 @@ def test_the_run_sets_the_drain_timeout_and_one_inbox_may_use_all_of_it() -> Non
         def wait_quiet(self, timeout_s: float) -> None:
             self.given.append(timeout_s)
 
-    assert ChainHandles().turn_wait_s == 120.0
+    assert ChainHandles().turn_wait_s is None  # no limit unless the run sets one
     token = bind_drain_timeout(600)
     try:
         handles = ChainHandles()

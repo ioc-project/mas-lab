@@ -12,6 +12,7 @@ from typing import Any
 from mas.ctl.compose.models import ResolvedInfra
 from mas.ctl.infra.bind import apply_agent_call_stacks
 from mas.ctl.infra.resolve import leaf_api_key_ref, resolution_anchor, resolve_infra_refs
+from mas.ctl.manifest.sampling import primary_model_entry, resolve_sampling_param, warn_llm_spec_fallback
 from mas.ctl.session.manifest_config import engine_use_tool_loop, kernel_config_from_manifest
 from mas.ctl.workspace.config import UserConfig, WorkspaceConfig, merge_infra_refs
 from mas.runtime import hostenv
@@ -22,26 +23,13 @@ from mas.runtime.engine.llm_cache import resolve_cache_path
 from mas.runtime.engine.llm_live import LiveLlmEngine
 from mas.runtime.engine.llm_output_limits import resolve_output_limits
 from mas.runtime.engine.llm_reasoning import reasoning_settings_from_manifest
-from mas.runtime.engine.llm_request import model_entry_from_manifest
+from mas.runtime.engine.llm_request import DEFAULT_TEMPERATURE
 from mas.runtime.engine.tool_workers import ToolPlacement
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.layers.compose import response_store_layer
-from mas.runtime.spec.model_ref import concrete_model, first_concrete, primary_model_binding
+from mas.runtime.spec.model_ref import concrete_model, first_concrete
 
 logger = logging.getLogger(__name__)
-
-_LLM_SPEC_DEPRECATION = "spec.llm is deprecated; declare model settings under spec.models[] instead"
-
-
-def _primary_model_entry(spec: dict[str, Any], *, model: str | None = None) -> dict[str, Any] | None:
-    if model:
-        return model_entry_from_manifest({"spec": spec}, model=model)
-    entry = primary_model_binding({"spec": spec} if spec else {})
-    return entry or model_entry_from_manifest({"spec": spec}, model=model)
-
-
-def _warn_llm_spec_fallback(field: str) -> None:
-    logger.warning("%s (read %s from spec.llm)", _LLM_SPEC_DEPRECATION, field)
 
 
 @dataclass(frozen=True)
@@ -157,12 +145,12 @@ def resolve_model_name(
         raw = forced
     else:
         spec = (manifest or {}).get("spec") or {}
-        entry = _primary_model_entry(spec)
+        entry = primary_model_entry(spec)
         declared = concrete_model(entry.get("model") if entry else None)
         if not declared:
             llm = spec.get("llm") or {}
             if llm.get("model"):
-                _warn_llm_spec_fallback("model")
+                warn_llm_spec_fallback("model")
                 declared = concrete_model(llm.get("model"))
         raw, _source = first_concrete(
             (declared, "spec.models"),
@@ -193,35 +181,16 @@ def resolve_model_name(
     return str(mappings.get(raw, raw))
 
 
-def _resolve_sampling_param(manifest: dict | None, key: str, default: float, *, model: str | None = None) -> float:
-    """Read a sampling param from the matching ``spec.models[]`` row, then ``spec.llm``."""
-    spec = (manifest or {}).get("spec") or {}
-    entry = _primary_model_entry(spec, model=model)
-    if entry and key in entry:
-        return float(entry[key])
-    llm = spec.get("llm") or {}
-    if key in llm:
-        _warn_llm_spec_fallback(key)
-        return float(llm[key])
-    from mas.runtime.engine.llm_model_catalog import default_model_catalog
-
-    name = model or (entry or {}).get("model")
-    info = default_model_catalog().get(str(name) if name else None)
-    if info is not None and key in info.defaults:
-        return float(info.defaults[key])
-    return default
-
-
 def _resolve_model_option(manifest: dict | None, key: str, *, model: str | None = None) -> str | None:
     """Read a string model option from the matching ``spec.models[]`` row, then ``spec.llm``."""
     spec = (manifest or {}).get("spec") or {}
-    entry = _primary_model_entry(spec, model=model)
+    entry = primary_model_entry(spec, model=model)
     value = entry.get(key) if entry else None
     if value is None:
         llm = spec.get("llm") or {}
         value = llm.get(key)
         if value is not None:
-            _warn_llm_spec_fallback(key)
+            warn_llm_spec_fallback(key)
     return str(value) if value else None
 
 
@@ -410,7 +379,7 @@ def build_engine(
         manifest=manifest,
         api_base=api_base or "https://api.openai.com/v1",
         model=model,
-        temperature=_resolve_sampling_param(manifest, "temperature", 0.7, model=model),
+        temperature=resolve_sampling_param(manifest, "temperature", DEFAULT_TEMPERATURE, model=model),
         output_limits=resolve_output_limits(
             manifest,
             model=model,
