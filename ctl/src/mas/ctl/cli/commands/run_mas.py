@@ -42,7 +42,7 @@ from mas.ctl.executor.run_mas import execute_run_mas
 @click.option(
     "--flavour",
     default=None,
-    help="Flavour: bundled name local or prod, or a Flavour YAML path. Omitted: local.",
+    help="Flavour: bundled name local, prod or prod-hardened, or a Flavour YAML path. Omitted: local.",
 )
 @click.option("--infra-ref", "infra_refs", multiple=True)
 @middleware_option

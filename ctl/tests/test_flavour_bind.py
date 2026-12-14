@@ -615,7 +615,7 @@ def test_a_bad_flavour_file_is_a_flavour_error(tmp_path: Path) -> None:
     with pytest.raises(FlavourError, match="cannot be read"):
         resolve_flavour(str(tmp_path / "missing.yaml"))
     with pytest.raises(
-        FlavourError, match=r"bundled names: local, prod\); pass --flavour PATH to a Flavour file"
+        FlavourError, match=r"bundled names: local, prod, prod-hardened\); pass --flavour PATH to a Flavour file"
     ) as exc:
         resolve_flavour("nope")
     assert "flavour list" not in str(exc.value)
@@ -1108,7 +1108,7 @@ def test_flavour_list_still_works_and_warns_on_stderr() -> None:
     assert "standard:local" in result.stdout and FLAVOUR_LIST_WARNING not in result.stdout
     assert result.stderr.strip() == FLAVOUR_LIST_WARNING
     assert "deprecated" in FLAVOUR_LIST_WARNING and "--flavour PATH" in FLAVOUR_LIST_WARNING
-    assert "bundled names (local, prod)" in FLAVOUR_LIST_WARNING
+    assert "bundled names (local, prod, prod-hardened)" in FLAVOUR_LIST_WARNING
 
 
 # --- every entry point honours bind ------------------------------------------------------------------------------

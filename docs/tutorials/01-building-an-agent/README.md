@@ -307,7 +307,7 @@ mas-ctl chat agent.yaml -i --infra-ref standard:openai \
   --infra-ref ../../../library-samples/infra/llm-cache-replay.yaml
 ```
 
-Any `--flavour` other than `local`, `prod`, or a file path exits with an error that names the bundled flavours. The manifest never changes.
+Any `--flavour` other than `local`, `prod`, `prod-hardened`, or a file path exits with an error that names the bundled flavours. The manifest never changes.
 
 For quick experiments, add capabilities from flags instead of YAML. This matches the tools, skills, and memory overlays of Steps 2 to 4:
 

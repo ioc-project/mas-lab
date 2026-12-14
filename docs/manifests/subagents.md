@@ -43,7 +43,7 @@ Each call takes two arguments:
 | `templates[].id` | yes | none | Template ID the model passes as `template`; unique within the manifest. |
 | `templates[].ref` | yes | none | Path to an Agent manifest, relative to this manifest. It must stay under the allowed roots. The file is validated as `kind: Agent` when the agent starts. |
 | `templates[].description` | no | `""` | Shown to the model next to the template ID. |
-| `max_spawns` | no | no limit | Child runs allowed per session. Set it to cap them; the hardened posture requires it (see [hardening](../references/hardening.md)). |
+| `max_spawns` | no | no limit | Child runs allowed per session. Set it to cap them (see [hardening](../references/hardening.md)). |
 | `max_depth` | no | no limit | Maximum nesting depth. A child that itself declares the tool can spawn. |
 | `keep` | no | `false` | Also offer kept subagents: `create_subagent` takes `name`, `keep`, `group`, `background`, and `stop_subagent` is advertised. Without it a call runs one template for one turn. |
 | `group` | no | `subagents` | Group a kept subagent joins when the call names none (`create_subagent` `keep`, `name`, `background`; see [Subagents are addresses](agent.md#subagents-are-addresses)). |

@@ -289,7 +289,6 @@ def start_hosted_exposures(
     hosted_agent_ids: Iterable[str],
     manifests: dict[str, dict[str, Any]] | None = None,
     conversation_factories: dict[str, Callable[[], Any]] | None = None,
-    flavour_spec: dict[str, Any] | None = None,
 ) -> list[Any]:
     """Bind background listeners for hosted deploy targets. Close the handles.
 
@@ -317,7 +316,6 @@ def start_hosted_exposures(
                     endpoint,
                     blocking=False,
                     conversation_factory=(conversation_factories or {}).get(agent_id),
-                    flavour_spec=flavour_spec,
                 )
             )
         except Exception:
@@ -367,13 +365,8 @@ def expose_agent(
     control_dir: Path | None = None,
     conversation_factory: Callable[[], Any] | None = None,
     loop: AgentLoop | None = None,
-    flavour_spec: dict[str, Any] | None = None,
 ) -> Any:
     """Create the ``agent_expose`` plugin and serve this instance.
-
-    Under the Flavour's ``production`` hardening posture a listener that verifies no caller is
-    refused here, before anything binds. Without ``flavour_spec`` (or without that posture) nothing
-    is checked.
 
     With a ``loop`` the agent is served by that loop and ``instance`` is unused (pass None): the
     listener, the A2A surface and the conversation id are the same, the task goes to the loop. Without
@@ -401,7 +394,6 @@ def expose_agent(
     if grpc_reason is not None:
         require_a2a_grpc(grpc_reason)
     plugin_type = a2a_plugin_type(protocol) if a2a_plugin_type is not None else protocol
-    _refuse_unhardened_listener(flavour_spec, manifest, endpoint)
     _refuse_unenforced_pipeline(endpoint)
     exposure = get_registry().create(
         "agent_expose",
@@ -465,18 +457,6 @@ def _refuse_unenforced_pipeline(endpoint: dict[str, Any]) -> None:
             f"listen row {endpoint.get('url') or endpoint.get('protocol')!r} names layer {carried[0]!r}, which "
             "this host cannot put in front of its handler: it would serve callers unverified"
         )
-
-
-def _refuse_unhardened_listener(
-    flavour_spec: dict[str, Any] | None, manifest: dict[str, Any], endpoint: dict[str, Any]
-) -> None:
-    from mas.ctl.hardening import HardeningInput, apply_posture
-    from mas.ctl.hardening.collect import a2a_exposure
-
-    if endpoint.get("protocol") != "a2a":
-        return
-    name = str((manifest.get("metadata") or {}).get("name") or "agent")
-    apply_posture(flavour_spec, lambda: HardeningInput(exposures=(a2a_exposure(name, endpoint),)))
 
 
 class _ExposureWithConversations:

@@ -30,7 +30,7 @@ from mas.ctl.session.flavour_control import ControlError, attach_overlay_control
 @click.option(
     "--flavour",
     default=None,
-    help="Flavour: bundled name local or prod, or a Flavour YAML path. Omitted: local.",
+    help="Flavour: bundled name local, prod or prod-hardened, or a Flavour YAML path. Omitted: local.",
 )
 @click.option(
     "--override",

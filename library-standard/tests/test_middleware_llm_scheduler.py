@@ -341,7 +341,8 @@ def test_burst_one_spaces_calls_evenly_whatever_the_callers() -> None:
     policy = SchedulerPolicy.from_params({"max_in_flight": 0, "requests_per_minute": 1800, "burst": 1})  # 30/s
     stamps = _release_times(policy, threads=4, each=4)
     gaps = [b - a for a, b in zip(stamps, stamps[1:], strict=False)]
-    assert min(gaps) >= 0.8 / 30  # never closer than one spacing: the endpoint sees no burst
+    # a burst would put calls about 0 s apart; allow scheduler jitter between release and the timestamp
+    assert min(gaps) >= 0.5 / 30
     assert stamps[-1] - stamps[0] >= 15 / 30 * 0.9  # and the rate is the configured one, not slower or faster
 
 

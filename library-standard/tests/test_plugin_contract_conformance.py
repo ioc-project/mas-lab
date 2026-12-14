@@ -60,6 +60,7 @@ RESPONDERS = _classes("hitl_responder")
 # Constructor arguments per plugin: the default, and the configurations in which a stateful or
 # policy-driven plugin does deny or hold. Every registered plugin has at least the default.
 VARIANTS: dict[str, list[dict]] = {
+    "EgressAllowlistPlugin": [{"allowed_hosts": ["ok.example.com"]}],
     "BudgetPlugin": [{}, {"max_tool_calls": 0, "max_llm_calls": 0}],
     "RetryOnErrorPlugin": [
         {},

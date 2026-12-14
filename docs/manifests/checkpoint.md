@@ -205,7 +205,7 @@ Once its signature repeats, the kernel emits a backtrack boundary signal.
 The session layer then restores the retained checkpoint and injects a steering message.
 Design-pattern plugins do not own this policy.
 
-`max_backtracks_per_session` is unset by default: automatic backtracks have no cap. Set it to bound them; the hardened posture requires it.
+`max_backtracks_per_session` is unset by default: automatic backtracks have no cap. Set it to bound them (see [hardening](../references/hardening.md)).
 `on_cap_reached` accepts `hitl`, `terminate`, or `stop_backtracking`. It applies only when a cap is set.
 `hitl` (human in the loop) hands the decision to a person.
 

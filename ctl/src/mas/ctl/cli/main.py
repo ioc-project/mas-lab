@@ -65,11 +65,6 @@ LAZY_COMMANDS: dict[str, tuple[str, str, str]] = {
         "control_group",
         "Attach to ControlContract using the session id (A2A contextId).",
     ),
-    "hardening": (
-        "hardening",
-        "hardening_group",
-        "Named hardening checks and the production posture.",
-    ),
     "identity": (
         "identity",
         "identity_group",

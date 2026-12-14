@@ -182,6 +182,22 @@ def _flavour_block_for_deprecation(data: dict[str, Any]) -> tuple[dict[str, Any]
     return None, ""
 
 
+REMOVED_FLAVOUR_KEYS = {
+    "hardening": (
+        "spec.hardening was removed: nothing evaluates it. Use --flavour prod-hardened (the with-hardened Control) "
+        "and write the limits in an overlay; see docs/references/hardening.md"
+    ),
+}
+
+
+def removed_flavour_key_findings(data: dict[str, Any]) -> list[tuple[str, str]]:
+    """One ``(path, message)`` per removed key set in a Flavour (or a Flavour overlay patch). Never silent."""
+    spec, path = _flavour_block_for_deprecation(data)
+    if spec is None:
+        return []
+    return [(f"{path}.{key}", msg) for key, msg in REMOVED_FLAVOUR_KEYS.items() if key in spec]
+
+
 def collect_flavour_key_deprecation(data: dict[str, Any]) -> list[tuple[str, str]]:
     """One warning per validation, listing leftover Flavour keys that are set.
 

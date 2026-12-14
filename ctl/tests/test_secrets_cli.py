@@ -207,17 +207,3 @@ def test_write_subcommands_refuse_the_env_store_and_write_nothing(
     assert "the env store reads MAS_SECRET_* variables" in result.output
     assert "--secret-store file" in result.output
     assert not (work / ".mas").exists()
-
-
-def test_hardening_reads_the_installed_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # kills: the hardening input reloading the workspace instead of reading the store this process uses
-    from mas.ctl.hardening.collect import from_documents
-    from mas.ctl.workspace.config import WorkspaceConfig
-    from mas.runtime.secrets import resolver
-
-    monkeypatch.setattr(resolver, "_PROCESS", [])
-    workspace = WorkspaceConfig({"secrets": {"allow_loose_permissions": True, "dir": str(tmp_path)}})
-    ctl_store.install_process_resolver(workspace=workspace)
-    assert (from_documents([]).secret_store, from_documents([]).allow_loose_permissions) == ("file", True)
-    ctl_store.install_process_resolver(store="env", workspace=workspace)
-    assert (from_documents([]).secret_store, from_documents([]).allow_loose_permissions) == ("env", False)
