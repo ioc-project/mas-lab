@@ -148,7 +148,7 @@ properties a spec can be guaranteed (checked by an invariant) and gaps (named, w
 | `hitl_responder` | 9 (HR-01 to HR-09) | 8 | 0 | the answer to a question the kernel asked a human |
 | `identity_scheme` | 54 (IS-01 to IS-54) | 9 | 0 | the identity an agent presents, verifies and delegates (wallet, verifier, evidence) |
 | `llm_provider` | 15 (LP-01 to LP-15) | 11 | 0 | the model a turn asks, an answer to a conversation in the shape the engine reads |
-| `machine_conformance` | 12 (MC-01 to MC-13) | 11 | 0 | the Mealy machines of MAS Lab (the scheduler phases, the activation slot, the timer inbox) |
+| `machine_conformance` | 14 (MC-01 to MC-15) | 13 | 0 | the Mealy machines of MAS Lab (the scheduler phases, a parallel batch, the activation slot, the timer inbox, the host flow) |
 | `memory` | 16 (ME-01 to ME-16) | 13 | 0 | what an agent remembers between turns and sessions (episodic, semantic, procedural) |
 | `observability` | 15 (OB-01 to OB-15) | 13 | 0 | a sink that records what the run does, beside the kernel log |
 | `receive_api` | 13 (RC-01 to RC-13) | 9 | 0 | what happens to a message that reaches the agent (queue, start a turn, steer, forward) |

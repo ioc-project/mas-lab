@@ -245,6 +245,7 @@ nav:
           - Snapshots vs checkpoints: references/snapshots.md
           - State maps: references/state-maps.md
           - Kernel invariants: references/kernel-invariants.md
+          - What you can trust: references/trust.md
           - Kernel operations: references/kernel-primitives.md
           - Thin waist: references/thin-waist.md
           - System tools: references/system-tools.md

@@ -122,6 +122,9 @@ class Input:
     where: str = "True"
     driven: bool = True
     doc: str = ""
+    spec: tuple[str, ...] = ()
+    """The rows of the written spec this input implements (``kernel-invariants#4``); a rule of it that names none
+    takes these. ``machines.spec`` checks the names against the documents."""
 
 
 @dataclass(frozen=True)
@@ -139,6 +142,8 @@ class Rule:
     out: str = "''"
     accepted: bool = True
     via: tuple[str, ...] = ()
+    spec: tuple[str, ...] = ()
+    """The rows of the written spec this rule implements; empty means the rows of its input."""
 
 
 @dataclass(frozen=True)
@@ -192,6 +197,10 @@ class Machine:
 
     def input(self, name: str) -> Input:
         return next(i for i in self.inputs if i.name == name)
+
+    def cites(self, rule: Rule) -> tuple[str, ...]:
+        """The spec rows a rule answers to: its own, else its input's."""
+        return rule.spec or self.input(rule.input).spec
 
     # ---- transitions ----
     def in_scope(self, state: State, inp: str) -> bool:
