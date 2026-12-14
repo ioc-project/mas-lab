@@ -24,15 +24,15 @@ RUNNER_GRACE_S = 5.0
 
 class NativeExecutor(NoParams):
     plugin_id = "native"
-    timeout_s: float = 300.0
-    """Per-attempt bound, seconds. The host sets this from ``executor.timeout``."""
+    timeout_s: float | None = None
+    """Per-attempt bound, seconds; ``None`` is no limit. The host sets this from ``executor.timeout``."""
 
     def is_complete(self, result_dict: dict, *, status: str, error: str = "") -> bool:
         return invoke_is_complete(status=status, error=error)
 
     async def attempt(
         self,
-        do_run: Callable[[float], dict],
+        do_run: Callable[[float | None], dict],
         *,
         before_attempt: Callable[[], Awaitable[None]] | None = None,
     ) -> AttemptResult:
@@ -42,11 +42,14 @@ class NativeExecutor(NoParams):
             except Exception as exc:
                 # The MAS never starts on unprepared state, and a retry would not repair it.
                 return AttemptResult({}, "error", str(exc), "", fatal=True)
-        limit = float(self.timeout_s)
-        deadline = time.monotonic() + limit  # the one deadline: the runner stops its turns at it
+        limit = None if self.timeout_s is None else float(self.timeout_s)
+        # the one deadline (None: no limit): the runner stops its turns at it
+        deadline = None if limit is None else time.monotonic() + limit
         try:
             # The runner ends itself at the deadline and says why; only a thread stuck past the grace is abandoned.
-            result = await asyncio.wait_for(asyncio.to_thread(do_run, deadline), timeout=limit + RUNNER_GRACE_S)
+            result = await asyncio.wait_for(
+                asyncio.to_thread(do_run, deadline), timeout=None if limit is None else limit + RUNNER_GRACE_S
+            )
         except TimeoutError:
             return AttemptResult(
                 {},

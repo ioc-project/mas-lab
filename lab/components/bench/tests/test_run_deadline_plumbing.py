@@ -19,10 +19,11 @@ def test_the_runner_gets_the_attempt_deadline(smoke_env, monkeypatch) -> None:
     from mas.lab.benchmark.worker import run_benchmark_sync
     from mas.lab.runners.protocol import RunResult
 
-    seen: list[float] = []
+    seen: list[float | None] = []
 
     def fake(ctx):
-        seen.append(ctx.extra["run_deadline"] - time.monotonic())
+        deadline = ctx.extra["run_deadline"]
+        seen.append(None if deadline is None else deadline - time.monotonic())
         return RunResult(content="ok", status="ok")
 
     monkeypatch.setattr(execute, "invoke_runner", fake)
@@ -36,4 +37,4 @@ def test_the_runner_gets_the_attempt_deadline(smoke_env, monkeypatch) -> None:
         trace_cache_dir=trace_cache_dir,
     )
     assert seen, "the run did not reach the runner"
-    assert 0 < seen[0] <= 300
+    assert seen[0] is None, "no executor.timeout means no deadline"

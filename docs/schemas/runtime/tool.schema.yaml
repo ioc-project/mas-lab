@@ -155,8 +155,7 @@ properties:
         type: integer
         minimum: 1
         maximum: 3600
-        default: 30
-        description: "Max wall-clock execution time enforced by the pre_tool_call hook."
+        description: "Wall-clock limit advertised to the model. Unset: no limit. The local tool provider does not enforce it."
 
       title:
         type: string

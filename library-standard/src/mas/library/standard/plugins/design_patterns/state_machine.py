@@ -81,7 +81,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 
 from .base import _DeterministicBase, _TurnState
 
-DEFAULT_MAX_STEPS = 50
 MAX_DEPTH = 4  # a state machine run as a child of a state machine, and so on
 
 # Names the engine fills in itself; a table's own variables may not use them.
@@ -929,8 +928,8 @@ class StateMachinePlugin(_DeterministicBase):
         return schedule_tool_egress(q, run, config)
 
     def _enter(self, st: _MachineState, q: QProduct, run: Any, config: KernelConfig, name: str) -> list[EgressSymbol]:
-        limit = int(st.definition.get("max_steps") or DEFAULT_MAX_STEPS)
-        if st.entered >= limit:
+        limit = st.definition.get("max_steps")  # unset: no limit; the table check refuses anything below 1
+        if limit is not None and st.entered >= limit:
             raise MachineError(f"step limit of {limit} state entries reached")
         st.entered += 1
         st.current = name

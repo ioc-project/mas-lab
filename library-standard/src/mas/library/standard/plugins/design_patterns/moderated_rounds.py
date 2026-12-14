@@ -211,7 +211,6 @@ def build_table(params: dict[str, Any], participants: list[str]) -> dict[str, An
         states["record"] = {"run": "tool", "tool": record_tool, "args": dict(outcome), "on": [{"goto": "done"}]}
     return {
         "start": "round",
-        "max_steps": 10 * max_rounds + 20,
         "vars": {
             # Texts and names from the params are kept as written: braces in them are not placeholders.
             "decider": {"literal": decider},

@@ -38,7 +38,7 @@ def test_omitted_executor_defaults_to_native(tmp_path: Path) -> None:
     assert cfg.executor.plugin == "native"
     assert cfg.retry.plugin == "native"
     assert cfg.retry.params == {}
-    assert cfg.executor.timeout == 300
+    assert cfg.executor.timeout is None
     assert cfg.executor.worker_processes == 1
 
 

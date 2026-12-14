@@ -175,8 +175,8 @@ shortcut) on the parent manifest.
 | Manifest `params` | Default | Notes |
 | --- | --- | --- |
 | `templates` | (required) | `{id, ref, description}` rows; `ref` is a local Agent manifest |
-| `max_spawns` | 8 | Session-wide ledger |
-| `max_depth` | 3 | Nested create/spawn depth |
+| `max_spawns` | no limit | Session-wide ledger |
+| `max_depth` | no limit | Nested create/spawn depth |
 | `keep` | false | Offer kept subagents (`name`, `keep`, `group`, `background`, `stop_subagent`) |
 
 The child cannot invent tools or templates. `mas-ctl` tears the instance down after the turn. See [Spawned subagents](../manifests/subagents.md) and

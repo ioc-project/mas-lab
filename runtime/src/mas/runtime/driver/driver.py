@@ -17,7 +17,6 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 from mas.runtime.aio import configure_sync_threads, settle
-from mas.runtime.boundary.context.assemble import has_tool_results
 from mas.runtime.boundary.coordination.chokepoint import ChokepointCoordinator
 from mas.runtime.boundary.delegation.policy import parse_delegate_tool_name
 from mas.runtime.boundary.hitl.responders import HitlResponder
@@ -29,7 +28,6 @@ from mas.runtime.driver.mocks import AutoCtxAssembler
 from mas.runtime.driver.sync_bridge import SyncBridge
 from mas.runtime.engine.ainvoke import ainvoke_call
 from mas.runtime.engine.exchange_preview import ExchangeSnapshot, tool_def_names
-from mas.runtime.engine.llm_request import sampling_temperature
 from mas.runtime.engine.simulated import SimulatedEngine
 from mas.runtime.engine.tools import current_spec_for_advertise
 from mas.runtime.kernel.envelope import LlmCallRequest
@@ -159,8 +157,7 @@ def llm_request_for(engine: Any, record: ExchangeRecord, op: str) -> LlmCallRequ
     """The request ``engine`` is about to send for ``op``; ``None`` for non-LLM ops.
 
     ``max_tokens`` is the cap actually sent (``OutputLimits.budget``, where
-    ``max_completion_tokens`` wins). ``temperature`` is 0.0 on an
-    answer-from-tool-results turn, as the live engine sends it.
+    ``max_completion_tokens`` wins). ``temperature`` is the configured one, on every call.
     """
     if op != "LLM_CALL":
         return None
@@ -168,10 +165,6 @@ def llm_request_for(engine: Any, record: ExchangeRecord, op: str) -> LlmCallRequ
     budget = existing_attr(limits, "budget") if limits is not None else None
     max_tokens = budget if _is_int(budget) else _engine_chain_attr(engine, "max_tokens", _is_int)
     temperature = _engine_chain_attr(engine, "temperature", _is_number)
-    if temperature is not None:
-        temperature = sampling_temperature(
-            temperature, answering_from_tools=bool(record.messages) and has_tool_results(list(record.messages))
-        )
     return LlmCallRequest(
         model=record.model or engine_model_id(engine),
         messages=list(record.messages) if record.messages else None,

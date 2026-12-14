@@ -75,7 +75,7 @@ Attach it with `--infra-ref` (or workspace `infra_refs`). For the tutorial agent
 | `skills_state_dir` | `skill-state` in the run folder, else `$XDG_STATE_HOME/mas/skill-state` | Skill script state (`protocol: local`). Each session's scripts run in `<skills_state_dir>/<session id>/`. |
 | `endpoint` | none | Alias for `url`. |
 | `headers` | `{}` | HTTP headers. Omit when the server needs no auth. Secret values are SecretRef objects (`{secret: NAME}`). A listed auth header cannot be a literal string. |
-| `timeout` | `30` | Per-call timeout in seconds (`read_timeout_seconds` on MCP). |
+| `timeout` | none | Per-call timeout in seconds (`read_timeout_seconds` on MCP). Unset: a call has no limit of its own; only the MCP SDK's transport timeouts apply (30 s to connect, 300 s without data on a stream). |
 
 ### stdio process
 

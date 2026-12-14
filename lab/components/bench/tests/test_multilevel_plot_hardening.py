@@ -214,13 +214,13 @@ def test_parentless_call_with_ambiguous_owner_is_not_guessed() -> None:
 
 
 def test_sub_millisecond_empty_gap_before_first_call_is_a_connector_column() -> None:
-    # The recorded replay run has a 0.4 ms step between the session start and
-    # the first call that no transition spans.
+    # A recorded replay run (kept as its own fixture, so a golden-run capture cannot change its timing)
+    # has a 0.4 ms step between the session start and the first call that no transition spans.
     from pathlib import Path
 
     from mas.lab.plots.multilevel_trajectory.chart_data import build_trajectory_chart_data
 
-    trace = Path(__file__).resolve().parents[4] / "tests/fixtures/golden-runs/extensions/events.jsonl"
+    trace = Path(__file__).resolve().parent / "fixtures/sub_millisecond_gap_events.jsonl"
     data = build_trajectory_chart_data(str(trace))
     assert data["bucketGaps"][0]["kind"] == "connector", data["bucketGaps"]
 

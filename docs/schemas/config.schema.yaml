@@ -59,10 +59,9 @@ properties:
       drain_timeout:
         type: number
         exclusiveMinimum: 0
-        default: 120
         description: >
           run-mas: seconds the run waits for its inboxes to empty after the
-          answer, and a request waits for a busy agent's turn.
+          answer, and a request waits for a busy agent's turn. Unset: no limit.
       trace_timestamps:
         type: boolean
         default: true

@@ -700,7 +700,7 @@ def test_a_loaded_mas_runs_whatever_its_file_is_named(tmp_path: Path):
 def test_a_lab_run_opens_its_chains_with_the_drain_timeout_it_was_given(tmp_path: Path):
     from mas.ctl.executor.stacks import ChainHandles
 
-    seen: list[float] = []
+    seen: list[float | None] = []
 
     def resolve(self, **_kw):
         seen.append(ChainHandles().turn_wait_s)
@@ -709,4 +709,4 @@ def test_a_lab_run_opens_its_chains_with_the_drain_timeout_it_was_given(tmp_path
     with patch.object(MasBenchRunner, "_resolve_target", resolve):
         MasBenchRunner().run("hi", config={}, spec_path=tmp_path / "mas.yaml", output_dir=tmp_path, drain_timeout=900)
         MasBenchRunner().run("hi", config={}, spec_path=tmp_path / "mas.yaml", output_dir=tmp_path)
-    assert seen == [900.0, 120.0]
+    assert seen == [900.0, None]

@@ -1,11 +1,4 @@
 {
   "label": "lifecycle-control",
-  "entries": [
-    {
-      "run_hash": "b4321de6a5445b70777d",
-      "has_run_json": true,
-      "has_inputs_json": true,
-      "has_events": true
-    }
-  ]
+  "entries": []
 }

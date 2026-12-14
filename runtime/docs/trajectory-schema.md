@@ -101,7 +101,7 @@ Streams also contain governance and envelope events (`governance_decision`, `bou
 
 **LLM request and return.** `llm_call_start` is the request and `llm_call_end` is the return; neither repeats the other's fields.
 
-- The request is built once, per call, by `llm_request_for` (driver) into an `LlmCallRequest` and stamped on the `ENGINE_IO` event. `max_tokens` is the configured cap (`max_completion_tokens` wins when set) and `temperature` is the value sent (0.0 when the model is answering from tool results; the engine and the request share one rule, `sampling_temperature`). Both are read through infra middleware wrappers, like `model`.
+- The request is built once, per call, by `llm_request_for` (driver) into an `LlmCallRequest` and stamped on the `ENGINE_IO` event. `max_tokens` is the configured cap (`max_completion_tokens` wins when set) and `temperature` is the configured value, sent on every call. Both are read through infra middleware wrappers, like `model`.
 - The engine may send a smaller cap than the configured one (the prompt leaves less room) or a larger one (a truncation retry). `llm_call_end.max_tokens` then carries the cap of the final attempt; it is omitted when it equals the one on start.
 - `tools` is the list of offered tool names (`tool_def_names`). It is omitted when the engine offered none.
 - `tool_calls` on `llm_call_end` is the list of calls the model returned, `{toolName, arguments}` each. Readers render it as `→ name(args)` text after any output text.

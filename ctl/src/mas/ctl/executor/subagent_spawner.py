@@ -241,10 +241,7 @@ def _wire_subagent_spawning(
     if ledger is None:
         ledger = getattr(materialized, "_subagent_spawn_ledger", None)
     if ledger is None:
-        ledger = SpawnLedger(
-            max_depth=params.get("max_depth", 3),
-            max_spawns=params.get("max_spawns", 8),
-        )
+        ledger = SpawnLedger.from_params(params)
     if materialized is not None:
         materialized._subagent_spawn_ledger = ledger
 

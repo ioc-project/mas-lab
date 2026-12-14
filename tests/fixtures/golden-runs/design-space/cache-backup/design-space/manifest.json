@@ -1,11 +1,4 @@
 {
   "label": "design-space",
-  "entries": [
-    {
-      "run_hash": "c3d3ccd4382393a05dc0",
-      "has_run_json": true,
-      "has_inputs_json": true,
-      "has_events": true
-    }
-  ]
+  "entries": []
 }

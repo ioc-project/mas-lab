@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 from mas.ctl.compose.models import ResolvedInfra
+from mas.ctl.manifest.sampling import resolve_sampling_param
 from mas.ctl.session.engine_factory import (
     _cache_read_enabled,
     _resolve_model_option,
-    _resolve_sampling_param,
     _stream_enabled,
     _strict_replay,
     build_engine,
@@ -276,8 +276,8 @@ def test_resolve_sampling_param_prefers_spec_models():
             "llm": {"temperature": 0.9, "max_tokens": 500},
         }
     }
-    assert _resolve_sampling_param(manifest, "temperature", 0.7) == 0.1
-    assert _resolve_sampling_param(manifest, "max_tokens", 2000) == 8000
+    assert resolve_sampling_param(manifest, "temperature", 0.7) == 0.1
+    assert resolve_sampling_param(manifest, "max_tokens", 2000) == 8000
 
 
 def test_resolve_sampling_param_matches_named_model_row():
@@ -289,8 +289,8 @@ def test_resolve_sampling_param_matches_named_model_row():
             ]
         }
     }
-    assert _resolve_sampling_param(manifest, "temperature", 0.7, model="gpt-5-mini") == 0.9
-    assert _resolve_sampling_param(manifest, "max_tokens", 2000, model="alt") == 111
+    assert resolve_sampling_param(manifest, "temperature", 0.7, model="gpt-5-mini") == 0.9
+    assert resolve_sampling_param(manifest, "max_tokens", 2000, model="alt") == 111
 
 
 def test_resolve_model_name_prefers_spec_models(monkeypatch):
@@ -526,8 +526,8 @@ def test_resolve_model_name_any_uses_mappings_default_when_no_infra_llm(monkeypa
 def test_resolve_sampling_param_falls_back_to_deprecated_spec_llm(caplog):
     manifest = {"spec": {"llm": {"temperature": 0.2, "max_tokens": 4096}}}
     with caplog.at_level(logging.WARNING):
-        assert _resolve_sampling_param(manifest, "temperature", 0.7) == 0.2
-        assert _resolve_sampling_param(manifest, "max_tokens", 2000) == 4096
+        assert resolve_sampling_param(manifest, "temperature", 0.7) == 0.2
+        assert resolve_sampling_param(manifest, "max_tokens", 2000) == 4096
     assert "spec.llm is deprecated" in caplog.text
 
 

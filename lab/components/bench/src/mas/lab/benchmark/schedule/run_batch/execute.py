@@ -284,7 +284,7 @@ async def _execute_batch(
     _schedule = exp.schedule
     _executor = exp.executor
     _executor_plugin = resolve_executor(_executor.plugin)
-    _executor_plugin.timeout_s = float(_executor.timeout or 300)
+    _executor_plugin.timeout_s = _executor.timeout  # None: no limit
     _drain_timeout = _executor.drain_timeout or _executor.timeout  # the inboxes may use the whole run
     _retrier = validated_plugin("retrier", exp.retry.plugin, dict(exp.retry.params))
     _plan_kw = plan_kwargs(exp, plugin_override=scheduler)
@@ -928,12 +928,12 @@ async def _execute_batch(
                 _watch = asyncio.create_task(_publish_ready())
             try:
 
-                def _do_mas_run(_run_deadline: float) -> dict:
+                def _do_mas_run(_run_deadline: float | None) -> dict:
                     from mas.lab.benchmark.environment.attach import run_with_cleanups
 
                     return run_with_cleanups(lambda pending: _do_mas_run_body(pending, _run_deadline))
 
-                def _do_mas_run_body(_pending: list, _run_deadline: float) -> dict:
+                def _do_mas_run_body(_pending: list, _run_deadline: float | None) -> dict:
                     # the executor's deadline: the runner cancels its turns when it ends (this thread is not killed)
                     from mas.lab.benchmark.pipeline.ui_bridge import forward_native_to_channel
                     from mas.lab.runners.infer import infer_runner_id
@@ -1347,7 +1347,7 @@ async def _execute_batch(
                 _worker_processes,
                 max_runs=int(_worker_max_runs or 0),
                 on_event=_metered_emit,
-                timeout_s=float(_executor.timeout or 300),
+                timeout_s=_executor.timeout,
             )
         from mas.lab.benchmark.execution.pacing import pacing_totals
 

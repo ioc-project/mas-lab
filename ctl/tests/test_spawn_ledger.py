@@ -76,10 +76,18 @@ def test_spawn_ledger_scopes_budgets_and_ids_by_parent_template():
 
 def test_spawn_ledger_rejects_invalid_bounds_and_underflow():
     with pytest.raises(ValueError, match="max_depth"):
-        SpawnLedger(max_depth=0)
+        SpawnLedger(max_depth=-1)
+    with pytest.raises(ValueError, match="max_spawns"):
+        SpawnLedger(max_spawns=-1)
     ledger = SpawnLedger()
     with pytest.raises(RuntimeError, match="underflow"):
         ledger.exit("never-entered", child_agent_id="ghost")
+
+
+def test_a_zero_limit_refuses_every_spawn():
+    # kills: 0 read as unlimited or rejected at load while the plugin accepts it
+    assert not SpawnLedger(max_spawns=0).allow_spawn("s", "root")
+    assert not SpawnLedger(max_depth=0).allows_child_depth(0)
 
 
 def test_spawn_ledger_snapshot_round_trips_counts_and_ids():
@@ -102,3 +110,23 @@ def test_spawn_ledger_checks_child_depth_type_and_boundary_values():
     assert not ledger.allows_child_depth(2.9)
     assert not ledger.allows_child_depth(-1)
     assert not ledger.allows_child_depth(True)
+
+
+def test_spawn_ledger_has_no_limit_unless_the_grant_sets_one():
+    # kills: a ceiling that applies with nothing configured (it was 8 children, 3 levels)
+    ledger = SpawnLedger.from_params({"templates": []})
+    assert (ledger.max_depth, ledger.max_spawns) == (None, None)
+    parent = ""
+    for n in range(30):
+        assert ledger.allow_spawn("s", parent)
+        child = f"c{n}"
+        ledger.enter("s", child_agent_id=child, parent_agent_id=parent)
+        parent = child
+    capped = SpawnLedger.from_params({"max_spawns": 1, "max_depth": 1})
+    capped.enter("s", child_agent_id="c", parent_agent_id="")
+    assert not capped.allow_spawn("s", "")
+
+
+def test_a_snapshot_without_ceilings_restores_without_ceilings():
+    assert SpawnLedger.from_snapshot({}).max_spawns is None
+    assert SpawnLedger.from_snapshot({"max_depth": 2, "max_spawns": 5}).max_depth == 2

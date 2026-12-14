@@ -347,11 +347,11 @@ class RunWorkerPool:
         *,
         max_runs: int = 0,
         on_event=None,
-        timeout_s: float = 300.0,
+        timeout_s: float | None = None,
     ) -> None:
         self._n = require_cores(validate_worker_processes(n))
         self._max_runs = max(0, int(max_runs or 0))
-        self._timeout_s = float(timeout_s)
+        self._timeout_s = None if timeout_s is None else float(timeout_s)
         self._on_event = on_event
         self._ctx = multiprocessing.get_context(self.start_method)
         self._events = self._ctx.Queue()
@@ -443,7 +443,7 @@ class RunWorkerPool:
         """
         if self._closed:
             return _error_result("worker pool closed")
-        wait = self._timeout_s if timeout_s is None else float(timeout_s)
+        wait = self._timeout_s if timeout_s is None else float(timeout_s)  # None: no limit
         job_id = str(job.get("job_id") or "").strip()
         if not job_id:
             return _error_result("job has no job_id")
@@ -454,16 +454,16 @@ class RunWorkerPool:
             self._done[job_id] = marker
         try:
             with self._lease() as worker:
-                deadline = time.monotonic() + wait
+                deadline = None if wait is None else time.monotonic() + wait
                 worker.runs += 1
                 worker.jobs.put(job)
                 msg = None
                 while True:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
+                    remaining = None if deadline is None else deadline - time.monotonic()
+                    if remaining is not None and remaining <= 0:
                         break
                     try:
-                        msg = worker.results.get(timeout=min(0.2, remaining))
+                        msg = worker.results.get(timeout=0.2 if remaining is None else min(0.2, remaining))
                         break
                     except queue.Empty:
                         if not worker.alive:

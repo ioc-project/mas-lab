@@ -24,19 +24,21 @@ class SpawnLedger:
     would let a second task pass the same check before the first commits.
     """
 
-    max_depth: int = 3
-    max_spawns: int | None = 8
+    max_depth: int | None = None
+    max_spawns: int | None = None
     _agent_depth: dict[tuple[str, str], int] = field(default_factory=dict, init=False, repr=False)
     _spawn_count: dict[str, int] = field(default_factory=dict, init=False, repr=False)
     _sequence: dict[tuple[str, str], int] = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self) -> None:
-        if not isinstance(self.max_depth, int) or isinstance(self.max_depth, bool) or self.max_depth < 1:
-            raise ValueError("max_depth must be an integer >= 1")
-        if self.max_spawns is not None and (
-            not isinstance(self.max_spawns, int) or isinstance(self.max_spawns, bool) or self.max_spawns < 1
+        if self.max_depth is not None and (
+            not isinstance(self.max_depth, int) or isinstance(self.max_depth, bool) or self.max_depth < 0
         ):
-            raise ValueError("max_spawns must be None or an integer >= 1")
+            raise ValueError("max_depth must be None or an integer >= 0 (0 refuses every spawn)")
+        if self.max_spawns is not None and (
+            not isinstance(self.max_spawns, int) or isinstance(self.max_spawns, bool) or self.max_spawns < 0
+        ):
+            raise ValueError("max_spawns must be None or an integer >= 0 (0 refuses every spawn)")
 
     def allow_spawn(self, session_id: str, parent_agent_id: str = "") -> bool:
         """Check both ceilings for one child of *parent_agent_id*, without mutating."""
@@ -45,12 +47,12 @@ class SpawnLedger:
         return self.max_spawns is None or self._spawn_count.get(session_id, 0) < self.max_spawns
 
     def allows_child_depth(self, parent_depth: Any) -> bool:
-        """Return whether one child under a typed, non-negative parent depth fits K."""
+        """Return whether one child under a typed, non-negative parent depth fits ``max_depth`` (None: no limit)."""
         return (
             isinstance(parent_depth, int)
             and not isinstance(parent_depth, bool)
             and parent_depth >= 0
-            and parent_depth + 1 <= self.max_depth
+            and (self.max_depth is None or parent_depth + 1 <= self.max_depth)
         )
 
     def mint_agent_id(self, parent_agent_id: str, template_id: str) -> str:
@@ -107,14 +109,20 @@ class SpawnLedger:
         self._sequence = saved._sequence
 
     @classmethod
+    def from_params(cls, params: Mapping[str, Any] | None) -> SpawnLedger:
+        """A ledger with the ceilings the ``subagents`` grant names; one it leaves out has no limit."""
+        data = params or {}
+        depth, spawns = data.get("max_depth"), data.get("max_spawns")
+        return cls(
+            max_depth=None if depth is None else int(depth),
+            max_spawns=None if spawns is None else int(spawns),
+        )
+
+    @classmethod
     def from_snapshot(cls, data: Mapping[str, Any] | None) -> SpawnLedger:
         """Rebuild a ledger from :meth:`snapshot`. An empty mapping is a fresh ledger."""
         blob = dict(data or {})
-        max_spawns = blob.get("max_spawns", 8)
-        ledger = cls(
-            max_depth=int(blob["max_depth"]) if blob.get("max_depth") is not None else 3,
-            max_spawns=None if max_spawns is None else int(max_spawns),
-        )
+        ledger = cls.from_params(blob)
         ledger._agent_depth = {(str(sid), str(aid)): int(depth) for sid, aid, depth in blob.get("agent_depth") or ()}
         ledger._spawn_count = {str(sid): int(count) for sid, count in dict(blob.get("spawn_count") or {}).items()}
         ledger._sequence = {(str(parent), str(template)): int(n) for parent, template, n in blob.get("sequence") or ()}

@@ -390,12 +390,12 @@ class ExperimentExecutorSpec:
     params: Dict[str, Any] = field(default_factory=dict)
     """Plugin attributes (validated by the executor)."""
 
-    timeout: int = 300
-    """Per-run timeout in seconds (in-process attempt and worker pool)."""
+    timeout: Optional[int] = None
+    """Per-run timeout in seconds (in-process attempt and worker pool). ``None``: a run has no time limit."""
 
     drain_timeout: Optional[int] = None
     """Seconds a run waits for its inboxes to empty after the answer (and a request for a busy agent).
-    ``None`` uses ``timeout``."""
+    ``None`` uses ``timeout``; with no ``timeout`` either, the wait has no limit."""
 
     runner: str = DEFAULT_LAB_RUNNER_ID
     """Application runner registry id. Not the executor plugin id."""
@@ -419,8 +419,10 @@ class ExperimentExecutorSpec:
         plugin = str(normalized.get("plugin") or "native")
         params = dict(normalized.get("params") or {})
         validated_plugin("executor", plugin, params)
-        timeout_raw = 300 if normalized.get("timeout") is None else normalized["timeout"]
-        if isinstance(timeout_raw, bool) or not isinstance(timeout_raw, int) or timeout_raw < 1:
+        timeout_raw = normalized.get("timeout")
+        if timeout_raw is not None and (
+            isinstance(timeout_raw, bool) or not isinstance(timeout_raw, int) or timeout_raw < 1
+        ):
             raise ValueError(f"executor.timeout must be an integer >= 1, got {timeout_raw!r}")
         drain_raw = normalized.get("drain_timeout")
         if drain_raw is not None and (isinstance(drain_raw, bool) or not isinstance(drain_raw, int) or drain_raw < 1):
@@ -538,8 +540,8 @@ class MASExecutionSpec:
     parallel_scenarios: int = 4
     """Maximum number of concurrent MAS runs."""
 
-    timeout: int = 300
-    """Per-run timeout in seconds."""
+    timeout: Optional[int] = None
+    """Per-run timeout in seconds. ``None``: no limit."""
 
     pause_between_runs: float = 1.0
     """Pause in seconds between runs to let resources settle."""
@@ -579,7 +581,7 @@ class MASExecutionSpec:
         return cls(
             n_runs=data.get("n_runs", 3),
             parallel_scenarios=data.get("parallel_scenarios", 4),
-            timeout=data.get("timeout", 300),
+            timeout=data.get("timeout"),
             pause_between_runs=data.get("pause_between_runs", 1.0),
             scheduler=scheduler or None,
             runner=data.get("runner", DEFAULT_LAB_RUNNER_ID),

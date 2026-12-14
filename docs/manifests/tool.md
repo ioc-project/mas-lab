@@ -70,7 +70,7 @@ spec:
 | `spec.parameters[]` | no (default `[]`) | Rendered as JSON Schema `properties`; see [Parameters](#parameters) |
 | `spec.returns` | no | Short `{type, description}`, not a full JSON Schema. `type` is a JSON type or `any` (default) |
 | `spec.idempotent` | no (default `false`) | Safe to re-issue with the same arguments. Infra tool retries with `require_idempotent: true` retry only idempotent tools ([reliability.md](../references/reliability.md)) |
-| `spec.timeout_seconds` | no (default `30`, range 1-3600) | Advertised wall-clock limit. The local tool provider does not enforce it in this release |
+| `spec.timeout_seconds` | no (default: no limit, range 1-3600) | Wall-clock limit advertised to the model. The local tool provider does not enforce it in this release |
 | `spec.title` | no | Display name distinct from `metadata.name` |
 | `spec.impl.kind` | no (default `python`) | `python`, `remote_tool`, or `openapi` |
 | `spec.impl.module_path` | yes when `impl` is present | Python module or file path; hidden from the LLM |

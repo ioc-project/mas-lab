@@ -32,7 +32,6 @@ from mas.runtime.boundary.agentcomm.routing import AgentCommRoute
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_DRAIN_TIMEOUT_S = 120.0
 _drain_timeout: ContextVar[float | None] = ContextVar("mas_drain_timeout", default=None)
 
 
@@ -40,7 +39,7 @@ def bind_drain_timeout(seconds: float | None) -> Token:
     """The run's wait for its inboxes to empty (and for a busy agent's turn), for the sessions opened from here on.
 
     Set by whoever starts the run: ``mas-ctl run-mas`` from ``mas_ctl.drain_timeout``, the lab from
-    ``executor.drain_timeout`` (else ``executor.timeout``). ``None`` keeps the default (120 s).
+    ``executor.drain_timeout`` (else ``executor.timeout``). ``None``: no limit.
     """
     return _drain_timeout.set(None if seconds is None else float(seconds))
 
@@ -72,7 +71,7 @@ class ChainHandles(Mapping[str, StackHandle]):
         self._turn_locks: dict[str, TurnGuard] = {}
         self._turn_locks_guard = threading.Lock()
         bound = _drain_timeout.get() if turn_wait_s is None else turn_wait_s
-        self.turn_wait_s = DEFAULT_DRAIN_TIMEOUT_S if bound is None else float(bound)
+        self.turn_wait_s = None if bound is None else float(bound)  # None: no limit
         self.hosts: dict[str, Any] = {}
         self.contexts = ContextPool()  # the instances of the run by (agent, context id)
         self.run_turn: Any = None
@@ -153,18 +152,18 @@ class ChainHandles(Mapping[str, StackHandle]):
         takes as many passes as it has turns: the wait is a time (``turn_wait_s``), not a count of passes.
         Each inbox may use what is left of it, so one slow turn does not fail the run while time remains.
         """
-        limit = self.turn_wait_s if timeout_s is None else min(self.turn_wait_s, timeout_s)
-        deadline = time.monotonic() + limit
+        limits = [t for t in (self.turn_wait_s, timeout_s) if t is not None]
+        deadline = time.monotonic() + min(limits) if limits else None  # None: no limit
         while True:
             hosts = list(self.hosts.values())
             for host in hosts:  # an idle host still says whether a turn of it failed and nobody recovered
                 waiter = getattr(host, "wait_quiet", None)
                 if callable(waiter):
-                    waiter(max(0.0, deadline - time.monotonic()))
+                    waiter(None if deadline is None else max(0.0, deadline - time.monotonic()))
             # a turn of a host waited for may have filled one already waited for: look at all of them again
             if all(getattr(host, "async_idle", lambda: True)() for host in hosts):
                 return
-            if time.monotonic() > deadline:
+            if deadline is not None and time.monotonic() > deadline:
                 raise AgentCommError("inbox did not drain")
 
     def __getitem__(self, name: str) -> StackHandle:

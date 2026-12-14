@@ -35,11 +35,11 @@ from mas.runtime.engine.llm_reasoning import (
     think_block_text,
 )
 from mas.runtime.engine.llm_request import (
+    DEFAULT_TEMPERATURE,
     SamplingSettings,
     extra_from_manifest,
     model_entry_from_manifest,
     sampling_settings_from_manifest,
-    sampling_temperature,
 )
 from mas.runtime.engine.run_seed import current_run_seed
 from mas.runtime.engine.textual_tool_calls import (
@@ -180,7 +180,7 @@ class LiveLlmEngine(Lifecycle):
     manifest: dict | None = None
     api_base: str = "https://api.openai.com/v1"
     model: str = "gpt-4o-mini"
-    temperature: float = 0.7
+    temperature: float = DEFAULT_TEMPERATURE
     # None sends no limit (server default). Reasoning models bill thinking
     # against the same budget, see llm_output_limits.
     max_tokens: int | None = None
@@ -663,14 +663,13 @@ class LiveLlmEngine(Lifecycle):
         tool_defs = self._tool_defs()
         messages = await self._abuild_messages(tools=tool_defs)
         tools = llm_request_tools(messages, tools=tool_defs or None)
-        answering_from_tools = has_tool_results(messages)
         stream = self._reasoning_for(io.correlation_id)
         token = _REASONING_STREAM.set(stream)
         try:
             message, retries = await self._acomplete_with_truncation_policy(
                 messages,
                 tools=tools,
-                temperature=sampling_temperature(self.temperature, answering_from_tools=answering_from_tools),
+                temperature=self.temperature,
             )
             self._report_final_reasoning(stream, message)
         except asyncio.CancelledError:
@@ -697,9 +696,7 @@ class LiveLlmEngine(Lifecycle):
         ret = self._message_to_engine_return(
             io,
             message,
-            messages,
             tool_defs,
-            answering_from_tools,
             usage,
             finish_reason,
             cache_status=cache_status,
@@ -800,9 +797,7 @@ class LiveLlmEngine(Lifecycle):
         self,
         io: InvokeEngineIo,
         message: dict[str, Any],
-        messages: list[dict[str, Any]],
         tool_defs: list[dict[str, Any]],
-        answering_from_tools: bool,
         usage: dict[str, Any],
         finish_reason: str,
         *,
@@ -811,7 +806,6 @@ class LiveLlmEngine(Lifecycle):
         cache_events: list[dict[str, str]] | None = None,
         pricing: dict[str, Any] | None = None,
     ) -> EngineIoReturn:
-        _ = messages, answering_from_tools
         message = maybe_recover_textual_tool_calls(message, tool_defs, self.tool_call_recovery or frozenset())
         tool_calls = message.get("tool_calls") or []
         provider_state = message.get("provider_state")
