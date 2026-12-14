@@ -6,7 +6,6 @@ from __future__ import annotations
 
 from typing import Annotated, Optional
 
-from mas.lab.controller.constants import MAX_TIMEOUT
 from mas.lab.controller.path_safety import validate_name
 from pydantic import AfterValidator, AliasChoices, BaseModel, Field
 
@@ -49,7 +48,7 @@ class RunAgentRequest(BaseModel):
         description="Deprecated: chat runs in-process without CLI stdout",
     )
     no_cache: bool = Field(default=True, description="Clear web search cache before running")
-    timeout: int = Field(default=60, ge=1, le=MAX_TIMEOUT, description="Timeout in seconds")
+    timeout: Optional[int] = Field(default=None, ge=1, description="Timeout in seconds. Unset: no limit.")
 
 
 class MultiTurnRequest(BaseModel):
@@ -65,7 +64,7 @@ class MultiTurnRequest(BaseModel):
     )
     flavour: Optional[str] = Field(default=None, description="Flavour name")
     verbose: bool = Field(default=True, description="Enable verbose output")
-    timeout: int = Field(default=90, ge=1, le=MAX_TIMEOUT, description="Timeout in seconds")
+    timeout: Optional[int] = Field(default=None, ge=1, description="Timeout in seconds. Unset: no limit.")
 
 
 class RunMASRequest(BaseModel):
@@ -96,7 +95,7 @@ class RunMASRequest(BaseModel):
     )
     flavour: Optional[str] = Field(default=None, description="Flavour name")
     verbose: bool = Field(default=True, description="Enable verbose output")
-    timeout: int = Field(default=90, ge=1, le=MAX_TIMEOUT, description="Timeout in seconds")
+    timeout: Optional[int] = Field(default=None, ge=1, description="Timeout in seconds. Unset: no limit.")
 
 
 class SaveDatasetRequest(BaseModel):
@@ -127,7 +126,7 @@ class ExperimentRunRequest(BaseModel):
     )
     force: bool = Field(default=True, description="Force a new run even if a previous exists")
     max_runs: Optional[int] = Field(default=1, description="Cap n_runs for a live experiment")
-    timeout: int = Field(default=MAX_TIMEOUT, ge=1, le=MAX_TIMEOUT, description="Timeout in seconds")
+    timeout: Optional[int] = Field(default=None, ge=1, description="Timeout in seconds. Unset: no limit.")
 
 
 class BenchmarkRunRequest(BaseModel):
@@ -143,7 +142,7 @@ class BenchmarkRunRequest(BaseModel):
     )
     force: bool = Field(default=True, description="Force a new run even if a previous exists")
     flavour: Optional[str] = Field(default=None, description="Flavour name")
-    timeout: int = Field(default=MAX_TIMEOUT, ge=1, le=MAX_TIMEOUT, description="Timeout in seconds")
+    timeout: Optional[int] = Field(default=None, ge=1, description="Timeout in seconds. Unset: no limit.")
 
 
 class BenchmarkAnalyzeRequest(BaseModel):
@@ -152,7 +151,7 @@ class BenchmarkAnalyzeRequest(BaseModel):
         default=None,
         description="Optional experiment YAML path when auto-detect fails",
     )
-    timeout: int = Field(default=120, ge=1, le=MAX_TIMEOUT, description="Timeout in seconds")
+    timeout: Optional[int] = Field(default=None, ge=1, description="Timeout in seconds. Unset: no limit.")
 
 
 class BenchmarkExportRequest(BaseModel):
@@ -160,7 +159,7 @@ class BenchmarkExportRequest(BaseModel):
     output: Optional[str] = Field(default=None, description="Output .tar.gz path (default: cwd)")
     include_trace_cache: bool = Field(default=True, description="Pack trace-cache entries")
     dry_run: bool = Field(default=False, description="List archive contents without writing")
-    timeout: int = Field(default=300, ge=1, le=MAX_TIMEOUT, description="Timeout in seconds")
+    timeout: Optional[int] = Field(default=None, ge=1, description="Timeout in seconds. Unset: no limit.")
 
 
 class BenchmarkImportRequest(BaseModel):
@@ -168,7 +167,7 @@ class BenchmarkImportRequest(BaseModel):
     output_dir: Optional[str] = Field(default=None, description="Restore benchmark output here")
     trace_cache_dir: Optional[str] = Field(default=None, description="Restore trace-cache entries here")
     dry_run: bool = Field(default=False, description="Inspect archive without writing")
-    timeout: int = Field(default=300, ge=1, le=MAX_TIMEOUT, description="Timeout in seconds")
+    timeout: Optional[int] = Field(default=None, ge=1, description="Timeout in seconds. Unset: no limit.")
 
 
 class PipelineRunRequest(BaseModel):
@@ -180,7 +179,7 @@ class PipelineRunRequest(BaseModel):
         default_factory=list,
         description="Run only these steps (e.g., ['extract', 'evaluate'])",
     )
-    timeout: int = Field(default=MAX_TIMEOUT, ge=1, le=MAX_TIMEOUT, description="Timeout in seconds")
+    timeout: Optional[int] = Field(default=None, ge=1, description="Timeout in seconds. Unset: no limit.")
 
 
 class SavePipelineRequest(BaseModel):
@@ -204,7 +203,7 @@ class EvalOutputRequest(BaseModel):
         description="Metric names to compute",
     )
     model: str = Field(default="azure/gpt-4o", description="LLM judge model")
-    timeout: int = Field(default=90, ge=1, le=MAX_TIMEOUT, description="Timeout in seconds")
+    timeout: Optional[int] = Field(default=None, ge=1, description="Timeout in seconds. Unset: no limit.")
 
 
 class SaveMASResourceRequest(BaseModel):

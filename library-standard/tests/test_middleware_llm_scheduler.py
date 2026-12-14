@@ -383,3 +383,15 @@ def test_a_call_that_cannot_get_a_slot_in_time_fails_instead_of_waiting_on() -> 
         with llm_slot(model="m", provider="p", policy=policy):  # the next token is two seconds away
             pass
     assert time.monotonic() - began < 1.0
+
+
+def test_a_slot_wait_has_no_bound_unless_timeout_s_is_set() -> None:
+    # kills: the old 300 s default coming back, or a set timeout_s being ignored
+    assert SchedulerPolicy.from_params({}).timeout_s is None
+    assert SchedulerPolicy.from_params({"timeout_s": 5}).timeout_s == 5.0
+
+
+def test_a_zero_slot_wait_is_refused_not_read_as_another_value() -> None:
+    # kills: timeout_s 0 silently becoming 0.05 s
+    with pytest.raises(ValueError, match="timeout_s"):
+        SchedulerPolicy.from_params({"timeout_s": 0})

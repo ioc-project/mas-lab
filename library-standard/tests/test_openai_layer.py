@@ -66,7 +66,7 @@ def test_a_transport_failure_drops_the_transport_clients(monkeypatch: pytest.Mon
 def test_protocol_layers_is_http_then_openai_with_the_provider_timeout_and_tls() -> None:
     steps = OpenAILLMProvider.protocol_layers({"api_base": "http://127.0.0.1:9/v1"})
     assert [step["layer"] for step in steps] == ["http", "openai"]
-    assert steps[0]["params"] == {"url": "http://127.0.0.1:9/v1", "timeout": 120.0}
+    assert steps[0]["params"] == {"url": "http://127.0.0.1:9/v1"}
     tls = OpenAILLMProvider.protocol_layers(
         {
             "proxy": {"api_base": "https://x/v1", "api_key": {"secret": "openai"}, "timeout": 5, "verify_ssl": False},

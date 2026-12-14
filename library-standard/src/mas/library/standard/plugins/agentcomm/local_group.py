@@ -288,7 +288,7 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
         overflow: str = "reject",
         max_message_size: int = MAX_MESSAGE_SIZE,
         deterministic: bool = True,
-        reply_timeout_s: float = 120.0,
+        reply_timeout_s: float | None = None,
         control: ControlContract | None = None,
         session_id: str = "",
         host: InboxHost | None = None,
@@ -323,7 +323,7 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
         self._sticky: dict[str, str] = {}
         self._started = False
         self._stopped = False
-        self.reply_timeout_s = float(reply_timeout_s)
+        self.reply_timeout_s = None if reply_timeout_s is None else float(reply_timeout_s)
         self.session_id = str(session_id or "").strip()
         self.state = LinkState(link=self)
         self.fabric.register(self)

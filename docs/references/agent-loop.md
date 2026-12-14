@@ -228,6 +228,7 @@ both sides).
   - `framing: line` returns the **first** line the harness writes and then ends it. A harness that prints a
     multi-line answer is cut after line one unless it escapes newlines (`framing: jsonrpc` has no such limit).
     A mode that reads to end of output is not built.
+  - `timeout` is unset by default: the loop waits for the harness as long as it takes. Set `timeout` (seconds) to end a harness that gives no reply.
   - Its standard error is discarded, so a harness that fails says only "exit status N".
   - `persistent` is one process for **every** conversation of the served agent, and the line framing carries no
     session id. Two callers share the harness's memory. Use `per-task` when callers must not see each other.

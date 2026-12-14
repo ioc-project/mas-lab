@@ -23,6 +23,8 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from sandbox.runner import DEFAULT_TIMEOUT_S
+
 from .skill_plugin_base import (
     SkillActivation,
     SkillMetadata,
@@ -71,6 +73,7 @@ class ADKSkillPlugin(SkillPlugin):
         own behaviour in SkillToolset.
         """
         from google.adk.skills import load_skill_from_dir as _loader
+
         return self._discover_with(base_dir, _loader)
 
     def _discover_with(self, base_dir: Path, loader: Any) -> dict[str, SkillMetadata]:
@@ -110,11 +113,7 @@ class ADKSkillPlugin(SkillPlugin):
                 path=self._skill_paths[name],
                 license=skill.frontmatter.license,
                 compatibility=skill.frontmatter.compatibility,
-                allowed_tools=(
-                    skill.frontmatter.allowed_tools.split()
-                    if skill.frontmatter.allowed_tools
-                    else None
-                ),
+                allowed_tools=(skill.frontmatter.allowed_tools.split() if skill.frontmatter.allowed_tools else None),
                 # Expose the raw frontmatter for introspection
                 metadata_dict=skill.frontmatter.metadata,
             )
@@ -183,7 +182,7 @@ class ADKSkillPlugin(SkillPlugin):
         skill_name: str,
         script_name: str,
         args: list[str] | None = None,
-        timeout: int = 30,
+        timeout: int = DEFAULT_TIMEOUT_S,
         env_extra: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """Execute a skill script.
@@ -220,4 +219,3 @@ class ADKSkillPlugin(SkillPlugin):
         if not skill or not skill.frontmatter.allowed_tools:
             return []
         return skill.frontmatter.allowed_tools.split()
-

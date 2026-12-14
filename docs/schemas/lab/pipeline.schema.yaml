@@ -43,17 +43,16 @@ properties:
         type: integer
         minimum: 1
         default: 8
-      max_scheduled_batches:
-        type: integer
-        minimum: 1
-        default: 8
-        description: >
-          Bound on how many experiment batches one pipeline may start
-          (schedule_experiment). A runaway loop stops here.
         description: >
           Global cap on in-flight scheduler nodes. Independent of per-step
           concurrency. Standalone CLI defaults to parallel=true (this cap);
           pass --no-parallel to force 1.
+      max_scheduled_batches:
+        type: integer
+        minimum: 1
+        description: >
+          Bound on how many experiment batches one pipeline may start
+          (schedule_experiment). Unset: no bound.
 
       # ── Output ────────────────────────────────────────────────────────────
       output:

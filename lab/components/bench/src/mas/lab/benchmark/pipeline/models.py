@@ -86,6 +86,16 @@ class StepOutput:
     warnings: List[str] = field(default_factory=list)
 
 
+def _positive_or_none(value: Any, key: str) -> int | None:
+    """``None`` when the key is unset; an integer >= 1 otherwise. 0 is refused, not read as 'no limit'."""
+    if value is None:
+        return None
+    number = int(value)
+    if number < 1:
+        raise ValueError(f"pipeline.{key} must be an integer >= 1, or unset for no limit")
+    return number
+
+
 @dataclass
 class PipelineConfig:
     """Pipeline-wide configuration."""
@@ -95,7 +105,7 @@ class PipelineConfig:
     description: str = ""
     output: Dict[str, Any] = field(default_factory=lambda: {"base_dir": "./output"})
     max_active: int = 8
-    max_scheduled_batches: int = 8
+    max_scheduled_batches: int | None = None
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> PipelineConfig:
@@ -105,7 +115,7 @@ class PipelineConfig:
             description=data.get("description", ""),
             output=data.get("output", {"base_dir": "./output"}),
             max_active=max(1, int(data.get("max_active") or 8)),
-            max_scheduled_batches=max(1, int(data.get("max_scheduled_batches") or 8)),
+            max_scheduled_batches=_positive_or_none(data.get("max_scheduled_batches"), "max_scheduled_batches"),
         )
 
 

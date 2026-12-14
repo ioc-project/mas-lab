@@ -25,7 +25,6 @@ from mas.lab.benchmark.execution.roles import PlannedRun
 from mas.lab.benchmark.execution.wire import read_results, run_run_dir
 from mas.runtime.secrets import child_env
 
-DEFAULT_MAX_SCHEDULED_BATCHES = 8
 MAX_BATCH_DEPTH = 3
 """Most batches that may start one another (a batch's own pipeline scheduling another ...)."""
 DEPTH_MARKER = ".mas-batch-depth"
@@ -37,19 +36,22 @@ _RUNNER: Callable[["BatchHandle"], Any] | None = None
 
 
 class BatchBudget:
-    """How many batches one owner may start. Guarded by the module lock."""
+    """How many batches one owner may start; ``None`` (the default) is no limit. Guarded by the module lock."""
 
-    def __init__(self, max_scheduled_batches: int = DEFAULT_MAX_SCHEDULED_BATCHES) -> None:
-        self.max_scheduled_batches = max(1, int(max_scheduled_batches))
+    def __init__(self, max_scheduled_batches: int | None = None) -> None:
+        self.max_scheduled_batches = None if max_scheduled_batches is None else max(1, int(max_scheduled_batches))
         self.started = 0
 
     def lower(self, cap: int) -> None:
         with _LOCK:
-            self.max_scheduled_batches = min(self.max_scheduled_batches, max(1, int(cap)))
+            cap = max(1, int(cap))
+            self.max_scheduled_batches = (
+                cap if self.max_scheduled_batches is None else min(self.max_scheduled_batches, cap)
+            )
 
     def claim(self) -> None:
         with _LOCK:
-            if self.started >= self.max_scheduled_batches:
+            if self.max_scheduled_batches is not None and self.started >= self.max_scheduled_batches:
                 raise ValueError(
                     f"pipeline scheduled {self.started} batches (max {self.max_scheduled_batches}); refusing another"
                 )
@@ -62,7 +64,7 @@ def pipeline_budget(pipeline: Any) -> BatchBudget:
         budget = getattr(pipeline, "_batch_budget", None)
         if budget is None:
             cap = getattr(getattr(pipeline, "config", None), "max_scheduled_batches", None)
-            budget = BatchBudget(int(cap or DEFAULT_MAX_SCHEDULED_BATCHES))
+            budget = BatchBudget(None if cap is None else int(cap))
             pipeline._batch_budget = budget
         return budget
 

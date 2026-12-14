@@ -40,6 +40,7 @@ from typing import Any
 
 import frontmatter
 from mas._dist import extra_hint
+from sandbox.runner import DEFAULT_TIMEOUT_S
 
 from .skill_plugin_base import (
     SkillActivation,
@@ -254,7 +255,7 @@ class LangChainSkillPlugin(SkillPlugin):
         skill_name: str,
         script_name: str,
         args: list[str] | None = None,
-        timeout: int = 30,
+        timeout: int = DEFAULT_TIMEOUT_S,
         env_extra: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """Execute a skill script.

@@ -457,16 +457,16 @@ def test_protocol_openai_accepts_plain_http_on_an_internal_host() -> None:
     assert isinstance(provider.inner, HttpCallTransport)
 
 
-def test_protocol_openai_keeps_the_provider_timeout_default() -> None:
+def test_protocol_openai_has_no_timeout_of_its_own_unless_the_spec_sets_one() -> None:
     provider = _inner_for("http://127.0.0.1:9/v1")
-    assert provider.inner.timeout == provider._timeout() == 120.0
+    assert provider.inner.timeout is None and provider._timeout() is None
     assert _inner_for("http://127.0.0.1:9/v1", timeout=7).inner.timeout == 7.0
 
 
 def test_protocol_openai_keeps_tls_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     provider = _inner_for("https://llm.example/v1", verify_ssl=False)
     assert provider.inner._verify is False
-    assert provider.inner.client.timeout.read == 120.0
+    assert provider.inner.client.timeout.read == 300.0  # the transport's own read budget
 
 
 def test_bind_llm_stack_on_anthropic_needs_no_ctl_protocol_name() -> None:

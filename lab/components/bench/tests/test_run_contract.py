@@ -207,6 +207,18 @@ def test_budget_lowers_but_never_raises() -> None:
     assert budget.max_scheduled_batches == 2
 
 
+def test_an_unset_budget_has_no_limit_and_a_later_cap_still_applies() -> None:
+    # kills: a default of 8 coming back, or lower() ignoring a cap on an unbounded budget
+    budget = pipeline_budget(SimpleNamespace(config=SimpleNamespace(max_scheduled_batches=None)))
+    for _ in range(50):
+        budget.claim()
+    budget.lower(51)
+    assert budget.max_scheduled_batches == 51
+    budget.claim()
+    with pytest.raises(ValueError):
+        budget.claim()
+
+
 # -- next_runs -------------------------------------------------------------------------------------
 
 
@@ -515,3 +527,13 @@ def test_a_batch_that_schedules_a_batch_stops_at_the_depth_limit(tmp_path: Path)
         assert batch_depth(inner) == MAX_BATCH_DEPTH
     finally:
         reset_batches()
+
+
+def test_max_scheduled_batches_zero_is_refused() -> None:
+    # kills: 0 read as 'no limit'
+    from mas.lab.benchmark.pipeline.models import PipelineConfig
+
+    assert PipelineConfig.from_dict({"name": "p"}).max_scheduled_batches is None
+    assert PipelineConfig.from_dict({"name": "p", "max_scheduled_batches": 3}).max_scheduled_batches == 3
+    with pytest.raises(ValueError, match="max_scheduled_batches"):
+        PipelineConfig.from_dict({"name": "p", "max_scheduled_batches": 0})

@@ -89,7 +89,7 @@ def discover_skills(base_dir: Path, namespaces: list[str] | None = None) -> list
 async def run_cli(
     cmd: list[str],
     cwd: Path,
-    timeout: int = 60,
+    timeout: int | None = None,
     env_override: dict[str, str] | None = None,
 ) -> dict:
     """Execute a CLI command synchronously (for quick operations like validate)."""

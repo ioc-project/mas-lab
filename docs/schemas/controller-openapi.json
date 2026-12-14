@@ -4181,12 +4181,17 @@
             "description": "Optional experiment YAML path when auto-detect fails"
           },
           "timeout": {
-            "type": "integer",
-            "maximum": 1800.0,
-            "minimum": 1.0,
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Timeout",
-            "description": "Timeout in seconds",
-            "default": 120
+            "description": "Timeout in seconds. Unset: no limit."
           }
         },
         "type": "object",
@@ -4227,12 +4232,17 @@
             "default": false
           },
           "timeout": {
-            "type": "integer",
-            "maximum": 1800.0,
-            "minimum": 1.0,
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Timeout",
-            "description": "Timeout in seconds",
-            "default": 300
+            "description": "Timeout in seconds. Unset: no limit."
           }
         },
         "type": "object",
@@ -4279,12 +4289,17 @@
             "default": false
           },
           "timeout": {
-            "type": "integer",
-            "maximum": 1800.0,
-            "minimum": 1.0,
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Timeout",
-            "description": "Timeout in seconds",
-            "default": 300
+            "description": "Timeout in seconds. Unset: no limit."
           }
         },
         "type": "object",
@@ -4337,12 +4352,17 @@
             "description": "Flavour name"
           },
           "timeout": {
-            "type": "integer",
-            "maximum": 1800.0,
-            "minimum": 1.0,
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Timeout",
-            "description": "Timeout in seconds",
-            "default": 1800
+            "description": "Timeout in seconds. Unset: no limit."
           }
         },
         "type": "object",
@@ -4530,12 +4550,17 @@
             "default": "azure/gpt-4o"
           },
           "timeout": {
-            "type": "integer",
-            "maximum": 1800.0,
-            "minimum": 1.0,
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Timeout",
-            "description": "Timeout in seconds",
-            "default": 90
+            "description": "Timeout in seconds. Unset: no limit."
           }
         },
         "type": "object",
@@ -4610,12 +4635,17 @@
             "default": 1
           },
           "timeout": {
-            "type": "integer",
-            "maximum": 1800.0,
-            "minimum": 1.0,
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Timeout",
-            "description": "Timeout in seconds",
-            "default": 1800
+            "description": "Timeout in seconds. Unset: no limit."
           }
         },
         "type": "object",
@@ -4719,12 +4749,17 @@
             "default": true
           },
           "timeout": {
-            "type": "integer",
-            "maximum": 1800.0,
-            "minimum": 1.0,
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Timeout",
-            "description": "Timeout in seconds",
-            "default": 90
+            "description": "Timeout in seconds. Unset: no limit."
           }
         },
         "type": "object",
@@ -4751,12 +4786,17 @@
             "description": "Run only these steps (e.g., ['extract', 'evaluate'])"
           },
           "timeout": {
-            "type": "integer",
-            "maximum": 1800.0,
-            "minimum": 1.0,
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Timeout",
-            "description": "Timeout in seconds",
-            "default": 1800
+            "description": "Timeout in seconds. Unset: no limit."
           }
         },
         "type": "object",
@@ -4824,12 +4864,17 @@
             "default": true
           },
           "timeout": {
-            "type": "integer",
-            "maximum": 1800.0,
-            "minimum": 1.0,
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Timeout",
-            "description": "Timeout in seconds",
-            "default": 60
+            "description": "Timeout in seconds. Unset: no limit."
           }
         },
         "type": "object",
@@ -4924,12 +4969,17 @@
             "default": true
           },
           "timeout": {
-            "type": "integer",
-            "maximum": 1800.0,
-            "minimum": 1.0,
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Timeout",
-            "description": "Timeout in seconds",
-            "default": 90
+            "description": "Timeout in seconds. Unset: no limit."
           }
         },
         "type": "object",
@@ -5118,11 +5168,16 @@
             "default": "run"
           },
           "timeout": {
-            "type": "integer",
-            "maximum": 1800.0,
-            "minimum": 1.0,
-            "title": "Timeout",
-            "default": 1800
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout"
           }
         },
         "type": "object",

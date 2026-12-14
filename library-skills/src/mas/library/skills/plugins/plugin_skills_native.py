@@ -29,6 +29,7 @@ from typing import Any
 
 from agentskills import Discovery, parse_skill_frontmatter
 from sandbox import run_script
+from sandbox.runner import DEFAULT_TIMEOUT_S
 
 from .skill_plugin_base import (
     SkillActivation,
@@ -45,7 +46,7 @@ class _SkillEntry:
     """Pre-loaded skill data — ADK-style single-read cache."""
 
     metadata: SkillMetadata
-    body: str               # SKILL.md body, parsed once at discover time
+    body: str  # SKILL.md body, parsed once at discover time
     resources: dict[str, Path]  # resource listing (paths); content still lazy
 
 
@@ -182,7 +183,7 @@ class NativeSkillPlugin(SkillPlugin):
         skill_name: str,
         script_name: str,
         args: list[str] | None = None,
-        timeout: int = 30,
+        timeout: int = DEFAULT_TIMEOUT_S,
         env_extra: dict[str, str] | None = None,
         stdin: str = "",
     ) -> dict[str, Any]:

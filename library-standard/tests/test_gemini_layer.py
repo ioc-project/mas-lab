@@ -115,7 +115,7 @@ def test_protocol_layers_is_http_then_gemini() -> None:
     steps = GeminiLLMProvider.protocol_layers({"api_base": "http://127.0.0.1:9/v1beta", "verify_ssl": False})
     assert [step["layer"] for step in steps] == ["http", "gemini"]
     assert steps[0]["params"]["verify_ssl"] is False
-    assert steps[0]["params"]["timeout"] == 120.0
+    assert "timeout" not in steps[0]["params"]
 
 
 def test_http_429_is_transient(monkeypatch: pytest.MonkeyPatch) -> None:

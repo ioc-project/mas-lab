@@ -15,6 +15,7 @@ from google.protobuf.json_format import MessageToDict
 from mas.library.standard.lib.stack import SessionHook, Unauthenticated
 from mas.runtime.aio import LoopCache
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.transport.http_timeout import http_timeout
 
 from library_ioa.plugins.a2a.handshake import complete
 
@@ -214,7 +215,7 @@ class A2AClient:
         self.url = (url or "http://127.0.0.1:8000").rstrip("/")
         self.headers = dict(headers or {})
         self.allowed_origins = list(allowed_origins or ())
-        self.timeout = timeout or 10.0
+        self.timeout = None if timeout is None else float(timeout)
         self.transport = transport
         self._agent_card_cache: dict[str, Any] | None = None
         self._connections = LoopCache()
@@ -494,7 +495,7 @@ class _Connection:
         )
         # a loopback peer is reached without the environment's proxy: its plain-http secret headers stay local
         self._http = httpx.AsyncClient(
-            timeout=owner.timeout,
+            timeout=http_timeout(owner.timeout),
             event_hooks={"request": [self._attach_headers]},
             **httpx_client_kwargs_for(owner.url),
         )

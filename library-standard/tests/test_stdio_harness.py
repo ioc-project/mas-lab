@@ -128,3 +128,11 @@ def test_persistent_keeps_one_process_respawns_after_death_and_close_ends_it() -
     assert not alive(second)
     with pytest.raises(LoopError, match="closed"):
         loop.run(LoopTask(text="late"))
+
+
+def test_no_timeout_is_the_default_and_zero_is_refused() -> None:
+    # kills: a 60 s default coming back, or timeout=0 read as 'no limit'
+    loop = StdioHarnessLoop([PY, STUB, "line"], [PY])
+    assert loop._timeout is None
+    with pytest.raises(ValueError, match="timeout"):
+        StdioHarnessLoop([PY, STUB, "line"], [PY], timeout=0)

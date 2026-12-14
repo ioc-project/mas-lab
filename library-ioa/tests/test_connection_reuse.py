@@ -89,3 +89,12 @@ def test_a_sync_bridge_that_is_closed_closes_what_its_loop_kept() -> None:
     bridge.run(use())
     bridge.close()
     assert closed == [True]
+
+
+def test_a2a_client_timeout_is_unset_or_exactly_what_was_given() -> None:
+    # kills: the old `timeout or 10.0` (an unset or zero timeout turned into 10 s)
+    from library_ioa.plugins.a2a.client import A2AClient
+
+    assert A2AClient(url="http://127.0.0.1:1").timeout is None
+    assert A2AClient(url="http://127.0.0.1:1", timeout=0.5).timeout == 0.5
+    assert A2AClient(url="http://127.0.0.1:1", timeout=0).timeout == 0.0

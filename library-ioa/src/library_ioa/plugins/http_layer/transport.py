@@ -24,6 +24,7 @@ from mas.runtime.boundary.agentcomm.protocol import AgentCommError
 from mas.runtime.secrets import is_loopback_host
 from mas.runtime.secrets.transport import reveal_headers_for
 from mas.runtime.secrets.url import has_unsafe_chars, origin
+from mas.runtime.transport.http_timeout import http_timeout
 
 # Headers the HTTP client writes from the request itself; a row or a send that set them could split or
 # re-route the request.
@@ -115,7 +116,7 @@ def _http_params(params: Mapping[str, Any] | None) -> dict[str, Any]:
     return {
         "url": str(raw.get("url") or "").strip(),
         "headers": raw.get("headers"),
-        "timeout": float(timeout) if timeout is not None else 30.0,
+        "timeout": float(timeout) if timeout is not None else None,
         "dev": bool(raw.get("dev")),
         "content_type": str(raw.get("content_type") or "application/json"),
         "max_message_size": (
@@ -177,7 +178,7 @@ class HttpCallTransport(AuthorizableTransport):
         self._header_refs = dict(headers or {})
         check_http_header_secrets(self._header_refs)
         _check_header_names(self._header_refs)
-        # Without a timeout the MCP SDK's own budget applies: 30s to connect, 300s to read a stream.
+        # Unset: the transport budget of mas.runtime.transport.http_timeout (30 s connect, 300 s read).
         self.timeout = float(timeout) if timeout is not None else None
         scheme, host, _port = origin(self.url)
         if bool(dev) and scheme == "https" and is_loopback_host(host):
@@ -262,7 +263,7 @@ class HttpCallTransport(AuthorizableTransport):
         self._same_origin(request)
 
     def _options(self, *, sync: bool) -> dict[str, Any]:
-        timeout = httpx.Timeout(self.timeout) if self.timeout is not None else httpx.Timeout(30.0, read=300.0)
+        timeout = http_timeout(self.timeout)
         hook = self._headers_hook
         hooks: dict[str, list[Any]] = {"request": [hook.apply if sync else hook.arequest], "response": []}
         if self.follow_redirects:
@@ -401,7 +402,7 @@ class HttpLayer(Layer):
         *,
         url: str,
         headers: Mapping[str, str] | None = None,
-        timeout: float = 30.0,
+        timeout: float | None = None,
         dev: bool = False,
         content_type: str = "application/json",
         max_message_size: int = MAX_MESSAGE_SIZE,
@@ -420,7 +421,7 @@ class HttpLayer(Layer):
         check_http_header_secrets(self._header_refs)
         _check_header_names(self._header_refs)
         self._headers = validate_headers({"content-type": str(content_type)})
-        self.timeout = float(timeout)
+        self.timeout = float(timeout) if timeout is not None else None  # None: no timeout
         # dev skips TLS verification, and only on a loopback https url
         self._verify = not (bool(dev) and scheme == "https" and is_loopback_host(host))
         self._clients = LoopCache()  # one client per event loop: connections are reused across sends
@@ -475,7 +476,9 @@ class HttpLayer(Layer):
             raise AgentCommError("http transport sends text or bytes")
         headers = self._request_headers(envelope)
         try:
-            client = self._clients.get(lambda: httpx.AsyncClient(timeout=self.timeout, verify=self._verify))
+            client = self._clients.get(
+                lambda: httpx.AsyncClient(timeout=http_timeout(self.timeout), verify=self._verify)
+            )
             async with client.stream("POST", self.url, content=bytes(body), headers=headers) as response:
                 if response.status_code >= 400:
                     raise AgentCommError(f"http transport: {shown_url(self.url)} answered {response.status_code}")

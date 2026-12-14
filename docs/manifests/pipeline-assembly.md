@@ -24,7 +24,7 @@ control call.
 | `stop_batch(batch_id)` | Cancel the worker |
 | `next_runs(...)` | Remaining error runs, successive halving, or a score-driven cut. Halving and the score cut need a score for every scenario and rank every scenario of the batch, not only the unfinished ones. |
 
-One pipeline run may start at most `max_scheduled_batches` batches (default 8), counted in one budget every step of it shares. A runaway loop stops there.
+`max_scheduled_batches` bounds how many batches one pipeline run may start, counted in one budget every step of it shares. It is unset by default (no bound); set it in a pipeline that loops. A batch that schedules batches is still cut at a nesting depth of 3, so a self-scheduling experiment cannot fork processes without end.
 
 ## Steps
 

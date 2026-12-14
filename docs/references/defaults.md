@@ -120,6 +120,49 @@ mas-ctl compile agent.yaml --no-header
 
 Add `-o overlays/<file>.yaml` (repeatable) to fold overlays in first. An *overlay* is a small YAML file merged on top of a manifest. See the [compile command reference](../cli/compile.md). To see what a manifest sets versus package defaults, add `--no-defaults` and diff.
 
+## Timeouts, retries and loops: every key, unit, default
+
+MAS Lab imposes no limit on a run by default. A key below that is *unset* means no limit; the few that keep a value
+are marked and say why. Every unit is seconds unless the key says otherwise. Production values are written in the
+spec or an overlay: see [hardening](hardening.md).
+
+| Key | Where | Unit | Default |
+| --- | --- | --- | --- |
+| `executor.timeout` | experiment | s per run | unset |
+| `mas_ctl.drain_timeout` | `config.yaml` | s | unset |
+| `timeout_seconds` | tool spec (advertised to the model, not enforced locally) | s | unset |
+| `timeout` | tool server row (MCP `read_timeout_seconds`) | s | unset; the MCP SDK's own transport budget applies (30 connect, 300 read) |
+| `proxy.timeout` | LLM infra row | s | unset; the http transport budget applies (30 connect, 300 read between bytes). One rule, `mas.runtime.transport.http_timeout`, shared by the LLM client, the `http` layer and the A2A client |
+| `timeout` | `a2a` link / `a2a-harness` | s | unset; the same transport budget (it was 10 s) |
+| `timeout` | `stdio-harness` loop | s waiting for a harness reply | unset (it was 60 s) |
+| `timeout` | lab controller API and UI requests (chat, run, benchmark, pipeline jobs) | s | unset (they were 60 to 300 s, capped at 1800) |
+| `timeout` | `http` row under `bind.agent_comm` | s | unset (no timeout) |
+| `timeout_s` | `llm_scheduler` | s waiting for a slot | unset |
+| `reply_timeout_s` | `local-group` link | s waiting for a reply | unset |
+| `max_steps` | `react`, `state_machine` | dispatch steps per turn | unset |
+| `max_spawns`, `max_depth` | `subagents` grant | count | unset |
+| `max_scheduled_batches` | pipeline | batches one pipeline run may start | unset (nesting depth is cut at **3**, so processes cannot fork without end) |
+| `max_backtracks_per_session` | `governance.backtrack` | count | unset |
+| `timeout` | skill script (`run_script`, `sk_shell`) | s | **30, at most 120** |
+| `timeout_s`, `reply_timeout_s` | SLIM link | s | **2** (I/O), **120** (reply) |
+| `timeout` | identity caller (token exchange) | s | **30** |
+| `reset_timeout_s` | `circuit_breaker` layer | s | **30** (only where the layer is declared) |
+| `max_gov_retries` | kernel governance binding | re-asks after a governance RETRY | **2** |
+| `max_attempts`, `backoff_s` | `retry` layer | attempts incl. the first, s | **4** for LLM, **2** for tools (only where the layer is declared) |
+| `max_in_flight` | `llm_scheduler` | concurrent live calls | **8** where the scheduler is declared and the key is omitted (a scheduler exists to limit; `0` is no cap) |
+| `limit`, `overflow` | inbox (`receive_api` plugins) | pending messages, `reject` | **64**, `reject`: a bounded buffer, not a run limit; the sender is told |
+| `limits.max_sleep_s`, `action_timeout_s`, `max_events_per_run`, `max_http_body_bytes` | lab `environment` | s, s, count, bytes | **60**, **30**, **10 000**, **65 536**: bounds on a simulated environment's fixtures, set under `environment.limits` |
+| `health.timeout_s`, `health_timeout` | lab fixtures and services | s to become healthy | **15** / **30**: start-up readiness, not a run limit |
+| `max_fires` | `triggers` / `debug_script` | count when `repeat` is set | **10 000** |
+| mailbox `limit`, `history_limit`, replay cache | `UserMailbox` 1000, `local-group` history 4096, A2A replay cache 256 entries / 60 s | buffers | bounded memory, not run limits |
+| `rounds` | `adversarial_debate` | rounds | **3** (the pattern is its rounds) |
+| `max_rounds` | `moderated_rounds` | rounds | **6** (the pattern is its rounds) |
+
+The bold rows are kept on purpose. A skill script runs code a skill author wrote, so the sandbox keeps a ceiling (one
+pair of constants, `DEFAULT_TIMEOUT_S` and `MAX_TIMEOUT_S` in `sandbox/runner.py`, used by every caller). A SLIM session
+needs a finite wait and the identity exchange must not hang every call. The retry, circuit-breaker and round values only
+act where the spec declares that layer or pattern; each can be set in the spec. The bounded buffers and the environment limits protect memory and the host from a fixture or a peer, not the token budget of a run.
+
 ## See also
 
 - [plugin-bindings.md](../manifests/plugin-bindings.md): the binding shape these defaults fill (string equals object, list slots).

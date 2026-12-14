@@ -150,7 +150,7 @@ async def run_job(
     job: Job,
     cmd: list[str],
     cwd: Path,
-    timeout: int,
+    timeout: int | None,
     env: dict,
     cleanup_paths: list[Path] | None = None,
 ) -> None:
@@ -219,7 +219,7 @@ async def run_agent_chat_job(
     lib_dir: Path,
     flavour: Optional[str],
     session_id: str,
-    timeout: int,
+    timeout: int | None,
 ) -> None:
     """Background coroutine: run one agent turn in-process (no subprocess)."""
     from mas.lab.controller.agent_chat import run_agent_turn
@@ -279,7 +279,7 @@ def submit_agent_chat_job(
     lib_dir: Path,
     flavour: Optional[str] = None,
     session_id: Optional[str] = None,
-    timeout: int = 60,
+    timeout: int | None = None,
     request_body: dict | None = None,
 ) -> Job:
     """Create a chat job, launch in-process agent turn, return immediately."""
@@ -318,7 +318,7 @@ def submit_job(
     endpoint: str,
     cmd: list[str],
     cwd: Path,
-    timeout: int = 60,
+    timeout: int | None = None,
     env_override: dict[str, str] | None = None,
     request_body: dict | None = None,
     cleanup_paths: list[Path] | None = None,

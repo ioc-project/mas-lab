@@ -22,7 +22,7 @@ a body over `max_message_size` bytes (default 1 MiB, the same default as
 `slim`) is refused. A connection error, a timeout, or a status of 400 or more
 raises `AgentCommError`; its text shows the url without its query or
 fragment. The url is the address, so the send's target is not used. Params:
-`url` (required), `headers`, `timeout` (seconds, default 30), `dev`,
+`url` (required), `headers`, `timeout` (seconds; unset means no timeout), `dev`,
 `content_type`, `max_message_size`. ctl refuses a row whose url carries
 credentials or a query key that names a secret (`?api_key=`). Header names are lowercased, so a header is never sent
 twice under two spellings; a name that is not a token, or a value with a control
