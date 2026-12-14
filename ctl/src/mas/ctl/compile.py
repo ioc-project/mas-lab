@@ -16,11 +16,13 @@ from __future__ import annotations
 import copy
 import logging
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
 import yaml
+from mas.ctl.compile_refs import rebase_file_refs, settle_overlay_tool_refs, tag_overlay_tool_refs
+from mas.ctl.compile_settings import governance_items, kernel_settings, render_settings
 from mas.ctl.infra.identities import agency_row_id, declared_entry_id
 from mas.ctl.manifest.agency_groups import AgencyGroupError, expand_agency_groups, group_members
 from mas.ctl.manifest.mas_agent_merge import apply_loaded_agent_patch
@@ -75,6 +77,10 @@ class CompiledManifest:
     agents: dict[str, dict[str, Any]] = field(default_factory=dict)
     agent_ids: list[str] = field(default_factory=list)
     agent_relpaths: dict[str, str] = field(default_factory=dict)
+    # the folder each agent file was read from: its relative file refs mean something only there
+    agent_dirs: dict[str, Path] = field(default_factory=dict)
+    # per agent: the run-time settings the file does not carry, under the spec that owns each (compile_settings)
+    settings: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
     document: dict[str, Any] | None = None
 
 
@@ -229,6 +235,26 @@ def _fill_models(spec: dict[str, Any]) -> None:
             entry["model"] = ANY_MODEL
 
 
+def _kernel_settings(
+    agent: dict[str, Any],
+    control_rows: Sequence[dict[str, Any]],
+    flavour_spec: dict[str, Any] | None,
+    infra: Any,
+    *,
+    agent_id: str,
+    entry_id: str,
+    groups: dict[str, list[str]] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """The run-time settings of one agent that no file of a compile carries (see ``compile_settings``)."""
+    from mas.ctl.session.flavour_control.documents import resolve_controls
+
+    rows = [*control_rows, *(resolve_controls(flavour_spec, search_dirs=()) if flavour_spec else [])]
+    items = governance_items(
+        agent.get("spec") or {}, control_rows=rows, agent_id=agent_id, entry_id=entry_id, groups=groups
+    )
+    return kernel_settings(items, getattr(infra, "runtime_engine", None))
+
+
 def compile_manifest(
     manifest: Path,
     overlay_paths: list[Path] | None = None,
@@ -242,12 +268,15 @@ def compile_manifest(
     flavour_spec: dict[str, Any] | None = None,
     resolved_infra: Any = None,
     infra_refs: Sequence[str] = (),
+    wire: bool = True,
 ) -> CompiledManifest:
     """Load ``manifest``, apply overlays, attach Controls, optionally fill runtime defaults.
 
     This is the one path from a manifest to the spec a run holds: ``mas-ctl compile`` dumps it, validation checks it
     and a run builds from the same pieces. Defaults are filled against the resolved infra (``resolved_infra``, else
-    the workspace's and ``infra_refs``), so the skills and tools folders are the ones the run reads."""
+    the workspace's and ``infra_refs``), so the skills and tools folders are the ones the run reads. ``wire=False``
+    leaves out what the MAS derives for an agent (its next hops, its agency, tool names): the file then holds only
+    what its author and the overlays wrote."""
     manifest = Path(manifest)
     overlays = [Path(p) for p in (overlay_paths or [])]
     doc = load_checked_document(manifest)
@@ -297,7 +326,7 @@ def compile_manifest(
         )
 
     if kind_l == "agent":
-        agent = merge_agent_overlays(doc, loaded)
+        agent = merge_agent_overlays(doc, loaded, manifest.parent)
         if overrides:
             agent, _ = apply_overrides(agent, overrides, root="agent", validate=validate)
         if fill_defaults:
@@ -306,6 +335,11 @@ def compile_manifest(
             )
         try:
             aid = agent_id_from_manifest(agent)
+            settings = (
+                {aid: _kernel_settings(agent, attached_controls, flavour_spec, infra, agent_id=aid, entry_id=aid)}
+                if fill_defaults
+                else {}
+            )
             agent = _attach_controls(
                 agent,
                 control_rows=attached_controls,
@@ -322,6 +356,8 @@ def compile_manifest(
             source=manifest,
             overlay_paths=overlays,
             agent=_sanitize_doc(agent),
+            agent_dirs={aid: manifest.parent},
+            settings=settings,
         )
 
     mas, agent_patches = merge_mas_overlays(doc, loaded, overrides, validate=validate)
@@ -336,12 +372,18 @@ def compile_manifest(
             resolved_infra=infra,
             app_root=manifest.parent,
             fill_defaults=fill_defaults,
+            wire=wire,
         )
 
     entry = declared_entry_id(mas)
     groups = group_members(mas)
+    settings: dict[str, dict[str, dict[str, Any]]] = {}
     try:
         for aid in list(agent_ids):
+            if fill_defaults:
+                settings[aid] = _kernel_settings(
+                    agents[aid], attached_controls, flavour_spec, infra, agent_id=aid, entry_id=entry, groups=groups
+                )
             agents[aid] = _attach_controls(
                 agents[aid],
                 control_rows=attached_controls,
@@ -362,17 +404,24 @@ def compile_manifest(
         agents=agents,
         agent_ids=agent_ids,
         agent_relpaths=relpaths,
+        agent_dirs=agent_dirs,
+        settings=settings,
     )
 
 
-def merge_agent_overlays(agent: dict[str, Any], loaded: Sequence[tuple[Path, dict[str, Any]]]) -> dict[str, Any]:
-    """Merge the loaded overlays of an Agent document, refusing a MAS overlay or one aimed at another agent."""
+def merge_agent_overlays(
+    agent: dict[str, Any], loaded: Sequence[tuple[Path, dict[str, Any]]], agent_dir: Path | None = None
+) -> dict[str, Any]:
+    """Merge the loaded overlays of an Agent document, refusing a MAS overlay or one aimed at another agent.
+
+    ``agent_dir`` is the folder the agent is read from: a tool ref an overlay adds, written relative to the overlay,
+    is rewritten to reach its file from there."""
     for ov_path, overlay in loaded:
         if _overlay_target_kind(overlay) in _MAS_KINDS:
             raise CompileError(f"cannot apply MAS overlay(s) to an Agent manifest: {ov_path.name}")
         _check_agent_overlay_name(overlay, ov_path, agent)
         agent = merge_overlay(agent, overlay)
-    return agent
+    return settle_overlay_tool_refs(agent, agent_dir)
 
 
 def merge_mas_overlays(
@@ -410,11 +459,15 @@ def compile_agent(
     resolved_infra: Any = None,
     app_root: Path | None = None,
     fill_defaults: bool = True,
+    wire: bool = True,
 ) -> dict[str, Any]:
     """A MAS agent as the session builds it, the loaded document changed in place: the MAS's patches for this agent,
     its next hops from the MAS ``workflow``, its ``agency``, filesystem tool refs, then the defaults against the
-    bound infra."""
+    bound infra. ``wire=False`` stops after the MAS's patches for this agent: no next hops, agency or tool names."""
     agent = apply_loaded_agent_patch(agent, agent_id=agent_id, agent_patches=agent_patches, mas_config=mas)
+    agent = settle_overlay_tool_refs(agent, manifest_dir)
+    if not wire:
+        return agent
     mas_spec = (mas.get("spec") if isinstance(mas.get("spec"), dict) else mas) if isinstance(mas, dict) else {}
     # The runtime reads an agent's own next hops (`spec.communication.peers`), not the MAS workflow, so a design
     # pattern that sends (deterministic_parallel, ...) finds its peers.
@@ -424,7 +477,9 @@ def compile_agent(
         compile_agent_spec(agent, mas_spec["workflow"], agent_id=agent_id, mas=mas)
     agency = mas_spec.get("agency")
     if isinstance(agency, dict) and isinstance(agency.get("agents"), list):
-        agent.setdefault("spec", {})["agency"] = {"agents": list(agency["agents"])}
+        roster = [{"id": row_id} for row_id in (agency_row_id(row) for row in agency["agents"]) if row_id]
+        agent.setdefault("spec", {})["agency"] = {"agents": roster}
+    _inherit_mas_model(agent, mas_spec)
     from mas.runtime.engine.tools import resolve_manifest_tool_refs
 
     agent = resolve_manifest_tool_refs(agent, manifest_dir)
@@ -433,6 +488,27 @@ def compile_agent(
     return fill_agent_defaults(
         agent, manifest_dir=manifest_dir, resolved_infra=resolved_infra, app_root=app_root or manifest_dir
     )
+
+
+def _inherit_mas_model(agent: dict[str, Any], mas_spec: dict[str, Any]) -> None:
+    """An agent whose model is omitted or ``any`` runs with the MAS's model, so the compiled agent names it.
+
+    The CLI ``--model``, an experiment and the infra defaults rank around this step at run time and are not known
+    here; a model they set still wins."""
+    from mas.runtime.spec.model_ref import concrete_model, primary_model_binding, primary_model_string
+
+    inherited = primary_model_string(mas_spec)
+    if not inherited:
+        return
+    spec = agent.setdefault("spec", {})
+    if concrete_model(primary_model_binding(agent).get("model")):
+        return
+    rows = spec.get("models")
+    if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+        row = primary_model_binding(agent) or rows[0]
+        row["model"] = inherited
+    else:
+        spec["models"] = [{"id": "main", "model": inherited}]
 
 
 def apply_overrides(
@@ -496,10 +572,42 @@ def resolve_layout(output: Path | None, layout: str) -> ResolvedLayout:
     return "tree"
 
 
-def compiled_documents(compiled: CompiledManifest, layout: ResolvedLayout) -> dict[str, dict[str, Any]]:
-    """Map relative output paths to YAML documents for the chosen layout."""
+def _rebased(compiled: CompiledManifest, layout: ResolvedLayout, dest: Path | None) -> CompiledManifest:
+    """The compiled manifest with each relative file ref rewritten to reach its file from where the output goes.
+
+    ``dest`` is the output folder (tree) or file (bundle, Agent); ``None`` is stdout, read from the current folder."""
+    if layout == "tree" and dest is not None:
+        folder = dest
+    elif dest is not None and dest.suffix.lower() in _YAML_SUFFIXES:
+        folder = dest.parent
+    else:
+        folder = dest if dest is not None else Path.cwd()
+    if compiled.kind == "Agent":
+        if compiled.agent is None:
+            return compiled
+        source_dir = next(iter(compiled.agent_dirs.values()), compiled.source.parent)
+        return replace(compiled, agent=rebase_file_refs(compiled.agent, source_dir, folder))
+    if compiled.mas is None:
+        return compiled
+    agents = {}
+    for aid, doc in compiled.agents.items():
+        where = folder
+        if layout == "tree":
+            rel = compiled.agent_relpaths.get(aid) or f"agents/{aid}.yaml"
+            where = (folder / Path(rel).parent) if ".." not in Path(rel).parts else folder / "agents"
+        agents[aid] = rebase_file_refs(doc, compiled.agent_dirs.get(aid, compiled.source.parent), where)
+    return replace(compiled, agents=agents)
+
+
+def compiled_documents(
+    compiled: CompiledManifest, layout: ResolvedLayout, dest: Path | None = None
+) -> dict[str, dict[str, Any]]:
+    """Map relative output paths to YAML documents for the chosen layout.
+
+    ``dest`` is where the output goes (see ``_rebased``): the documents' file refs reach their files from there."""
     if compiled.document is not None:
         return {compiled.source.name: copy.deepcopy(compiled.document)}
+    compiled = _rebased(compiled, layout, dest)
     if compiled.kind == "Agent":
         if compiled.agent is None:
             raise CompileError("compiled Agent is missing agent document")
@@ -512,18 +620,8 @@ def compiled_documents(compiled: CompiledManifest, layout: ResolvedLayout) -> di
     docs: dict[str, dict[str, Any]] = {"mas.yaml": as_tree_mas(compiled)}
     for aid in compiled.agent_ids:
         rel = compiled.agent_relpaths.get(aid) or f"agents/{aid}.yaml"
-        docs[rel] = _without_agency(compiled.agents[aid])
+        docs[rel] = compiled.agents[aid]
     return docs
-
-
-def _without_agency(agent: dict[str, Any]) -> dict[str, Any]:
-    """An agent as a file: its ``spec.agency`` is runtime wiring copied from the MAS, not an Agent field, and a
-    run puts it back from the MAS."""
-    agent = copy.copy(agent)
-    spec = dict(agent.get("spec") or {})
-    spec.pop("agency", None)
-    agent["spec"] = spec
-    return agent
 
 
 def as_bundle_document(compiled: CompiledManifest) -> dict[str, Any]:
@@ -539,7 +637,7 @@ def as_bundle_document(compiled: CompiledManifest) -> dict[str, Any]:
     agency = spec.setdefault("agency", {})
     inlined: list[dict[str, Any]] = []
     for aid in compiled.agent_ids:
-        agent = _without_agency(copy.deepcopy(compiled.agents[aid]))
+        agent = copy.deepcopy(compiled.agents[aid])
         meta = agent.setdefault("metadata", {})
         if not meta.get("name"):
             meta["name"] = aid
@@ -573,6 +671,7 @@ def render_header(compiled: CompiledManifest) -> str:
     if compiled.overlay_paths:
         overlay_list = ", ".join(str(p) for p in compiled.overlay_paths)
         lines.append(f"# Overlays: {overlay_list}")
+    lines.extend(render_settings(compiled.settings))
     return "\n".join(lines) + "\n"
 
 
@@ -586,7 +685,7 @@ def write_compiled(
     """Write compiled YAML. ``output is None`` is a caller-handled stdout case."""
     if output is None:
         raise CompileError("write_compiled requires an output path")
-    docs = compiled_documents(compiled, layout)
+    docs = compiled_documents(compiled, layout, output)
     prefix = render_header(compiled) if header else ""
     written: list[Path] = []
 
@@ -603,8 +702,11 @@ def write_compiled(
         return written
 
     output.mkdir(parents=True, exist_ok=True)
+    root = output.resolve()
     for rel, doc in docs.items():
         path = output / rel
+        if not path.resolve().is_relative_to(root):
+            raise CompileError(f"refusing to write {rel!r} outside the output folder {output}")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(prefix + dump_yaml(doc), encoding="utf-8")
         written.append(path)
@@ -660,6 +762,7 @@ def load_overlays(
         overlay = normalize_overlay(raw, name=ov_path.stem)
         if check:
             validate_data(overlay, source=str(ov_path), kind="overlay").raise_if_failed()
+        overlay = tag_overlay_tool_refs(overlay, ov_path.parent)
         target_kind = _overlay_target_kind(overlay)
         if target_kind in _MAS_KINDS or target_kind == "agent":
             loaded.append((ov_path, overlay))
@@ -706,7 +809,7 @@ def _agent_relpath(entry: dict[str, Any], agent_id: str, *, group_member: bool =
     if isinstance(ref, str) and ref.strip():
         raw = ref.strip()
         path = Path(raw)
-        if not path.is_absolute() and not _looks_like_scheme_ref(raw):
+        if not path.is_absolute() and not _looks_like_scheme_ref(raw) and ".." not in path.parts:
             return raw
     return f"agents/{agent_id}.yaml"
 

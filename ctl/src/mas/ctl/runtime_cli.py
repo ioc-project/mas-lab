@@ -66,6 +66,21 @@ def _agent_from_cli_overlay(cli_ov: dict[str, Any]) -> dict[str, Any]:
     return merge_overlay(base, cli_ov)
 
 
+def _manifest_folder(manifest: Path | str | dict[str, Any], anchor: Path) -> Path | None:
+    """The folder the agent file is read from: a tool ref an overlay adds is rewritten to reach its file from there.
+
+    A library ref (``samples:agents/x.yaml``) is read from the library, not from the current folder."""
+    if isinstance(manifest, dict):
+        return anchor
+    if isinstance(manifest, Path):
+        return manifest.parent
+    stripped = manifest.strip()
+    if not stripped:
+        return anchor
+    path = Path(stripped).expanduser()
+    return path.resolve().parent if path.is_file() else resolve_yaml_path(stripped, anchor).parent
+
+
 def pattern_from_manifest(data: dict) -> str:
     dp = (data.get("spec") or {}).get("design_pattern") or {}
     ptype = dp.get("type", "react") if isinstance(dp, dict) else "react"
@@ -87,12 +102,14 @@ def load_merged_agent_manifest(
 ) -> tuple[dict | None, str]:
     """Load agent YAML (path, ref, or inline dict), apply overlays + CLI patches."""
     data = None
+    agent_dir: Path | None = None
     if manifest is not None:
         anchor = manifest_dir or (manifest.parent if isinstance(manifest, Path) else Path.cwd())
         if validate and validation_enabled() and isinstance(manifest, Path | str):
             path = manifest if isinstance(manifest, Path) else resolve_yaml_path(manifest.strip(), anchor)
             validate_file(path, kind="agent").raise_if_failed()
         data = resolve_manifest_source(manifest, anchor=anchor)
+        agent_dir = _manifest_folder(manifest, anchor)
         check_manifest(data, source="agent manifest" if isinstance(manifest, dict) else str(manifest))
     if data is None:
         cli_ov = build_cli_overlay(
@@ -103,7 +120,9 @@ def load_merged_agent_manifest(
             data, _ = apply_overrides(data, tuple(overrides), root="agent", validate=validate)
         return (data or None), pattern or "react@v1"
 
-    data = merge_agent_overlays(data, load_overlays([Path(ov) for ov in overlays], validate=validate))
+    data = merge_agent_overlays(
+        data, load_overlays([Path(ov) for ov in overlays], validate=validate), agent_dir or anchor
+    )
     cli_ov = build_cli_overlay(tools=tools, skills=skills, memory=memory, set_values=set_values)
     if cli_ov:
         data = merge_overlay(data, cli_ov)

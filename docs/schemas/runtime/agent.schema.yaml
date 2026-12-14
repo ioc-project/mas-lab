@@ -115,6 +115,25 @@ properties:
             - $ref: "./fragments/llm-model-entry.schema.yaml"
             - required: [model]
 
+      agency:
+        type: object
+        additionalProperties: false
+        description: >
+          The agents of the MAS this agent runs in, by id. mas-ctl copies it from the MAS ``spec.agency`` when a
+          run starts, and ``mas-ctl compile`` writes it, so a compiled agent shows everything a run gives it. You
+          do not write it by hand; an agent that runs alone has none.
+        properties:
+          agents:
+            type: array
+            items:
+              type: object
+              additionalProperties: false
+              required: [id]
+              properties:
+                id:
+                  type: string
+        default: null
+
       communication:
         type: object
         additionalProperties: false
