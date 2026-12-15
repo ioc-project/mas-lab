@@ -96,6 +96,39 @@ def test_verify_plugin_runs_the_checks_of_one_plugin(monkeypatch) -> None:
     ]
 
 
+def test_verify_plugin_with_a_name_alone_checks_every_contract_it_implements(monkeypatch) -> None:
+    seen = _record(monkeypatch)
+    CliRunner().invoke(
+        command.verify_cmd, ["--plugin", "confined", "--params", '{"timeout_s": 1}', "--only", "XS-13", "--details"]
+    )
+    assert seen["cmd"][-8:] == [
+        "mas.testkit.validate",
+        "plugin",
+        "confined",
+        "--only",
+        "XS-13",
+        "--params",
+        '{"timeout_s": 1}',
+        "--details",
+    ]
+    assert "--kind" not in seen["cmd"]
+
+
+def test_verify_kind_narrows_the_contracts_of_a_plugin(monkeypatch) -> None:
+    seen = _record(monkeypatch)
+    CliRunner().invoke(command.verify_cmd, ["--plugin", "budget", "--kind", "governance", "--kind", "observability"])
+    assert seen["cmd"][-6:] == ["plugin", "budget", "--kind", "governance", "--kind", "observability"]
+
+
+def test_verify_kind_alone_and_certify_with_a_name_alone_are_refused(monkeypatch) -> None:
+    seen = _record(monkeypatch)
+    alone = CliRunner().invoke(command.verify_cmd, ["--kind", "governance"])
+    assert alone.exit_code == 2 and "--plugin" in alone.output
+    certify = CliRunner().invoke(command.verify_cmd, ["--plugin", "budget", "--certify"])
+    assert certify.exit_code == 2 and "KIND TARGET" in certify.output
+    assert not seen
+
+
 def test_verify_plugin_trace_dir_goes_to_a_design_pattern(monkeypatch) -> None:
     seen = _record(monkeypatch)
     CliRunner().invoke(command.verify_cmd, ["--plugin", "design_pattern", "react", "--trace-dir", "out"])

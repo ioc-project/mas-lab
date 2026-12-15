@@ -116,6 +116,7 @@ class InfraManifest:
     providers: dict[str, dict[str, Any]] = field(default_factory=dict)
     stacks: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     identities: dict[str, dict[str, Any]] = field(default_factory=dict)
+    sandboxes: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: Path | str) -> InfraManifest:
@@ -156,6 +157,11 @@ class InfraManifest:
                 stamp_layer_step(item, where=name or "stack") for item in (raw_layers or []) if isinstance(item, dict)
             ]
             stacks = {name or "stack": list(pipeline)}
+        sandboxes: dict[str, dict[str, Any]] = {}
+        if str(kind) == "Sandbox":
+            from mas.runtime.boundary.sandbox import parse_sandbox_row
+
+            sandboxes = {name or "sandbox": parse_sandbox_row(spec, where=f"Sandbox {name or 'sandbox'}")}
         identities = {
             str(row["id"]): dict(row)
             for row in (spec.get("identities") or [])
@@ -187,6 +193,7 @@ class InfraManifest:
             providers=_providers_from_document(spec.get("providers")),
             stacks=stacks,
             identities=identities,
+            sandboxes=sandboxes,
         )
 
     def to_document(self) -> dict[str, Any]:
@@ -229,6 +236,8 @@ class InfraManifest:
             spec["protocol"] = self.protocol
         if self.identities:
             spec["identities"] = [dict(row) for row in self.identities.values()]
+        if self.kind == "Sandbox" and self.sandboxes:
+            spec = dict(next(iter(self.sandboxes.values())))
         return {
             "apiVersion": "infra/v1",
             "kind": self.kind or "InfraBundle",

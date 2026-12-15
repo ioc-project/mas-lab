@@ -169,6 +169,10 @@ properties:
                     stack:
                       type: string
                       minLength: 1
+                sandbox:
+                  description: This agent's ``Sandbox`` infra row, instead of bind.sandbox.
+                  type: string
+                  minLength: 1
                 tools:
                   description: >
                     This agent's tool stack, instead of bind.tools.
@@ -180,6 +184,13 @@ properties:
                     stack:
                       type: string
                       minLength: 1
+          sandbox:
+            type: string
+            minLength: 1
+            description: >
+              The default ``Sandbox`` infra row every agent runs its tool bodies in, unless it names its own under
+              agents. Unset, tool bodies run in the lab process with its rights. The Flavour names the row; the row
+              (plugin, root, policy file) is infra.
           events:
             type: array
             minItems: 1

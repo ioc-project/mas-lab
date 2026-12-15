@@ -78,6 +78,8 @@ class _ControllerTarget:
     turn_end_inbox: Any = None
     # True when an inbox serves the entry agent (a pattern that needs one runs only there).
     inbox: bool = False
+    # The run's bound infra: the ``Sandbox`` row each agent's tool bodies run in.
+    infra: Any = None
 
 
 def _resolve_ref(ref: str | Path, anchor: Path) -> Path:
@@ -385,6 +387,7 @@ class MasBenchRunner:
                     turn_end_inbox=resolved.turn_end_inbox,
                     inbox=resolved.inbox,
                     chains=resolved.chains,
+                    infra=resolved.infra,
                     run_deadline=kwargs.get("run_deadline"),
                 )
             finally:
@@ -587,6 +590,7 @@ class MasBenchRunner:
                 entry_manifest_path,
                 chains=chains,
                 turn_guard=chains.turn_lock(entry),
+                infra=compose.resolved_infra,
             )
 
         materialized = materialize_mas_compose(compose, mas_base_dir=resolved_mas_path.parent)
@@ -666,6 +670,7 @@ class MasBenchRunner:
                 turn_guard=materialized.stack_handles.turn_lock(entry),
                 turn_end_inbox=materialized.stack_handles.host_of(entry),
                 inbox=True,
+                infra=compose.resolved_infra,
             )
         except BaseException:
             # The chains opened while the session was prepared: whatever fails after that closes them.
@@ -757,6 +762,7 @@ class MasBenchRunner:
             working_memory_registry=working_memory_registry,
             chains=chains,
             turn_guard=chains.turn_lock(entry_id),
+            infra=resolved,
         )
 
     def _run_with_loop(
@@ -856,6 +862,7 @@ class MasBenchRunner:
         turn_end_inbox: Any = None,
         inbox: bool = False,
         chains: ChainHandles | None = None,
+        infra: Any = None,
         run_deadline: float | None = None,
     ) -> RunResult:
         """``run_deadline`` (``time.monotonic()``): when the attempt's ``executor.timeout`` ends. Each turn and the
@@ -890,7 +897,7 @@ class MasBenchRunner:
         )
         from mas.ctl.session.manager import SessionManager
 
-        session_manager = SessionManager(checkpoint_store=store)
+        session_manager = SessionManager(checkpoint_store=store, infra=infra)
         managed_session = session_manager.create(
             instance,
             controller,

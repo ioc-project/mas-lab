@@ -186,6 +186,7 @@ How steps land there:
 | `RuntimeEngine` | Kernel/engine tuning; **rejected in `infra_refs`**, use `runtime_refs` ([runtime-engine.md](runtime-engine.md)) | `engine`, `cache`, `stream`, `parallel` |
 | `Stack` | Named layers a Flavour `bind.llm` / `bind.tools` (or `bind.agents.<id>.llm` / `.tools`) can pick (`{stack: NAME}`), bottom first | `layers[]` |
 | `Identity` | Named identity records: a scheme and its params. A layer of the `identity` kind names a record. See [Identity](#identity) | `identities[]` |
+| `Sandbox` | Where an agent's tool bodies run and what they may touch: an `execute_sandbox` plugin, its root and options, or a policy file in a standard format. A Flavour's `bind.sandbox` links agents to it. See [Choose or write a sandbox](sandbox.md) | `plugin`, `root`, `params`, `policy` |
 | `Infrastructure` | Legacy alias of `LLMProxy` | as `LLMProxy` |
 
 ### Identity

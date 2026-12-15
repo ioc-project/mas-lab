@@ -330,13 +330,66 @@ def test_landlock_handles_more_access_kinds_on_a_newer_kernel(
     _landlock(monkeypatch, libc)
     confined._landlock_apply(tmp_path)
     create = next(c for c in libc.calls if c[0] == confined._LL_CREATE and c[1] is not None)
-    assert create[1]._obj.value == confined._LL_WRITE_BITS | extra
+    assert list(create[1]._obj) == [confined._LL_WRITE_BITS | extra] + [0] * (len(create[1]._obj) - 1)
+    assert create[2] == 8 * len(create[1]._obj)  # an older kernel is given only the fields it knows
     adds = [c for c in libc.calls if c[0] == confined._LL_ADD]
     assert len(adds) == 2 and adds[0][3]._obj.allowed_access == confined._LL_WRITE_BITS | extra
     assert adds[1][3]._obj.allowed_access == (1 << 1) | (confined._LL_TRUNCATE if abi >= 3 else 0)
     assert ("prctl", 38, 1, 0, 0, 0) in libc.calls
     with pytest.raises(OSError):
         os.fstat(libc.fd)  # the ruleset fd is closed once the restriction holds
+
+
+@pytest.mark.parametrize(
+    ("abi", "net", "signals", "fields"),
+    [
+        (4, True, False, [confined._LL_NET_BIND_CONNECT]),
+        (6, True, True, [confined._LL_NET_BIND_CONNECT, confined._LL_SCOPE_SIGNAL]),
+        (6, False, True, [0, confined._LL_SCOPE_SIGNAL]),
+        (6, False, False, [0, 0]),
+    ],
+)
+def test_landlock_asks_for_the_network_and_signal_scopes_the_kernel_knows(
+    monkeypatch, abi: int, net: bool, signals: bool, fields: list[int], tmp_path: Path
+) -> None:
+    # kills: a network or signal restriction asked for but not put in the ruleset
+    libc = _Libc(abi)
+    _landlock(monkeypatch, libc)
+    confined._landlock_apply(tmp_path, deny_network=net, deny_signals=signals)
+    create = next(c for c in libc.calls if c[0] == confined._LL_CREATE and c[1] is not None)
+    assert list(create[1]._obj)[1:] == fields
+
+
+@pytest.mark.parametrize(
+    ("abi", "net", "signals", "message"),
+    [(3, True, False, "deny_network needs Landlock ABI 4"), (5, False, True, "deny_signals needs Landlock ABI 6")],
+)
+def test_landlock_refuses_a_restriction_the_kernel_cannot_apply(
+    monkeypatch, abi: int, net: bool, signals: bool, message: str, tmp_path: Path
+) -> None:
+    # kills: a promised network or signal confinement silently dropped on an old kernel
+    libc = _Libc(abi)
+    _landlock(monkeypatch, libc)
+    with pytest.raises(SandboxUnavailable, match=message):
+        confined._landlock_apply(tmp_path, deny_network=net, deny_signals=signals)
+    assert not [c for c in libc.calls if c[0] == confined._LL_CREATE and c[1] is not None]
+    os.close(libc.fd)
+
+
+def test_the_options_that_deny_the_network_and_signals_reach_the_backend_and_are_declared(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # kills: deny_network / deny_signals accepted but not passed to the backend or not declared on the instance
+    seen: list[dict[str, bool]] = []
+    monkeypatch.setattr(confined, "_backend", lambda: ("fake", lambda root, **kw: seen.append(kw)))
+    plain = ConfinedSandbox(tmp_path / "a")
+    assert not plain.confines_network and not plain.confines_processes
+    both = ConfinedSandbox(tmp_path / "b", deny_network=True, deny_signals=True)
+    assert both.confines_network and both.confines_processes
+    both._apply(tmp_path)
+    assert seen == [{"deny_network": True, "deny_signals": True}]
+    net = ConfinedSandbox(tmp_path / "c", deny_network=True)
+    assert net.confines_network and not net.confines_processes
 
 
 @pytest.mark.parametrize(
@@ -403,3 +456,87 @@ def test_the_backend_is_chosen_from_the_system(monkeypatch) -> None:
     assert confined._backend() == ("landlock", confined._landlock_apply)
     monkeypatch.setattr(confined, "_landlock_abi", lambda: 0)
     assert confined._backend() is None
+
+
+# -- deny_read ------------------------------------------------------------------------------------------------------
+
+
+def test_the_places_landlock_may_read_leave_out_only_the_denied_path(tmp_path: Path) -> None:
+    # kills: a denied path granted, a sibling forgotten, a symlink followed, or the walk stopping at the first level
+    (tmp_path / "keep" / "deep").mkdir(parents=True)
+    (tmp_path / "keep" / "deep" / "a.txt").write_text("a", encoding="utf-8")
+    (tmp_path / "secret" / "inner").mkdir(parents=True)
+    (tmp_path / "top.txt").write_text("t", encoding="utf-8")
+    (tmp_path / "link").symlink_to(tmp_path / "secret")
+    denied = tmp_path / "keep" / "deep"
+    places = confined._readable_places((str(denied),))
+    real = Path(os.path.realpath(tmp_path))
+    assert real / "secret" in places and real / "top.txt" in places  # siblings above the denied path
+    assert real / "keep" not in places and denied.resolve() not in places  # opened, not granted whole
+    assert not any(p == real / "link" for p in places)  # a symlink is the kernel's business
+    assert all(denied.resolve() not in (p, *p.parents) or p == denied.resolve().parent for p in places)
+    assert Path("/") not in places and not any(p == denied.resolve() for p in places)
+
+
+def test_the_walk_skips_an_unlistable_directory(tmp_path: Path, monkeypatch) -> None:
+    # kills: an OSError while listing a directory crashing the child before the body runs
+    real_scandir = os.scandir
+
+    def scandir(path):
+        if str(path).endswith("bad"):
+            raise PermissionError(path)
+        return real_scandir(path)
+
+    (tmp_path / "bad" / "x").mkdir(parents=True)
+    monkeypatch.setattr(os, "scandir", scandir)
+    places = confined._readable_places((str(tmp_path / "bad" / "x"),))
+    assert Path(os.path.realpath(tmp_path)) / "bad" not in places
+
+
+def test_landlock_handles_reads_and_grants_them_elsewhere_when_a_path_is_denied(monkeypatch, tmp_path: Path) -> None:
+    # kills: deny_read accepted but the read rights not handled, or no grant for the rest of the file system
+    libc = _Libc(3)
+    _landlock(monkeypatch, libc)
+    (tmp_path / "root").mkdir()
+    (tmp_path / "hide").mkdir()
+    monkeypatch.setattr(confined, "_readable_places", lambda denied: [tmp_path / "root", tmp_path])
+    confined._landlock_apply(tmp_path / "root", deny_read=(str(tmp_path / "hide"),))
+    create = next(c for c in libc.calls if c[0] == confined._LL_CREATE and c[1] is not None)
+    reads = confined._LL_READ_FILE | confined._LL_READ_DIR
+    assert list(create[1]._obj)[0] & reads == reads
+    adds = [c[3]._obj.allowed_access for c in libc.calls if c[0] == confined._LL_ADD]
+    assert adds[0] & reads == reads and reads in adds[2:]
+
+
+def test_without_deny_read_landlock_does_not_handle_reads(monkeypatch, tmp_path: Path) -> None:
+    # kills: reads handled by default, which would lock the body out of the whole disk
+    libc = _Libc(3)
+    _landlock(monkeypatch, libc)
+    confined._landlock_apply(tmp_path)
+    create = next(c for c in libc.calls if c[0] == confined._LL_CREATE and c[1] is not None)
+    assert list(create[1]._obj)[0] & (confined._LL_READ_FILE | confined._LL_READ_DIR) == 0
+
+
+def test_a_place_that_cannot_be_opened_stays_unreadable(monkeypatch, tmp_path: Path) -> None:
+    # kills: one place that vanished between the walk and the rule making the sandbox fail to exist
+    libc = _Libc(3)
+    _landlock(monkeypatch, libc)
+    (tmp_path / "root").mkdir()
+    monkeypatch.setattr(confined, "_readable_places", lambda denied: [tmp_path / "gone"])
+    monkeypatch.setattr(os, "O_PATH", os.O_RDONLY, raising=False)
+    confined._landlock_apply(tmp_path / "root", deny_read=("/nowhere",))
+    assert len([c for c in libc.calls if c[0] == confined._LL_ADD]) == 2  # root and /dev/null only
+
+
+def test_deny_read_reaches_the_backend_and_is_declared(tmp_path: Path, monkeypatch) -> None:
+    # kills: deny_read accepted but not passed on, not made absolute, or not declared
+    seen: list[dict] = []
+    monkeypatch.setattr(confined, "_backend", lambda: ("fake", lambda root, **kw: seen.append(kw)))
+    assert ConfinedSandbox(tmp_path / "a").confines_reads is False
+    box = ConfinedSandbox(tmp_path / "b", deny_read=["~/x", "rel"])
+    assert box.confines_reads is True
+    box._apply(tmp_path)
+    assert seen == [{"deny_read": (os.path.expanduser("~/x"), os.path.abspath("rel"))}]
+    for bad in ("one-string", [""], [3]):
+        with pytest.raises(ValueError, match="deny_read"):
+            ConfinedSandbox(tmp_path / "c", deny_read=bad)

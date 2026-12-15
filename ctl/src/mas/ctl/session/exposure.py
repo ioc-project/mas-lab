@@ -81,6 +81,7 @@ def make_runtime_handler(
     control_dir: Path | None = None,
     max_conversations: int = MAX_CONVERSATIONS,
     conversation_factory: Callable[[], Any] | None = None,
+    infra: Any | None = None,
 ) -> Any:
     """Queue A2A ``message/send`` onto one runtime per conversation.
 
@@ -104,7 +105,7 @@ def make_runtime_handler(
     from mas.ctl.session.manager import SessionManager
     from mas.runtime.boundary.control.contract import ControlCapability
 
-    manager = SessionManager(checkpoint_store=InMemoryCheckpointStore())
+    manager = SessionManager(checkpoint_store=InMemoryCheckpointStore(), infra=infra)
     mailbox = SessionTurnMailbox(queue=manager.turn_queue)
     user_mailbox = UserMailbox(limit=1000)
     host: ControlDirectoryHost | None = None
@@ -289,6 +290,7 @@ def start_hosted_exposures(
     hosted_agent_ids: Iterable[str],
     manifests: dict[str, dict[str, Any]] | None = None,
     conversation_factories: dict[str, Callable[[], Any]] | None = None,
+    infra: Any | None = None,
 ) -> list[Any]:
     """Bind background listeners for hosted deploy targets. Close the handles.
 
@@ -316,6 +318,7 @@ def start_hosted_exposures(
                     endpoint,
                     blocking=False,
                     conversation_factory=(conversation_factories or {}).get(agent_id),
+                    infra=infra,
                 )
             )
         except Exception:
@@ -353,6 +356,7 @@ def start_materialized_exposures(
         hosted_agent_ids=[entry_id],
         manifests=provided,
         conversation_factories=conversation_factories,
+        infra=getattr(compose, "resolved_infra", None),
     )
 
 
@@ -365,6 +369,7 @@ def expose_agent(
     control_dir: Path | None = None,
     conversation_factory: Callable[[], Any] | None = None,
     loop: AgentLoop | None = None,
+    infra: Any | None = None,
 ) -> Any:
     """Create the ``agent_expose`` plugin and serve this instance.
 
@@ -408,6 +413,7 @@ def expose_agent(
             manifest=manifest,
             control_dir=control_dir,
             conversation_factory=conversation_factory,
+            infra=infra,
         )
     if blocking:
         logger.info(

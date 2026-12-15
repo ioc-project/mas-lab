@@ -1,0 +1,40 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+$schema: "https://json-schema.org/draft-07/schema#"
+$id: "infra/v1#sandbox-spec"
+title: SandboxSpec
+description: >
+  Sandbox kind: where an agent's tool bodies run and what they may touch. ``plugin`` is an installed
+  ``execute_sandbox`` plugin; ``root`` is the folder it works in (default ``sandbox``, relative to the manifest's
+  folder); ``params`` are the plugin's options; ``policy`` points at a policy file and names its format, read by the
+  ``sandbox_policy`` plugin of that ``type`` (``native``, ``srt``, ``oci``). A Flavour's ``bind.sandbox`` links agents to
+  the row. A policy that asks for what the plugin cannot enforce is refused when the session starts, never ignored.
+type: object
+additionalProperties: true
+required: [plugin]
+properties:
+  plugin: { type: string, minLength: 1 }
+  root: { type: string, minLength: 1 }
+  policy:
+    type: object
+    additionalProperties: false
+    required: [type, ref]
+    properties:
+      type: { type: string, minLength: 1, description: "A sandbox_policy plugin: native, srt or oci." }
+      ref: { type: string, minLength: 1, description: "The policy file; a relative path starts at the manifest's folder." }
+  params:
+    description: >
+      The options of the plugin, checked against its own list: ``confined`` takes ``timeout_s``, ``max_memory_bytes``,
+      ``deny_network``, ``deny_signals`` and ``deny_read``; ``workdir`` takes none. Another plugin's options are checked
+      when the session starts.
+    type: object
+    additionalProperties: true
+allOf:
+  - if: { properties: { plugin: { const: confined } }, required: [plugin] }
+    then:
+      properties:
+        params: { $ref: "./execute-sandbox-confined-params.schema.yaml" }
+  - if: { properties: { plugin: { const: workdir } }, required: [plugin] }
+    then:
+      properties:
+        params: { type: object, maxProperties: 0 }

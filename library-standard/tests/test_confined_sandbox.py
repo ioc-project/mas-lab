@@ -11,9 +11,16 @@ import pytest
 from mas.library.standard.plugins.sandbox import confined
 from mas.library.standard.plugins.sandbox.confined import ConfinedSandbox, SandboxTimeout, SandboxUnavailable
 from mas.runtime import hostenv
-from mas.runtime.boundary.sandbox import sandbox_from_spec
+from mas.runtime.boundary.sandbox import sandbox_from_row
 
 needs_backend = pytest.mark.skipif(confined._backend() is None, reason="no OS write-confinement backend here")
+
+
+def test_a_ci_runner_has_a_backend() -> None:
+    """On a GitHub Linux runner Landlock exists; a silent skip of every test below would hide a broken sandbox."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        pytest.skip("only a CI runner is promised a backend")
+    assert confined._backend() is not None, "no confinement backend on this runner; the checks below would all skip"
 
 
 def _write(path: Path) -> None:
@@ -176,8 +183,8 @@ class TestConfined:
         with pytest.raises(RuntimeError, match="Mine"):
             ConfinedSandbox(tmp_path / "root").run(body)
 
-    def test_selectable_through_the_agent_spec(self, tmp_path: Path) -> None:
-        sb = sandbox_from_spec({"plugin": "confined", "root": "box"}, base_dir=tmp_path)
+    def test_selectable_through_a_sandbox_row(self, tmp_path: Path) -> None:
+        sb = sandbox_from_row({"plugin": "confined", "root": "box"}, base_dir=tmp_path)
         assert isinstance(sb, ConfinedSandbox) and sb.confines_writes is True and (tmp_path / "box").is_dir()
 
 
@@ -186,7 +193,7 @@ def test_missing_backend_fails_closed(tmp_path: Path, monkeypatch: pytest.Monkey
     with pytest.raises(SandboxUnavailable, match="will not run unconfined"):
         ConfinedSandbox(tmp_path / "root")
     with pytest.raises(SandboxUnavailable):
-        sandbox_from_spec("confined", base_dir=tmp_path)
+        sandbox_from_row({"plugin": "confined"}, base_dir=tmp_path)
 
 
 def test_backend_that_cannot_apply_never_runs_the_body(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -211,3 +218,35 @@ def test_windows_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert confined._backend() is None
     with pytest.raises(SandboxUnavailable):
         ConfinedSandbox(tmp_path / "root")
+
+
+@needs_backend
+class TestDenyRead:
+    def test_a_denied_path_cannot_be_read_but_root_and_the_rest_can(self, tmp_path: Path) -> None:
+        secret = tmp_path / "secret"
+        secret.mkdir()
+        (secret / "key.txt").write_text("hunter2", encoding="utf-8")
+        (tmp_path / "open.txt").write_text("fine", encoding="utf-8")
+        sb = ConfinedSandbox(tmp_path / "root", deny_read=[str(secret)])
+        (tmp_path / "root" / "mine.txt").write_text("m", encoding="utf-8")
+        assert sb.run(lambda: Path(tmp_path / "open.txt").read_text(encoding="utf-8")) == "fine"
+        assert sb.run(lambda: Path("mine.txt").read_text(encoding="utf-8")) == "m"
+        with pytest.raises(PermissionError):
+            sb.run(lambda: (secret / "key.txt").read_text(encoding="utf-8"))
+        with pytest.raises(PermissionError):
+            sb.run(lambda: os.listdir(secret))
+
+    def test_a_root_under_a_denied_path_stays_readable(self, tmp_path: Path) -> None:
+        sb = ConfinedSandbox(tmp_path / "inner" / "root", deny_read=[str(tmp_path / "inner")])
+        (tmp_path / "inner" / "root" / "f.txt").write_text("ok", encoding="utf-8")
+        assert sb.run(lambda: Path("f.txt").read_text(encoding="utf-8")) == "ok"
+
+
+def test_the_row_passes_the_plugin_its_params(tmp_path: Path) -> None:
+    if confined._backend() is None:
+        pytest.skip("no backend")
+    spec = {"plugin": "confined", "root": "box", "params": {"timeout_s": 2, "deny_read": [str(tmp_path / "s")]}}
+    sb = sandbox_from_row(spec, base_dir=tmp_path)
+    assert sb.confines_reads is True and sb.limits == {"timeout_s": 2.0}
+    with pytest.raises(ValueError, match="does not take"):
+        sandbox_from_row({"plugin": "confined", "params": {"nope": 1}}, base_dir=tmp_path)

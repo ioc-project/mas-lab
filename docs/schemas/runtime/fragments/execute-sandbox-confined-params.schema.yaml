@@ -1,0 +1,27 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+$schema: "https://json-schema.org/draft-07/schema#"
+title: ExecuteSandboxConfinedParams
+# The options of the `confined` execute_sandbox plugin (spec.execute_sandbox.params). Each one is a constructor
+# option of ConfinedSandbox; one that the host cannot enforce is refused when the session starts, never ignored.
+type: object
+additionalProperties: false
+properties:
+  timeout_s:
+    type: number
+    exclusiveMinimum: 0
+    description: Seconds a tool body may run; the child is killed past it and the call gets an error.
+  max_memory_bytes:
+    type: integer
+    minimum: 1
+    description: Address space of the child, in bytes. Linux only; refused on macOS.
+  deny_network:
+    type: boolean
+    description: The kernel refuses every network connection from the body.
+  deny_signals:
+    type: boolean
+    description: The kernel refuses signals to other processes (Landlock ABI 6 on Linux).
+  deny_read:
+    type: array
+    items: { type: string, minLength: 1 }
+    description: Paths the body cannot read (the root stays readable). A relative path starts at the manifest's folder, like root.

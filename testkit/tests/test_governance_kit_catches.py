@@ -311,7 +311,7 @@ MUTANTS = [
 @pytest.mark.parametrize("cls", [Gate, Counts])
 def test_correct_plugin_passes(cls: type) -> None:
     got = {i: verdict(cls, i) for i in INVARIANTS}
-    assert got == {**dict.fromkeys(INVARIANTS, "ok"), "GV-06": "skip"}
+    assert got == {**dict.fromkeys(INVARIANTS, "ok"), "GV-06": "skip", "GV-19": "skip", "GV-20": "skip"}
 
 
 def test_a_plugin_with_no_ceiling_skips_the_ceiling_checks() -> None:
@@ -337,7 +337,9 @@ def test_mutant_is_caught(cls: type, inv_id: str) -> None:
 
 
 def test_every_invariant_has_a_mutant() -> None:
-    assert {i for _, i in MUTANTS} | {"GV-18"} == set(INVARIANTS)
+    # GV-18 is judged on the kernel's chain and GV-19, GV-20 on a plugin's limits: they have mutants in
+    # test_governance_limits_kit_catches.py and test_a_chain_that_refuses_when_empty_is_caught
+    assert {i for _, i in MUTANTS} | {"GV-18", "GV-19", "GV-20"} == set(INVARIANTS)
 
 
 def test_a_chain_that_refuses_when_empty_is_caught(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -393,5 +395,5 @@ CEILING_OF = {"budget": lambda cls: lambda n: cls(max_llm_calls=n, max_tool_call
 def test_a_registered_plugin_that_takes_a_ceiling_holds_it(name: str) -> None:
     cls = get_registry().resolve_by_type("governance", name).load_class()
     params = REGISTERED_PARAMS.get(name, {})
-    rows = run_invariants(GovernanceSubject(lambda: cls(**params), name, CEILING_OF[name](cls)))
+    rows = run_invariants(GovernanceSubject(lambda **kw: cls(**{**params, **kw}), name, CEILING_OF[name](cls)))
     assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []

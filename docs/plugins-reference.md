@@ -265,6 +265,14 @@ practical examples.
 | --------------------- | ----------------------------------------------------- | ------------------ |
 | `CopyDirRelatedState` | `mas.library.standard.plugins.related_state.copy_dir` | `library-standard` |
 
+### Sandbox_Policy
+
+| Class          | Full module path                              | Library            |
+| -------------- | --------------------------------------------- | ------------------ |
+| `NativePolicy` | `mas.library.standard.plugins.sandbox.policy` | `library-standard` |
+| `OciPolicy`    | `mas.library.standard.plugins.sandbox.policy` | `library-standard` |
+| `SrtPolicy`    | `mas.library.standard.plugins.sandbox.policy` | `library-standard` |
+
 ### Secret_Store
 
 | Class             | Full module path                                  | Library            |
@@ -508,6 +516,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `MistralLLMProvider`                    | layer                | `library-standard`  |
 | `ModeratedRoundsPlugin`                 | design_pattern       | `library-standard`  |
 | `NativeObservabilityPlugin`             | observability        | `library-standard`  |
+| `NativePolicy`                          | sandbox_policy       | `library-standard`  |
 | `NativeSkillPlugin`                     | skill_impl           | `library-skills`    |
 | `Neo4jDumpStep`                         | step                 | `library-kg`        |
 | `Neo4jKGCodec`                          | codec                | `library-kg`        |
@@ -517,6 +526,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `NormalizeOtelStep`                     | step                 | `library-kg`        |
 | `NoUndeclaredPeerPlugin`                | governance           | `library-standard`  |
 | `NoUndeclaredToolPlugin`                | governance           | `library-standard`  |
+| `OciPolicy`                             | sandbox_policy       | `library-standard`  |
 | `OnDelegation`                          | receive_api          | `library-standard`  |
 | `OpenAILLMProvider`                     | llm_provider         | `library-standard`  |
 | `OpenAILLMProvider`                     | layer                | `library-standard`  |
@@ -557,6 +567,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `SlidingWindowConversation`             | context_manager      | `library-standard`  |
 | `SlimAgentComm`                         | layer                | `library-ioa`       |
 | `SlimTransportClassifier`               | transport_classifier | `library-ioa`       |
+| `SrtPolicy`                             | sandbox_policy       | `library-standard`  |
 | `StackAgentComm`                        | agent_comm           | `library-standard`  |
 | `StackConversation`                     | context_manager      | `library-standard`  |
 | `Star`                                  | topology             | `library-standard`  |

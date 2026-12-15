@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import click
-
 from mas.ctl.registry.catalog import list_runtime_ids
 
 

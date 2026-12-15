@@ -68,9 +68,6 @@ def parse_agent_spec(
     gov_raw = spec.get("governance")
     obs_raw = spec.get("observability")
     parse_checkpoint_policy(spec.get("checkpoint"))
-    from mas.runtime.boundary.sandbox import parse_sandbox_spec
-
-    parse_sandbox_spec(spec.get("execute_sandbox"))
     gov_binding: GovernanceBinding = parse_gov_spec(gov_raw)
     pattern_plugin_id = _resolve_pattern_plugin_id(spec)
 

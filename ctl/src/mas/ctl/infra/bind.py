@@ -96,7 +96,7 @@ def bound_chains(flavour_spec: dict[str, Any] | None) -> tuple[list[str], list[s
         return [], list(DEFAULT_USAGE), {}
     if not isinstance(bind, dict):
         raise BindError("Flavour bind must be a map")
-    unknown = sorted(set(bind) - {"agent_comm", "agents", "usage", "events", "llm", "tools"})
+    unknown = sorted(set(bind) - {"agent_comm", "agents", "usage", "events", "llm", "tools", "sandbox"})
     if unknown:
         raise BindError(f"Flavour bind: unknown keys {unknown}")
     default = _row_names(bind["agent_comm"], "bind.agent_comm") if bind.get("agent_comm") is not None else []
@@ -117,10 +117,12 @@ def bound_chains(flavour_spec: dict[str, Any] | None) -> tuple[list[str], list[s
                 "params",
                 "llm",
                 "tools",
+                "sandbox",
             }
         ):
             raise BindError(
-                f"Flavour {where} takes agent_comm (a list of Application row names), usage, params, llm and tools"
+                f"Flavour {where} takes agent_comm (a list of Application row names), usage, params, llm, tools "
+                "and sandbox"
             )
         params = entry.get("params") or {}
         if not isinstance(params, dict) or not all(isinstance(value, dict) for value in params.values()):
@@ -456,6 +458,17 @@ def _refuse_shared_bottoms(agent_chains: dict[str, list[dict[str, Any]]]) -> Non
         bottoms[bottom] = chain[0]["chain"]
 
 
+def _sandbox_row(raw: Any, sandboxes: dict[str, dict[str, Any]], where: str) -> str:
+    """The name of the ``Sandbox`` infra row a Flavour ``bind.sandbox`` entry names, or ``""`` when it names none."""
+    if raw is None:
+        return ""
+    if not isinstance(raw, str) or not raw.strip():
+        raise BindError(f"Flavour {where} is the name of a Sandbox infra row, got {raw!r}")
+    if raw not in sandboxes:
+        raise BindError(f"Flavour {where} names {raw!r}, which is no Sandbox row")
+    return raw
+
+
 def bind_flavour(
     resolved: ResolvedInfra, flavour_spec: dict[str, Any] | None, *, agent_ids: list[str] | None = None
 ) -> ResolvedInfra:
@@ -540,7 +553,16 @@ def bind_flavour(
             agent_llm[agent_id] = llm
         if tools:
             agent_tools[agent_id] = tools
+    sandboxes = dict(resolved.sandboxes or {})
+    default_sandbox = _sandbox_row(bind_map.get("sandbox"), sandboxes, "bind.sandbox")
+    agent_sandbox: dict[str, str] = {}
+    for agent_id in known:
+        raw_entry = bind_agents.get(agent_id) if isinstance(bind_agents.get(agent_id), dict) else {}
+        own = _sandbox_row(raw_entry.get("sandbox"), sandboxes, f"bind.agents.{agent_id}.sandbox")
+        if own or default_sandbox:
+            agent_sandbox[agent_id] = own or default_sandbox
     updates: dict[str, Any] = {
+        "agent_sandbox": agent_sandbox,
         "applications": rows,
         "agent_chains": agent_chains,
         "agent_usage": agent_usage,

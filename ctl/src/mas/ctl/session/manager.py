@@ -24,18 +24,23 @@ from mas.runtime.spec.gov import parse_gov_spec
 SessionFactory = Callable[[dict[str, Any], str], tuple[Any, Any]]
 
 
-def _sandbox_of(manifest_content: dict[str, Any], base_dir: Path | None = None) -> Any | None:
-    """The execute sandbox the agent spec selects (``spec.execute_sandbox``), or ``None`` when it names none.
+def _sandbox_of(manifest_content: dict[str, Any], infra: Any | None, base_dir: Path | None = None) -> Any | None:
+    """The execute sandbox the deployment binds to this agent (a ``Sandbox`` infra row named by the Flavour's
+    ``bind.sandbox``), or ``None`` when it binds none: tool bodies then run in the lab process, as before.
 
-    A relative ``root`` (and the default ``sandbox``) is taken from *base_dir*, so the same spec gives the same
-    root from any working directory.
+    A relative ``root`` (and the default ``sandbox``), a relative ``deny_read`` path and a relative policy file are
+    taken from *base_dir*, so the same row gives the same sandbox from any working directory.
     """
-    from mas.runtime.boundary.sandbox import sandbox_from_spec
-
-    spec = (manifest_content or {}).get("spec") or {}
-    if not isinstance(spec, dict):
+    bound = getattr(infra, "agent_sandbox", None) or {}
+    if not bound:
         return None
-    return sandbox_from_spec(spec.get("execute_sandbox"), base_dir=base_dir)
+    from mas.ctl.session.manifest_config import agent_id_from_manifest
+    from mas.runtime.boundary.sandbox import sandbox_from_row
+
+    name = bound.get(agent_id_from_manifest(manifest_content) or "")
+    if not name:
+        return None
+    return sandbox_from_row(infra.sandboxes[name], base_dir=base_dir, where=f"Sandbox {name}")
 
 
 @dataclass
@@ -49,9 +54,11 @@ class SessionManager:
     snapshot_tree: SnapshotTree = field(default_factory=SnapshotTree)
     spec_log: SpecRevisionLog = field(default_factory=lambda: SpecRevisionLog({"overrides": _apply_overrides}))
     control_events: list[ControlEvent] = field(default_factory=list)
-    # Where a relative ``execute_sandbox`` root starts: the manifest's or lab's directory. None: the lab root
+    # Where a relative ``Sandbox`` row root starts: the manifest's or lab's directory. None: the lab root
     # found from the working directory when first needed, else that directory. Resolved once.
     base_dir: Path | None = None
+    # The deployment's resolved and bound infra: where the ``Sandbox`` rows and the agents bound to them are.
+    infra: Any | None = None
 
     def _sandbox_base(self) -> Path:
         if self.base_dir is None:
@@ -85,7 +92,7 @@ class SessionManager:
                 parse_gov_spec((manifest_content.get("spec") or {}).get("governance")).backtrack or {}
             ),
         )
-        session.execute_sandbox = _sandbox_of(manifest_content, self._sandbox_base())
+        session.execute_sandbox = _sandbox_of(manifest_content, self.infra, self._sandbox_base())
         session.snapshot_tree = self.snapshot_tree
         session.spec_log = self.spec_log
         rev = self.spec_log.materialize(resolved_id, manifest_content)
@@ -245,7 +252,7 @@ class SessionManager:
                 parse_gov_spec((manifest_content.get("spec") or {}).get("governance")).backtrack or {}
             ),
         )
-        session.execute_sandbox = _sandbox_of(manifest_content, self._sandbox_base())
+        session.execute_sandbox = _sandbox_of(manifest_content, self.infra, self._sandbox_base())
         # The maps decode and apply before the kernel loads and before the session is registered: a corrupt
         # checkpoint raises here, the instance built for it is stopped, and nothing is left in ``self.sessions``.
         try:
