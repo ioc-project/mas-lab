@@ -341,3 +341,41 @@ def test_normalize_usage_maps_every_wire_spelling_and_keeps_the_original_keys() 
     assert "input_tokens_details" in out
     out = normalize_usage({"cache_read_input_tokens": 0, "cache_creation_input_tokens": 7})
     assert out["cached_tokens"] == 0 and out["cache_write_tokens"] == 7
+
+
+def _data(monkeypatch: pytest.MonkeyPatch, tmp_path: Any, models: dict[str, Any]) -> None:
+    from mas.runtime.engine import llm_model_data
+
+    path = tmp_path / "data.json"
+    path.write_text(json.dumps({"metadata": {"version": "t"}, "spec": {"models": models}}), encoding="utf-8")
+    data = llm_model_data.load_model_data(path)
+    monkeypatch.setattr(llm_model_data, "default_model_data", lambda: data)
+
+
+def test_a_model_the_catalog_does_not_list_follows_the_model_data(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    from mas.library.standard.plugins.llm.http_protocol import cache_breakpoints
+
+    _data(
+        monkeypatch,
+        tmp_path,
+        {
+            "marked-model": {"caching": True, "mode": "explicit"},
+            "self-caching-model": {"caching": True, "mode": "automatic"},
+            "no-cache-model": {"caching": False},
+            "price-only-model": {"price": {"read": 1.0}},
+        },
+    )
+    marks = {name: cache_breakpoints(None, name, default_unknown=False) for name in _DATA_MODELS}
+    assert marks["marked-model"] == (True, True, 2)  # the caller marks the prefix: even where unknown models get none
+    assert marks["self-caching-model"] == (False, False, 0)  # the provider caches by itself
+    assert marks["no-cache-model"] == (False, False, 0)
+    assert marks["price-only-model"] == (False, False, 0)  # no mode: the old rule, default_unknown=False
+    assert cache_breakpoints(None, "price-only-model") == (True, True, 2)  # and default_unknown=True
+    assert cache_breakpoints(None, "not-in-the-data", default_unknown=False) == (False, False, 0)
+    # a setting the spec writes is applied whatever the data says
+    assert cache_breakpoints({"prompt_cache_breakpoints": {"system": True}}, "self-caching-model") == (True, False, 0)
+
+
+_DATA_MODELS = ("marked-model", "self-caching-model", "no-cache-model", "price-only-model")

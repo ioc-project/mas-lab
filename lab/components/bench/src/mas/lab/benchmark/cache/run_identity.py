@@ -8,6 +8,7 @@ overlay field, a plugin's code or a skill's text runs again instead of replaying
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import importlib.util
 import logging
@@ -57,6 +58,44 @@ def compiled_manifest(
     if compiled.mas is not None:
         return {"mas": compiled.mas, "agents": compiled.agents}
     return None
+
+
+def _agent_docs(compiled: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """The compiled agent documents of ``compiled`` by id: the one agent, or each agent of a MAS."""
+    if not compiled:
+        return {}
+    if isinstance(compiled.get("agent"), dict):
+        return {"agent": compiled["agent"]}
+    return {str(aid): doc for aid, doc in (compiled.get("agents") or {}).items() if isinstance(doc, dict)}
+
+
+def model_data_of(compiled: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """The ``model_data`` records of a compiled manifest, as ``{agent: {model row id: record}}``.
+
+    What a run decided its cache markers on (written by ``mas-ctl compile``). A run records it in its ``run.json``."""
+    found: dict[str, dict[str, Any]] = {}
+    for aid, doc in _agent_docs(compiled).items():
+        rows = {
+            str(row.get("id") or row.get("model") or index): row["model_data"]
+            for index, row in enumerate((doc.get("spec") or {}).get("models") or [])
+            if isinstance(row, dict) and row.get("model_data")
+        }
+        if rows:
+            found[aid] = rows
+    return found
+
+
+def without_model_data(compiled: dict[str, Any] | None) -> dict[str, Any] | None:
+    """``compiled`` with the ``model_data`` records left out: they decide cost and latency, never an answer, so a
+    refreshed data file must not change the run hash (it would drop every cached trace)."""
+    if not compiled:
+        return compiled
+    out = copy.deepcopy(compiled)
+    for doc in _agent_docs(out).values():
+        for row in (doc.get("spec") or {}).get("models") or []:
+            if isinstance(row, dict):
+                row.pop("model_data", None)
+    return out
 
 
 def agent_dirs(manifest: Path, compiled: dict[str, Any] | None) -> list[Path]:

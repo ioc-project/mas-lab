@@ -95,3 +95,29 @@ def test_a_compiled_field_an_override_and_the_seed_are_in_the_hash(tmp_path: Pat
     assert _runs(lab, tmp_path, monkeypatch) == 1
     assert _runs(lab, tmp_path, monkeypatch) == 0
     assert len(_entries(tmp_path)) == 4
+
+
+def test_the_model_data_is_recorded_per_run_and_never_changes_the_hash(tmp_path: Path) -> None:
+    import json
+
+    from mas.lab.benchmark.cache.run_identity import model_data_of, without_model_data
+    from mas.lab.benchmark.cache.trace_store import run_identity, write_cache_inputs
+
+    record = {"data_version": "2026.12.15", "mode": "explicit", "decided_by": "model data"}
+    row = {"id": "main", "model": "claude-x", "model_data": record}
+    compiled = {"mas": {"spec": {}}, "agents": {"a": {"spec": {"models": [row]}}, "b": {"spec": {"models": []}}}}
+    assert model_data_of(compiled) == {"a": {"main": record}}
+    assert model_data_of({"agent": {"spec": {"models": [row]}}}) == {"agent": {"main": record}}
+    assert model_data_of(None) == {}
+
+    newer = json.loads(json.dumps(compiled))
+    newer["agents"]["a"]["spec"]["models"][0]["model_data"] = {**record, "data_version": "2027.01.01"}
+    assert run_identity(compiled=without_model_data(compiled)) == run_identity(compiled=without_model_data(newer))
+    assert without_model_data(compiled)["agents"]["a"]["spec"]["models"] == [{"id": "main", "model": "claude-x"}]
+    assert compiled["agents"]["a"]["spec"]["models"][0]["model_data"] == record  # the input is not changed
+    assert without_model_data(None) is None
+
+    write_cache_inputs(tmp_path, "h", {"inputs": {"user": "hi"}}, 0, 0, {}, model_data=model_data_of(compiled))
+    assert json.loads((tmp_path / "run.json").read_text())["model_data"] == {"a": {"main": record}}
+    write_cache_inputs(tmp_path, "h", {"inputs": {"user": "hi"}}, 0, 0, {})
+    assert "model_data" not in json.loads((tmp_path / "run.json").read_text())

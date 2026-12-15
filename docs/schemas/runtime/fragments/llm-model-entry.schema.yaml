@@ -28,6 +28,35 @@ properties:
       LLM wire-protocol plugin (openai, anthropic, gemini, azure, bedrock,
       vertex, groq, …). Same role as infra ToolServerRegistry protocol for
       remote tools. Not cache.
+  model_data:
+    type: object
+    additionalProperties: false
+    description: >
+      Written by `mas-ctl compile`; not meant to be written by hand. The prompt-cache facts of this model, the
+      version of the model data they came from, and the default cache markers decided on them. A run takes
+      `prompt_cache_breakpoints` from here (a value on the row itself wins), so the compiled spec is what ran
+      and a newer model data file does not change it.
+    properties:
+      data_version:
+        type: string
+        description: The version of the model data the facts came from.
+      caching:
+        type: boolean
+        description: Whether the model supports prompt caching, when a source says.
+      mode:
+        type: string
+        enum: [explicit, automatic]
+        description: "explicit: the caller marks the prefix. automatic: the provider caches it."
+      min_tokens:
+        type: integer
+        description: The shortest prefix the provider caches.
+      prompt_cache_breakpoints:
+        $ref: "./llm-sampling.schema.yaml#/properties/prompt_cache_breakpoints"
+      decided_by:
+        type: string
+        description: >
+          Which source decided the markers: the model catalog, the model data, your own value on the row, or
+          the protocol default when no source knows the model (then `prompt_cache_breakpoints` is absent).
   extra:
     type: object
     additionalProperties: true

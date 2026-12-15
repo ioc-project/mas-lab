@@ -451,8 +451,11 @@ def write_cache_inputs(
     *,
     mas: Optional[dict] = None,
     model_seed: Optional[int] = None,
+    model_data: Optional[dict] = None,
 ) -> None:
     """Write what was run into the cache entry a live run builds (``run.json``, ``inputs.json``).
+
+    ``model_data`` is what the run decided its cache markers on, per agent and model row (``model_data_of``).
 
     Static: the same for every experiment that reuses the entry (the inputs, the model, the seed, the
     MAS app, manifest and overlay, and the MAS Lab version that built it, see
@@ -477,6 +480,8 @@ def write_cache_inputs(
     }
     if mas:
         prov["mas"] = {k: v for k, v in mas.items() if v}
+    if model_data:
+        prov["model_data"] = model_data
     global_run_dir.mkdir(parents=True, exist_ok=True)
     (global_run_dir / "run.json").write_text(json.dumps(prov, indent=2))
     (global_run_dir / "inputs.json").write_text(json.dumps(run_input, indent=2, sort_keys=True))

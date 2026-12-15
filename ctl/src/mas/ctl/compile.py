@@ -172,7 +172,8 @@ def _fill_model_limits(spec: dict[str, Any], infra: Any) -> None:
     the infra ``generation`` block, then the model catalog, then the defaults. ``context_window`` is written only
     when known (a catalog or infra value), never the 128,000-token guess; an output-token cap only when something
     sets one. A row with ``model: any`` is left alone: the model is chosen later. The environment is not read, so
-    a file never carries a value from the shell that compiled it.
+    a file never carries a value from the shell that compiled it. Each row also gets ``model_data``: the prompt-cache
+    facts and the cache-marker decision the run takes for that model, so they are read here and not searched for.
     """
     from mas.ctl.session.engine_factory import UnresolvedModelError, resolve_model_name
     from mas.runtime.engine.llm_output_limits import resolve_output_limits
@@ -210,6 +211,9 @@ def _fill_model_limits(spec: dict[str, Any], infra: Any) -> None:
                 {"spec": {**spec, "models": [{**row, "model": name}]}}, "temperature", DEFAULT_TEMPERATURE, model=name
             ),
         )
+        from mas.runtime.engine.llm_model_data import cache_record
+
+        row.setdefault("model_data", cache_record(name, row.get("prompt_cache_breakpoints")))
         policy = limits.truncation
         plain = (policy.factor, policy.max_tokens, policy.retries) == (2.0, None, 1)
         row.setdefault(

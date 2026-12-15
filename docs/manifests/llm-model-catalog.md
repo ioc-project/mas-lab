@@ -40,6 +40,56 @@ Refresh curated numbers and modalities with `python scripts/sync_model_catalog.p
 The tool writes only `context_window`, `max_output_tokens`, `modalities`, and `pricing`. It never touches aliases, apis, defaults, settings, `thinking_mode`, or `max_thinking_tokens`.
 A sync unions `modalities` with the list already on the row, so a curated token such as `pdf` stays when models.dev omits it. An empty incoming list does not write `modalities` onto a row that omitted the field.
 
+## Model data: prompt-cache facts for many models
+
+The curated catalog lists a few dozen models. `runtime/src/mas/runtime/spec/llm-model-data.json` covers about 2,500 and says only one thing: how each model caches a prompt. It is shipped inside `mas-runtime`, not a separate package.
+
+For each model it holds, when a source says so:
+
+| Field | Meaning |
+| --- | --- |
+| `caching` | The provider supports prompt caching for this model. |
+| `mode` | `explicit`: the caller marks where the cached prefix ends (a marker in the request). `automatic`: the provider caches a long enough shared prefix by itself. |
+| `min_tokens` | The shortest prefix the provider will cache. |
+| `price` | Cache `read`, `write` and `write_1h` price, USD per million tokens. |
+
+It merges three sources, and for each field the first one that has it wins:
+
+1. **Our facts**, `llm-model-facts.yaml`: how each provider caches (for example `anthropic` and `bedrock` are `explicit`, `openai` and `azure` are `automatic`). Add a row there when you know a fact and can name where it is written. A provider you leave out has no `mode`.
+2. **LiteLLM**: `supports_prompt_caching`, the breakpoint flags (a flagged model is `explicit` whatever its provider says), `prompt_cache_min_tokens` and the cache prices.
+3. **models.dev**: cache prices for a model LiteLLM does not list.
+
+A cache price does not prove a mode: some `automatic` models also carry a write price in LiteLLM.
+
+Refresh the file with `python scripts/sync_model_data.py` (`--check` exits 1 when it would change; `--from-litellm` and `--from-modelsdev` read saved copies). The file records each source's `sha256` and a date version (`2026.12.15`); a run that changes nothing keeps the file. The runtime never fetches either source. The `Model data` workflow (weekly, and by hand from the Actions tab) runs it and opens one pull request, `automation/model-data`, when the file changes; nothing merges without a review.
+
+The data changes one default. A model the curated catalog does not list gets the default cache markers only where the data says `explicit`; where it says `automatic` or no caching it gets none. A model in neither gets the protocol default, as before. A `prompt_cache_breakpoints` value in the spec always applies. See [LLM prompt cache](llm-prompt-cache.md#catalog-gating).
+
+### The facts a run decided on
+
+`mas-ctl compile` writes, under each model row that names a model, a `model_data` record: the facts of that model, the version of the data they came from, and the default cache markers decided on them.
+
+```yaml
+models:
+  - id: main
+    model: us.anthropic.claude-sonnet-4-5-20250929-v1:0
+    model_data:
+      data_version: 2026.12.15
+      caching: true
+      mode: explicit
+      min_tokens: 1024
+      prompt_cache_breakpoints: {system: true, tools: true, messages: 2}
+      decided_by: model data
+```
+
+`decided_by` names the source: `model catalog`, `model data`, `spec.models[].prompt_cache_breakpoints` (your own value, which then is not copied into the record), or `protocol default` when no source knows the model (then `prompt_cache_breakpoints` is left out and the protocol's own default applies).
+
+**A run takes the markers from this record**, not from the data file. The compiled spec is what ran: a newer data file, installed after you compiled, changes nothing for that spec. A `prompt_cache_breakpoints` value on the row itself still wins. The record is never sent to a provider, and `prompt_cache_breakpoints` is not a wire field for any protocol (each protocol places its own markers from it).
+
+A lab run also writes the records into its `run.json` as `model_data`, per agent and model row, so a run folder says which data the run used. They are left out of the run hash: caching changes cost and latency, never an answer, so a refreshed data file does not drop the cached traces.
+
+A row with `model: any` has no record until a model is chosen; a compile that names the model gets it.
+
 Other pointers (not in-process libraries):
 
 | Source | URL | Reuse |

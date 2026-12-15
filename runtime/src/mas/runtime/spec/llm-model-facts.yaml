@@ -1,0 +1,51 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+apiVersion: mas/v1
+kind: LlmModelFacts
+metadata:
+  name: prompt-cache
+  description: >
+    What neither LiteLLM nor models.dev says, written by us: how each provider caches a prompt. It is merged into
+    `llm-model-data.json` by `scripts/sync_model_data.py` and wins over both sources. Add a row when you know a fact
+    and can name where it is written; leave a provider out when you do not.
+
+spec:
+  prompt_cache:
+    # explicit: the caller marks where the cached prefix ends (a marker in the request).
+    # automatic: the provider caches a long enough shared prefix by itself.
+    # Keys are the `litellm_provider` names of the LiteLLM table.
+    providers:
+      anthropic:
+        mode: explicit
+        source: docs/manifests/llm-prompt-cache.md (cache_control on a content block)
+      vertex_ai-anthropic_models:
+        mode: explicit
+        source: docs/manifests/llm-prompt-cache.md (Claude on Vertex takes cache_control)
+      bedrock:
+        mode: explicit
+        source: docs/manifests/llm-prompt-cache.md (cachePoint block)
+      bedrock_converse:
+        mode: explicit
+        source: docs/manifests/llm-prompt-cache.md (cachePoint block)
+      openai:
+        mode: automatic
+        source: docs/manifests/llm-prompt-cache.md (prompt_cache_key and prompt_cache_retention only)
+      azure:
+        mode: automatic
+        source: docs/manifests/llm-prompt-cache.md (same wire as openai)
+      azure_ai:
+        mode: automatic
+        source: docs/manifests/llm-prompt-cache.md (same wire as openai)
+      gemini:
+        mode: automatic
+        source: docs/manifests/llm-prompt-cache.md (implicit caching; a cachedContents name is explicit)
+      vertex_ai:
+        mode: automatic
+        source: docs/manifests/llm-prompt-cache.md (implicit caching; a cachedContents name is explicit)
+      vertex_ai-language-models:
+        mode: automatic
+        source: docs/manifests/llm-prompt-cache.md (implicit caching; a cachedContents name is explicit)
+    # A LiteLLM breakpoint flag on a model makes it explicit whatever its provider says.
+    breakpoint_flags:
+      - supports_prompt_cache_breakpoint
+      - supports_openai_prompt_cache_breakpoint
