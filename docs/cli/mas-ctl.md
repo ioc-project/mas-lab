@@ -183,7 +183,7 @@ mas-ctl chat agent.yaml -i -o overlays/tools.yaml --trace
 | `--override PATH=VALUE` | none | Schema-backed session-tree patch. Applies last. |
 | `--connect NAME=URI` | none | Shortcut for infra `usage: connect` rows. Expands to `--override infra:…`. `--bind` is the hidden old name. |
 | `--pattern ID` | manifest | Design-pattern plugin id. |
-| `--flavour NAME\|PATH` | omitted (`local`) | Flavour: bundled name `local` or `prod`, or a Flavour YAML path. |
+| `--flavour NAME\|PATH` | omitted (`local`) | Flavour: bundled name `local`, `prod` or `prod-hardened`, or a Flavour YAML path. |
 | `--control REF[@SELECTOR]` | none | Attach a `kind: Control` file to the session (repeatable). `SELECTOR` is `$all`, `$entry`, agent or group ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`). See [control.md](../manifests/control.md). |
 | `--events-sink ROW` | none | Send events to this infra Application row (adds it to `bind.events`). |
 | `--infra-ref REF` | workspace or user | Infra bundle. Repeatable. Wins over `config.yaml`. Deployed A2A endpoints for this agent bind in-process for interrogation. |
@@ -299,7 +299,7 @@ mas-ctl run-mas mas.yaml -q "Plan a trip from Celestia to Verdantia" --trace
 | `--override PATH=VALUE` | none | Schema-backed MAS, infra, or flavour patch. Applies last. |
 | `--connect NAME=URI` | none | Shortcut for infra `usage: connect` rows. Expands to `--override infra:…`. `--bind` is the hidden old name. |
 | `-d` / `--deployment PATH` | workspace `mas_ctl.deployment` | Deployment manifest. |
-| `--flavour NAME\|PATH` | omitted (`local`) | Flavour: bundled name `local` or `prod`, or a Flavour YAML path. |
+| `--flavour NAME\|PATH` | omitted (`local`) | Flavour: bundled name `local`, `prod` or `prod-hardened`, or a Flavour YAML path. |
 | `--control REF[@SELECTOR]` | none | Attach a `kind: Control` file to the session (repeatable). `SELECTOR` is `$all`, `$entry`, agent or group ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`). See [control.md](../manifests/control.md). |
 | `--events-sink ROW` | none | Send events to this infra Application row (adds it to `bind.events`). |
 | `--infra-ref REF` | none | Infra bundle. Repeatable. |
@@ -338,7 +338,7 @@ mas-ctl serve agent.yaml --listen "qa-agent=a2a://127.0.0.1:9006"
 | `--listen NAME=a2a://HOST:PORT` | none | Shortcut for the agent's own Application endpoint with `usage: listen`. Expands to `--override infra:…`. |
 | `--infra-ref REF` | workspace or user | Infra bundle. It must include the agent's deployed Application endpoint. |
 | `--cache-read-only` | off | Exclusive replay (see `chat`): answer from the cache only, no API key needed. |
-| `--flavour NAME\|PATH` | omitted (`local`) | Flavour: bundled name `local` or `prod`, or a Flavour YAML path. |
+| `--flavour NAME\|PATH` | omitted (`local`) | Flavour: bundled name `local`, `prod` or `prod-hardened`, or a Flavour YAML path. |
 | `--control REF[@SELECTOR]` | none | Attach a `kind: Control` file to the session (repeatable). `SELECTOR` is `$all`, `$entry`, agent or group ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`). See [control.md](../manifests/control.md). |
 | `--events-sink ROW` | none | Send events to this infra Application row (adds it to `bind.events`). |
 | `--events` / `--no-events` | native on when none selected | `--no-events` turns recording off. `--events` does not replace the plugin set. |
@@ -361,7 +361,7 @@ mas-ctl serve agent.yaml --listen "qa-agent=a2a://127.0.0.1:9006"
 | `--override PATH=VALUE` | none | Schema-backed session-tree patch. Applies last. |
 | `--connect NAME=URI` | none | Shortcut for infra `usage: connect` rows. Expands to `--override infra:…`. `--bind` is the hidden old name. |
 | `--pattern ID` | manifest | Design-pattern plugin id. |
-| `--flavour NAME\|PATH` | omitted (`local`) | Flavour: bundled name `local` or `prod`, or a Flavour YAML path. |
+| `--flavour NAME\|PATH` | omitted (`local`) | Flavour: bundled name `local`, `prod` or `prod-hardened`, or a Flavour YAML path. |
 | `--control REF[@SELECTOR]` | none | Attach a `kind: Control` file to the session (repeatable). `SELECTOR` is `$all`, `$entry`, agent or group ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`). See [control.md](../manifests/control.md). |
 | `--events-sink ROW` | none | Send events to this infra Application row (adds it to `bind.events`). |
 | `--single-turn` | off | Exit after the first reply. |
@@ -378,17 +378,15 @@ mas-ctl serve agent.yaml --listen "qa-agent=a2a://127.0.0.1:9006"
 
 | Command | Purpose | Typical flags |
 | --- | --- | --- |
-| `mas-ctl validate PATH …` | Schema-check manifests. | `-k/--kind`, `--strict/--no-strict`, `--no-validate`, `--resolve-refs/--no-resolve-refs`, `-o/--overlay`, `--profile default\|production` |
+| `mas-ctl validate PATH …` | Schema-check manifests. | `-k/--kind`, `--strict/--no-strict`, `--no-validate`, `--resolve-refs/--no-resolve-refs`, `-o/--overlay` |
 | `mas-ctl identity list [MANIFEST]` | List the `Identity` records, their scheme, the names of their secret params, and which agents use them. Never a value. See [Identity](#identity). | `--flavour`, `--infra-ref`, `--override`, `--middleware`, `--control`, `--json` |
 | `mas-ctl identity check [MANIFEST]` | Preflight: schemes installed, params valid, secrets set, gate requirements well formed and readable. Exit 1 with each problem and its fix. | as `list`, plus `--require-gate` |
 | `mas-ctl identity describe RECORD [MANIFEST]` | Print the `facts` of the public view of each identity of the record's wallet, as the agent's own tools show them (no attestation, no advertisement, never a proof). | as `list` |
-| `mas-ctl hardening list` | List the named hardening checks with severity, rationale and fix. See [hardening.md](../references/hardening.md). | `--json` |
-| `mas-ctl hardening check MANIFEST` | Run the hardening checks over an Agent or MAS as a session resolves it. Default posture is advisory (exit 0); `production` exits 1 on a failed check. | `--profile`, `--flavour`, `--infra-ref`, `--runtime-ref`, `--override`, `--middleware`, `--control`, `--json` |
 | `mas-ctl schemas` | List registered schema kinds. | none |
 | `mas-ctl compile MANIFEST` | Print the resolved Agent or MAS spec after overlays and defaults. See [compile.md](compile.md). | `-o/--overlay`, `--control`, `--flavour`, `--override`, `-O/--output`, `--layout auto\|tree\|bundle`, `--no-defaults`, `--no-validate`, `--no-header` |
 | `mas-ctl compose MANIFEST` | Print the effective bind and placement plan. | `-d/--deployment`, `-o/--overlay`, `--override`, `--connect`, `--infra-ref`, `--runtime-ref`, `--kernel`, `-O/--output`, `--no-validate` |
 | `mas-ctl plan MANIFEST` | Print the placement plan only. | `-d/--deployment`, `--kernel`, `--no-validate` |
-| `mas-ctl flavour list` | List flavour manifests from installed libraries. Deprecated: it prints a warning on stderr; pass `--flavour PATH`, or a bundled name (`local`, `prod`). | none |
+| `mas-ctl flavour list` | List flavour manifests from installed libraries. Deprecated: it prints a warning on stderr; pass `--flavour PATH`, or a bundled name (`local`, `prod`, `prod-hardened`). | none |
 | `mas-ctl infra list` | List installed infra refs. Alias: `mas-ctl list-bundles`. | `-v`, `--type KIND` |
 | `mas-ctl infra show REF` | Print one catalog ref: connection and/or pipeline (with params). | `--connections`, `--pipeline`, `--json` |
 | `mas-ctl infra resolved [MANIFEST]` | Print the pipeline a session wraps (same wrap as chat / run-mas). | `--infra-ref`, `--runtime-ref`, `--override`, `--middleware`, `--flavour`, `--control`, `--type llm\|tool\|agents`, `--connections`, `--pipeline`, `--json` |

@@ -146,8 +146,7 @@ def collect_identity_issues(data: dict[str, Any], kind: str | None) -> list:
             issues.append(
                 ValidationIssue(
                     "error",
-                    "events_to_otel service_name is not MAS identity; set app_name "
-                    "or stamp app_name on the events",
+                    "events_to_otel service_name is not MAS identity; set app_name or stamp app_name on the events",
                     path=f"{path}.service_name",
                 )
             )

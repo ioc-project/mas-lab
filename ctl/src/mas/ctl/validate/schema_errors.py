@@ -13,12 +13,8 @@ _UNKNOWN_PROPERTY_RE = re.compile(
     r"^(?P<fields>(?:'[^']+'(?:,\s*)?)+)\s+do not match any of the regexes:\s+'\^x-'",
     re.MULTILINE,
 )
-_UNKNOWN_PROPERTY_SINGLE_RE = re.compile(
-    r"^'(?P<field>[^']+)'\s+does not match any of the regexes:\s+'\^x-'"
-)
-_ADDITIONAL_PROPERTY_RE = re.compile(
-    r"^Additional properties are not allowed \('(?P<field>[^']+)' was unexpected\)$"
-)
+_UNKNOWN_PROPERTY_SINGLE_RE = re.compile(r"^'(?P<field>[^']+)'\s+does not match any of the regexes:\s+'\^x-'")
+_ADDITIONAL_PROPERTY_RE = re.compile(r"^Additional properties are not allowed \('(?P<field>[^']+)' was unexpected\)$")
 _ADDITIONAL_PROPERTIES_MULTI_RE = re.compile(
     r"^Additional properties are not allowed \((?P<fields>(?:'[^']+'(?:,\s*)?)+) were unexpected\)$"
 )

@@ -35,7 +35,7 @@ from mas.ctl.ui.curses_app import build_curses_controller, run_curses_session
 @click.option(
     "--flavour",
     default=None,
-    help="Flavour: bundled name local or prod, or a Flavour YAML path. Omitted: local.",
+    help="Flavour: bundled name local, prod or prod-hardened, or a Flavour YAML path. Omitted: local.",
 )
 @click.option("--single-turn", is_flag=True)
 @click.option("--memory-seed", default=None, type=click.Path(exists=True))

@@ -701,16 +701,15 @@ plugins:
       - gov_no_undeclared_peer
       - no_undeclared_peer
   - type: governance
-    name: gov_hardening_profile
-    urn: mas.gov.hardening_profile
-    module: mas.library.standard.plugins.governance.hardening_profile
-    class: HardeningProfilePlugin
+    name: gov_egress_allowlist
+    urn: mas.gov.egress_allowlist
+    module: mas.library.standard.plugins.governance.egress_allowlist
+    class: EgressAllowlistPlugin
     description: >
-      Production hardening at run time: records the start-of-session hardening
-      report and BLOCKs a tool call to a host outside allowed_hosts.
+      BLOCK a tool call whose arguments carry a url to a host outside allowed_hosts.
     shortcuts:
-      - gov_hardening_profile
-      - hardening_profile
+      - gov_egress_allowlist
+      - egress_allowlist
   - type: governance
     name: budget
     urn: mas.gov.budget

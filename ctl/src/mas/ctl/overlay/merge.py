@@ -1028,6 +1028,11 @@ def merge_flavour_overlay(base: dict[str, Any], overlay: dict[str, Any]) -> dict
     if "patch" in overlay_spec and isinstance(overlay_spec["patch"], dict):
         overlay_spec = overlay_spec["patch"]
 
+    from mas.ctl.validate.deprecations import REMOVED_FLAVOUR_KEYS
+
+    removed = sorted(k for k in overlay_spec if k in REMOVED_FLAVOUR_KEYS)
+    if removed:
+        raise OverlayTargetError("; ".join(REMOVED_FLAVOUR_KEYS[k] for k in removed))
     allowed_flavour_keys = _schema_property_keys("Flavour")
     unknown = {k for k in overlay_spec if not _is_extension_key(k)} - allowed_flavour_keys
     if unknown:

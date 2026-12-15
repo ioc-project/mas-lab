@@ -36,7 +36,7 @@ from mas.runtime.spec.source import load_yaml_mapping
 _FLAVOUR_PACKAGE = "mas.library.standard"
 DEFAULT_FLAVOUR = "local"
 # Flavours wired into the interactive path today. Offline chat uses llm_cache replay.
-SUPPORTED_FLAVOURS = ("local", "prod")
+SUPPORTED_FLAVOURS = ("local", "prod", "prod-hardened")
 
 
 class FlavourError(ValueError):
@@ -139,6 +139,12 @@ def _checked_spec(
             data = apply_cli_overrides(data, flavour_overrides, root="flavour")
 
     from mas.ctl.validate import validate_data, validation_enabled
+    from mas.ctl.validate.deprecations import removed_flavour_key_findings
+
+    # Refused even when schema validation is off: a removed key must never be ignored in silence.
+    removed = removed_flavour_key_findings(data)
+    if removed:
+        raise FlavourError(f"flavour {label!r} manifest is invalid: {'; '.join(msg for _, msg in removed)}")
 
     if validation_enabled():
         result = validate_data(data, kind="flavour")

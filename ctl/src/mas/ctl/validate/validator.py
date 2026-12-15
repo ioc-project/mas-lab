@@ -390,8 +390,10 @@ def validate_data(
             result.issues.append(ValidationIssue("warning", msg, path=path))
 
     if resolved_kind in {"flavour", "overlay"}:
-        from mas.ctl.validate.deprecations import collect_flavour_key_deprecation
+        from mas.ctl.validate.deprecations import collect_flavour_key_deprecation, removed_flavour_key_findings
 
+        for path, msg in removed_flavour_key_findings(data):
+            result.issues.append(ValidationIssue("error", msg, path=path))
         for path, msg in collect_flavour_key_deprecation(data):
             result.issues.append(ValidationIssue("warning", msg, path=path))
 

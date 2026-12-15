@@ -61,7 +61,7 @@ The execution kernel, contracts, and plugins (`mas-runtime`, `mas-ctl`).
 | Context window, summarization, pinned prompt parts, cache and token usage | [Context management](context-management.md) |
 | Image and file parts on messages, the media store, and which layers map them | [multimodal.md](multimodal.md) |
 | Reliability (retries, circuit, `error_policy`, logging) | [reliability.md](reliability.md) |
-| Hardening: the production posture and its named checks | [hardening.md](hardening.md) |
+| Hardening: the `prod` Flavour, the `with-hardened` Control and limits as an overlay | [hardening.md](hardening.md) |
 | LLM response cache (`llm_cache` infra middleware) | [llm-cache.md](llm-cache.md) |
 | Ids: session, context, trace, turn, task, and how they travel | [ids.md](ids.md) |
 | Run cache of `mas-lab benchmark run`: run hash, refs, clean, force, freeze | [run-cache.md](run-cache.md) |

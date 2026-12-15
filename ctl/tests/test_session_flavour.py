@@ -61,9 +61,10 @@ class TestResolveFlavour:
         assert "observability" not in spec
 
     def test_the_removed_mcp_flavour_is_an_unknown_flavour(self) -> None:
-        with pytest.raises(FlavourError, match=r"flavour 'mcp' is not supported yet \(bundled names: local, prod\)"):
+        unsupported = r"flavour 'mcp' is not supported yet \(bundled names: local, prod, prod-hardened\)"
+        with pytest.raises(FlavourError, match=unsupported):
             resolve_flavour("mcp")
-        with pytest.raises(FlavourError, match="bundled names: local, prod"):
+        with pytest.raises(FlavourError, match="bundled names: local, prod, prod-hardened"):
             validate_flavour("mcp")
 
     def test_cli_override_applies_to_bundled_flavour(self, monkeypatch) -> None:

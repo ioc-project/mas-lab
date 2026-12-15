@@ -1,0 +1,19 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+apiVersion: flavour/v1
+kind: Flavour
+
+metadata:
+  name: prod-hardened
+  description: >
+    prod plus the with-hardened Control on every agent: require_usage, call
+    ceilings (50 model calls, 100 tool calls), undeclared tool and peer
+    refusals, and typed ingress retry. Limits an agent spec carries (spawns,
+    steps, timeouts) are set in an overlay or in the agent, infra or runtime
+    manifest you write (see docs/references/hardening.md).
+
+spec:
+  require_usage: true
+  control:
+    - ref: pkg://mas.library.standard/controls/with-hardened.yaml
+      agents: $all

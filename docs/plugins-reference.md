@@ -143,8 +143,8 @@ practical examples.
 | `BacktrackOnErrorPlugin` | `mas.library.standard.plugins.governance.backtrack_on_error` | `library-standard` |
 | `BudgetPlugin`           | `mas.library.standard.plugins.governance.budget`             | `library-standard` |
 | `DebugScriptPlugin`      | `mas.library.standard.plugins.governance.debug_script`       | `library-standard` |
+| `EgressAllowlistPlugin`  | `mas.library.standard.plugins.governance.egress_allowlist`   | `library-standard` |
 | `EnvironmentPlugin`      | `mas.library.standard.plugins.governance.environment`        | `library-standard` |
-| `HardeningProfilePlugin` | `mas.library.standard.plugins.governance.hardening_profile`  | `library-standard` |
 | `IdentityGate`           | `mas.library.standard.plugins.identity.gate`                 | `library-standard` |
 | `IdentityGuard`          | `mas.library.standard.plugins.identity.guard`                | `library-standard` |
 | `NoUndeclaredPeerPlugin` | `mas.library.standard.plugins.governance.no_undeclared_peer` | `library-standard` |
@@ -457,6 +457,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `DeterministicVotingPlugin`             | design_pattern       | `library-standard`  |
 | `DropLayer`                             | layer                | `library-standard`  |
 | `DropSummarizer`                        | summarizer           | `library-standard`  |
+| `EgressAllowlistPlugin`                 | governance           | `library-standard`  |
 | `EmbedStatesStep`                       | step                 | `library-kg`        |
 | `EnvironmentPlugin`                     | governance           | `library-standard`  |
 | `EnvSecretStore`                        | secret_store         | `library-standard`  |
@@ -472,7 +473,6 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `GitWorktreeRelatedState`               | related_state        | `library-standard`  |
 | `GroqLLMProvider`                       | llm_provider         | `library-standard`  |
 | `GroqLLMProvider`                       | layer                | `library-standard`  |
-| `HardeningProfilePlugin`                | governance           | `library-standard`  |
 | `HealthProbeLayer`                      | layer                | `library-standard`  |
 | `HttpLayer`                             | layer                | `library-ioa`       |
 | `HuggingFaceLLMProvider`                | llm_provider         | `library-standard`  |
@@ -601,4 +601,5 @@ Flavour YAML files shipped inside library packages.
 | `local`           | Default local development flavour. Infra bundles are resolved via workspace refs… | `library-standard` |
 | `local-benchmark` | Benchmark flavour for mas-lab batch runs. LLM endpoint comes from workspace infr… | `library-standard` |
 | `prod`            | Production Flavour. require_usage is true: every agent of the session must have … | `library-standard` |
+| `prod-hardened`   | prod plus the with-hardened Control on every agent: require_usage, call ceilings… | `library-standard` |
 

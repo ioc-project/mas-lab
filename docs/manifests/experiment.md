@@ -612,7 +612,7 @@ experiment:
 | --- | --- | --- |
 | `plugin` | `native` | Registered executor id. |
 | `params` | `{}` | Executor attributes, validated at config load. `native` accepts none. |
-| `timeout` | unset (no limit) | Per-run timeout, seconds (each in-process attempt and the worker pool). Set it for a run that may loop; the production posture expects it. |
+| `timeout` | unset (no limit) | Per-run timeout, seconds (each in-process attempt and the worker pool). Set it for a run that may loop (see [hardening](../references/hardening.md)). |
 | `drain_timeout` | `timeout`, else no limit | Seconds a run waits for its agents' inboxes to empty after the answer, and a request waits for a busy agent's turn. One slow turn may use all of it. Past it the run fails with `inbox did not drain`. |
 | `runner` | `native` | Lab runner (adapter) id from the `mas.lab.runners` entry point group. When omitted, inferred from the application's `spec.framework.default_adapter` (MAS) or `spec.framework_adapter` (agent). |
 | `reset_state` | `false` | Reset emulation and runtime state between runs. |

@@ -67,7 +67,6 @@ COMMANDS = {
     "validate": ["validate", "infra.yaml"],
     "infra show": ["infra", "show", "--infra-ref", "infra.yaml"],
     "infra resolved": ["infra", "resolved", "infra.yaml"],
-    "hardening check": ["hardening", "check", "infra.yaml"],
     "chat": ["-vvv", "chat", "agent.yaml", "--infra-ref", "infra.yaml", "-q", "hi"],
 }
 

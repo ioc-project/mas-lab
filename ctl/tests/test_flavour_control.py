@@ -636,21 +636,19 @@ def test_bind_events_is_not_an_unknown_key() -> None:
     assert "native" in bound.applications
 
 
-def test_bundled_prod_resolves() -> None:
-    # prod sets exactly these: usage rows required, production hardening posture (no waiver), and the
-    # with-hardened Control on every agent
-    spec = resolve_flavour("prod")
+def test_bundled_prod_sets_only_require_usage() -> None:
+    assert resolve_flavour("prod") == {"require_usage": True}
+
+
+def test_bundled_prod_hardened_is_prod_plus_the_with_hardened_control() -> None:
+    spec = resolve_flavour("prod-hardened")
     assert spec["require_usage"] is True
-    assert spec["hardening"] == {"profile": "production"}
     assert spec["control"] == [{"ref": "pkg://mas.library.standard/controls/with-hardened.yaml", "agents": "$all"}]
-    assert set(spec) == {"require_usage", "hardening", "control", "_controls"}
+    assert set(spec) == {"require_usage", "control", "_controls"}
     assert [row["name"] for row in spec["_controls"]] == ["with-hardened"]
 
 
-def test_other_flavours_do_not_select_a_hardening_posture() -> None:
-    # kills: the production posture leaking into local or the default Flavour
-    for name in (None, "local"):
-        assert "hardening" not in resolve_flavour(name)
+def test_local_flavour_is_the_default() -> None:
     assert resolve_flavour("local") == resolve_flavour()
 
 
@@ -1661,3 +1659,30 @@ def test_the_schemas_accept_a_not_selector_and_refuse_another_mapping() -> None:
     assert schema_errors() == []
     flavour["spec"]["control"][0]["agents"] = {"only": "a"}
     assert any("not valid under any" in m for m in schema_errors())
+
+
+def test_a_flavour_that_sets_the_removed_hardening_block_is_refused(tmp_path: Path) -> None:
+    # kills: the old block being accepted and ignored, so a deployment that relied on it runs unguarded in silence
+    path = tmp_path / "old.yaml"
+    path.write_text(
+        "apiVersion: flavour/v1\nkind: Flavour\nmetadata: {name: old}\nspec:\n  hardening: {profile: production}\n"
+    )
+    with pytest.raises(FlavourError) as raised:
+        resolve_flavour(str(path))
+    assert "--flavour prod-hardened" in str(raised.value) and "docs/references/hardening.md" in str(raised.value)
+    with pytest.raises(FlavourError):  # also with schema validation off
+        from mas.ctl.session.flavour import _checked_spec
+
+        with __import__("unittest.mock").mock.patch("mas.ctl.validate.validation_enabled", return_value=False):
+            _checked_spec({"kind": "Flavour", "metadata": {"name": "x"}, "spec": {"hardening": {}}}, label="x")
+
+
+def test_validate_and_overlay_refuse_the_removed_hardening_block(tmp_path: Path) -> None:
+    from mas.ctl.overlay.merge import OverlayTargetError, merge_flavour_overlay
+    from mas.ctl.validate import validate_data
+
+    flavour = {"apiVersion": "flavour/v1", "kind": "Flavour", "metadata": {"name": "x"}, "spec": {"hardening": {}}}
+    result = validate_data(flavour, kind="flavour")
+    assert not result.ok and any("--flavour prod-hardened" in issue.message for issue in result.issues)
+    with pytest.raises(OverlayTargetError, match="--flavour prod-hardened"):
+        merge_flavour_overlay({"spec": {}}, {"spec": {"patch": {"hardening": {"profile": "production"}}}})

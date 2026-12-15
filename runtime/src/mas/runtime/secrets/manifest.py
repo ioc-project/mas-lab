@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 """Manifest checks before load: no removed keys, no literal secret, no credential in a URL or header.
 
-Every slot rule lives in :func:`iter_manifest_problems`; a loader raises its first problem, hardening lists them all.
+Every slot rule lives in :func:`iter_manifest_problems`; a loader raises the first problem, a caller may list them all.
 """
 
 from __future__ import annotations

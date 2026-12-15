@@ -785,7 +785,6 @@ def test_overlay_patch_names_the_group_not_a_copy(folder: Path) -> None:
 
 
 def test_session_inspect_expands_count(folder: Path) -> None:
-    from mas.ctl.cli.commands.hardening import _agent_specs
     from mas.ctl.infra.show import document_agent_ids
     from mas.ctl.manifest.agency_groups import loaded_session_mas
 
@@ -793,8 +792,6 @@ def test_session_inspect_expands_count(folder: Path) -> None:
     assert document_agent_ids(authored) == ["moderator", "worker"]
     session = loaded_session_mas(authored)
     assert document_agent_ids(session) == ["moderator", "worker-1", "worker-2"]
-    path = _write_mas(folder, authored)
-    assert set(_agent_specs(session, path)) == {"moderator", "worker-1", "worker-2"}
 
 
 def test_hitl_and_obs_group_selector_matches_a_copy() -> None:

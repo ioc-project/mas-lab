@@ -26,6 +26,7 @@ mas-ctl chat agent.yaml --flavour local
 | `local` | Default development flavour. Empty glue; in-process communication is the library default. |
 | `local-benchmark` | Same empty glue, for `mas-lab` batch runs |
 | `prod` | Sets `require_usage`: every agent must have a bind chain or an agent-keyed Application row |
+| `prod-hardened` | `prod` plus the `with-hardened` Control on every agent: call ceilings, undeclared tool and peer refusals, typed ingress retry |
 
 Select one with `--flavour NAME` (`local`) or `--flavour PATH`.
 

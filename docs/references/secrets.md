@@ -80,7 +80,7 @@ secrets:
   allow_loose_permissions: false
 ```
 
-`allow_loose_permissions: true` turns off the owner and mode checks only; the symlink, regular-file and size checks stay. On Windows the store reads only with it set. Production hardening fails it (`secret-store-loose-permissions`).
+`allow_loose_permissions: true` turns off the owner and mode checks only; the symlink, regular-file and size checks stay. On Windows the store reads only with it set.
 
 A refusal names the ref and a reason (`is a symlink`, `is group or world accessible`, `too large`, ...), never the path or the value.
 
