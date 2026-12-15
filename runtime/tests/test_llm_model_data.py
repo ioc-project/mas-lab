@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-from mas.runtime.engine.llm_model_data import cache_facts, load_model_data
+from mas.runtime.engine.llm_model_data import load_model_data, model_facts
 
 
 def _write(tmp_path: Path, models: dict) -> Path:
@@ -29,17 +29,17 @@ def test_a_model_is_found_by_key_provider_free_name_and_region_free_name(tmp_pat
         )
     )
     assert data.version == "2026.01.01"
-    assert data.cache_facts("azure/gpt-x").mode == "automatic"
-    assert data.cache_facts("openai/gpt-x").mode == "explicit"  # the vendor's own key beats a host's copy
-    assert data.cache_facts("vendor.model-y").min_tokens == 1024
-    assert data.cache_facts("azure/gpt-x").price == {"read": 1.0}
-    assert data.cache_facts("nothing-like-it") is None
-    assert data.cache_facts(None) is None and data.cache_facts("  ") is None
+    assert data.model_facts("azure/gpt-x").mode == "automatic"
+    assert data.model_facts("openai/gpt-x").mode == "explicit"  # the vendor's own key beats a host's copy
+    assert data.model_facts("vendor.model-y").min_tokens == 1024
+    assert data.model_facts("azure/gpt-x").price == {"read": 1.0}
+    assert data.model_facts("nothing-like-it") is None
+    assert data.model_facts(None) is None and data.model_facts("  ") is None
 
 
 def test_a_missing_file_is_no_data(tmp_path: Path) -> None:
     data = load_model_data(tmp_path / "absent.json")
-    assert data.models == {} and data.cache_facts("claude-sonnet-4-5") is None
+    assert data.models == {} and data.model_facts("claude-sonnet-4-5") is None
 
 
 def test_the_shipped_file_is_well_formed_and_knows_the_two_families() -> None:
@@ -49,8 +49,8 @@ def test_the_shipped_file_is_well_formed_and_knows_the_two_families() -> None:
     assert re.fullmatch(r"\d{4}\.\d{2}\.\d{2}", data.version)
     assert {facts.mode for facts in data.models.values()} <= {None, "explicit", "automatic"}
     assert all(value >= 0 for facts in data.models.values() for value in facts.price.values())
-    assert cache_facts("claude-sonnet-4-5").mode == "explicit"
-    assert cache_facts("gpt-4o").mode == "automatic"
+    assert model_facts("claude-sonnet-4-5").mode == "explicit"
+    assert model_facts("gpt-4o").mode == "automatic"
 
 
 def test_the_default_markers_follow_the_catalog_then_the_data() -> None:
@@ -103,3 +103,21 @@ def test_a_run_takes_the_markers_from_the_record_and_not_from_the_data(monkeypat
     # not a wire field: no protocol sends it to a provider
     settings = sampling_settings_from_entry(row)
     assert "prompt_cache_breakpoints" not in apply_sampling_payload({}, settings, model=unlisted)
+
+
+def test_the_context_window_comes_from_the_catalog_then_the_data(tmp_path: Path) -> None:
+    from mas.runtime.engine.llm_model_data import known_context_window
+
+    path = _write(tmp_path, {"only-here": {"context_window": 4096}, "no-window": {"caching": True}})
+    data = load_model_data(path)
+    assert data.model_facts("only-here").context_window == 4096
+    assert data.model_facts("no-window").context_window is None
+    assert known_context_window("claude-sonnet-4-5") and known_context_window("claude-sonnet-4-5") > 0
+    assert known_context_window("no-source-knows-this-model") is None
+
+
+def test_a_model_the_data_knows_resolves_its_window_without_the_fallback() -> None:
+    from mas.runtime.engine.llm_output_limits import resolve_output_limits
+
+    limits = resolve_output_limits({}, model="claude-sonnet-4-5", window_fallback=False)
+    assert limits.context_window and limits.context_window != 128000

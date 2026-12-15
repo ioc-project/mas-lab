@@ -41,7 +41,9 @@ LITELLM = {
         "cache_creation_input_token_cost": 3.75e-06,
         "cache_creation_input_token_cost_above_1hr": 6e-06,
         "prompt_cache_min_tokens": 1024,
+        "max_input_tokens": 200000,
     },
+    "win-only": {"mode": "chat", "litellm_provider": "openai", "max_input_tokens": 8192},
     "gpt-b": {
         "mode": "chat",
         "litellm_provider": "openai",
@@ -64,6 +66,7 @@ MODELSDEV = {
             "claude-a": {"cost": {"cache_read": 9, "cache_write": 9}},  # LiteLLM knows it: ignored
             "claude-new": {"cost": {"input": 1, "cache_read": 0.5, "cache_write": 6.25}},
             "claude-nocache": {"cost": {"input": 1}},
+            "claude-window": {"cost": {"input": 1}, "limit": {"context": 123000}},
         }
     },
     "some-reseller": {"models": {"m": {"cost": {"cache_read": 1}}}},
@@ -76,12 +79,15 @@ def test_merge_takes_facts_over_litellm_over_models_dev() -> None:
         "caching": True,
         "mode": "explicit",
         "min_tokens": 1024,
+        "context_window": 200000,
         "price": {"read": 0.3, "write": 3.75, "write_1h": 6.0},
     }
     assert models["gpt-b"] == {"caching": True, "mode": "automatic", "price": {"read": 1.0}}
     assert models["gpt-c"]["mode"] == "explicit"  # a breakpoint flag beats the provider's mode
     assert models["unmapped"] == {"caching": False}  # a provider with no fact has no mode
     assert models["claude-new"] == {"caching": True, "mode": "explicit", "price": {"read": 0.5, "write": 6.25}}
+    assert models["win-only"] == {"context_window": 8192, "mode": "automatic"}
+    assert models["claude-window"] == {"context_window": 123000}
     assert not {"sample_spec", "text-embed", "no-cache-info", "claude-nocache", "m"} & set(models)
     assert list(models) == sorted(models)
 

@@ -1,10 +1,11 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Prompt-cache facts of many models, merged from LiteLLM, models.dev and our own facts file.
+"""Facts about many models, merged from LiteLLM, models.dev and our own facts file: how each one caches a prompt,
+and the size of its context window.
 
 The file is written by ``scripts/sync_model_data.py``; this module only reads it. The curated
 ``llm-model-catalog.yaml`` still decides what is allowed for a model it lists. This data says what a provider
-does, so a model the catalog does not list is not guessed at.
+does and what a model is, so a model the catalog does not list is not guessed at.
 """
 
 from __future__ import annotations
@@ -20,22 +21,23 @@ _DATA_PATH = Path(__file__).resolve().parents[1] / "spec" / "llm-model-data.json
 
 
 @dataclass(frozen=True)
-class CacheFacts:
-    """How one model caches a prompt. A field the sources do not say is ``None`` (or empty for ``price``)."""
+class ModelFacts:
+    """What the sources say about one model. A field they do not say is ``None`` (or empty for ``price``)."""
 
     caching: bool | None = None
     mode: str | None = None  # "explicit": the caller marks the prefix; "automatic": the provider does it
     min_tokens: int | None = None  # the shortest prefix the provider will cache
     price: dict[str, float] = field(default_factory=dict)  # per million tokens: read, write, write_1h
+    context_window: int | None = None  # the most input tokens the model takes
 
 
 @dataclass(frozen=True)
 class ModelData:
     version: str
-    models: dict[str, CacheFacts]
+    models: dict[str, ModelFacts]
     _bare: dict[str, str] = field(default_factory=dict)
 
-    def cache_facts(self, model: str | None) -> CacheFacts | None:
+    def model_facts(self, model: str | None) -> ModelFacts | None:
         name = str(model or "").strip()
         if not name:
             return None
@@ -53,13 +55,14 @@ def load_model_data(path: Path | None = None) -> ModelData:
     if not target.is_file():
         return ModelData(version="", models={})
     raw = json.loads(target.read_text(encoding="utf-8"))
-    models: dict[str, CacheFacts] = {}
+    models: dict[str, ModelFacts] = {}
     for key, row in ((raw.get("spec") or {}).get("models") or {}).items():
-        models[str(key)] = CacheFacts(
+        models[str(key)] = ModelFacts(
             caching=row.get("caching"),
             mode=row.get("mode"),
             min_tokens=row.get("min_tokens"),
             price=dict(row.get("price") or {}),
+            context_window=row.get("context_window"),
         )
     bare: dict[str, str] = {}
     # a key with no provider prefix (the vendor's own id) wins over a host's copy of the same model
@@ -73,9 +76,22 @@ def default_model_data() -> ModelData:
     return load_model_data()
 
 
-def cache_facts(model: str | None) -> CacheFacts | None:
-    """The prompt-cache facts of ``model``, or ``None`` when no source knows it."""
-    return default_model_data().cache_facts(model)
+def model_facts(model: str | None) -> ModelFacts | None:
+    """What the sources say about ``model``, or ``None`` when none knows it."""
+    return default_model_data().model_facts(model)
+
+
+def known_context_window(model: str | None) -> int | None:
+    """The context window of ``model`` as the curated catalog or, failing that, the model data says; else ``None``.
+
+    Never a guess: a caller that needs a number for an unknown model chooses (and says) its own fallback."""
+    from mas.runtime.engine.llm_model_catalog import default_model_catalog
+
+    info = default_model_catalog().get(model)
+    if info is not None and info.context_window:
+        return info.context_window
+    facts = model_facts(model)
+    return facts.context_window if facts is not None else None
 
 
 DEFAULT_CACHE_BREAKPOINTS = {"system": True, "tools": True, "messages": 2}  # the markers a request gets by default
@@ -103,7 +119,7 @@ def cache_marker_default(model: str | None) -> CacheMarkers:
     if info is not None:
         supported = info.supports("prompt_cache_breakpoints")
         return CacheMarkers(supported, "model catalog")
-    facts = cache_facts(model)
+    facts = model_facts(model)
     if facts is not None and (facts.caching is False or facts.mode):
         return CacheMarkers(facts.caching is not False and facts.mode == "explicit", "model data")
     return CacheMarkers(None, "protocol default")
@@ -117,7 +133,7 @@ def cache_record(model: str | None, setting: object = None) -> dict[str, object]
     takes the markers from this record, so the compiled spec is what ran: a newer data file does not change it.
     ``setting`` is the row's own ``prompt_cache_breakpoints``: it wins over the default and is not copied here."""
     data = default_model_data()
-    facts = data.cache_facts(model)
+    facts = data.model_facts(model)
     out: dict[str, object] = {"data_version": data.version} if data.version else {}
     if facts is not None:
         for key, value in (("caching", facts.caching), ("mode", facts.mode), ("min_tokens", facts.min_tokens)):

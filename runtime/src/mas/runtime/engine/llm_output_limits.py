@@ -237,11 +237,9 @@ def resolve_output_limits(
     policy = TruncationPolicy.from_spec(fallback.get("on_truncation"), base=policy)
     policy = TruncationPolicy.from_spec(entry.get("on_truncation"), base=policy)
 
-    window = _first(
-        entry.get("context_window"),
-        generation.get("context_window"),
-        info.context_window if info is not None else None,
-    )
+    from mas.runtime.engine.llm_model_data import known_context_window
+
+    window = _first(entry.get("context_window"), generation.get("context_window"), known_context_window(name))
     if window is None and window_fallback:
         window = warn_window_fallback(name)
     return OutputLimits(

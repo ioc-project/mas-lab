@@ -42,7 +42,7 @@ A sync unions `modalities` with the list already on the row, so a curated token 
 
 ## Model data: prompt-cache facts for many models
 
-The curated catalog lists a few dozen models. `runtime/src/mas/runtime/spec/llm-model-data.json` covers about 2,500 and says only one thing: how each model caches a prompt. It is shipped inside `mas-runtime`, not a separate package.
+The curated catalog lists a few dozen models. `runtime/src/mas/runtime/spec/llm-model-data.json` covers several thousand and says two things about each model: how it caches a prompt, and its context window (LiteLLM `max_input_tokens`, models.dev `limit.context`). The window is read only for a model the catalog does not list and the spec gives no window for. It is shipped inside `mas-runtime`, not a separate package.
 
 For each model it holds, when a source says so:
 
