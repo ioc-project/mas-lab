@@ -20,6 +20,14 @@ logger = logging.getLogger(__name__)
 class MemorySeed:
     key: str
     content: str
+    source: str = ""
+
+    def as_payload(self) -> dict[str, str]:
+        """Build a write payload, leaving an unspecified source to the backend."""
+        payload = {"key": self.key, "content": self.content}
+        if self.source:
+            payload["source"] = self.source
+        return payload
 
 
 class MemorySeedLoader:
@@ -49,7 +57,7 @@ class MemorySeedLoader:
                 )
                 content = str(entry.get("content") or entry.get("text") or "")
                 if content:
-                    out.append(MemorySeed(key=key, content=content))
+                    out.append(MemorySeed(key=key, content=content, source=str(entry.get("source") or "")))
         return out
 
 
@@ -71,16 +79,38 @@ def apply_memory_seeds(instance: RuntimeInstance, seeds: list[MemorySeed]) -> No
         ctx.memory_seeds.extend([(s.key, s.content) for s in seeds])
 
 
+def _check_seed_write(result: Any, subject: str) -> None:
+    """Surface provider error responses during bootstrap."""
+    if isinstance(result, dict) and result.get("status") == "error":
+        detail = result.get("error") or result.get("message") or "provider reported an error"
+        raise RuntimeError(f"Failed to index {subject}: {detail}")
+
+
 def index_seeds_in_semantic_memory(
     seeds: list[MemorySeed],
     *,
     agent_id: str = "default",
     db_path: str | None = None,
+    memory: Any = None,
 ) -> None:
     """Index memory_seed entries into the registered semantic memory plugin."""
     if not seeds:
         return
     from mas.runtime.registry import get_registry
+    from mas.runtime.registry.semantic_memory import open_semantic_backend
+
+    backend = open_semantic_backend(memory, agent_id=agent_id)
+    if backend is not None:
+        with backend as provider:
+            payloads = (seed.as_payload() for seed in seeds)
+            write_many = getattr(provider, "write_many", None)
+            if callable(write_many):
+                _check_seed_write(write_many(payloads), "memory seeds")
+            else:
+                for payload in payloads:
+                    result = provider.write_memory("semantic", payload)
+                    _check_seed_write(result, f"memory seed {payload['key']!r}")
+        return
 
     try:
         mem_cls = get_registry().resolve_by_type("memory", "semantic")

@@ -217,6 +217,15 @@ class SemanticMemoryPlugin(MemoryProviderPlugin, ContextContract, Stateful):
 
         return default_store_path(agent_id)
 
+    @classmethod
+    def for_agent(cls, agent_id: str, **params: Any) -> "SemanticMemoryPlugin":
+        """Open the agent's persistent store unless the manifest supplies a database path."""
+        params.setdefault("db_path", str(cls.default_store_path(agent_id)))
+        params.setdefault("context_inject", False)
+        plugin = cls(**params)
+        plugin.agent_id = agent_id
+        return plugin
+
     def __init__(
         self,
         db_path: str = "",
@@ -483,11 +492,15 @@ class SemanticMemoryPlugin(MemoryProviderPlugin, ContextContract, Stateful):
     def read_memory(
         self,
         memory_type: str,
+        query: Optional[Dict[str, Any]] = None,
         *,
         search: str = "",
         limit: Optional[int] = None,
         **kwargs,
     ) -> Dict[str, Any]:
+        if query:
+            search = query.get("search", search)
+            limit = query.get("limit", limit)
         search_text = search
         if not search_text:
             return {"status": "ok", "items": [], "count": 0, "has_more": False}

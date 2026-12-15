@@ -32,7 +32,13 @@ def _resolved_overlay_agents(overlay_spec: dict, config: dict) -> dict:
     if not workflow.get("entry"):
         workflow["entry"] = str((config.get("mas") or {}).get("entry_agent") or "").strip()
     spec = {"workflow": workflow, "agency": {"agents": config.get("agents") or []}}
-    return _resolve_mas_agent_patches(raw, spec)
+    # Normalize memory before expanding selectors so a named agent can override $all.
+    patches = dict(raw)
+    for agent_id, patch in raw.items():
+        wrapped = patch.get("spec") if isinstance(patch, dict) else None
+        if isinstance(wrapped, dict) and "memory" in wrapped:
+            patches[agent_id] = {**patch, "memory": wrapped["memory"]}
+    return _resolve_mas_agent_patches(patches, spec)
 
 
 def _apply_overlay_agent_collection_ops(overlay_spec: dict, config: dict, mas_yaml: Path) -> None:
@@ -379,7 +385,7 @@ def load_scenario_config(
                     merged.update(ctx_override)
                     agent_cfg["context"] = merged
                     logger.info("[overlay] agent '%s': context overridden (scenario=%s)", agent_id, scenario_id)
-                for key in ("design_pattern",):
+                for key in ("design_pattern", "memory"):
                     if key in per_agent:
                         agent_cfg[key] = per_agent[key]
                         logger.info("[overlay] agent '%s': %s overridden (scenario=%s)", agent_id, key, scenario_id)
@@ -579,7 +585,7 @@ def load_stacked_config(
                     merged = dict(agent_cfg.get("context") or {})
                     merged.update(ctx_override)
                     agent_cfg["context"] = merged
-                for key in ("design_pattern",):
+                for key in ("design_pattern", "memory"):
                     if key in per_agent:
                         agent_cfg[key] = per_agent[key]
                 if "tools" in per_agent:
