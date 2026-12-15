@@ -652,6 +652,8 @@ spec:
       - id: outage
 ```
 
+`mas-ctl` also copies the ids of all the agents of the MAS into `spec.agency.agents` of each agent, and gives an agent that names no model the MAS's model. `mas-ctl compile` writes all of this into the compiled agent, so the file shows what the run uses.
+
 An agent started alone sees only these next hops. A declared peer can be unavailable: an operator or the circuit
 breaker takes it out of the running spec (`disable_peer`), the model is no longer offered `delegate_to_<id>`,
 and governance blocks a call to it as *unavailable*. A peer that is not declared is blocked as *undeclared*.

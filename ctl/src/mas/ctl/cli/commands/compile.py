@@ -100,6 +100,7 @@ def compile_cmd(
                 list(session.overlays),
                 overrides=overrides,
                 fill_defaults=not no_defaults,
+                wire=not no_defaults,
                 validate=not no_validate,
                 schema_kind=schema_kind,
                 flavour_spec=flavour_spec,
@@ -109,7 +110,7 @@ def compile_cmd(
                 dest = (session.original_cwd / dest).resolve()
             resolved = resolve_layout(dest, layout)
             if dest is None:
-                docs = compiled_documents(compiled, resolved)
+                docs = compiled_documents(compiled, resolved, dest)
                 text = dump_yaml(next(iter(docs.values())))
                 if not no_header:
                     text = render_header(compiled) + text
