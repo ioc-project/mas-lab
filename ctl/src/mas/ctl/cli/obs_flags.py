@@ -12,26 +12,85 @@ sink and keeps native unless a Control named the observability list (including
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable, Mapping, Sequence
+from typing import Any
 
 import click
 from mas.ctl.adapters.obs.config import ObservabilityConfig
 from mas.ctl.compose.models import ResolvedInfra
+from mas.ctl.run_record import RunFolder, active_run, recording
 from mas.ctl.session.manifest_config import observability_config_from_manifest
 
 
+def run_dir_option(fn: Callable) -> Callable:
+    """``--run-dir DIR`` for a command that runs agents: keep the run in a folder (``mas.ctl.run_record``).
+
+    One decorator for ``chat``, ``tui``, ``serve`` and ``run-mas``, so they take the flag and keep the record the same
+    way. The command does not see it: the folder is the active run while the command runs,
+    ``resolve_observability_config`` puts the events in it and ``record_run_start`` writes ``run.json``.
+    ``result.json`` is written when the command exits, with its exit code."""
+
+    @functools.wraps(fn)
+    def wrapper(*args: Any, run_dir: str | None = None, **kwargs: Any) -> Any:
+        folder = (
+            RunFolder(
+                run_dir,
+                overrides=kwargs.get("overrides") or (),
+                flavour=kwargs.get("flavour"),
+                model=kwargs.get("model"),
+                seed=kwargs.get("seed"),
+            )
+            if run_dir
+            else None
+        )
+        with recording(folder):
+            return fn(*args, **kwargs)
+
+    return click.option(
+        "--run-dir",
+        "run_dir",
+        default=None,
+        type=click.Path(),
+        help=(
+            "Keep this run in a folder, as a lab run does: run.json (what ran, and the model data its cache markers "
+            "were decided on) when the agents are built, traces/events.jsonl while it runs, result.json when it ends. "
+            "The events go in the folder."
+        ),
+    )(wrapper)
+
+
+EVENTS_FLAGS_DOC = "docs/cli/observability.md"
+
+
+def _deprecated(flag: str, use: str, *, unset: tuple = (None, False, ())) -> Callable:
+    """A click callback: the flag still works, and a warning on stderr names what replaces it."""
+
+    def warn(ctx: click.Context, param: click.Parameter, value: Any) -> Any:
+        if value not in unset:
+            click.echo(f"warning: {flag} is deprecated; {use} ({EVENTS_FLAGS_DOC})", err=True)
+        return value
+
+    return warn
+
+
 def observability_options(fn: Callable) -> Callable:
-    """Optional CLI overrides for manifest-declared observability plugins."""
+    """Optional CLI overrides for manifest-declared observability plugins, and ``--run-dir``."""
+    fn = run_dir_option(fn)
     fn = click.option(
         "--events/--no-events",
         default=None,
-        help="Turn recording on or off. --no-events turns it off. --events does not replace the plugin set.",
+        callback=_deprecated(
+            "--events/--no-events", "name the observability list in a Control (--control)", unset=(None,)
+        ),
+        help="Deprecated: use a Control. Turn recording on or off. --no-events turns it off.",
     )(fn)
     fn = click.option(
         "--events-file",
         default=None,
         type=click.Path(),
-        help="Write the native JSONL log here. Adds native when it is not in the plugin set; never replaces a plugin.",
+        callback=_deprecated("--events-file", "use --run-dir DIR, the log is DIR/traces/events.jsonl"),
+        help="Deprecated: use --run-dir. Write the native JSONL log here. Adds native if it is not selected.",
     )(fn)
     fn = click.option(
         "--events-stderr",
@@ -39,14 +98,16 @@ def observability_options(fn: Callable) -> Callable:
         "events_stdout",
         is_flag=True,
         default=False,
-        help="Also stream native JSONL on stderr (keeps stdout clean for the answer). "
-        "Adds native when it is not in the plugin set; never replaces a plugin. --events-stdout is a legacy alias.",
+        callback=_deprecated("--events-stderr", "use --run-dir DIR and follow DIR/traces/events.jsonl"),
+        help="Deprecated: use --run-dir and follow its events file. Also stream native JSONL on stderr. "
+        "--events-stdout is a legacy alias.",
     )(fn)
     fn = click.option(
         "--events-format",
         default=None,
         type=click.Choice(["native", "boundary", "both", "otel"], case_sensitive=False),
-        help="native, otel, and both replace the plugin set. boundary only sets the transform chain.",
+        callback=_deprecated("--events-format", "name the observability plugins in a Control (--control)"),
+        help="Deprecated: use a Control. native, otel, and both replace the plugin set.",
     )(fn)
     fn = click.option(
         "--transport-observability",
@@ -80,10 +141,14 @@ def resolve_observability_config(
     ``observability`` is unread. ``bind.events`` rows add the plugins they name
     and keep native unless a Control named the observability list (including
     ``[]``) or leftover agent observability named plugins.
-    ``--events-file`` and ``--events-stdout`` add native when it is not selected.
+    ``--events-file`` and ``--events-stdout`` add native when it is not selected. In a run kept with ``--run-dir`` the
+    events file is ``traces/events.jsonl`` in that folder unless ``--events-file`` is given.
     """
     from mas.ctl.session.transport_obs import parse_cli_patches
 
+    run = active_run()
+    if run is not None and not events_file:
+        events_file = str(run.events_file)  # inside the run folder, unless ``--events-file`` says otherwise
     cfg = observability_config_from_manifest(
         manifest,
         deployment=deployment,

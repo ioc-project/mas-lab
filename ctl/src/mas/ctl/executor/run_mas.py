@@ -21,6 +21,7 @@ from mas.ctl.executor.mas_session import (
 from mas.ctl.executor.stacks import ChainStartError
 from mas.ctl.executor.subagent_spawner import close_subagents
 from mas.ctl.manifest.agency_groups import group_members
+from mas.ctl.run_record import record_run_start
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError
 
 if TYPE_CHECKING:
@@ -291,6 +292,7 @@ def execute_run_mas(
             base_dir=base,
             entry_agent_id=str(entry),
         )
+        record_run_start(manifest=manifest, overlays=overlay_paths or [], prompts=scripted, instances=instances)
 
         from mas.ctl.session.exposure import close_exposures, start_materialized_exposures
 

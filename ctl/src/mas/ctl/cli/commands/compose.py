@@ -9,6 +9,7 @@ from pathlib import Path
 import click
 import yaml
 from mas.ctl.cli.bind_flags import bind_option, connect_option, with_connects
+from mas.ctl.cli.common_flags import override_option
 from mas.ctl.cli.runtime_flags import runtime_id_choice
 from mas.ctl.compose.runner import ComposeRequest, compose_run
 from mas.ctl.deployment.runtime_id import DEFAULT_RUNTIME_ID
@@ -58,13 +59,7 @@ def _compose_run(
 @click.argument("manifest")
 @click.option("--deployment", "-d", "deployment_path", default=None, type=click.Path())
 @click.option("--overlay", "-o", "overlay_paths", multiple=True, type=click.Path())
-@click.option(
-    "--override",
-    "overrides",
-    multiple=True,
-    metavar="PATH=VALUE",
-    help="Schema-validated overlay override (repeatable; applied last).",
-)
+@override_option
 @connect_option
 @bind_option
 @click.option("--infra-ref", "infra_refs", multiple=True)

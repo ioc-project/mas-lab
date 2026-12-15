@@ -8,17 +8,13 @@ from pathlib import Path
 
 import click
 from mas.ctl.cli.bind_flags import (
-    bind_option,
-    connect_option,
-    control_option,
-    events_sink_option,
     listen_option,
     no_control_dir_option,
     with_connects,
 )
+from mas.ctl.cli.common_flags import flavour_option, session_configs, session_inputs
 from mas.ctl.cli.obs_flags import observability_options, resolve_observability_config
 from mas.ctl.compile import fill_agent_defaults
-from mas.ctl.env import load_dotenv
 from mas.ctl.infra.resolve import application_endpoint_is_deployed
 from mas.ctl.runtime_cli import load_merged_agent_manifest
 from mas.ctl.session.bootstrap import InstantiationOptions, instantiate_runtime
@@ -28,23 +24,11 @@ from mas.ctl.session.infra_resolve import resolve_session_infra
 from mas.ctl.session.loop import loop_binding, loop_from_spec
 from mas.ctl.session.manifest_config import require_agent_id_from_manifest
 from mas.ctl.session.observability import cli_replaced_plugin_set, obs_config_to_binding, setup_observability
-from mas.ctl.workspace.config import UserConfig, WorkspaceConfig
 
 
 @click.command(name="serve")
 @click.argument("agent", type=click.Path(exists=True, dir_okay=False, path_type=Path))
-@click.option("-o", "--overlay", "overlays", multiple=True, type=click.Path())
-@click.option(
-    "--override",
-    "overrides",
-    multiple=True,
-    metavar="PATH=VALUE",
-    help="Schema-validated overlay override (repeatable; applied last).",
-)
-@connect_option
-@bind_option
-@control_option
-@events_sink_option
+@session_inputs
 @listen_option
 @click.option(
     "--infra-ref",
@@ -58,11 +42,7 @@ from mas.ctl.workspace.config import UserConfig, WorkspaceConfig
     help="Answer only from the recorded answers: never call the LLM, never write the cache, "
     "fail at once on an unrecorded prompt. Needs no API key.",
 )
-@click.option(
-    "--flavour",
-    default=None,
-    help="Flavour: bundled name local, prod or prod-hardened, or a Flavour YAML path. Omitted: local.",
-)
+@flavour_option
 @click.option(
     "--control-dir",
     default=None,
@@ -100,11 +80,8 @@ def serve_agent_cmd(
 
     flavour = flavour_argument(flavour)
     with manifest_cwd(agent, overlay_paths=overlays) as session:
-        load_dotenv(cwd=session.original_cwd, manifest_dir=session.manifest_dir)
-        workspace = WorkspaceConfig.load(session.manifest_dir or session.original_cwd)
-        workspace = workspace.with_cli_overrides(overrides)
+        workspace, user = session_configs(session, overrides)
         cache_read_only = cache_read_only or workspace.cache_read_only
-        user = UserConfig.load()
         manifest, pattern_plugin_id = load_merged_agent_manifest(
             session.local_manifest,
             manifest_dir=session.manifest_dir,
@@ -177,6 +154,9 @@ def serve_agent_cmd(
         )
         replaced = cli_replaced_plugin_set(events, events_format)
         if loop_binding(manifest) is not None:
+            from mas.ctl.run_record import record_run_start
+
+            record_run_start(manifest=session.local_manifest, overlays=session.overlays)  # no kernel: no instances
             _serve_with_loop(
                 manifest,
                 endpoint,
@@ -201,6 +181,9 @@ def serve_agent_cmd(
                 obs_config=obs_config,
             )
         )
+        from mas.ctl.run_record import record_run_start
+
+        record_run_start(manifest=session.local_manifest, overlays=session.overlays, instances={agent_id: instance})
         recorder = setup_observability(
             instance,
             obs_config,

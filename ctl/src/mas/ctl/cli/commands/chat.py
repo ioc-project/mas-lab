@@ -9,13 +9,18 @@ from pathlib import Path
 
 import click
 from mas.ctl.cli.bind_flags import (
-    bind_option,
-    connect_option,
-    control_option,
-    events_sink_option,
     middleware_option,
     no_control_dir_option,
     with_connects,
+)
+from mas.ctl.cli.common_flags import (
+    flavour_option,
+    no_validate_option,
+    resolve_flavour_or_exit,
+    session_configs,
+    session_inputs,
+    session_search_dirs,
+    single_turn_option,
 )
 from mas.ctl.cli.help_text import CHAT_EPILOG
 from mas.ctl.cli.obs_flags import observability_options, resolve_observability_config
@@ -49,29 +54,14 @@ from mas.runtime.spec.checkpoint import parse_checkpoint_policy
     default=None,
     help="Multi-turn REPL (default: TTY unless --single-turn)",
 )
-@click.option("--single-turn", is_flag=True, help="Exit after first agent reply")
-@click.option("-o", "--overlay", "overlays", multiple=True, type=click.Path())
+@single_turn_option
+@session_inputs
 @click.option("--tool", "tools", multiple=True, help="Inline overlay: tool name")
 @click.option("--skill", "skills", multiple=True, help="Inline overlay: skill name")
 @click.option("--memory", default=None, help="Inline overlay: memory backend id")
 @click.option("--set", "set_values", multiple=True, help="Inline overlay: spec.context KEY=VALUE")
-@click.option(
-    "--override",
-    "overrides",
-    multiple=True,
-    metavar="PATH=VALUE",
-    help="Schema-validated overlay override (repeatable; applied last).",
-)
-@connect_option
-@bind_option
-@control_option
-@events_sink_option
 @click.option("--pattern", default=None, help="Design pattern plugin id (default from manifest)")
-@click.option(
-    "--flavour",
-    default=None,
-    help="Flavour: bundled name local, prod or prod-hardened, or a Flavour YAML path. Omitted: local.",
-)
+@flavour_option
 @click.option(
     "--infra-ref",
     "infra_refs_cli",
@@ -102,7 +92,7 @@ from mas.runtime.spec.checkpoint import parse_checkpoint_policy
     default=None,
     help="gdb-like script: @file or inline (same language as spec.debug).",
 )
-@click.option("--no-validate", is_flag=True, help="Skip schema validation for seeds/checkpoints")
+@no_validate_option
 @click.option(
     "--cache-read/--no-cache-read",
     default=None,
@@ -205,11 +195,9 @@ def chat_cmd(
     Use --help for session commands (/quit, /steer), HITL, and examples.
     """
     from mas.ctl.compile import fill_agent_defaults
-    from mas.ctl.env import load_dotenv
     from mas.ctl.overrides import max_tokens_overrides
     from mas.ctl.runtime_cli import load_merged_agent_manifest
     from mas.ctl.session.infra_resolve import resolve_session_infra
-    from mas.ctl.workspace.config import UserConfig, WorkspaceConfig
 
     if cache_read_only and (cache_write or cache_read is False):
         raise click.UsageError("--cache-read-only cannot be combined with --cache-write or --no-cache-read")
@@ -226,12 +214,9 @@ def chat_cmd(
 
     flavour = flavour_argument(flavour)
     with manifest_cwd(manifest, overlay_paths=overlays) as session:
-        load_dotenv(cwd=session.original_cwd, manifest_dir=session.manifest_dir)
-        workspace = WorkspaceConfig.load(session.manifest_dir or session.original_cwd)
-        workspace = workspace.with_cli_overrides(overrides)
+        workspace, user = session_configs(session, overrides)
         if workspace.cache_read_only and cache_write is not True and cache_read is not False:
             cache_read_only = True
-        user = UserConfig.load()
         overlay_strs = tuple(str(p) for p in session.overlays)
         agent_data, plugin = load_merged_agent_manifest(
             session.local_manifest if manifest else None,
@@ -257,21 +242,13 @@ def chat_cmd(
 
                 plugin = parse_agent_spec(agent_data.get("spec") or {})[0].pattern_plugin_id
 
-        from mas.ctl.session.flavour import FlavourError, resolve_session_flavour
-
-        try:
-            flavour_spec = resolve_session_flavour(
-                flavour,
-                overrides=overrides,
-                controls=controls,
-                event_sinks=event_sinks,
-                search_dirs=[session.original_cwd, session.manifest_dir]
-                if session.manifest_dir
-                else [session.original_cwd],
-            )
-        except FlavourError as exc:
-            click.echo(f"error: {exc}", err=True)
-            raise SystemExit(2) from None
+        flavour_spec = resolve_flavour_or_exit(
+            flavour,
+            overrides=overrides,
+            controls=controls,
+            event_sinks=event_sinks,
+            search_dirs=session_search_dirs(session),
+        )
 
         scripted: list[str] = []
         if prompt:
@@ -473,6 +450,15 @@ def chat_cmd(
         except RuntimeError as exc:
             click.echo(f"error: {exc}", err=True)
             raise SystemExit(1) from None
+
+        from mas.ctl.run_record import record_run_start
+
+        record_run_start(
+            manifest=session.local_manifest if manifest else None,
+            overlays=session.overlays,
+            prompts=scripted,
+            instances={agent_id: instance},
+        )
 
         if checkpoint_policy.resolved_storage() == "memory":
             from mas.ctl.adapters.checkpoint import build_checkpoint_store

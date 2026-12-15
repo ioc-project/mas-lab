@@ -7,7 +7,16 @@ from __future__ import annotations
 from pathlib import Path
 
 import click
-from mas.ctl.cli.bind_flags import bind_option, connect_option, control_option, events_sink_option, with_connects
+from mas.ctl.cli.bind_flags import with_connects
+from mas.ctl.cli.common_flags import (
+    flavour_option,
+    no_validate_option,
+    resolve_flavour_or_exit,
+    session_configs,
+    session_inputs,
+    session_search_dirs,
+    single_turn_option,
+)
 from mas.ctl.cli.obs_flags import observability_options, resolve_observability_config
 from mas.ctl.session.bootstrap import InstantiationOptions, instantiate_runtime
 from mas.ctl.session.controller import ConversationConfig, close_observability
@@ -19,25 +28,10 @@ from mas.ctl.ui.curses_app import build_curses_controller, run_curses_session
 
 @click.command("tui")
 @click.argument("manifest", required=False)
-@click.option("-o", "--overlay", "overlays", multiple=True, type=click.Path())
-@click.option(
-    "--override",
-    "overrides",
-    multiple=True,
-    metavar="PATH=VALUE",
-    help="Schema-validated overlay override (repeatable; applied last).",
-)
-@connect_option
-@bind_option
-@control_option
-@events_sink_option
+@session_inputs
 @click.option("--pattern", default=None)
-@click.option(
-    "--flavour",
-    default=None,
-    help="Flavour: bundled name local, prod or prod-hardened, or a Flavour YAML path. Omitted: local.",
-)
-@click.option("--single-turn", is_flag=True)
+@flavour_option
+@single_turn_option
 @click.option("--memory-seed", default=None, type=click.Path(exists=True))
 @click.option(
     "--infra-ref",
@@ -52,7 +46,7 @@ from mas.ctl.ui.curses_app import build_curses_controller, run_curses_session
     multiple=True,
     help="RuntimeEngine manifest ref",
 )
-@click.option("--no-validate", is_flag=True)
+@no_validate_option
 @click.option(
     "--model",
     default=None,
@@ -92,12 +86,10 @@ def tui_cmd(
 ) -> None:
     """Curses chat UI — manifest, overlays, infra, and HITL parity with mas-ctl chat."""
     from mas.ctl.compile import fill_agent_defaults
-    from mas.ctl.env import load_dotenv
     from mas.ctl.overrides import max_tokens_overrides
     from mas.ctl.paths import manifest_cwd, resolve_overlay_path
     from mas.ctl.runtime_cli import load_merged_agent_manifest
     from mas.ctl.session.infra_resolve import resolve_session_infra
-    from mas.ctl.workspace.config import UserConfig, WorkspaceConfig
 
     overrides = with_connects(
         connects=connects,
@@ -109,10 +101,7 @@ def tui_cmd(
 
     flavour = flavour_argument(flavour)
     with manifest_cwd(manifest, overlay_paths=overlays) as session:
-        load_dotenv(cwd=session.original_cwd, manifest_dir=session.manifest_dir)
-        workspace = WorkspaceConfig.load(session.manifest_dir or session.original_cwd)
-        workspace = workspace.with_cli_overrides(overrides)
-        user = UserConfig.load()
+        workspace, user = session_configs(session, overrides)
         overlay_strs = tuple(str(p) for p in session.overlays)
         agent_data, plugin = load_merged_agent_manifest(
             session.local_manifest if manifest else None,
@@ -122,21 +111,13 @@ def tui_cmd(
             validate=not no_validate,
         )
 
-        from mas.ctl.session.flavour import FlavourError, resolve_session_flavour
-
-        try:
-            flavour_spec = resolve_session_flavour(
-                flavour,
-                overrides=overrides,
-                controls=controls,
-                event_sinks=event_sinks,
-                search_dirs=[session.original_cwd, session.manifest_dir]
-                if session.manifest_dir
-                else [session.original_cwd],
-            )
-        except FlavourError as exc:
-            click.echo(f"error: {exc}", err=True)
-            raise SystemExit(2) from None
+        flavour_spec = resolve_flavour_or_exit(
+            flavour,
+            overrides=overrides,
+            controls=controls,
+            event_sinks=event_sinks,
+            search_dirs=session_search_dirs(session),
+        )
 
         from mas.ctl.session.flavour_control import ControlError, apply_flavour_controls, attach_overlay_controls
 
@@ -225,6 +206,13 @@ def tui_cmd(
             hitl=hitl_responder,
         )
 
+        from mas.ctl.run_record import record_run_start
+
+        record_run_start(
+            manifest=session.local_manifest if manifest else None,
+            overlays=session.overlays,
+            instances={agent_id: instance},
+        )
         obs_rec = setup_observability(
             instance,
             obs_cfg,

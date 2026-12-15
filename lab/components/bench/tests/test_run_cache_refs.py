@@ -13,8 +13,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from mas.ctl.run_record import mas_lab_build
 from mas.lab.benchmark.cache.refs import REF, live_refs
-from mas.lab.benchmark.cache.version import mas_lab_build
 from mas.runtime import registry as plugin_registry
 from scaling_support import isolate_lab_env
 from test_frozen_results import _change_agent
