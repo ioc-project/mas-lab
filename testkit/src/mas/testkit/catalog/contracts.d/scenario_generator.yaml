@@ -1,0 +1,20 @@
+spec:
+  kinds:
+    scenario_generator:
+      category: scenario_generator
+      resource: the runs an experiment plans, which every result row, resume and retry is keyed by
+      contract: mas.lab.benchmark.execution.roles:ScenarioGenerator
+      machine: function
+      slots: []
+      checks: scenario_generator
+      kit: {module: scenario_generator, subject: ScenarioGeneratorSubject, kernel: []}
+      properties:
+        - {id: well_formed, class: structure, tier: sanity, severity: low, composes: true, invariants: [SG-01], statement: "Every run names a scenario and an item of the experiment and a replicate in range."}
+        - {id: no_repeated_run, class: safety, tier: contract, severity: medium, composes: true, invariants: [SG-02], statement: "No run is planned twice: every run id is its own."}
+        - {id: complete_replicates, class: safety, tier: contract, severity: medium, composes: true, invariants: [SG-05, SG-06], statement: "Every planned scenario and item gets every replicate once, and the pairs do not depend on the replicate count."}
+        - {id: deterministic, class: determinism, tier: contract, severity: medium, composes: true, invariants: [SG-03], statement: "The same context gives the same plan in the same order, from one instance and from two."}
+        - {id: inputs_kept, class: isolation, tier: contract, severity: low, composes: true, invariants: [SG-04], statement: "The scenario ids, the items and the params are not changed."}
+        - {id: design_refused, class: safety, tier: sanity, severity: medium, composes: true, invariants: [SG-07], statement: "A design it cannot run (unknown params, unknown scenario or item, malformed values) is refused with a ValueError."}
+        - {id: declared, class: structure, tier: sanity, severity: low, composes: true, invariants: [SG-08], statement: "It declares an id and a default scheduler that is registered."}
+        - {id: covers_the_design, class: safety, tier: contract, severity: medium, composes: true, invariants: [SG-09], statement: "The plan holds exactly the (scenario, item) pairs the design asks for, judged against an oracle the subject or the plugin (expected_pairs) declares; a generator that declares none is not checked."}
+        - {id: plan_size_bounded, class: liveness, tier: contract, severity: medium, composes: true, invariants: [SG-10], statement: "The plan is no larger than scenarios x items x replicates, and the real host plan builder refuses it, before any run, past design.max_executions."}

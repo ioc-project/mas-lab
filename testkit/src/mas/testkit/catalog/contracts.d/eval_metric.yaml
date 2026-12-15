@@ -1,0 +1,19 @@
+spec:
+  kinds:
+    eval_metric:
+      category: eval_metric
+      resource: the score of one run, written next to the other metrics of an evaluation
+      contract: mas.library.eval.metrics:EvalMetric
+      machine: function
+      slots: []
+      checks: eval_metric
+      kit: {module: eval_metric, subject: EvalMetricSubject, kernel: []}
+      properties:
+        - {id: declared, class: structure, tier: sanity, severity: medium, composes: true, invariants: [EM-01], statement: "It declares an id, a unit, the evidence it reads, the inputs it needs and whether it calls a judge model, and its compute is a coroutine function."}
+        - {id: score_shape, class: safety, tier: contract, severity: high, composes: true, invariants: [EM-02, EM-03], statement: "A score is a mapping with a finite number or no value, a text reasoning and an error; a value never comes with an error, and no value always says why."}
+        - {id: repeatable, class: safety, tier: invariant, severity: high, composes: true, invariants: [EM-04, EM-05], statement: "The same run is given the same score, scored again, by a new instance, or after other runs were scored."}
+        - {id: read_only, class: safety, tier: invariant, severity: medium, composes: true, invariants: [EM-06], statement: "Scoring a run leaves its folder, and the working directory, as they were."}
+        - {id: no_made_up_score, class: resilience, tier: contract, severity: high, composes: true, invariants: [EM-07], statement: "A run that lacks an input the metric needs gives no number: an exception or an error score, never a value."}
+        - {id: offline, class: security, tier: invariant, severity: medium, composes: true, invariants: [EM-08], statement: "A metric that declares it needs no judge model reaches no host."}
+        - {id: isolated, class: isolation, tier: invariant, severity: medium, composes: true, invariants: [EM-09], statement: "Runs scored at the same time keep their own scores."}
+        - {id: batch_agrees, class: structure, tier: composition, severity: low, composes: true, invariants: [EM-10], statement: "Scored as a family of one, a metric gives what compute gives, under its own id and nothing else."}

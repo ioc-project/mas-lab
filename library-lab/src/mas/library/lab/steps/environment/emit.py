@@ -10,6 +10,8 @@ from mas.lab.benchmark.environment.step import ActionResult, EnvironmentContext,
 
 class EmitStep(EnvironmentStep):
     type = "emit"
+    KIT_EXECUTE = {"config": {"name": "kit.ping"}}
+    """A config that lets the conformance kit run execute in a sandbox."""
 
     async def act(self, ctx: EnvironmentContext) -> ActionResult:
         name = str(self.config.get("name") or "").strip()

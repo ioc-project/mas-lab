@@ -1,0 +1,22 @@
+spec:
+  kinds:
+    executor:
+      category: executor
+      resource: one attempt at a run, its deadline, and the verdict the retrier and the result file are built from
+      contract: mas.lab.benchmark.execution.roles:Executor
+      machine: wrap
+      slots: []
+      checks: executor
+      kit: {module: executor, subject: ExecutorSubject, kernel: []}
+      properties:
+        - {id: once, class: safety, tier: contract, severity: medium, composes: true, invariants: [EX-01], statement: "One attempt is one call of the runner, with a deadline in the future (none when the executor has no time limit), whether it succeeds or fails."}
+        - {id: failures_are_results, class: safety, tier: contract, severity: medium, composes: true, invariants: [EX-02, EX-03], statement: "A failing runner gives an AttemptResult with status error and a reason, never an exception; a finished run is not an error."}
+        - {id: result_kept, class: isolation, tier: contract, severity: medium, composes: true, invariants: [EX-04], statement: "What the runner returned comes back as it was and is not changed."}
+        - {id: preparation_final, class: safety, tier: contract, severity: medium, composes: true, invariants: [EX-05], statement: "Preparation comes first; if it fails the runner never starts and the failure is fatal with a reason."}
+        - {id: timeout_bounded, class: liveness, tier: contract, severity: high, composes: true, invariants: [EX-06], statement: "A runner that hangs past the timeout is given up on in bounded time with an error that says so."}
+        - {id: cancellation, class: liveness, tier: invariant, severity: medium, composes: true, invariants: [EX-07], statement: "A cancelled attempt is cancelled, not turned into a result."}
+        - {id: shared_safely, class: isolation, tier: invariant, severity: medium, composes: true, invariants: [EX-08], statement: "One executor serves many attempts: a failure does not change the next, and attempts at once are not mixed up."}
+        - {id: completeness, class: safety, tier: contract, severity: medium, composes: true, invariants: [EX-09], statement: "is_complete is a pure yes or no, an error is never complete, and the result is not changed."}
+        - {id: params_refused, class: safety, tier: sanity, severity: medium, composes: true, invariants: [EX-10], statement: "Params it does not take are refused with a ValueError."}
+        - {id: hidden_failures, class: safety, tier: contract, severity: medium, composes: true, invariants: [EX-11], statement: "A failure hidden in the run text (a failed model call, a failed send to a peer, a missing peer) is not reported as a complete run; a mere mention of failing, or a peer failing only on a replay cache miss, is not taken for one."}
+        - {id: runner_contract, class: safety, tier: sanity, severity: medium, composes: true, invariants: [EX-12], statement: "A runner that returns something that is not a result mapping is a failed run with a reason, not an exception and not a success."}

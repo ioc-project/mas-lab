@@ -1,0 +1,1 @@
+- {kind: turn_end, plugin: default, invariant: TE-09, reason: "DefaultCall accepts max_s=nan: 'nan <= 0' is false, so the bound is kept and elapsed >= nan is never true; a request is never stopped by time"}

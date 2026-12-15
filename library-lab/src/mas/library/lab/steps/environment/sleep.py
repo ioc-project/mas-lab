@@ -13,6 +13,8 @@ from mas.library.standard.lib.triggers import parse_duration
 
 class SleepStep(EnvironmentStep):
     type = "sleep"
+    KIT_EXECUTE = {"config": {"for": 0.01}}
+    """A config that lets the conformance kit run execute in a sandbox."""
 
     async def act(self, ctx: EnvironmentContext) -> ActionResult:
         raw = self.config.get("for", self.config.get("by"))

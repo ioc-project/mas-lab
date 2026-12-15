@@ -1,0 +1,4 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+- {kind: skill_tools, plugin: tools, invariant: KT-03, reason: "read_skill_file raises OSError for a long path and ValueError for a NUL in the path"}
+- {kind: skill_tools, plugin: tools, invariant: KT-11, reason: "a body and a file are given whole: a 3 MiB text puts 3 MiB in the context, with no cut"}

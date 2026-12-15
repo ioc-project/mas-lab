@@ -1,0 +1,26 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+spec:
+  kinds:
+    tool_provider:
+      category: tool_provider
+      resource: the tools an agent may call, advertised to the model and run by name
+      contract: mas.runtime.registry.provider_protocol:ToolProvider
+      machine: function
+      slots: []
+      checks: tool_provider
+      kit: {module: tool_provider, subject: ToolProviderSubject, kernel: [registry/provider_protocol.py, engine/tool_dispatch.py]}
+      properties:
+        - {id: listing_wellformed, class: structure, tier: sanity, severity: low, composes: true, invariants: [TP-01], statement: "The listing is a list of tool specs with distinct, model-safe names and JSON schema objects."}
+        - {id: listing_stable, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [TP-02, TP-03, TP-08], statement: "The listing is the same every time, whatever calls were made, and a returned copy is the caller's own."}
+        - {id: advertises_truthfully, class: safety, tier: contract, severity: medium, composes: true, invariants: [TP-04, TP-10], statement: "A provider that lists tools says it has them, and the semantic flags it states are booleans that do not contradict each other."}
+        - {id: refuses_unknown, class: safety, tier: sanity, severity: medium, composes: true, invariants: [TP-05, TP-11], statement: "A name the provider does not serve, or that its claim does not name, is refused, never answered as a success."}
+        - {id: refusal_keeps_secrets, class: security, tier: contract, severity: high, composes: true, invariants: [TP-06], statement: "A refusal does not echo the arguments, so a secret in them does not come back to the model."}
+        - {id: inputs_untouched, class: isolation, tier: contract, severity: low, composes: true, invariants: [TP-07], statement: A call leaves the arguments it was given as they were.}
+        - {id: doors_agree, class: determinism, tier: contract, severity: medium, composes: true, invariants: [TP-09], statement: The sync and the async door give the same answer to the same call.}
+        - {id: concurrent_calls_isolated, class: isolation, tier: invariant, severity: medium, composes: true, invariants: [TP-12], statement: Concurrent calls to one provider get each its own answer.}
+        - {id: call_ends, class: liveness, tier: contract, severity: high, composes: true, invariants: [TP-13], statement: A call to a tool that hangs is cancelled at the caller's deadline and does not hold the caller or its event loop.}
+        - {id: flags_true, class: safety, tier: contract, severity: low, composes: true, invariants: [TP-14], statement: A tool that states read_only leaves the working directory and the environment as they were (what it does over a network or in another process is not seen offline).}
+        - {id: result_shape, class: structure, tier: contract, severity: low, composes: true, invariants: [TP-17], statement: "What a call answers fits the envelope the engine formats for the model: it formats (with the engine's own formatter) to non-empty text with no object repr, a dict answer is plain JSON data, no ToolResultEnvelope or None is passed up, and a dict refusal says why."}
+        - {id: per_user_isolation, class: isolation, tier: invariant, severity: high, composes: true, invariants: [TP-15], statement: "What one user's call leaves behind never reaches the call of another user, and the call context is left unchanged."}
+        - {id: close_releases, class: resilience, tier: invariant, severity: low, composes: true, invariants: [TP-16], statement: "Close may be called twice, also on a provider never used, and releases what the provider holds."}

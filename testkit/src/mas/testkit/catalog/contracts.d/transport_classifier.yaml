@@ -1,0 +1,20 @@
+spec:
+  kinds:
+    transport_classifier:
+      category: transport_classifier
+      resource: the native transport events made from the SDK spans of a protocol
+      contract: mas.runtime.transport.classifier:TransportClassifier
+      machine: function
+      slots: []
+      checks: transport_classifier
+      kit: {module: transport_classifier, subject: TransportClassifierSubject, kernel: [transport]}
+      properties:
+        - {id: total, class: safety, tier: sanity, severity: medium, composes: true, invariants: [TC-01], statement: "It answers Drop, Emit or Passthrough for any span at start and end and never raises, so intake loses no event to it."}
+        - {id: pure, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [TC-02], statement: The answer is a function of the span; the classifier keeps no hidden state and leaves the span as it was.}
+        - {id: native_events, class: safety, tier: contract, severity: medium, composes: true, invariants: [TC-03], statement: "What it emits makes a native TransportEvent of a known kind and side, with its own protocol and a correlation key."}
+        - {id: announced_once, class: safety, tier: invariant, severity: medium, composes: true, invariants: [TC-04], statement: "A span is emitted at most once, never at start and again at end."}
+        - {id: declarations, class: structure, tier: sanity, severity: low, composes: true, invariants: [TC-05], statement: "Its protocol, scopes, SDK range, mapped span names and aliases are well formed and constant."}
+        - {id: own_scope, class: isolation, tier: contract, severity: medium, composes: true, invariants: [TC-06], statement: A span of a scope it does not own is never emitted.}
+        - {id: hooks_not_doubled, class: safety, tier: contract, severity: medium, composes: true, invariants: [TC-09], statement: "A call the hooks already report gives one event: a classifier that declares hooked_spans (spans of calls the hooks report) drops each at start and end, and the real telemetry intake makes no event from them. A classifier with no declaration is not checked."}
+        - {id: mapped_names_seen, class: resilience, tier: composition, severity: medium, composes: true, invariants: [TC-08], statement: "Each span name a classifier maps is one it claims (never answered as an unknown span); driven through the real intake, all mapped names seen give no warning at shutdown and spans of its scope under other names give one. A classifier that maps no name is not checked."}
+        - {id: aliases_match_hooks, class: structure, tier: sanity, severity: low, composes: true, invariants: [TC-07], statement: "Each alias renames attributes a native event can carry (never the identity fields the hooks lift out of the attributes) to distinct names, under an event name of its own protocol that no other alias shares."}

@@ -16,6 +16,15 @@ class SuccessiveHalvingSelector:
     plugin_id = "successive_halving"
     pool = "all"
     PARAM_NAMES = frozenset({"keep_fraction", "keep_n"})
+    BUDGETS = (
+        ({"keep_n": 1}, lambda n: 1),
+        ({"keep_n": 2}, lambda n: min(2, n)),
+        ({"keep_n": 50}, lambda n: n),
+        ({}, lambda n: max(1, int(n * 0.5 + 0.5))),
+        ({"keep_fraction": 1.0}, lambda n: n),
+        ({"keep_fraction": 0.34}, lambda n: max(1, int(n * 0.34 + 0.5))),
+    )
+    """What the params keep, out of n scenarios with distinct scores: read by the conformance kit."""
 
     def validate_params(self, params: dict[str, Any]) -> None:
         params = params or {}

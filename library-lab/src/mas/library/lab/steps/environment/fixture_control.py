@@ -21,6 +21,8 @@ class FixtureRestartStep(EnvironmentStep):
 
 class FixtureStopStep(EnvironmentStep):
     type = "fixture_stop"
+    KIT_EXECUTE = {"config": {"fixture": "none"}}
+    """A config that lets the conformance kit run execute in a sandbox."""
 
     async def act(self, ctx: EnvironmentContext) -> ActionResult:
         name = str(self.config.get("fixture") or self.config.get("name") or "")

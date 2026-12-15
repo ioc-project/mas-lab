@@ -82,6 +82,30 @@ def _media(value: Any) -> str:
 class A2AExposure:
     """On-demand A2A web exposure for a manifest-backed agent."""
 
+    # Declarations the conformance kit reads: the wires one application serves, and settings the exposure refuses
+    # (constructor arguments, ``ValueError`` at construction or when the application is built) or accepts.
+    wires = ("jsonrpc", "rest")
+    bad_settings = (
+        {"agentCard": False},
+        {"endpoint": {"protocol": "slim", "usage": "listen", "url": "http://127.0.0.1:9100"}},
+        {"endpoint": {"protocol": "a2a", "usage": "connect", "url": "http://127.0.0.1:9100"}},
+        {"endpoint": {"protocol": "a2a", "usage": "listen", "url": "agent.example:9100"}},
+        {"endpoint": {"protocol": "a2a", "usage": "listen", "url": "http://127.0.0.1:9100/prefix"}},
+        {"endpoint": {"protocol": "a2a", "usage": "listen", "url": "https://agent.example"}},
+        {
+            "endpoint": {
+                "protocol": "a2a",
+                "usage": "listen",
+                "url": "http://127.0.0.1:9100",
+                "a2a": {"grpc_port": 9101, "admission": {"callers": {}}},
+            }
+        },
+    )
+    good_settings = (
+        {},
+        {"endpoint": {"protocol": "a2a", "usage": "listen", "url": "http://127.0.0.1:9100"}},
+    )
+
     def __init__(
         self,
         *,

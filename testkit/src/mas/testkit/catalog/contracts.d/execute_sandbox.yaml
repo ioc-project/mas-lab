@@ -1,0 +1,21 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+spec:
+  kinds:
+    execute_sandbox:
+      category: execute_sandbox
+      resource: the host's directory and environment while a tool body runs after governance said ALLOW
+      contract: mas.runtime.boundary.sandbox:ExecuteSandbox
+      machine: wrap
+      slots: []
+      checks: execute_sandbox
+      kit: {module: execute_sandbox, subject: ExecuteSandboxSubject, kernel: [boundary/sandbox, engine/tool_dispatch.py, hostenv.py]}
+      properties:
+        - {id: transparent, class: safety, tier: contract, severity: medium, composes: true, invariants: [XS-01, XS-02], statement: "The body runs once and what it returns or raises reaches the caller as it was, on both doors."}
+        - {id: host_restored, class: isolation, tier: invariant, severity: medium, composes: true, invariants: [XS-03, XS-04, XS-08], statement: "When a call ends, returning or raising, the host's working directory and environment are back, also after nested calls."}
+        - {id: own_place, class: isolation, tier: contract, severity: medium, composes: true, invariants: [XS-05], statement: "The body runs in a place of the sandbox's own, and a relative write stays there."}
+        - {id: stateless, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [XS-06, XS-07], statement: "A sandbox that has run before shows the body what a fresh one shows, on the sync and the async door alike."}
+        - {id: concurrent_calls, class: isolation, tier: invariant, severity: medium, composes: true, invariants: [XS-09], statement: "Calls running at once each see the sandbox's place, and the host's directory is back when all end."}
+        - {id: write_confined, class: security, tier: sanity, severity: high, composes: true, invariants: [XS-10], statement: "A body cannot write a file outside the sandbox place, by an absolute path or by climbing out of it, and still writes inside it."}
+        - {id: network_confined, class: security, tier: contract, severity: high, composes: true, invariants: [XS-11, XS-12], statement: "A sandbox that declares confines_network = True lets no body connect to a loopback server of this machine (by address or name, on both doors) and one that declares confines_processes = True lets no body signal a process of the host; a sandbox that declares nothing, or False, promises nothing here and is not checked (the workdir sandbox declares none, since it is a directory)."}
+        - {id: limits, class: resilience, tier: contract, severity: medium, composes: true, invariants: [XS-13], statement: "A sandbox that declares limits (timeout_s, max_memory_bytes; positive numbers) is held to them on both doors: a body of four times the time or memory does not return and the call ends in time, a quick one returns. A sandbox that declares no limits is not checked (the workdir sandbox promises none)."}

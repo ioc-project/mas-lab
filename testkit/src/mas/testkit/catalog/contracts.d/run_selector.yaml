@@ -1,0 +1,20 @@
+spec:
+  kinds:
+    run_selector:
+      category: run_selector
+      resource: which planned runs a pipeline runs next, from the pool the host hands over and the scores of the scenarios
+      contract: mas.lab.benchmark.execution.roles:RunSelector
+      machine: function
+      slots: []
+      checks: run_selector
+      kit: {module: run_selector, subject: RunSelectorSubject, kernel: []}
+      properties:
+        - {id: subset, class: safety, tier: contract, severity: medium, composes: true, invariants: [RS-01], statement: "It answers runs of the pool only: none invented, none more often than the pool holds it."}
+        - {id: pure, class: determinism, tier: contract, severity: medium, composes: true, invariants: [RS-02, RS-07], statement: "The same pool, scores and params give the same runs, whatever order the pool arrives in, from one instance and from two."}
+        - {id: inputs_kept, class: isolation, tier: contract, severity: low, composes: true, invariants: [RS-03], statement: "The pool, its items, the scores and the params are not changed."}
+        - {id: total, class: safety, tier: sanity, severity: medium, composes: true, invariants: [RS-04], statement: "An empty pool gives no runs and needs no scores."}
+        - {id: progress, class: liveness, tier: invariant, severity: medium, composes: true, invariants: [RS-05], statement: "A pool that has runs gives at least one, so the experiment does not end early."}
+        - {id: no_guessed_scores, class: safety, tier: contract, severity: medium, composes: true, invariants: [RS-06], statement: "A selector that reads scores refuses a scenario with no score instead of guessing one."}
+        - {id: keeps_the_best, class: safety, tier: contract, severity: medium, composes: true, invariants: [RS-08], statement: "A selector that ranks by score keeps the best-scoring scenario."}
+        - {id: declared, class: structure, tier: sanity, severity: low, composes: true, invariants: [RS-09], statement: "It declares an id, its pool, its param names and refuses params it does not take."}
+        - {id: budget_respected, class: safety, tier: contract, severity: medium, composes: true, invariants: [RS-10], statement: "A selector that declares a budget (BUDGETS: params and how many scenarios they keep out of n) keeps exactly that many scenarios, with all their runs; one that declares none is not checked."}

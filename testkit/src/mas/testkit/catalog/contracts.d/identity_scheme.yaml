@@ -1,0 +1,20 @@
+spec:
+  kinds:
+    identity_scheme:
+      category: identity_scheme
+      resource: the identity an agent presents, verifies and delegates (wallet, verifier, evidence)
+      contract: mas.library.standard.lib.identity.contract:IdentityScheme
+      machine: state
+      slots: []
+      checks: identity_scheme
+      kit: {module: identity_scheme, subject: IdentitySchemeSubject, kernel: [identity]}
+      properties:
+        - {id: declared, class: structure, tier: sanity, severity: low, composes: true, invariants: [IS-19, IS-22, IS-30, IS-47, IS-27, IS-28, IS-42, IS-07], statement: "It declares what it can do and keeps to it; bad params are refused; describe, revoke and handshake name the identity they act on."}
+        - {id: evidence_valid, class: safety, tier: contract, severity: medium, composes: true, invariants: [IS-36, IS-37, IS-44, IS-45, IS-46, IS-32, IS-18, IS-24], statement: "What it presents is valid evidence for the identity and request asked, signed or handshaken honestly, and value-free where it must be."}
+        - {id: no_secret_leak, class: security, tier: contract, severity: high, composes: true, invariants: [IS-29, IS-33, IS-12], statement: "No secret stays on the object, in an error or in a verified payload."}
+        - {id: pure_presenting, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [IS-34, IS-35, IS-39, IS-40, IS-09, IS-21, IS-38, IS-17], statement: "Presenting is a function of the params and the request; it draws no randomness, reads no stale clock, leaves the wallet unchanged, survives hostile requests and in bounded memory."}
+        - {id: verify_sound, class: security, tier: contract, severity: high, composes: true, invariants: [IS-11, IS-13, IS-15, IS-16, IS-31, IS-48, IS-49, IS-50, IS-51, IS-14], statement: "A verifier accepts its valid inbound and refuses what is tampered, expired, garbage or without a credential, deterministically, leaving its input alone, in bounded memory."}
+        - {id: challenges, class: security, tier: invariant, severity: high, composes: true, invariants: [IS-01, IS-08, IS-20], statement: "A challenge answer is single use and bound to its audience, also under concurrency."}
+        - {id: revocation, class: safety, tier: invariant, severity: high, composes: true, invariants: [IS-10, IS-41, IS-43], statement: "Revocation is final and idempotent, refuses everything and reaches what was derived."}
+        - {id: delegation, class: security, tier: invariant, severity: high, composes: true, invariants: [IS-02, IS-03, IS-04, IS-05, IS-06, IS-23, IS-25, IS-26], statement: "Delegation acts as the parent, only narrows, is deterministic and stops at the depth cap."}
+        - {id: layer_binding, class: security, tier: composition, severity: high, composes: true, invariants: [IS-52, IS-53, IS-54], statement: "Bound to a send stack by the identity layer (driven over a recording lower layer), the scheme is asked to present once per send, an off identity leaves the message as it was, and once the identity is revoked a send fails closed and nothing goes down."}

@@ -3,7 +3,7 @@
 """The one http timeout rule: a timeout the spec sets, else the transport budget.
 
 MAS Lab sets no run limit of its own. An http client still needs a finite wait to connect and between bytes, or a
-dead peer hangs the process: that is the transport budget below (the MCP SDK uses the same values). A spec that sets
+dead peer hangs the process: that is the transport budget below (the values of the common client SDKs). A spec that sets
 a ``timeout`` replaces the whole budget with that one number.
 """
 

@@ -1,0 +1,22 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+spec:
+  kinds:
+    skill_shell:
+      category: skill_shell
+      resource: the tool that runs a script or a command launcher of a skill
+      contract: mas.runtime.contracts.tool_contract:ToolContract
+      machine: function
+      slots: []
+      checks: skill_shell
+      kit: {module: skill_shell, subject: SkillShellSubject, kernel: [contracts/tool_contract.py]}
+      properties:
+        - {id: offered_when_used, class: security, tier: contract, severity: medium, composes: true, invariants: [KS-01], statement: The run tool is offered only when a skill is registered.}
+        - {id: runs_and_reports, class: structure, tier: sanity, severity: low, composes: true, invariants: [KS-02], statement: A script of the skill runs with its arguments and the answer carries its exit code and both output streams.}
+        - {id: confined, class: security, tier: sanity, severity: high, composes: true, invariants: [KS-03, KS-08], statement: Only a script of the skill's own scripts directory runs and only a command launcher is run as a command.}
+        - {id: errors_are_values, class: safety, tier: sanity, severity: medium, composes: true, invariants: [KS-04, KS-10], statement: Any input the model sends is answered with an error value and never an exception; a tool that is not its own is left to the next provider.}
+        - {id: environment_scoped, class: isolation, tier: contract, severity: high, composes: true, invariants: [KS-05, KS-06, KS-11], statement: The script sees the skill directory and its own session state directory and none of the host secrets; the plugin keeps nothing between sessions.}
+        - {id: bounded_in_time, class: liveness, tier: contract, severity: high, composes: true, invariants: [KS-07], statement: A script that outlives its timeout is stopped and reported as failed.}
+        - {id: inputs_untouched, class: isolation, tier: contract, severity: low, composes: true, invariants: [KS-09], statement: A call leaves the arguments it was given as they were.}
+        - {id: output_bounded, class: resilience, tier: sanity, severity: medium, composes: true, invariants: [KS-12], statement: A script that prints a great deal has its output cut so the answer stays within a fixed size.}
+        - {id: process_tree_reaped, class: resilience, tier: invariant, severity: medium, composes: true, invariants: [KS-13], statement: When a script is stopped at its timeout the processes it started are stopped with it.}

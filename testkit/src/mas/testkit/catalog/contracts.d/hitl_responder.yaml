@@ -1,0 +1,19 @@
+spec:
+  kinds:
+    hitl_responder:
+      category: hitl_responder
+      resource: the answer to a question the kernel asked a human
+      contract: mas.runtime.boundary.hitl.responders:HitlResponder
+      machine: mealy
+      slots: []
+      checks: hitl_responder
+      kit: {module: hitl_responder, subject: HitlResponderSubject, kernel: [boundary/hitl, driver]}
+      properties:
+        - {id: answers_the_request, class: safety, tier: contract, severity: medium, composes: true, invariants: [HR-01], statement: "Every request gets a HitlResolve that names that request, whatever the request holds; a non-interactive responder always answers."}
+        - {id: from_the_offer, class: safety, tier: contract, severity: medium, composes: true, invariants: [HR-02], statement: "Each question gets one answer, one of the actions offered when any is offered."}
+        - {id: no_hidden_state, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [HR-03, HR-04], statement: The answer is a function of the request and the state its checkpoint holds; the request is left as it was; no approval is kept beyond its request.}
+        - {id: attributable, class: safety, tier: contract, severity: medium, composes: true, invariants: [HR-05], statement: The answer names the operator that decided.}
+        - {id: prompt, class: liveness, tier: contract, severity: low, composes: true, invariants: [HR-06], statement: It answers at once; it is called inline by the driver.}
+        - {id: unknown_id_ignored, class: safety, tier: composition, severity: medium, composes: true, invariants: [HR-07], statement: "Its answer is applied once to the request it names: in a real kernel holding a tool call, an answer to an id never asked, a repeat of its own answer and a late answer change nothing and the tool does not run again."}
+        - {id: paused_answer_kept, class: safety, tier: composition, severity: high, composes: true, invariants: [HR-08], statement: "An answer given while the real kernel is paused is kept and applied once after the resume, never earlier; the turn then comes to what the same answer given in process brings it to."}
+        - {id: interactive_bounded, class: liveness, tier: composition, severity: high, composes: true, invariants: [HR-09], statement: "A question nobody has answered yet is bounded by the run, not by the responder: the real kernel waits quietly with the hold kept, an answer after the wait finishes the turn, and an abort ends the wait with no hold left. An interactive operator behind the control surface is held to the same kernel behaviour."}

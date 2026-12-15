@@ -1,6 +1,5 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-from __future__ import annotations
 """ComputeCIStep — aggregate a tidy CSV over N runs, computing confidence intervals.
 
 Pure data-transform step: reads a ``collect_metrics`` output CSV, groups by
@@ -118,13 +117,18 @@ Example YAML::
       depends_on: [compute-ci]
 """
 
+from __future__ import annotations
+
 import logging
-from pathlib import Path
-from typing import List, Optional
+from typing import TYPE_CHECKING, List, Optional
 
 from mas.lab.benchmark.pipeline import PipelineStep, StepOutput
 from mas.lab.benchmark.pipeline.artifact_paths import resolve_step_artifact_path
 from mas.lab.benchmark.pipeline.lib.data_source import resolve_dataframe, write_dataframe
+
+if TYPE_CHECKING:
+    import pandas as pd
+    from mas.lab.benchmark.pipeline.executor import ExecutionContext
 
 logger = logging.getLogger(__name__)
 
@@ -155,6 +159,7 @@ def compute_ci(
         from mas.library.lab.steps.eval.compute_ci import compute_ci
     """
     import math
+
     import numpy as np
 
     arr = np.asarray(values, dtype=float)
@@ -180,6 +185,7 @@ def compute_ci(
 
     elif method == "normal":
         from scipy.stats import norm
+
         se = std / math.sqrt(n)
         z = float(norm.ppf(1 - alpha / 2))
         ci_low = mean - z * se
@@ -187,6 +193,7 @@ def compute_ci(
 
     else:  # "t" — default
         from scipy.stats import t as t_dist
+
         se = std / math.sqrt(n)
         t_val = float(t_dist.ppf(1 - alpha / 2, df=n - 1))
         ci_low = mean - t_val * se
@@ -246,31 +253,26 @@ def _compute_level(
                 f"pre_aggregate.by columns not in DataFrame: {missing_pre}"
             )
         # Aggregate value_col + any extra_cols that are present
-        agg_cols = list(dict.fromkeys(
-            [c for c in [pre_vc] + extra_cols if c in work_df.columns]
-        ))
-        work_df = (
-            work_df
-            .groupby(pre_by, sort=True)[agg_cols]
-            .agg(pre_agg_fn)
-            .reset_index()
-        )
+        agg_cols = list(dict.fromkeys([c for c in [pre_vc] + extra_cols if c in work_df.columns]))
+        work_df = work_df.groupby(pre_by, sort=True)[agg_cols].agg(pre_agg_fn).reset_index()
         logger.info(
             "ComputeCIStep '%s' level '%s': pre-aggregated to %d rows (by=%s, agg=%s)",
-            step_name, level_name, len(work_df), pre_by, pre_agg_fn,
+            step_name,
+            level_name,
+            len(work_df),
+            pre_by,
+            pre_agg_fn,
         )
 
     # ── Validate columns ───────────────────────────────────────────────
     missing_cols = [c for c in groupby if c not in work_df.columns]
     if missing_cols:
         raise ValueError(
-            f"ComputeCIStep '{step_name}' level '{level_name}': "
-            f"groupby columns not in DataFrame: {missing_cols}"
+            f"ComputeCIStep '{step_name}' level '{level_name}': groupby columns not in DataFrame: {missing_cols}"
         )
     if value_col not in work_df.columns:
         raise ValueError(
-            f"ComputeCIStep '{step_name}' level '{level_name}': "
-            f"value column '{value_col}' not in DataFrame"
+            f"ComputeCIStep '{step_name}' level '{level_name}': value column '{value_col}' not in DataFrame"
         )
 
     # ── CI per group ───────────────────────────────────────────────────
@@ -282,19 +284,23 @@ def _compute_level(
         n = len(values)
         if n < min_runs:
             logger.warning(
-                "ComputeCIStep '%s' level '%s': group %s has only %d obs "
-                "— CI may be unreliable",
-                step_name, level_name,
-                dict(zip(groupby, group_keys)), n,
+                "ComputeCIStep '%s' level '%s': group %s has only %d obs — CI may be unreliable",
+                step_name,
+                level_name,
+                dict(zip(groupby, group_keys, strict=False)),
+                n,
             )
-        mean, std, n_obs, ci_low, ci_high, ci_half = compute_ci(
-            values, method=ci_method, level=ci_level
-        )
-        row = dict(zip(groupby, group_keys))
+        mean, std, n_obs, ci_low, ci_high, ci_half = compute_ci(values, method=ci_method, level=ci_level)
+        row = dict(zip(groupby, group_keys, strict=False))
         row.update(
-            mean=mean, std=std, n=int(n_obs),
-            ci_low=ci_low, ci_high=ci_high, ci_half=ci_half,
-            ci_method=ci_method, ci_level=ci_level,
+            mean=mean,
+            std=std,
+            n=int(n_obs),
+            ci_low=ci_low,
+            ci_high=ci_high,
+            ci_half=ci_half,
+            ci_method=ci_method,
+            ci_level=ci_level,
         )
         rows.append(row)
 
@@ -313,14 +319,13 @@ def _compute_level(
             if col not in work_df.columns:
                 logger.warning(
                     "ComputeCIStep '%s' level '%s': extra_col '%s' not in DataFrame — skipped",
-                    step_name, level_name, col,
+                    step_name,
+                    level_name,
+                    col,
                 )
                 continue
 
-            dedup_df = (
-                work_df[dedup_key + [col]]
-                .drop_duplicates(subset=dedup_key)
-            )
+            dedup_df = work_df[dedup_key + [col]].drop_duplicates(subset=dedup_key)
             extra_ci: list[dict] = []
             for group_keys, grp in dedup_df.groupby(extra_groupby, sort=True):
                 if not isinstance(group_keys, tuple):
@@ -328,20 +333,24 @@ def _compute_level(
                 mean_e, std_e, n_e, ci_lo_e, ci_hi_e, _ = compute_ci(
                     grp[col].dropna(), method=ci_method, level=ci_level
                 )
-                extra_ci.append({
-                    **dict(zip(extra_groupby, group_keys)),
-                    f"{col}_mean":    mean_e,
-                    f"{col}_std":     std_e,
-                    f"{col}_n":       int(n_e),
-                    f"{col}_ci_low":  ci_lo_e,
-                    f"{col}_ci_high": ci_hi_e,
-                })
+                extra_ci.append(
+                    {
+                        **dict(zip(extra_groupby, group_keys, strict=False)),
+                        f"{col}_mean": mean_e,
+                        f"{col}_std": std_e,
+                        f"{col}_n": int(n_e),
+                        f"{col}_ci_low": ci_lo_e,
+                        f"{col}_ci_high": ci_hi_e,
+                    }
+                )
 
             extra_df = pd.DataFrame(extra_ci)
             summary_df = summary_df.merge(extra_df, on=extra_groupby, how="left")
             logger.info(
                 "ComputeCIStep '%s' level '%s': merged extra_col '%s' CI",
-                step_name, level_name, col,
+                step_name,
+                level_name,
+                col,
             )
 
     return summary_df
@@ -356,9 +365,19 @@ class ComputeCIStep(PipelineStep):
     """
 
     type = "compute_ci"
+    KIT_EXECUTE = {
+        "config": {"data": "results.csv"},
+        "files": {
+            "results.csv": (
+                "scenario,item_group,metric,value,run_idx\n"
+                "A,g,m,0.5,0\nA,g,m,0.7,1\nA,g,m,0.6,2\n"
+                "B,g,m,0.9,0\nB,g,m,0.8,1\nB,g,m,0.85,2\n"
+            )
+        },
+    }
+    """A config and an input that let the conformance kit run execute in a sandbox."""
 
     async def execute(self, ctx: "ExecutionContext") -> StepOutput:
-        import pandas as pd
 
         config = self.config
 
@@ -370,7 +389,9 @@ class ComputeCIStep(PipelineStep):
         df = resolve_dataframe(data_source, ctx, config=config, step=self.name)
         logger.info(
             "ComputeCIStep '%s': loaded %d rows from '%s'",
-            self.name, len(df), data_source,
+            self.name,
+            len(df),
+            data_source,
         )
 
         # ── Shared config ──────────────────────────────────────────────
@@ -404,23 +425,24 @@ class ComputeCIStep(PipelineStep):
             levels = []
             for lc in levels_cfg:
                 if "name" not in lc:
-                    raise ValueError(
-                        f"ComputeCIStep '{self.name}': each entry in 'levels' "
-                        "must have a 'name'"
-                    )
-                levels.append({
-                    "name":          str(lc["name"]),
-                    "groupby":       list(lc.get("groupby", default_groupby)),
-                    "extra_cols":    list(lc.get("extra_cols", default_extra_cols)),
-                    "pre_aggregate": lc.get("pre_aggregate", default_pre_agg),
-                })
+                    raise ValueError(f"ComputeCIStep '{self.name}': each entry in 'levels' must have a 'name'")
+                levels.append(
+                    {
+                        "name": str(lc["name"]),
+                        "groupby": list(lc.get("groupby", default_groupby)),
+                        "extra_cols": list(lc.get("extra_cols", default_extra_cols)),
+                        "pre_aggregate": lc.get("pre_aggregate", default_pre_agg),
+                    }
+                )
         else:
-            levels = [{
-                "name":          "default",
-                "groupby":       default_groupby,
-                "extra_cols":    default_extra_cols,
-                "pre_aggregate": default_pre_agg,
-            }]
+            levels = [
+                {
+                    "name": "default",
+                    "groupby": default_groupby,
+                    "extra_cols": default_extra_cols,
+                    "pre_aggregate": default_pre_agg,
+                }
+            ]
 
         # ── Compute each level ─────────────────────────────────────────
         level_dfs: dict[str, pd.DataFrame] = {}
@@ -450,9 +472,7 @@ class ComputeCIStep(PipelineStep):
         # ── Write output ───────────────────────────────────────────────
         files = []
         if any(config.get(k) for k in ("output", "subdir", "filename")):
-            output_path = resolve_step_artifact_path(
-                ctx, None, self.name, "ci_summary.csv", config, mkdir=True
-            )
+            output_path = resolve_step_artifact_path(ctx, None, self.name, "ci_summary.csv", config, mkdir=True)
             write_dataframe(level_dfs[first_name], output_path)
             files.append(output_path)
             # Write per-level CSVs when there are multiple levels
@@ -462,17 +482,25 @@ class ComputeCIStep(PipelineStep):
                 files.append(p)
                 logger.info(
                     "ComputeCIStep '%s': wrote level '%s' → %s (%d groups)",
-                    self.name, name, p, len(ldf),
+                    self.name,
+                    name,
+                    p,
+                    len(ldf),
                 )
             logger.info(
                 "ComputeCIStep '%s': persisted %d level(s) (method=%s, level=%s)",
-                self.name, len(files), ci_method, ci_level,
+                self.name,
+                len(files),
+                ci_method,
+                ci_level,
             )
         else:
             logger.info(
-                "ComputeCIStep '%s': %d level(s) computed "
-                "(no output path — reference via @%s or @%s:df_<name>)",
-                self.name, len(levels), self.name, self.name,
+                "ComputeCIStep '%s': %d level(s) computed (no output path — reference via @%s or @%s:df_<name>)",
+                self.name,
+                len(levels),
+                self.name,
+                self.name,
             )
 
         return StepOutput(
@@ -480,8 +508,8 @@ class ComputeCIStep(PipelineStep):
             files=files,
             metadata={
                 "ci_method": ci_method,
-                "ci_level":  ci_level,
-                "levels":    {name: len(ldf) for name, ldf in level_dfs.items()},
-                "output":    str(files[0]) if files else "",
+                "ci_level": ci_level,
+                "levels": {name: len(ldf) for name, ldf in level_dfs.items()},
+                "output": str(files[0]) if files else "",
             },
         )

@@ -68,7 +68,7 @@ import operator
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any, Literal, Optional
+from typing import Any, ClassVar, Literal, Optional
 
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.egress_gate import emit_scheduled_egress, schedule_tool_egress
@@ -721,8 +721,40 @@ class _MachineState(_TurnState):
     failure: str = ""
 
 
+_KIT_TABLE: dict[str, Any] = {
+    "start": "ask",
+    "states": {
+        "ask": {
+            "run": "delegate",
+            "agents": ["b"],
+            "input": "Answer with a JSON verdict.",
+            "read": {"json": {"fields": {"verdict": {"enum": ["go", "stop"]}}}},
+            "retry": 1,
+            "on": [{"when": {"out.ok": False}, "goto": "refused"}, {"when": {"out.verdict": "go"}, "goto": "applied"}]
+            + [{"goto": "refused"}],
+        },
+        "applied": {"run": "end", "result": "APPLIED"},
+        "refused": {"run": "end", "result": "REFUSED"},
+    },
+}
+
+
 class StateMachinePlugin(_DeterministicBase):
     """Run the state table in ``design_pattern.params`` (see the module docstring)."""
+
+    # What the design pattern kit runs to check the protocol: a reply out of schema is read as no answer, not applied.
+    protocol_conformance: ClassVar[dict[str, Any]] = {
+        "spec": {
+            "design_pattern": {"type": "state_machine", "params": _KIT_TABLE},
+            "communication": {"peers": ["b", "c"]},
+        },
+        "reply": lambda agent, task: '{"verdict": "go"}',
+        "phases": {"ask": lambda agent, task: agent == "b"},
+        "bad": {
+            "ask": ["", "go", "{}", "[]", '{"verdict": "maybe"}', '{"verdict": ["go"]}', "x" * 5000, "\x00"],
+        },
+        "applied": lambda answer: "APPLIED" in answer,
+    }
 
     plugin_id = "state_machine@v1"
     mode = "state_machine"

@@ -22,6 +22,10 @@ dependencies = [
 [project.entry-points."mas.runtime.manifest_libraries"]
 testkit = "mas.testkit.mocks"
 
+# The command line: mas-testkit validate design_pattern TARGET.
+[project.scripts]
+mas-testkit = "mas.testkit.validate:main"
+
 # Pytest loads the plugin by itself once this package is installed.
 [project.entry-points.pytest11]
 mas_testkit_hostenv = "mas.testkit.hostenv"

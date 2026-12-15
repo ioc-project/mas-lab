@@ -1,0 +1,19 @@
+spec:
+  kinds:
+    retrier:
+      category: retrier
+      resource: whether a failed run runs again and after how long, in-process and across rounds rebuilt from result files
+      contract: mas.lab.benchmark.execution.roles:Retrier
+      machine: function
+      slots: []
+      checks: retrier
+      kit: {module: retrier, subject: RetrierSubject, kernel: []}
+      properties:
+        - {id: total, class: safety, tier: sanity, severity: medium, composes: true, invariants: [RT-01], statement: "Every history gets a decision made of a bool, a number of seconds and a reason, never an exception."}
+        - {id: bounded_wait, class: safety, tier: contract, severity: medium, composes: true, invariants: [RT-02], statement: "The wait is finite, never negative and at most a day, even for a hostile retry-after hint; no wait when it stops."}
+        - {id: pure, class: determinism, tier: contract, severity: medium, composes: true, invariants: [RT-03, RT-04], statement: "The same history gives the same decision from one instance and from two, and the history is left as it was."}
+        - {id: completed_never_retried, class: safety, tier: contract, severity: medium, composes: true, invariants: [RT-05], statement: "A run that completed is never run again."}
+        - {id: fatal_never_retried, class: safety, tier: contract, severity: medium, composes: true, invariants: [RT-06], statement: "A failure marked fatal is never retried."}
+        - {id: terminates, class: liveness, tier: invariant, severity: high, composes: true, invariants: [RT-07, RT-08], statement: "A run that keeps failing stops being retried within the attempts the host keeps, a stop is final, and a cap it accepts counts the first try."}
+        - {id: params_refused, class: safety, tier: sanity, severity: medium, composes: true, invariants: [RT-09, RT-10], statement: "Unknown params and senseless counts or waits (zero attempts, a negative, nan or infinite wait, a boolean) are refused and leave it configured as before."}
+        - {id: classification_truthful, class: safety, tier: contract, severity: medium, composes: true, invariants: [RT-11], statement: "A transient failure (reset, timeout, 429, 5xx) is retried while attempts remain; a failure no retry can repair (401/403, TLS, authentication, malformed spec) is not."}

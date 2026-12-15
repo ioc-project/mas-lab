@@ -255,3 +255,23 @@ def test_confirmations_that_arrived_are_kept_when_a_later_one_is_unreadable() ->
     outcome, _ = _run(reply, confirmers=["seller_a", "seller_b"])
     assert outcome["reason"] == "protocol_error"
     assert [(c["party"], c["decision"]) for c in outcome["confirmations"]] == [("seller_a", "confirm")]
+
+
+def test_the_kit_script_answers_each_phase_as_the_protocol_asks() -> None:
+    # kills: a script that answers a decision with prose, or a confirmation with a plan
+    script = ModeratedRoundsPlugin.protocol_conformance
+    reply = script["reply"]
+    assert json.loads(reply("lead", 'Reply with {"action": ...}'))["action"] == "propose"
+    assert reply("seller_a", "Do you confirm the plan?").startswith("confirm")
+    assert reply("seller_a", "say your part") == "seller_a offers its part."
+    assert script["phases"]["decide"]("lead", '"action"') and not script["phases"]["decide"]("seller_a", '"action"')
+    assert script["phases"]["confirm"]("seller_a", "Do you confirm") and not script["phases"]["confirm"]("lead", "x")
+
+
+def test_the_kit_reads_only_a_committed_answer_as_applied() -> None:
+    # kills: an answer that is not json, or not an object, read as applied
+    applied = ModeratedRoundsPlugin.protocol_conformance["applied"]
+    assert applied('{"status": "committed"}')
+    assert not applied('{"status": "open"}')
+    assert not applied("not json")
+    assert not applied("[1, 2]")

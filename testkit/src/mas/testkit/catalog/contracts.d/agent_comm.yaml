@@ -1,0 +1,26 @@
+spec:
+  kinds:
+    agent_comm:
+      category: agent_comm
+      resource: the link an agent uses to send a message to another agent and get its answer
+      contract: mas.runtime.boundary.agentcomm.protocol:AgentCommContract
+      machine: function
+      slots: []
+      checks: agent_comm
+      kit: {module: agent_comm, subject: AgentCommSubject, kernel: [boundary/agentcomm]}
+      properties:
+        - {id: reaches_target, class: safety, tier: contract, severity: medium, composes: true, invariants: [AC-01, AC-06], statement: "A send is answered by its target and reaches it alone; answers go to their sends, many at once never swap replies, and a sender's order holds."}
+        - {id: unknown_target, class: safety, tier: sanity, severity: medium, composes: true, invariants: [AC-02], statement: A target that does not exist raises AgentCommError and the link still works afterwards.}
+        - {id: failure_raises, class: safety, tier: contract, severity: medium, composes: true, invariants: [AC-03], statement: A peer that fails makes the send raise; its failure is never returned as the reply text.}
+        - {id: authenticated_sender, class: security, tier: contract, severity: high, composes: true, invariants: [AC-04], statement: "The sender the receiver sees is the link's own identity, whatever the caller writes."}
+        - {id: text_intact, class: safety, tier: contract, severity: medium, composes: true, invariants: [AC-05], statement: "The text arrives and returns intact, empty, with newlines, non-ASCII and as large as one message may be."}
+        - {id: headers, class: security, tier: contract, severity: high, composes: true, invariants: [AC-07], statement: "Only the headers meant to travel do; explicit headers win, hop headers ride, others stay on their hop."}
+        - {id: caller_inputs, class: isolation, tier: contract, severity: low, composes: true, invariants: [AC-08], statement: The link does not edit the headers or the context the caller passes.}
+        - {id: intents, class: structure, tier: sanity, severity: low, composes: true, invariants: [AC-09], statement: An intent the link does not know is refused with AgentCommError and the plain task is always honoured.}
+        - {id: capabilities_and_stop, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [AC-10], statement: "The link declares its capability flags, each a bool, and start and stop can be repeated."}
+        - {id: no_hidden_state, class: determinism, tier: invariant, severity: medium, composes: true, invariants: [AC-11], statement: A link that has served other sends answers as a fresh one.}
+        - {id: delivered_once, class: safety, tier: invariant, severity: medium, composes: true, invariants: [AC-12], statement: A message id is delivered once to its target; a resend with the same id is not delivered again and gets the first answer.}
+        - {id: group_membership, class: safety, tier: contract, severity: high, composes: true, invariants: [AC-14], statement: "A group message reaches exactly the current members other than the sender: not one never invited, not one removed; a non-member, a removed member and anyone on a closed channel cannot publish. Run for the links that declare group, over the group mesh."}
+        - {id: request_timeout, class: liveness, tier: invariant, severity: high, composes: true, invariants: [AC-13], statement: "A peer that stays silent never produces a wrong reply: its send raises AgentCommError or stays pending (the caller's timeout ends it), holds up no send to another agent, and its late answer is never taken for another send's. The link has no timeout argument; a link that times out on its own must raise AgentCommError."}
+        - {id: paused_sends_nothing, class: safety, tier: composition, severity: high, composes: true, invariants: [AC-15], statement: "The real kernel runs a turn whose tool sends through the link; while the agent is paused no model, tool or send runs and nothing arrives at the peer even after a delay (a link that resends later on its own is caught), and the agent sends again on resume. Run for every link: over its mesh, else over its fake remote peer."}
+        - {id: remote_peer, class: resilience, tier: contract, severity: medium, composes: true, invariants: [AC-16, AC-17], statement: "A link over a network is joined to a fake peer on a real loopback socket (the a2a link to the lab's own A2A server on a free port): replies are intact, a failing or gone peer raises AgentCommError without the peer's own text, concurrent sends are not swapped, and a silent peer is ended by the link's own timeout with the late answer never taken for another send's."}

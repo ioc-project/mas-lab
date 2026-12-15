@@ -1,0 +1,19 @@
+spec:
+  kinds:
+    scheduler:
+      category: scheduler
+      resource: the order an experiment's planned runs are started in, and so which runs a resumed experiment runs
+      contract: mas.lab.benchmark.execution.roles:Scheduler
+      machine: function
+      slots: []
+      checks: scheduler
+      kit: {module: scheduler, subject: SchedulerSubject, kernel: []}
+      properties:
+        - {id: permutation, class: safety, tier: contract, severity: medium, composes: true, invariants: [SC-01, SC-04], statement: "The runs come back as they came in, none dropped, repeated or invented, whatever the context lists."}
+        - {id: deterministic, class: determinism, tier: contract, severity: medium, composes: true, invariants: [SC-02], statement: "The same runs and context give the same order, from one instance and from two."}
+        - {id: stateless, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [SC-05], statement: "What it ordered before does not change its next order."}
+        - {id: inputs_kept, class: isolation, tier: contract, severity: low, composes: true, invariants: [SC-03], statement: "The run list, the items and the context it was given are not changed, and the answer is a new list."}
+        - {id: params_refused, class: safety, tier: sanity, severity: medium, composes: true, invariants: [SC-06], statement: "Params it does not take are refused with a ValueError when it is configured."}
+        - {id: replicate_order, class: safety, tier: contract, severity: medium, composes: true, invariants: [SC-07], statement: "Given a plan whose replicates of one run are in order, the replicates of one run stay in ascending order in the answer."}
+        - {id: parallelism_respected, class: liveness, tier: contract, severity: medium, composes: false, invariants: [SC-08], statement: "The parallel_scenarios hint is advice (the host caps concurrency itself): a scheduler that does not declare uses_parallel_scenarios gives the same order whatever the hint; the plan is a permutation whatever the hint (SC-01)."}
+        - {id: terminates, class: liveness, tier: contract, severity: high, composes: true, invariants: [SC-09], statement: "A plan of 20000 runs is ordered within a time limit, and the answer is the same runs."}

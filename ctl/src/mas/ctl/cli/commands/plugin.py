@@ -88,6 +88,21 @@ def enable_cmd(urn: str, dry_run: bool) -> None:
     click.echo(f"{entry.urn} is now available.")
 
 
+@plugin_group.command("certificates")
+@click.option("--json", "as_json", is_flag=True)
+def certificates_cmd(as_json: bool) -> None:
+    """List the certificates kept by ``verify --plugin --certify`` and ``verify --run``, valid or stale."""
+    import importlib.util
+    import sys
+
+    if importlib.util.find_spec("mas.testkit") is None:
+        raise click.ClickException("the checks live in mas-lab-testkit: pip install mas-lab-testkit")
+    from mas.runtime.secrets import child_env
+
+    cmd = [sys.executable, "-m", "mas.testkit.validate", "certificates"] + (["--json"] if as_json else [])
+    raise SystemExit(subprocess.run(cmd, check=False, env=child_env({}, lab=True)).returncode)
+
+
 def _index_urls() -> dict[str, str]:
     """The installer's index URLs, which hostenv keeps apart (one may carry a token). ``uv`` gets them on top
     of the lab child allowlist (target environment, uv settings, trust anchors, proxies), no other host secret."""

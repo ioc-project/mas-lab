@@ -1,0 +1,21 @@
+spec:
+  kinds:
+    summarizer:
+      category: summarizer
+      resource: the older turns of a history, compressed into text or dropped
+      contract: mas.runtime.contracts.summarizer_contract:SummarizerContract
+      machine: function
+      slots: []
+      checks: summarizer
+      kit: {module: summarizer, subject: SummarizerSubject, kernel: [contracts]}
+      properties:
+        - {id: text_or_drop, class: safety, tier: contract, severity: medium, composes: true, invariants: [SM-01], statement: "It answers text with something in it, or None to drop; an awaited answer is final."}
+        - {id: pure, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [SM-02, SM-03], statement: The summary is a function of the messages; it keeps no hidden state and changes nothing it is given.}
+        - {id: text_only, class: safety, tier: contract, severity: medium, composes: true, invariants: [SM-04], statement: No media payload reaches the summary call or the summary.}
+        - {id: complete_input, class: safety, tier: contract, severity: medium, composes: true, invariants: [SM-05], statement: "Every message of the history reaches the summary call, in order."}
+        - {id: model_answer_checked, class: safety, tier: contract, severity: medium, composes: true, invariants: [SM-06], statement: A model answer that is not text or is blank is a drop; text is kept.}
+        - {id: concurrent, class: isolation, tier: invariant, severity: medium, composes: true, invariants: [SM-07], statement: Summaries made at the same time do not mix.}
+        - {id: keeps_what_matters, class: safety, tier: contract, severity: medium, composes: true, invariants: [SM-11], statement: "What a later turn needs survives: the summary call tells the model to keep the facts, decisions and identifiers, and the summary the model gives comes back whole. Whether a real model keeps them is not checkable offline; the plumbing around it is."}
+        - {id: tool_calls_seen, class: safety, tier: contract, severity: medium, composes: true, invariants: [SM-08], statement: "The tool calls of the history, not only the text of its messages, reach the summary call."}
+        - {id: bounded_size, class: resilience, tier: invariant, severity: medium, composes: true, invariants: [SM-09], statement: A summary of a long history is shorter than the text it replaces.}
+        - {id: failure_visible, class: resilience, tier: contract, severity: medium, composes: true, invariants: [SM-10], statement: "A model that fails is a failure the summarizer raises and not a drop, and the next summary is made as usual; what the context manager does with the failure is its own check."}

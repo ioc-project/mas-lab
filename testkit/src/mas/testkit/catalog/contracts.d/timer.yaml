@@ -1,0 +1,26 @@
+spec:
+  kinds:
+    timer:
+      category: system_plugin
+      plugins: [timer]
+      resource: the timers an agent arms to hear from itself later (a message to itself when one is due)
+      contract: mas.runtime.system_plugins.contract:SystemPluginBase
+      machine: state
+      slots: []
+      checks: timer
+      kit: {module: timer, subject: TimerSubject, kernel: [system_plugins]}
+      properties:
+        - {id: replaces, class: safety, tier: invariant, severity: medium, composes: true, invariants: [TM-01], statement: "Arming an id that is armed replaces it; there is one pending timer per id, due at the new time."}
+        - {id: message, class: safety, tier: contract, severity: medium, composes: true, invariants: [TM-02], statement: A due timer puts one message from the agent to itself whose text is the timer's id.}
+        - {id: on_time, class: safety, tier: contract, severity: medium, composes: true, invariants: [TM-03], statement: A timer is never delivered before it is due and never twice.}
+        - {id: cancel, class: safety, tier: invariant, severity: medium, composes: true, invariants: [TM-04, TM-05], statement: "Cancel drops a timer for good until the id is armed again, is idempotent, and cancelling an id that is not armed is harmless and touches no other timer."}
+        - {id: independent, class: isolation, tier: invariant, severity: medium, composes: true, invariants: [TM-06], statement: "Several timers of an agent are independent, each fires once at its own time."}
+        - {id: in_checkpoint, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [TM-07], statement: "Timers armed at a checkpoint fire at their remaining time, once, in a plugin restored from it, and a call after the restore leaves them armed."}
+        - {id: sessions_apart, class: isolation, tier: invariant, severity: medium, composes: true, invariants: [TM-08], statement: "Two sessions, and two agents, do not share timers."}
+        - {id: bad_arguments, class: security, tier: sanity, severity: medium, composes: true, invariants: [TM-09], statement: "A call with a bad id or a bad delay (negative, not finite, not a number) arms nothing."}
+        - {id: no_wall_clock, class: determinism, tier: contract, severity: medium, composes: true, invariants: [TM-10], statement: The plugin reads no clock of its own; with time injected it behaves the same at any time of day.}
+        - {id: bounded, class: resilience, tier: contract, severity: medium, composes: true, invariants: [TM-11], statement: "With limits on timers armed at once and on the longest delay, a call past a limit arms nothing and disturbs no timer; a replace is not a new timer, and a timer that fired or was cancelled frees its slot. Checked on a plugin that takes max_timers and max_after_s."}
+        - {id: inbox_stays_busy, class: liveness, tier: composition, severity: medium, composes: true, invariants: [TM-13], statement: "A pending timer keeps the inbox from being called quiet, so a run waits for it: while one is armed the inbox is busy, when the last is cancelled or served it is quiet, and nothing is lost. Checked against the real receive host."}
+        - {id: needs_a_waking_inbox, class: safety, tier: composition, severity: medium, composes: true, invariants: [TM-12], statement: "An agent whose inbox starts no turn on a message, or that has no inbox, cannot receive a timer: the caller is told in the answer (not by an error), nothing is armed, and the answer differs from that of an armed timer."}
+        - {id: queues_behind_turn, class: safety, tier: composition, severity: medium, composes: true, invariants: [TM-14], statement: "A due timer waits behind the running turn like any message: it starts no second turn, and runs whole and once after the running one ends. Checked against the real receive host."}
+        - {id: cancel_tells_the_truth, class: safety, tier: composition, severity: medium, composes: true, invariants: [TM-15], statement: "A timer whose cancel said it was cancelled is never delivered. A cancel that lands while the timer fires (after the host decided it is due, before it queued the message) is answered as not armed and the message is delivered. Checked against the real receive host."}

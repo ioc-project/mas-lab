@@ -1,0 +1,7 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+- {kind: codec, plugin: events-filesystem, invariant: CO-05, reason: "filename is joined to the store path unchecked: '../x' and an absolute path write outside the store"}
+- {kind: codec, plugin: events-filesystem, invariant: CO-07, reason: "the file is opened for writing before the artifact is checked, so a failed encode leaves a truncated or partial file in place of the earlier artifact"}
+- {kind: codec, plugin: otel_traces-filesystem, invariant: CO-05, reason: "filename is joined to the store path unchecked: '../x' and an absolute path write outside the store"}
+- {kind: codec, plugin: otel_traces-filesystem, invariant: CO-07, reason: "the file is opened for writing before the artifact is checked, so a failed encode leaves a truncated or partial file in place of the earlier artifact"}
+- {kind: codec, plugin: otel_traces-otlp, invariant: CO-13, reason: "a collector that answers a push with an error status is taken for a success: the codec only logs the status of the push and encode returns normally, so spans can be lost without the pipeline knowing"}

@@ -27,8 +27,9 @@ ReAct step), write the table yourself with ``design_pattern: state_machine``.
 
 from __future__ import annotations
 
+import json
 import re
-from typing import Any
+from typing import Any, ClassVar
 
 from mas.runtime.kernel.config import KernelConfig
 
@@ -238,6 +239,22 @@ def build_table(params: dict[str, Any], participants: list[str]) -> dict[str, An
     }
 
 
+def _kit_reply(agent: str, task: str) -> str:
+    """What the parties answer when all keep to the protocol (the conformance kit's script)."""
+    if agent == "lead" and '"action"' in task:
+        return '{"action": "propose", "plan": {"lots": [1]}}'
+    if "Do you confirm" in task:
+        return "confirm: it fits"
+    return f"{agent} offers its part."
+
+
+def _kit_applied(answer: str) -> bool:
+    try:
+        return json.loads(answer).get("status") == "committed"
+    except (ValueError, AttributeError):
+        return False
+
+
 class ModeratedRoundsPlugin(StateMachinePlugin):
     """Fixed-order rounds, a decider's action after each, and a confirmation round for every proposal."""
 
@@ -246,6 +263,24 @@ class ModeratedRoundsPlugin(StateMachinePlugin):
     params_are_templates = False  # its params are plain values, filled in from the parent's variables
     # Texts the parent leaves as written: they may hold braces, and ``{version}`` is the preset's own.
     raw_params = frozenset({"decision_instructions", "confirm_question", "continue_fallback", "rejected_request"})
+    # What the design pattern kit runs to check the protocol: a message out of schema or out of phase is not applied.
+    protocol_conformance: ClassVar[dict[str, Any]] = {
+        "spec": {
+            "design_pattern": {"type": "moderated_rounds", "params": {"decider": "lead"}},
+            "communication": {"peers": ["lead", "seller_a", "seller_b"]},
+        },
+        "reply": _kit_reply,
+        "phases": {
+            "decide": lambda agent, task: agent == "lead" and '"action"' in task,
+            "confirm": lambda agent, task: "Do you confirm" in task,
+        },
+        "bad": {
+            "decide": ["", "perhaps", "{}", '{"action": "teleport"}', '{"action": ["propose"]}', "x" * 5000, "\x00"]
+            + ["confirm: it fits", '{"action": "propose"}', '{"action": "propose", "plan": "not an object"}'],
+            "confirm": ["", "perhaps", '{"action": "propose", "plan": {}}', "x" * 5000, "\x00", "yes, I think so"],
+        },
+        "applied": _kit_applied,
+    }
 
     def definition(self, config: KernelConfig, participants: list[str]) -> dict[str, Any]:
         spec = getattr(config, "agent_spec", None) or {}

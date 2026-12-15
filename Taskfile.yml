@@ -110,6 +110,18 @@ tasks:
       - python3 scripts/ruff_changed.py check
       - python3 scripts/ruff_changed.py format-check
 
+  certify-all:
+    desc: "Certify every registered plugin against its contract (OUT=dir to keep the certificates; CHANGED=file, a list of changed paths, to certify only the plugins they can affect)"
+    deps: [install-dev]
+    cmds:
+      - "{{.VENV}}/python -m mas.testkit.validate certify-all {{if .OUT}}--out {{.OUT}}{{end}} {{if .CHANGED}}--changed {{.CHANGED}}{{end}}"
+
+  verify-testkit:
+    desc: "The testkit's own tests: each kit turns its broken plugins red"
+    deps: [install-dev]
+    cmds:
+      - "{{.VENV}}/python -m pytest testkit/tests -q {{.XDIST}}"
+
   verify-unit:
     desc: "Unit tests — repo gates + v2 lab/bench/core packages"
     deps: [install-dev]

@@ -7,7 +7,6 @@ from __future__ import annotations
 import json
 
 import click
-
 from mas.ctl.registry import query_registry
 
 

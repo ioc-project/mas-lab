@@ -1,0 +1,2 @@
+- {kind: step, plugin: diff_trajectories, invariant: ST-15, reason: "execute with an empty config crashes with a TypeError (StepOutput has no 'artifacts' field) instead of returning or refusing"}
+- {kind: step, plugin: experiment, invariant: ST-15, reason: "execute with an empty config crashes with an UnboundLocalError ('dataset') instead of refusing with a ValueError"}

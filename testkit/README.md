@@ -10,7 +10,7 @@ this).
 
 | Package | What it holds |
 | --- | --- |
-| `mas.testkit.contracts` | Conformance checks and invariants for a contract (identity schemes, layers, agent_comm links). Third parties install the distribution to certify their own implementations. |
+| `mas.testkit.contracts` | Conformance checks and invariants for a contract (identity schemes, design patterns, layers, agent_comm links). `mas-ctl verify --plugin KIND TARGET` runs the checks of a design pattern, system plugin, receive API, governance plugin, context manager or call layer, registered or third-party; `mas-ctl verify SPEC` says what a spec is guaranteed from their certificates. Third parties install the distribution to certify their own implementations. |
 | `mas.testkit.mocks` | Mock implementations the checks and the tests run against (`MockScripted`, `MockSignedBadge`, `MockPresentationExchange`, `MockChannel`, `MockLower`, `MockLink`). Its `library.yaml` registers the `signed_badge` mock scheme the identity tutorial names. |
 | `mas.testkit.ctl` | Helpers for tests and tutorial checks that drive `mas-ctl`. |
 | `mas.testkit.hostenv` | The pytest plugin that gives each test the host environment and the in-memory test secrets; registered as a `pytest11` entry point, so pytest loads it once the distribution is installed. |

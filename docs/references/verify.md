@@ -1,0 +1,262 @@
+<!--
+  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+  SPDX-License-Identifier: Apache-2.0
+-->
+# Verify a spec
+
+`mas-ctl validate` and `mas-ctl verify` answer different questions. `validate` asks whether a file is well-formed
+against the schemas. `verify` asks what the plugins a spec names guarantee; with `--plugin KIND TARGET` it checks one
+plugin against the invariants of its contract.
+
+`mas-ctl verify` says what is guaranteed about an agent spec, from what the testkit found when it checked each plugin
+the spec names, confronted with a catalogue of properties. It never guesses: a plugin is checked, not yet checked, or of a kind the kit has no contract for, and a property no check covers is listed as a gap.
+
+```bash
+mas-ctl verify agent.yaml                  # use the certificates already kept
+mas-ctl verify agent.yaml --run            # check the plugins that have none (or a stale one), and keep theirs
+mas-ctl verify agent.yaml --strict --json  # also fail when a plugin is not known to hold, for CI
+mas-ctl verify agent.yaml                  # only what is wrong, then one line of totals
+mas-ctl verify agent.yaml --gaps           # also what is not checked, with the kind of gap
+mas-ctl verify agent.yaml -v               # every guarantee in words, and the composition by class
+mas-ctl verify agent.yaml --require turn_closure --require security   # fail unless these hold everywhere they apply
+mas-ctl verify agent.yaml --complete       # also fail when a property is only a known gap
+mas-ctl verify agent.yaml --details        # the message of each violated invariant
+mas-ctl verify agent.yaml --trace          # the command that prints each failing trace
+```
+
+For each agent the report lists every plugin the spec names (design pattern, context manager, assembler, receive
+API, governance, observability, system plugins):
+
+| State | Meaning |
+|---|---|
+| `GUARANTEED` | A valid certificate: its invariants hold. The ones that could not be checked are listed with the reason. |
+| `VIOLATED` | A valid certificate in which an invariant fails. The command exits 1. |
+| `UNKNOWN` | No certificate (run it with `--run`), a stale one (the plugin, the kernel code it exercises or the checks changed since), or a kind that has no contract yet: nothing about it is checked. `--strict` exits 1. |
+| `PROBLEM` | A need the spec does not meet, such as a design pattern whose card needs the `timer` system plugin. The command exits 1. |
+
+A plugin named by `{type, ref, params}` is a custom plugin: it is checked the same way and marked `(custom)`.
+
+## The catalogue
+
+`mas.testkit/catalog/contracts.yaml` is the one list of what is promised. For each plugin kind it names the resource the
+contract protects, the machine it is (`mealy`, `state`, `function`, `wrap`), the slots of a spec it fills, and its
+**properties**. A property is a sentence ("a restored plugin continues as the one it came from") tied to the kit
+invariants that check it, or, when nothing checks it yet, to a `gap` that says why. `verify` reads a plugin's
+certificate against it and gives each property one state: `guaranteed`, `violated`, `not_checked` (the invariant could
+not run, with the reason) or `gap`. Spec-level properties (every need a plugin states is met, one design pattern) are
+listed the same way. Plugin categories the kit has no kit for are in an `uncovered` ledger with the reason, so the
+distance to full coverage is a list, and a test fails if an invariant is in no property or a category is in neither
+place.
+
+### Class, tier and severity
+
+Every property, a gap too, has three labels. `catalog.problems()` fails a property without a `tier` or a `severity`.
+
+- **class** is the type of issue: `structure` (shape of declarations and values), `safety` (a wrong result), `liveness`
+  (a run that hangs, loops or never ends), `determinism` (same inputs, same outputs), `mealy` (state is only what the
+  snapshot holds), `isolation` (two users, sessions or calls do not touch each other, nor the caller's inputs),
+  `security` (a secret, a boundary or a restriction), `resilience` (a failure, damage or a limit is survived).
+- **tier** says how strong the check is: `sanity` (one call with bad or odd input is refused or handled, the shape of
+  values), `contract` (the post-condition of one call on valid input, what common plugin tests would check),
+  `invariant` (needs a sequence, a snapshot and restore, or state: ceilings over a restore, resume equals
+  uninterrupted, nothing outside the snapshot), `composition` (holds for the agent as a whole and needs the kernel or
+  several parts).
+- **severity** says how bad a violation is. `high`: it can leak a secret, write or read outside a boundary, lose or
+  corrupt saved data, bypass a declared restriction, or hang or loop a run. `medium`: wrong or duplicated behaviour a
+  normal user can hit, unbounded resource use, a silent misconfiguration, a wrong context to the model. `low`: a crash on
+  malformed input with no wider effect, a cosmetic or telemetry shape.
+
+The labels are a judgement made once per property and reviewed in the catalogue; `evaluate` rows, `verify` JSON and the
+certificates carry them (a certificate holds counts of its kind's properties by severity and tier, by state).
+
+## Rating
+
+`mas-ctl verify -v`, its JSON (`rating` on each plugin and on each agent) and the `grade column of
+`mas-ctl plugin certificates` give a reliability rating computed in `mas.testkit.rating`.
+
+- Weights: high 5, medium 3, low 1.
+- **score** = weight of the guaranteed properties over the weight of every property that applies (a gap of kind
+  `not_applicable` is left out). A `violated`, `not_checked` or `gap` property is never passed.
+- **coverage** = weight of the properties that were checked (guaranteed or violated) over the same total. It is kept
+  apart so a plugin with few checks is seen as such; `checked_score` is the guaranteed share among the checked ones.
+- **grade**: A at 90 or more, B at 75, C at 60, D at 40, E below. A violated `high` property caps the grade at D,
+  whatever the share.
+- **subscores** by class, tier and severity use the same score and coverage over the subset (security at 100%, mealy at
+  80%, ...).
+- A spec is rated by its weakest link: per class, the lowest class score among the plugins that carry the class, and the
+  plugins under 90 that drag it down; the spec grade is the worst plugin grade.
+
+Default `verify` output stays short: one rating line for a plugin only when its grade is below B.
+
+What the rating says: how much of what the catalogue promises, weighted by the cost of breaking it, the checks of the
+plugin hold. What it does not say: it measures the checks that exist, not absolute reliability. A property nobody wrote
+is not in the denominator, a weak invariant raises the score as much as a strong one, the severities are a reasoned
+judgement and not a measurement, and a high coverage with a high score is the only reading that deserves trust.
+
+## The code is the machine
+
+A check of a Mealy machine says nothing about a plugin that keeps state the machine does not have. Each kit therefore
+asks one thing besides the cases: that a plugin which has served other calls answers like a fresh one, and a plugin
+restored from its snapshot like the one it came from (SP-07, RC-08, GV-08, CM-07, CP-03, CS-07, and DP-05 to DP-07 for
+patterns). What the kit checks is then the transition function the contract describes, not an object with a memory.
+
+## Certificates
+
+`mas-ctl verify --plugin KIND TARGET --certify` (and `verify --run`) keep one JSON file per plugin and params at
+`$MAS_CACHE/certificates/KIND/NAME-HASH12.json` (default `~/.cache/mas/`); `mas-ctl plugin certificates` lists them with
+their state. A certificate (`mas-lab/certificate/1`) holds:
+
+- **who**: kind, plugin name, registry URN, class, package and version, `custom` or not, the target and the params;
+- **what it depends on**: a hash of the plugin's source folder, of the kernel code its contract exercises, of the kit's
+  own checks and of the params, with the runtime and testkit versions;
+- **what was found**: every invariant's verdict and detail;
+- **an id**, `sha256:` over the three, so a changed file is detected. It is tamper-evident, not signed.
+
+It is `valid` when every hash recomputed now equals the stored one and the id matches; `stale` when the plugin, the
+kernel code, the checks or the params changed (it is never trusted, only replaced by a new run); `invalid` when the id
+does not match; `missing` when there is none. A certificate is evidence from tests in the worlds the kit builds, not a
+guarantee for other worlds.
+
+## Contracts the kit has
+
+Every plugin category of the registry has a kit. The table is generated from the catalogue: invariants of the kit,
+properties a spec can be guaranteed (checked by an invariant) and gaps (named, with the reason nothing checks them yet).
+
+| Kind | Invariants | Properties checked | Gaps | What it protects |
+|---|---|---|---|---|
+| `admission` | 12 (AD-01 to AD-12) | 8 | 0 | when a run of an experiment may start, so that the runs in flight stay within what the endpoin |
+| `agent_comm` | 17 (AC-01 to AC-17) | 15 | 0 | the link an agent uses to send a message to another agent and get its answer |
+| `agent_expose` | 10 (AE-01 to AE-10) | 10 | 0 | the face an agent shows to its callers, an application that serves its card and takes its |
+| `agent_loop` | 13 (AL-01 to AL-13) | 12 | 0 | the seam between a task a host hands over and the loop that runs it (the kernel, or an ext |
+| `analyzer` | 10 (AN-01 to AN-10) | 9 | 0 | the report on a merged results tree, produced after the runs by any process that has the t |
+| `artifact` | 13 (AR-01 to AR-13) | 12 | 0 | a thing a run leaves behind, with its place, its format and its live stream |
+| `assembler` | 14 (AS-01 to AS-14) | 12 | 0 | the prompt an agent sends to its model, assembled from the history, the memory and the ski |
+| `call_layer` | 12 (CL-01 to CL-12) | 11 | 0 | the next call of the pipeline (model call, tool call), wrapped |
+| `checkpoint_store` | 11 (CS-01 to CS-11) | 8 | 0 | the snapshots a session can be restored or backtracked to |
+| `codec` | 14 (CO-01 to CO-14) | 13 | 0 | the artifacts (events, traces) a pipeline writes to and reads from a store |
+| `comm_pattern` | 7 (CP-01 to CP-07) | 4 | 0 | who a send goes to (the members of a group) |
+| `context_manager` | 8 (CM-01 to CM-08) | 5 | 0 | the conversation history the model is shown |
+| `control_protocol` | 10 (CP2-01 to CP2-10) | 9 | 0 | the wire on which an outside client drives a running agent system through its control obje |
+| `design_pattern` | 35 (DP-01 to DP-35) | 23 | 0 | the agent's control loop, which decides what to ask next |
+| `engine_tool_provider` | 13 (ET-01 to ET-13) | 10 | 0 | the tools that run another agent (delegate to a peer, spawn a child), and the children the |
+| `eval_metric` | 10 (EM-01 to EM-10) | 8 | 0 | the score of one run, written next to the other metrics of an evaluation |
+| `execute_sandbox` | 13 (XS-01 to XS-13) | 8 | 0 | the host's directory and environment while a tool body runs after governance said ALLOW |
+| `executor` | 12 (EX-01 to EX-12) | 11 | 0 | one attempt at a run, its deadline, and the verdict the retrier and the result file are bu |
+| `governance` | 18 (GV-01 to GV-18) | 14 | 0 | what is allowed, judged at every call and every engine return |
+| `hitl_contract` | 11 (HC-01 to HC-11) | 9 | 0 | the question a tool asks a human and the answer that resumes the agent |
+| `hitl_responder` | 9 (HR-01 to HR-09) | 8 | 0 | the answer to a question the kernel asked a human |
+| `identity_scheme` | 54 (IS-01 to IS-54) | 9 | 0 | the identity an agent presents, verifies and delegates (wallet, verifier, evidence) |
+| `llm_provider` | 15 (LP-01 to LP-15) | 11 | 0 | the model a turn asks, an answer to a conversation in the shape the engine reads |
+| `machine_conformance` | 12 (MC-01 to MC-13) | 11 | 0 | the Mealy machines of MAS Lab (the scheduler phases, the activation slot, the timer inbox) |
+| `memory` | 16 (ME-01 to ME-16) | 13 | 0 | what an agent remembers between turns and sessions (episodic, semantic, procedural) |
+| `observability` | 15 (OB-01 to OB-15) | 13 | 0 | a sink that records what the run does, beside the kernel log |
+| `receive_api` | 13 (RC-01 to RC-13) | 9 | 0 | what happens to a message that reaches the agent (queue, start a turn, steer, forward) |
+| `related_state` | 12 (RL-01 to RL-12) | 11 | 0 | the workspace files a session works in, kept beside the checkpoint by a pointer and put ba |
+| `retrier` | 11 (RT-01 to RT-11) | 8 | 0 | whether a failed run runs again and after how long, in-process and across rounds rebuilt f |
+| `run_selector` | 10 (RS-01 to RS-10) | 9 | 0 | which planned runs a pipeline runs next, from the pool the host hands over and the scores |
+| `scenario_generator` | 10 (SG-01 to SG-10) | 9 | 0 | the runs an experiment plans, which every result row, resume and retry is keyed by |
+| `scheduler` | 9 (SC-01 to SC-09) | 8 | 0 | the order an experiment's planned runs are started in, and so which runs a resumed experim |
+| `secret_store` | 13 (SS-01 to SS-13) | 12 | 0 | the values behind the secret refs of a manifest |
+| `send_api` | 11 (SN-01 to SN-11) | 8 | 0 | the tools an agent is given to send and delegate to other agents, restricted to the peers |
+| `skill_catalog` | 10 (KC-01 to KC-10) | 10 | 0 | the list of skills the model is told it may activate (name and when-to-use only) |
+| `skill_impl` | 16 (KI-01 to KI-16) | 11 | 0 | the engine that finds, activates, reads and runs the skills |
+| `skill_shell` | 13 (KS-01 to KS-13) | 9 | 0 | the tool that runs a script or a command launcher of a skill |
+| `skill_tools` | 12 (KT-01 to KT-12) | 9 | 0 | the tools the model uses to activate a skill and read its files |
+| `step` | 15 (ST-01 to ST-15) | 15 | 0 | one stage of an experiment pipeline, built from a name and a config |
+| `summarizer` | 11 (SM-01 to SM-11) | 10 | 0 | the older turns of a history, compressed into text or dropped |
+| `system_plugin` | 13 (SP-01 to SP-13) | 10 | 0 | the tools the kernel runs for the agent (timer, inbox, human question, sub-agents) |
+| `timer` | 15 (TM-01 to TM-15) | 14 | 0 | the timers an agent arms to hear from itself later (a message to itself when one is due) |
+| `tool_provider` | 17 (TP-01 to TP-17) | 13 | 0 | the tools an agent may call, advertised to the model and run by name |
+| `topology` | 11 (TO-01 to TO-11) | 10 | 0 | which agents of a system may reach which, expanded from a named shape at deploy time |
+| `transport_classifier` | 9 (TC-01 to TC-09) | 9 | 0 | the native transport events made from the SDK spans of a protocol |
+| `turn_end` | 13 (TE-01 to TE-13) | 11 | 0 | the call a turn with no termination makes, and the bound of a request |
+| `user_io_contract` | 10 (UI-01 to UI-10) | 9 | 0 | the progress updates shown to whoever watches a session |
+| `webserver` | 11 (WS-01 to WS-11) | 8 | 0 | the server that serves an agent's ASGI application on a host and a port |
+
+A sandbox of kind `execute_sandbox` may declare `runs_in_process = False` (a class attribute, `True` when absent) when it
+runs the tool body in another process and gives results back by copy. XS-01 (runs counted in host memory), XS-02
+(identity of the exception) and XS-08 (state recorded in host memory) then report `skip` with a reason that names the
+attribute; the other invariants are asked as before, so a sandbox that declares it without running elsewhere still
+fails them.
+
+Each kind has a pytest mixin (`<Kind>Conformance`) and runs from `mas-ctl verify --plugin KIND TARGET`. Every kit is
+mutation-tested: each invariant has a deliberately broken plugin that must turn it red, and every registered plugin must
+pass, except the findings listed in `testkit/src/mas/testkit/catalog/known_findings.d/<kind>.yaml`. A finding marked
+`volatile: true` depends on the version of a library installed with the plugin: `certify-all` does not fail when a newer
+version has fixed it.
+
+`verify` reads the agent spec, so it covers the plugins an agent names. The call pipeline sits in the infra, which it does
+not read yet (a spec-level gap). Where a catalogue entry has a gap, `mas-ctl verify --complete` fails until it is closed.
+
+## Machines as specs
+
+The state machines the kernel relies on (the design pattern scheduler's phases, the activation slot, the timer inbox) are
+written as tables in `mas.testkit.machines`: variables, inputs, guarded rules, what is visible. The kit `machine_conformance`
+drives the real code through every input sequence up to a depth (de-duplicated by visible state) and checks that the
+state and outputs equal the table's, that a forbidden input is refused and changes nothing, and that the real graph is
+the table's graph. The same table is exported (JSON or a graph), so an external tool reads what the code is checked against, not
+something written apart from it:
+
+```bash
+python -m mas.testkit.validate export-machine activation --format json   # also: dot
+python -m mas.testkit.validate check-graph graph.json --machine activation  # an external state graph against the table
+```
+
+## Every plugin, on every change
+
+`.github/workflows/plugin-certificates.yml` runs `task certify-all` when plugin, runtime, library or testkit code
+changes. A push to main, a release tag and a manual run certify every registered plugin of every kind with its default
+params. A pull request certifies only the plugins its changed files can affect (`task certify-all CHANGED=file`, where
+the file lists one changed path per line): a plugin is certified again when a file its certificate hashes changed (its own
+source, the kernel code its contract runs, the kit's checks), when its kind's `contracts.d` or `known_findings.d` entry
+changed, or when the testkit's own modules changed; the others are reported as skipped. The run fails on a plugin that
+breaks an invariant and is not a known finding, and on a known finding that no longer fails. `task certify-all OUT=dir`
+keeps the certificates; a release ships them in the `mas-ctl` package (`mas/ctl/certificates/`), where `verify` and
+`mas-ctl plugin certificates` read them next to the ones kept locally. A shipped certificate is trusted like a local one:
+only while the plugin source, the kernel code it exercises, the kit's checks and the params still hash to what it holds.
+
+
+## What the report shows
+
+By default `verify` prints violations, plugins not known to hold, any `--require` that failed, and one line of totals.
+Most guarantees are routine, so they are listed only with `-v`. `--require NAME` (a property id, `kind.id` or a
+class such as `security`) fails unless that guarantee holds in every plugin of the spec that carries it, and also when
+nothing in the spec carries it.
+
+A violated property is shown with its severity, class and tier, the invariant ids that failed and its statement,
+most severe first, then a line of totals by severity and class. `--details` adds the message of each failed invariant.
+The certificate keeps verdicts, not traces, so `--trace` names the command that prints them for that plugin:
+`mas-ctl verify --plugin KIND NAME --trace`.
+
+## The report of a check
+
+`mas-ctl verify --plugin KIND TARGET` (and `--certify`) check one plugin and print a report, not a list of invariants:
+
+```bash
+mas-ctl verify --plugin skill_tools my_pkg:MyTools             # the short report
+mas-ctl verify --plugin skill_tools my_pkg:MyTools --details   # every invariant's message, skipped ones with the reason
+mas-ctl verify --plugin skill_tools my_pkg:MyTools --trace     # the failing trace of each violation
+mas-ctl verify --plugin design_pattern react --trace-dir out/  # the traces, and each scenario's run in out/ as JSON
+mas-ctl verify --plugin skill_tools my_pkg:MyTools --json      # the same data, for a tool
+```
+
+The short report has:
+
+- the rating: grade, score and coverage (see Rating), and what capped the grade;
+- the properties by severity (high, medium, low), by class and by tier, each with its score and how many are
+  guaranteed, violated, not checked or gaps;
+- each violated property, most severe first: `[severity] class/tier  property  (invariant ids)  plugin: kind name`, and
+  its one-line statement;
+- when something failed, the line `re-run with --trace for the failing trace`.
+
+`--details` shows the message of each failed invariant and the list of every invariant with its verdict. `--trace`
+shows, for each failed invariant, the frames of the check and the message that stopped it (the counter-example).
+Messages and traces are cut for the terminal; `--json` has them whole. The JSON carries the same data as the text:
+`rating`, `violations` (each with `property`, `severity`, `class`, `tier`, `statement`, `plugin` and the failed
+`invariants` with their id, statement, verdict and message), every invariant, and, with `--trace`, the traces. A
+failure that no catalogue property carries is listed on its own. The exit code is 1 when an invariant fails.
+
+A gap says why nothing checks it, by kind: `open` (could be checked, not yet), `elsewhere` (owned by the kernel or the
+host and checked there), `needs_live` (needs a network, a live service or a real wait), `plugin_specific` (the meaning
+depends on the plugin), `bounded` (a bound of the check itself, such as the depth of a machine replay) and
+`not_applicable` (no plugin can exercise it today).

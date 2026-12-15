@@ -37,6 +37,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from typing import Any, cast
 
+import pytest
 from mas.library.standard.lib.identity.contract import (
     CAP_DELEGATE,
     CAP_DESCRIBE,
@@ -195,9 +196,11 @@ class SchemeInvariants:
 
     def _hypothesis(self) -> tuple[Any, Any]:
         """``(given, strategies)`` and the settings every fuzzed check uses: derandomized and bounded."""
-        import hypothesis
-        from hypothesis import strategies as st
-
+        try:
+            import hypothesis
+            from hypothesis import strategies as st
+        except ImportError:
+            pytest.skip("hypothesis is not installed: the fuzzed checks cannot run")
         return hypothesis, st
 
     def _fuzz_settings(self, examples: int = 40) -> Any:

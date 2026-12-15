@@ -1,0 +1,19 @@
+spec:
+  kinds:
+    webserver:
+      category: webserver
+      resource: the server that serves an agent's ASGI application on a host and a port
+      contract: mas.runtime.boundary.webserver:WebServerContract
+      machine: function
+      slots: []
+      checks: webserver
+      kit: {module: webserver, subject: WebserverSubject, kernel: [boundary/webserver]}
+      properties:
+        - {id: serves, class: safety, tier: contract, severity: medium, composes: true, invariants: [WS-01], statement: "The application answers on the host and the port it was given, with the response it made."}
+        - {id: close_frees, class: mealy, tier: invariant, severity: low, composes: true, invariants: [WS-02, WS-08, WS-09], statement: "Closing stops the server promptly even with a client connected, can be repeated, frees the port and leaves no thread behind."}
+        - {id: lifespan, class: safety, tier: contract, severity: medium, composes: true, invariants: [WS-03], statement: The application's lifespan starts once before it answers and ends once when the server closes.}
+        - {id: failure_contained, class: resilience, tier: sanity, severity: medium, composes: true, invariants: [WS-04], statement: "A route that fails is one failed request, a 500 that shows nothing of the failure, and the server serves on."}
+        - {id: concurrent, class: liveness, tier: invariant, severity: medium, composes: true, invariants: [WS-05], statement: Requests at once get their own answers and a slow one does not hold the others back.}
+        - {id: independent, class: isolation, tier: contract, severity: medium, composes: true, invariants: [WS-06, WS-07], statement: "Two servers in a process are independent, and a port already served is not taken over."}
+        - {id: blocking_serve, class: liveness, tier: invariant, severity: medium, composes: true, invariants: [WS-10], statement: "serve_blocking serves until it is told to stop: it does not return while serving, an interrupt or a terminate signal ends it promptly with the lifespan closed and the port freed."}
+        - {id: tls_and_remote_hosts, class: security, tier: contract, severity: high, composes: true, invariants: [WS-11], statement: "The host it is given decides who can reach it: a server on all interfaces answers on this machine's other address, one on loopback does not (checked when the machine has a non-loopback address). The contract has no TLS option (TLS ends at a proxy): the port speaks plain http, a TLS handshake or other bytes sent to it cost that connection, never the server."}

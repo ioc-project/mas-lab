@@ -1,0 +1,28 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+spec:
+  kinds:
+    step:
+      category: step
+      resource: one stage of an experiment pipeline, built from a name and a config
+      contract: mas.lab.benchmark.pipeline.core:PipelineStep
+      machine: function
+      slots: []
+      checks: step
+      kit: {module: step, subject: StepSubject, kernel: [lab/components/bench/src/mas/lab/benchmark/pipeline/core.py]}
+      properties:
+        - {id: concrete_and_async, class: structure, tier: sanity, severity: low, composes: true, invariants: [ST-01], statement: A step is a concrete PipelineStep and its execute and finish are coroutines.}
+        - {id: named_by_type, class: structure, tier: sanity, severity: low, composes: true, invariants: [ST-02], statement: The type of a step is its own registered name.}
+        - {id: builder_pure, class: isolation, tier: contract, severity: low, composes: true, invariants: [ST-03], statement: "The builder keeps the name and config, leaves what it was given as it was and shares no list between two steps."}
+        - {id: slots_declared, class: safety, tier: sanity, severity: low, composes: true, invariants: [ST-04], statement: The concurrency is at least one and a resource is a name that may be chosen.}
+        - {id: params_declared, class: structure, tier: sanity, severity: low, composes: true, invariants: [ST-05], statement: The config keys a step reads are unique ConfigParam with a type and a default of that type.}
+        - {id: persist_decided_by_config, class: structure, tier: invariant, severity: low, composes: true, invariants: [ST-06], statement: "The config key persist decides whether the step persists, either way."}
+        - {id: outputs_exist_pure, class: determinism, tier: contract, severity: medium, composes: true, invariants: [ST-07], statement: "Asking whether the outputs exist answers a bool, writes nothing and does not fail on a missing folder."}
+        - {id: artifacts_listed, class: structure, tier: sanity, severity: low, composes: true, invariants: [ST-08], statement: The published artifacts are a list of name and artifact pairs for any out and the same each time.}
+        - {id: empty_batch_noop, class: safety, tier: sanity, severity: low, composes: true, invariants: [ST-09], statement: Folding an empty batch raises nothing and leaves the batch as it was.}
+        - {id: worker_safety_declared, class: safety, tier: sanity, severity: low, composes: true, invariants: [ST-10], statement: A step that declares worker_safe declares it as True or False.}
+        - {id: worker_safe_undeclared, class: safety, tier: contract, severity: medium, composes: true, invariants: [ST-11], statement: "A step built and asked its cheap questions leaves the process (environment, working folder, import path, log handlers, signal handlers) as it was, and a step that declares no worker_safe reads as undeclared and never as safe."}
+        - {id: execute_hermetic, class: resilience, tier: contract, severity: medium, composes: true, invariants: [ST-15], statement: "Run in a sandbox with no network, execute (given the config and input the step declares in KIT_EXECUTE, or an empty config) returns a StepOutput, writes only in its run folder and cache, leaves the process and its inputs as they were, reaches no host and says the same when run again; a step that needs config it does not declare is not checked."}
+        - {id: step_config_checked, class: safety, tier: sanity, severity: medium, composes: true, invariants: [ST-12], statement: "Built from no config, from its declared keys at their defaults or from keys it does not know, a step is built or refuses with ValueError and a message, and never fails with another error."}
+        - {id: builder_signature, class: structure, tier: sanity, severity: low, composes: true, invariants: [ST-13], statement: "A step the pipeline builds from its YAML entry keeps the name, config, depends_on, phase, resource, concurrency, in, out and realtime, whatever its own builder accepts, and the pipeline leaves the YAML as it was."}
+        - {id: realtime_fold, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [ST-14], statement: "A step that folds batches takes event records of any shape without raising, answers None and leaves the batch as it was."}

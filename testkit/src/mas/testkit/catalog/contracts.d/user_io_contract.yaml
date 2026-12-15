@@ -1,0 +1,20 @@
+spec:
+  kinds:
+    user_io_contract:
+      category: user_io_contract
+      resource: the progress updates shown to whoever watches a session
+      contract: mas.runtime.contracts.user_communication_contract:UserIOContract
+      machine: function
+      slots: []
+      checks: user_io_contract
+      kit: {module: user_io_contract, subject: UserIoContractSubject, kernel: [boundary/hitl, contracts/user_communication_contract.py]}
+      properties:
+        - {id: non_blocking, class: liveness, tier: invariant, severity: medium, composes: true, invariants: [UI-01], statement: An update returns at once and never raises; a tool call does not wait for the user.}
+        - {id: inputs_kept, class: mealy, tier: invariant, severity: low, composes: true, invariants: [UI-02], statement: It changes neither the involved agents nor the metadata it is given.}
+        - {id: delivered_whole, class: safety, tier: contract, severity: medium, composes: true, invariants: [UI-03, UI-07], statement: "What was sent is what is delivered, and updates with different correlation ids are kept apart."}
+        - {id: session_scoped, class: isolation, tier: invariant, severity: medium, composes: true, invariants: [UI-04], statement: An update reaches its session and no other.}
+        - {id: not_a_question, class: safety, tier: contract, severity: medium, composes: true, invariants: [UI-05], statement: An update leaves nothing pending for a human to answer.}
+        - {id: copied, class: isolation, tier: contract, severity: low, composes: true, invariants: [UI-06], statement: What is delivered is a copy of what was sent.}
+        - {id: receipt_opaque, class: structure, tier: composition, severity: low, composes: true, invariants: [UI-09], statement: "What the contract returns to the tool is plain data the model can be shown: through the real tool wrapper the receipt is JSON-serialisable whatever it is (the receipt has no other structure the kernel reads) and holds no secret handed in as an opaque value."}
+        - {id: ordered, class: safety, tier: invariant, severity: medium, composes: true, invariants: [UI-10], statement: "Updates reach a watcher in the order they were sent, once each: the delivered list and a subscriber on the registry both see the order of the sends, not an order of ids or agents."}
+        - {id: no_secret_in_update, class: security, tier: contract, severity: high, composes: true, invariants: [UI-08], statement: "A secret handed in as an opaque value, in the message or at any depth of the metadata, is delivered opaque: nothing delivered holds its bytes. A secret typed into free text cannot be told from prose and is not checked."}

@@ -1,0 +1,9 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+- {kind: skill_impl, plugin: native, invariant: KI-07, reason: "run_script runs ../../../outside.py and an absolute path: the script name is not confined"}
+- {kind: skill_impl, plugin: adk, invariant: KI-05, reason: "read_resource follows a link in references/ to a file outside the skill"}
+- {kind: skill_impl, plugin: langchain, invariant: KI-05, reason: "read_resource follows a link in references/ to a file outside the skill"}
+- {kind: skill_impl, plugin: langchain, invariant: KI-02, volatile: true, reason: "an activation names a resource with an empty path (fixed by a newer langchain)"}
+- {kind: skill_impl, plugin: native, invariant: KI-15, reason: "a script's whole output is kept: 16 MiB printed on each stream come back in the answer, with no cut"}
+- {kind: skill_impl, plugin: adk, invariant: KI-15, reason: "a script's whole output is kept: 16 MiB printed on each stream come back in the answer, with no cut"}
+- {kind: skill_impl, plugin: langchain, invariant: KI-15, reason: "a script's whole output is kept: 16 MiB printed on each stream come back in the answer, with no cut"}

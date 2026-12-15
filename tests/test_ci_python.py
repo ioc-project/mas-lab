@@ -164,7 +164,7 @@ def test_setup_checks_the_interpreter_it_was_asked_for() -> None:
 def test_the_release_workflow_waits_for_the_python_matrix() -> None:
     publish = (REPO_ROOT / ".github/workflows/publish.yml").read_text()
     assert "uses: ./.github/workflows/python-matrix.yml" in publish
-    assert "needs: [plan, python-matrix]" in publish
+    assert "needs: [plan, python-matrix, certificates]" in publish
 
 
 def test_every_uncovered_free_threaded_test_exists_and_has_a_reason(support) -> None:

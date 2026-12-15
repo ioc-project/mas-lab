@@ -298,6 +298,8 @@ class IdentityLayer(Layer):
     """Present an identity on the way down, verify one on the way up. See the module text."""
 
     needs_lower: ClassVar[bool] = True
+    # the conformance kit drives a layer that says so over a wallet of its own (a send stack and a call stack)
+    binds_identity: ClassVar[bool] = True
     # a call stack: below the protocol layer, above the http transport that has priority 0
     protocol_layer: ClassVar[bool] = True
     per: ClassVar[str] = "destination"

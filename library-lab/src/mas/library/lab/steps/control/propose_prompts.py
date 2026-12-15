@@ -55,6 +55,11 @@ class ProposePromptsStep(PipelineStep):
     """LLM-as-judge: turn scores (and complete traces) into the next user prompts."""
 
     type = "propose_prompts"
+    KIT_EXECUTE = {
+        "config": {"prompts_path": "../out/prompts.json"},
+        "files": {"prompts.json": '[{"user_prompt": "What is the refund policy?"}]'},
+    }
+    """The fixture a run can read its prompts from: the conformance kit runs execute with no judge model."""
     worker_safe = True
     mode = "batch"
     ins = ("scores", "runs", "batch")

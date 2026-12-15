@@ -1,0 +1,4 @@
+- {kind: send_api, plugin: send, invariant: SN-05, reason: "with `peers` set, a call to a peer of the view outside `peers` is still resolved (groups accept any name)"}
+- {kind: send_api, plugin: send_to, invariant: SN-05, reason: "send_to_<peer> resolves for a peer of the view that `peers` leaves out"}
+- {kind: send_api, plugin: delegate_to, invariant: SN-05, reason: "with `groups: []`, delegate_to_<group> still resolves to a group the entry does not offer"}
+- {kind: send_api, plugin: send, invariant: SN-06, reason: "`end` is honoured when the tool does not declare it (no turn_end in the manifest)"}

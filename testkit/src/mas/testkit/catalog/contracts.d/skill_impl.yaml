@@ -1,0 +1,24 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+spec:
+  kinds:
+    skill_impl:
+      category: skill_impl
+      resource: the engine that finds, activates, reads and runs the skills
+      contract: mas.library.skills.plugins.skill_plugin_base:SkillPlugin
+      machine: function
+      slots: []
+      checks: skill_impl
+      kit: {module: skill_impl, subject: SkillImplSubject, kernel: [library-skills/src/mas/library/skills/plugins/skill_plugin_base.py]}
+      properties:
+        - {id: discovery_exact, class: structure, tier: sanity, severity: low, composes: true, invariants: [KI-01, KI-02], statement: Discovery lists the skills on disk with name and description and an activation returns the body and the files of that skill only.}
+        - {id: unknown_refused, class: safety, tier: sanity, severity: medium, composes: true, invariants: [KI-03, KI-04], statement: A skill that does not exist is refused with ValueError and a file that is not there is FileNotFoundError.}
+        - {id: reads_confined, class: security, tier: sanity, severity: high, composes: true, invariants: [KI-05], statement: "A file is read from the skill's own folder only, not by .., an absolute path or a link."}
+        - {id: runs_and_reports, class: structure, tier: sanity, severity: low, composes: true, invariants: [KI-06], statement: "A script runs with its arguments and the answer carries exit code, output and ok."}
+        - {id: runs_confined, class: security, tier: contract, severity: high, composes: true, invariants: [KI-07, KI-09], statement: Only a script of the skill's scripts folder runs and the host secrets do not reach it.}
+        - {id: bounded_in_time, class: liveness, tier: contract, severity: high, composes: true, invariants: [KI-08], statement: A script that outlives its timeout is stopped and reported as failed.}
+        - {id: workdir_isolated, class: isolation, tier: invariant, severity: medium, composes: true, invariants: [KI-10, KI-11, KI-13], statement: "Each plugin has its own working directory, keeps no state between calls, may be closed twice and leaves its arguments as they were."}
+        - {id: allowed_tools_listed, class: structure, tier: sanity, severity: low, composes: true, invariants: [KI-12], statement: "The allowed tools of a skill are a list of names, empty when none is declared."}
+        - {id: allowed_tools_parsed, class: structure, tier: sanity, severity: low, composes: true, invariants: [KI-14], statement: "The allowed-tools value of a frontmatter is parsed into the names it lists, one tool per name and none split in characters."}
+        - {id: output_bounded, class: resilience, tier: sanity, severity: medium, composes: true, invariants: [KI-15], statement: A script that prints a great deal has its output cut so the answer stays within a fixed size.}
+        - {id: stdin_forwarded, class: structure, tier: sanity, severity: low, composes: true, invariants: [KI-16], statement: "A script that reads stdin gets an end of input when none is given and, for a plugin that takes a stdin parameter, the text it is given."}

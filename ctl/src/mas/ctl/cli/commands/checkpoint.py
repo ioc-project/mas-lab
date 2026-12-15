@@ -10,7 +10,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import click
-
 from mas.ctl.adapters.checkpoint import JsonCheckpointStore
 from mas.runtime.session import ManifestRef
 

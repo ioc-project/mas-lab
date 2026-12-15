@@ -1,0 +1,21 @@
+spec:
+  kinds:
+    topology:
+      category: topology
+      resource: which agents of a system may reach which, expanded from a named shape at deploy time
+      contract: mas.library.standard.lib.topology:Topology
+      machine: function
+      slots: []
+      checks: topology
+      kit: {module: topology, subject: TopologySubject, kernel: []}
+      properties:
+        - {id: closed_over_roster, class: safety, tier: contract, severity: high, composes: true, invariants: [TO-01, TO-04], statement: "Channels, peers, groups and entry name only declared agents; no agent is its own peer."}
+        - {id: pure, class: determinism, tier: contract, severity: medium, composes: true, invariants: [TO-02], statement: "The same roster and params give the same plan from one instance and from two, and neither argument is changed."}
+        - {id: plan_is_channels, class: safety, tier: contract, severity: medium, composes: true, invariants: [TO-03, TO-04], statement: "The plan is exactly what the channels let through, and a one-way channel is one-way."}
+        - {id: inconsistent_refused, class: safety, tier: sanity, severity: medium, composes: true, invariants: [TO-05], statement: "An empty roster, a repeated agent, an unknown param or a non-boolean directed is refused with a TopologyError before planning."}
+        - {id: any_roster_size, class: structure, tier: sanity, severity: low, composes: true, invariants: [TO-06], statement: "The same manifest plans at every roster size and gives one agent no channel."}
+        - {id: claimed_properties, class: safety, tier: contract, severity: medium, composes: true, invariants: [TO-07], statement: "A property the shape claims (connected, tree, symmetric, a bounded degree) holds at every roster size."}
+        - {id: declared, class: structure, tier: sanity, severity: low, composes: true, invariants: [TO-08], statement: "It declares a kind and the params it takes, and accepts its own manifest."}
+        - {id: reconfiguration, class: safety, tier: invariant, severity: medium, composes: true, invariants: [TO-09], statement: "A roster that changes (an agent leaves, joins, is replaced, the roster is reordered) is planned again from scratch: a used instance plans as a fresh one, no agent that left stays in the plan, and going back gives the first plan."}
+        - {id: linear_forbids_delegation, class: security, tier: contract, severity: high, composes: true, invariants: [TO-10], statement: "A shape that claims to be linear leaves no agent a choice of whom to hand over to: at most one peer each, at most one agent reaching each, and no way round. Checked on a shape that lists linear in its claims."}
+        - {id: claims_declared, class: structure, tier: sanity, severity: low, composes: true, invariants: [TO-11], statement: "A shape states its guarantees on the plugin (a guarantees tuple of known claims, empty if none), and what it declares is checked at every roster size whether or not a test author lists it; a shape that declares nothing is not checked for them."}

@@ -13,6 +13,13 @@ from mas.lab.benchmark.execution.wire import read_results
 
 class NativeAnalyzer(NoParams):
     plugin_id = "native"
+    REPORT_FACTS = {
+        "planned": "planned",
+        "complete": "complete",
+        "incomplete": "incomplete",
+        "by_scenario": ("scenarios", "planned", "complete"),
+    }
+    """Where the report states its counts: read by the conformance kit to check them against the tree."""
 
     def analyze(self, ctx: AnalysisContext) -> dict[str, Any]:
         results = read_results(ctx.results_root, ctx.runs, ctx.dir_names)

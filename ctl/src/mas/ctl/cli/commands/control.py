@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 import click
-
 from mas.library.standard.plugins.control.attach import HostGone, attach
 from mas.library.standard.plugins.control.directory import FileSessionDirectory
 from mas.library.standard.plugins.control.script import (
