@@ -79,11 +79,11 @@ def model_context_window(
     binding = primary_model_binding(manifest_or_spec)
     model = str(resolved_model or binding.get("model") or "").strip()
     if model and model.lower() not in {"any", "default"}:
-        from mas.runtime.engine.llm_model_catalog import default_model_catalog
+        from mas.runtime.engine.llm_model_data import known_context_window
 
-        info = default_model_catalog().get(model)
-        if info is not None and info.context_window:
-            return info.context_window
+        known = known_context_window(model)
+        if known:
+            return known
 
     return warn_window_fallback(model)
 

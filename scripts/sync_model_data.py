@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Rebuild ``llm-model-data.json``: the prompt-cache facts of every model, merged from three sources.
+"""Rebuild ``llm-model-data.json``: the prompt-cache facts and the context window of every model, from three sources.
 
-Maintainer tool: not imported by the runtime, not run in CI. It reads the LiteLLM price table, the models.dev
-``api.json`` and our own ``llm-model-facts.yaml``, and writes one small file the runtime loads.
+Not imported by the runtime: the weekly ``Model data`` workflow runs it, or you do. It reads the LiteLLM price table,
+the models.dev ``api.json`` and our own ``llm-model-facts.yaml``, and writes one file the runtime loads.
 
-Who wins, field by field: our facts, then LiteLLM, then models.dev (which only fills a missing cache price).
+Who wins, field by field: our facts, then LiteLLM, then models.dev (which only adds the models LiteLLM lacks).
 ``--check`` prints nothing and exits 1 when the file would change. ``--from-litellm`` / ``--from-modelsdev`` read a
 saved copy instead of the network. LiteLLM and models.dev are MIT; their notices are in NOTICE.
 """
@@ -63,19 +63,27 @@ def bare_id(name: str) -> str:
     return _REGION.sub("", name.split("/")[-1])
 
 
+def _window(value: Any) -> int | None:
+    """A context window from a source: a whole number of tokens above zero, else ``None``."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
 def _facts(path: Path) -> dict[str, Any]:
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     return ((raw.get("spec") or {}).get("prompt_cache")) or {}
 
 
 def _entry(raw: dict[str, Any], facts: dict[str, Any]) -> dict[str, Any] | None:
-    """The cache facts of one LiteLLM entry, or ``None`` when it says nothing about caching."""
+    """The facts of one LiteLLM entry (cache and context window), or ``None`` when it says nothing of either."""
     read = per_million(raw.get("cache_read_input_token_cost"))
     write = per_million(raw.get("cache_creation_input_token_cost"))
     caching = raw.get("supports_prompt_caching")
-    if read is None and write is None and caching is None:
+    window = _window(raw.get("max_input_tokens"))
+    if read is None and write is None and caching is None and window is None:
         return None
     out: dict[str, Any] = {}
+    if window is not None:
+        out["context_window"] = window
     if caching is not None:
         out["caching"] = bool(caching)
     explicit = any(raw.get(flag) for flag in facts.get("breakpoint_flags") or ())
@@ -109,24 +117,30 @@ def merge(litellm: dict[str, Any], modelsdev: dict[str, Any], facts: dict[str, A
     known = {bare_id(key) for key in litellm}
     for vendor, provider in MODELSDEV_PROVIDERS.items():
         for model_id, raw in ((modelsdev.get(vendor) or {}).get("models") or {}).items():
-            cost = raw.get("cost") if isinstance(raw, dict) else None
-            if not isinstance(cost, dict) or bare_id(model_id) in known:
+            if not isinstance(raw, dict) or bare_id(model_id) in known:
                 continue
+            cost = raw.get("cost") if isinstance(raw.get("cost"), dict) else {}
             price = {"read": cost.get("cache_read"), "write": cost.get("cache_write")}
             price = {k: round(float(v), 6) for k, v in price.items() if isinstance(v, (int, float)) and v}
-            if not price:
+            window = _window((raw.get("limit") or {}).get("context") if isinstance(raw.get("limit"), dict) else None)
+            if not price and window is None:
                 continue
-            entry: dict[str, Any] = {"caching": True, "price": price}
-            mode = ((facts.get("providers") or {}).get(provider) or {}).get("mode")
-            if mode:
-                entry["mode"] = mode
+            entry: dict[str, Any] = {}
+            if window is not None:
+                entry["context_window"] = window
+            if price:
+                entry["caching"] = True
+                entry["price"] = price
+                mode = ((facts.get("providers") or {}).get(provider) or {}).get("mode")
+                if mode:
+                    entry["mode"] = mode
             models[model_id] = entry
     return dict(sorted(models.items()))
 
 
 def render(models: dict[str, dict[str, Any]], sources: list[dict[str, Any]], version: str) -> str:
     """The file text: the header as indented JSON and one model per line, so a refresh diffs by model."""
-    top = {"apiVersion": "mas/v1", "kind": "LlmModelData", "metadata": {"name": "prompt-cache", "version": version}}
+    top = {"apiVersion": "mas/v1", "kind": "LlmModelData", "metadata": {"name": "models", "version": version}}
     head = json.dumps(top, indent=2)[:-2]  # without the closing brace
     listed = json.dumps(sources, indent=2).replace("\n", "\n    ")
     rows = ",\n".join(
