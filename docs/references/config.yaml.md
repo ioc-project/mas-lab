@@ -83,6 +83,8 @@ The `mas_ctl.trace*` keys, and the rest of the `mas_ctl` map used by chat and ru
 | `archive.enabled` | bool | `false` | Persist the conversation archive next to `events.jsonl`. Must stay false unless you opt in — a path or an events file does not turn it on. |
 | `archive.dir_name` | string | `archive` | Folder name colocated with `events.jsonl` when enabled. |
 | `archive.memory_watermark_bytes` | int | `67108864` | RAM cache cap after chunks are on disk. `0` = keep payloads in RAM. |
+| `archive.max_bytes` | int | unset (no cap) | Cap on the archive folder on disk, an integer >= 1. A chunk that would take the folder past it is not written and stays in memory; chunks already written stay, one warning is logged, a `limit_applied` event is recorded for each chunk refused, the run goes on (see `archive.on_overflow`). |
+| `archive.on_overflow` | `trim` · `error` | `trim` | What a chunk refused by `archive.max_bytes` does: `trim` keeps it in memory and records a `limit_applied` event; `error` stops with an `ArchiveFull` error that names the limit and the sizes. |
 
 ```yaml
 mas_ctl:
@@ -97,6 +99,7 @@ mas_ctl:
   #   enabled: false
   #   dir_name: archive
   #   memory_watermark_bytes: 67108864
+  #   max_bytes: 1073741824   # no cap when unset
 ```
 
 On the CLI, `--trace` is the one-shot form of `trace: summary`. `--trace full` is `trace: full`. `--no-trace` disables a config default.

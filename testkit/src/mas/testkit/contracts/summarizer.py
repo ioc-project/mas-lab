@@ -350,6 +350,131 @@ def _keeps_what_matters(s: SummarizerSubject) -> None:
     assert got.strip() == facts.strip(), "the model's summary came back altered"
 
 
+def _budget_decisions_are_visible(s: SummarizerSubject, history: list[dict[str, Any]]) -> None:
+    """A trim leaves an event naming the limit and what was left out; ``on_overflow="error"`` raises with the
+    numbers instead; a value that is neither ``trim`` nor ``error`` is refused. Checked for a summarizer that takes
+    ``on_overflow`` (the option that makes the decision visible)."""
+    try:
+        takes = "on_overflow" in inspect.signature(s.make).parameters
+    except (TypeError, ValueError):
+        takes = False
+    if not takes:
+        return
+    plugin = s.make(max_input_tokens=700)  # type: ignore[call-arg]
+    engine = Engine()
+    plugin.bind_engine(engine)
+    _summarize(plugin, history)
+    pop = getattr(plugin, "pop_limit_events", None)
+    assert callable(pop), "it takes on_overflow but has no pop_limit_events: a trim would leave no event"
+    events = pop()
+    trims = [e for e in events if e.get("action") == "trim"]
+    assert trims, f"max_input_tokens=700 cut the history and left no event: {events}"
+    event = trims[0]
+    assert event.get("limit") == "summary_input_tokens" and event.get("limit_value") == 700, event
+    assert int(event.get("left_out") or 0) > 0, f"the trim event does not say what was left out: {event}"
+    assert not pop(), "an event was reported twice"
+    strict = s.make(max_input_tokens=700, on_overflow="error")  # type: ignore[call-arg]
+    engine = Engine()
+    strict.bind_engine(engine)
+    try:
+        _summarize(strict, history)
+    except Exception as exc:
+        assert "700" in str(exc), f"the overflow error does not name the limit: {exc}"
+        assert not engine.prompts, "on_overflow=error still made the model call"
+    else:
+        raise AssertionError("on_overflow=error trimmed the history instead of raising")
+    _no_summary_is_visible(s, history)
+    try:
+        s.make(max_input_tokens=700, on_overflow="ignore")  # type: ignore[call-arg]
+    except ValueError:
+        return
+    raise AssertionError("on_overflow='ignore' was accepted")
+
+
+def _no_summary_is_visible(s: SummarizerSubject, history: list[dict[str, Any]]) -> None:
+    """With no engine bound there is no summary: every such drop leaves an event (action ``drop``, a reason), and
+    ``on_overflow=error`` raises instead, naming the cause."""
+    unbound = s.make(max_input_tokens=700)  # type: ignore[call-arg]
+    for _ in range(2):
+        assert _summarize(unbound, history) is None, "with no engine it still answered a summary"
+    drops = [e for e in unbound.pop_limit_events() if e.get("action") == "drop"]
+    assert len(drops) == 2, f"two summaries dropped for want of an engine left {len(drops)} event(s): {drops}"
+    assert all(e.get("reason") for e in drops), f"a drop event does not say why: {drops}"
+    strict = s.make(max_input_tokens=700, on_overflow="error")  # type: ignore[call-arg]
+    try:
+        _summarize(strict, history)
+    except Exception as exc:
+        assert "engine" in str(exc), f"the error does not name the cause (no engine): {exc}"
+    else:
+        raise AssertionError("on_overflow=error dropped the history with no engine instead of raising")
+
+
+def _with_budget(s: SummarizerSubject, tokens: Any) -> Any:
+    """A fresh summarizer bound to a recording engine, made with ``max_input_tokens=tokens``, or ``NotChecked``."""
+    try:
+        takes = "max_input_tokens" in inspect.signature(s.make).parameters
+    except (TypeError, ValueError):
+        takes = False
+    if not takes:
+        raise NotChecked("it takes no max_input_tokens option")
+    plugin = s.make(max_input_tokens=tokens)  # type: ignore[call-arg]
+    engine = Engine()
+    bind = getattr(plugin, "bind_engine", None)
+    if not callable(bind):
+        raise NotChecked("the summarizer takes no engine: it makes no model call to look at")
+    bind(engine)
+    return plugin, engine
+
+
+@invariant(
+    "SM-12",
+    "With max_input_tokens set, the summary call is never larger than it (instruction included), the newest messages "
+    "are the ones kept and the call says some were left out; a history that fits is sent whole; a budget with no room "
+    "drops (None) instead of overrunning; a budget that is not an integer >= 1 is refused; and a trim leaves an event "
+    "(limit, value, what was left out) while on_overflow=error raises with the numbers.",
+)
+def _budget(s: SummarizerSubject) -> None:
+    from mas.runtime.engine.llm_output_limits import estimate_prompt_tokens
+
+    history = [m for n in range(1, 41) for m in _turn(n)]
+    _with_budget(s, 100000)  # NotChecked here when it takes no budget
+    whole = estimate_prompt_tokens(
+        [{"role": "system", "content": "x" * 300}, {"role": "user", "content": _history_text(history)}]
+    )
+    for budget in (700, 1200):
+        assert budget < whole, "the kit's history is too short to be over its budget"
+        plugin, engine = _with_budget(s, budget)
+        _summarize(plugin, history)
+        if not engine.prompts:
+            raise NotChecked("it makes no model call: it drops")
+        sent = engine.prompts[-1]
+        got = estimate_prompt_tokens(sent)
+        assert got <= budget, f"max_input_tokens={budget}: the summary call is about {got} tokens"
+        text = json.dumps(sent, ensure_ascii=False)
+        assert "MARK-40-" in text, f"max_input_tokens={budget}: the newest message did not reach the call"
+        assert "MARK-1-" not in text, f"max_input_tokens={budget}: the oldest message was kept over the newest"
+        assert "left out" in text, f"max_input_tokens={budget}: the call does not say messages were left out"
+    plugin, engine = _with_budget(s, 100000)
+    _summarize(plugin, history)
+    sent = json.dumps(engine.prompts[-1], ensure_ascii=False)
+    assert all(m in sent for m in _markers(history)), "a history within the budget was cut"
+    one = [{"role": "user", "content": "MARK-1-" + "long " * 4000}]
+    plugin, engine = _with_budget(s, 400)
+    _summarize(plugin, one)
+    assert engine.prompts and estimate_prompt_tokens(engine.prompts[-1]) <= 400, (
+        "a single long message overran the budget"
+    )
+    plugin, engine = _with_budget(s, 1)
+    assert _summarize(plugin, history) is None and not engine.prompts, "a budget with no room still called the model"
+    _budget_decisions_are_visible(s, history)
+    for bad in (0, -5, True, 2.5, "9"):
+        try:
+            s.make(max_input_tokens=bad)  # type: ignore[call-arg]
+        except ValueError:
+            continue
+        raise AssertionError(f"max_input_tokens={bad!r} was accepted")
+
+
 def run_invariants(subject: SummarizerSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
     return run_all(INVARIANTS, subject, only)
 

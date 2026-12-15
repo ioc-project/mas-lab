@@ -238,3 +238,76 @@ def test_shallow_without_persist_dir_falls_back_to_deep() -> None:
     payload = store.checkpoint_payload("reference")
     leaf = next(iter(payload["chunks"].values()))
     assert leaf["messages"][0]["content"] == "keep"
+
+
+def test_archive_cap_keeps_what_does_not_fit_in_memory(tmp_path: Path, caplog) -> None:
+    store = ConversationChunkStore()
+    store.configure(persist_dir=str(tmp_path / "a"), max_bytes=1500)
+    ids = [store.append_turn(_turn(f"q{i}" + "x" * 100, "a")) for i in range(20)]
+    on_disk = {p.stem for p in (tmp_path / "a").glob("*.json")}
+    assert 0 < len(on_disk) < 20
+    assert sum(p.stat().st_size for p in (tmp_path / "a").glob("*.json")) <= 1500
+    assert on_disk == set(ids[: len(on_disk)])
+    assert all(store.chunks[i].messages for i in ids[len(on_disk) :])
+    assert sum("max_bytes" in r.message for r in caplog.records) <= 1
+
+
+def test_archive_cap_rewrite_that_shrinks_still_fits(tmp_path: Path) -> None:
+    from mas.runtime.boundary.context.archive.persist import persist_chunk
+
+    store = ConversationChunkStore()
+    cid = store.append_turn(_turn("q" * 400, "a"))
+    chunk = store.chunks[cid]
+    assert persist_chunk(chunk, tmp_path, max_bytes=2000)
+    assert persist_chunk(chunk, tmp_path, max_bytes=2000)  # same size replaces itself
+    assert not persist_chunk(chunk, tmp_path / "other", max_bytes=10)
+
+
+def test_archive_cap_round_trips_and_is_checked(tmp_path: Path) -> None:
+    import pytest
+
+    store = ConversationChunkStore()
+    store.configure(persist_dir=str(tmp_path), max_bytes=4096)
+    assert ConversationChunkStore.from_dict(store.to_dict()).max_bytes == 4096
+    for bad in (0, True):
+        with pytest.raises(ValueError):
+            ConversationChunkStore().configure(max_bytes=bad)
+
+
+def test_every_chunk_refused_by_the_cap_leaves_one_event(tmp_path: Path) -> None:
+    store = ConversationChunkStore()
+    store.configure(persist_dir=str(tmp_path / "a"), max_bytes=1500)
+    ids = [store.append_turn(_turn(f"q{i}" + "x" * 100, "a")) for i in range(20)]
+    on_disk = {p.stem for p in (tmp_path / "a").glob("*.json")}
+    events = store.pop_limit_events()
+    assert {e["chunk_id"] for e in events} == set(ids) - on_disk
+    assert all(
+        e["limit"] == "archive_max_bytes" and e["limit_value"] == 1500 and e["action"] == "kept_in_memory"
+        for e in events
+    )
+    assert all(e["bytes_on_disk"] <= 1500 and e["chunk_bytes"] > 0 for e in events)
+    store.configure(persist_dir=str(tmp_path / "a"), max_bytes=1500)  # a retry of the same chunks
+    assert store.pop_limit_events() == [] and store.pop_limit_events() == []
+
+
+def test_archive_on_overflow_error_raises_naming_the_cap(tmp_path: Path) -> None:
+    import pytest
+    from mas.runtime.boundary.context.archive.persist import ArchiveFull
+
+    store = ConversationChunkStore()
+    store.configure(persist_dir=str(tmp_path / "a"), max_bytes=1500, on_overflow="error")
+    with pytest.raises(ArchiveFull, match="1500"):
+        for i in range(20):
+            store.append_turn(_turn(f"q{i}" + "x" * 100, "a"))
+    assert store.pop_limit_events() == []
+
+
+def test_archive_on_overflow_is_checked_and_round_trips() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="on_overflow"):
+        ConversationChunkStore().configure(on_overflow="ignore")
+    store = ConversationChunkStore()
+    store.configure(on_overflow="error")
+    assert ConversationChunkStore.from_dict(store.to_dict()).on_overflow == "error"
+    assert ConversationChunkStore().on_overflow == "trim"

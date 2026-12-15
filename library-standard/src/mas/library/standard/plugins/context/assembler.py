@@ -77,6 +77,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import time
 from typing import Any, Dict, List, Optional
 
 from mas.library.standard.lib.context.committed_history import (
@@ -319,6 +320,28 @@ class ContextAssemblerPlugin(BasePlugin):
                     engine = getattr(driver, "engine", None)
                 self._conv_strategy = CMFactory.create(manifest=manifest, engine=engine)
 
+    def _emit_limit_events(self, *sources: Any) -> None:
+        """Record every limit decision the context manager and the archive made since the last call.
+
+        Each becomes one ``limit_applied`` event on the agent's recorder; with no recorder the decision is logged,
+        so it is never lost silently.
+        """
+        events: list[dict[str, Any]] = []
+        for source in sources:
+            pop = getattr(source, "pop_limit_events", None)
+            if callable(pop):
+                events.extend(pop())
+        if not events:
+            return
+        recorder = getattr(getattr(self, "agent", None), "recorder", None)
+        agent_id = getattr(self, "agent_id", "unknown")
+        for evt in events:
+            record = {"kind": "limit_applied", "agent_id": agent_id, "timestamp": time.time(), **evt}
+            if recorder is not None:
+                recorder.emit(record)
+            else:
+                logger.warning("limit applied (no recorder to emit it): %s", record)
+
     async def assemble_messages(
         self,
         ctx: Any,
@@ -395,6 +418,7 @@ class ContextAssemblerPlugin(BasePlugin):
                 ctx.history_rows_dropped = view_dropped
             except (AttributeError, TypeError):
                 pass
+        self._emit_limit_events(cm, getattr(ctx, "conversation_chunks", None))
         pinned_ids = {
             str(part.get("section_id") or "")
             for part in part_usage
@@ -470,7 +494,13 @@ class ContextAssemblerPlugin(BasePlugin):
 
     async def compact_committed_history(self, ctx: Any, *, manifest: Optional[Dict[str, Any]] = None) -> None:
         """Fold the covering set after a turn commit; next request is re-assembled."""
-        await compact_request_view(ctx, manifest=manifest if manifest is not None else self._manifest)
+        resolved = manifest if manifest is not None else self._manifest
+        try:
+            await compact_request_view(ctx, manifest=resolved)
+        finally:
+            # The turn commit just before this wrote a chunk, and the pass may have refused one or dropped turns:
+            # emit those now, not at the next assembly. ``finally`` so an ``on_overflow: error`` stop keeps them.
+            self._emit_limit_events(cached_context_manager(ctx, resolved), getattr(ctx, "conversation_chunks", None))
 
     async def on_pre_llm_call(self, hook_data: Dict[str, Any], **_: Any) -> Dict[str, Any]:
         """Called by PluginRegistry before every LLM call.
@@ -767,6 +797,7 @@ class ContextAssemblerPlugin(BasePlugin):
         current_and_after = turn_msgs[last_user_idx:]
 
         managed_past = await settle(self._conv_strategy.manage_history(past, self._token_budget or 0))
+        self._emit_limit_events(self._conv_strategy)
         # Detect summarisation: if managed_past is shorter than past, turns
         # were either removed (SlidingWindowConversation) or compressed into a
         # summary block (SummarizingConversation).  Store on self so

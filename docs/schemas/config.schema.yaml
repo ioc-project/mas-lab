@@ -110,6 +110,24 @@ properties:
             description: >
               RAM cache cap after chunks are on disk. Folded leaves drop
               from memory past this watermark. 0 = keep every payload in RAM.
+          max_bytes:
+            type: integer
+            minimum: 1
+            description: >
+              Cap on the archive folder on disk. Unset (the default) is no
+              cap. A chunk that would take the folder past it is not written
+              and stays in memory; chunks already written stay, one warning
+              is logged, one limit_applied event is recorded for each chunk
+              refused, and the run goes on (see on_overflow).
+          on_overflow:
+            type: string
+            enum: [trim, error]
+            default: trim
+            description: >
+              What a chunk refused by max_bytes does. trim (the default)
+              keeps it in memory, logs one warning and records a
+              limit_applied event. error stops with an ArchiveFull error
+              that names the limit and the sizes.
 
   mas_lab:
     type: object
