@@ -47,7 +47,7 @@ multithreaded and multiprocess workers cannot DDoS the provider.
 | `burst` | `0` | Token-bucket size in calls. `0` holds a minute of calls (a burst of that many passes at once); `1` spaces calls evenly at `requests_per_minute`. |
 | `keys` | `[provider, model]` | Bucket dimensions. |
 | `user` | `default` | Label when `keys` includes `user`. |
-| `timeout_s` | `300` | Wait for a slot before `TimeoutError`. |
+| `timeout_s` | unset (wait as long as it takes) | Longest wait for a slot before `TimeoutError`. |
 | `state_path` | `$XDG_CACHE_HOME/mas/llm_scheduler.json` | Shared JSON + sibling `.lock`. Unix uses `flock`; Windows is process-local. Crashed holders drop when the pid dies. Waiters raise `TimeoutError` after `timeout_s`. |
 
 A refused call (HTTP 429 / rate limit, or a call the retry layer already
@@ -56,8 +56,8 @@ re-issued) lowers the in-flight cap; a clean call raises it back toward
 That is what a gateway or load balancer sees. `retries: 0` on the retry
 layer turns the same refusal into a classified failure of the call.
 
-A call waits for its token for at most `timeout_s`; past it the call fails with `TimeoutError`, it is never
-released in a burst. So `timeout_s` is the bound on the delay pacing may add to one call.
+A call waits for its token until it is due. With `timeout_s` set, a call that waits longer fails with `TimeoutError`; it is never
+released in a burst. So `timeout_s` is the bound on the delay pacing may add to one call. Unset, there is no bound.
 
 `keys` chooses the policy grain:
 

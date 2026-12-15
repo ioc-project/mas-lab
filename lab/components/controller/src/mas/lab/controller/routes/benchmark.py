@@ -117,7 +117,7 @@ async def benchmark_download(library_name: str, run: str):
     cmd = ["mas-lab", "benchmark", "export", run, "--output", str(out_path)]
     from mas.runtime.secrets.process import child_env
 
-    result = subprocess.run(cmd, cwd=lib_dir, capture_output=True, text=True, timeout=120, env=child_env(lab=True))
+    result = subprocess.run(cmd, cwd=lib_dir, capture_output=True, text=True, env=child_env(lab=True))
     if result.returncode != 0:
         shutil.rmtree(tmp_dir, ignore_errors=True)
         detail = result.stderr.strip().split("\n")[-1] if result.stderr else "Export failed"
@@ -174,7 +174,6 @@ async def benchmark_upload_import(library_name: str, file: UploadFile):
             endpoint=f"/api/libraries/{library_name}/benchmark/upload-import",
             cmd=cmd,
             cwd=lib_dir,
-            timeout=120,
             request_body={"filename": file.filename},
             cleanup_paths=[Path(tmp.name)],
         )

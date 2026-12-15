@@ -115,7 +115,7 @@ class SchedulerPolicy:
     user: str = "default"
     provider: str = ""
     state_path: Path | None = None
-    timeout_s: float = 300.0
+    timeout_s: float | None = None  # seconds a call may wait for a slot; None waits as long as it takes
     burst: float = 0.0  # token-bucket size in calls; 0 = a minute of calls (or max_in_flight, if larger)
 
     @classmethod
@@ -141,7 +141,9 @@ class SchedulerPolicy:
         provider = str(over.get("provider") or params.get("provider") or "")
         path_raw = params.get("state_path") or params.get("path")
         raw_timeout = params.get("timeout_s")
-        timeout_s = 300.0 if raw_timeout is None else float(raw_timeout)
+        timeout_s = None if raw_timeout is None else float(raw_timeout)
+        if timeout_s is not None and timeout_s <= 0:
+            raise ValueError("llm_scheduler timeout_s must be > 0, or unset to wait as long as it takes")
         burst = float(params.get("burst") or 0.0)
         return cls(
             max_in_flight=max(0, flight),
@@ -150,7 +152,7 @@ class SchedulerPolicy:
             user=user,
             provider=provider,
             state_path=resolve_state_path(path_raw) if path_raw else resolve_state_path(),
-            timeout_s=max(0.05, timeout_s),
+            timeout_s=timeout_s,
             burst=max(0.0, burst),
         )
 
@@ -334,18 +336,20 @@ def acquire(
         return None
     key = pol.bucket_key(model=model, provider=provider, user=user)
     began = time.monotonic()
-    deadline = began + pol.timeout_s
+    deadline = None if pol.timeout_s is None else began + pol.timeout_s
     while True:
         with _LOCK:
             wait = _try_take(pol, key, time.monotonic() - began)
         if wait is None:
             return key
-        if time.monotonic() >= deadline:
+        if deadline is not None and time.monotonic() >= deadline:
             raise TimeoutError(
                 f"llm_scheduler timed out waiting for slot key={key!r} "
                 f"(max_in_flight={pol.max_in_flight}, rpm={pol.requests_per_minute})"
             )
-        time.sleep(min(wait, max(0.0, deadline - time.monotonic())))  # never past the bound
+        time.sleep(
+            wait if deadline is None else min(wait, max(0.0, deadline - time.monotonic()))
+        )  # never past the bound
 
 
 async def acquire_async(
@@ -362,18 +366,20 @@ async def acquire_async(
         return None
     key = pol.bucket_key(model=model, provider=provider, user=user)
     began = time.monotonic()
-    deadline = began + pol.timeout_s
+    deadline = None if pol.timeout_s is None else began + pol.timeout_s
     while True:
         with _LOCK:
             wait = _try_take(pol, key, time.monotonic() - began)
         if wait is None:
             return key
-        if time.monotonic() >= deadline:
+        if deadline is not None and time.monotonic() >= deadline:
             raise TimeoutError(
                 f"llm_scheduler timed out waiting for slot key={key!r} "
                 f"(max_in_flight={pol.max_in_flight}, rpm={pol.requests_per_minute})"
             )
-        await asyncio.sleep(min(wait, max(0.0, deadline - time.monotonic())))  # never past the bound
+        await asyncio.sleep(
+            wait if deadline is None else min(wait, max(0.0, deadline - time.monotonic()))
+        )  # never past the bound
 
 
 def wait_totals(path: str | Path | None = None) -> tuple[int, float, int]:

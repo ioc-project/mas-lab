@@ -147,7 +147,7 @@ class StdioHarnessLoop:
         cwd: str | None = None,
         framing: str = "line",
         lifecycle: str = "per-task",
-        timeout: float = 60.0,
+        timeout: float | None = None,
         max_task_bytes: int = 1_048_576,
         max_reply_bytes: int = 1_048_576,
         term_grace: float = 2.0,
@@ -166,14 +166,14 @@ class StdioHarnessLoop:
             raise ValueError(f"stdio-harness: framing is one of {FRAMINGS}, got {framing!r}")
         if lifecycle not in LIFECYCLES:
             raise ValueError(f"stdio-harness: lifecycle is one of {LIFECYCLES}, got {lifecycle!r}")
-        if timeout <= 0 or max_task_bytes <= 0 or max_reply_bytes <= 0:
-            raise ValueError("stdio-harness: timeout and the size caps must be positive")
+        if (timeout is not None and timeout <= 0) or max_task_bytes <= 0 or max_reply_bytes <= 0:
+            raise ValueError("stdio-harness: timeout (when set) and the size caps must be positive")
         self._argv = argv
         self._env = {str(k): str(v) for k, v in (env or {}).items()}
         self._cwd = cwd
         self._framing = framing
         self._lifecycle = lifecycle
-        self._timeout = float(timeout)
+        self._timeout = None if timeout is None else float(timeout)
         self._max_task = int(max_task_bytes)
         self._max_reply = int(max_reply_bytes)
         self._grace = float(term_grace)
@@ -236,12 +236,12 @@ class StdioHarnessLoop:
         return (json.dumps(message, separators=(",", ":")) + "\n").encode("utf-8")
 
     def _collect(self, child: _Child, task: LoopTask) -> LoopReply:
-        deadline = time.monotonic() + self._timeout
+        deadline = None if self._timeout is None else time.monotonic() + self._timeout
         received = 0
         events: list[dict[str, Any]] = []
         while True:
             try:
-                item = child.lines.get(timeout=max(0.0, deadline - time.monotonic()))
+                item = child.lines.get(timeout=None if deadline is None else max(0.0, deadline - time.monotonic()))
             except queue.Empty:
                 raise LoopError(f"the harness gave no reply within {self._timeout:g} seconds") from None
             if item is _EOF:

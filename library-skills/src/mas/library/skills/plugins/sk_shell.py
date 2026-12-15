@@ -17,6 +17,7 @@ from typing import Any
 from agentskills import SkillRegistry
 from mas.runtime.contracts.tool_contract import ToolContract
 from sandbox import guard_path_traversal, run_command, run_script
+from sandbox.runner import DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S
 
 from .skill_plugin_base import (
     failure_reason,
@@ -30,9 +31,6 @@ from .skill_plugin_base import (
 from .skill_plugin_registry import SkillPluginRegistry, coerce_skill_impl
 
 logger = logging.getLogger(__name__)
-
-_DEFAULT_TIMEOUT = 30
-_MAX_TIMEOUT = 120
 
 
 class RunSkillScriptPlugin(ToolContract):
@@ -101,7 +99,7 @@ class RunSkillScriptPlugin(ToolContract):
                         },
                         "timeout": {
                             "type": "integer",
-                            "description": f"Timeout in seconds (default: {_DEFAULT_TIMEOUT}, max: {_MAX_TIMEOUT}).",
+                            "description": f"Timeout in seconds (default: {DEFAULT_TIMEOUT_S}, max: {MAX_TIMEOUT_S}).",
                         },
                         "env": {
                             "type": "object",
@@ -144,7 +142,7 @@ class RunSkillScriptPlugin(ToolContract):
             command = require_str_list_arg(arguments, "command")
             args = require_str_list_arg(arguments, "args")
             env = require_dict_arg(arguments, "env")
-            timeout = min(require_number_arg(arguments, "timeout", _DEFAULT_TIMEOUT), _MAX_TIMEOUT)
+            timeout = min(require_number_arg(arguments, "timeout", DEFAULT_TIMEOUT_S), MAX_TIMEOUT_S)
             stdin = require_str_arg(arguments, "stdin")
         except TypeError as exc:
             return {"error": str(exc)}

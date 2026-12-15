@@ -14,8 +14,9 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_TIMEOUT = 30
-_MAX_TIMEOUT = 120
+# The sandbox runs scripts a skill author wrote, so it keeps a ceiling: one named pair, used by every caller.
+DEFAULT_TIMEOUT_S = 30
+MAX_TIMEOUT_S = 120
 
 # Environment variables that are safe to pass through to scripts.
 # All other env vars (API keys, tokens, credentials, etc.) are stripped.
@@ -115,7 +116,7 @@ def run_script(
     script_path = Path(script_path).resolve()
     cwd = Path(cwd or script_path.parent).resolve()
     args = args or []
-    timeout_val = min(int(timeout or _DEFAULT_TIMEOUT), _MAX_TIMEOUT)
+    timeout_val = min(int(timeout or DEFAULT_TIMEOUT_S), MAX_TIMEOUT_S)
     env_extra = env_extra or {}
 
     if not script_path.is_file():
@@ -190,7 +191,7 @@ def run_command(
     return _execute(
         [exe, *command[1:]],
         cwd=cwd,
-        timeout_val=min(int(timeout or _DEFAULT_TIMEOUT), _MAX_TIMEOUT),
+        timeout_val=min(int(timeout or DEFAULT_TIMEOUT_S), MAX_TIMEOUT_S),
         env_extra=env_extra or {},
         stdin=stdin,
         label=" ".join(command),

@@ -16,7 +16,6 @@ from fastapi.responses import StreamingResponse
 from mas.lab.controller import run_bridge
 from mas.lab.controller.api import peek_controller_api
 from mas.lab.controller.artifacts import get_artifact_registry
-from mas.lab.controller.constants import MAX_TIMEOUT
 from mas.lab.controller.deps import store_from_request
 from mas.lab.controller.item_service import ItemError, get_item
 from mas.lab.controller.kinds import KIND_CATALOG
@@ -39,7 +38,7 @@ class StartRunRequest(BaseModel):
     query: Optional[str] = None
     manifest: Optional[str] = None
     action: str = "run"
-    timeout: int = Field(default=MAX_TIMEOUT, ge=1, le=MAX_TIMEOUT)
+    timeout: Optional[int] = Field(default=None, ge=1)
 
 
 @router.post("/api/runs", tags=["Runs"], status_code=202)

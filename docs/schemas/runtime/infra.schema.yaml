@@ -230,7 +230,7 @@ properties:
           timeout:
             type: number
             description: >
-              HTTP request timeout in seconds for LLM API calls. Defaults to 120.
+              HTTP request timeout in seconds for LLM API calls. Unset: 30 s to connect and 300 s between bytes read.
 
       server:
         type: object
@@ -250,7 +250,7 @@ properties:
           timeout:
             type: number
             description: >
-              HTTP request timeout in seconds for LLM API calls. Defaults to 120.
+              HTTP request timeout in seconds for LLM API calls. Unset: 30 s to connect and 300 s between bytes read.
 
       models:
         type: object

@@ -774,3 +774,10 @@ def test_a_local_group_stack_shares_one_fabric_and_closes_it() -> None:
     assert sorted(fabric.nodes) == ["acme/lab/mas/a", "acme/lab/mas/b"]
     stack.close()
     assert fabric.nodes == {}
+
+
+def test_a_reply_wait_has_no_bound_unless_reply_timeout_s_is_set() -> None:
+    # kills: the old 120 s default coming back
+    fabric = LocalGroupFabric()
+    assert LocalGroupAgentComm(name="acme/lab/mas/a", fabric=fabric).reply_timeout_s is None
+    assert LocalGroupAgentComm(name="acme/lab/mas/b", fabric=fabric, reply_timeout_s=3).reply_timeout_s == 3.0

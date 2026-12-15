@@ -21,7 +21,7 @@ and the remote agent runs its own loop.
 | `url` | required | The remote agent's A2A url. Pass `url` or `comm`, not both. |
 | `target` | `harness` | The destination name handed to the link (a stack may route on it). |
 | `headers` | none | Handed to the `a2a` link. |
-| `timeout` | 10 s | Seconds the `a2a` link waits for the reply; raise it for a slow harness. |
+| `timeout` | unset | Seconds the `a2a` link waits (connect and read). Unset: 30 s to connect, 300 s to read between bytes. |
 | `comm` | none | In code only: any `AgentCommContract`, such as a built `agent_comm/stack`, so the layers above the transport apply to the task as to a peer send. |
 
 The task's session id is the A2A `contextId`, so a conversation continues on the remote agent. A failed,

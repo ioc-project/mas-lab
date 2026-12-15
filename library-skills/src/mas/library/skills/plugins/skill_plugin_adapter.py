@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from mas.runtime.contracts.context_contract import ContextContract, ContextPart
 from mas.runtime.contracts.tool_contract import ToolContract
+from sandbox.runner import DEFAULT_TIMEOUT_S
 
 from .skill_plugin_registry import SkillPluginRegistry
 
@@ -160,7 +161,7 @@ class SkillPluginToolAdapter(ToolContract):
         skill_name: str,
         script_name: str,
         args: list[str] | None = None,
-        timeout: int = 30,
+        timeout: int = DEFAULT_TIMEOUT_S,
         env_extra: dict[str, str] | None = None,
     ) -> dict:
         """Execute skill script."""

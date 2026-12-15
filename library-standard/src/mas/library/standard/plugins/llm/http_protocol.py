@@ -28,6 +28,7 @@ from mas.runtime.secrets.errors import SecretMissing, SecretRefError
 from mas.runtime.secrets.ref import SecretRef, parse_secret_ref
 from mas.runtime.secrets.resolver import SecretResolver, current_resolver
 from mas.runtime.secrets.transport import PlainHttpRefused, httpx_client_kwargs_for, reveal_headers_for
+from mas.runtime.transport.http_timeout import http_timeout
 
 logger = logging.getLogger(__name__)
 
@@ -35,8 +36,6 @@ logger = logging.getLogger(__name__)
 def protocol_http_steps(
     layer: str,
     spec: dict[str, Any] | None,
-    *,
-    default_timeout: float = 120.0,
 ) -> list[dict[str, Any]]:
     """``protocol: <layer>`` plus a url is sugar for ``[http, <layer>]``, bottom first."""
     raw = dict(spec or {})
@@ -48,7 +47,8 @@ def protocol_http_steps(
     timeout = proxy.get("timeout")
     if timeout is None:
         timeout = raw.get("timeout")
-    http_params["timeout"] = float(timeout) if timeout is not None else default_timeout
+    if timeout is not None:
+        http_params["timeout"] = float(timeout)
     for key in ("verify_ssl", "ca_bundle"):
         value = proxy.get(key) if proxy.get(key) is not None else raw.get(key)
         if value is not None:
@@ -183,7 +183,6 @@ class HttpLlmProtocol(LayerLifecycle):
     kind = ""
     default_api_base = ""
     default_secret: SecretRef | None = None
-    default_timeout = 120.0
 
     def __init__(
         self,
@@ -237,13 +236,13 @@ class HttpLlmProtocol(LayerLifecycle):
         nested = raw.get("proxy") if isinstance(raw.get("proxy"), dict) else {}
         return {**raw, **nested}
 
-    def _timeout(self) -> float:
+    def _timeout(self) -> float | None:
         proxy = self.protocol_params()
         if proxy.get("timeout") is not None:
             return float(proxy["timeout"])
         if self.http_timeout is not None:
             return float(self.http_timeout)
-        return float(self.default_timeout)
+        return None  # no timeout unless the spec sets one
 
     def _get_async_client(self) -> Any:
         """The http layer's async client when this protocol sits on one, else a keep-alive pool."""
@@ -251,7 +250,7 @@ class HttpLlmProtocol(LayerLifecycle):
             return self.inner.aclient
         if self._aclient is None:
             self._aclient = httpx.AsyncClient(
-                timeout=self._timeout(),
+                timeout=http_timeout(self._timeout()),
                 verify=resolve_ssl_verify(self.llm_proxy),
                 **httpx_client_kwargs_for(self.api_base),
             )
@@ -296,7 +295,7 @@ class HttpLlmProtocol(LayerLifecycle):
 
     @classmethod
     def protocol_layers(cls, spec: dict[str, Any] | None) -> list[dict[str, Any]]:
-        return protocol_http_steps(cls.kind or cls.provider_id, spec, default_timeout=cls.default_timeout)
+        return protocol_http_steps(cls.kind or cls.provider_id, spec)
 
     @classmethod
     def from_provider_spec(cls, spec: dict[str, Any]) -> "HttpLlmProtocol":

@@ -402,7 +402,7 @@ class CommandBody(BaseModel):
     query: str = ""
     overlays: list[str] = Field(default_factory=list)
     infra_refs: list[str] = Field(default_factory=list)
-    timeout: int = 0
+    timeout: int | None = None
     targets: list[dict[str, Any]] = Field(default_factory=list)
     experiment: str = ""
     batch: str = ""
@@ -1647,7 +1647,7 @@ async def _start_live_mas(body: CommandBody, ref: DataSourceRef) -> dict[str, An
         overlays=overlays,
         demo_ui_ingest_url=ingest,
         demo_ui_ref=_stamp_ui(ref).as_dict(),
-        timeout=body.timeout or 90,
+        timeout=body.timeout or None,
     )
     job = await run_mas(ref.library, req)
     job_id = str(job.get("job_id") or "")

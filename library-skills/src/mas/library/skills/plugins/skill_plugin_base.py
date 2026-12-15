@@ -23,6 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
+from sandbox.runner import DEFAULT_TIMEOUT_S
+
 logger = logging.getLogger(__name__)
 
 # Environment variable names a caller-supplied `env_extra` override must never
@@ -390,7 +392,7 @@ class SkillPlugin(ABC):
         skill_name: str,
         script_name: str,
         args: list[str] | None = None,
-        timeout: int = 30,
+        timeout: int = DEFAULT_TIMEOUT_S,
         env_extra: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """Execute a skill script in isolated environment.
@@ -422,7 +424,7 @@ def run_script_from_source(
     source: str,
     script_name: str,
     args: list[str] | None = None,
-    timeout: int = 30,
+    timeout: int = DEFAULT_TIMEOUT_S,
     env_extra: dict[str, str] | None = None,
     cwd: Path | None = None,
 ) -> dict[str, Any]:

@@ -18,7 +18,7 @@ def test_protocol_http_steps_read_proxy_and_url() -> None:
 
 def test_timeout_prefers_http_timeout_then_default() -> None:
     assert OpenAILLMProvider(http_timeout=9)._timeout() == 9.0
-    assert OpenAILLMProvider()._timeout() == 120.0
+    assert OpenAILLMProvider()._timeout() is None  # no timeout unless the spec sets one
 
 
 def test_from_infra_spec_url_and_from_provider_spec() -> None:

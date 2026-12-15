@@ -219,3 +219,9 @@ def test_stop_closes_the_clients_of_loops_that_have_finished() -> None:
     assert len({id(client) for client in clients}) == 3 or True
     http.stop()
     assert all(client.is_closed for client in clients)
+
+
+def test_the_http_call_has_no_timeout_unless_the_row_sets_one() -> None:
+    # kills: the old 30 s default coming back
+    assert HttpCallTransport(url="http://127.0.0.1:9/v1").timeout is None
+    assert HttpCallTransport(url="http://127.0.0.1:9/v1", timeout=4).timeout == 4.0

@@ -187,7 +187,7 @@ A delegation that comes back over a chain to an agent in the middle of its own t
 waits for that turn to end, so do not bind a delegation cycle onto a chain. The wait
 has no time limit unless the run sets one (`mas_ctl.drain_timeout`, or `executor.timeout` in a lab). Over
 SLIM and `local-group`, `reply_timeout_s` on the link also ends a send that got no
-reply. A chain of one row whose protocol is an `agent_comm` link
+reply (`local-group`: unset waits as long as it takes; SLIM: default 120). A chain of one row whose protocol is an `agent_comm` link
 with a `url` (an A2A server) is the A2A client of an agent at that url, the same
 path as a row `--connect` writes. Rows written by `--connect` / `--listen`, keyed by
 an agent id, keep working as before; an agent cannot have both such a row and a
