@@ -37,7 +37,7 @@ mas-runtime = "mas.runtime.cli.main:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mas"]
-force-include = {"src/mas/runtime/aliases.yaml" = "mas/runtime/aliases.yaml", "src/mas/runtime/aliases.schema.yaml" = "mas/runtime/aliases.schema.yaml", "src/mas/runtime/defaults.yaml" = "mas/runtime/defaults.yaml", "src/mas/runtime/defaults.schema.yaml" = "mas/runtime/defaults.schema.yaml", "src/mas/runtime/spec/llm-model-catalog.yaml" = "mas/runtime/spec/llm-model-catalog.yaml"}
+force-include = {"src/mas/runtime/aliases.yaml" = "mas/runtime/aliases.yaml", "src/mas/runtime/aliases.schema.yaml" = "mas/runtime/aliases.schema.yaml", "src/mas/runtime/defaults.yaml" = "mas/runtime/defaults.yaml", "src/mas/runtime/defaults.schema.yaml" = "mas/runtime/defaults.schema.yaml", "src/mas/runtime/spec/llm-model-catalog.yaml" = "mas/runtime/spec/llm-model-catalog.yaml", "src/mas/runtime/spec/llm-model-data.json" = "mas/runtime/spec/llm-model-data.json"}
 
 [tool.pytest.ini_options]
 # deepeval ships a pytest plugin that imports the whole library (about 7s per pytest process); nothing here uses it

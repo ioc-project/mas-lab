@@ -121,12 +121,6 @@ def catalog_supports(model: str, name: str) -> bool:
     return info is None or info.supports(name)
 
 
-def _catalog_knows(model: str) -> bool:
-    from mas.runtime.engine.llm_model_catalog import default_model_catalog
-
-    return default_model_catalog().get(model) is not None
-
-
 def sampling_value(sampling: dict[str, Any] | None, model: str, name: str) -> Any:
     """An explicit sampling value, bounded by the catalog, or ``None`` when absent or unsupported for the model."""
     from mas.runtime.engine.llm_model_catalog import default_model_catalog
@@ -139,21 +133,33 @@ def sampling_value(sampling: dict[str, Any] | None, model: str, name: str) -> An
     return info.clamp(name, sampling[name]) if info.supports(name) else None
 
 
+def _default_markers(model: str, default_unknown: bool) -> bool:
+    """Whether the default markers go on a request that sets none (``cache_marker_default``).
+
+    With nothing known about the model, ``default_unknown``."""
+    from mas.runtime.engine.llm_model_data import cache_marker_default
+
+    decided = cache_marker_default(model).markers
+    return default_unknown if decided is None else decided
+
+
 def cache_breakpoints(
     sampling: dict[str, Any] | None, model: str, *, default_unknown: bool = True
 ) -> tuple[bool, bool, int]:
     """``(system, tools, messages)`` prompt-cache markers to place, from ``prompt_cache_breakpoints``.
 
-    Absent means all three (two user turns). ``false`` means none. An object
-    picks parts and an omitted part is off. A model the catalog marks
-    unsupported gets none. ``default_unknown=False`` withholds the default for
-    a model the catalog does not list (an explicit setting still applies).
+    Absent means the default (``cache_marker_default``): all three (two user turns) or none. ``false`` means none.
+    An object picks parts and an omitted part is off. A model the catalog marks unsupported gets none. The
+    default for a model the catalog does not list comes from the model data; ``default_unknown=False`` withholds
+    it when the data says nothing (an explicit setting still applies).
     """
     if not catalog_supports(model, "prompt_cache_breakpoints"):
         return False, False, 0
     raw = (sampling or {}).get("prompt_cache_breakpoints")
     if raw is None:
-        return (True, True, 2) if default_unknown or _catalog_knows(model) else (False, False, 0)
+        from mas.runtime.engine.llm_model_data import DEFAULT_CACHE_BREAKPOINTS
+
+        raw = DEFAULT_CACHE_BREAKPOINTS if _default_markers(model, default_unknown) else False
     if isinstance(raw, dict):
         return bool(raw.get("system")), bool(raw.get("tools")), max(0, min(2, int(raw.get("messages") or 0)))
     return False, False, 0

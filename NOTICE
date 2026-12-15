@@ -15,11 +15,46 @@ A maintainer tool (`scripts/sync_model_catalog.py`) copies context windows,
 max output, modalities, and pricing from that API onto curated rows in
 `runtime/src/mas/runtime/spec/llm-model-catalog.yaml`. The runtime does not
 fetch models.dev. `tests/fixtures/models-dev-api-subset.json` is a truncated
-snapshot used by that tool's tests.
+snapshot used by that tool's tests. `scripts/sync_model_data.py` reads the cache
+prices of models LiteLLM does not list from the same API.
 
 MIT License
 
 Copyright (c) 2025 models.dev
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+LiteLLM
+-------
+
+Site: https://github.com/BerriAI/litellm
+Table: https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json
+
+A maintainer tool (`scripts/sync_model_data.py`) copies, per model, whether prompt
+caching is supported, the shortest cacheable prefix, and the cache read and write
+prices from that table into `runtime/src/mas/runtime/spec/llm-model-data.json`.
+The runtime does not fetch LiteLLM. models.dev (above) fills a cache price the
+table lacks.
+
+MIT License
+
+Copyright (c) 2023 Berri AI
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

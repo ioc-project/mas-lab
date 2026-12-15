@@ -769,3 +769,37 @@ def test_an_agent_without_a_model_gets_the_one_its_mas_names(tmp_path: Path) -> 
     for agent_id in compiled.agent_ids:
         assert _strip_filled_later(compiled.agents[agent_id])["spec"]["agency"] == run[agent_id]["spec"]["agency"]
         assert compiled.agents[agent_id]["spec"]["communication"] == run[agent_id]["spec"]["communication"]
+
+
+def test_compile_writes_the_cache_facts_a_run_decides_on():
+    from mas.library.standard.plugins.llm.http_protocol import cache_breakpoints
+    from mas.runtime.engine.llm_model_data import default_model_data
+    from mas.runtime.engine.llm_request import sampling_settings_from_entry
+
+    row = _compiled_row({"id": "main", "model": "us.anthropic.claude-sonnet-4-5-20250929-v1:0"})
+    record = row["model_data"]
+    assert record["data_version"] == default_model_data().version and record["mode"] == "explicit"
+    assert record["prompt_cache_breakpoints"] == {"system": True, "tools": True, "messages": 2}
+    assert record["decided_by"] == "model data"
+    sampling = sampling_settings_from_entry(row).to_spec_dict()
+    assert cache_breakpoints(sampling, row["model"], default_unknown=False) == (True, True, 2)  # what the run places
+
+    refused = _compiled_row({"id": "main", "model": "gpt-4o"})
+    assert refused["model_data"]["prompt_cache_breakpoints"] is False
+    assert "prompt_cache_breakpoints" not in refused  # the decision is in the record, not a value on the row
+
+    mine = _compiled_row({"id": "main", "model": "claude-sonnet-4-5", "prompt_cache_breakpoints": False})
+    assert mine["model_data"]["decided_by"] == "spec.models[].prompt_cache_breakpoints"
+    assert mine["prompt_cache_breakpoints"] is False
+    assert "model_data" not in _compiled_row({"id": "main", "model": "any"})  # chosen later: nothing to say yet
+
+    unknown = _compiled_row({"id": "main", "model": "no-source-knows-this-model"})["model_data"]
+    assert unknown["decided_by"] == "protocol default" and "prompt_cache_breakpoints" not in unknown
+
+
+def test_a_compiled_row_that_validates_may_carry_the_record():
+    agent = _agent({"id": "main", "model": "claude-sonnet-4-5"})
+    agent["spec"]["description"] = "d"
+    doc = fill_agent_defaults(agent)
+    assert doc["spec"]["models"][0]["model_data"]["decided_by"] == "model data"
+    assert validate_data(doc, kind="agent").ok

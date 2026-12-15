@@ -89,6 +89,10 @@ def sampling_settings_from_entry(
             values[key] = entry[key]
         elif isinstance(fallback, dict) and key in fallback and fallback[key] is not None:
             values[key] = fallback[key]
+    record = (entry or {}).get("model_data") if isinstance(entry, dict) else None
+    if "prompt_cache_breakpoints" not in values and isinstance(record, dict) and "prompt_cache_breakpoints" in record:
+        # the cache markers compile decided on (``model_data``, written by ``mas-ctl compile``), taken as written
+        values["prompt_cache_breakpoints"] = record["prompt_cache_breakpoints"]
     name = model or (entry or {}).get("model") or (fallback or {}).get("model")
     if name:
         from mas.runtime.engine.llm_model_catalog import default_model_catalog
@@ -146,8 +150,8 @@ def apply_sampling_payload(
     out = dict(payload)
     info = default_model_catalog().get(model or payload.get("model"))
     for key, value in settings.values.items():
-        if key in ("max_tokens", "max_completion_tokens"):
-            continue
+        if key in ("max_tokens", "max_completion_tokens", "prompt_cache_breakpoints"):
+            continue  # token caps are set apart; breakpoints are where the protocol places markers, not a wire field
         if info is not None:
             if not info.supports(key):
                 continue

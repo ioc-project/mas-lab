@@ -84,7 +84,8 @@ def test_converse_maps_messages_tools_and_usage() -> None:
     assert unquote(req.url.path).endswith("/model/us.anthropic.claude-sonnet-4-5-20250929-v1:0/converse")
     assert req.headers["Authorization"] == "Bearer secret"
     body = json.loads(req.content)
-    assert body["system"] == [{"text": "sys"}]
+    # a Claude the curated catalog does not list is `explicit` in the model data: the default cache point follows
+    assert body["system"] == [{"text": "sys"}, {"cachePoint": {"type": "default"}}]
     assert body["inferenceConfig"]["maxTokens"] == 16
     assert body["toolConfig"]["toolChoice"] == {"any": {}}
     assert body["toolConfig"]["tools"][0]["toolSpec"]["name"] == "echo"

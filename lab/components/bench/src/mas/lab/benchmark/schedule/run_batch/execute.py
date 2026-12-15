@@ -516,7 +516,14 @@ async def _execute_batch(
 
     from dataclasses import asdict as _asdict
 
-    from mas.lab.benchmark.cache.run_identity import agent_dirs, code_identity, compiled_manifest, file_digest
+    from mas.lab.benchmark.cache.run_identity import (
+        agent_dirs,
+        code_identity,
+        compiled_manifest,
+        file_digest,
+        model_data_of,
+        without_model_data,
+    )
 
     # What a run executes beyond its loaded config, for the run hash: the same for every run of a scenario
     # but the seed and the checkpoint.
@@ -547,7 +554,7 @@ async def _execute_batch(
         if isinstance(checkpoint, dict):
             checkpoint = checkpoint.get("path") or checkpoint.get("ref")
         return run_identity(
-            compiled=compiled,
+            compiled=without_model_data(compiled),
             code=code,
             overrides=loaded.run_overrides or (),
             emulation=_emulation_identity,
@@ -747,6 +754,7 @@ async def _execute_batch(
                     "overlay_ref": prepared.scenario_overlay_refs.get(scenario_id, ""),
                 },
                 model_seed=None if exp.seed is None else exp.seed + run_idx,
+                model_data=model_data_of(_scenario_code.get(scenario_id, (None, {}))[0]),
             )
 
         # A global cache hit requires the trace to exist AND the prior run to

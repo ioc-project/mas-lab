@@ -60,7 +60,7 @@ The catalog lists a setting per model as `supported: false` to keep it off the w
 `prompt_cache_breakpoints: {supported: false}` on the `gpt-*` entries stops markers; `prompt_cache_retention` and `prompt_cache_key` stay supported.
 Gemini entries support the key (as a cached-content name) and not the other two.
 Claude entries support all three.
-A model the catalog does not list gets the explicit spec as written, and the protocol default for markers where it has one.
+A model the catalog does not list gets the explicit spec as written. Its default markers come from the [model data](llm-model-catalog.md#model-data-prompt-cache-facts-for-many-models): markers where the data says `explicit`, none where it says `automatic` or no caching, and the protocol default where it says nothing.
 
 The same catalog also decides sampling for Anthropic and Bedrock: they send `temperature`, `top_p` and `top_k` only when the spec sets them and the catalog does not mark them unsupported for that model.
 Current Claude models list all three as unsupported.
