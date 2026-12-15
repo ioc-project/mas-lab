@@ -280,3 +280,63 @@ def test_file_store_refuses_a_name_that_leaves_the_store(tmp_path: Path, name: s
         object.__setattr__(ref, attr, value)
     with pytest.raises(SecretDenied):
         FileSecretStore(root).get(ref)
+
+
+def test_command_store_passes_the_kit(tmp_path: Path) -> None:
+    from mas.library.standard.plugins.secrets.command_store import CommandSecretStore
+
+    root = _secret_dir(tmp_path)
+    # A command that prints <dir>/<name>/<key> (or <dir>/<name>) and fails when it is absent.
+    script = tmp_path / "get.py"
+    script.write_text(
+        "import sys, pathlib\n"
+        "d, name, key = sys.argv[1:4]\n"
+        "p = pathlib.Path(d, name, key) if key != 'value' else pathlib.Path(d, name)\n"
+        "sys.stdout.write(p.read_text()) if p.is_file() else sys.exit(1)\n"
+    )
+    store = CommandSecretStore([sys.executable, str(script), str(root), "{name}", "{key}"])
+
+    def put(name: str, key: str, value: str) -> None:
+        if key == "value":
+            _write(root / name, value)
+        else:
+            (root / name).mkdir(mode=0o700, exist_ok=True)
+            _write(root / name / key, value)
+
+    check_secret_store(store, put=put, rotate=put)
+
+
+def test_command_store_never_runs_a_shell_and_keeps_no_stderr(tmp_path: Path) -> None:
+    from mas.library.standard.plugins.secrets.command_store import CommandSecretStore
+
+    store = CommandSecretStore([sys.executable, "-c", "import sys; sys.stderr.write('LEAK'); sys.exit(2)", "{name}"])
+    with pytest.raises(SecretMissing) as exc:
+        store.get(SecretRef(name="a.b"))
+    assert "LEAK" not in str(exc.value) and "LEAK" not in repr(exc.value.args)
+    with pytest.raises(ValueError):
+        CommandSecretStore([sys.executable, "-c", "pass"])  # no {name}: every ref would read one secret
+    missing = CommandSecretStore(["no-such-command-here", "{name}"])
+    with pytest.raises(SecretDenied):
+        missing.get(SecretRef(name="x"))
+
+
+def test_command_store_denies_a_slow_or_large_or_absent_command_and_describes_without_the_value() -> None:
+    from mas.library.standard.plugins.secrets.command_store import CommandSecretStore
+
+    ref = SecretRef(name="a.b")
+    slow = CommandSecretStore([sys.executable, "-c", "import time; time.sleep(5)", "{name}"], timeout_s=0.2)
+    with pytest.raises(SecretDenied, match="timed out"):
+        slow.get(ref)
+    big = CommandSecretStore([sys.executable, "-c", "print('x' * 100)", "{name}"], max_bytes=10)
+    with pytest.raises(SecretDenied, match="size cap"):
+        big.get(ref)
+    ok = CommandSecretStore([sys.executable, "-c", "import sys; print('abc')", "{name}"])
+    info = ok.describe(ref)
+    assert info.present is True and info.size == 3
+    assert ok.change_token(ref) is not ok.change_token(ref)
+    gone = CommandSecretStore([sys.executable, "-c", "import sys; sys.exit(1)", "{name}"])
+    assert gone.describe(ref).present is False
+    with pytest.raises(ValueError, match="non-empty"):
+        CommandSecretStore([])
+    with pytest.raises(SecretDenied, match="could not run"):
+        CommandSecretStore(["/", "{name}"]).get(ref)

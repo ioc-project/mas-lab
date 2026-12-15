@@ -297,10 +297,11 @@ practical examples.
 
 ### Secret_Store
 
-| Class             | Full module path                                  | Library            |
-| ----------------- | ------------------------------------------------- | ------------------ |
-| `EnvSecretStore`  | `mas.library.standard.plugins.secrets.env_store`  | `library-standard` |
-| `FileSecretStore` | `mas.library.standard.plugins.secrets.file_store` | `library-standard` |
+| Class                | Full module path                                     | Library            |
+| -------------------- | ---------------------------------------------------- | ------------------ |
+| `CommandSecretStore` | `mas.library.standard.plugins.secrets.command_store` | `library-standard` |
+| `EnvSecretStore`     | `mas.library.standard.plugins.secrets.env_store`     | `library-standard` |
+| `FileSecretStore`    | `mas.library.standard.plugins.secrets.file_store`    | `library-standard` |
 
 ### Send_Api
 
@@ -475,6 +476,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `CerebrasLLMProvider`                   | layer                | `library-standard`  |
 | `CircuitBreakerLayer`                   | layer                | `library-standard`  |
 | `ClickhouseDumpStep`                    | step                 | `library-telemetry` |
+| `CommandSecretStore`                    | secret_store         | `library-standard`  |
 | `CompareKgStep`                         | step                 | `library-kg`        |
 | `CompareOtelSpansStep`                  | step                 | `library-telemetry` |
 | `ConfinedSandbox`                       | execute_sandbox      | `library-standard`  |
