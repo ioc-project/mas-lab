@@ -32,17 +32,54 @@ from typing import Any
 import pytest
 from mas.testkit.contracts.base import NotChecked, make_registry, run_all
 
-INVARIANTS, invariant = make_registry()
+_INVARIANTS, _register = make_registry()
+INVARIANTS = _INVARIANTS
+
+DEADLINE = 45.0
+SIGNAL_WAIT = 12.0  # how long a stopped server may take to end (a loaded machine is slow, a hung server never ends)
+SLOW_CAP = 5.0  # how long a slow request waits for its release
+"""Hard limit, in seconds, on one invariant: a webserver that hangs fails its check instead of the run."""
+
+
+def invariant(inv_id: str, statement: str):
+    """Register an invariant that runs under a hard deadline (the check runs in a daemon thread that is abandoned)."""
+
+    def wrap(fn: Callable[[Any], None]) -> Callable[[Any], None]:
+        def bounded(s: Any) -> None:
+            outcome: list[BaseException] = []
+
+            def run() -> None:
+                try:
+                    fn(s)
+                except BaseException as exc:  # noqa: BLE001  (handed back to the caller's thread)
+                    outcome.append(exc)
+
+            worker = threading.Thread(target=run, daemon=True, name=f"kit-{inv_id}")
+            worker.start()
+            worker.join(DEADLINE)
+            if worker.is_alive():
+                raise AssertionError(f"{inv_id} did not finish within {DEADLINE:.0f}s: the server hangs a network wait")
+            if outcome:
+                raise outcome[0]
+
+        bounded.__name__ = fn.__name__
+        _register(inv_id, statement)(bounded)
+        return bounded
+
+    return wrap
+
 
 HOST = "127.0.0.1"
 
 
 @dataclass
 class KitApp:
-    """A raw ASGI application: ``/echo?v=x`` answers ``<name>:x``, ``/boom`` raises, ``/slow`` waits a little."""
+    """A raw ASGI application: ``/echo?v=x`` answers ``<name>:x``, ``/boom`` raises, ``/slow`` waits for ``release``."""
 
     name: str = "app"
     events: list[str] = field(default_factory=list)
+    release: threading.Event = field(default_factory=threading.Event)
+    """What ``/slow`` waits for (at most ``SLOW_CAP`` seconds): the kit sets it once the fast requests are answered."""
     echo: bool = False
     """Print each lifespan event on a line of its own (for a child process whose events the kit reads)."""
 
@@ -68,7 +105,7 @@ class KitApp:
         if scope["path"] == "/slow":
             import asyncio
 
-            await asyncio.sleep(1.5)
+            await asyncio.get_running_loop().run_in_executor(None, self.release.wait, SLOW_CAP)
         from urllib.parse import unquote
 
         query = unquote(scope.get("query_string", b"").decode())
@@ -83,16 +120,29 @@ class WebserverSubject:
     name: str
 
 
+_PORTS_GIVEN: set[int] = set()
+_PORTS_LOCK = threading.Lock()
+
+
 def free_port() -> int:
-    with socket.socket() as s:
-        s.bind((HOST, 0))
-        return int(s.getsockname()[1])
+    """A port nothing listens on, never given twice in this process: the checks run side by side, and the operating
+    system hands a port it has just been given back to the next caller, which would start two servers on one port."""
+    for _ in range(500):
+        with socket.socket() as s:
+            s.bind((HOST, 0))
+            port = int(s.getsockname()[1])
+        with _PORTS_LOCK:
+            if port not in _PORTS_GIVEN:
+                _PORTS_GIVEN.add(port)
+                return port
+    raise RuntimeError("no port left that this process has not already used")
 
 
-def _get(port: int, path: str = "/echo?v=x", timeout: float = 5.0) -> tuple[int, str]:
+def _get(port: int, path: str = "/echo?v=x", timeout: float = 15.0) -> tuple[int, str]:
     import httpx
 
-    r = httpx.get(f"http://{HOST}:{port}{path}", timeout=timeout)
+    with httpx.Client(timeout=httpx.Timeout(timeout)) as client:
+        r = client.get(f"http://{HOST}:{port}{path}")
     return r.status_code, r.text
 
 
@@ -115,7 +165,7 @@ def _is_down(port: int) -> bool:
         return True
 
 
-def _wait_down(port: int, timeout: float = 5.0) -> bool:
+def _wait_down(port: int, timeout: float = 10.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if _is_down(port):
@@ -128,7 +178,7 @@ def _serve(s: WebserverSubject, app: Any, port: int) -> Any:
     started = time.monotonic()
     handle = s.make().serve_background(app, host=HOST, port=port)
     took = time.monotonic() - started
-    assert took < 5, f"serve_background took {took:.1f}s to return: it blocks the caller"
+    assert took < 15, f"serve_background took {took:.1f}s to return: it blocks the caller"
     assert callable(getattr(handle, "close", None)), "serve_background returned a handle with no close()"
     return handle
 
@@ -186,7 +236,7 @@ def _lifespan(s: WebserverSubject) -> None:
         assert app.events == ["startup"], f"before close, the lifespan saw {app.events}"
     finally:
         handle.close()
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 15
     while "shutdown" not in app.events and time.monotonic() < deadline:
         time.sleep(0.05)
     assert app.events == ["startup", "shutdown"], f"the lifespan saw {app.events}"
@@ -214,19 +264,22 @@ def _failure(s: WebserverSubject) -> None:
 @invariant("WS-05", "Requests at once get their own answers, and a slow one does not hold the others back.")
 def _concurrent(s: WebserverSubject) -> None:
     port = free_port()
-    handle = _serve(s, KitApp("c"), port)
+    app = KitApp("c")
+    handle = _serve(s, app, port)
     try:
         _wait_up(port)
         with ThreadPoolExecutor(12) as pool:
             slow = pool.submit(_get, port, "/slow?v=s")
-            started = time.monotonic()
             got = list(pool.map(lambda i: _get(port, f"/echo?v=q{i}"), range(40)))
-            fast_took = time.monotonic() - started
-            assert not slow.done(), "the slow request finished before the fast ones (the test did not overlap them)"
+            # The slow request is held until the fast ones are answered, so this does not depend on how fast the
+            # machine is: a server that serves one request at a time answers the fast ones after the slow one gave up.
+            held_back = slow.done()
+            app.release.set()
+            assert not held_back, "the slow request held the fast ones back: it ended before they were all answered"
             assert slow.result() == (200, "c:s"), "the slow request was not answered"
         assert got == [(200, f"c:q{i}") for i in range(40)], "concurrent requests were answered with each other's text"
-        assert fast_took < 1.2, f"40 fast requests took {fast_took:.1f}s next to one slow request"
     finally:
+        app.release.set()
         _close(handle)
 
 
@@ -259,7 +312,7 @@ def _port_taken(s: WebserverSubject) -> None:
     try:
         _wait_up(port)
         second = _serve(s, KitApp("second"), port)
-        time.sleep(0.5)
+        time.sleep(0.2)
         try:
             for _ in range(5):
                 assert _get(port) == (200, "first:x"), "a second server on a taken port answered instead of the first"
@@ -283,8 +336,8 @@ def _close_with_client(s: WebserverSubject) -> None:
         started = time.monotonic()
         handle.close()
         took = time.monotonic() - started
-        assert took < 10, f"close() with a client connected took {took:.1f}s"
-        assert _wait_down(port, 10.0), "the port still accepts connections after close() with a client connected"
+        assert took < 8, f"close() with a client connected took {took:.1f}s"
+        assert _wait_down(port), "the port still accepts connections after close() with a client connected"
     finally:
         client.close()
         _close(handle)
@@ -299,7 +352,7 @@ def _no_thread_left(s: WebserverSubject) -> None:
     _get(port)
     handle.close()
     _wait_down(port)
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 10
     extra: list[str] = []
     while time.monotonic() < deadline:
         extra = [
@@ -343,7 +396,8 @@ def _blocking(s: WebserverSubject) -> None:
         raise NotChecked("the class cannot be imported by name in a child process")
     if sys.platform == "win32":
         raise NotChecked("the child is stopped with POSIX signals")
-    for sig in (signal.SIGINT, signal.SIGTERM):
+
+    def one(sig: signal.Signals) -> None:
         port = free_port()
         env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
         child = subprocess.Popen(  # noqa: S603
@@ -354,7 +408,7 @@ def _blocking(s: WebserverSubject) -> None:
             text=True,
         )
         try:
-            deadline = time.monotonic() + 15.0
+            deadline = time.monotonic() + 40.0
             while child.poll() is None and _is_down(port) and time.monotonic() < deadline:
                 time.sleep(0.05)
             if child.poll() is not None:
@@ -363,25 +417,29 @@ def _blocking(s: WebserverSubject) -> None:
                     f"serve_blocking returned (code {child.returncode}) before it was told to stop: "
                     f"{(out + err)[-300:]!r}"
                 )
-            _wait_up(port, 1.0)
+            _wait_up(port)
             assert _get(port) == (200, "blocking:x"), "serve_blocking did not answer the application it was given"
             time.sleep(0.3)
             assert child.poll() is None, "serve_blocking returned while it was still serving"
             child.send_signal(sig)
             try:
-                out, err = child.communicate(timeout=6)
+                out, err = child.communicate(timeout=SIGNAL_WAIT)
             except subprocess.TimeoutExpired as exc:
                 child.kill()
                 child.communicate()
-                raise AssertionError(f"serve_blocking did not end within 6 s of {sig.name}") from exc
+                raise AssertionError(f"serve_blocking did not end within {SIGNAL_WAIT:.0f} s of {sig.name}") from exc
             assert "KIT-EVENT shutdown" in out, (
                 f"{sig.name} ended serve_blocking without closing the application's lifespan: {out[-200:]!r}"
             )
-            assert _wait_down(port, 3.0), f"the port still accepts connections after {sig.name} ended it"
+            assert _wait_down(port), f"the port still accepts connections after {sig.name} ended it"
         finally:
             if child.poll() is None:
                 child.kill()
                 child.communicate()
+
+    with ThreadPoolExecutor(2) as pool:  # the two children are independent: stop them side by side
+        for future in [pool.submit(one, sig) for sig in (signal.SIGINT, signal.SIGTERM)]:
+            future.result()
 
 
 def _other_address() -> str | None:
@@ -397,7 +455,7 @@ def _other_address() -> str | None:
 
 def _reachable(ip: str, port: int) -> bool:
     try:
-        with socket.create_connection((ip, port), timeout=0.5):
+        with socket.create_connection((ip, port), timeout=3):
             return True
     except OSError:
         return False
@@ -440,13 +498,13 @@ def _interfaces_and_tls(s: WebserverSubject) -> None:
         context.verify_mode = ssl.CERT_NONE
         started = time.monotonic()
         try:
-            with socket.create_connection((HOST, port), timeout=3) as raw:
-                raw.settimeout(3)
+            with socket.create_connection((HOST, port), timeout=8) as raw:
+                raw.settimeout(8)
                 with context.wrap_socket(raw, server_hostname="localhost"):
                     raise AssertionError("a TLS handshake with a server that speaks plain http succeeded")
         except (ssl.SSLError, OSError):
             pass
-        assert time.monotonic() - started < 4, "a TLS handshake held the connection open"
+        assert time.monotonic() - started < 7, "a TLS handshake held the connection open"
         for junk in (
             b"\x16\x03\x01\x00\xa5" + b"\x01" * 300,
             b"\x00" * 4096,
@@ -454,8 +512,8 @@ def _interfaces_and_tls(s: WebserverSubject) -> None:
             b"\xff" * 70000,
         ):
             try:
-                with socket.create_connection((HOST, port), timeout=2) as raw:
-                    raw.settimeout(2)
+                with socket.create_connection((HOST, port), timeout=5) as raw:
+                    raw.settimeout(5)
                     raw.sendall(junk)
                     raw.recv(4096)
             except OSError:

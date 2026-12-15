@@ -5,8 +5,10 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
@@ -113,7 +115,7 @@ class WaitsForClients(Good):
 
         def close() -> None:
             if server.server_state.connections:  # waits for the client instead of closing it
-                time.sleep(11)
+                time.sleep(12)
             server.should_exit = True
             handle.thread.join(timeout=5)
 
@@ -178,10 +180,43 @@ class LoopbackOnly(Good):
         return _serve(app, "127.0.0.1", port)
 
 
-def verdict(plugin: type | None, inv_id: str) -> str:
-    plugin = plugin or Good
+# WS-05 times concurrent requests and WS-09 counts threads: they run alone, the rest side by side.
+ALONE = ("WS-05", "WS-09")
+
+
+DETAILS: dict[str, str] = {}
+
+
+def _detail(inv_id: str) -> str:
+    return DETAILS.get(inv_id, "")
+
+
+@functools.cache
+def _verdict(plugin: type, inv_id: str) -> str:
     (row,) = run_invariants(WebserverSubject(plugin, plugin.__name__), [inv_id])
+    if plugin is Good and row[2] != "ok":
+        DETAILS[inv_id] = row[3]
     return row[2]
+
+
+def verdict(plugin: type | None, inv_id: str) -> str:
+    return _verdict(plugin or Good, inv_id)
+
+
+# Mutants that keep state across servers of one class: their invariants must not overlap.
+SERIAL = {SharedApp, Steals}
+
+
+def verdicts(plugin: type | None, ids: list[str]) -> dict[str, str]:
+    """Several invariants of one plugin: each runs once per process, the independent ones in parallel."""
+    plugin = plugin or Good
+    together = [i for i in ids if i not in ALONE and plugin not in SERIAL]
+    with ThreadPoolExecutor(max(1, min(4, len(together)))) as pool:
+        done = dict(zip(together, pool.map(lambda i: _verdict(plugin, i), together), strict=True))
+    for i in ids:
+        if i not in done:
+            done[i] = _verdict(plugin, i)
+    return {i: done[i] for i in ids}
 
 
 # A mutant may turn red the invariants that cannot hold when its own one is broken.
@@ -213,16 +248,33 @@ MUTANTS: list[tuple[type, str]] = [
 ]
 
 
+@functools.cache
+def _prefetch() -> None:
+    """Run every independent (mutant, invariant) pair of the matrix side by side, once, before the first one is read."""
+    jobs: list[list[tuple[type, str]]] = []
+    for cls, target in MUTANTS:
+        ids = [i for i in INVARIANTS if i not in ALONE and (i == target or cls not in NO_COLLATERAL_CHECK)]
+        if cls in SERIAL:  # one job: these invariants must not overlap each other
+            jobs.append([(cls, i) for i in ids])
+        else:
+            jobs.extend([(cls, i)] for i in ids)
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda job: [_verdict(*pair) for pair in job], jobs))
+
+
 def test_good_is_correct() -> None:
-    assert {i: verdict(None, i) for i in INVARIANTS} == dict.fromkeys(INVARIANTS, "ok")
+    got = verdicts(None, list(INVARIANTS))
+    assert got == dict.fromkeys(INVARIANTS, "ok"), {i: _detail(i) for i, v in got.items() if v != "ok"}
 
 
 @pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])
 def test_mutant_is_caught(cls: type, inv_id: str) -> None:
+    _prefetch()
     assert verdict(cls, inv_id) in ("fail", "error")
     if cls in NO_COLLATERAL_CHECK:
         return
-    red = {i for i in INVARIANTS if i != inv_id and verdict(cls, i) in ("fail", "error")}
+    others = verdicts(cls, [i for i in INVARIANTS if i != inv_id])
+    red = {i for i, v in others.items() if v in ("fail", "error")}
     assert red <= COLLATERAL.get(cls, set()), f"the mutant turns {sorted(red)} red too"
 
 
