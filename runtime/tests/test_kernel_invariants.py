@@ -12,6 +12,7 @@ import json
 from dataclasses import MISSING, fields
 
 import pytest
+from mas.runtime.boundary.control.contract import SessionAborted, SessionPaused
 from mas.runtime.boundary.gov.ingress_chain import RegisteredIngressPlugin
 from mas.runtime.boundary.gov.ingress_plugin import IngressGovDecision
 from mas.runtime.boundary.gov.plugin import GovernancePluginChain
@@ -412,8 +413,8 @@ def test_no_engine_call_while_paused(name: str) -> None:
     ):
         result = inst.kernel.transition(event)
         assert not [s for s in result.egress if isinstance(s, InvokeEngineIo)], type(event).__name__
-    trace = inst.run_user_text("hi", turn_id="u2")
-    assert _steps(trace) == []
+    with pytest.raises(SessionPaused):  # refused on a stated rule, not dropped: see docs/references/run-lifecycle.md
+        inst.run_user_text("hi", turn_id="u2")
     assert inst.driver.engine.llm_calls == 0
 
 
@@ -532,3 +533,93 @@ def test_a_turn_that_passed_its_token_makes_no_more_model_or_tool_call_in_any_pa
     assert _calls_after_the_send(trace) == []
     assert [e.message for e in trace.boundary_errors if e.code == "PLUGIN_ERROR"] == []
     assert inst.kernel.q.dp.value == "IDLE"
+
+
+@pytest.mark.parametrize("name", _PARAMS)
+def test_an_input_is_applied_or_refused_never_lost(name: str) -> None:
+    # Kills: run_user_text on a paused or aborted kernel returning an empty trace: the input was dropped silently.
+    inst = _instance(PATTERNS[name], name)
+    inst.pause()
+    with pytest.raises(SessionPaused):
+        inst.run_user_text("one")
+    inst.resume()
+    assert _steps(inst.run_user_text("two", turn_id="u2"))  # the same entry point works again, exactly once
+    inst.abort()
+    with pytest.raises(SessionAborted, match="aborted"):
+        inst.run_user_text("three", turn_id="u3")
+
+
+@pytest.mark.asyncio
+async def test_the_async_entry_refuses_input_the_same_way() -> None:
+    inst = _instance(PATTERNS["cot"], "cot")
+    await inst.apause()
+    with pytest.raises(SessionPaused):
+        await inst.arun_user_text("one")
+    await inst.aresume()
+    await inst.aabort()
+    with pytest.raises(SessionAborted):
+        await inst.arun_user_text("two", turn_id="u2")
+
+
+@pytest.mark.parametrize("name", _PARAMS)
+def test_an_abort_is_final_and_leaves_no_call_wait_or_hold(name: str) -> None:
+    # Kills: an abort that keeps a hold, a pending call or an engine wait (a slot held for ever), or a resume that
+    # brings a stopped kernel back.
+    inst = _instance(PATTERNS[name], name, egress_governance_plugin=HoldTools())
+    inst.run_user_text("one")
+    inst.abort()
+    q = inst.kernel.q
+    assert q.ctrl == LifecycleState.STOPPED
+    assert not q.hitl_holds and not q.outbound_waits and not q.pending_tools_by_cid and not q.call_slots
+    assert q.scheduled_egress == "NONE" and q.inflight_kind == "NONE"
+    before = q_product_to_dict(q)
+    inst.resume()
+    inst.pause()
+    inst.abort()
+    assert inst.kernel.q.ctrl == LifecycleState.STOPPED and q_product_to_dict(inst.kernel.q) == before
+
+
+@pytest.mark.parametrize("name", _PARAMS)
+def test_pause_then_resume_changes_nothing_but_the_lifecycle(name: str) -> None:
+    # Kills: a resume that replays, drops or re-schedules work: the run continues exactly where it stopped.
+    inst = _instance(PATTERNS[name], name)
+    inst.run_user_text("one")
+    before = q_product_to_dict(inst.kernel.q)
+    inst.pause()
+    inst.resume()
+    after = q_product_to_dict(inst.kernel.q)
+    assert {k: v for k, v in after.items() if k != "ctrl"} == {k: v for k, v in before.items() if k != "ctrl"}
+
+
+def _hear(inst) -> list[tuple[str, LifecycleState]]:
+    heard: list[tuple[str, LifecycleState]] = []
+    inst.on_lifecycle(lambda kind: heard.append((kind, inst.kernel.q.ctrl)))
+    return heard
+
+
+def test_a_listener_hears_the_lifecycle_once_the_kernel_took_it() -> None:
+    # Kills: an inbox that is not told, or told before the kernel moved (it would start a turn into a running pause).
+    inst = _instance(PATTERNS["cot"], "cot")
+    heard = _hear(inst)
+    inst.pause()
+    inst.resume()
+    inst.abort()
+    assert heard == [
+        ("pause", LifecycleState.PAUSED),
+        ("resume", LifecycleState.RUNNING),
+        ("abort", LifecycleState.STOPPED),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_listener_hears_the_async_lifecycle_too() -> None:
+    inst = _instance(PATTERNS["cot"], "cot")
+    heard = _hear(inst)
+    await inst.apause()
+    await inst.aresume()
+    await inst.aabort()
+    assert heard == [
+        ("pause", LifecycleState.PAUSED),
+        ("resume", LifecycleState.RUNNING),
+        ("abort", LifecycleState.STOPPED),
+    ]

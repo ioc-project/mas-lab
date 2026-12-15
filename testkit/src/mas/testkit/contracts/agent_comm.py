@@ -30,6 +30,7 @@ import pytest
 from mas.library.standard.lib.comm.capabilities import CAPABILITY_FLAGS
 from mas.library.standard.lib.comm.headers import bound_headers, get_headers
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext, inbound_send
+from mas.runtime.boundary.control.contract import SessionPaused
 from mas.testkit.contracts.base import NotChecked, make_registry, run_all
 
 OnRequestSetter = Callable[[int, Callable[..., str]], None]
@@ -716,7 +717,10 @@ def _paused_sends_nothing(s: AgentCommSubject) -> None:
             engine.reset_turn_state()
             inst.pause()
             before, calls = count(), engine.calls
-            inst.run_user_text(f"paused-{turn}", turn_id=f"t{turn}")
+            try:
+                inst.run_user_text(f"paused-{turn}", turn_id=f"t{turn}")
+            except SessionPaused:  # the input is refused, not dropped: the rule of a paused run
+                pass
             time.sleep(0.12)  # a link that sends later, on its own, shows itself here
             assert count() == before, f"a paused agent sent {count() - before} message(s)"
             assert engine.calls == calls, "a paused agent ran a model or tool call"
