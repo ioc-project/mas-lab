@@ -48,7 +48,14 @@ def assert_path_declared(
         return
     if path_is_declared(schema, path, instance):
         return
-    raise ValueError(f"override path {path.text!r} is not in the schema")
+    message = f"override path {path.text!r} is not in the schema"
+    if path.root == "experiment" and path.segments and path.segments[0].name != "experiment" and not path.parent:
+        rest = path.text.removeprefix(".experiment").lstrip(".")
+        message += (
+            ". A path that names the experiment file is written 'experiment:experiment.<path>': "
+            f"use --override 'experiment:experiment.{rest}=VALUE'"
+        )
+    raise ValueError(message)
 
 
 def assert_patch_content(

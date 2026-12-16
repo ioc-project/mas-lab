@@ -51,10 +51,40 @@ def _invalid_property(path: str, field: str, *, removed_keys: bool = True) -> st
     return f"{msg} ({extra})" if extra else msg
 
 
+def _agent_patch_keys() -> list[str]:
+    import yaml
+    from mas.ctl.validate.schemas import schema_root
+
+    fragment = schema_root() / "runtime" / "fragments" / "agent-patch.schema.yaml"
+    return list(yaml.safe_load(fragment.read_text(encoding="utf-8"))["properties"])
+
+
+def _mas_agents_patch_message(err: Any, path: str) -> str | None:
+    """``patch.agents`` of a MAS overlay with a key an agent patch does not take (``models``, for one)."""
+    instance = getattr(err, "instance", None)
+    if not path.endswith("patch.agents") or not isinstance(instance, dict):
+        return None
+    allowed = _agent_patch_keys()
+    bad: list[str] = []
+    for agent_id, patch in instance.items():
+        if isinstance(patch, dict) and not str(agent_id).startswith("$"):
+            bad += [f"{agent_id}.{key}" for key in patch if key not in allowed and key not in ("spec", "ref")]
+    if not bad:
+        return None
+    return (
+        f"{path}: {', '.join(bad)} cannot be patched on a MAS overlay. "
+        f"Allowed keys per agent: {', '.join(allowed)}. "
+        "To patch anything else (models, ...) use an overlay with `target.kind: Agent` and `target.name: <agent id>`"
+    )
+
+
 def humanize_schema_error(err: Any) -> str:
     """Translate jsonschema defaults into plain invalid-field messages."""
     message = str(getattr(err, "message", err) or "")
     path = ".".join(str(p) for p in getattr(err, "path", ()) or ()) or "(root)"
+
+    if getattr(err, "validator", "") == "oneOf" and (found := _mas_agents_patch_message(err, path)):
+        return found
 
     m = _UNKNOWN_PROPERTY_SINGLE_RE.match(message)
     if m:

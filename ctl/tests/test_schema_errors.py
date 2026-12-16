@@ -71,3 +71,21 @@ def test_path_sort_key_handles_mixed_int_and_string_segments() -> None:
         ("spec", "tools", 0),
         ("spec", "tools", 1),
     ]
+
+
+def test_a_mas_overlay_patching_agent_models_says_to_use_an_agent_overlay() -> None:
+    result = validate_data(
+        {
+            "apiVersion": "mas/v1",
+            "kind": "Overlay",
+            "metadata": {"name": "x"},
+            "spec": {"target": {"kind": "MAS"}, "patch": {"agents": {"solver": {"models": [{"model": "m"}]}}}},
+        },
+        strict=True,
+    )
+    messages = [i.message for i in result.issues if i.path == "spec.patch.agents"]
+    assert len(messages) == 1
+    text = messages[0]
+    assert "solver.models" in text and "design_pattern" in text and "description" in text
+    assert "target.kind: Agent" in text and "target.name" in text
+    assert "not valid under any of the given schemas" not in text

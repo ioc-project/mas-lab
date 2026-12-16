@@ -640,14 +640,18 @@ def _merge(a: InfraManifest, b: InfraManifest) -> InfraManifest:
 
 
 def _connection_leaves(m: InfraManifest) -> dict[str, dict[str, Any]]:
-    """LLMProxy / LLMLocal leaves that declare an endpoint (not policy overlays)."""
+    """LLMProxy / LLMLocal leaves that declare an endpoint or a key (not policy overlays).
+
+    A leaf with a key and no ``api_base`` is a connection too: its address comes from ``OPENAI_BASE_URL``
+    or the provider default.
+    """
     if m.providers:
         return {
             str(name).strip(): dict(leaf)
             for name, leaf in m.providers.items()
-            if str(name).strip() and str((leaf or {}).get("api_base") or "").strip()
+            if str(name).strip() and (str((leaf or {}).get("api_base") or "").strip() or (leaf or {}).get("api_key"))
         }
-    if m.kind in _PROVIDER_KINDS and m.proxy.api_base:
+    if m.kind in _PROVIDER_KINDS and (m.proxy.api_base or m.proxy.api_key):
         name = str(m.name or "").strip() or "default"
         return {name: m.to_leaf_dict()}
     return {}
