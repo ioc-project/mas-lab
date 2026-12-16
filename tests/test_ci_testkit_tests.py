@@ -378,6 +378,7 @@ PROBES = [
     "uv.lock",
     "Taskfile.yml",
     "scripts/ci_testkit_tests.py",
+    "scripts/ci_certify_scope.py",
     "scripts/ci_paths.py",
     "scripts/gen_docs.py",
     "docs/references/verify.md",

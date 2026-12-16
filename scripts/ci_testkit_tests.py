@@ -37,7 +37,14 @@ CATALOG_DIRS = (f"{SRC}catalog/contracts.d/",)
 # Changes outside the testkit that can move a kit's verdict.
 CORE_PREFIXES = (".github/workflows/plugin-certificates.yml", ".github/actions/")
 CORE_EXACT = frozenset(
-    {"pyproject.toml", "uv.lock", "Taskfile.yml", "scripts/ci_testkit_tests.py", "scripts/ci_paths.py"}
+    {
+        "pyproject.toml",
+        "uv.lock",
+        "Taskfile.yml",
+        "scripts/ci_testkit_tests.py",
+        "scripts/ci_certify_scope.py",
+        "scripts/ci_paths.py",
+    }
 )
 # The source whose changes are placed by the import graph and the plugin manifests, and the packaging of those packages.
 PACKAGE_SOURCE = re.compile(r"^(runtime|ctl|library-[^/]+|lab/components/[^/]+)/src/")

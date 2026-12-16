@@ -26,6 +26,7 @@ on:
       - "uv.lock"
       - "Taskfile.yml"
       - "scripts/ci_testkit_tests.py"
+      - "scripts/ci_certify_scope.py"
       - "scripts/ci_paths.py"
   push:
     branches: [main]
@@ -55,16 +56,11 @@ jobs:
         id: changed
         if: github.event_name == 'pull_request'
         run: |
-          git diff --name-only "${{ github.event.pull_request.base.sha }}" HEAD > changed-files.txt
-          # A certificate hashes the plugin's own folder, the kernel code its contract runs and the kit's checks: not the
-          # library helpers a plugin uses, nor mas.ctl, mas.lab or the rest of the runtime. The testkit tests no longer
-          # run the registered plugins again, so a change to any code that is not the kit's certifies every plugin, as a
-          # push to main does; a change to the kit alone certifies only the plugins it can affect.
-          if grep -qE '^(runtime|ctl|library-[^/]+|lab/components/[^/]+)/(src/|pyproject\.toml$)' changed-files.txt; then
-            echo "scope=" >> "$GITHUB_OUTPUT"
-          else
-            echo "scope=CHANGED=changed-files.txt" >> "$GITHUB_OUTPUT"
-          fi
+          # A certificate hashes the plugin's own folder, the kernel code its contract runs and the kit's checks, not the
+          # modules a plugin imports. The script adds the files of the plugins that import a changed module, so a change
+          # to one plugin certifies that plugin, a change to a helper certifies its users, and one it cannot place
+          # (a package's pyproject.toml, a new source file) certifies every plugin, as a push to main does.
+          python3 scripts/ci_certify_scope.py --base "${{ github.event.pull_request.base.sha }}" >> "$GITHUB_OUTPUT"
       # Fails on a plugin that breaks an invariant of its contract, and on one the kit cannot build.
       - name: Certify
         run: task certify-all JOBS=4 OUT=certificates ${{ steps.changed.outputs.scope }}
