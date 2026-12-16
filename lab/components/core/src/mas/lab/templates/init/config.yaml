@@ -17,6 +17,7 @@ mas_ctl:
   # deployment: deployment.yaml     # deployment manifest, relative to the workspace
   # runtime_id: my-runtime          # kernel / runtime id override
   # runtime_profile: runtime/profile.yaml
+  # run_dir: runs/{date}-{time}-{name}   # one folder per standalone run (run.json, traces/, result.json)
   # trace_timestamps: true          # UTC time and elapsed time on each exchange
   # trace_color: false              # ANSI color on the exchange log
   # trace_engine: false             # raw engine I/O JSON

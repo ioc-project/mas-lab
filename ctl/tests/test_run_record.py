@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 
 import click
 import pytest
+import yaml
 from click.testing import CliRunner
 from mas.ctl.cli.commands.chat import chat_cmd
 from mas.ctl.cli.commands.run_mas import run_mas_cmd
@@ -308,3 +309,101 @@ def test_no_events_flag_no_warning() -> None:
         pass
 
     assert "deprecated" not in click.testing.CliRunner().invoke(cmd, []).output
+
+
+def test_a_run_dir_pattern_gets_a_name_a_date_a_time_and_an_id(tmp_path: Path) -> None:
+    from datetime import datetime, timezone
+
+    from mas.ctl.run_record import run_dir_from_pattern
+
+    when = datetime(2026, 12, 16, 9, 8, 7, tzinfo=timezone.utc)
+    path = run_dir_from_pattern("runs/{date}-{time}-{name}", name="triage", base=tmp_path, now=when)
+    assert path == tmp_path / "runs" / "2026-12-16-090807-triage"
+    first = run_dir_from_pattern("r/{id}", name="x", base=tmp_path)
+    assert first != run_dir_from_pattern("r/{id}", name="x", base=tmp_path) and len(first.name) == 8
+    assert run_dir_from_pattern(str(tmp_path / "abs"), name="x", base=Path("/elsewhere")) == tmp_path / "abs"
+    with pytest.raises(ValueError, match=r"unknown placeholder \{agent\}.*\{name\}.*\{id\}"):
+        run_dir_from_pattern("runs/{agent}", name="x", base=tmp_path)
+
+
+def _configured(tmp_path: Path, pattern: str, monkeypatch) -> Path:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    (tmp_path / "config.yaml").write_text(f"mas_ctl:\n  run_dir: {pattern}\n", encoding="utf-8")
+    return _agent(tmp_path)
+
+
+def _chat(agent: Path, *args: str):
+    turn = MagicMock(
+        text="ok", awaiting_hitl=False, responses=[], trace=MagicMock(boundary_errors=[], client_responses=[])
+    )
+    with patch("mas.ctl.cli.commands.chat.instantiate_runtime") as inst:
+        inst.return_value = (_instance({"models": []}), None)
+        with patch("mas.ctl.cli.commands.chat.SessionController") as controller:
+            controller.return_value.run_turn.return_value = turn
+            with patch("mas.ctl.cli.commands.chat.resolve_hitl_from_manifest", return_value=(None, None)):
+                with patch("mas.ctl.cli.commands.chat.setup_observability", return_value=None):
+                    result = CliRunner().invoke(
+                        chat_cmd, [str(agent), "-p", "hi", "--no-validate", "-I", "--no-control", *args]
+                    )
+    return result, inst
+
+
+def test_config_run_dir_gives_every_run_its_own_folder_named_after_the_manifest(tmp_path: Path, monkeypatch) -> None:
+    agent = _configured(tmp_path, "runs/{name}-{id}", monkeypatch)
+    for _ in range(2):
+        result, inst = _chat(agent)
+        assert result.exit_code == 0, result.output
+    folders = sorted((tmp_path / "runs").iterdir())
+    assert len(folders) == 2 and all(f.name.startswith("solo-") for f in folders)  # metadata.name, not the file name
+    for folder in folders:
+        assert _read(folder / "run.json")["manifest"] == str(agent.resolve())
+        assert _read(folder / "result.json")["status"] == "ok"
+    assert inst.call_args[0][0].events_file in {str(f / "traces" / "events.jsonl") for f in folders}
+
+
+def test_run_dir_flag_beats_the_config_and_no_run_dir_turns_it_off(tmp_path: Path, monkeypatch) -> None:
+    agent = _configured(tmp_path, "runs/{id}", monkeypatch)
+    result, _ = _chat(agent, "--run-dir", str(tmp_path / "mine"))
+    assert result.exit_code == 0 and (tmp_path / "mine" / "run.json").is_file()
+    assert not (tmp_path / "runs").exists()
+    result, _ = _chat(agent, "--no-run-dir")
+    assert result.exit_code == 0 and not (tmp_path / "runs").exists()
+
+
+def test_a_pattern_that_repeats_a_folder_is_refused_not_overwritten(tmp_path: Path, monkeypatch) -> None:
+    agent = _configured(tmp_path, "runs/{name}", monkeypatch)
+    first, _ = _chat(agent)
+    assert first.exit_code == 0
+    before = (tmp_path / "runs" / "solo" / "run.json").read_text(encoding="utf-8")
+    second, _ = _chat(agent)
+    assert second.exit_code != 0 and "already holds a run" in second.output and "{time} or {id}" in second.output
+    assert (tmp_path / "runs" / "solo" / "run.json").read_text(encoding="utf-8") == before
+
+
+def test_the_user_config_is_the_default_and_the_workspace_wins(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    (tmp_path / "xdg" / "mas").mkdir(parents=True)
+    (tmp_path / "xdg" / "mas" / "config.yaml").write_text("mas_ctl:\n  run_dir: /tmp/ignored/{id}\n", encoding="utf-8")
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "config.yaml").write_text("mas_ctl:\n  run_dir: here/{id}\n", encoding="utf-8")
+    result, _ = _chat(_agent(ws))
+    assert result.exit_code == 0 and len(list((ws / "here").iterdir())) == 1  # relative to the config file's folder
+
+
+def test_an_unknown_placeholder_in_the_config_is_a_clear_error(tmp_path: Path, monkeypatch) -> None:
+    agent = _configured(tmp_path, "runs/{agent}", monkeypatch)
+    result, _ = _chat(agent)
+    assert result.exit_code != 0 and "unknown placeholder {agent}" in result.output
+
+
+def test_run_mas_takes_the_config_run_dir_and_names_the_folder_after_the_mas(tmp_path: Path, monkeypatch) -> None:
+    mas, _rows, _flavour = _desk_files(tmp_path)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    (tmp_path / "config.yaml").write_text("mas_ctl:\n  run_dir: runs/{name}-{id}\n", encoding="utf-8")
+    with patch("mas.ctl.cli.commands.run_mas.execute_run_mas", return_value=0):
+        result = CliRunner().invoke(run_mas_cmd, [str(mas), "-p", "hi", "--no-validate"])
+    assert result.exit_code == 0, result.output
+    (folder,) = (tmp_path / "runs").iterdir()
+    name = yaml.safe_load(mas.read_text(encoding="utf-8"))["metadata"]["name"]
+    assert folder.name.startswith(f"{name}-") and _read(folder / "result.json")["status"] == "ok"

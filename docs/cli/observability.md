@@ -173,12 +173,40 @@ With the trace cache on, the path can be a link to a shared copy. Pipeline steps
 
 ## Keep a run in a folder
 
-By default a standalone run (`chat`, `tui`, `serve`, `run-mas`) writes `traces/events.jsonl` next to the manifest. Nothing says which run it was, and the next run writes to the same place. Give the run a folder instead:
+By default a standalone run (`chat`, `tui`, `serve`, `run-mas`) writes `traces/events.jsonl` next to the manifest. Nothing says which run it was, and the next run writes to the same place. Give the run a folder instead.
+
+**One run, on the command line:**
 
 ```bash
 mas-ctl run-mas mas.yaml -q "hello" --run-dir runs/first
 mas-ctl chat agent.yaml -p "hello" --run-dir runs/second
 ```
+
+**Every run, in `config.yaml`:** `mas_ctl.run_dir` is a pattern, so each run gets its own folder.
+
+```yaml
+# config.yaml (workspace), or $XDG_CONFIG_HOME/mas/config.yaml for all your workspaces
+mas_ctl:
+  run_dir: runs/{date}-{time}-{name}
+```
+
+| Placeholder | Is |
+| --- | --- |
+| `{name}` | `metadata.name` of the agent or MAS you run (`triage`, `support-desk`); the command name (`chat`) for an agent built from flags |
+| `{date}` | `YYYY-MM-DD` |
+| `{time}` | `HHMMSS`, UTC |
+| `{id}` | eight random hex characters |
+
+```bash
+mas-ctl run-mas mas.yaml -q "hello"      # runs/2026-12-16-091500-support-desk/
+mas-ctl chat agent.yaml -p "hello"       # runs/2026-12-16-091503-triage/
+```
+
+- A relative pattern is relative to the folder of the config file that holds it. An absolute pattern is used as it is.
+- The workspace `config.yaml` wins over the user one, and `--run-dir DIR` wins over both. `--no-run-dir` keeps no folder for one run.
+- A folder that already holds a run is an error and nothing is overwritten. Put `{time}` or `{id}` in the pattern. `{id}` is the safe one when two runs can start in the same second.
+- An unknown placeholder, such as `{agent}`, is an error that lists the valid ones.
+- Without `mas_ctl.run_dir` and without `--run-dir`, nothing changes: no folder, and the events go next to the manifest as before.
 
 The folder holds the same files a lab run keeps:
 
@@ -190,7 +218,7 @@ The folder holds the same files a lab run keeps:
 
 `model_data` is what the run decided its prompt-cache markers on, for each agent and model row: the facts of the model, the data version, the markers and who decided them. See [the facts a run decided on](../manifests/llm-model-catalog.md#the-facts-a-run-decided-on). You open one folder to see them; you do not search for them.
 
-`--run-dir` is the same flag on `chat`, `tui`, `serve` and `run-mas`, with the same files. Without it nothing changes. `mas-lab telemetry show runs/first/traces/events.jsonl` reads the log as before.
+`--run-dir` and `--no-run-dir` are the same flags on `chat`, `tui`, `serve` and `run-mas`, with the same files. `mas-lab telemetry show runs/first/traces/events.jsonl` reads the log as before. The key is listed in the [`config.yaml` reference](../references/config.yaml.md#mas_ctl).
 
 ## Inspect a finished run
 

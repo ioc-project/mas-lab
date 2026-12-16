@@ -75,6 +75,7 @@ The `mas_ctl.trace*` keys, and the rest of the `mas_ctl` map used by chat and ru
 | `runtime_profile` | string | none | Path to a runtime-profile manifest |
 | `cache` | `read-only` | not set | `read-only` answers from the recorded answers only: no model call, no cache write, no API key, like `--cache-read-only`. Not set: call the model, replaying a recorded answer first. `--cache-write` on the command line overrides it. |
 | `drain_timeout` | number | unset (no limit) | `run-mas`: seconds the run waits for its agents' inboxes to empty after the answer, and a request waits for a busy agent's turn. Past it the run fails with `inbox did not drain`. A lab run uses `executor.drain_timeout` instead. |
+| `run_dir` | string pattern | unset (no run folder) | Keep every `chat`, `tui`, `serve` and `run-mas` run in its own folder (`run.json`, `traces/events.jsonl`, `result.json`). Placeholders: `{name}` (`metadata.name` of the agent or MAS, else the command name), `{date}` (`YYYY-MM-DD`), `{time}` (`HHMMSS`, UTC), `{id}` (eight random hex characters). A relative pattern is relative to the folder of the config file that holds it. A folder that already holds a run is an error, so a pattern needs `{time}` or `{id}`. `--run-dir DIR` wins; `--no-run-dir` turns it off for one run. Unset: no folder, events go to `traces/events.jsonl` next to the manifest. See [Keep a run in a folder](../cli/observability.md#keep-a-run-in-a-folder). |
 | `trace` | `off` · `summary` · `full` or bool | `off` | Human exchange log on **stderr**. `true` means `summary`. `full` dumps payloads. Color is **not** implied. |
 | `trace_timestamps` | bool | `true` when tracing | UTC time and elapsed time on each exchange |
 | `trace_color` | bool | `false` | ANSI color. Opt-in. Same as `--trace-color`. |
@@ -88,6 +89,7 @@ mas_ctl:
   flavour: local
   env: .env
   trace: summary          # off | summary | full
+  # run_dir: runs/{date}-{time}-{name}   # one folder per run; unset keeps none
   # trace_timestamps: true
   # trace_color: false    # never implied by trace: summary
   # trace_engine: false
