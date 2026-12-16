@@ -60,6 +60,16 @@ practical examples.
 | ------------------------ | ------------------------------------------------ | ------------------ |
 | `ContextAssemblerPlugin` | `mas.library.standard.plugins.context.assembler` | `library-standard` |
 
+### Authorizer
+
+| Class              | Full module path                                   | Library            |
+| ------------------ | -------------------------------------------------- | ------------------ |
+| `AllOf`            | `mas.library.standard.plugins.authorize.providers` | `library-standard` |
+| `AnyAuthenticated` | `mas.library.standard.plugins.authorize.providers` | `library-standard` |
+| `AnyOf`            | `mas.library.standard.plugins.authorize.providers` | `library-standard` |
+| `Static`           | `mas.library.standard.plugins.authorize.providers` | `library-standard` |
+| `Team`             | `mas.library.standard.plugins.authorize.providers` | `library-standard` |
+
 ### Checkpoint_Store
 
 | Class                     | Full module path                          | Library            |
@@ -436,8 +446,11 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `ADKSkillPlugin`                        | skill_impl           | `library-skills`    |
 | `AgentBridge`                           | identity_scheme      | `library-ioa`       |
 | `All`                                   | comm_pattern         | `library-standard`  |
+| `AllOf`                                 | authorizer           | `library-standard`  |
 | `AnthropicLLMProvider`                  | llm_provider         | `library-standard`  |
 | `AnthropicLLMProvider`                  | layer                | `library-standard`  |
+| `AnyAuthenticated`                      | authorizer           | `library-standard`  |
+| `AnyOf`                                 | authorizer           | `library-standard`  |
 | `AutoApproveResponder`                  | hitl_responder       | `library-standard`  |
 | `AutoDenyResponder`                     | hitl_responder       | `library-standard`  |
 | `AutoResolveHitlContract`               | hitl_contract        | `library-standard`  |
@@ -585,11 +598,13 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `StackConversation`                     | context_manager      | `library-standard`  |
 | `Star`                                  | topology             | `library-standard`  |
 | `StateMachinePlugin`                    | design_pattern       | `library-standard`  |
+| `Static`                                | authorizer           | `library-standard`  |
 | `StdioHarnessLoop`                      | agent_loop           | `library-standard`  |
 | `StructuredLayer`                       | layer                | `library-standard`  |
 | `SubagentSpawner`                       | engine_tool_provider | `library-standard`  |
 | `SubagentsPlugin`                       | system_plugin        | `library-standard`  |
 | `SummarizingConversation`               | context_manager      | `library-standard`  |
+| `Team`                                  | authorizer           | `library-standard`  |
 | `TimerPlugin`                           | system_plugin        | `library-standard`  |
 | `Tool`                                  | receive_api          | `library-standard`  |
 | `ToyEchoMetric`                         | eval_metric          | `library-eval`      |

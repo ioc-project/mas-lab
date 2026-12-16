@@ -240,9 +240,15 @@ class TestAnAgentOnItsOwnChain:
         assert rows["billing"] == {
             "id": "billing",
             "comm": ["slim", "a2a-rpc"],
+            "rows": ["desk-node-a2a", "desk-a2a"],
             "identity": "acme/lab/desk-a2a/billing",
         }
-        assert rows["outage"] == {"id": "outage", "comm": ["slim"], "identity": "acme/lab/desk/outage"}
+        assert rows["outage"] == {
+            "id": "outage",
+            "comm": ["slim"],
+            "rows": ["desk-node"],
+            "identity": "acme/lab/desk/outage",
+        }
         # triage sends to both, so it joins both chains, once each
         assert rows["triage"]["identity"] == "acme/lab/desk/triage, acme/lab/desk-a2a/triage"
 

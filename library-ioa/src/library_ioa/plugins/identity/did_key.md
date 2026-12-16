@@ -15,19 +15,16 @@
 An agent is its own Ed25519 key. Its identity is the `did:key` of that key (`did:key:z` + base58btc of the multicodec
 `0xed01` and the 32 public bytes). To show it, the holder signs a short-lived DID-JWT and sends it as
 `authorization: Bearer <jwt>`: header `{alg: EdDSA, typ: JWT, kid: <did>}`, claims `iss` = `sub` = `<did>`, `iat`,
-`nbf`, `exp`, `aud`. The verifier checks the signature first and trusts only the `did:key` members it is given: a valid
-token from any other key is refused. It then requires `iat` and `exp` (finite numbers; `NaN` and `Infinity` are refused),
+`nbf`, `exp`, `aud`. The verifier checks the signature first and checks the signature and then requires `iat` and `exp` (finite numbers; `NaN` and `Infinity` are refused),
 `iat` and `nbf` not in the future (30 s skew), a lifetime `exp - iat` of at most its own `ttl` plus 30 s, and `aud`
 equal to its audience. A token with another `aud`, or none, is refused; so is a token that carries a `pubkey` claim (a
 SLIM app token is for that channel, not a bearer for a call). The audience is never empty: with no `audience` param it is
-the call's target, and with neither the call is refused. A member whose key is a point of small order is refused at
-build time. A verified caller's subject is its `did:key`. The host clock (`now`) is required; a verifier without one
+the call's target, and with neither the call is refused. A `kid` that is not a `did:key` of a valid key (including a point of small order) is refused. A verified caller's subject is its `did:key`. The host clock (`now`) is required; a verifier without one
 refuses.
 
 | Param | Meaning |
 |-------|---------|
 | `key` | Secret ref to the private key: a PKCS#8 PEM, or a base64 32-byte Ed25519 seed (the form a keychain keeps). Never in the spec. |
-| `members` | `did:key` list the verifier trusts (the allow-list). Include your own did to verify yourself. Empty: nobody verifies. |
 | `audience` | The `aud` the holder puts in its token and the verifier requires. Absent: the call's audience target. |
 | `ttl` | Seconds a token is valid, 30 to 86400, default 300. A verifier accepts a lifetime of at most `ttl` plus 30 s, so peers use the same `ttl`. |
 
@@ -36,8 +33,11 @@ refuses.
   scheme: did-key
   params:
     key: {secret: agent-key}
-    members: [did:key:z6Mk..., did:key:z6Mk...]
 ```
+
+The scheme proves a key, nothing more: any holder of a valid key verifies (`ADMITS_ANY_HOLDER`). Who may call is an
+[`Authorization`](../../../../../docs/references/authorization.md) policy named by `authorize` on the chain row. A row
+with no policy refuses to serve; the policy `any-authenticated` says anyone.
 
 Nothing here is specific to one stack. The conventions of the AGNTCY agentbridge (signed-message envelope, human
 binding, SLIM app token) are the [`agentbridge`](agentbridge.md) scheme, which extends this one.

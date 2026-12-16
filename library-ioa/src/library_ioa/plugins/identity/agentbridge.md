@@ -12,37 +12,34 @@
 | **Implementation** | `AgentBridge` in `library_ioa.plugins.identity.agentbridge` |
 | **Capabilities** | `verify`, `describe` |
 
-The [`did-key`](did_key.md) scheme (key, members, DID-JWT) plus what the AGNTCY agentbridge adds. These are that
+The [`did-key`](did_key.md) scheme (key, DID-JWT) plus what the AGNTCY agentbridge adds. These are that
 project's own conventions, not standards: use this scheme only to talk to agentbridge.
 
 | Param | Meaning |
 |-------|---------|
-| `key`, `members`, `audience`, `ttl` | As in `did-key`. |
+| `key`, `audience`, `ttl` | As in `did-key`. |
 | `seal_to` | A `did:key`. `present` returns the message text sealed to it (`Evidence.payload`) and asks the A2A layer to send `a2a-dst-did: <did>` as message metadata (`Evidence.meta` `a2a/message-metadata`). |
 | `binding` | Secret ref to a binding certificate issued elsewhere for this agent's did (see below). Optional. |
 | `human_key` | Secret ref to an OpenSSH Ed25519 private key. Optional. |
 | `human_key_passphrase` | Secret ref to the passphrase of an encrypted `human_key` (reading one needs the `bcrypt` package). Optional. |
-| `humans` | `did:key` list of humans. When set, `open_seal` refuses a message without a binding from one of them, and the verified claims carry the human. Without it a binding is checked but its human is only the sender's claim (a throwaway key can bind itself to any human), so the claims do not carry it. Optional. |
-| `require_seal` | Refuse a message that is not a sealed envelope. Default: on when `seal_to` or `humans` is set, else off (a plain bearer token is then accepted too; it is not bound to the message body). |
+| `require_seal` | Refuse a message that is not a sealed envelope. Default: on when `seal_to` is set, else off (a plain bearer token is then accepted too; it is not bound to the message body). |
 
 ```yaml
 - id: team
   scheme: agentbridge
   params:
     key: {secret: agent-key}
-    members: [did:key:z6Mk..., did:key:z6Mk...]
     seal_to: did:key:z6Mk...               # the peer that wants a DID proof on every message
     human_key: {secret: human-ssh-key}     # binds what this agent sends to its human
-    humans: [did:key:z6Mk...]              # only messages bound to this human open
 ```
 
 The scheme gives the identity of a SLIM app (`slim_identity()`; see SLIM `auth_mode: scheme`): the
 self-issued DID-JWT of the AGNTCY agentbridge, with `aud` `polis-slim-did-jwt/v1` (the audience of that channel; a call does not accept such a token), a `pubkey` claim that binds the
-app's session signing key, and a 300 s lifetime. Only the members (and the agent's own did) are admitted.
+app's session signing key, and a 300 s lifetime. Which keys are admitted is the `authorize` policy of the row (the same one that checks messages); the agent's own did is always admitted.
 
 A peer that asks for a DID proof on every message (agentbridge does) takes the task text as a signed envelope.
 `seal(body, audience, now)` makes one (the scheme param `seal_to`, a `did:key`, makes `present` return the message text sealed to it as `Evidence.payload`, with the destination in `Evidence.meta` `a2a/dst-did`; the `a2a-rpc` layer puts it on the wire, see [a2a-rpc](../a2a/a2a-rpc.md)): the body with a one-time id, the time and the target did, signed by the key.
-`open_seal(data, now)` checks one: the sender is a member, the signature holds, the seal is at most 300 s old, it
+`open_seal(data, self_did, now, seen)` checks one: the signature holds, the seal is at most 300 s old, it
 names this agent (its audience is this agent's did; a seal with no audience is refused) and its id (at most 128
 characters) was not seen before. Seen ids are kept in memory, at most 100 000 for 600 s each; a full cache refuses new
 seals, and a restart forgets them, so a seal that is still fresh at a restart can be opened twice. The format is the one of the AGNTCY agentbridge
@@ -59,6 +56,16 @@ none. `human_did(key_text)` prints the did of an OpenSSH key, the same as `agent
 is the one of the AGNTCY agentbridge (`issue_binding` and `verify_binding`). A certificate whose `not_after` is more
 than 7 days ahead, or whose name is not 1 to 64 characters of letters, digits and `._:@/ -`, is refused. A certificate cannot be revoked: it
 holds until `not_after`, so keep it short.
+
+A verified binding puts the human in the claims (`human`), so a policy can allow by human (`humans` of the `static`
+provider). The binding is the sender's own claim: a throwaway key can bind itself to any human. Allow a human only
+together with the keys you trust (`all` of a `static` with `allow` and one with `humans`).
+
+The nonce is spent last. `verify` checks the signature, the age, the target and that the nonce is new, and writes
+nothing. The identity layer then runs the authorization policy, and only for an accepted sender calls the `commit`
+that `verify` returned (`Verified.commit`), which stores the nonce. A key the policy refuses never fills the cache. A
+sender the policy accepts still can: the cache holds 100 000 nonces for 600 s, and there is no per-sender budget. A
+host that calls `verify` itself must call `commit` or the seal is not recorded.
 
 ## Compatibility
 

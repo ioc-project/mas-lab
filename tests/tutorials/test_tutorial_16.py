@@ -131,7 +131,7 @@ def test_without_an_identity_row_the_tool_server_is_untouched(tmp_path: Path, se
     plain = ["mas.yaml", "--infra-ref", "infra/tools.yaml"]
     done = ctl(tmp_path, secrets, "identity", "list", *plain, "--json")
     assert done.returncode == 0, done.stderr
-    assert json.loads(done.stdout) == {"agents": {}, "identities": []}
+    assert json.loads(done.stdout) == {"agents": {}, "identities": [], "policies": []}
 
 
 # --- a gated tool call through a real turn --------------------------------------------------------

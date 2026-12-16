@@ -131,6 +131,7 @@ properties a spec can be guaranteed (checked by an invariant) and gaps (named, w
 | `analyzer` | 10 (AN-01 to AN-10) | 9 | 0 | the report on a merged results tree, produced after the runs by any process that has the t |
 | `artifact` | 13 (AR-01 to AR-13) | 12 | 0 | a thing a run leaves behind, with its place, its format and its live stream |
 | `assembler` | 14 (AS-01 to AS-14) | 12 | 0 | the prompt an agent sends to its model, assembled from the history, the memory and the ski |
+| `authorizer` | 10 (AZ-01 to AZ-10) | 7 | 0 | who may talk to an agent once the identity scheme has verified who they are |
 | `call_layer` | 12 (CL-01 to CL-12) | 11 | 0 | the next call of the pipeline (model call, tool call), wrapped |
 | `checkpoint_store` | 11 (CS-01 to CS-11) | 8 | 0 | the snapshots a session can be restored or backtracked to |
 | `codec` | 14 (CO-01 to CO-14) | 13 | 0 | the artifacts (events, traces) a pipeline writes to and reads from a store |

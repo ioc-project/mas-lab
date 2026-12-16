@@ -28,6 +28,8 @@ properties:
     $ref: "../infra.schema.yaml#/properties/spec/properties/layers"
   identities:
     $ref: "../infra.schema.yaml#/properties/spec/properties/identities"
+  policies:
+    $ref: "../infra.schema.yaml#/properties/spec/properties/policies"
   runtime_engine:
     $ref: "../infra.schema.yaml#/properties/spec/properties/runtime_engine"
   middleware:

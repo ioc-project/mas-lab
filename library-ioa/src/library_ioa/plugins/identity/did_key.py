@@ -2,8 +2,9 @@
 #  SPDX-License-Identifier: Apache-2.0
 """The ``did-key`` scheme: an agent is its own Ed25519 key, shown as a ``did:key`` and a signed DID-JWT.
 
-The holder signs a short-lived JWT (``alg`` EdDSA, ``iss`` = ``sub`` = its ``did:key``, ``aud``). The
-verifier trusts only the ``did:key`` members it is given: a token from any other key has no entry and is refused.
+The holder signs a short-lived JWT (``alg`` EdDSA, ``iss`` = ``sub`` = its ``did:key``, ``aud``). The verifier checks
+the signature against the key the did itself names, so a valid token proves who signed it and nothing else: every key
+passes. Who may call is an authorization policy (``mas.library.standard.lib.authorize``), not a scheme param.
 Nothing here is specific to one stack; the AGNTCY agentbridge conventions are in ``agentbridge.py``.
 """
 
@@ -11,7 +12,7 @@ from __future__ import annotations
 
 import base64
 import math
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, ClassVar, Self
 
 from mas._dist import extra_hint
@@ -154,12 +155,11 @@ def _number(value: Any) -> float:
     return value
 
 
-def check_did_jwt(
-    token: str, members: Collection[str], now: float, audience: str, max_lifetime: float
-) -> tuple[str, Mapping[str, Any]]:
-    """``(did, claims)`` of ``token``, or ``IdentityError``. Only a member is accepted, and only for ``audience``
-    (the token's ``aud`` must be that string). The token needs ``iat`` and ``exp``; ``exp - iat`` is at most
-    ``max_lifetime`` seconds, and neither ``iat`` nor ``nbf`` is in the future (beyond ``LEEWAY``)."""
+def check_did_jwt(token: str, now: float, audience: str, max_lifetime: float) -> tuple[str, Mapping[str, Any]]:
+    """``(did, claims)`` of ``token``, or ``IdentityError``. The signature must hold under the key the ``kid`` did
+    names (a point of small order is refused), and the token is for ``audience`` only (its ``aud`` must be that
+    string). It needs ``iat`` and ``exp``; ``exp - iat`` is at most ``max_lifetime`` seconds, and neither ``iat`` nor
+    ``nbf`` is in the future (beyond ``LEEWAY``). Any key passes: whether this did may call is for a policy."""
     refused = IdentityError("refused", "bad_token")
     if not audience:
         raise IdentityError("refused", "no_audience")
@@ -169,7 +169,7 @@ def check_did_jwt(
         head, _, proof = token.split(".")
         header = jwt.get_unverified_header(token)
         did = header["kid"]
-        if header["alg"] != "EdDSA" or did not in members:
+        if header["alg"] != "EdDSA":
             raise refused
         for part in (head, proof):
             unb64(part)  # only the canonical text is one token (PyJWT accepts spare bits)
@@ -209,6 +209,7 @@ class DidKey(IdentityScheme, Verifier, Describer):
     """Holder (``present``) and verifier (``verify``) of a DID-JWT in the ``authorization`` header."""
 
     scheme: ClassVar[str] = "did-key"
+    ADMITS_ANY_HOLDER: ClassVar[bool] = True
     capabilities: ClassVar[frozenset[str]] = frozenset({CAP_VERIFY, CAP_DESCRIBE})
     PARAMS_SCHEMA: ClassVar[Mapping[str, Any]] = {
         "type": "object",
@@ -216,18 +217,13 @@ class DidKey(IdentityScheme, Verifier, Describer):
         "additionalProperties": False,
         "properties": {
             "key": {"x-secret": True},
-            "members": {"type": "array", "items": {"type": "string", "maxLength": 128}, "maxItems": 256},
             "audience": {"type": "string", "minLength": 1, "maxLength": 256},
             "ttl": {"type": "number", "minimum": 30, "maximum": 86400},
         },
     }
 
-    #: The params that list ``did:key`` values; ``from_spec`` checks each one.
-    DID_LISTS: ClassVar[tuple[str, ...]] = ("members",)
-
-    def __init__(self, key: Any, members: Sequence[str], audience: str, ttl: float) -> None:
+    def __init__(self, key: Any, audience: str, ttl: float) -> None:
         self._key_ref = key  # a SecretRef: revealed only where it signs or names the did
-        self._members = frozenset(members)
         self._audience = audience
         self._ttl = ttl
 
@@ -240,22 +236,15 @@ class DidKey(IdentityScheme, Verifier, Describer):
     def from_spec(cls, params: Mapping[str, Any]) -> Self:
         if validate(params, cls.PARAMS_SCHEMA):
             raise IdentityError("invalid", "params")
-        try:
-            for name in cls.DID_LISTS:
-                for did in params.get(name, []):
-                    public_key_of(did)
-        except ValueError:
-            raise IdentityError("invalid", "member") from None
         return cls(
             params["key"],
-            list(params.get("members", [])),
             str(params.get("audience", "")),
             float(params.get("ttl", DEFAULT_TTL)),
             **cls._own_args(params),
         )
 
     def __repr__(self) -> str:
-        return f"DidKey(members={len(self._members)})"
+        return "DidKey()"
 
     def _private(self) -> Ed25519PrivateKey:
         try:
@@ -291,7 +280,7 @@ class DidKey(IdentityScheme, Verifier, Describer):
         if scheme.lower() != "bearer" or not token:
             raise IdentityError("refused", "no_token")
         audience = self._audience_of(inbound, "refused")
-        did, claims = check_did_jwt(token, self._members, inbound_now(inbound), audience, self._ttl + LEEWAY)
+        did, claims = check_did_jwt(token, inbound_now(inbound), audience, self._ttl + LEEWAY)
         if "pubkey" in claims:  # a token bound to a session key is for that channel, not a bearer for any call
             raise IdentityError("refused", "bad_token")
         return Verified(subject=did, claims={"did": did}, source="signature", credential_keys=["authorization"])

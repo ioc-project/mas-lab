@@ -115,57 +115,49 @@ def test_issuing_refuses_a_field_that_cannot_be_read_back() -> None:
 
 def test_a_seal_made_by_the_rust_crate_with_a_binding_opens() -> None:
     # this envelope has no audience (it predates the rule that a seal names one): only the free function opens it
-    assert open_seal(RUST_ENVELOPE, [did_of(AGENT)], "", RUST_AT, SeenNonces(), [HUMAN_DID]) == (
+    assert open_seal(RUST_ENVELOPE, "", RUST_AT, SeenNonces()) == (
         did_of(AGENT),
         b"task: hello",
         HUMAN_DID,
     )
     with bound_secrets({"k": _pem(OTHER)}):  # a scheme opens only what is addressed to it
-        scheme = AgentBridge.from_spec({"key": SecretRef(name="k"), "members": [did_of(AGENT)], "humans": [HUMAN_DID]})
+        scheme = AgentBridge.from_spec({"key": SecretRef(name="k")})
         with pytest.raises(ValueError, match="another agent"):
             scheme.open_seal(RUST_ENVELOPE, RUST_AT)
 
 
-def test_a_seal_with_a_binding_round_trips_and_a_human_list_decides() -> None:
+def test_a_seal_with_a_binding_round_trips_and_names_the_human() -> None:
     wire = seal(AGENT, TO, b"hi", NOW, binding=_cert())
-    members = [did_of(AGENT)]
-    assert open_seal(wire, members, "", NOW, SeenNonces()) == (did_of(AGENT), b"hi", HUMAN_DID)
-    assert open_seal(wire, members, "", NOW, SeenNonces(), [HUMAN_DID])[2] == HUMAN_DID
-    with pytest.raises(ValueError, match="not admitted"):
-        open_seal(wire, members, "", NOW, SeenNonces(), [did_of(OTHER)])
-    with pytest.raises(ValueError, match="binding required"):
-        open_seal(seal(AGENT, TO, b"hi", NOW), members, "", NOW, SeenNonces(), [HUMAN_DID])
-    assert open_seal(seal(AGENT, TO, b"hi", NOW), members, "", NOW, SeenNonces()) == (did_of(AGENT), b"hi", "")
+    assert open_seal(wire, "", NOW, SeenNonces()) == (did_of(AGENT), b"hi", HUMAN_DID)
+    assert open_seal(seal(AGENT, TO, b"hi", NOW), "", NOW, SeenNonces()) == (did_of(AGENT), b"hi", "")
 
 
 def test_a_binding_for_another_agent_or_an_expired_one_is_refused_on_open() -> None:
-    members = [did_of(AGENT), did_of(OTHER)]
     with pytest.raises(ValueError, match="another agent"):
-        open_seal(seal(OTHER, TO, b"hi", NOW, binding=_cert()), members, "", NOW, SeenNonces())
+        open_seal(seal(OTHER, TO, b"hi", NOW, binding=_cert()), "", NOW, SeenNonces())
     with pytest.raises(ValueError, match="expired"):
-        open_seal(seal(AGENT, TO, b"hi", NOW, binding=_cert(not_after=int(NOW) - 1)), members, "", NOW, SeenNonces())
+        open_seal(seal(AGENT, TO, b"hi", NOW, binding=_cert(not_after=int(NOW) - 1)), "", NOW, SeenNonces())
 
 
 def test_a_refused_message_does_not_spend_its_nonce() -> None:
-    wire = seal(AGENT, TO, b"hi", NOW, binding=_cert())
     seen = SeenNonces()
     with pytest.raises(ValueError):
-        open_seal(wire, [did_of(AGENT)], "", NOW, seen, [did_of(OTHER)])
+        open_seal(seal(OTHER, TO, b"hi", NOW, binding=_cert()), "", NOW, seen)
     assert len(seen) == 0
-    assert open_seal(wire, [did_of(AGENT)], "", NOW, seen)[2] == HUMAN_DID
+    assert open_seal(seal(AGENT, TO, b"hi", NOW, binding=_cert()), "", NOW, seen)[2] == HUMAN_DID
 
 
 def _scheme(**extra: object) -> AgentBridge:
-    return AgentBridge.from_spec({"key": SecretRef(name="k"), "members": [did_of(AGENT)], **extra})
+    return AgentBridge.from_spec({"key": SecretRef(name="k"), **extra})
 
 
 def test_the_scheme_signs_a_fresh_binding_from_the_human_key() -> None:
     secrets = {"k": _pem(AGENT), "h": _openssh(HUMAN)}
     with bound_secrets(secrets):
         wire = _scheme(human_key=SecretRef(name="h")).seal(b"hi", TO, NOW)
-        _, body, human = open_seal(wire, [did_of(AGENT)], "", NOW, SeenNonces())
+        _, body, human = open_seal(wire, "", NOW, SeenNonces())
         assert (body, human) == (b"hi", HUMAN_DID)
-        assert open_seal(wire, [did_of(AGENT)], "", NOW + 299, SeenNonces())
+        assert open_seal(wire, "", NOW + 299, SeenNonces())
 
 
 def test_the_scheme_reads_an_encrypted_human_key_with_its_passphrase() -> None:
@@ -173,7 +165,7 @@ def test_the_scheme_reads_an_encrypted_human_key_with_its_passphrase() -> None:
     secrets = {"k": _pem(AGENT), "h": _openssh(HUMAN, b"pw"), "p": "pw", "bad": "no"}
     with bound_secrets(secrets):
         wire = _scheme(human_key=SecretRef(name="h"), human_key_passphrase=SecretRef(name="p")).seal(b"x", TO, NOW)
-        assert open_seal(wire, [did_of(AGENT)], "", NOW, SeenNonces())[2] == HUMAN_DID
+        assert open_seal(wire, "", NOW, SeenNonces())[2] == HUMAN_DID
         for extra in ({}, {"human_key_passphrase": SecretRef(name="bad")}):
             with pytest.raises(IdentityError) as refused:
                 _scheme(human_key=SecretRef(name="h"), **extra).seal(b"x", TO, NOW)
@@ -184,7 +176,7 @@ def test_a_given_binding_is_attached_as_it_is_and_wins_over_the_key() -> None:
     secrets = {"k": _pem(AGENT), "c": RUST_CERT.decode() + "\n", "h": _openssh(OTHER)}
     with bound_secrets(secrets):
         wire = _scheme(binding=SecretRef(name="c"), human_key=SecretRef(name="h")).seal(b"hi", TO, RUST_AT)
-        assert open_seal(wire, [did_of(AGENT)], "", RUST_AT, SeenNonces())[2] == HUMAN_DID
+        assert open_seal(wire, "", RUST_AT, SeenNonces())[2] == HUMAN_DID
 
 
 def test_a_given_binding_must_name_this_agent_and_be_current() -> None:
@@ -200,12 +192,7 @@ def test_without_a_binding_the_seal_is_unchanged() -> None:
     with bound_secrets({"k": _pem(AGENT)}):
         wire = _scheme().seal(b"hi", TO, NOW)
     assert b"POLIS-AGENT-BINDING" not in wire
-    assert open_seal(wire, [did_of(AGENT)], "", NOW, SeenNonces()) == (did_of(AGENT), b"hi", "")
-
-
-def test_a_human_that_is_not_a_did_key_is_refused_at_build_time() -> None:
-    with bound_secrets({"k": _pem(AGENT)}), pytest.raises(IdentityError):
-        _scheme(humans=["did:web:example.com"])
+    assert open_seal(wire, "", NOW, SeenNonces()) == (did_of(AGENT), b"hi", "")
 
 
 def test_a_key_that_is_not_an_ed25519_openssh_key_is_refused() -> None:

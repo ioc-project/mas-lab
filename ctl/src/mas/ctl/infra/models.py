@@ -117,6 +117,7 @@ class InfraManifest:
     stacks: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     identities: dict[str, dict[str, Any]] = field(default_factory=dict)
     sandboxes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    authorizations: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: Path | str) -> InfraManifest:
@@ -167,6 +168,9 @@ class InfraManifest:
             for row in (spec.get("identities") or [])
             if isinstance(row, dict) and row.get("id")
         }
+        policies = [row for row in (spec.get("policies") or []) if isinstance(row, dict) and row.get("id")]
+        if len({str(row["id"]) for row in policies}) != len(policies):
+            raise ValueError(f"{name or kind}: a policy id is declared twice")
         return cls(
             name=name,
             kind=kind,
@@ -194,6 +198,7 @@ class InfraManifest:
             stacks=stacks,
             identities=identities,
             sandboxes=sandboxes,
+            authorizations={str(row["id"]): dict(row) for row in policies},
         )
 
     def to_document(self) -> dict[str, Any]:
@@ -238,6 +243,8 @@ class InfraManifest:
             spec["identities"] = [dict(row) for row in self.identities.values()]
         if self.kind == "Sandbox" and self.sandboxes:
             spec = dict(next(iter(self.sandboxes.values())))
+        if self.authorizations:
+            spec["policies"] = [dict(row) for row in self.authorizations.values()]
         return {
             "apiVersion": "infra/v1",
             "kind": self.kind or "InfraBundle",

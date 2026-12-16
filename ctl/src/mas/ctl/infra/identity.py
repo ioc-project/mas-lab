@@ -50,7 +50,7 @@ def _is_identity_step(step: Any, *, chain: bool) -> bool:
     return layer_id(step) == LAYER
 
 
-def _walk(
+def walk_steps(
     resolved: ResolvedInfra, fn: Callable[[str, str, dict[str, Any], bool], Any], *, definitions: bool = False
 ) -> ResolvedInfra:
     """``resolved`` with ``fn(where, agent, step, chain)`` in place of every step of every pipeline and chain.
@@ -109,7 +109,7 @@ def iter_uses(resolved: ResolvedInfra) -> Iterator[Use]:
             found.append(Use(where, agent, str(params.get("identity") or ""), step))
         return step
 
-    _walk(resolved, visit)
+    walk_steps(resolved, visit)
     return iter(found)
 
 
@@ -166,7 +166,7 @@ def inline_identities(resolved: ResolvedInfra | None) -> ResolvedInfra | None:
             filled["agent_id"] = agent
         return {**step, "params": filled}
 
-    return dataclasses.replace(_walk(resolved, fill, definitions=True), identity_scope=scope)
+    return dataclasses.replace(walk_steps(resolved, fill, definitions=True), identity_scope=scope)
 
 
 def _in_stacks(resolved: ResolvedInfra) -> bool:

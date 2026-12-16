@@ -46,6 +46,7 @@ types:
   - secret_store
   - secret_generator
   - identity_scheme
+  - authorizer
   - topology
   - comm_pattern
   - send_api
@@ -1169,6 +1170,46 @@ plugins:
     module: mas.library.standard.plugins.identity.none
     class: NoIdentity
     description: The explicit "no identity" scheme; presents nothing, verifies everyone as anonymous.
+  - type: authorizer
+    name: static
+    urn: mas.authorizer.static
+    module: mas.library.standard.plugins.authorize.providers
+    class: Static
+    description: A list of allowed subjects (`allow`) and of allowed humans (`humans`, read from the verified `human` claim).
+    shortcuts:
+      - static
+  - type: authorizer
+    name: any-authenticated
+    urn: mas.authorizer.any_authenticated
+    module: mas.library.standard.plugins.authorize.providers
+    class: AnyAuthenticated
+    description: Every caller the identity scheme verified; the explicit way to say anyone with a valid key.
+    shortcuts:
+      - any-authenticated
+  - type: authorizer
+    name: team
+    urn: mas.authorizer.team
+    module: mas.library.standard.plugins.authorize.providers
+    class: Team
+    description: The members of a team kept in an external source the host provides, read at every decision.
+    shortcuts:
+      - team
+  - type: authorizer
+    name: all
+    urn: mas.authorizer.all
+    module: mas.library.standard.plugins.authorize.providers
+    class: AllOf
+    description: Every named policy allows.
+    shortcuts:
+      - all
+  - type: authorizer
+    name: any
+    urn: mas.authorizer.any
+    module: mas.library.standard.plugins.authorize.providers
+    class: AnyOf
+    description: At least one named policy allows.
+    shortcuts:
+      - any
   - type: layer
     name: identity
     urn: mas.layer.identity

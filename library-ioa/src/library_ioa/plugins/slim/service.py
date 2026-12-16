@@ -5,11 +5,12 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from mas._dist import extra_hint
+from mas.library.standard.lib import authorize as policies
 from mas.library.standard.lib.comm.names import parse_name
 from mas.library.standard.lib.identity.contract import IdentityError
 from mas.library.standard.plugins.identity.layer import lookup_scheme
@@ -34,6 +35,7 @@ PARAMS = frozenset(
         "max_message_size",
         "scheme",
         "scheme_params",
+        "authorize",
         "tls_ca",
         "tls_cert",
         "tls_key",
@@ -75,7 +77,9 @@ class SlimService:
 
     ``auth_mode`` ``scheme`` takes the identity of every app from an identity scheme
     (``scheme``, ``scheme_params``) that implements ``SlimIdentity``, instead of
-    the shared secret.
+    the shared secret. ``authorize`` (the policy the host inlines from the row's ``authorize: <id>``) says who may
+    connect: a policy that is a finite list of subjects admits those, any other policy admits every caller the
+    scheme verified and leaves the decision to the message-level check. ``services`` are the handles a policy reads.
     """
 
     def __init__(
@@ -91,6 +95,8 @@ class SlimService:
         max_message_size: int | None = None,
         scheme: str = "",
         scheme_params: Mapping[str, Any] | None = None,
+        authorize: Mapping[str, Any] | None = None,
+        services: Mapping[str, Any] | None = None,
         tls_ca: str = "",
         tls_cert: str = "",
         tls_key: str = "",
@@ -102,13 +108,23 @@ class SlimService:
         if self.auth_mode not in AUTH_MODES:
             raise AgentCommError(f"SLIM layer auth_mode must be one of {', '.join(AUTH_MODES)}")
         self.scheme: Any = None
+        self.authorizer: policies.Authorizer | None = None
         self._secret_ref: SecretRef | None = None
         self._secret_literal = ""
         if self.auth_mode == "scheme":
             if secret:
                 raise AgentCommError("SLIM layer auth_mode scheme takes scheme and scheme_params, not secret")
             self.scheme = _build_scheme(scheme, scheme_params)
+            if authorize is not None:
+                try:
+                    self.authorizer = policies.build(authorize, services=services)
+                except policies.AuthorizeError as exc:
+                    raise AgentCommError(
+                        "SLIM layer: the authorize policy table cannot be built (see the cause)"
+                    ) from exc
         else:
+            if authorize is not None:
+                raise AgentCommError("SLIM layer authorize needs auth_mode scheme")
             if scheme or scheme_params:
                 raise AgentCommError("SLIM layer scheme and scheme_params need auth_mode scheme")
             if is_ref(secret):
@@ -163,12 +179,31 @@ class SlimService:
             return require_secret(value)
         return require_secret(self._secret_literal)
 
+    def admit(self) -> Callable[[str], bool] | None:
+        """Whether a verified peer may connect, from the policy; ``None`` when the link has no policy.
+
+        A policy that lists its subjects admits those; one that does not admits every caller the scheme verified (the
+        per-message check decides). A policy that fails to answer admits nobody.
+        """
+        policy = self.authorizer
+        if policy is None:
+            return None
+
+        def admit(subject: str) -> bool:
+            try:
+                allowed = policy.subjects()
+            except Exception:
+                return False
+            return allowed is None or subject in allowed
+
+        return admit
+
     async def create_app(self, sb: Any, service: Any, name: Any) -> Any:
         """The app of ``name`` on ``service``, authenticated by this service's mode. The secret is revealed in a
         thread: a secret store may run a program, and the loop is shared by every agent."""
         if self.scheme is None:
             return service.create_app_with_secret(name, await asyncio.to_thread(self.reveal_secret))
-        provider, verifier = await asyncio.to_thread(self.scheme.slim_identity)
+        provider, verifier = await asyncio.to_thread(self.scheme.slim_identity, self.admit())
         return await service.create_app_with_custom_identity_async(name, provider, verifier, sb.Direction.BIDIRECTIONAL)
 
     def __repr__(self) -> str:
@@ -183,7 +218,7 @@ class SlimService:
                 if not hasattr(sb, "IdentityProvider"):
                     raise AgentCommError(f"SLIM layer auth_mode scheme {_did_key_hint()}")
                 try:
-                    self.scheme.slim_identity()
+                    self.scheme.slim_identity(self.admit())
                 except IdentityError as exc:  # a key that cannot sign stops the start, not the first app
                     raise AgentCommError(f"SLIM layer: the identity scheme gives no identity ({_why(exc)})") from exc
                 except Exception as exc:

@@ -18,7 +18,7 @@ reference page is ``docs/references/identity.md``.
 from __future__ import annotations
 
 from abc import abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, ClassVar, Literal, NotRequired, Protocol, TypedDict
 
 #: The version of this contract. ``/0`` is provisional: it may change before the first release.
@@ -388,6 +388,10 @@ class Verified(TypedDict):
     * ``credential_keys`` (optional): the NAMES of the headers and ``meta`` keys that carried the credential, so a host
       can build ``Delegation.parent_evidence`` from exactly those. Never values. Absent or empty means the credential
       cannot be re-delegated.
+    * ``commit`` (optional): a callable the host calls once, after it accepted the caller (the authorization policy
+      allowed it), for a scheme that keeps one-time state (a seen-nonce cache). Until then a verification writes
+      nothing, so a caller the host refuses costs the scheme no memory. It raises :class:`IdentityError` when the
+      state cannot be kept (a replay); the host then refuses the caller. A host that does not call it keeps no state.
     """
 
     subject: str
@@ -397,6 +401,7 @@ class Verified(TypedDict):
     actors: NotRequired[list[str]]
     grant: NotRequired[Grant]
     credential_keys: NotRequired[list[str]]
+    commit: NotRequired[Callable[[], None]]
 
 
 class PublicView(TypedDict, total=False):
@@ -513,11 +518,17 @@ class Verifier(Protocol):
     ``ADVISORY_CHALLENGE = True`` and may raise :class:`ChallengeRequired` with a static hint and no ``nonce``. Such a
     challenge is advice: it is not answered through a handshake and it claims no single use. A verifier that leaves
     it ``False`` raises only nonce-bound challenges: single use, bound to the audience, answered once.
+
+    A verifier that proves who a caller is and nothing more, because any holder of a key can show a credential (a
+    ``did:key`` names itself), sets ``ADMITS_ANY_HOLDER = True``. Whether that caller may talk to this server is an
+    authorization policy (:mod:`mas.library.standard.lib.authorize`); the identity layer will not serve such a scheme
+    without one.
     """
 
     ANONYMOUS_OK: ClassVar[bool] = False
     RETURNS_PAYLOAD: ClassVar[bool] = False
     ADVISORY_CHALLENGE: ClassVar[bool] = False
+    ADMITS_ANY_HOLDER: ClassVar[bool] = False
 
     @abstractmethod
     async def verify(self, inbound: Inbound) -> Verified: ...

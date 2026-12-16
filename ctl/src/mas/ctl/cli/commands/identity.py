@@ -142,6 +142,11 @@ def identity_list(manifest, infra_refs, overrides, middleware_refs, controls, fl
         for row in payload["identities"]
     ] or ["(no Identity rows)"]
     lines += [f"agent {agent}: {', '.join(records)}" for agent, records in payload["agents"].items()]
+    lines += [
+        f"policy {row['id']}  provider={row['provider']}  used by: "
+        + (", ".join(sorted({u["agent"] for u in row["used_by"]})) or "(nobody)")
+        for row in payload["policies"]
+    ]
     _emit(payload, as_json, lines)
 
 

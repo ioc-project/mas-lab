@@ -150,9 +150,9 @@ mas-ctl run-mas docs/tutorials/07-slim-link/mas.yaml --trace \
 
 ```text
 agents
-  triage  local-group  acme/lab/desk/triage
-  billing  local-group  acme/lab/desk/billing
-  outage  local-group  acme/lab/desk/outage
+  triage  desk-group (local-group)  acme/lab/desk/triage
+  billing  desk-group (local-group)  acme/lab/desk/billing
+  outage  desk-group (local-group)  acme/lab/desk/outage
 ```
 
 Same answer, same trace. Every agent now has a name. That name is the contract
@@ -267,9 +267,9 @@ mas-ctl infra resolved docs/tutorials/07-slim-link/mas.yaml \
 
 ```text
 agents
-  triage  slim  acme/lab/desk/triage
-  billing  slim
-  outage  slim
+  triage  desk-node (slim)  acme/lab/desk/triage
+  billing  desk-node (slim)
+  outage  desk-node (slim)
 ```
 
 In a first terminal, the billing team starts the specialists. `specialists.yaml` is
@@ -454,9 +454,9 @@ mas-ctl infra resolved docs/tutorials/07-slim-link/mas.yaml \
 
 ```text
 agents
-  triage  slim  acme/lab/desk/triage, acme/lab/desk-a2a/triage
-  billing  slim, a2a-rpc  acme/lab/desk-a2a/billing
-  outage  slim  acme/lab/desk/outage
+  triage  desk-node (slim)  acme/lab/desk/triage, acme/lab/desk-a2a/triage
+  billing  desk-node-a2a (slim) → desk-a2a (a2a-rpc)  acme/lab/desk-a2a/billing
+  outage  desk-node (slim)  acme/lab/desk/outage
 ```
 
 A send from `triage` to `billing` leaves as an A2A request; a send to `outage`

@@ -4,7 +4,8 @@
 
 The token is the one the AGNTCY agentbridge reads: header ``{alg: EdDSA, typ: JWT, kid: did}``, claims ``iss`` =
 ``sub`` = the agent's ``did:key``, ``aud`` = the string ``polis-slim-did-jwt/v1``, ``iat`` = ``nbf``, ``exp`` = ``iat``
-+ 300 s, and ``pubkey`` = base64 of the app's session signature public key. The verifier admits only member dids.
++ 300 s, and ``pubkey`` = base64 of the app's session signature public key. The verifier admits the dids the
+check it is given accepts.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import base64
 import json
 import threading
 import time
+from collections.abc import Callable
 
 import slim_bindings as sb
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -77,17 +79,19 @@ class DidProvider(sb.IdentityProvider):
 
 
 class DidVerifier(sb.IdentityVerifier):
-    """Admits the members' tokens and recovers the peer's session signing key from ``pubkey``."""
+    """Admits the tokens of the dids ``admit`` accepts and recovers the peer's session signing key from ``pubkey``."""
 
-    def __init__(self, members: frozenset[str]) -> None:
-        self._members = members
+    def __init__(self, admit: Callable[[str], bool]) -> None:
+        self._admit = admit
 
     async def initialize(self) -> None:
         pass
 
     def _check(self, token: str) -> tuple[str, bytes, dict]:
         try:
-            did, claims = check_did_jwt(token, self._members, time.time(), AUDIENCE, MAX_LIFETIME)
+            did, claims = check_did_jwt(token, time.time(), AUDIENCE, MAX_LIFETIME)
+            if not self._admit(did):
+                raise IdentityError("refused", "not_admitted")
             pubkey = base64.b64decode(claims["pubkey"], validate=True)
         except IdentityError as exc:
             raise sb.IdentityCallbackError.Failed(f"DID-JWT rejected: {exc.reason or exc.code}") from None

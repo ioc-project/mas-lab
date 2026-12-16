@@ -60,7 +60,7 @@ sections:
           mas-ctl infra resolved docs/tutorials/07-slim-link/mas.yaml --flavour docs/tutorials/07-slim-link/flavours/in-process.yaml --infra-ref "$PWD/docs/tutorials/07-slim-link/infra/in-process.yaml"
         allowed_modes: [offline]
         expected_exit_code: 0
-        expected_output: "billing  local-group  acme/lab/desk/billing"
+        expected_output: "billing  desk-group (local-group)  acme/lab/desk/billing"
       - type: command
         title: "Run the desk on the in-process chain"
         command: >-
@@ -79,7 +79,7 @@ sections:
           mas-ctl infra resolved docs/tutorials/07-slim-link/mas.yaml --flavour docs/tutorials/07-slim-link/flavours/slim.yaml --infra-ref "$PWD/docs/tutorials/07-slim-link/infra/slim-node.yaml"
         allowed_modes: [offline]
         expected_exit_code: 0
-        expected_output: "billing  slim  acme/lab/desk/billing"
+        expected_output: "billing  desk-node (slim)  acme/lab/desk/billing"
       - type: command
         title: "Run the desk through the node"
         command: >-
@@ -98,7 +98,7 @@ sections:
           mas-ctl infra resolved docs/tutorials/07-slim-link/mas.yaml --flavour docs/tutorials/07-slim-link/flavours/front-desk.yaml --infra-ref "$PWD/docs/tutorials/07-slim-link/infra/slim-node.yaml"
         allowed_modes: [offline]
         expected_exit_code: 0
-        expected_output: "triage  slim  acme/lab/desk/triage"
+        expected_output: "triage  desk-node (slim)  acme/lab/desk/triage"
 
   - id: mixed
     title: "Mix transports"
@@ -116,14 +116,14 @@ sections:
           mas-ctl infra resolved docs/tutorials/07-slim-link/mas.yaml --flavour docs/tutorials/07-slim-link/flavours/a2a-over-slim.yaml --infra-ref "$PWD/docs/tutorials/07-slim-link/infra/slim-node.yaml"
         allowed_modes: [offline]
         expected_exit_code: 0
-        expected_output: "billing  slim, a2a-rpc  acme/lab/desk/billing"
+        expected_output: "billing  desk-node (slim) → desk-a2a (a2a-rpc)  acme/lab/desk/billing"
       - type: command
         title: "Billing alone on its own A2A chain"
         command: >-
           mas-ctl infra resolved docs/tutorials/07-slim-link/mas.yaml --flavour docs/tutorials/07-slim-link/flavours/billing-over-a2a.yaml --infra-ref "$PWD/docs/tutorials/07-slim-link/infra/slim-node.yaml"
         allowed_modes: [offline]
         expected_exit_code: 0
-        expected_output: "billing  slim, a2a-rpc  acme/lab/desk-a2a/billing"
+        expected_output: "billing  desk-node-a2a (slim) → desk-a2a (a2a-rpc)  acme/lab/desk-a2a/billing"
       - type: command
         title: "One hub row for many agents, with a url override for outage"
         command: >-

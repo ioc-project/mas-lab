@@ -295,7 +295,7 @@ def check_evidence(
 
 def check_verified(verified: Any) -> Verified:
     """A ``Verified`` needs a non-empty subject, a claims mapping and a known source; ``payload``, ``actors``,
-    ``grant`` and ``credential_keys`` are optional and checked. A key outside the contract is refused."""
+    ``grant``, ``credential_keys`` and ``commit`` are optional and checked. A key outside the contract is refused."""
     if not isinstance(verified, Mapping):
         raise invalid("verified_not_mapping")
     for key in verified:
@@ -322,6 +322,10 @@ def check_verified(verified: Any) -> Verified:
         out["grant"] = check_grant(verified["grant"])
     if "credential_keys" in verified:
         out["credential_keys"] = check_credential_keys(verified["credential_keys"])
+    if "commit" in verified:
+        if not callable(verified["commit"]):
+            raise invalid("verified_commit_bad")
+        out["commit"] = verified["commit"]
     return out
 
 

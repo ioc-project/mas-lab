@@ -37,8 +37,7 @@ def _pem(key: Ed25519PrivateKey) -> str:
 
 
 ME, OTHER, STRANGER = (Ed25519PrivateKey.generate() for _ in range(3))
-MEMBERS = [did_of(ME), did_of(OTHER)]
-PARAMS: dict[str, Any] = {"key": SecretRef(name="me"), "members": MEMBERS, "audience": AUD}
+PARAMS: dict[str, Any] = {"key": SecretRef(name="me"), "audience": AUD}
 
 
 def _scheme(key: Ed25519PrivateKey = ME, **extra: Any) -> AgentBridge:
@@ -83,7 +82,7 @@ class TestAgentBridgeConformance(SchemeConformance):
 
     def message_inbound(self, scheme: IdentityScheme) -> Inbound:
         with bound_secrets({"o": _pem(OTHER)}):
-            sender = AgentBridge.from_spec({**HOUR, "key": SecretRef(name="o"), "members": [did_of(ME)]})
+            sender = AgentBridge.from_spec({**HOUR, "key": SecretRef(name="o")})
             text = sender.seal(b"hello", did_of(ME), MOCK_NOW).decode()
         return Inbound(direction="request", payload=text, audience={"protocol": "a2a", "target": AUD})
 
@@ -112,17 +111,16 @@ def test_the_token_has_the_claims_of_a_did_jwt() -> None:
     }  # fmt: skip
 
 
-def test_a_member_verifies_and_is_named_by_its_did() -> None:
-    assert _verify(_show(OTHER))["subject"] == did_of(OTHER)
+def test_any_valid_key_verifies_and_is_named_by_its_did() -> None:
+    for key in (OTHER, STRANGER):
+        assert _verify(_show(key))["subject"] == did_of(key)
 
 
-def test_a_valid_key_that_is_not_a_member_is_refused() -> None:
-    with pytest.raises(IdentityError) as refused:
-        _verify(_show(STRANGER))
-    assert refused.value.reason == "bad_token"
+def test_the_scheme_says_it_admits_any_holder_so_the_host_asks_for_a_policy() -> None:
+    assert AgentBridge.ADMITS_ANY_HOLDER is True
 
 
-def test_a_member_did_signed_by_another_key_is_refused() -> None:
+def test_a_did_signed_by_another_key_is_refused() -> None:
     forged = _show(STRANGER)["headers"]["authorization"].split()[1].split(".")
     head = base64.urlsafe_b64encode(json.dumps({"alg": "EdDSA", "kid": did_of(ME)}).encode()).rstrip(b"=").decode()
     with pytest.raises(IdentityError):
@@ -144,9 +142,11 @@ def test_a_token_for_another_audience_or_past_its_expiry_is_refused() -> None:
     assert expired.value.code == "expired"
 
 
-def test_a_member_that_is_not_a_did_key_is_refused_at_build_time() -> None:
-    with pytest.raises(IdentityError):
-        AgentBridge.from_spec({**PARAMS, "members": ["did:web:example.com"]})
+def test_the_members_and_humans_params_are_gone_and_are_refused_not_ignored() -> None:
+    for gone in ({"members": [did_of(ME)]}, {"humans": [did_of(ME)]}):
+        with pytest.raises(IdentityError) as refused:
+            AgentBridge.from_spec({**PARAMS, **gone})
+        assert str(refused.value) == "invalid:params"
 
 
 # A message sealed and signed by the AGNTCY agentbridge (`seal_and_sign`) with the key of bytes 0..31.
@@ -161,41 +161,39 @@ RUST_AT = 1797327370.0
 RECEIVER = Ed25519PrivateKey.from_private_bytes(bytes(range(32, 64)))
 
 
-def _opener(*members: str) -> AgentBridge:
-    return AgentBridge.from_spec({"key": SecretRef(name="k"), "members": list(members)})
+def _opener() -> AgentBridge:
+    return AgentBridge.from_spec({"key": SecretRef(name="k")})
 
 
 def test_a_message_sealed_by_the_rust_crate_opens() -> None:
     sender = did_of(RUST_KEY)
     with bound_secrets({"k": _pem(RECEIVER)}):
-        assert _opener(sender).open_seal(RUST_ENVELOPE, RUST_AT) == (sender, b"task: hello", "")
+        assert _opener().open_seal(RUST_ENVELOPE, RUST_AT) == (sender, b"task: hello", "")
 
 
-def test_a_replayed_stale_or_unlisted_seal_is_refused() -> None:
-    sender = did_of(RUST_KEY)
+def test_a_replayed_or_stale_seal_is_refused() -> None:
     with bound_secrets({"k": _pem(RECEIVER)}):
-        first = _opener(sender)
+        first = _opener()
         first.open_seal(RUST_ENVELOPE, RUST_AT)
-        for scheme, at in ((first, RUST_AT), (_opener(sender), RUST_AT + 301), (_opener(did_of(ME)), RUST_AT)):
+        for scheme, at in ((first, RUST_AT), (_opener(), RUST_AT + 301)):
             with pytest.raises(ValueError):
                 scheme.open_seal(RUST_ENVELOPE, at)
 
 
 def test_a_forged_or_misaddressed_seal_is_refused() -> None:
-    sender = did_of(RUST_KEY)
     forged = RUST_ENVELOPE.replace(b"dGFzazogaGVsbG8=", b"dGFzazogaGVsbG9=")
     with bound_secrets({"k": _pem(RECEIVER)}):
         with pytest.raises(ValueError, match="forged"):
-            _opener(sender).open_seal(forged, RUST_AT)
+            _opener().open_seal(forged, RUST_AT)
     with bound_secrets({"k": _pem(RUST_KEY)}):  # the seal names the other key
         with pytest.raises(ValueError, match="another agent"):
-            _opener(sender).open_seal(RUST_ENVELOPE, RUST_AT)
+            _opener().open_seal(RUST_ENVELOPE, RUST_AT)
 
 
 def test_a_sealed_message_round_trips_between_two_schemes() -> None:
     with bound_secrets({"a": _pem(ME), "b": _pem(RUST_KEY)}):
-        a = AgentBridge.from_spec({"key": SecretRef(name="a"), "members": [did_of(RUST_KEY)]})
-        b = AgentBridge.from_spec({"key": SecretRef(name="b"), "members": [did_of(ME)]})
+        a = AgentBridge.from_spec({"key": SecretRef(name="a")})
+        b = AgentBridge.from_spec({"key": SecretRef(name="b")})
         wire = a.seal(b"hi", did_of(RUST_KEY), 1000.0)
         assert looks_like_proof(wire)
         assert b.open_seal(wire, 1010.0) == (did_of(ME), b"hi", "")
@@ -212,9 +210,7 @@ def test_the_key_is_also_a_base64_seed() -> None:
 
 def _sealed_inbound(sender: Ed25519PrivateKey, body: bytes = b"task: hello", **extra: Any) -> Inbound:
     with bound_secrets({"s": _pem(sender)}):
-        wire = AgentBridge.from_spec({"key": SecretRef(name="s"), "members": [did_of(ME)]}).seal(
-            body, did_of(ME), MOCK_NOW
-        )
+        wire = AgentBridge.from_spec({"key": SecretRef(name="s")}).seal(body, did_of(ME), MOCK_NOW)
     return Inbound(
         direction="request",
         payload=wire.decode(),
@@ -231,10 +227,10 @@ def test_verify_opens_a_sealed_message_and_returns_the_task_without_the_envelope
     assert verified["payload"] == "task: hello"
 
 
-def test_verify_refuses_a_sealed_message_from_a_key_that_is_not_a_member() -> None:
+def test_verify_opens_a_sealed_message_from_any_key_and_names_it() -> None:
+    """Who may call is for a policy: the scheme says whose key signed the envelope."""
     with bound_secrets({"k": _pem(ME)}):
-        with pytest.raises(IdentityError):
-            _verify(_sealed_inbound(STRANGER))
+        assert _verify(_sealed_inbound(STRANGER))["subject"] == did_of(STRANGER)
 
 
 def test_verify_refuses_plain_text_with_no_credential() -> None:
@@ -269,7 +265,7 @@ def _bearer_with_payload() -> Inbound:
 def test_a_bearer_with_any_payload_is_refused_when_a_seal_is_required_and_taken_otherwise() -> None:
     inbound = _bearer_with_payload()
     assert _verify(inbound)["subject"] == did_of(OTHER)  # a plain scheme takes a bearer: it is not bound to the body
-    for extra in ({"require_seal": True}, {"seal_to": did_of(OTHER)}, {"humans": [did_of(STRANGER)]}):
+    for extra in ({"require_seal": True}, {"seal_to": did_of(OTHER)}):
         with pytest.raises(IdentityError) as refused:
             _verify(inbound, **extra)
         assert refused.value.reason == "seal_required", extra
@@ -353,15 +349,70 @@ def test_a_scheme_whose_replay_cache_is_full_refuses_a_new_seal() -> None:
     with bound_secrets({"k": _pem(ME)}):
         scheme = _scheme()
         scheme._seen = SeenNonces(limit=1)
-        assert asyncio.run(scheme.verify(_envelope(OTHER, _sealed(jti="1"))))
+        asyncio.run(scheme.verify(_envelope(OTHER, _sealed(jti="1"))))["commit"]()  # type: ignore[typeddict-item]
         with pytest.raises(IdentityError):
             asyncio.run(scheme.verify(_envelope(OTHER, _sealed(jti="2"))))
 
 
-def test_a_human_is_a_verified_claim_only_when_the_verifier_lists_its_humans() -> None:
+def test_a_verified_binding_is_the_human_claim_and_no_binding_is_none() -> None:
+    """Whether that human is trusted is for a policy; the scheme only reports who vouches for the sender."""
     human = Ed25519PrivateKey.generate()
     cert = issue_binding(human, did_of(OTHER), "agent", int(MOCK_NOW) + 300)
-    inbound = _envelope(OTHER, _sealed(body=base64.b64encode(cert + b"\nhi").decode()))
+    bound = _envelope(OTHER, _sealed(body=base64.b64encode(cert + b"\nhi").decode()))
     with bound_secrets({"k": _pem(ME)}):
-        assert "human" not in _verify(inbound)["claims"]  # anyone can bind a throwaway key to any human
-        assert _verify(inbound, humans=[did_of(human)])["claims"]["human"] == did_of(human)
+        assert _verify(bound)["claims"] == {"did": did_of(OTHER), "human": did_of(human)}
+        assert _verify(_envelope(OTHER, _sealed(jti="k")))["claims"] == {"did": did_of(OTHER)}
+
+
+# --- the nonce is spent only for a sender the policy accepted ----------------------------------------------------
+
+
+async def _host(scheme: AgentBridge, inbound: Inbound, allow: set[str]) -> str:
+    """What the identity layer does: verify, ask the policy, and only then commit."""
+    verified = await scheme.verify(inbound)
+    if verified["subject"] not in allow:
+        return "denied"
+    verified["commit"]()  # type: ignore[typeddict-item]
+    return "ok"
+
+
+def _host_run(scheme: AgentBridge, inbound: Inbound, allow: set[str]) -> str:
+    return asyncio.run(_host(scheme, inbound, allow))
+
+
+def test_a_valid_seal_from_an_unlisted_key_leaves_the_replay_cache_empty() -> None:
+    with bound_secrets({"k": _pem(ME)}):
+        scheme = _scheme()
+        for _ in range(3):
+            assert _host_run(scheme, _sealed_inbound(OTHER), {did_of(STRANGER)}) == "denied"
+        assert len(scheme._seen) == 0
+
+
+def test_an_accepted_seal_is_recorded_and_its_replay_is_refused() -> None:
+    with bound_secrets({"k": _pem(ME)}):
+        scheme = _scheme()
+        inbound = _sealed_inbound(OTHER)
+        assert _host_run(scheme, inbound, {did_of(OTHER)}) == "ok"
+        assert len(scheme._seen) == 1
+        with pytest.raises(IdentityError):
+            _host_run(scheme, inbound, {did_of(OTHER)})  # the nonce is known: refused before the policy
+
+
+def test_two_calls_of_one_seal_that_race_past_verify_spend_it_once() -> None:
+    with bound_secrets({"k": _pem(ME)}):
+        scheme = _scheme()
+        inbound = _sealed_inbound(OTHER)
+        first, second = (asyncio.run(scheme.verify(inbound)) for _ in range(2))
+        first["commit"]()  # type: ignore[typeddict-item]
+        with pytest.raises(IdentityError):
+            second["commit"]()  # type: ignore[typeddict-item]
+
+
+def test_a_flood_of_unlisted_seals_does_not_make_a_listed_seal_fail() -> None:
+    with bound_secrets({"k": _pem(ME)}):
+        scheme = _scheme()
+        scheme._seen = SeenNonces(limit=5)
+        for i in range(20):
+            flood = _sealed_inbound(Ed25519PrivateKey.generate(), f"m{i}".encode())
+            assert _host_run(scheme, flood, {did_of(OTHER)}) == "denied"
+        assert _host_run(scheme, _sealed_inbound(OTHER), {did_of(OTHER)}) == "ok"

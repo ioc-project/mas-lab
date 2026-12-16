@@ -187,6 +187,7 @@ How steps land there:
 | `Stack` | Named layers a Flavour `bind.llm` / `bind.tools` (or `bind.agents.<id>.llm` / `.tools`) can pick (`{stack: NAME}`), bottom first | `layers[]` |
 | `Identity` | Named identity records: a scheme and its params. A layer of the `identity` kind names a record. See [Identity](#identity) | `identities[]` |
 | `Sandbox` | Where an agent's tool bodies run and what they may touch: an `execute_sandbox` plugin, its root and options, or a policy file in a standard format. A Flavour's `bind.sandbox` links agents to it. See [Choose or write a sandbox](sandbox.md) | `plugin`, `root`, `params`, `policy` |
+| `Authorization` | Named policies: who may call, apart from who they are. A chain row names one with `authorize`. See [Authorization](../references/authorization.md) | `policies[]` |
 | `Infrastructure` | Legacy alias of `LLMProxy` | as `LLMProxy` |
 
 ### Identity
@@ -219,6 +220,24 @@ Where the layer sits:
 `mas-ctl identity list | check | describe` read the records as a session would ([mas-ctl](../cli/mas-ctl.md#identity)).
 A record whose secret cannot be read stops the start with one `identity.startup` event (`refused:missing_secret`) and no
 value. See [Identity](../references/identity.md) and [Tutorial 16](../tutorials/16-identity/README.md).
+
+### Authorization
+
+An `Authorization` document holds **policies**: an `id`, a `provider` (an installed `authorizer` plugin) and its
+`params`. A layer row (a SLIM or `identity` row of a chain, or an `identity` step) names one with `authorize: <id>`;
+the bind step refuses an id no row declares and lists the ids it knows. See
+[Authorization](../references/authorization.md).
+
+```yaml
+apiVersion: infra/v1
+kind: Authorization
+metadata: {name: who-may-call}
+spec:
+  policies:
+    - id: team
+      provider: static
+      params: {allow: [did:key:z6Mk...]}
+```
 
 ### Not used yet
 

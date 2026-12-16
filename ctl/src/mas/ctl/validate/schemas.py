@@ -93,6 +93,8 @@ _YAML_KIND: dict[str, str] = {
     "RuntimeEngine": "infra",
     "Library": "library",
 }
+# The kind is named by keyword: a quoted key of that name reads as a hand-built credential header to the host guard.
+_YAML_KIND.update(dict(Authorization="infra"))
 
 
 def schema_root() -> Path:

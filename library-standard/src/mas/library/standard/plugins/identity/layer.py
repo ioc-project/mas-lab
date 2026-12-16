@@ -22,7 +22,16 @@ optional), ``use`` (the wallet identity to present, optional: absent, the wallet
 default: the layers of one agent built from equal parameters share one wallet; ``process``: layers of any agent do, and
 the wallet is held by no agent in particular, so no agent's tools manage it; either way one revocation reaches every
 layer, within one ``holder_scope``), ``holder_scope`` (the token the host stamps once per bind,
-which keeps the wallets of two runs in one process apart; empty outside a host).
+which keeps the wallets of two runs in one process apart; empty outside a host), ``authorize`` (the host inlines the
+policy a row names: ``{policy, policies}``, see :mod:`mas.library.standard.lib.authorize`).
+
+Authorization
+=============
+
+A scheme says who a caller is; a policy says whether that caller may talk to this agent. ``serve`` asks the policy
+after the scheme verified the caller, with its subject and verified claims, and the handler never runs on a denial.
+Every decision is one ``identity.authorize`` event with the policy id and a code. A scheme that proves a key and nothing
+more (``ADMITS_ANY_HOLDER``, a ``did:key``) is not served without a policy; any other scheme keeps its own admission.
 
 Fail closed
 ===========
@@ -38,6 +47,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import threading
 import time
 import uuid
@@ -46,6 +56,7 @@ from collections.abc import Mapping
 from typing import Any, ClassVar
 from urllib.parse import urlsplit
 
+from mas.library.standard.lib import authorize as policies
 from mas.library.standard.lib.identity import holders, observe
 from mas.library.standard.lib.identity.caller import DEFAULT_TIMEOUT, Caller
 from mas.library.standard.lib.identity.contract import (
@@ -63,6 +74,7 @@ from mas.library.standard.lib.identity.contract import (
     PresentRequest,
     Principal,
     RequestView,
+    Verified,
 )
 from mas.library.standard.lib.identity.principal import CapturedPrincipal, bind, current_principal
 from mas.library.standard.lib.identity.refusal import denial
@@ -96,6 +108,7 @@ _CARRY_KEYS = frozenset({"a2a.metadata_key", "a2a.data_key", "http.auth_scheme"}
 _PROTOCOL_BY_KIND = {"tool": "mcp", "llm": "llm"}
 
 MAX_ID = 256
+_CODE = re.compile(r"[a-z][a-z0-9_]{0,31}")  # what a policy may say about a decision: a word, never a value
 MAX_FACT_SCOPES = 64
 #: How long what ``begin`` presented waits for the request that opens the session, and how long a refusal is kept.
 _KEEP_S = 30.0
@@ -322,6 +335,8 @@ class IdentityLayer(Layer):
         timeout: float = DEFAULT_TIMEOUT,
         schemes: Mapping[str, type] | None = None,
         caller: Caller | None = None,
+        authorize: Mapping[str, Any] | None = None,
+        services: Mapping[str, Any] | None = None,
         **unknown: Any,
     ) -> None:
         super().__init__()
@@ -341,6 +356,16 @@ class IdentityLayer(Layer):
         else:
             self._caller = self._build(dict(params or {}), scope, timeout, schemes)
         self._capabilities: frozenset[str] = self._caller.capabilities
+        self._timeout = timeout
+        self._policy = str((authorize or {}).get("policy") or "")
+        self._authorizer: policies.Authorizer | None = None
+        if authorize is not None:
+            if CAP_VERIFY not in self._capabilities:
+                raise AgentCommError(f"identity: authorize needs a scheme that verifies; {self.scheme!r} does not")
+            try:
+                self._authorizer = policies.build(authorize, services=services)
+            except policies.AuthorizeError as exc:
+                raise AgentCommError(f"identity: authorize: {exc}") from None
         # a wallet shared by agents (``process``) belongs to none of them: no agent's model manages it, the gate reads
         # it
         self._unhold = holders.register(
@@ -629,6 +654,12 @@ class IdentityLayer(Layer):
         """Verify the caller before ``handler`` runs; it never runs when verification fails."""
         if CAP_VERIFY not in self._capabilities:
             return handler
+        # a scheme that does not subclass ``Verifier`` has not set the flag
+        if self._authorizer is None and getattr(self._caller.scheme, "ADMITS_ANY_HOLDER", False):
+            raise AgentCommError(
+                f"identity: scheme {self.scheme!r} admits any holder of a valid key; "
+                "name who may call with authorize: <policy> (any-authenticated says anyone)"
+            )
 
         async def verified(envelope: Envelope) -> Any:
             principal, text, owner, credential_keys = await self._verify(envelope)
@@ -696,6 +727,13 @@ class IdentityLayer(Layer):
             raise
         except Exception as exc:
             raise PeerChallenge({}, code=str(exc) if isinstance(exc, IdentityError) else "unavailable") from None
+        await self._authorize(verified)
+        commit = verified.get("commit")
+        if commit is not None:  # the scheme keeps its one-time state only for a caller the policy accepted
+            try:
+                commit()
+            except Exception as exc:
+                raise PeerChallenge({}, code=str(exc) if isinstance(exc, IdentityError) else "unavailable") from None
         principal = Principal(subject=verified["subject"])
         if self.agent_id:
             principal["actor"] = self.agent_id
@@ -709,6 +747,32 @@ class IdentityLayer(Layer):
             owner_key(self.identity, verified),
             list(verified.get("credential_keys") or []),
         )
+
+    async def _authorize(self, verified: Verified) -> None:
+        """Ask the policy about a caller the scheme verified; a denial, a failure and a timeout all refuse."""
+        if self._authorizer is None:
+            return
+        try:
+            decision = await asyncio.wait_for(
+                self._authorizer.decide(verified["subject"], dict(verified["claims"])), self._timeout
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # what the provider says may hold a value: only that it failed is kept
+            decision = policies.Decision(False, "unavailable")
+        code = decision.code if _CODE.fullmatch(decision.code) else ("allowed" if decision.allow else "denied")
+        observe.emit(
+            "identity.authorize",
+            actor=self.agent_id,
+            record=self.identity,
+            scheme=self.scheme,
+            policy=self._policy,
+            operation="message",
+            outcome="ok" if decision.allow else "denied",
+            code=code,
+        )
+        if not decision.allow:
+            raise PeerChallenge({}, code="refused:not_authorized")
 
     def _lower_endpoint(self) -> str:
         return self._lower.endpoint if self._lower is not None else ""
