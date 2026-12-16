@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import pytest
 import slim_node_fake as slim_fake
 from library_ioa.plugins.slim import SlimAgentComm
-from library_ioa.plugins.slim.actor import _SHARED_LOOP, ConnectionActor
+from library_ioa.plugins.slim.actor import _SHARED_LOOP, ConnectionActor, _service_id
 from library_ioa.plugins.slim.bindings import load_slim_bindings
 from library_ioa.plugins.slim.endpoint import (
     assert_endpoint_allowed,
@@ -957,6 +957,16 @@ async def test_an_agent_id_with_an_underscore_joins_the_node() -> None:
     a = desk.link("sre")
     desk.link("risk_assessment")
     assert (await a.asend("risk_assessment", "check")) == "ok:risk_assessment:check"
+
+
+def test_a_connection_label_is_made_of_lowercase_letters_digits_and_dashes() -> None:
+    """The bindings reject capitals and punctuation; no name is rewritten, so names differing in case stay apart."""
+    import re
+
+    labels = {_service_id(n) for n in ("did:key:z6MkAbC", "did:key:z6mkabc", "risk_assessment", "risk.assessment", "")}
+    assert len(labels) == 5
+    assert all(re.fullmatch(r"slim-[0-9a-f]{12}", label) for label in labels)
+    assert _service_id("did:key:z6MkAbC") == _service_id("did:key:z6MkAbC")
 
 
 def test_each_agent_has_its_own_app_name() -> None:

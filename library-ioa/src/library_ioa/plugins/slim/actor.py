@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import hashlib
 import logging
 import threading
 from collections.abc import Coroutine
@@ -75,10 +76,13 @@ def raise_clean(error: AgentCommError) -> NoReturn:
 
 
 def _service_id(name: str) -> str:
-    """The label of a node connection. The SLIM bindings accept only letters, digits and '-' in it (an agent id such
-    as ``risk_assessment`` made them panic), and it is a local label, so any other character becomes '-'."""
-    cleaned = "".join(ch if ch.isascii() and ch.isalnum() or ch == "-" else "-" for ch in str(name)).strip("-")
-    return cleaned or "slim-link"
+    """The label of a node connection: ``slim-`` and 12 hex characters of the name's SHA-256.
+
+    The SLIM bindings accept only lowercase letters, digits and '-' in a label, and an agent name may hold anything (a
+    did:key has capitals and a dot or an underscore panics them). The label is local and never read back, so it is
+    derived from the name by a hash: no character is rewritten, so no two names are folded together by a cleaning rule.
+    """
+    return f"slim-{hashlib.sha256(str(name).encode()).hexdigest()[:12]}"
 
 
 class _SharedLoop:
