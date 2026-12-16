@@ -10,6 +10,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -97,6 +98,29 @@ def test_an_agent_entry_sets_its_own_chain_and_its_usage() -> None:
         "billing": ["connect"],
         "outage": ["connect"],
     }
+
+
+def test_an_agent_input_chain_is_kept_apart_from_its_agent_comm_chain() -> None:
+    resolved = _bind(
+        {
+            "agent_comm": ["desk-node"],
+            "agents": {"triage": {"input": ["desk-node-a2a", "desk-a2a"]}},
+        }
+    )
+    assert [layer["row"] for layer in resolved.agent_input_chains["triage"]] == ["desk-node-a2a", "desk-a2a"]
+    assert [layer["row"] for layer in resolved.agent_chains["triage"]] == ["desk-node"]
+    assert set(resolved.agent_input_chains) == {"triage"}
+    assert "desk-node-a2a" not in resolved.applications
+
+
+def test_an_input_chain_alone_puts_the_agent_on_no_agent_comm_chain() -> None:
+    resolved = _bind({"agents": {"triage": {"input": ["desk-node-a2a", "desk-a2a"]}}})
+    assert "triage" in resolved.agent_input_chains and not resolved.agent_chains
+
+
+def test_an_input_chain_may_not_share_its_bottom_with_the_agent_comm_chain() -> None:
+    with pytest.raises(BindError, match="bottom"):
+        _bind({"agent_comm": ["desk-node"], "agents": {"triage": {"input": ["desk-node", "desk-a2a"]}}})
 
 
 def test_bind_usage_hosts_every_agent_that_omits_its_own() -> None:
@@ -1097,7 +1121,16 @@ def _serve_args(tmp_path: Path, *extra: str, flavour_spec: dict | None = None, a
     ]
 
 
-def test_serve_hosts_an_agent_on_its_chain_until_sigterm_and_tears_down(tmp_path: Path, fake_node) -> None:
+@pytest.mark.parametrize(
+    "bind",
+    [
+        {"agent_comm": ["desk-node"], "usage": "listen"},
+        {"agents": {"billing": {"input": ["desk-node"]}}},  # an input chain needs no usage: listen
+        # the input chain serves the agent although its agent_comm chain is connect-only
+        {"agent_comm": ["desk-node"], "usage": "connect", "agents": {"billing": {"input": ["desk-node-a2a"]}}},
+    ],
+)
+def test_serve_hosts_an_agent_on_its_chain_until_sigterm_and_tears_down(tmp_path: Path, fake_node, bind: dict) -> None:
     import os
     import signal
 
@@ -1116,7 +1149,7 @@ def test_serve_hosts_an_agent_on_its_chain_until_sigterm_and_tears_down(tmp_path
     ):
         timer.start()
         try:
-            result = CliRunner().invoke(serve_agent_cmd, _serve_args(tmp_path))
+            result = CliRunner().invoke(serve_agent_cmd, _serve_args(tmp_path, flavour_spec={"bind": bind}))
             timer.join()
             restored = signal.getsignal(signal.SIGTERM)
         finally:
@@ -1916,3 +1949,112 @@ def test_a2a_plus_grpc_stays_the_a2a_plugin() -> None:
     )
     assert resolved.applications["outage"]["protocol"] == "a2a+grpc"
     assert "outage" not in resolved.agent_chains
+
+
+async def test_only_a_request_on_the_input_chain_is_a_user_turn_whatever_the_sender_put_in_the_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mas.ctl.executor.stacks import INPUT_FIELD, chain_links
+    from mas.library.standard.lib.stack.handle import StackHandle
+    from mas.runtime.boundary.agentcomm.protocol import bound_inbound
+    from mas.runtime.registry import get_registry
+
+    seen: list[Any] = []
+
+    class Host:
+        fallback_session = "s"
+
+        async def aput(self, env: Any, **_kw: Any) -> str:
+            seen.append(env)
+            return "ok"
+
+    turns: list[Any] = []
+    link = StackHandle.link
+
+    def spy(self: StackHandle, agent_id: str, run_turn: Any = None) -> Any:
+        if run_turn is not None:
+            turns.append(run_turn)
+        return link(self, agent_id, run_turn=run_turn)
+
+    monkeypatch.setattr(StackHandle, "link", spy)
+    rows = _rows(**{"desk-in": {"protocol": "local-group", "identity": "acme/lab/in", "usage": _BOTH}})
+    resolved = _bind(
+        {"agent_comm": ["desk-group"], "usage": _BOTH, "agents": {"triage": {"input": ["desk-in"]}}},
+        agents=["triage", "billing"],
+        rows=rows,
+    )
+    handles = ChainHandles()
+    handles.hosts["triage"] = Host()
+    try:
+        chain_links(
+            get_registry(),
+            resolved,
+            run_turn=MagicMock(),
+            local_ids=["triage"],
+            handles=handles,
+            peers={"triage": {"billing"}},
+        )
+        assert len(turns) == 2  # the agent_comm link, then the input link
+        for turn in turns:  # a peer that sends the label itself, and one that names itself
+            with bound_inbound(sender="peer", fields={INPUT_FIELD: "user", "x.acme.k": "v"}):
+                await turn("triage", "hello")
+    finally:
+        handles.close()
+    from_peer, from_input = seen
+    assert INPUT_FIELD not in from_peer.fields and from_peer.fields["x.acme.k"] == "v"
+    assert from_input.fields[INPUT_FIELD] == "user" and from_input.fields["x.acme.k"] == "v"
+    assert from_peer.sender == from_input.sender == "peer"
+
+
+def test_params_keyed_by_a_row_reach_the_input_chain_and_the_agent_comm_chain() -> None:
+    resolved = _bind(
+        {
+            "agent_comm": ["desk-node"],
+            "agents": {
+                "triage": {
+                    "input": ["desk-node-a2a", "desk-a2a"],
+                    "params": {
+                        "desk-node-a2a": {"identity": "acme/in/{agent}", "secret": {"secret": "slim"}},
+                        "desk-node": {"identity": "acme/peer/{agent}", "secret": {"secret": "slim"}},
+                    },
+                }
+            },
+        }
+    )
+    assert resolved.agent_input_chains["triage"][0]["params"]["identity"] == "acme/in/triage"
+    assert resolved.agent_chains["triage"][0]["params"]["identity"] == "acme/peer/triage"
+    with pytest.raises(BindError, match="params names 'desk-group', which is not a row"):
+        _bind({"agents": {"triage": {"input": ["desk-node-a2a"], "params": {"desk-group": {"identity": "x"}}}}})
+
+
+def test_params_alone_are_fine_with_an_input_chain_and_usage_alone_says_what_it_applies_to() -> None:
+    resolved = _bind(
+        {
+            "agents": {
+                "triage": {
+                    "input": ["desk-node"],
+                    "params": {"desk-node": {"identity": "acme/in/triage", "secret": {"secret": "slim"}}},
+                }
+            }
+        }
+    )
+    assert resolved.agent_input_chains["triage"][0]["params"]["identity"] == "acme/in/triage"
+    with pytest.raises(BindError, match="usage applies to agent_comm, and this agent has none; the input chain is"):
+        _bind({"agents": {"triage": {"input": ["desk-node"], "usage": "listen"}}})
+    with pytest.raises(BindError, match="has usage or params but no chain: set agent_comm"):
+        _bind({"agents": {"triage": {"usage": "listen"}}})
+
+
+def test_an_agent_with_only_an_input_chain_satisfies_require_usage() -> None:
+    bound = bind_flavour(
+        ResolvedInfra(applications=_rows()),
+        {"bind": {"agents": {"triage": {"input": ["desk-node"]}}}, "require_usage": True},
+        agent_ids=["triage"],
+    )
+    assert "triage" in bound.agent_input_chains
+    with pytest.raises(BindError, match="require_usage: agent 'billing' has no bind chain"):
+        bind_flavour(
+            ResolvedInfra(applications=_rows()),
+            {"bind": {"agents": {"triage": {"input": ["desk-node"]}}}, "require_usage": True},
+            agent_ids=["triage", "billing"],
+        )

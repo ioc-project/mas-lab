@@ -130,11 +130,13 @@ def serve_agent_cmd(
             infra = bind_session(infra, flavour_spec, agent_ids=[agent_id, *peers])
         except (BindError, ControlError) as exc:
             raise click.ClickException(str(exc)) from exc
-        on_chain = agent_id in infra.agent_chains
-        if on_chain and "listen" not in infra.agent_usage.get(agent_id, []):
+        on_chain = agent_id in infra.agent_chains or agent_id in infra.agent_input_chains
+        served = agent_id in infra.agent_input_chains or "listen" in infra.agent_usage.get(agent_id, [])
+        if on_chain and not served:
             raise click.ClickException(
                 f"Agent {agent_id!r} rides the Flavour chain {infra.agent_chains[agent_id][0]['row']!r} but is not "
-                "served on it: set usage: listen in the Flavour (bind.usage or bind.agents.<id>.usage)"
+                "served on it: set usage: listen in the Flavour (bind.usage or bind.agents.<id>.usage), "
+                "or give it an input chain (bind.agents.<id>.input)"
             )
         manifest = fill_agent_defaults(manifest, manifest_dir=session.manifest_dir, resolved_infra=infra)
         endpoint = infra.applications.get(agent_id)

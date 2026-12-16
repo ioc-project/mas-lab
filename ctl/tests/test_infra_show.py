@@ -597,13 +597,28 @@ def test_infra_show_reads_the_flavour_chain_and_names_each_agent_on_it(
     args = ["infra", "resolved", str(mas), "--infra-ref", str(rows), "--flavour", str(flavour)]
     result = runner.invoke(app, [*args, "--json"])
     agents = {row["id"]: row for row in _json_payload(result)["agents"]}
-    assert agents["triage"] == {"id": "triage", "comm": ["slim", "a2a-rpc"], "identity": "acme/lab/desk/triage"}
-    assert agents["billing"] == {"id": "billing", "comm": ["slim", "a2a-rpc"], "identity": "acme/lab/desk/billing"}
+    assert agents["triage"] == {
+        "id": "triage",
+        "comm": ["slim", "a2a-rpc"],
+        "rows": ["desk-node", "desk-a2a"],
+        "identity": "acme/lab/desk/triage",
+    }
+    assert agents["billing"] == {
+        "id": "billing",
+        "comm": ["slim", "a2a-rpc"],
+        "rows": ["desk-node", "desk-a2a"],
+        "identity": "acme/lab/desk/billing",
+    }
     # dialled over the chain, served elsewhere, sends to no one: on the chain, with no name here
-    assert agents["notes"] == {"id": "notes", "comm": ["slim", "a2a-rpc"], "identity": ""}
+    assert agents["notes"] == {
+        "id": "notes",
+        "comm": ["slim", "a2a-rpc"],
+        "rows": ["desk-node", "desk-a2a"],
+        "identity": "",
+    }
     text = runner.invoke(app, args)
     assert text.exit_code == 0, text.output
-    assert "triage  slim, a2a-rpc  acme/lab/desk/triage" in text.output
+    assert "triage  desk-node (slim) → desk-a2a (a2a-rpc)  acme/lab/desk/triage" in text.output
 
 
 def test_infra_show_refuses_an_agent_named_row_with_no_protocol(
@@ -643,3 +658,24 @@ def test_infra_show_reports_a_bad_identity_in_one_line(tmp_path: Path, monkeypat
     assert result.exit_code == 1
     assert "identity must be a three-part org/ns/service name, got 'acme/desk'" in result.output
     assert "Traceback" not in result.output
+
+
+def test_infra_show_prints_an_agent_input_chain_with_its_row_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _isolate_user_and_workspace(tmp_path, monkeypatch)
+    mas, rows, flavour = _desk(tmp_path)
+    rows.write_text(
+        rows.read_text(encoding="utf-8") + "    desk-in: {protocol: slim, url: 'http://127.0.0.1:46358',\n"
+        "              identity: acme/lab/entry, secret: {secret: slim}, usage: [listen]}\n"
+        "    desk-in-a2a: {protocol: a2a-rpc, usage: [listen]}\n",
+        encoding="utf-8",
+    )
+    flavour.write_text(
+        flavour.read_text(encoding="utf-8") + "      triage: {input: [desk-in, desk-in-a2a]}\n", encoding="utf-8"
+    )
+    args = ["infra", "resolved", str(mas), "--infra-ref", str(rows), "--flavour", str(flavour)]
+    result = CliRunner().invoke(app, [*args, "--json"])
+    triage = {row["id"]: row for row in _json_payload(result)["agents"]}["triage"]
+    assert triage["input"] == ["slim", "a2a-rpc"] and triage["input_rows"] == ["desk-in", "desk-in-a2a"]
+    assert "    input  desk-in (slim) → desk-in-a2a (a2a-rpc)" in CliRunner().invoke(app, args).output

@@ -19,6 +19,7 @@ from mas.ctl.infra.identities import (
     chain_for,
     chain_name,
     has_chain,
+    input_chain_for,
 )
 from mas.ctl.session.turn_guard import TurnGuard
 from mas.ctl.session.user_mailbox import UserMailbox
@@ -198,8 +199,18 @@ class ChainHandles(Mapping[str, StackHandle]):
                 logger.exception("failed to close stack %s", name)
 
 
-def inbox_turn(host: Any, run_turn: RunTurnFn) -> RunTurnFn:
-    """Inbound chain requests enter the inbox. The host starts the turn."""
+#: The field a turn's message carries when it came in on an agent's input chain: a user turn, not a peer send.
+INPUT_FIELD = "x.mas.input"
+
+
+def inbox_turn(host: Any, run_turn: RunTurnFn, *, user_input: bool = False) -> RunTurnFn:
+    """Inbound chain requests enter the inbox. The host starts the turn.
+
+    With ``user_input`` the request came in on the agent's input chain: its message keeps the sender the layers
+    below named (none when they named none) and carries ``x.mas.input: user``. On any other path the field is
+    dropped, so a remote peer cannot send it. The label is for plugins and traces to read: nothing in the runtime
+    acts on it yet.
+    """
 
     async def turn(
         agent_id: str,
@@ -212,6 +223,9 @@ def inbox_turn(host: Any, run_turn: RunTurnFn) -> RunTurnFn:
         session = str(
             (rec.session if rec else "") or current_session() or getattr(host, "fallback_session", "") or "session"
         )
+        fields = {key: value for key, value in ((rec.fields if rec else None) or {}).items() if key != INPUT_FIELD}
+        if user_input:
+            fields[INPUT_FIELD] = "user"
         env, _ignored = message_envelope(
             sender=rec.sender if rec else "",
             recipient=str(agent_id),
@@ -219,7 +233,7 @@ def inbox_turn(host: Any, run_turn: RunTurnFn) -> RunTurnFn:
             session=session,
             intent=(rec.intent if rec else "") or "task",
             channel=rec.channel if rec else "",
-            fields=rec.fields if rec else None,
+            fields=fields,
             message_id=rec.id if rec else "",
         )
         return await host.aput(
@@ -241,11 +255,14 @@ def _copy_chain(chain: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def chain_handle(registry: Any, chain: list[dict[str, Any]], *, handles: ChainHandles) -> StackHandle | None:
+def chain_handle(
+    registry: Any, chain: list[dict[str, Any]], *, handles: ChainHandles, where: str = "bind.agent_comm"
+) -> StackHandle | None:
     """The started handle of one chain, kept in the session's ``handles``; one handle per distinct chain.
 
     The handle has no turn of its own: only an agent served on the chain is linked with one.
-    A chain that cannot start closes every handle the session already opened.
+    A chain that cannot start closes every handle the session already opened; ``where`` names the Flavour key
+    of the chain in the error.
     """
     if not chain:
         return None
@@ -266,9 +283,26 @@ def chain_handle(registry: Any, chain: list[dict[str, Any]], *, handles: ChainHa
         raise
     except Exception as exc:
         handles.close()
-        raise ChainStartError(f"bind.agent_comm {name!r}: {exc}") from exc
+        raise ChainStartError(f"{where} {name!r}: {exc}") from exc
     handles.add(name, handle)
     return handle
+
+
+def _link(
+    handle: StackHandle,
+    caller: str,
+    chain: list[dict[str, Any]],
+    *,
+    run_turn: RunTurnFn | None,
+    handles: ChainHandles,
+    where: str,
+) -> Any:
+    """``caller``'s link on a started chain; a link that cannot connect closes the session's chains."""
+    try:
+        return handle.link(caller, run_turn=run_turn)
+    except Exception as exc:  # the link connects here: an unreachable node, a bad layer param
+        handles.close()
+        raise ChainStartError(f"{where} {chain_name(chain)!r}: agent {caller!r}: {exc}") from exc
 
 
 def chain_links(
@@ -303,11 +337,9 @@ def chain_links(
             handle = chain_handle(registry, chain, handles=handles)
             own = caller in served and chain_name(chain) == chain_name(chain_for(resolved, caller))
             serve_turn = inbox_turn(handles.inbox_host(caller, run_turn), run_turn)
-            try:
-                comm = handle.link(caller, run_turn=serve_turn if own else None)
-            except Exception as exc:  # the link connects here: an unreachable node, a bad layer param
-                handles.close()
-                raise ChainStartError(f"bind.agent_comm {chain_name(chain)!r}: agent {caller!r}: {exc}") from exc
+            comm = _link(
+                handle, caller, chain, run_turn=serve_turn if own else None, handles=handles, where="bind.agent_comm"
+            )
             session_state = (registries or {}).get(caller)
             if session_state is not None:
                 comm.declare_state(session_state, agent_id=caller)
@@ -318,6 +350,12 @@ def chain_links(
             for target in sorted((peers.get(caller) or set()) & used):
                 if chain_name(chain_for(resolved, target)) == chain_name(chain):
                     routes[target] = AgentCommRoute(target, handle.plugin_id, comm)
+        input_chain = input_chain_for(resolved, caller)
+        if input_chain:  # user input: the agent is hosted on this chain, and no peer is routed through it
+            where = f"bind.agents.{caller}.input"
+            handle = chain_handle(registry, input_chain, handles=handles, where=where)
+            serve_turn = inbox_turn(handles.inbox_host(caller, run_turn), run_turn, user_input=True)
+            _link(handle, caller, input_chain, run_turn=serve_turn, handles=handles, where=where)
         if routes:
             routes_for[caller] = routes
     return handlers, routes_for

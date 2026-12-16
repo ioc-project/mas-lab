@@ -118,7 +118,14 @@ def chain_attachments(infra: ResolvedInfra | None) -> tuple[set[str], set[str]]:
 
 def has_chain(infra: ResolvedInfra | None) -> bool:
     """True when the Flavour puts some agent on a chain."""
-    return infra is not None and bool(infra.agent_chains)
+    return infra is not None and bool(infra.agent_chains or infra.agent_input_chains)
+
+
+def input_chain_for(infra: ResolvedInfra | None, agent_id: str) -> list[dict[str, Any]]:
+    """The chain ``agent_id`` receives user input on, or ``[]`` when it has none."""
+    if infra is None:
+        return []
+    return list((infra.agent_input_chains or {}).get(agent_id) or [])
 
 
 def chain_for(infra: ResolvedInfra | None, agent_id: str) -> list[dict[str, Any]]:

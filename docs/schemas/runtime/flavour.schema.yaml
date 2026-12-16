@@ -143,6 +143,23 @@ properties:
                   items:
                     type: string
                     minLength: 1
+                input:
+                  description: >
+                    Application row names, bottom first: the chain this
+                    agent receives its user input on. The agent is hosted
+                    there and never dialled on it; peers keep using
+                    agent_comm. Like agent_comm, each row's protocol is a
+                    layer plugin, so an identity row here checks who sends
+                    the user message. Every row must allow usage listen;
+                    usage of this entry applies to agent_comm only, and
+                    params keyed by a row apply to whichever chain of the
+                    agent holds that row.
+                  type: array
+                  minItems: 1
+                  uniqueItems: true
+                  items:
+                    type: string
+                    minLength: 1
                 usage:
                   oneOf:
                     - type: string
