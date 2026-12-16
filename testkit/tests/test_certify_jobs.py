@@ -87,10 +87,12 @@ def test_a_worker_that_dies_is_reported_without_losing_the_report(
 def test_a_worker_that_hangs_is_cut_off_with_a_reason(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(certify, "_issue_kind_worker", hangs_for_turn_end)
     started = time.monotonic()
-    report = certify.issue_all(KINDS, out=tmp_path, jobs=2, kind_timeout=20)
+    # The hung kind comes first: its wait is the whole timeout, and the other kind, running meanwhile, has had that long
+    # (and the timeout again) to start, import and certify, so a loaded machine does not make the timeout blame it.
+    report = certify.issue_all(KINDS[::-1], out=tmp_path, jobs=2, kind_timeout=8)
     assert time.monotonic() - started < 120
     blamed = [r for r in report["uncertifiable"] if r["kind"] == "turn_end"]
-    assert blamed and all("did not finish within 20 seconds" in r["why"] for r in blamed)
+    assert blamed and all("did not finish within 8 seconds" in r["why"] for r in blamed)
     assert {r["kind"] for r in report["certified"]} == {"comm_pattern"}
 
 

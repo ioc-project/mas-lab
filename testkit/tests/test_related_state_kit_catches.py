@@ -372,9 +372,3 @@ def test_every_registered_plugin_is_covered() -> None:
 
     names = sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "related_state")
     assert names == sorted(REGISTERED)
-
-
-@pytest.mark.parametrize("name", sorted(REGISTERED))
-def test_registered_plugin_holds(name: str) -> None:
-    rows = run_invariants(subject_for(type(REGISTERED[name]()), name, {}))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []

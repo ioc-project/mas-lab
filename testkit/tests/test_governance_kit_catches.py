@@ -387,13 +387,11 @@ class TestCountsConformance(GovernanceConformance):
 CEILING_OF = {"budget": lambda cls: lambda n: cls(max_llm_calls=n, max_tool_calls=n)}
 
 
-def _registered() -> list[str]:
-    return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "governance")
-
-
-@pytest.mark.parametrize("name", _registered())
-def test_registered_governance_plugin_holds(name: str) -> None:
+# Certify-all holds every registered plugin to the invariants without a ceiling; this holds the ones that take one to
+# the invariants that need it (what certify-all does not run).
+@pytest.mark.parametrize("name", sorted(CEILING_OF))
+def test_a_registered_plugin_that_takes_a_ceiling_holds_it(name: str) -> None:
     cls = get_registry().resolve_by_type("governance", name).load_class()
     params = REGISTERED_PARAMS.get(name, {})
-    rows = run_invariants(GovernanceSubject(lambda: cls(**params), name, CEILING_OF.get(name, lambda _cls: None)(cls)))
+    rows = run_invariants(GovernanceSubject(lambda: cls(**params), name, CEILING_OF[name](cls)))
     assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []

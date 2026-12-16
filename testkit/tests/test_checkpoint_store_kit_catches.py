@@ -10,7 +10,6 @@ from pathlib import Path
 
 import pytest
 from mas.library.standard.plugins.checkpoint import InMemoryCheckpointStore, JsonCheckpointStore
-from mas.runtime.registry import get_registry
 from mas.testkit.contracts.checkpoint_store import (
     INVARIANTS,
     CheckpointStoreConformance,
@@ -209,17 +208,3 @@ def test_a_store_that_forgets_its_directory_is_caught(tmp_path) -> None:
 
 class TestGoodConformance(CheckpointStoreConformance):
     plugin_class = Good
-
-
-def _registered() -> list[str]:
-    return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "checkpoint_store")
-
-
-REGISTERED = _registered()
-
-
-@pytest.mark.parametrize("name", REGISTERED)
-def test_registered_store_holds(name: str) -> None:
-    cls = get_registry().resolve_by_type("checkpoint_store", name).load_class()
-    rows = run_invariants(CheckpointStoreSubject(cls, name))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []

@@ -348,10 +348,3 @@ def _registered() -> list[str]:
 
 def test_seventeen_registered_providers_are_run() -> None:
     assert len(_registered()) == 17
-
-
-@pytest.mark.parametrize("inv_id", list(INVARIANTS))
-@pytest.mark.parametrize("name", _registered())
-def test_registered_provider_holds(name: str, inv_id: str) -> None:
-    (row,) = run_invariants(LlmProviderSubject(lambda: None, name), [inv_id])
-    assert row[2] in ("ok", "skip"), f"{inv_id}: {row[3]}"

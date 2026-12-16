@@ -20,7 +20,6 @@ from mas.testkit.contracts.agent_loop import (
     AgentLoopConformance,
     AgentLoopSubject,
     run_invariants,
-    subject_for,
 )
 
 
@@ -258,11 +257,6 @@ def test_good_is_correct() -> None:
 
 
 @pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])
-def test_mutant_is_caught(cls: type, inv_id: str) -> None:
-    assert verdict(cls, inv_id) in ("fail", "error")
-
-
-@pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])
 def test_mutant_turns_only_its_invariant_red(cls: type, inv_id: str) -> None:
     red = {i for i in INVARIANTS if verdict(cls, i) in ("fail", "error")}
     assert inv_id in red
@@ -327,11 +321,6 @@ class TestGoodConformance(AgentLoopConformance):
 
 def _registered() -> list[str]:
     return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "agent_loop")
-
-
-def test_every_registered_loop_is_built_by_subject_for() -> None:
-    for name in _registered():
-        assert run_invariants(subject_for(object, name, {}), ["AL-01"])[0][2] in ("ok", "skip")
 
 
 def test_every_registered_loop_has_a_variant() -> None:

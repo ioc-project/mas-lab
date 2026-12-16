@@ -8,7 +8,6 @@ import json
 import random
 
 import pytest
-from mas.runtime.registry import get_registry
 from mas.testkit.contracts.summarizer import INVARIANTS, SummarizerConformance, SummarizerSubject, run_invariants
 
 
@@ -196,15 +195,3 @@ def test_every_invariant_has_a_mutant() -> None:
 
 class TestGoodConformance(SummarizerConformance):
     plugin_class = Good
-
-
-def _registered() -> list[str]:
-    return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "summarizer")
-
-
-@pytest.mark.parametrize("inv_id", list(INVARIANTS))
-@pytest.mark.parametrize("name", _registered())
-def test_registered_summarizer_holds(name: str, inv_id: str) -> None:
-    cls = get_registry().resolve_by_type("summarizer", name).load_class()
-    (row,) = run_invariants(SummarizerSubject(cls, name), [inv_id])
-    assert row[2] in ("ok", "skip"), f"{inv_id}: {row[3]}"

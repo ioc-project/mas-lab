@@ -10,7 +10,6 @@ import time
 import pytest
 from mas.lab.benchmark.execution.retry import hidden_peer_failure
 from mas.lab.benchmark.execution.roles import AttemptResult, NoParams
-from mas.runtime.registry import get_registry
 from mas.testkit.contracts.executor import INVARIANTS, ExecutorConformance, ExecutorSubject, run_invariants
 
 RUNNER_GRACE_S = 5.0
@@ -232,14 +231,3 @@ def test_every_invariant_has_a_mutant() -> None:
 
 class TestGoodConformance(ExecutorConformance):
     plugin_class = Good
-
-
-def _registered() -> list[str]:
-    return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "executor")
-
-
-@pytest.mark.parametrize("name", _registered())
-def test_registered_executor_holds(name: str) -> None:
-    cls = get_registry().resolve_by_type("executor", name).load_class()
-    rows = run_invariants(ExecutorSubject(cls, name))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []

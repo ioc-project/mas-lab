@@ -7,13 +7,11 @@ from __future__ import annotations
 
 import pytest
 from mas.runtime.boundary.receive_api import Decision, Envelope
-from mas.runtime.registry import get_registry
 from mas.testkit.contracts.receive_api import (
     INVARIANTS,
     ReceiveApiConformance,
     ReceiveApiSubject,
     run_invariants,
-    subject_for,
 )
 
 
@@ -204,14 +202,3 @@ def test_every_invariant_has_a_mutant() -> None:
 
 class TestFifoConformance(ReceiveApiConformance):
     plugin_class = Fifo
-
-
-def _registered() -> list[str]:
-    return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "receive_api")
-
-
-@pytest.mark.parametrize("name", _registered())
-def test_registered_receive_api_holds(name: str) -> None:
-    cls = get_registry().resolve_by_type("receive_api", name).load_class()
-    rows = run_invariants(subject_for(cls, name, {}))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []

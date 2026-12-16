@@ -8,7 +8,6 @@ import random
 
 import pytest
 from mas.library.standard.lib.comm_pattern import CommPattern, Selection
-from mas.runtime.registry import get_registry
 from mas.testkit.contracts.comm_pattern import INVARIANTS, CommPatternConformance, CommPatternSubject, run_invariants
 
 
@@ -118,14 +117,3 @@ def test_every_invariant_has_a_mutant() -> None:
 
 class TestGoodConformance(CommPatternConformance):
     plugin_class = Good
-
-
-def _registered() -> list[str]:
-    return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "comm_pattern")
-
-
-@pytest.mark.parametrize("name", _registered())
-def test_registered_pattern_holds(name: str) -> None:
-    cls = get_registry().resolve_by_type("comm_pattern", name).load_class()
-    rows = run_invariants(CommPatternSubject(cls, name))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []

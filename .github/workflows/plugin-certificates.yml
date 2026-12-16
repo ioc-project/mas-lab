@@ -11,8 +11,10 @@ on:
     branches: [main]
     paths:
       # The same list as CORE_PREFIXES, CORE_EXACT and PLUGIN_SOURCE in scripts/ci_testkit_tests.py (a test checks it).
-      - "runtime/**"
-      - "ctl/**"
+      - "runtime/src/**"
+      - "runtime/pyproject.toml"
+      - "ctl/src/**"
+      - "ctl/pyproject.toml"
       - "library-*/src/**"
       - "library-*/pyproject.toml"
       - "lab/components/*/src/**"
@@ -29,6 +31,9 @@ on:
     branches: [main]
     tags: ["v*"]
   workflow_dispatch:
+  # Every night, every kit test and every plugin: a dependency map that missed a file shows up here, not in a release.
+  schedule:
+    - cron: "17 3 * * *"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -47,11 +52,22 @@ jobs:
         with:
           install-dev: "true"
       - name: List the changed files
+        id: changed
         if: github.event_name == 'pull_request'
-        run: git diff --name-only "${{ github.event.pull_request.base.sha }}" HEAD > changed-files.txt
+        run: |
+          git diff --name-only "${{ github.event.pull_request.base.sha }}" HEAD > changed-files.txt
+          # A certificate hashes the plugin's own folder, the kernel code its contract runs and the kit's checks: not the
+          # library helpers a plugin uses, nor mas.ctl, mas.lab or the rest of the runtime. The testkit tests no longer
+          # run the registered plugins again, so a change to any code that is not the kit's certifies every plugin, as a
+          # push to main does; a change to the kit alone certifies only the plugins it can affect.
+          if grep -qE '^(runtime|ctl|library-[^/]+|lab/components/[^/]+)/(src/|pyproject\.toml$)' changed-files.txt; then
+            echo "scope=" >> "$GITHUB_OUTPUT"
+          else
+            echo "scope=CHANGED=changed-files.txt" >> "$GITHUB_OUTPUT"
+          fi
       # Fails on a plugin that breaks an invariant of its contract, and on one the kit cannot build.
       - name: Certify
-        run: task certify-all JOBS=4 OUT=certificates ${{ github.event_name == 'pull_request' && 'CHANGED=changed-files.txt' || '' }}
+        run: task certify-all JOBS=4 OUT=certificates ${{ steps.changed.outputs.scope }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -63,7 +79,7 @@ jobs:
   testkit-tests:
     name: Testkit tests
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -78,4 +94,4 @@ jobs:
         run: python3 scripts/ci_testkit_tests.py --base "${{ github.event.pull_request.base.sha }}" >> "$GITHUB_OUTPUT"
       - name: Testkit tests (every kit catches its broken plugins)
         if: steps.testkit.outputs.run == 'true'
-        run: task verify-testkit TESTS="${{ steps.testkit.outputs.tests }}"
+        run: task verify-testkit XDIST="-n logical" TESTS="${{ steps.testkit.outputs.tests }}"

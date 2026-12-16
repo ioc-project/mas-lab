@@ -412,9 +412,8 @@ class TestGateConformance(CallLayerConformance):
         return refusing(Gate)()
 
 
-PIPELINE_LAYERS = [
-    "threshold", "fault_inject", "llm_cache", "llm_scheduler", "health_probe", "retry", "structured", "identity",
-]  # fmt: skip
+# The pipeline layers certify-all covers (the catalogue's ``plugins`` of the kind) are not run again here.
+PIPELINE_LAYERS = ["identity"]
 
 
 @pytest.mark.parametrize("name", PIPELINE_LAYERS)

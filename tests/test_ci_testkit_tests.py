@@ -50,15 +50,129 @@ def test_everything_runs_on_main_tags_and_manual_runs(mod):
         f"{SRC}contracts/unnamed_kit.py",
         "testkit/pyproject.toml",
         f"{T}identity_kit_bases.py",
-        "runtime/src/mas/runtime/kernel/x.py",
-        "library-standard/src/mas/library/standard/x.py",
-        "lab/components/core/src/mas/lab/x.py",
+        "lab/components/core/pyproject.toml",
+        "ctl/pyproject.toml",
+        "runtime/pyproject.toml",
         ".github/workflows/plugin-certificates.yml",
         "Taskfile.yml",
     ],
 )
 def test_core_changes_run_everything(mod, path):
     assert pick(mod, [path]) == [mod.ALL]
+
+
+@pytest.fixture
+def fake_repo(mod, tmp_path, monkeypatch):
+    """A small repository: two kit tests, a runtime module each reaches (one shared), a plugin the gamma kit loads by
+    name, and files nothing reaches."""
+
+    def write(path: str, text: str = "") -> None:
+        file = tmp_path / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text)
+
+    runtime = "runtime/src/mas/runtime/"
+    write(f"{runtime}__init__.py")
+    write(f"{runtime}shared.py")
+    write(f"{runtime}only_alpha.py", "from mas.runtime import shared\n")
+    write(f"{runtime}orphan.py")
+    write("runtime/src/mas/runtime/data/table.json", "{}")
+    write("library-x/src/mas/library/x/plugins/thing.py", "from mas.runtime import shared\n")
+    write(
+        "library-x/library.yaml", "plugins:\n  - type: gadget\n    name: t\n    module: mas.library.x.plugins.thing\n"
+    )
+    write(f"{SRC}catalog/contracts.d/gamma.yaml", "spec:\n  kinds:\n    gamma:\n      category: gadget\n")
+    write(f"{T}test_alpha_kit_catches.py")
+    write(f"{T}test_beta_kit_catches.py")
+    write(f"{T}test_gamma_kit_catches.py")
+    monkeypatch.setattr(mod, "REPO_ROOT", tmp_path)
+    tests = {
+        f"{T}test_alpha_kit_catches.py": "from mas.runtime import only_alpha",
+        f"{T}test_beta_kit_catches.py": "import mas.runtime.shared",
+        f"{T}test_gamma_kit_catches.py": "def test(): pass",
+    }
+
+    def run(paths, **kw):
+        return mod.select(paths, event="pull_request", ref="refs/pull/1/merge", test_files=tests, graph={}, **kw)
+
+    return run
+
+
+def test_a_runtime_module_only_one_kit_reaches_runs_only_that_kit(mod, fake_repo):
+    assert fake_repo(["runtime/src/mas/runtime/only_alpha.py"]) == [f"{T}test_alpha_kit_catches.py"]
+
+
+def test_a_runtime_module_several_kits_reach_runs_them_all(mod, fake_repo):
+    # the shared module is imported by alpha through only_alpha, by beta directly, and by the gamma plugin
+    assert fake_repo(["runtime/src/mas/runtime/shared.py"]) == [
+        f"{T}test_alpha_kit_catches.py",
+        f"{T}test_beta_kit_catches.py",
+        f"{T}test_gamma_kit_catches.py",
+    ]
+
+
+def test_a_plugin_file_runs_the_tests_of_its_kit_only(mod, fake_repo):
+    # library.yaml gives the category (gadget), the catalogue the kit (gamma): no test imports the plugin
+    assert fake_repo(["library-x/src/mas/library/x/plugins/thing.py"]) == [f"{T}test_gamma_kit_catches.py"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "runtime/src/mas/runtime/orphan.py",  # a module no test reaches
+        "runtime/src/mas/runtime/gone.py",  # a deleted file
+        "runtime/src/mas/runtime/data/other.json",  # data beside no module
+        "library-x/src/mas/library/x/unknown.py",
+    ],
+)
+def test_a_file_the_map_cannot_place_runs_everything(mod, fake_repo, path):
+    assert fake_repo([path]) == [mod.ALL]
+
+
+def test_a_placed_change_and_an_unplaceable_one_run_everything(mod, fake_repo):
+    assert fake_repo(["runtime/src/mas/runtime/only_alpha.py", "runtime/src/mas/runtime/orphan.py"]) == [mod.ALL]
+
+
+def test_a_data_file_is_placed_by_the_modules_beside_it(mod, fake_repo):
+    assert fake_repo(["runtime/src/mas/runtime/table.json"]) == [
+        f"{T}test_alpha_kit_catches.py",
+        f"{T}test_beta_kit_catches.py",
+        f"{T}test_gamma_kit_catches.py",
+    ]
+
+
+def test_packaging_and_core_files_run_everything_whatever_else_changed(mod, fake_repo):
+    for path in ("runtime/pyproject.toml", "library-x/pyproject.toml", "ctl/pyproject.toml", "uv.lock"):
+        assert fake_repo(["runtime/src/mas/runtime/only_alpha.py", path]) == [mod.ALL]
+
+
+def test_runtime_tests_and_ctl_docs_run_nothing(mod, fake_repo):
+    assert fake_repo(["runtime/tests/test_x.py", "ctl/docs/x.md", "ctl/tests/test_y.py", "docs/x.md"]) == []
+
+
+def test_main_selects_everything_even_with_nothing_changed(mod, fake_repo):
+    assert mod.select([], event="push", ref="refs/heads/main", test_files={}) == [mod.ALL]
+    assert mod.select([], event="schedule", ref="refs/heads/main", test_files={}) == [mod.ALL]
+
+
+def test_the_real_map_places_a_plugin_in_its_kit_and_docs_nowhere(mod):
+    plugin = "library-standard/src/mas/library/standard/plugins/turn_end/default.py"
+    chosen = names(real(mod, plugin))
+    assert "test_turn_end_kit_catches.py" in chosen
+    assert chosen < {Path(p).name for p in mod.load_tests()}
+    assert real(mod, "docs/references/verify.md") == []
+
+
+def test_every_real_plugin_module_is_in_the_closure_of_the_tests_of_its_kit(mod):
+    closures = mod.test_closures(mod.load_tests())
+    plugins, kits = mod.plugin_modules(), mod.kit_categories()
+    missing = []
+    for kit, categories in kits.items():
+        kit_tests = [t for t in closures if kit in Path(t).stem]
+        for module in sorted({m for c in categories for m in plugins.get(c, ())}):
+            if kit_tests and not any(module in closures[t] for t in kit_tests):
+                missing.append((kit, module))
+    assert missing == []
 
 
 def test_a_kit_change_runs_the_tests_that_name_it(mod):

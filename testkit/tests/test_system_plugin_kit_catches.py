@@ -7,7 +7,6 @@ and every registered system plugin must pass.
 from __future__ import annotations
 
 import pytest
-from mas.runtime.registry import get_registry
 from mas.runtime.system_plugins.contract import SystemPluginBase, ToolDefinition, UnknownSystemToolError
 from mas.testkit.contracts.system_plugin import INVARIANTS, SystemPluginConformance, SystemPluginSubject, run_invariants
 
@@ -285,14 +284,3 @@ def test_every_invariant_has_a_mutant() -> None:
 
 class TestCounterConformance(SystemPluginConformance):
     plugin_class = Counter
-
-
-def _registered() -> list[str]:
-    return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "system_plugin")
-
-
-@pytest.mark.parametrize("name", _registered())
-def test_registered_system_plugin_holds(name: str) -> None:
-    cls = get_registry().resolve_by_type("system_plugin", name).load_class()
-    rows = run_invariants(SystemPluginSubject(cls, name))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []

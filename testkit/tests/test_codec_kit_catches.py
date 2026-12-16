@@ -13,7 +13,7 @@ import pytest
 from mas.lab.benchmark.codecs.base import Codec
 from mas.lab.infra.datastore import DatastoreSpec
 from mas.runtime.registry import get_registry
-from mas.testkit.contracts.codec import INVARIANTS, CodecConformance, CodecSubject, run_invariants, subject_for
+from mas.testkit.contracts.codec import INVARIANTS, CodecConformance, CodecSubject, run_invariants
 
 
 def _store() -> DatastoreSpec:
@@ -425,11 +425,6 @@ class TestGoodConformance(CodecConformance):
 # ---- the registered codecs -----------------------------------------------------------------------------------------
 
 
-def _subject(name: str) -> CodecSubject:
-    cls = get_registry().resolve(f"mas.codec.{name}").load_class()
-    return subject_for(cls, name, {})
-
-
 REGISTERED = ["events_filesystem", "kg_neo4j", "otel_traces_filesystem", "otel_traces_otlp", "otel_traces_clickhouse"]
 
 
@@ -439,12 +434,6 @@ def _registered() -> list[str]:
 
 def test_every_registered_codec_is_covered() -> None:
     assert _registered() == sorted(REGISTERED)
-
-
-@pytest.mark.parametrize("name", sorted(REGISTERED))
-def test_registered_codec_holds(name: str) -> None:
-    rows = run_invariants(_subject(name))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []
 
 
 def test_a_codec_with_no_store_to_run_on_is_checked_only_where_it_applies() -> None:

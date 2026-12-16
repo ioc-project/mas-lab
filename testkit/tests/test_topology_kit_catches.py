@@ -15,7 +15,6 @@ from mas.testkit.contracts.topology import (
     TopologyConformance,
     TopologySubject,
     run_invariants,
-    subject_for,
 )
 
 
@@ -297,10 +296,3 @@ def _registered() -> list[str]:
 
 def test_every_registered_shape_is_covered() -> None:
     assert _registered() == sorted(REGISTERED)
-
-
-@pytest.mark.parametrize("name", _registered())
-def test_registered_shape_holds(name: str) -> None:
-    cls = get_registry().resolve_by_type("topology", name).load_class()
-    rows = run_invariants(subject_for(cls, name, {}))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []

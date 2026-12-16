@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import os
-from typing import Any
 
 import pytest
 
@@ -18,7 +17,6 @@ from mas.testkit.contracts.step import (
     StepConformance,
     StepSubject,
     run_invariants,
-    subject_for,
 )
 
 
@@ -255,11 +253,6 @@ def test_good_is_correct() -> None:
 
 
 @pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])
-def test_mutant_is_caught(cls: type, inv_id: str) -> None:
-    assert verdict(cls, inv_id) in ("fail", "error")
-
-
-@pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])
 def test_mutant_turns_only_its_invariant_red(cls: type, inv_id: str) -> None:
     SharedList.shared.clear()
     red = {i for i in INVARIANTS if verdict(cls, i) in ("fail", "error")}
@@ -297,16 +290,3 @@ def _registered() -> list[str]:
 
 def test_the_registered_steps_are_the_ones_the_kit_knows() -> None:
     assert len(_registered()) >= 59 or not _registered(), "fewer steps than the lab declares: check the library paths"
-
-
-def _params():
-    for name in _registered():
-        for inv_id in INVARIANTS:
-            yield pytest.param(name, inv_id, id=f"{name}-{inv_id}")
-
-
-@pytest.mark.parametrize(("name", "inv_id"), list(_params()))
-def test_registered_step_holds(name: str, inv_id: str) -> None:
-    cls: Any = get_registry().resolve_by_type("step", name).load_class()
-    (row,) = run_invariants(subject_for(cls, name, {}), [inv_id])
-    assert row[2] in ("ok", "skip"), f"{inv_id}: {row[3]}"

@@ -5,12 +5,16 @@
 
 Prints ``run=true|false`` and ``tests=<paths>`` lines for GitHub Actions ``GITHUB_OUTPUT``. Everything runs on main,
 on a release tag, on a manual run, and on a change to the testkit's core (its machinery, shared data, shared test
-helpers, the runtime, packaging or this workflow). A change to a contract, mock or machine of the kit runs the tests
+helpers, packaging or this workflow). A change to a contract, mock or machine of the kit runs the tests
 that name the kit and those of every kit whose contract imports it, directly or not (a shared helper such as ``base``
-reaches them all); a change to a catalogue entry runs the tests that name its kit. A change to library or lab
-source or packaging runs all of them, as the kit tests build real plugins; any other file runs none. Deleted files
-count. The paths that start this workflow (``.github/workflows/plugin-certificates.yml``) are the ones this script
-reacts to; ``tests/test_ci_testkit_tests.py`` checks the two lists agree.
+reaches them all); a change to a catalogue entry runs the tests that name its kit. A change to the source of the
+runtime, ``ctl``, a library or a lab component runs the tests that reach that module: those that import it, directly
+or through the modules they import, and those of the kit a plugin module belongs to (``library.yaml`` gives its
+category, the catalogue the kit), since the tests load plugins by name. A file no test reaches, or one that cannot be
+read (deleted), runs all of them. Packaging, the testkit's machinery and shared helpers, this script and the workflow
+run all of them; any other file runs none. The paths that start this workflow
+(``.github/workflows/plugin-certificates.yml``) are the ones this script reacts to; ``tests/test_ci_testkit_tests.py``
+checks the two lists agree.
 """
 
 from __future__ import annotations
@@ -31,11 +35,15 @@ SRC = "testkit/src/mas/testkit/"
 ALL = TESTS_DIR
 CATALOG_DIRS = (f"{SRC}catalog/contracts.d/",)
 # Changes outside the testkit that can move a kit's verdict.
-CORE_PREFIXES = ("runtime/", "ctl/", ".github/workflows/plugin-certificates.yml", ".github/actions/")
+CORE_PREFIXES = (".github/workflows/plugin-certificates.yml", ".github/actions/")
 CORE_EXACT = frozenset(
     {"pyproject.toml", "uv.lock", "Taskfile.yml", "scripts/ci_testkit_tests.py", "scripts/ci_paths.py"}
 )
-PLUGIN_SOURCE = re.compile(r"^(library-[^/]+|lab/components/[^/]+)/(src/|pyproject\.toml$)")
+# The source whose changes are placed by the import graph and the plugin manifests, and the packaging of those packages.
+PACKAGE_SOURCE = re.compile(r"^(runtime|ctl|library-[^/]+|lab/components/[^/]+)/src/")
+PACKAGING = re.compile(r"^(runtime|ctl|testkit|library-[^/]+|lab/components/[^/]+)/pyproject\.toml$")
+# Where the repository's own modules live, for the import graph (``testkit/tests`` holds helper modules).
+SOURCE_ROOTS = ("runtime/src", "ctl/src", "testkit/src", "testkit/tests", "library-*/src", "lab/components/*/src")
 # The modules that belong to the kits that import them: a change to one runs the tests of every kit that reaches it.
 KIT_MODULE_DIRS = ("contracts", "mocks", "machines")
 
@@ -121,6 +129,7 @@ def select(
     if event in {"push", "workflow_dispatch", "schedule"} or ref == "refs/heads/main" or ref.startswith("refs/tags/"):
         return [ALL]
     chosen: set[str] = set()
+    closures: dict[str, set[str]] | None = None
     for path in paths:
         if path.startswith(CORE_PREFIXES) or path in CORE_EXACT:
             return [ALL]
@@ -149,11 +158,123 @@ def select(
                     return [ALL]  # a kit that reaches the file, and no test names it (a helper's users are in the set)
                 chosen.update(found)
             continue
-        if path.startswith("testkit/"):
+        if path.startswith("testkit/") or PACKAGING.match(path):
             return [ALL]  # packaging
-        if PLUGIN_SOURCE.match(path):
-            return [ALL]  # the kit tests build real plugins from the libraries
+        if PACKAGE_SOURCE.match(path):
+            if closures is None:
+                closures = test_closures(test_files)
+            placed = tests_reaching(path, closures)
+            if not placed:
+                return [ALL]  # a file no kit test reaches and no plugin manifest names: the map cannot place it
+            chosen.update(placed)
     return sorted(chosen)
+
+
+def module_files() -> dict[str, Path]:
+    """``{dotted module name: file}`` of the repository's own modules (a package is its ``__init__``)."""
+    found: dict[str, Path] = {}
+    for pattern in SOURCE_ROOTS:
+        for root in sorted(REPO_ROOT.glob(pattern)):
+            for file in sorted(root.rglob("*.py")):
+                parts = list(file.relative_to(root).with_suffix("").parts)
+                if parts[-1] == "__init__":
+                    parts.pop()
+                if parts:
+                    found.setdefault(".".join(parts), file)
+    return found
+
+
+def imported_modules(source: str, module: str, is_package: bool) -> set[str]:
+    """The modules a source imports, anywhere in it (a lazy import counts), with the packages on the way to each, which
+    Python runs first; a ``from x import y`` names ``x.y`` too, as ``y`` may be a module."""
+    base = module if is_package else module.rpartition(".")[0]
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            names = {a.name for a in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            anchor = ".".join(base.split(".")[: len(base.split(".")) - node.level + 1]) if node.level else ""
+            head = ".".join(p for p in (anchor, node.module or "") if p)
+            names = {head, *(f"{head}.{a.name}" for a in node.names)} if head else {a.name for a in node.names}
+        else:
+            continue
+        for name in names:
+            parts = name.split(".")
+            found.update(".".join(parts[: i + 1]) for i in range(len(parts)))
+    return found
+
+
+def kit_categories() -> dict[str, set[str]]:
+    """``{kit: plugin categories}`` from the catalogue (``contracts.yaml`` and ``contracts.d``), read as text."""
+    found: dict[str, set[str]] = {}
+    files = [
+        REPO_ROOT / SRC / "catalog" / "contracts.yaml",
+        *sorted((REPO_ROOT / SRC / "catalog" / "contracts.d").glob("*.yaml")),
+    ]
+    for file in files:
+        if file.is_file():
+            for kit, category in re.findall(
+                r"^    (\w+):\n\s+category:\s*(\S+)", file.read_text(encoding="utf-8"), re.M
+            ):
+                found.setdefault(kit, set()).add(category)
+    return found
+
+
+def plugin_modules() -> dict[str, set[str]]:
+    """``{category: modules of its plugins}`` from the ``library.yaml`` of every library."""
+    found: dict[str, set[str]] = {}
+    for file in sorted(REPO_ROOT.glob("library-*/library.yaml")):
+        for category, module in re.findall(
+            r"^\s*- type:\s*(\S+)\n(?:\s+[a-z_]+:.*\n)*?\s+module:\s*(\S+)", file.read_text(encoding="utf-8"), re.M
+        ):
+            found.setdefault(category, set()).add(module)
+    return found
+
+
+def test_closures(test_files: dict[str, str]) -> dict[str, set[str]]:
+    """``{test file: every module of the repository it reaches}``: what it imports, directly or through the modules
+    those import (a lazy import counts), and the plugins of the kit its file name gives (``test_<kit>_kit_catches``),
+    which it loads by name through the plugin registry."""
+    files = module_files()
+    memo: dict[str, set[str]] = {}
+
+    def imports(module: str) -> set[str]:
+        if module not in memo:
+            file = files[module]
+            memo[module] = imported_modules(file.read_text(encoding="utf-8"), module, file.name == "__init__.py")
+        return memo[module]
+
+    plugins = plugin_modules()
+    kits = kit_categories()
+    out: dict[str, set[str]] = {}
+    for name, text in test_files.items():
+        stem = Path(name).stem
+        todo = list(imported_modules(text, f"tests.{stem}", False))
+        for kit, categories in kits.items():
+            if kit in stem:
+                todo.extend(m for c in categories for m in plugins.get(c, ()))
+        seen: set[str] = set()
+        while todo:
+            module = todo.pop()
+            if module in seen:
+                continue
+            seen.add(module)
+            if module in files:
+                todo.extend(imports(module))
+        out[name] = seen
+    return out
+
+
+def tests_reaching(path: str, closures: dict[str, set[str]]) -> list[str]:
+    """The tests whose closure holds the module of a changed source file; for a file that is not a module (data), those
+    that reach a module of the same folder. Empty when the file is unknown (deleted, or not Python at all)."""
+    files = module_files()
+    target = (REPO_ROOT / path).resolve()
+    if path.endswith(".py"):
+        modules = {m for m, f in files.items() if f.resolve() == target}
+    else:
+        modules = {m for m, f in files.items() if f.resolve().parent == target.parent}
+    return sorted(name for name, seen in closures.items() if seen & modules)
 
 
 def load_tests() -> dict[str, str]:
