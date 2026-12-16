@@ -464,7 +464,7 @@ def write_cache_inputs(
     """
     import json
 
-    from mas.lab.benchmark.cache.version import mas_lab_build
+    from mas.ctl.run_record import mas_lab_build
 
     _llm = flavour_info.get("llm") if isinstance(flavour_info.get("llm"), dict) else {}
     prov: dict[str, Any] = {

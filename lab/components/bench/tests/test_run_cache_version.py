@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
+from mas.ctl.run_record import mas_lab_build
 from mas.lab.benchmark.cache import version
 from mas.lab.benchmark.run_manager.stats import count_frozen_runs, run_cache_versions
 from mas.lab.cli.commands.benchmark.freeze import freeze_cmd
@@ -37,7 +38,7 @@ def test_the_build_is_fine_grained_and_recorded_in_the_entry(tmp_path: Path, mon
     lab = _lab(tmp_path)
     assert _run(lab, tmp_path, _Runner("a"), monkeypatch)
     (entry,) = _entries(tmp_path)
-    build = version.mas_lab_build()
+    build = mas_lab_build()
     assert version.entry_build(entry) == build
     assert build["mas_lab_version"] != "unknown"
     if build["mas_lab_commit"] != "unknown":  # a git checkout: release, commits since it, commit

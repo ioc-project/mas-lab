@@ -85,7 +85,9 @@ mas-ctl run-mas mas.yaml --control docs/schemas/examples/controls/observability-
 
 Source: [observability-native.yaml](../schemas/examples/controls/observability-native.yaml).
 
-### Option 3: pass flags for one session
+### Option 3: pass flags for one session (deprecated)
+
+The `--events*` flags below still work and print a warning on stderr that names what replaces them: a Control for the plugin set (options 1 and 2), `--run-dir` for the file. `--events-sink` is not deprecated.
 
 These flags work on `chat`, `tui`, `serve`, and `run-mas`. They override the manifest for that session.
 
@@ -111,8 +113,8 @@ mas-ctl chat agent.yaml -i \
 | Goal | Manifest | Overlay | CLI |
 | --- | --- | --- | --- |
 | Native `events.jsonl` | Control `observability` | Control `observability-native.yaml` | `--events` |
-| Custom path | `events_file:` | Patch `events_file` | `--events-file PATH` |
-| Stream JSONL to terminal | none | none | `--events-stderr` |
+| Custom path | `events_file:` | Patch `events_file` | `--run-dir DIR` |
+| Stream JSONL to terminal | none | none | `tail -f DIR/traces/events.jsonl` with `--run-dir DIR` |
 | Boundary and native | `format: both` | none | `--events-format both` |
 | OTel spans in file | `format: otel` | none | `--events-format otel` |
 
@@ -158,6 +160,27 @@ After a benchmark, logs live at:
 ```
 
 With the trace cache on, the path can be a link to a shared copy. Pipeline steps resolve the link for you.
+
+## Keep a run in a folder
+
+By default a standalone run (`chat`, `tui`, `serve`, `run-mas`) writes `traces/events.jsonl` next to the manifest. Nothing says which run it was, and the next run writes to the same place. Give the run a folder instead:
+
+```bash
+mas-ctl run-mas mas.yaml -q "hello" --run-dir runs/first
+mas-ctl chat agent.yaml -p "hello" --run-dir runs/second
+```
+
+The folder holds the same files a lab run keeps:
+
+| File | When | What it holds |
+| --- | --- | --- |
+| `run.json` | when the agents are built | What ran: the manifest, the overlays, the paths of the overrides (not their values), the prompts, the Flavour, `--model`, the seed, the MAS Lab version and commit, and `model_data`. |
+| `traces/events.jsonl` | while it runs | The event log. It is always in the folder, unless the deprecated `--events-file PATH` names another place. |
+| `result.json` | when it ends | `status` (`ok` or `error`), `exit_code`, `elapsed_ms`, `executed_at`. |
+
+`model_data` is what the run decided its prompt-cache markers on, for each agent and model row: the facts of the model, the data version, the markers and who decided them. See [the facts a run decided on](../manifests/llm-model-catalog.md#the-facts-a-run-decided-on). You open one folder to see them; you do not search for them.
+
+`--run-dir` is the same flag on `chat`, `tui`, `serve` and `run-mas`, with the same files. Without it nothing changes. `mas-lab telemetry show runs/first/traces/events.jsonl` reads the log as before.
 
 ## Inspect a finished run
 

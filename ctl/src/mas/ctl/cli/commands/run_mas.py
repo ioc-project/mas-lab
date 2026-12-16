@@ -8,12 +8,16 @@ from pathlib import Path
 
 import click
 from mas.ctl.cli.bind_flags import (
-    bind_option,
-    connect_option,
-    control_option,
-    events_sink_option,
     middleware_option,
     with_connects,
+)
+from mas.ctl.cli.common_flags import (
+    flavour_option,
+    no_validate_option,
+    resolve_flavour_or_exit,
+    session_inputs,
+    single_turn_option,
+    workspace_config,
 )
 from mas.ctl.cli.obs_flags import observability_options
 from mas.ctl.cli.runtime_flags import runtime_id_choice
@@ -26,24 +30,9 @@ from mas.ctl.executor.run_mas import execute_run_mas
 @click.argument("manifest", required=False)
 @click.option("-p", "--prompt", default=None)
 @click.option("-q", "--query", "queries", multiple=True, help="Single or multi-turn query")
-@click.option("-o", "--overlay", "overlays", multiple=True, type=click.Path())
-@click.option(
-    "--override",
-    "overrides",
-    multiple=True,
-    metavar="PATH=VALUE",
-    help="Schema-validated overlay override (repeatable; applied last).",
-)
-@connect_option
-@bind_option
-@control_option
-@events_sink_option
+@session_inputs
 @click.option("-d", "--deployment", "deployment", default=None, type=click.Path())
-@click.option(
-    "--flavour",
-    default=None,
-    help="Flavour: bundled name local, prod or prod-hardened, or a Flavour YAML path. Omitted: local.",
-)
+@flavour_option
 @click.option("--infra-ref", "infra_refs", multiple=True)
 @middleware_option
 @click.option(
@@ -57,8 +46,8 @@ from mas.ctl.executor.run_mas import execute_run_mas
     default=True,
     help="Auto-resolve HITL in batch mode (default). Use --no-auto-hitl for OperatorConsole prompts.",
 )
-@click.option("--single-turn", is_flag=True)
-@click.option("--no-validate", is_flag=True)
+@single_turn_option
+@no_validate_option
 @click.option(
     "--model",
     default=None,
@@ -116,25 +105,14 @@ def run_mas_cmd(
     verbose = int(ctx.obj.get("verbose", 0) if ctx.obj else 0)
     overrides = with_connects(connects=connects, binds=binds, overrides=overrides)
 
-    from mas.ctl.session.flavour import FlavourError, resolve_session_flavour
-
-    try:
-        flavour_spec = resolve_session_flavour(
-            flavour,
-            overrides=overrides,
-            controls=controls,
-            event_sinks=event_sinks,
-            search_dirs=[Path.cwd()],
-        )
-    except FlavourError as exc:
-        click.echo(f"error: {exc}", err=True)
-        raise SystemExit(2) from None
+    flavour_spec = resolve_flavour_or_exit(
+        flavour, overrides=overrides, controls=controls, event_sinks=event_sinks, search_dirs=[Path.cwd()]
+    )
 
     with manifest_cwd(manifest, overlay_paths=overlays) as session:
-        from mas.ctl.workspace.config import UserConfig, WorkspaceConfig
+        from mas.ctl.workspace.config import UserConfig
 
-        workspace = WorkspaceConfig.load(session.manifest_dir or session.original_cwd)
-        workspace = workspace.with_cli_overrides(overrides)
+        workspace = workspace_config(session, overrides)
         user = UserConfig.load()
         mas_ctl = mas_ctl_from_configs(user.mas_ctl, workspace.mas_ctl)
         trace = resolve_trace_settings(

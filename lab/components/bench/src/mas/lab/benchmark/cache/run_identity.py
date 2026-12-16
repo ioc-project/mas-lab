@@ -73,16 +73,9 @@ def model_data_of(compiled: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
     """The ``model_data`` records of a compiled manifest, as ``{agent: {model row id: record}}``.
 
     What a run decided its cache markers on (written by ``mas-ctl compile``). A run records it in its ``run.json``."""
-    found: dict[str, dict[str, Any]] = {}
-    for aid, doc in _agent_docs(compiled).items():
-        rows = {
-            str(row.get("id") or row.get("model") or index): row["model_data"]
-            for index, row in enumerate((doc.get("spec") or {}).get("models") or [])
-            if isinstance(row, dict) and row.get("model_data")
-        }
-        if rows:
-            found[aid] = rows
-    return found
+    from mas.ctl.run_record import model_data_of_agents
+
+    return model_data_of_agents({aid: doc.get("spec") or {} for aid, doc in _agent_docs(compiled).items()})
 
 
 def without_model_data(compiled: dict[str, Any] | None) -> dict[str, Any] | None:
