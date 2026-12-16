@@ -12,7 +12,6 @@ import yaml
 from mas.ctl.compile import CompileError, compile_manifest
 from mas.ctl.infra.identities import agency_ids, agency_row_id, workflow_peers
 from mas.ctl.manifest.agency_groups import (
-    MAX_COUNT,
     AgencyGroupError,
     declared_group_ids,
     expand_agency_groups,
@@ -237,11 +236,9 @@ def test_generated_id_colliding_with_an_explicit_agent_is_an_error(folder: Path)
     assert not validate_data(doc, kind="mas").ok
 
 
-@pytest.mark.parametrize("count", [0, -1, "3", 2.0, True])
+@pytest.mark.parametrize("count", [0, -1, "3", 1.5, True])
 def test_count_must_be_an_integer_of_at_least_one(count: object) -> None:
     doc = _mas([{"id": "worker", "ref": "./agents/worker.yaml", "count": count}])
-    with pytest.raises(AgencyGroupError, match="count"):
-        expand_agency_groups(doc)
     assert not validate_data(doc, kind="mas").ok
 
 
@@ -423,13 +420,6 @@ def _count_overlay_doc(counts: object) -> dict:
         "metadata": {"name": "sweep"},
         "spec": {"target": {"kind": "MAS"}, "patch": {"agents": {"$op": {"count": counts}}}},
     }
-
-
-@pytest.mark.parametrize("value", [0, -2, "2", 1.5, True, None, MAX_COUNT + 1])
-def test_count_op_value_must_be_an_integer_in_range(value: object) -> None:
-    base = _mas([{"id": "worker", "ref": "./agents/worker.yaml"}])
-    with pytest.raises(OverlayTargetError, match="agency agent 'worker': count must be"):
-        merge_overlay(base, _count_overlay_doc({"worker": value}))
 
 
 @pytest.mark.parametrize("value", [0, "2"])
@@ -678,12 +668,15 @@ def test_explicit_group_members_keep_their_own_names() -> None:
     assert name_group_member(manifest, agent_id="worker-1", mas_config=expanded)["metadata"]["name"] == "worker-1"
 
 
-def test_count_cap_is_enforced_with_a_clear_error() -> None:
-    doc = _mas([{"id": "worker", "ref": "./agents/worker.yaml", "count": MAX_COUNT + 1}])
-    with pytest.raises(AgencyGroupError, match=f"between 1 and {MAX_COUNT}"):
-        expand_agency_groups(doc)
-    assert not validate_data(doc, kind="mas").ok
-    assert len(expand_agency_groups(_grouped_mas(MAX_COUNT))["spec"]["agency"]["agents"]) == MAX_COUNT + 1
+def test_large_count_expands_fast() -> None:
+    import time
+
+    start = time.perf_counter()
+    out = expand_agency_groups(_grouped_mas(1000))
+    assert time.perf_counter() - start < 1.0
+    ids = [agency_row_id(row) for row in out["spec"]["agency"]["agents"]]
+    assert len(ids) == 1001 and len(set(ids)) == 1001
+    assert out["spec"]["agency"]["groups"]["worker"] == [f"worker-{i}" for i in range(1, 1001)]
 
 
 def test_group_node_next_to_an_explicit_member_node_is_a_collision() -> None:

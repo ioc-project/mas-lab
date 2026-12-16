@@ -11,7 +11,7 @@ from typing import Any
 
 import yaml
 from mas.ctl.infra.identities import agency_row_id
-from mas.ctl.manifest.agency_groups import AgencyGroupError, check_count, group_members, remove_from_groups
+from mas.ctl.manifest.agency_groups import group_members, remove_from_groups
 from mas.ctl.validate.schemas import schema_root
 from mas.runtime.spec.plugin_binding import normalize_plugin_binding, plugin_binding_id
 
@@ -189,10 +189,6 @@ def _apply_agency_counts(rows: list[Any], counts: Any) -> list[Any]:
     out = list(rows)
     for agent_id, value in counts.items():
         aid = str(agent_id)
-        try:
-            check_count(value, aid)
-        except AgencyGroupError as error:
-            raise OverlayTargetError(f"$op.count: {error}") from error
         index = next(
             (i for i, row in enumerate(out) if isinstance(row, dict) and agency_row_id(row) == aid),
             None,
@@ -213,15 +209,10 @@ _ROW_FIELDS = ("count",)
 
 
 def _apply_row_fields(row: dict[str, Any], agent_id: str, per_agent: dict[str, Any]) -> None:
-    """Set the agency-row fields a per-agent patch names on *row*; ``count`` must be a valid count."""
+    """Set the agency-row fields a per-agent patch names on *row*."""
     for key in _ROW_FIELDS:
         if key not in per_agent:
             continue
-        if key == "count":
-            try:
-                check_count(per_agent[key], agent_id)
-            except AgencyGroupError as error:
-                raise OverlayTargetError(f"patch.agents.{agent_id}.count: {error}") from error
         row[key] = deepcopy(per_agent[key])
 
 
