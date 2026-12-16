@@ -44,6 +44,16 @@ properties:
           Default cache mode for mas-ctl chat / serve. `read-only` answers from the recorded
           answers only (no LLM call, no cache write, no API key), like `--cache-read-only`.
           Omit it to call the model on a cache miss.
+      run_dir:
+        type: string
+        description: >-
+          Keep every mas-ctl chat / tui / serve / run-mas run in its own folder, as a lab run does (run.json,
+          traces/events.jsonl, result.json). A pattern: {name} is the agent or MAS name (metadata.name of the
+          manifest), {date} is YYYY-MM-DD, {time} is HHMMSS (UTC) and {id} is eight random hex characters.
+          Relative to the folder of the config file that holds it. Example: runs/{date}-{time}-{name}.
+          A folder that already holds a run is an error, so a pattern needs {time} or {id}.
+          Omit it to keep no folder (events go to traces/events.jsonl next to the manifest, as before).
+          --run-dir DIR names one folder and wins; --no-run-dir turns it off for one run.
       trace:
         description: >-
           Human exchange log on stderr for mas-ctl chat / run-mas. `summary`

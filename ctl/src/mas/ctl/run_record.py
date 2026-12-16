@@ -141,22 +141,43 @@ class RunFolder:
 
 
 _ACTIVE: ContextVar[RunFolder | None] = ContextVar("mas_run_folder", default=None)
+_PENDING: ContextVar[_Slot | None] = ContextVar("mas_run_slot", default=None)
+
+PLACEHOLDERS = ("name", "date", "time", "id")
 
 
 def active_run() -> RunFolder | None:
-    """The folder of the run in progress, set by ``--run-dir``; ``None`` for a run that keeps none."""
+    """The folder of the run in progress, set by ``--run-dir`` or ``mas_ctl.run_dir``; ``None`` for a run that keeps
+    none."""
     return _ACTIVE.get()
 
 
+class _Slot:
+    """The run a command may keep: ``--run-dir`` names it at once, ``mas_ctl.run_dir`` once the config is read."""
+
+    def __init__(self, *, off: bool, info: Mapping[str, Any]) -> None:
+        self.off = off
+        self.info = dict(info)
+        self.folder: RunFolder | None = None
+        self._token: Any = None
+
+    def open(self, folder: RunFolder) -> None:
+        self.folder = folder
+        self._token = _ACTIVE.set(folder)
+
+    def close(self, code: int) -> None:
+        if self.folder is None:
+            return
+        _ACTIVE.reset(self._token)
+        self.folder.finish(code)
+
+
 @contextmanager
-def recording(folder: RunFolder | None) -> Iterator[None]:
-    """Make ``folder`` the active run, and write its ``result.json`` when the block ends.
+def _keeping(slot: _Slot) -> Iterator[None]:
+    """Hold ``slot`` while the block runs and write ``result.json`` of the folder it opened, if any, when it ends.
 
     The exit code is the one the block exits with (``SystemExit``); an exception is an error, a plain return is ok."""
-    if folder is None:
-        yield
-        return
-    token = _ACTIVE.set(folder)
+    token = _PENDING.set(slot)
     code = 1
     try:
         yield
@@ -165,8 +186,77 @@ def recording(folder: RunFolder | None) -> Iterator[None]:
         code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
         raise
     finally:
-        _ACTIVE.reset(token)
-        folder.finish(code)
+        _PENDING.reset(token)
+        slot.close(code)
+
+
+@contextmanager
+def recording(folder: RunFolder | None) -> Iterator[None]:
+    """Make ``folder`` the active run, and write its ``result.json`` when the block ends."""
+    if folder is None:
+        yield
+        return
+    slot = _Slot(off=False, info=folder.info)
+    slot.open(folder)
+    with _keeping(slot):
+        yield
+
+
+@contextmanager
+def keeping_run(path: str | None, *, off: bool = False, **info: Any) -> Iterator[None]:
+    """The run of one command. ``path`` is ``--run-dir``; ``off`` is ``--no-run-dir``.
+
+    With a path the folder is the active run at once. Without one, ``start_configured_run`` may open it later, from
+    ``mas_ctl.run_dir``, once the command has read its config. ``info`` is what ``run.json`` adds from the flags."""
+    slot = _Slot(off=off, info=info)
+    if path and not off:
+        slot.open(RunFolder(path, **info))
+    with _keeping(slot):
+        yield
+
+
+def run_dir_from_pattern(pattern: str, *, name: str, base: Path, now: datetime | None = None) -> Path:
+    """The folder a ``mas_ctl.run_dir`` pattern names for one run.
+
+    ``{name}`` is the agent or MAS name, ``{date}`` ``YYYY-MM-DD``, ``{time}`` ``HHMMSS`` (UTC) and ``{id}`` eight
+    random hex characters. A relative pattern is relative to ``base``. Any other ``{...}`` is an error."""
+    import string
+    import uuid
+
+    when = now or datetime.now(timezone.utc)
+    known = {
+        "name": name,
+        "date": when.strftime("%Y-%m-%d"),
+        "time": when.strftime("%H%M%S"),
+        "id": uuid.uuid4().hex[:8],
+    }
+    for _, field, _, _ in string.Formatter().parse(pattern):
+        if field is not None and field not in known:
+            raise ValueError(
+                f"mas_ctl.run_dir {pattern!r} has the unknown placeholder {{{field}}}; "
+                f"use {', '.join('{' + p + '}' for p in PLACEHOLDERS)}"
+            )
+    path = Path(pattern.format(**known)).expanduser()
+    return path if path.is_absolute() else base / path
+
+
+def start_configured_run(pattern: str | None, *, name: str, base: Path) -> RunFolder | None:
+    """Open the run folder ``mas_ctl.run_dir`` asks for, unless ``--run-dir`` or ``--no-run-dir`` already decided.
+
+    Returns the folder, or ``None`` when the run keeps none. A folder that already holds a run is an error: add
+    ``{time}`` or ``{id}`` to the pattern, so a run never overwrites another."""
+    slot = _PENDING.get()
+    if slot is None or slot.off or slot.folder is not None or not pattern:
+        return None
+    path = run_dir_from_pattern(str(pattern), name=name, base=base)
+    if (path / "run.json").exists():
+        raise ValueError(
+            f"mas_ctl.run_dir {str(pattern)!r} names {str(path)!r}, which already holds a run; "
+            "add {time} or {id} to the pattern so each run has its own folder"
+        )
+    folder = RunFolder(path, **slot.info)
+    slot.open(folder)
+    return folder
 
 
 def record_run_start(

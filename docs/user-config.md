@@ -120,6 +120,12 @@ echo KEY | mas-ctl secrets set openai
 mas-ctl chat agent.yaml -q "What is 2+2?"
 ```
 
+### Run folder per run (`mas_ctl.run_dir`)
+
+Set `mas_ctl.run_dir: runs/{date}-{time}-{name}` in `config.yaml` to keep every `chat`, `tui`, `serve` and
+`run-mas` run in its own folder. Put it in the user file to get it in every workspace. Pattern, placeholders and
+files: [Keep a run in a folder](cli/observability.md#keep-a-run-in-a-folder).
+
 ### Human exchange log (`mas_ctl.trace`)
 
 Stdout carries the conversation. The agent, LLM, and tool transcript goes to

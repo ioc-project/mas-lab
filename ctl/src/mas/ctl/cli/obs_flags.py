@@ -19,7 +19,7 @@ from typing import Any
 import click
 from mas.ctl.adapters.obs.config import ObservabilityConfig
 from mas.ctl.compose.models import ResolvedInfra
-from mas.ctl.run_record import RunFolder, active_run, recording
+from mas.ctl.run_record import active_run, keeping_run
 from mas.ctl.session.manifest_config import observability_config_from_manifest
 
 
@@ -32,21 +32,23 @@ def run_dir_option(fn: Callable) -> Callable:
     ``result.json`` is written when the command exits, with its exit code."""
 
     @functools.wraps(fn)
-    def wrapper(*args: Any, run_dir: str | None = None, **kwargs: Any) -> Any:
-        folder = (
-            RunFolder(
-                run_dir,
-                overrides=kwargs.get("overrides") or (),
-                flavour=kwargs.get("flavour"),
-                model=kwargs.get("model"),
-                seed=kwargs.get("seed"),
-            )
-            if run_dir
-            else None
-        )
-        with recording(folder):
+    def wrapper(*args: Any, run_dir: str | None = None, no_run_dir: bool = False, **kwargs: Any) -> Any:
+        with keeping_run(
+            run_dir,
+            off=no_run_dir,
+            overrides=kwargs.get("overrides") or (),
+            flavour=kwargs.get("flavour"),
+            model=kwargs.get("model"),
+            seed=kwargs.get("seed"),
+        ):
             return fn(*args, **kwargs)
 
+    wrapper = click.option(
+        "--no-run-dir",
+        "no_run_dir",
+        is_flag=True,
+        help="Keep no run folder for this run, even when mas_ctl.run_dir in config.yaml names one.",
+    )(wrapper)
     return click.option(
         "--run-dir",
         "run_dir",
@@ -55,7 +57,7 @@ def run_dir_option(fn: Callable) -> Callable:
         help=(
             "Keep this run in a folder, as a lab run does: run.json (what ran, and the model data its cache markers "
             "were decided on) when the agents are built, traces/events.jsonl while it runs, result.json when it ends. "
-            "The events go in the folder."
+            "The events go in the folder. Without it, config.yaml mas_ctl.run_dir may name a folder pattern."
         ),
     )(wrapper)
 

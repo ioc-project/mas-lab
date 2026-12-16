@@ -65,7 +65,7 @@ The exchange log goes to stderr. Add `--trace full` to include payloads.
 ### Turn on the event log
 
 ```bash
-mas-ctl chat agent.yaml -q "hello" --events --events-file logs/events.jsonl
+mas-ctl chat agent.yaml -q "hello" --control native --run-dir runs/hello   # events in runs/hello/traces/events.jsonl
 ```
 
 `events.jsonl` is the machine-readable run log. See [observability](observability.md).
@@ -257,17 +257,26 @@ mas_ctl:
 
 Field reference: [config.yaml](../references/config.yaml.md#mas_ctl).
 
-### `events.jsonl` flags
+### Run folder and `events.jsonl` flags
 
 `chat`, `run-mas`, `tui`, and `serve` share these flags. Details: [observability.md](observability.md).
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--events` / `--no-events` | native on when none selected | `--no-events` turns recording off. `--events` does not replace the plugin set. |
-| `--events-file PATH` | `traces/events.jsonl` | Native JSONL output path. Adds `native` to the plugin set when it is not in it; never replaces a plugin. |
-| `--events-stderr` / `--events-stdout` | off | Also stream native JSONL on stderr. `--events-stdout` is a legacy alias. Adds `native` when it is not in the plugin set; never replaces a plugin. |
-| `--events-format` | manifest | `native`, `otel`, and `both` replace the plugin set. `boundary` is the transform chain only. |
-| `--transport-observability` | manifest | Protocol capture overlay, e.g. `a2a=off` or `a2a.sdk_spans=true`. Repeatable. Needs native or otel. |
+| `--run-dir DIR` | `mas_ctl.run_dir` in `config.yaml`, else none | Keep the run in a folder: `run.json`, `traces/events.jsonl`, `result.json`. The events go in the folder. |
+| `--no-run-dir` | off | Keep no folder for this run, even when `mas_ctl.run_dir` names a pattern. |
+| `--control NAME` | none | Attach a Control. A bare name picks one MAS Lab ships: `native`, `otel`, `native-otel`, `off` (observability), `with-hardened`, `openclaw`. |
+
+Not deprecated: `--transport-observability` (manifest default) is the protocol capture overlay, e.g. `a2a=off` or `a2a.sdk_spans=true`, repeatable, and needs native or otel.
+
+Deprecated, they still work and print a warning that names the replacement:
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--events` / `--no-events` | native on when none selected | Use `--control native` or `--control off`. `--no-events` turns recording off. `--events` does not replace the plugin set. |
+| `--events-file PATH` | `traces/events.jsonl` | Use `--run-dir`. Native JSONL output path. Adds `native` to the plugin set when it is not in it; never replaces a plugin. |
+| `--events-stderr` / `--events-stdout` | off | Use `--run-dir` and follow its events file. Also stream native JSONL on stderr. `--events-stdout` is a legacy alias. Adds `native` when it is not in the plugin set; never replaces a plugin. |
+| `--events-format` | manifest | Use `--control native`, `otel` or `native-otel`. `native`, `otel`, and `both` replace the plugin set. `boundary` is the transform chain only. |
 
 ### Interactive commands
 

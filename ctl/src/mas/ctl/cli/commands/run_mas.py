@@ -17,6 +17,7 @@ from mas.ctl.cli.common_flags import (
     resolve_flavour_or_exit,
     session_inputs,
     single_turn_option,
+    start_run_from_config,
     workspace_config,
 )
 from mas.ctl.cli.obs_flags import observability_options
@@ -114,6 +115,7 @@ def run_mas_cmd(
 
         workspace = workspace_config(session, overrides)
         user = UserConfig.load()
+        start_run_from_config(session, workspace, user)
         mas_ctl = mas_ctl_from_configs(user.mas_ctl, workspace.mas_ctl)
         trace = resolve_trace_settings(
             trace_mode=trace_mode,
