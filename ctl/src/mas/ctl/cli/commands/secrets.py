@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""mas-ctl secrets — init, set, list, import-env, migrate. Never prints a value."""
+"""mas-ctl secrets — init, set, generate, list, import-env, migrate. Never prints a value."""
 
 from __future__ import annotations
 
@@ -11,9 +11,10 @@ import click
 from mas.ctl.secrets.inspect import list_secret_refs
 from mas.ctl.secrets.migrate import migrate_file
 from mas.ctl.secrets.store import build_resolver, secret_store_kind, secrets_dir_from_workspace
-from mas.ctl.secrets.write import import_env_file, init_secrets_dir, write_file_secret
+from mas.ctl.secrets.write import generate_file_secret, import_env_file, init_secrets_dir, write_file_secret
 from mas.ctl.workspace.config import WorkspaceConfig
 from mas.runtime.secrets import SecretError, SecretRefError
+from mas.runtime.spec.yaml_errors import YamlLoadError, safe_yaml_load
 
 _ENV_STORE_READ_ONLY = (
     "the env store reads MAS_SECRET_* variables; set the variable in the environment, or use --secret-store file"
@@ -85,6 +86,47 @@ def set_cmd(ctx: click.Context, name: str, secret_key: str) -> None:
         click.echo(str(write_file_secret(directory, name, payload, key=secret_key)))
     except (SecretError, SecretRefError, PermissionError) as exc:
         raise click.ClickException(str(exc)) from None
+
+
+def _parse_params(items: tuple[str, ...]) -> dict[str, object]:
+    """``KEY=VALUE`` items; the value is read as YAML, so ``bytes=32`` is the number 32."""
+    params: dict[str, object] = {}
+    for item in items:
+        key, sep, raw = item.partition("=")
+        if not sep or not key:
+            raise click.ClickException("--param takes KEY=VALUE")
+        if key in params:
+            raise click.ClickException(f"--param {key} is given twice")
+        try:
+            params[key] = safe_yaml_load(raw, source=f"--param {key}")
+        except YamlLoadError as exc:
+            raise click.ClickException(str(exc)) from None
+    return params
+
+
+@secrets_group.command("generate")
+@click.argument("names", nargs=-1, required=True)
+@click.option("--type", "type_name", required=True, help="The secret_generator plugin, for example ed25519-seed.")
+@click.option("--param", "params", multiple=True, metavar="KEY=VALUE", help="A parameter of the generator (repeat).")
+@click.option(
+    "--force", is_flag=True, help="Replace a secret that exists, a keyed one included (its old value is lost)."
+)
+@click.pass_context
+def generate_cmd(
+    ctx: click.Context, names: tuple[str, ...], type_name: str, params: tuple[str, ...], force: bool
+) -> None:
+    """Write what the generator plugin --type makes as each NAME. A secret that exists is kept unless --force.
+
+    The workspace ``secrets.generate`` list does the same for a run: each entry is created when it is missing.
+    """
+    directory = _writable_directory(ctx)
+    values = _parse_params(params)
+    for name in names:
+        try:
+            status = generate_file_secret(directory, name, type_name, values, force=force)
+        except (SecretError, SecretRefError, PermissionError) as exc:
+            raise click.ClickException(str(exc)) from None
+        click.echo(f"{name}  {status}")
 
 
 @secrets_group.command("list")

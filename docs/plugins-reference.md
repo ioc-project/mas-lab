@@ -273,6 +273,13 @@ practical examples.
 | `OciPolicy`    | `mas.library.standard.plugins.sandbox.policy` | `library-standard` |
 | `SrtPolicy`    | `mas.library.standard.plugins.sandbox.policy` | `library-standard` |
 
+### Secret_Generator
+
+| Class                  | Full module path                                  | Library            |
+| ---------------------- | ------------------------------------------------- | ------------------ |
+| `Ed25519SeedGenerator` | `mas.library.standard.plugins.secrets.generators` | `library-standard` |
+| `RandomBytesGenerator` | `mas.library.standard.plugins.secrets.generators` | `library-standard` |
+
 ### Secret_Store
 
 | Class             | Full module path                                  | Library            |
@@ -468,6 +475,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `DeterministicVotingPlugin`             | design_pattern       | `library-standard`  |
 | `DropLayer`                             | layer                | `library-standard`  |
 | `DropSummarizer`                        | summarizer           | `library-standard`  |
+| `Ed25519SeedGenerator`                  | secret_generator     | `library-standard`  |
 | `EgressAllowlistPlugin`                 | governance           | `library-standard`  |
 | `EmbedStatesStep`                       | step                 | `library-kg`        |
 | `EnvironmentPlugin`                     | governance           | `library-standard`  |
@@ -540,6 +548,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `PlanExecutePlugin`                     | design_pattern       | `library-standard`  |
 | `PlotMultilevelTrajectoryKGStep`        | step                 | `library-kg`        |
 | `Priority`                              | receive_api          | `library-standard`  |
+| `RandomBytesGenerator`                  | secret_generator     | `library-standard`  |
 | `ReactPlugin`                           | design_pattern       | `library-standard`  |
 | `RegistryHitlContract`                  | hitl_contract        | `library-standard`  |
 | `RegistryUserIOContract`                | user_io_contract     | `library-standard`  |

@@ -11,9 +11,12 @@ a job that names another store (:func:`refuse_other_store`).
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mas.runtime.secrets import SecretResolver
+
+if TYPE_CHECKING:
+    from mas.ctl.secrets import GenerateEntry
 
 
 @dataclass(frozen=True)
@@ -21,16 +24,19 @@ class SecretHostSettings:
     store: str = "file"
     directory: str | None = None
     allow_loose_permissions: bool = False
+    generate: tuple[GenerateEntry, ...] = ()
 
     @classmethod
     def from_workspace(
         cls, workspace: Any, *, directory: str | None = None, store: str | None = None
     ) -> SecretHostSettings:
-        from mas.ctl.secrets import secret_store_kind, secrets_block, secrets_dir_from_workspace
+        from mas.ctl.secrets import generate_entries, secret_store_kind, secrets_block, secrets_dir_from_workspace
 
         kind = secret_store_kind(workspace, override=store)
         path = str(secrets_dir_from_workspace(workspace, override=directory)) if kind == "file" else None
-        return cls(kind, path, secrets_block(workspace).get("allow_loose_permissions") is True)
+        return cls(
+            kind, path, secrets_block(workspace).get("allow_loose_permissions") is True, generate_entries(workspace)
+        )
 
     def to_payload(self) -> dict[str, Any]:
         return asdict(self)
@@ -38,7 +44,14 @@ class SecretHostSettings:
     @classmethod
     def from_payload(cls, payload: dict[str, Any]) -> SecretHostSettings:
         loose = bool(payload.get("allow_loose_permissions"))
-        return cls(str(payload.get("store") or "file"), payload.get("directory"), loose)
+        from mas.ctl.secrets.generate import parse_generate
+
+        return cls(
+            str(payload.get("store") or "file"),
+            payload.get("directory"),
+            loose,
+            parse_generate(list(payload.get("generate") or ())),
+        )
 
     def args(self) -> list[str]:
         """``--secret-store`` / ``--secrets-dir`` for a child entry point (the controller daemon)."""
@@ -50,7 +63,10 @@ class SecretHostSettings:
         from mas.runtime.secrets import set_process_resolver
 
         resolver = build_resolver(
-            directory=self.directory, store=self.store, allow_loose_permissions=self.allow_loose_permissions
+            directory=self.directory,
+            store=self.store,
+            allow_loose_permissions=self.allow_loose_permissions,
+            generate=self.generate,
         )
         set_process_resolver(resolver)
         set_process_settings(self)
@@ -72,8 +88,16 @@ def process_settings() -> SecretHostSettings | None:
 def refuse_other_store(payload: dict[str, Any] | None) -> None:
     """Daemon side: a job that names a store other than this process's is refused."""
     own, job = process_settings(), SecretHostSettings.from_payload(payload) if payload else None
-    if own is not None and job is not None and (job.store, job.directory) != (own.store, own.directory):
+    if own is None or job is None:
+        return
+    if (job.store, job.directory) != (own.store, own.directory):
         raise ValueError(
             f"the job uses the {job.store} secret store {job.directory or ''}, the controller "
             f"{own.store} {own.directory or ''}: restart the controller with that store (mas-lab control stop)"
+        )
+    if missing := sorted(e.name for e in job.generate if e not in own.generate):
+        raise ValueError(
+            f"the job asks for generated secrets {missing} (name and type) the controller did not create "
+            "when it started: "
+            "restart the controller (mas-lab control stop)"
         )

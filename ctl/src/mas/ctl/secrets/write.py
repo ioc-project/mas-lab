@@ -7,8 +7,11 @@ from __future__ import annotations
 import os
 import stat
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
+from mas.ctl.secrets.generate import make_value
 from mas.runtime.secrets import SecretDenied, SecretRef
 from mas.runtime.secrets.env_names import KNOWN_ENV_NAMES
 from mas.runtime.secrets.mode import check_private_mode
@@ -48,13 +51,15 @@ def write_file_secret(
     *,
     key: str = "value",
     max_bytes: int | None = None,
+    replace: bool = True,
 ) -> Path:
     """Write one secret file (mode 0400) under *directory*, atomically. Never logs the value.
 
     Key ``value`` writes ``<name>``, or ``<name>/value`` when ``<name>/`` is a keyed directory; another
     key writes ``<name>/<key>``. The value goes to a dotted temporary file in the same directory, is
-    synced, made 0400, then renamed over the target. A value over *max_bytes* (the file store's cap by
-    default) is refused, since the store would refuse to read it.
+    synced, made 0400, then renamed over the target (``replace=False``: linked, and ``FileExistsError`` if the target
+    exists). A value over *max_bytes* (the file store's cap by default) is refused, since the store would refuse to
+    read it.
     """
     from mas.library.standard.plugins.secrets.file_store import DEFAULT_MAX_BYTES
 
@@ -80,11 +85,41 @@ def write_file_secret(
             handle.flush()
             os.fsync(handle.fileno())
             os.fchmod(handle.fileno(), stat.S_IRUSR)
-        os.replace(tmp, path)
+        if replace:
+            os.replace(tmp, path)
+        else:
+            os.link(tmp, path)  # fails if the name appeared since the caller looked: nothing is overwritten
+            Path(tmp).unlink()
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
     return path
+
+
+def generate_file_secret(
+    directory: Path, name: str, type_name: str, params: Mapping[str, Any] | None = None, *, force: bool = False
+) -> str:
+    """Write what the ``secret_generator`` plugin *type_name* makes as secret *name*.
+
+    Returns ``created``, ``kept`` or ``replaced``.
+
+    A secret that exists is kept unless *force*, and then the generator is not run. Without *force* the file is
+    linked into place, never renamed over another, so two processes that generate the same name at once get one value
+    between them. Nothing but the status is returned or logged.
+    """
+    SecretRef(name=name)  # a bad name is refused before the disk is looked at
+    target = Path(directory).expanduser().resolve() / name
+    if target.is_dir() and not target.is_symlink():  # a keyed secret: the value is its ``value`` key
+        target /= "value"
+    existed = os.path.lexists(target)
+    if existed and not force:
+        return "kept"
+    value = make_value(name, type_name, params)
+    try:
+        write_file_secret(directory, name, value, replace=force)
+    except FileExistsError:
+        return "kept"
+    return "replaced" if existed else "created"
 
 
 def import_env_file(path: Path, directory: Path) -> tuple[list[str], list[str]]:

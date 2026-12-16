@@ -82,6 +82,7 @@ LIBRARY_TYPES = frozenset(
         "checkpoint_store",
         "eval_metric",
         "secret_store",
+        "secret_generator",
         "identity_scheme",
         "topology",
         "scenario_generator",

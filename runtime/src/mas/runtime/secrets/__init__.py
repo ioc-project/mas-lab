@@ -1,8 +1,9 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Secret contracts. The runtime defines types; stores are plugins. Anything else: its submodule."""
+"""Secret contracts. The runtime defines types; stores and generators are plugins. Anything else: its submodule."""
 
 from mas.runtime.secrets.errors import SecretDenied, SecretError, SecretMissing, SecretRefError
+from mas.runtime.secrets.generator import SecretGenerator
 from mas.runtime.secrets.loopback import is_loopback_host
 from mas.runtime.secrets.manifest import check_manifest, load_checked_document, prepare_manifest
 from mas.runtime.secrets.process import child_env
@@ -16,6 +17,7 @@ __all__ = [
     "NullResolver",
     "SecretDenied",
     "SecretError",
+    "SecretGenerator",
     "SecretMissing",
     "SecretRef",
     "SecretRefError",

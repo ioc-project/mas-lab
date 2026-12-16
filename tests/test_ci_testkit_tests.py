@@ -222,6 +222,7 @@ def names(selected):
         (f"{SRC}contracts/retrier.py", "test_retrier_kit_catches.py"),
         (f"{SRC}contracts/turn_end.py", "test_turn_end_kit_catches.py"),
         (f"{SRC}catalog/contracts.d/secret_store.yaml", "test_secret_store_kit_catches.py"),
+        (f"{SRC}catalog/contracts.d/secret_generator.yaml", "test_secret_generator_kit_catches.py"),
         (f"{SRC}contracts/identity_invariants.py", "test_identity_kit_catches.py"),  # imported by identity.py
         (f"{SRC}mocks/identity.py", "test_identity_kit_catches.py"),
         (f"{SRC}contracts/skill_world.py", "test_skill_tools_kit_catches.py"),  # imported by four skill kits

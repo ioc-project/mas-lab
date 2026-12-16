@@ -153,6 +153,44 @@ properties:
           Separate from ``paths.labs_dir`` (benchmark output). New labs are
           created under the first entry.
 
+  secrets:
+    type: object
+    additionalProperties: false
+    description: >-
+      Where mas-ctl keeps secrets (docs/references/secrets.md). Values are never in this file.
+    properties:
+      dir:
+        type: string
+        description: File store directory, relative to the workspace root. Default `.mas/secrets`.
+      store:
+        type: string
+        enum: [file, env]
+        description: The secret store plugin; `--secret-store` overrides.
+      allow_loose_permissions:
+        type: boolean
+        description: Turn off the owner and mode checks of the file store (not the symlink, file and size checks).
+      generate:
+        type: array
+        description: >-
+          Secrets that mas-ctl writes into the file store when they are missing, each made by the
+          `secret_generator` plugin named by `type`. There is no default type. A name that exists is never touched.
+        items:
+          type: object
+          additionalProperties: false
+          required: [name, type]
+          properties:
+            name:
+              type: string
+              minLength: 1
+              description: The secret name.
+            type:
+              type: string
+              minLength: 1
+              description: A `secret_generator` plugin, by URN or shortcut (`ed25519-seed`, `random-bytes`, a third-party one).
+            params:
+              type: object
+              description: Parameters of the generator; its `PARAMS_SCHEMA` says which.
+
   infra_refs:
     oneOf:
       - type: string

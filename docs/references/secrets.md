@@ -78,9 +78,25 @@ secrets:
   dir: .mas/secrets
   store: file                    # or env; --secret-store overrides
   allow_loose_permissions: false
+  generate:                      # created by a generator plugin when missing; `type` is required
+    - {name: member-key, type: ed25519-seed}
+    - {name: api-token, type: random-bytes, params: {bytes: 32, encoding: base64}}
 ```
 
 `allow_loose_permissions: true` turns off the owner and mode checks only; the symlink, regular-file and size checks stay. On Windows the store reads only with it set.
+
+`generate` is for runs that need values nobody keeps, such as a lab where every agent has its own identity. Each entry names the secret and the `secret_generator` plugin that makes its value; `type` is required, there is no default type. A name that is missing is written when the store is built; a name that exists is never touched, and two processes that generate one name at once end with one value. `generate` needs the file store (with the env store the config is refused). Only `mas-ctl` generates, and only into the file store: the runtime reads secrets through the resolver and never makes one, and manifests only name `{secret: NAME}`. The lab controller refuses a job whose `generate` entries (name and type) it did not create when it started.
+
+Two generators are built in:
+
+| `type` | Value | `params` |
+| --- | --- | --- |
+| `ed25519-seed` | 32 random bytes, base64: the form an identity scheme's `key` reads as an Ed25519 key | none |
+| `random-bytes` | `bytes` random bytes as text | `bytes` (whole number, 1 to 524288) and `encoding` (`base64` or `hex`), both required |
+
+A generator is found by name, like a store, so a third-party generator (one that wraps an external tool, say) is used by naming its URN or shortcut as `type`, with no change to `mas-ctl`. Its contract is `SecretGenerator` in `mas.runtime.secrets`: `generate(ref, params) -> bytes`, pure (it returns the value, touches no store, never logs it), and a `PARAMS_SCHEMA` (JSON Schema, draft 7) that `mas-ctl` checks the `params` against before it calls `generate`. The schema may list `examples` of valid params; `mas-ctl verify --plugin secret_generator NAME` calls the generator with them. The `secrets` block itself is checked against `config.schema.yaml`. Register it as a library plugin of type `secret_generator`.
+
+`mas-ctl secrets generate NAME... --type TYPE [--param KEY=VALUE ...]` does the same by hand and prints `created`, `kept` or `replaced` (`--force` replaces, a keyed secret included). `--param` values are read as YAML, so `bytes=32` is a number.
 
 A refusal names the ref and a reason (`is a symlink`, `is group or world accessible`, `too large`, ...), never the path or the value.
 
