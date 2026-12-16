@@ -117,6 +117,10 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
         3,
         "the SDK call context may carry no user (or an unauthenticated one): the sender is then empty",
     ),
+    (f"{IOA}/slim/service.py", "SlimService.start", "hasattr"): (
+        2,
+        "slim-bindings 3.3 has no IdentityProvider and no TlsClientConfig: the start names the version needed",
+    ),
 }
 
 _NAMES = {"getattr", "hasattr", "vars", "attrgetter", "runtime_checkable"}

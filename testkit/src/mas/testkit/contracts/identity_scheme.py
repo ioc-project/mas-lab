@@ -117,8 +117,22 @@ for _id, _method in METHODS.items():
 
 # A registered scheme that cannot be made with no settings: the settings it gets when the caller gives none, and the
 # secrets those settings name (bound while the checks run).
-REGISTERED_PARAMS: dict[str, dict[str, Any]] = {"signed_badge": {"key": {"secret": "kit-badge-key"}, "subject": "kit"}}
-REGISTERED_SECRETS: dict[str, dict[str, str]] = {"signed_badge": {"kit-badge-key": "kit-badge-signing-key-0123456789"}}
+REGISTERED_PARAMS: dict[str, dict[str, Any]] = {
+    "signed_badge": {"key": {"secret": "kit-badge-key"}, "subject": "kit"},
+    "did_key": {"key": {"secret": "kit-did-key"}, "audience": "kit"},
+    "agentbridge": {"key": {"secret": "kit-did-key"}, "audience": "kit"},
+}
+# An Ed25519 key (PKCS8 PEM) of the bytes 0 to 31, the same for every run.
+_ED25519_PEM = (
+    "-----BEGIN PRIVATE KEY-----\n"
+    "MC4CAQAwBQYDK2VwBCIEIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f\n"
+    "-----END PRIVATE KEY-----\n"
+)
+REGISTERED_SECRETS: dict[str, dict[str, str]] = {
+    "signed_badge": {"kit-badge-key": "kit-badge-signing-key-0123456789"},
+    "did_key": {"kit-did-key": _ED25519_PEM},
+    "agentbridge": {"kit-did-key": _ED25519_PEM},
+}
 
 
 def subject_for(cls: type, name: str, params: dict) -> IdentitySchemeSubject:

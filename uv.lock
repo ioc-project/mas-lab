@@ -2973,7 +2973,7 @@ dev = [
     { name = "httpx" },
     { name = "hypothesis" },
     { name = "import-linter" },
-    { name = "mas-lab-library-ioa", extra = ["slim"] },
+    { name = "mas-lab-library-ioa", extra = ["did-key", "slim"] },
     { name = "mas-lab-testkit" },
     { name = "mypy" },
     { name = "pyarrow" },
@@ -3006,7 +3006,7 @@ dev = [
     { name = "httpx", specifier = ">=0.27" },
     { name = "hypothesis", specifier = ">=6.0" },
     { name = "import-linter", specifier = ">=2.0" },
-    { name = "mas-lab-library-ioa", extras = ["slim"], editable = "library-ioa" },
+    { name = "mas-lab-library-ioa", extras = ["slim", "did-key"], editable = "library-ioa" },
     { name = "mas-lab-testkit", editable = "testkit" },
     { name = "mypy", specifier = ">=1.19.1" },
     { name = "pyarrow", specifier = ">=14.0" },
@@ -3225,6 +3225,11 @@ all = [
 cli = [
     { name = "mcp", extra = ["cli"] },
 ]
+did-key = [
+    { name = "cryptography" },
+    { name = "pyjwt" },
+    { name = "slim-bindings" },
+]
 slim = [
     { name = "slim-bindings" },
     { name = "slima2a" },
@@ -3234,17 +3239,20 @@ slim = [
 requires-dist = [
     { name = "a2a-sdk", extras = ["grpc"], marker = "extra == 'a2a-grpc'", specifier = ">=1.1.5" },
     { name = "a2a-sdk", extras = ["http-server", "sqlite"], specifier = ">=1.1.5" },
+    { name = "cryptography", marker = "extra == 'did-key'", specifier = ">=42" },
     { name = "mas-lab-library-standard", editable = "library-standard" },
     { name = "mas-lab-runtime", editable = "runtime" },
     { name = "mcp", specifier = ">=2.2" },
     { name = "mcp", extras = ["cli"], marker = "extra == 'all'" },
     { name = "mcp", extras = ["cli"], marker = "extra == 'cli'" },
+    { name = "pyjwt", marker = "extra == 'did-key'", specifier = ">=2.8" },
     { name = "pyyaml", specifier = ">=6.0" },
+    { name = "slim-bindings", marker = "extra == 'did-key'", specifier = ">=3.5,<4" },
     { name = "slim-bindings", marker = "extra == 'slim'", specifier = ">=3.3.6,<4" },
     { name = "slima2a", marker = "extra == 'slim'", specifier = "==0.9.3" },
     { name = "uvicorn", specifier = ">=0.30" },
 ]
-provides-extras = ["cli", "all", "slim", "a2a-grpc"]
+provides-extras = ["cli", "all", "slim", "did-key", "a2a-grpc"]
 
 [[package]]
 name = "mas-lab-library-kg"
@@ -6314,17 +6322,17 @@ wheels = [
 
 [[package]]
 name = "slim-bindings"
-version = "3.3.9"
+version = "3.5.0"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/cb/97/739448baef96eed075c220730f30be790395af7443b37b07c0ac1c15df61/slim_bindings-3.3.9-py3-none-macosx_10_12_x86_64.whl", hash = "sha256:5057589643047087f3850cf260edf24ca5f3bbc42fe52c98e2ff11e6858d5c1a", size = 23222739, upload-time = "2026-10-27T10:29:07.908Z" },
-    { url = "https://files.pythonhosted.org/packages/35/2c/3dab8d3c0f683225de0442a9e363a2113b82e8abcff538b8662fb58b0e59/slim_bindings-3.3.9-py3-none-macosx_11_0_arm64.whl", hash = "sha256:b2cacb34e9d9847857511f0551a77e4b249323894eae6340a04dae2add0ae5ce", size = 22420545, upload-time = "2026-10-27T10:29:10.69Z" },
-    { url = "https://files.pythonhosted.org/packages/02/bd/a6e3c80afef05c2553d73c7b729223cdcce24b508c46d92b971c3c57e95b/slim_bindings-3.3.9-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:7e8d2f4057c86390b382678a3793b280d12481eea5acc60581aabda806d4a348", size = 23466825, upload-time = "2026-10-27T10:29:13.631Z" },
-    { url = "https://files.pythonhosted.org/packages/74/c2/54c9e7e11c397d8f7bdd4f50170ab8fcecd00c8fc3c03be9ee67f59d902f/slim_bindings-3.3.9-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:440e54264db47da1c3bfb5c95e4055a7bdaf406ea3bd9c80af90c4cad6f5e3c4", size = 24231624, upload-time = "2026-10-27T10:29:16.309Z" },
-    { url = "https://files.pythonhosted.org/packages/3f/77/56f78ae0bfa4c94708eaa16df4bf00b4596a222e1ab90453fad986aac002/slim_bindings-3.3.9-py3-none-musllinux_1_2_aarch64.whl", hash = "sha256:f85c892a9f6a5ea3c341fdaa5d7a67ecb182c2f928816672bd83f88f7d5a8607", size = 23465478, upload-time = "2026-10-27T10:29:19.325Z" },
-    { url = "https://files.pythonhosted.org/packages/ac/eb/5232f89a56af5a7b10cb49e4df8861f73a2871380ab00efd77526a59479d/slim_bindings-3.3.9-py3-none-musllinux_1_2_x86_64.whl", hash = "sha256:cdca9e5c1c2a00cbc1205532e43b2f7a9c85c2b29ca888d52cf615b1a8b14232", size = 24241406, upload-time = "2026-10-27T10:29:21.973Z" },
-    { url = "https://files.pythonhosted.org/packages/7c/71/93bb3a7b4cb90d270027b73215852de566f87591f6dee3a6fb9b9e1f1fc2/slim_bindings-3.3.9-py3-none-win_amd64.whl", hash = "sha256:f6d96700bf4333f3068bb8282d752920cdd137a9316f10cd3d98990b195f1513", size = 21698031, upload-time = "2026-10-27T10:29:25.066Z" },
-    { url = "https://files.pythonhosted.org/packages/8d/6e/265dc8d5e0193c75f2a2667b1655314f2843f17a7661a572006291f52233/slim_bindings-3.3.9-py3-none-win_arm64.whl", hash = "sha256:3edd44218596676ffa544b44708b3eec6e1797aa194755213dbba9408bf02029", size = 20156596, upload-time = "2026-10-27T10:29:27.912Z" },
+    { url = "https://files.pythonhosted.org/packages/58/8f/f267c6bfb1db33dfda8bcad1e277657db7f92ea40e4d59d4058e97d415ba/slim_bindings-3.5.0-py3-none-macosx_10_12_x86_64.whl", hash = "sha256:8d791b42b499c1ce73fe56ce7ed43926e4dfc215ba0ef4723d12c1bcceefbf1c", size = 23835323, upload-time = "2026-12-01T14:21:50.829Z" },
+    { url = "https://files.pythonhosted.org/packages/e5/94/94f55f32a21b21696080a64a5bbc8ada166ed07f9ee935f447619b1314e7/slim_bindings-3.5.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:923a505354e3ab91b60d8f08bfd5baa2622d7f41e014ced733bdb0d1b597a9be", size = 23005382, upload-time = "2026-12-01T14:21:53.925Z" },
+    { url = "https://files.pythonhosted.org/packages/79/64/6a983b10374c56a64879c12a16fc7fdc0d7c79c5d0f1eaab2243a4e757f1/slim_bindings-3.5.0-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:285a393471fe727d12c4cb6497026fbcb8d552eec153a58e798c7f90b48bcd58", size = 24070458, upload-time = "2026-12-01T14:21:56.806Z" },
+    { url = "https://files.pythonhosted.org/packages/54/c7/12dbcd25ea677fc42c7d41d4f3123ab43dae86f989039045d5a9fe76e7c5/slim_bindings-3.5.0-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:f9ba84e65e8ba5551b48e957c0e30fef3b694086224971c5d8661a285d5d220c", size = 24892332, upload-time = "2026-12-01T14:21:59.81Z" },
+    { url = "https://files.pythonhosted.org/packages/aa/df/752e9be3f3a829526b6196e02019447e9f2f58c57f19c75a480a91b25ef5/slim_bindings-3.5.0-py3-none-musllinux_1_2_aarch64.whl", hash = "sha256:65d7f537a61c51704fe3a421398064abd859f68436624acacca7a8f999be7430", size = 23930680, upload-time = "2026-12-01T14:22:03.333Z" },
+    { url = "https://files.pythonhosted.org/packages/27/23/3d536280fcd0986cdb396389bbb258d3bede865310c6302904fa7bb4cb0c/slim_bindings-3.5.0-py3-none-musllinux_1_2_x86_64.whl", hash = "sha256:27466f514858d339dae12ea45c00dafef02b32e7d68ab31b01382c8a5bc61490", size = 24887996, upload-time = "2026-12-01T14:22:06.748Z" },
+    { url = "https://files.pythonhosted.org/packages/1c/01/7c72ffa611a26fafb439038b9a617f252665f4d34e7c78ec7b5b53ab5ea8/slim_bindings-3.5.0-py3-none-win_amd64.whl", hash = "sha256:4449c0d15c70bd457a059f4ba5513575fcf92451d688d47434405b43c5213ac0", size = 22371539, upload-time = "2026-12-01T14:22:09.981Z" },
+    { url = "https://files.pythonhosted.org/packages/a8/f1/d0ec519e73a5bb0cd00dc6e8b3ec7f1e5c84c0e367b5147652bdd8dc8db9/slim_bindings-3.5.0-py3-none-win_arm64.whl", hash = "sha256:0cc6749849c36f3cb3cc583084a26e6e483fbe01bb0ea30c1360ff5321953b64", size = 20740819, upload-time = "2026-12-01T14:22:13.119Z" },
 ]
 
 [[package]]

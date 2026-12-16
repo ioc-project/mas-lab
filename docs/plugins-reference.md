@@ -171,9 +171,11 @@ practical examples.
 
 ### Identity_Scheme
 
-| Class        | Full module path                             | Library            |
-| ------------ | -------------------------------------------- | ------------------ |
-| `NoIdentity` | `mas.library.standard.plugins.identity.none` | `library-standard` |
+| Class         | Full module path                             | Library            |
+| ------------- | -------------------------------------------- | ------------------ |
+| `AgentBridge` | `library_ioa.plugins.identity.agentbridge`   | `library-ioa`      |
+| `DidKey`      | `library_ioa.plugins.identity.did_key`       | `library-ioa`      |
+| `NoIdentity`  | `mas.library.standard.plugins.identity.none` | `library-standard` |
 
 ### Layer
 
@@ -432,6 +434,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `A2ATransportClassifier`                | transport_classifier | `library-ioa`       |
 | `ActivateSkillPlugin`                   | system_plugin        | `library-skills`    |
 | `ADKSkillPlugin`                        | skill_impl           | `library-skills`    |
+| `AgentBridge`                           | identity_scheme      | `library-ioa`       |
 | `All`                                   | comm_pattern         | `library-standard`  |
 | `AnthropicLLMProvider`                  | llm_provider         | `library-standard`  |
 | `AnthropicLLMProvider`                  | layer                | `library-standard`  |
@@ -473,6 +476,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `DeterministicSupervisedPlugin`         | design_pattern       | `library-standard`  |
 | `DeterministicVerifierPlugin`           | design_pattern       | `library-standard`  |
 | `DeterministicVotingPlugin`             | design_pattern       | `library-standard`  |
+| `DidKey`                                | identity_scheme      | `library-ioa`       |
 | `DropLayer`                             | layer                | `library-standard`  |
 | `DropSummarizer`                        | summarizer           | `library-standard`  |
 | `Ed25519SeedGenerator`                  | secret_generator     | `library-standard`  |

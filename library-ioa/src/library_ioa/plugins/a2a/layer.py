@@ -24,6 +24,7 @@ from a2a.server.agent_execution import RequestContext
 from a2a.types.a2a_pb2 import AgentCard, Role, SendMessageRequest, StreamResponse
 from google.protobuf.json_format import MessageToDict
 from mas.library.standard.lib.comm.headers import HOP_HEADERS, bound_headers, validate_headers
+from mas.library.standard.lib.comm.names import parse_name
 from mas.library.standard.lib.comm.payload import normalize_send_intent
 from mas.library.standard.lib.stack import (
     SESSION_HOOK_META,
@@ -48,6 +49,8 @@ from library_ioa.plugins.slim.agent_comm import SlimAgentComm
 logger = logging.getLogger(__name__)
 
 BINDING = "slimrpc"
+#: ``Evidence.meta`` key of the extra message metadata an identity scheme above this layer asks for.
+MESSAGE_METADATA_KEY = "a2a/message-metadata"
 PROTOCOL_VERSION = "1.0"
 _START_TIMEOUT_S = 10.0
 _CARD_KEYS = ("description", "version", "skills", "card", "manifest")
@@ -165,6 +168,7 @@ class A2ALayer(Layer):
         self._rpc_conn_id: Any = None
         # only the card keys: nothing else on the row is published
         self._card_spec = {key: params[key] for key in _CARD_KEYS if key in params}
+        self._peers = _peer_names(params.get("peer"))
         self._serving_since = 0.0
         self._quick_stops = 0
         self._app_ready_bound = False
@@ -463,7 +467,7 @@ class A2ALayer(Layer):
         return await link.actor.asubmit(send(), timeout=link.send_timeout_s)
 
     def _acall(self, link: Any, target: str, envelope: Envelope) -> Awaitable[str]:
-        peer = link.rpc_name(target)
+        peer = self._peers.get(target) or link.rpc_name(target)
         meta = envelope.meta
         context_id = str(meta.get("context_id") or "")
         hop = _hop_map(dict(envelope.headers))
@@ -475,6 +479,7 @@ class A2ALayer(Layer):
         }
         hook = meta.get(SESSION_HOOK_META)
         text = str(envelope.payload)
+        metadata.update(_scheme_metadata(metadata.pop(MESSAGE_METADATA_KEY, None), metadata))
 
         async def call() -> str:
             from slima2a.client_transport import ClientConfig, MultiAgentClientFactory, slimrpc_channel_factory
@@ -539,6 +544,30 @@ class A2ALayer(Layer):
             return reply_text(responses)
 
         return call()
+
+
+def _peer_names(peer: Any) -> dict[str, str]:
+    """The ``peer`` row param: a map of target agent to the three-part SLIM name that agent is reached at."""
+    if peer in (None, ""):
+        return {}
+    if not isinstance(peer, Mapping) or not all(isinstance(k, str) and isinstance(v, str) for k, v in peer.items()):
+        raise StackError("a2a-rpc peer maps a target agent to a three-part org/ns/name")
+    for name in peer.values():
+        if len(parse_name(name)) != 3:
+            raise StackError(f"a2a-rpc peer {name!r} is not a three-part org/ns/name")
+    return dict(peer)
+
+
+def _scheme_metadata(extra: Any, sent: Mapping[str, Any]) -> dict[str, str]:
+    """The message metadata a scheme above asked for: a map of str to str that adds fields and replaces none
+    (the correlation, caller call and trace headers of ``sent`` are this layer's)."""
+    if extra is None:
+        return {}
+    if not isinstance(extra, Mapping) or not all(isinstance(k, str) and isinstance(v, str) for k, v in extra.items()):
+        raise AgentCommError("a2a-rpc: the scheme's message metadata is not a map of text to text")
+    if clash := sorted(set(extra) & set(sent)):
+        raise AgentCommError(f"a2a-rpc: the scheme's message metadata would replace {clash[0]!r}")
+    return dict(extra)
 
 
 async def _close(channel: Any) -> None:

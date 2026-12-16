@@ -9,9 +9,7 @@ from typing import Any
 from mas._dist import extra_hint
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError
 
-_PIN = "slim-bindings>=2.2,<3"
-# Names checked against the slim-bindings==2.2.0 wheel (App, Session,
-# SessionWithCompletion, SlimError.Timeout, Duration as timedelta).
+_PIN = "slim-bindings>=3.3.6,<4"  # the `slim` extra of library-ioa; `auth_mode: scheme` and TLS need 3.5
 
 
 def load_slim_bindings() -> Any:

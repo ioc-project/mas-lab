@@ -285,9 +285,7 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         # A frame's source_name is the app name without the instance, so each
         # agent needs its own app name for replies to route back to it.
         org, ns, third = slim_app_triple(self.name)
-        app = self._sync_call(
-            service.create_app_with_secret, sb.Name(org, ns, third), self._slim_service.reveal_secret()
-        )
+        app = await self._call(self._slim_service.create_app(sb, service, sb.Name(org, ns, third)))
         self._instance_id = str(app.id())
         actor.register_instance(self.local_agent_id, self._instance_id)
         actor.register_instance(self.agent_id, self._instance_id)

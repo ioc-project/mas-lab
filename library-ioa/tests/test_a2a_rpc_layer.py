@@ -852,3 +852,97 @@ async def test_a_server_that_keeps_dying_backs_off_before_reconnecting() -> None
         layer._on_serving_done(task, link)  # type: ignore[arg-type]
     assert waits == [0.5, 1.0, 2.0]
     assert len(marks) == 3
+
+
+# --- peer and destination did ---------------------------------------------------------------------------------------
+
+
+def test_peer_maps_a_target_to_a_three_part_name() -> None:
+    assert A2ALayer(peer={"b": "agntcy/agentbridge/abc-a2a"})._peers == {"b": "agntcy/agentbridge/abc-a2a"}
+    assert A2ALayer()._peers == {}
+    for bad in (
+        "agntcy/agentbridge/abc-a2a",
+        {"b": "acme/lab"},
+        {"b": "a/b/c/d"},
+        {"b": "a//c"},
+        {"b": 3},
+        {1: "a/b/c"},
+    ):
+        with pytest.raises((StackError, AgentCommError)):
+            A2ALayer(peer=bad)
+
+
+def _fake_client(monkeypatch: pytest.MonkeyPatch) -> tuple[SimpleNamespace, list[dict[str, Any]]]:
+    """A link and a client factory that record the card and the message of each call."""
+    from slima2a import client_transport
+
+    calls: list[dict[str, Any]] = []
+
+    class Client:
+        def __init__(self, seen: dict[str, Any]) -> None:
+            self.seen = seen
+
+        async def send_message(self, request: Any):
+            self.seen["message"] = request.message
+            return
+            yield
+
+    class Factory:
+        def __init__(self, _config: Any) -> None: ...
+
+        def create(self, card: Any) -> Client:
+            calls.append({"card": card})
+            return Client(calls[-1])
+
+    link = SimpleNamespace(
+        rpc_name=lambda target: f"acme/lab/{target}",
+        rpc_endpoint=lambda: (None, object(), "c"),
+    )
+    monkeypatch.setattr(client_transport, "MultiAgentClientFactory", Factory)
+    monkeypatch.setattr(client_transport, "slimrpc_channel_factory", lambda app, conn: lambda remote: object())
+    monkeypatch.setattr("library_ioa.plugins.a2a.layer._close", AsyncMock())
+    monkeypatch.setattr("library_ioa.plugins.a2a.layer.slimrpc_agent_card", lambda target, peer: (target, peer))
+    return link, calls
+
+
+async def _call(layer: A2ALayer, link: Any, target: str, **meta: Any) -> None:
+    with pytest.raises(AgentCommError):  # the fake peer sends no answer
+        await layer._acall(link, target, Envelope(payload="hi", meta={"target": target, **meta}))
+
+
+async def test_peer_and_a_destination_did_shape_the_call_of_the_target_they_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    link, calls = _fake_client(monkeypatch)
+    layer = A2ALayer(peer={"b": "agntcy/agentbridge/abc-a2a"})
+    await _call(layer, link, "b", metadata={"a2a/message-metadata": {"a2a-dst-did": "did:key:z6Mk"}})
+    assert calls[0]["card"] == ("b", "agntcy/agentbridge/abc-a2a")
+    assert calls[0]["message"].parts[0].text == "hi"
+    assert calls[0]["message"].metadata["a2a-dst-did"] == "did:key:z6Mk"
+    await _call(layer, link, "c")  # another target of the same agent is not sent to the peer of b
+    assert calls[1]["card"] == ("c", "acme/lab/c")
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"mas.correlation_id": "9"},
+        {"mas.caller_call_id": "x"},
+        {"traceparent": "00-aa-bb-01"},
+        ["not", "a", "map"],
+        {"a2a-dst-did": 5},
+        {5: "x"},
+    ],
+)
+async def test_a_scheme_cannot_replace_a_field_of_the_layer_or_send_what_is_not_text(
+    monkeypatch: pytest.MonkeyPatch, extra: Any
+) -> None:
+    link, calls = _fake_client(monkeypatch)
+    envelope = Envelope(
+        payload="hi",
+        meta={"target": "b", "correlation_id": 1, "metadata": {"a2a/message-metadata": extra}},
+        headers={"traceparent": "00-11-22-01"},
+    )
+    with pytest.raises(AgentCommError, match="message metadata"):
+        await A2ALayer()._acall(link, "b", envelope)
+    assert calls == []  # nothing was sent

@@ -43,10 +43,46 @@ its own `SlimAgentComm`; they share one `SlimService`
 starts it before the first agent and closes it after the last; a link
 never owns it, and a link built without that service is refused. The
 layer params are `url`, `identity`, `secret`, `dev`, `timeout_s`,
-`reply_timeout_s`, `auth_mode` (only `shared_secret`) and
-`max_message_size`; any other key is refused, and so is a secret under 32
+`reply_timeout_s`, `auth_mode` (`shared_secret`, the default, or `scheme`)
+and `max_message_size`, plus `scheme` and `scheme_params` for `auth_mode: scheme`; any other key is refused, and so is a secret under 32
 bytes, a timeout that is not a positive number, or a size that is not a
 positive integer, when the service is built.
+
+### TLS with a private CA and a client certificate
+
+For a node that needs one, set `tls_ca` (the CA certificate file), `tls_cert` and `tls_key` (the client
+certificate and its key file) on the link. They are file paths in the spec and must exist. `tls_ca` can be set alone
+(the link checks the node against a private CA); `tls_cert` and `tls_key` go together and need `tls_ca`. They need an
+`https` url and are not for a link with `dev`. The link then trusts only that CA (not the system store) and
+connects with TLS 1.3. This needs slim-bindings 3.5; with an older one the start says so. Without them the
+link uses the system store and no client certificate, as before.
+
+### Auth mode `scheme`
+
+The identity of every app comes from an identity scheme instead of a shared secret. `scheme` names an
+`identity_scheme` plugin and `scheme_params` are its params (a secret param is a SecretRef). The scheme must
+implement `slim_identity()`, which returns a fresh slim-bindings `(IdentityProvider, IdentityVerifier)` pair for
+one app; the link creates the app with `Service.create_app_with_custom_identity_async` (needs slim-bindings 3.5 or
+later; with an older one the start says so). A scheme that cannot be built or gives no identity stops the start with its code and reason. `secret` is not allowed in this mode. The link knows nothing about the scheme.
+
+The `agentbridge` scheme (a `did-key` plus the conventions of the AGNTCY agentbridge) provides the identity of that project: each agent is its own Ed25519 key, the
+token is a self-issued DID-JWT bound to the app's session signing key, and only the `did:key` values in `members`
+(and the agent's own) are admitted. A valid key outside the list is refused.
+
+```yaml
+endpoints:
+  team-node:
+    protocol: slim
+    url: "https://slim.example:46357"
+    identity: agntcy/agentbridge/<did-id>-a2a   # how agentbridge names an agent: its did:key without "did:key:"
+    auth_mode: scheme
+    scheme: agentbridge
+    scheme_params:
+      key: {secret: agent-key}                  # Ed25519 private key, PKCS#8 PEM
+      members: [did:key:z6Mk..., did:key:z6Mk...]
+```
+
+Every agent of one stack shares the stack's key, so they share one did.
 
 With a protocol layer above it (for example `a2a-rpc`) and a turn to serve, the
 stack gives the link its inbound chain (`serve`): that layer claims the app's
@@ -155,3 +191,18 @@ To start a local node in Docker, see
 [tutorial 7, step 3](../../../../../docs/tutorials/07-slim-link/README.md#step-3-swap-the-medium-for-a-slim-node).
 
 Rows and Flavour: [Rows a Flavour binds](../../../../../docs/manifests/infra.md#rows-a-flavour-binds).
+
+## Compatibility
+
+- **Origin.** SLIM is the AGNTCY secure low-latency interactive messaging node. The `slim` layer is a client of it.
+- **Wrapped.** The connection, sessions, groups and (for `auth_mode: scheme` and TLS) the custom identity and
+  `TlsClientConfig` are `slim-bindings` (locked 3.5.0; extra `slim` allows `>=3.3.6,<4`, `scheme` and TLS need
+  3.5). The A2A slimrpc binding is `slima2a` 0.9.3. The Channel Manager is driven through the `slimctl` subprocess.
+- **Ours.** Agent naming (`org/ns/name`, the `x.mas.*` labels), groups, the inbox and the Channel Manager startup
+  config file (a small writer of that file's format).
+- **Pinned.** `slim-bindings` and `slima2a` as above. The SLIM node and `slimctl` versions are not pinned.
+- **Conformance run.** The `slim` pytest marker runs an in-process node from slim-bindings. The `scheme` and TLS
+  tests, and the live ones, need slim-bindings 3.5 and `slimctl`; they skip otherwise (in the shared venv, which has
+  slim-bindings 3.3.9 and no `slimctl`). No SLIM conformance suite is known.
+- **Not verified.** The `slimctl` and Channel Manager config formats against a running Channel Manager, in this
+  branch's environment.
