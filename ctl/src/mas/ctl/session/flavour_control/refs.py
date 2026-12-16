@@ -112,6 +112,43 @@ def stay_under(path: Path, directory: Path, ref: str) -> None:
         raise ControlError(f"Control ref {ref!r} {STAY_UNDER}; {ABSOLUTE_HINT}")
 
 
+BUNDLED_CONTROLS = "controls"
+
+
+def _bundled_root() -> Any:
+    import importlib.resources
+
+    return importlib.resources.files("mas.library.standard").joinpath(BUNDLED_CONTROLS)
+
+
+def bundled_control(name: str) -> Path | None:
+    """The Control shipped with MAS Lab that a bare name picks: ``NAME.yaml`` or ``observability-NAME.yaml``.
+
+    ``--control native`` is ``observability-native.yaml``, ``--control with-hardened`` is ``with-hardened.yaml``.
+    A file of the same name in the working folder wins, so this is only the last place a bare name is looked up.
+    """
+    if not re.fullmatch(r"[a-z][a-z0-9-]*", name):
+        return None
+    try:
+        root = _bundled_root()
+        for stem in (name, f"observability-{name}"):
+            candidate = root.joinpath(f"{stem}.yaml")
+            if candidate.is_file():
+                return Path(str(candidate))
+    except (ModuleNotFoundError, OSError):
+        return None
+    return None
+
+
+def bundled_control_names() -> list[str]:
+    """The bare names ``--control`` accepts for the Controls MAS Lab ships."""
+    try:
+        stems = sorted(item.name[: -len(".yaml")] for item in _bundled_root().iterdir() if item.name.endswith(".yaml"))
+    except (ModuleNotFoundError, OSError):
+        return []
+    return [stem.removeprefix("observability-") for stem in stems]
+
+
 def find_control(ref: str, search_dirs: Sequence[Path], *, from_cli: bool = False) -> Path:
     """The Control file a ref names: pkg://, a library ref, or a relative path; an absolute path only from the CLI."""
     from mas.runtime.package_refs import resolve_path_ref, split_library_prefix
@@ -138,4 +175,9 @@ def find_control(ref: str, search_dirs: Sequence[Path], *, from_cli: bool = Fals
             stay_under(nested, directory, ref)
         if nested.is_file():
             return nested
-    raise ControlError(f"Control ref {ref!r} is not a file")
+    if from_cli:
+        bundled = bundled_control(text)
+        if bundled is not None:
+            return bundled.resolve()
+    hint = f" (bundled names: {', '.join(bundled_control_names())})" if from_cli and "/" not in text else ""
+    raise ControlError(f"Control ref {ref!r} is not a file{hint}")

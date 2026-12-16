@@ -1,0 +1,10 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# OpenTelemetry spans only
+apiVersion: control/v1
+kind: Control
+metadata:
+  name: observability-otel
+spec:
+  observability:
+  - mas.observability.otel

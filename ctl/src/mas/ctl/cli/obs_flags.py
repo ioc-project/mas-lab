@@ -80,10 +80,8 @@ def observability_options(fn: Callable) -> Callable:
     fn = click.option(
         "--events/--no-events",
         default=None,
-        callback=_deprecated(
-            "--events/--no-events", "name the observability list in a Control (--control)", unset=(None,)
-        ),
-        help="Deprecated: use a Control. Turn recording on or off. --no-events turns it off.",
+        callback=_deprecated("--events/--no-events", "use --control native or --control off", unset=(None,)),
+        help="Deprecated: use --control native or --control off. Turn recording on or off.",
     )(fn)
     fn = click.option(
         "--events-file",
@@ -106,8 +104,8 @@ def observability_options(fn: Callable) -> Callable:
         "--events-format",
         default=None,
         type=click.Choice(["native", "boundary", "both", "otel"], case_sensitive=False),
-        callback=_deprecated("--events-format", "name the observability plugins in a Control (--control)"),
-        help="Deprecated: use a Control. native, otel, and both replace the plugin set.",
+        callback=_deprecated("--events-format", "use --control native, otel or native-otel"),
+        help="Deprecated: use --control native, otel or native-otel. native, otel, and both replace the plugin set.",
     )(fn)
     fn = click.option(
         "--transport-observability",
