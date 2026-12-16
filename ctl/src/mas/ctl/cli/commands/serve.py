@@ -4,6 +4,10 @@
 
 from __future__ import annotations
 
+import signal
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import click
@@ -126,14 +130,15 @@ def serve_agent_cmd(
             infra = bind_session(infra, flavour_spec, agent_ids=[agent_id, *peers])
         except (BindError, ControlError) as exc:
             raise click.ClickException(str(exc)) from exc
-        if agent_id in infra.agent_chains:
+        on_chain = agent_id in infra.agent_chains
+        if on_chain and "listen" not in infra.agent_usage.get(agent_id, []):
             raise click.ClickException(
-                f"Agent {agent_id!r} rides the Flavour chain {infra.agent_chains[agent_id][0]['row']!r}; "
-                "serve hosts an agent behind its own listener, so run it with run-mas instead"
+                f"Agent {agent_id!r} rides the Flavour chain {infra.agent_chains[agent_id][0]['row']!r} but is not "
+                "served on it: set usage: listen in the Flavour (bind.usage or bind.agents.<id>.usage)"
             )
         manifest = fill_agent_defaults(manifest, manifest_dir=session.manifest_dir, resolved_infra=infra)
         endpoint = infra.applications.get(agent_id)
-        if endpoint is None or not application_endpoint_is_deployed(endpoint):
+        if not on_chain and (endpoint is None or not application_endpoint_is_deployed(endpoint)):
             raise click.ClickException(
                 f"No listening infra Application endpoint named {agent_id!r}; set usage: listen "
                 "or usage: [connect, listen] "
@@ -153,6 +158,10 @@ def serve_agent_cmd(
             entry_id=agent_id,
         )
         replaced = cli_replaced_plugin_set(events, events_format)
+        if on_chain and loop_binding(manifest) is not None:
+            raise click.ClickException(
+                f"Agent {agent_id!r} has spec.loop, which serve cannot host on a Flavour chain yet"
+            )
         if loop_binding(manifest) is not None:
             from mas.ctl.run_record import record_run_start
 
@@ -166,54 +175,88 @@ def serve_agent_cmd(
                 replaced=replaced,
             )
             return
-        instance, _ = instantiate_runtime(
-            InstantiationOptions(
-                pattern_plugin_id=pattern_plugin_id,
-                agent_manifest=manifest,
-                manifest_dir=session.manifest_dir,
-                resolved_infra=infra,
-                workspace=workspace,
-                cache_read_only=cache_read_only,
-                flavour_spec=flavour_spec,
-                events_file=obs_config.events_file,
-                obs_from_cli=replaced,
-                obs_binding_override=obs_config_to_binding(obs_config) if replaced else None,
-                obs_config=obs_config,
+        if on_chain and (no_control or control_dir is not None):
+            raise click.ClickException(
+                f"--no-control and --control-dir apply to an agent_expose endpoint; agent {agent_id!r} is served on "
+                "its Flavour chain, which advertises no control endpoint"
             )
-        )
-        from mas.ctl.run_record import record_run_start
-
-        record_run_start(manifest=session.local_manifest, overlays=session.overlays, instances={agent_id: instance})
-        recorder = setup_observability(
-            instance,
-            obs_config,
-            base_dir=session.manifest_dir or session.original_cwd,
-        )
         from mas.ctl.executor.mas_session import open_single_agent_chains
-
-        # the peers this agent's own spec declares, reached the way the Flavour binds them
-        peer_handles = open_single_agent_chains(
-            instance,
-            agent_id,
-            infra,
-            manifest=manifest,
-            manifest_dir=Path(session.manifest_dir) if session.manifest_dir else None,
-        )
+        from mas.ctl.executor.stacks import ChainStartError
+        from mas.ctl.run_record import record_run_start
         from mas.ctl.session.control_dir import default_control_dir
 
+        instance = recorder = peer_handles = None
         try:
-            expose_agent(
-                instance,
-                manifest,
-                endpoint,
-                blocking=True,
-                control_dir=None if no_control else (control_dir or default_control_dir()),
-                infra=infra,
-            )
+            with stop_on_signals() if on_chain else nullcontext() as stopped:
+                instance, _ = instantiate_runtime(
+                    InstantiationOptions(
+                        pattern_plugin_id=pattern_plugin_id,
+                        agent_manifest=manifest,
+                        manifest_dir=session.manifest_dir,
+                        resolved_infra=infra,
+                        workspace=workspace,
+                        cache_read_only=cache_read_only,
+                        flavour_spec=flavour_spec,
+                        events_file=obs_config.events_file,
+                        obs_from_cli=replaced,
+                        obs_binding_override=obs_config_to_binding(obs_config) if replaced else None,
+                        obs_config=obs_config,
+                    )
+                )
+                record_run_start(
+                    manifest=session.local_manifest, overlays=session.overlays, instances={agent_id: instance}
+                )
+                recorder = setup_observability(
+                    instance,
+                    obs_config,
+                    base_dir=session.manifest_dir or session.original_cwd,
+                )
+                # the peers this agent's own spec declares, reached the way the Flavour binds them
+                peer_handles = open_single_agent_chains(
+                    instance,
+                    agent_id,
+                    infra,
+                    manifest=manifest,
+                    manifest_dir=Path(session.manifest_dir) if session.manifest_dir else None,
+                )
+                if on_chain:
+                    stopped.wait()  # the chain listener opened above serves the agent
+                    return
+                expose_agent(
+                    instance,
+                    manifest,
+                    endpoint,
+                    blocking=True,
+                    control_dir=None if no_control else (control_dir or default_control_dir()),
+                    infra=infra,
+                )
+        except ChainStartError as exc:
+            raise click.ClickException(str(exc)) from exc
         finally:
-            peer_handles.close()
+            if peer_handles is not None:
+                peer_handles.close()
             if recorder is not None:
                 recorder.close()
+            if on_chain and instance is not None:
+                instance.stop()
+
+
+@contextmanager
+def stop_on_signals() -> Iterator[threading.Event]:
+    """An event that SIGINT or SIGTERM sets, for the block; the old handlers come back after.
+
+    Installed before anything starts, so a signal during start-up ends the serve cleanly once the
+    start finishes. Signal handlers can only be set from the main thread (``ValueError`` elsewhere).
+    A chain that dies on its own does not end the wait.
+    """
+    stop = threading.Event()
+    sigs = (signal.SIGINT, signal.SIGTERM)
+    old = [signal.signal(sig, lambda *_: stop.set()) for sig in sigs]
+    try:
+        yield stop
+    finally:
+        for sig, handler in zip(sigs, old, strict=True):
+            signal.signal(sig, handler)
 
 
 def _serve_with_loop(manifest, endpoint, *, session, flavour_spec, obs_config, replaced) -> None:

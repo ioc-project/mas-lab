@@ -1073,16 +1073,105 @@ def _rows_file(tmp_path: Path, **extra: dict) -> Path:
     )
 
 
-def test_serve_refuses_an_agent_that_rides_a_chain(tmp_path: Path) -> None:
+def test_serve_refuses_an_agent_on_a_chain_that_is_not_served_on_it(tmp_path: Path) -> None:
     from click.testing import CliRunner
     from mas.ctl.cli.commands.serve import serve_agent_cmd
 
     agent, rows = _agent_file(tmp_path), _rows_file(tmp_path)
-    flavour = _flavour(tmp_path, {"bind": {"agent_comm": ["desk-node"]}})
+    flavour = _flavour(tmp_path, {"bind": {"agent_comm": ["desk-node"], "usage": "connect"}})
     result = CliRunner().invoke(serve_agent_cmd, [str(agent), "--infra-ref", str(rows), "--flavour", str(flavour)])
     assert result.exit_code != 0
-    assert "Agent 'billing' rides the Flavour chain 'desk-node'" in result.output
+    assert "Agent 'billing' rides the Flavour chain 'desk-node' but is not served on it" in result.output
     assert "Traceback" not in result.output
+
+
+def _serve_args(tmp_path: Path, *extra: str, flavour_spec: dict | None = None, agent: Path | None = None) -> list[str]:
+    spec = flavour_spec or {"bind": {"agent_comm": ["desk-node"], "usage": "listen"}}
+    return [
+        str(agent or _agent_file(tmp_path)),
+        "--infra-ref",
+        str(_rows_file(tmp_path)),
+        "--flavour",
+        str(_flavour(tmp_path, spec)),
+        *extra,
+    ]
+
+
+def test_serve_hosts_an_agent_on_its_chain_until_sigterm_and_tears_down(tmp_path: Path, fake_node) -> None:
+    import os
+    import signal
+
+    from click.testing import CliRunner
+    from mas.ctl.cli.commands.serve import serve_agent_cmd
+
+    instance, recorder = MagicMock(session_id="s1"), MagicMock()
+    ignore = lambda *_: None  # noqa: E731 - a SIGTERM that serve does not take must not kill the test run
+    outer = signal.signal(signal.SIGTERM, ignore)
+    timer = threading.Timer(0.5, os.kill, (os.getpid(), signal.SIGTERM))
+    with (
+        patch("mas.ctl.cli.commands.serve.instantiate_runtime", return_value=(instance, None)),
+        patch("mas.ctl.cli.commands.serve.setup_observability", return_value=recorder),
+        patch("mas.ctl.cli.commands.serve.expose_agent") as expose,
+        patch.object(ChainHandles, "close", autospec=True, side_effect=ChainHandles.close) as close,
+    ):
+        timer.start()
+        try:
+            result = CliRunner().invoke(serve_agent_cmd, _serve_args(tmp_path))
+            timer.join()
+            restored = signal.getsignal(signal.SIGTERM)
+        finally:
+            signal.signal(signal.SIGTERM, outer)
+    assert result.exit_code == 0, result.output
+    expose.assert_not_called()  # the chain listener serves the agent, not an agent_expose URL
+    close.assert_called_once()  # a real chain was opened and closed
+    recorder.close.assert_called_once()
+    instance.stop.assert_called_once()
+    assert restored is ignore  # the handlers come back
+
+
+def test_serve_chain_start_failure_is_a_clean_error_and_closes_what_opened(
+    tmp_path: Path, fake_node, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from click.testing import CliRunner
+    from mas.ctl.cli.commands.serve import serve_agent_cmd
+
+    async def unreachable(self, config: object) -> int:
+        raise RuntimeError("node unreachable")
+
+    monkeypatch.setattr(slim_fake.FakeService, "connect_async", unreachable)
+    instance, recorder = MagicMock(session_id="s1"), MagicMock()
+    with (
+        patch("mas.ctl.cli.commands.serve.instantiate_runtime", return_value=(instance, None)),
+        patch("mas.ctl.cli.commands.serve.setup_observability", return_value=recorder),
+    ):
+        result = CliRunner().invoke(serve_agent_cmd, _serve_args(tmp_path))
+    assert result.exit_code != 0
+    assert "bind.agent_comm 'desk-node'" in result.output
+    assert "Traceback" not in result.output
+    recorder.close.assert_called_once()
+    instance.stop.assert_called_once()
+
+
+def test_serve_refuses_a_chain_agent_with_a_loop(tmp_path: Path) -> None:
+    from click.testing import CliRunner
+    from mas.ctl.cli.commands.serve import serve_agent_cmd
+
+    agent = _agent_file(tmp_path)
+    agent.write_text(agent.read_text(encoding="utf-8") + "  loop: stdio-harness\n", encoding="utf-8")
+    result = CliRunner().invoke(serve_agent_cmd, _serve_args(tmp_path, agent=agent))
+    assert result.exit_code != 0
+    assert "has spec.loop, which serve cannot host on a Flavour chain" in result.output
+
+
+@pytest.mark.parametrize("flag", [["--no-control"], ["--control-dir"]])
+def test_serve_refuses_control_flags_on_a_chain(tmp_path: Path, flag: list[str]) -> None:
+    from click.testing import CliRunner
+    from mas.ctl.cli.commands.serve import serve_agent_cmd
+
+    flag = flag + [str(tmp_path / "control")] if flag == ["--control-dir"] else flag
+    result = CliRunner().invoke(serve_agent_cmd, _serve_args(tmp_path, *flag))
+    assert result.exit_code != 0
+    assert "apply to an agent_expose endpoint" in result.output
 
 
 def test_serve_hosts_an_agent_the_flavour_links_to_an_a2a_server(tmp_path: Path) -> None:

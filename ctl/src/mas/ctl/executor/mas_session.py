@@ -271,7 +271,7 @@ def open_single_agent_chains(
                 peers=reachable,
                 answers=handles.answer,
             )
-    except Exception:
+    except BaseException:  # a signal during the start too
         handles.close()
         raise
     return handles
