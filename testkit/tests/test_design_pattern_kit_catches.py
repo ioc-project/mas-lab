@@ -33,7 +33,6 @@ from mas.testkit.contracts import dp_model
 from mas.testkit.contracts.design_pattern import (
     INVARIANTS,
     DesignPatternConformance,
-    registered_spec,
     run_invariants,
 )
 from mas.testkit.contracts.design_pattern import (
@@ -657,17 +656,6 @@ _COMPOSED = {
 }
 
 
-def _registered() -> list[tuple[str, type, dict]]:
-    registry = get_registry()
-    found: list[tuple[str, type, dict]] = []
-    for name in registry.list_names("design_pattern"):
-        variant = registry.resolve_by_type("design_pattern", name) if registry.get("design_pattern", name) else None
-        if variant is None or any(variant.load_class() is c for _, c, _ in found):
-            continue
-        found.append((name, variant.load_class(), registered_spec(name)))
-    return found
-
-
 def _composed() -> list[tuple[str, type, dict]]:
     cls = get_registry().resolve_by_type("design_pattern", "state_machine").load_class()
     return [
@@ -680,11 +668,11 @@ def _composed() -> list[tuple[str, type, dict]]:
     ]
 
 
-_ALL = [*_registered(), *_composed()]
+_ALL = _composed()  # certify-all runs every registered pattern with its own spec; these are the compositions
 
 
 @pytest.mark.parametrize(("name", "cls", "spec"), _ALL, ids=[n for n, _, _ in _ALL])
-def test_every_registered_pattern_passes(name: str, cls: type, spec: dict) -> None:
+def test_a_composed_state_machine_passes(name: str, cls: type, spec: dict) -> None:
     name = name.split(":")[0]
     target = f"{cls.__module__}:{cls.__qualname__}"
     report = run_invariants(Subject(cls, name, spec, target=target, model=name if name in MODELS else None))

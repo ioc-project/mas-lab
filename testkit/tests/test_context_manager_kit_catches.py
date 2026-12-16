@@ -8,7 +8,6 @@ from __future__ import annotations
 import pytest
 from mas.library.standard.plugins.context.conversation import StackConversation
 from mas.runtime.engine.llm_output_limits import estimate_prompt_tokens
-from mas.runtime.registry import get_registry
 from mas.testkit.contracts.context_manager import (
     INVARIANTS,
     ContextManagerConformance,
@@ -157,17 +156,6 @@ def test_every_invariant_has_a_mutant() -> None:
 
 class TestLastTwoTurnsConformance(ContextManagerConformance):
     plugin_class = LastTwoTurns
-
-
-def _registered() -> list[str]:
-    return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "context_manager")
-
-
-@pytest.mark.parametrize("name", _registered())
-def test_registered_context_manager_holds(name: str) -> None:
-    cls = get_registry().resolve_by_type("context_manager", name).load_class()
-    rows = run_invariants(ContextManagerSubject(cls, name))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []
 
 
 def test_a_capped_stack_keeps_user_turns_whole() -> None:

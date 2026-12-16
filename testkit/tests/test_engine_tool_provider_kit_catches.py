@@ -13,7 +13,6 @@ from typing import Any
 
 import pytest
 from mas.library.standard.plugins.engine_tools.subagent_spawner import SubagentSpawner
-from mas.runtime.registry import get_registry
 from mas.testkit.contracts.engine_tool_provider import (
     INVARIANTS,
     EngineToolProviderConformance,
@@ -296,11 +295,6 @@ def test_a_spawner_that_breaks_its_budget_or_its_keeping_is_caught(cls: type, in
 
 
 @pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])
-def test_mutant_is_caught(cls: type, inv_id: str) -> None:
-    assert verdict(cls, inv_id) in ("fail", "error")
-
-
-@pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])
 def test_mutant_turns_only_its_invariant_red(cls: type, inv_id: str) -> None:
     red = {i for i in INVARIANTS if verdict(cls, i) in ("fail", "error")}
     assert inv_id in red
@@ -338,13 +332,3 @@ class TestGoodConformance(EngineToolProviderConformance):
 
     def make_hanging(self):
         return Good(Ctx(hang=True))
-
-
-def _registered() -> list[str]:
-    return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "engine_tool_provider")
-
-
-@pytest.mark.parametrize("name", _registered())
-def test_registered_engine_tool_holds(name: str) -> None:
-    rows = run_invariants(subject_for(object, name, {}))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []

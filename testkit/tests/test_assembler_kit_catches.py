@@ -9,7 +9,6 @@ from typing import Any
 
 import pytest
 from mas.library.standard.plugins.context.assembler import ContextAssemblerPlugin
-from mas.runtime.registry import get_registry
 from mas.testkit.contracts.assembler import INVARIANTS, AssemblerConformance, AssemblerSubject, run_invariants
 
 
@@ -222,15 +221,3 @@ def test_every_invariant_has_a_mutant() -> None:
 
 class TestGoodConformance(AssemblerConformance):
     plugin_class = Good
-
-
-def _registered() -> list[str]:
-    return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "assembler")
-
-
-@pytest.mark.parametrize("inv_id", list(INVARIANTS))
-@pytest.mark.parametrize("name", _registered())
-def test_registered_assembler_holds(name: str, inv_id: str) -> None:
-    cls = get_registry().resolve_by_type("assembler", name).load_class()
-    (row,) = run_invariants(AssemblerSubject(cls, name), [inv_id])
-    assert row[2] in ("ok", "skip"), f"{inv_id}: {row[3]}"

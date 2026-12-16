@@ -117,10 +117,10 @@ tasks:
       - "{{.VENV}}/python -m mas.testkit.validate certify-all {{if .OUT}}--out {{.OUT}}{{end}} {{if .CHANGED}}--changed {{.CHANGED}}{{end}} {{if .JOBS}}--jobs {{.JOBS}}{{end}}"
 
   verify-testkit:
-    desc: "The testkit's own tests: each kit turns its broken plugins red (TESTS='paths' to run only those, as the testkit-tests CI job does for a pull request; the processes follow XDIST, '-n auto' in CI)"
+    desc: "The testkit's own tests: each kit turns its broken plugins red (TESTS='paths' to run only those, as the testkit-tests CI job does for a pull request; the processes follow XDIST, '-n logical' in CI: one per vCPU, where '-n auto' counts physical cores; a test that runs over 300 s fails alone instead of holding the job)"
     deps: [install-dev]
     cmds:
-      - "{{.VENV}}/python -m pytest {{if .TESTS}}{{.TESTS}}{{else}}testkit/tests{{end}} -q {{.XDIST}}"
+      - "{{.VENV}}/python -m pytest {{if .TESTS}}{{.TESTS}}{{else}}testkit/tests{{end}} -q {{.XDIST}} --timeout=300"
 
   verify-unit:
     desc: "Unit tests — repo gates + v2 lab/bench/core packages"

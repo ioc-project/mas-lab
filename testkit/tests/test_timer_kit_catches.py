@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 from mas.runtime.registry import get_registry
 from mas.runtime.system_plugins.contract import SystemPluginBase, ToolDefinition, UnknownSystemToolError
-from mas.testkit.contracts.timer import INVARIANTS, SimulatedInbox, TimerConformance, TimerSubject, run_invariants
+from mas.testkit.contracts.timer import INVARIANTS, TimerConformance, TimerSubject, run_invariants
 
 
 class Timer(SystemPluginBase):
@@ -386,7 +386,7 @@ def _timer_class():
     return get_registry().resolve_by_type("system_plugin", "timer").load_class()
 
 
-@pytest.mark.parametrize("world", [SimulatedInbox, RealInbox], ids=["simulated-inbox", "real-inbox"])
-def test_registered_timer_plugin_holds(world) -> None:
-    rows = run_invariants(TimerSubject(_timer_class(), "timer", world))
+# certify-all runs the registered timer on the simulated inbox; this runs it on a real one.
+def test_registered_timer_plugin_holds_on_a_real_inbox() -> None:
+    rows = run_invariants(TimerSubject(_timer_class(), "timer", RealInbox))
     assert [(i, v, d) for i, _, v, d in rows if v != "ok"] == []

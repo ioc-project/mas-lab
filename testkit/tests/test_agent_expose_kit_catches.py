@@ -12,7 +12,6 @@ from typing import Any
 import fastapi  # noqa: F401
 import pytest
 from library_ioa.plugins.a2a.exposure import A2AExposure
-from mas.runtime.registry import get_registry
 from mas.testkit.contracts.agent_expose import (
     INVARIANTS,
     AgentExposeConformance,
@@ -226,15 +225,3 @@ def test_every_invariant_has_a_mutant() -> None:
 
 class TestGoodConformance(AgentExposeConformance):
     plugin_class = Good
-
-
-def _registered() -> list[str]:
-    return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "agent_expose")
-
-
-@pytest.mark.parametrize("inv_id", list(INVARIANTS))
-@pytest.mark.parametrize("name", _registered())
-def test_registered_exposure_holds(name: str, inv_id: str) -> None:
-    cls = get_registry().resolve_by_type("agent_expose", name).load_class()
-    (row,) = run_invariants(AgentExposeSubject(cls, name), [inv_id])
-    assert row[2] in ("ok", "skip"), f"{inv_id}: {row[3]}"

@@ -11,7 +11,6 @@ from typing import Any
 import pytest
 from mas.lab.benchmark.execution.retry import lab_run_error_is_retryable
 from mas.lab.benchmark.execution.roles import AttemptRecord, RetryDecision, reject_unknown_keys
-from mas.runtime.registry import get_registry
 from mas.testkit.contracts.retrier import INVARIANTS, RetrierConformance, RetrierSubject, run_invariants
 
 
@@ -211,14 +210,3 @@ def test_every_invariant_has_a_mutant() -> None:
 
 class TestGoodConformance(RetrierConformance):
     plugin_class = Good
-
-
-def _registered() -> list[str]:
-    return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "retrier")
-
-
-@pytest.mark.parametrize("name", _registered())
-def test_registered_retrier_holds(name: str) -> None:
-    cls = get_registry().resolve_by_type("retrier", name).load_class()
-    rows = run_invariants(RetrierSubject(cls, name))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []

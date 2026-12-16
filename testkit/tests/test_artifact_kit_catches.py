@@ -12,8 +12,7 @@ from typing import Any
 import pytest
 from mas.lab.benchmark.pipeline.artifact import Artifact, ArtifactError
 from mas.lab.lab.config import artifact_types as at
-from mas.lab.lab.config.artifact_types import list_artifact_types
-from mas.testkit.contracts.artifact import INVARIANTS, ArtifactConformance, ArtifactSubject, run_invariants, subject_for
+from mas.testkit.contracts.artifact import INVARIANTS, ArtifactConformance, ArtifactSubject, run_invariants
 
 GOOD = {
     "path": "{run_dir}/traces/good.jsonl",
@@ -281,11 +280,6 @@ def test_good_is_correct() -> None:
 
 
 @pytest.mark.parametrize(("label", "case", "inv_id"), MUTANTS, ids=[f"{m[0]}-{m[2]}" for m in MUTANTS])
-def test_mutant_is_caught(label: str, case: dict, inv_id: str) -> None:
-    assert verdict(case, inv_id) in ("fail", "error")
-
-
-@pytest.mark.parametrize(("label", "case", "inv_id"), MUTANTS, ids=[f"{m[0]}-{m[2]}" for m in MUTANTS])
 def test_mutant_turns_only_its_invariant_red(label: str, case: dict, inv_id: str) -> None:
     red = {i for i in INVARIANTS if verdict(case, i) in ("fail", "error")}
     assert inv_id in red
@@ -308,16 +302,3 @@ class TestGoodConformance(ArtifactConformance):
 
     def _subject(self) -> ArtifactSubject:
         return ArtifactSubject(self.make_info, "trace", uri=strict_uri, stream=at_stream)
-
-
-# Findings the kit reports on a registered type: none are open (the list is read from the catalog).
-def _params():
-    for name in sorted(list_artifact_types()):
-        for inv_id in INVARIANTS:
-            yield pytest.param(name, inv_id, id=f"{name}-{inv_id}")
-
-
-@pytest.mark.parametrize(("name", "inv_id"), list(_params()))
-def test_registered_type_holds(name: str, inv_id: str) -> None:
-    (row,) = run_invariants(subject_for(object, name, {}), [inv_id])
-    assert row[2] in ("ok", "skip"), f"{inv_id}: {row[3]}"

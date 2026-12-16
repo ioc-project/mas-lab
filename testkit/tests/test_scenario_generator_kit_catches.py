@@ -14,7 +14,6 @@ from mas.testkit.contracts.scenario_generator import (
     REGISTERED,
     ScenarioGeneratorConformance,
     ScenarioGeneratorSubject,
-    registered_subject,
     run_invariants,
 )
 
@@ -203,22 +202,3 @@ def _registered() -> list[str]:
 
 def test_every_registered_generator_has_a_design() -> None:
     assert set(_registered()) == set(REGISTERED)
-
-
-def _subject(name: str, **over) -> ScenarioGeneratorSubject:
-    cls = get_registry().resolve_by_type("scenario_generator", name).load_class()
-    return registered_subject(cls, name, malformed=False, **over)
-
-
-@pytest.mark.parametrize("name", _registered())
-def test_registered_generator_holds(name: str) -> None:
-    rows = run_invariants(_subject(name))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []
-
-
-# A design with the right keys and the wrong types is a user error the host reports as a ValueError at config load.
-@pytest.mark.parametrize("name", _registered())
-def test_registered_generator_refuses_a_malformed_design(name: str) -> None:
-    subject = _subject(name, bad_designs=REGISTERED[name].get("malformed", []))
-    (row,) = run_invariants(subject, ["SG-07"])
-    assert row[2] == "ok", row[3]

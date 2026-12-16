@@ -514,10 +514,3 @@ def _registered() -> list[str]:
 
 def test_every_registered_link_has_a_mesh() -> None:
     assert [n for n in _registered() if n not in MESHES and n not in REMOTES] == []
-
-
-@pytest.mark.parametrize("inv_id", list(INVARIANTS))
-@pytest.mark.parametrize("name", [n for n in _registered() if n in MESHES or n in REMOTES])
-def test_registered_link_holds(name: str, inv_id: str) -> None:
-    (row,) = run_invariants(AgentCommSubject(lambda: None, name), [inv_id])
-    assert row[2] in ("ok", "skip"), f"{inv_id}: {row[3]}"

@@ -210,7 +210,9 @@ the file lists one changed path per line): a plugin is certified again when a fi
 source, the kernel code its contract runs, the kit's checks), when its kind's `contracts.d` entry
 changed, when a file of the testkit that belongs to no single kind changed (its machinery, the catalogue, the mocks'
 data, `contracts/base.py`), or when a contract, mock or machine this kind imports, directly or through another
-module, changed (`identity_invariants.py` reaches every identity scheme); the others are reported as skipped. The
+module, changed (`identity_invariants.py` reaches every identity scheme); the others are reported as skipped. A pull
+request that also changes code outside the testkit (the runtime, `ctl/`, a library or a lab component: a certificate hashes only
+the plugin's folder and the kernel code its contract runs, not the helpers a plugin uses) certifies every plugin. The
 fingerprint of a certificate hashes the same files, so a certificate goes stale exactly when `certify-all` would run it again. The run fails on a plugin that
 breaks an invariant, and on a plugin the kit cannot build (`--allow-uncertifiable` is for a machine without the optional
 libraries; CI never passes it). `JOBS=n` certifies n kinds at once, each kind in a process of its own, and `task certify-all`
@@ -222,15 +224,20 @@ only while the plugin source, the kernel code it exercises, the kit's checks and
 
 ### The testkit's own tests
 
-The kits are themselves tested: each one must turn its deliberately broken plugins red and keep the registered ones green
-(`testkit/tests`, `task verify-testkit`; `TESTS='paths'` runs only those files, `XDIST='-n 4'` sets the processes). The
+The kits are themselves tested: each one must turn its deliberately broken plugins red (`testkit/tests`,
+`task verify-testkit`; `TESTS='paths'` runs only those files, `XDIST='-n 4'` sets the processes). That the registered
+plugins hold their invariants is not tested a second time here: `task certify-all` (the `Certify every registered plugin`
+job) checks every registered plugin against every invariant of its contract and fails on a violation, on a plugin the kit
+cannot build and on a kind with no registered plugin. The kit tests keep only what it does not run: a registered plugin
+under another configuration (a ceiling, a real inbox, a composed state machine) and the variants of a kit. The
 `Testkit tests` job of the same workflow runs them beside the certification, not after it, and chooses what to run with
 `scripts/ci_testkit_tests.py`:
 
 | What changed | What runs |
 | --- | --- |
 | push to main, a release tag, a manual run | every kit test |
-| the testkit's machinery or shared data, a shared test helper, `runtime/`, `ctl/`, packaging (`pyproject.toml`, `uv.lock`, `Taskfile.yml`), `.github/actions/`, the selection scripts or the workflow, the source or `pyproject.toml` of a library or lab component | every kit test |
+| the testkit's machinery or shared data, a shared test helper, `runtime/`, `ctl/` outside its `src/`, packaging (`pyproject.toml`, `uv.lock`, `Taskfile.yml`), `.github/actions/`, the selection scripts or the workflow, the source of a library, the `pyproject.toml` of a library or lab component | every kit test |
+| the source of `ctl/` or of a lab component (`mas.ctl`, `mas.lab`) | the tests that import a `mas.ctl` or `mas.lab` module, directly or through the modules they import (the testkit's, the libraries' and the tests' own; a module loaded by name through the plugin registry is not followed). |
 | a contract, mock or machine of the testkit | the tests that name its kit, and those of every kit whose contract imports it, directly or not (a shared helper such as `contracts/base.py` reaches them all) |
 | a `contracts.d` entry | the tests that name its kit |
 | a kit test file | that file |

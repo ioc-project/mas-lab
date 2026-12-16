@@ -9,7 +9,6 @@ import time
 
 import pytest
 from mas.lab.benchmark.execution.roles import NoParams, PlannedRun
-from mas.runtime.registry import get_registry
 from mas.testkit.contracts.scheduler import INVARIANTS, SchedulerConformance, SchedulerSubject, run_invariants
 
 
@@ -165,14 +164,3 @@ def test_every_invariant_has_a_mutant() -> None:
 
 class TestGoodConformance(SchedulerConformance):
     plugin_class = Good
-
-
-def _registered() -> list[str]:
-    return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "scheduler")
-
-
-@pytest.mark.parametrize("name", _registered())
-def test_registered_scheduler_holds(name: str) -> None:
-    cls = get_registry().resolve_by_type("scheduler", name).load_class()
-    rows = run_invariants(SchedulerSubject(cls, name))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []

@@ -9,7 +9,6 @@ import time
 
 import pytest
 from mas.runtime.boundary.hitl.registry import HitlResolverRegistry
-from mas.runtime.registry import get_registry
 from mas.runtime.schema.hitl import HitlQuestionType
 from mas.testkit.contracts.hitl_contract import (
     INVARIANTS,
@@ -218,14 +217,3 @@ def test_every_invariant_has_a_mutant() -> None:
 
 class TestGoodConformance(HitlContractConformance):
     plugin_class = Good
-
-
-def _registered() -> list[str]:
-    return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "hitl_contract")
-
-
-@pytest.mark.parametrize("name", _registered())
-def test_registered_contract_holds(name: str) -> None:
-    cls = get_registry().resolve_by_type("hitl_contract", name).load_class()
-    rows = run_invariants(HitlContractSubject(cls, name))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []

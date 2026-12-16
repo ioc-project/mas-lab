@@ -12,7 +12,6 @@ from typing import Any
 
 import pytest
 from mas.runtime.boundary.obs.observability_plugin import ObservabilityPlugin
-from mas.runtime.registry import get_registry
 from mas.testkit.contracts.observability import (
     INVARIANTS,
     ObservabilityConformance,
@@ -363,18 +362,6 @@ def _otel_sink(tmp_path_factory: pytest.TempPathFactory):
         )
 
     return make
-
-
-def _registered() -> list[str]:
-    return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "observability")
-
-
-@pytest.mark.parametrize("inv_id", list(INVARIANTS))
-@pytest.mark.parametrize("name", _registered())
-def test_registered_sink_holds(name: str, inv_id: str) -> None:
-    cls = get_registry().resolve_by_type("observability", name).load_class()
-    (row,) = run_invariants(ObservabilitySubject(cls, name), [inv_id])
-    assert row[2] in ("ok", "skip"), f"{inv_id}: {row[3]}"
 
 
 # The OpenTelemetry sink is not in the registry (it needs the telemetry library); it is held to the same invariants.

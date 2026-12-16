@@ -14,7 +14,6 @@ from mas.library.standard.plugins.hitl.responders import (
     MultiOperatorState,
     OperatorPersona,
 )
-from mas.runtime.registry import get_registry
 from mas.runtime.schema.hitl import HitlResolveChoice
 from mas.runtime.schema.ingress import HitlResolve
 from mas.testkit.contracts.hitl_responder import (
@@ -146,14 +145,3 @@ def test_every_invariant_has_a_mutant() -> None:
 
 class TestGoodConformance(HitlResponderConformance):
     plugin_class = Good
-
-
-def _registered() -> list[str]:
-    return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "hitl_responder")
-
-
-@pytest.mark.parametrize("name", _registered())
-def test_registered_responder_holds(name: str) -> None:
-    cls = get_registry().resolve_by_type("hitl_responder", name).load_class()
-    rows = run_invariants(HitlResponderSubject(cls, name))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []

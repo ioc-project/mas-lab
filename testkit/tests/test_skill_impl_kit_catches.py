@@ -8,7 +8,6 @@ import os
 import tempfile
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
 from unittest import mock
 
 import pytest
@@ -20,7 +19,6 @@ from mas.testkit.contracts.skill_impl import (
     SkillImplConformance,
     SkillImplSubject,
     run_invariants,
-    subject_for,
 )
 from sandbox import run_script
 
@@ -207,11 +205,6 @@ def test_good_is_correct() -> None:
 
 
 @pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])
-def test_mutant_is_caught(cls: type, inv_id: str) -> None:
-    assert verdict(cls, inv_id) in ("fail", "error")
-
-
-@pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])
 def test_mutant_turns_only_its_invariant_red(cls: type, inv_id: str) -> None:
     red = {i for i in INVARIANTS if verdict(cls, i) in ("fail", "error")}
     assert inv_id in red
@@ -231,16 +224,3 @@ class TestGoodConformance(SkillImplConformance):
 # names an empty resource in an activation.
 def _registered() -> list[str]:
     return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "skill_impl")
-
-
-def _params():
-    for name in _registered():
-        for inv_id in INVARIANTS:
-            yield pytest.param(name, inv_id, id=f"{name}-{inv_id}")
-
-
-@pytest.mark.parametrize(("name", "inv_id"), list(_params()))
-def test_registered_impl_holds(name: str, inv_id: str) -> None:
-    cls: Any = get_registry().resolve_by_type("skill_impl", name).load_class()
-    (row,) = run_invariants(subject_for(cls, name, {}), [inv_id])
-    assert row[2] in ("ok", "skip"), f"{inv_id}: {row[3]}"

@@ -11,12 +11,12 @@ from typing import Any
 import pytest
 from mas.lab.benchmark.execution.roles import reject_unknown_keys
 from mas.runtime.registry import get_registry
+from mas.testkit.contracts import admission as contract
 from mas.testkit.contracts.admission import (
     INVARIANTS,
     AdmissionConformance,
     AdmissionSubject,
     run_invariants,
-    subject_for,
 )
 
 
@@ -288,9 +288,31 @@ def test_good_is_correct() -> None:
     assert {i: verdict(Good, i) for i in INVARIANTS} == dict.fromkeys(INVARIANTS, "ok")
 
 
+# A mutant that is caught by running out of time is caught at a third of the kit's limits: it never admits the run
+# it holds back, and Clogs takes longer than the limit of a large plan (see the test below them). The check of a good
+# plugin keeps the limits whole.
+SLOW = {
+    (NeverWakes, "AD-04"),
+    (StallsAfterRefusal, "AD-05"),
+    (LeaksOnRaise, "AD-06"),
+    (ReservesWhileWaiting, "AD-07"),
+    (ZeroStalls, "AD-10"),
+    (Clogs, "AD-11"),
+    (SharesState, "AD-12"),
+}
+
+
 @pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])
-def test_mutant_is_caught(cls: type, inv_id: str) -> None:
+def test_mutant_is_caught(cls: type, inv_id: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    if (cls, inv_id) in SLOW:
+        monkeypatch.setattr(contract, "WAIT_S", contract.WAIT_S / 3)
+        monkeypatch.setattr(contract, "SCALE_S", contract.SCALE_S / 3)
     assert verdict(cls, inv_id) in ("fail", "error")
+
+
+def test_the_slow_mutants_exceed_the_limits_of_the_kit() -> None:
+    # NeverWakes never admits the waiting run, at any limit; Clogs decides 1500 times for 0.02 s each under its lock
+    assert contract.SCALE_S < 1500 * 0.02, "the limit of a large plan no longer catches a plugin that clogs"
 
 
 def test_every_invariant_has_a_mutant() -> None:
@@ -307,10 +329,3 @@ def _registered() -> list[str]:
 
 def test_the_lab_ships_admission_plugins() -> None:
     assert {"fixed", "gauss"} <= set(_registered())
-
-
-@pytest.mark.parametrize("name", _registered())
-def test_registered_admission_holds(name: str) -> None:
-    cls = get_registry().resolve_by_type("admission", name).load_class()
-    rows = run_invariants(subject_for(cls, name, {}))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []
