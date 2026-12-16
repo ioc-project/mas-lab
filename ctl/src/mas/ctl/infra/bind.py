@@ -113,6 +113,7 @@ def bound_chains(flavour_spec: dict[str, Any] | None) -> tuple[list[str], list[s
             or set(entry)
             - {
                 "agent_comm",
+                "input",
                 "usage",
                 "params",
                 "llm",
@@ -121,14 +122,15 @@ def bound_chains(flavour_spec: dict[str, Any] | None) -> tuple[list[str], list[s
             }
         ):
             raise BindError(
-                f"Flavour {where} takes agent_comm (a list of Application row names), usage, params, llm, tools "
-                "and sandbox"
+                f"Flavour {where} takes agent_comm and input (lists of Application row names), "
+                "usage, params, llm, tools and sandbox"
             )
         params = entry.get("params") or {}
         if not isinstance(params, dict) or not all(isinstance(value, dict) for value in params.values()):
             raise BindError(f"Flavour {where}.params is a map of row name to {{param: value}}")
         entries[str(agent_id)] = {
             "agent_comm": _row_names(entry["agent_comm"], f"{where}.agent_comm") if "agent_comm" in entry else None,
+            "input": _row_names(entry["input"], f"{where}.input") if "input" in entry else None,
             "usage": _usage(entry["usage"], where) if "usage" in entry else None,
             "params": {str(row): dict(values) for row, values in params.items()},
         }
@@ -326,11 +328,16 @@ _PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 SAFE_AGENT_ID = re.compile(r"^(?!\.+$)[A-Za-z0-9._-]+$")
 
 
-def _for_agent(chain: list[dict[str, Any]], agent_id: str, overrides: dict[str, dict[str, Any]], where: str):
-    """``chain`` as ``agent_id`` rides it: its ``params`` overrides applied, then ``{agent}`` replaced."""
-    unknown = sorted(set(overrides) - {layer["row"] for layer in chain})
+def _refuse_unknown_params(overrides: dict[str, dict[str, Any]], chains: list[list[dict[str, Any]]], where: str):
+    """Params are keyed by row: each must name a row of one of the agent's chains (agent_comm or input)."""
+    unknown = sorted(set(overrides) - {layer["row"] for chain in chains for layer in chain})
     if unknown:
         raise BindError(f"Flavour {where}.params names {unknown[0]!r}, which is not a row of the agent's chain")
+
+
+def _for_agent(chain: list[dict[str, Any]], agent_id: str, overrides: dict[str, dict[str, Any]], where: str):
+    """``chain`` as ``agent_id`` rides it: the ``overrides`` keyed by its rows applied, then ``{agent}`` replaced."""
+    overrides = {row: values for row, values in overrides.items() if row in {layer["row"] for layer in chain}}
     out: list[dict[str, Any]] = []
     for layer in chain:
         override = overrides.get(layer["row"], {})
@@ -503,6 +510,7 @@ def bind_flavour(
         raise BindError(f"Flavour bind.agents names {unknown[0]!r}, which is no agent of this session")
     wheres = {"bind.agent_comm": default_names}
     wheres.update({f"bind.agents.{a}.agent_comm": e["agent_comm"] for a, e in entries.items() if e["agent_comm"]})
+    wheres.update({f"bind.agents.{a}.input": e["input"] for a, e in entries.items() if e["input"]})
     raw, direct = _planned_chains(wheres, rows, known)
     for chain in raw.values():
         for layer in chain:
@@ -510,19 +518,39 @@ def bind_flavour(
     default = raw.get("bind.agent_comm", [])
     agent_chains: dict[str, list[dict[str, Any]]] = {}
     agent_usage: dict[str, list[str]] = {}
+    agent_input: dict[str, list[dict[str, Any]]] = {}
     for agent_id in known:
         entry = entries.get(agent_id) or {}
-        usage = entry.get("usage") or list(default_usage)
+        params = entry.get("params") or {}
+        input_where = f"bind.agents.{agent_id}.input"
         where = f"bind.agents.{agent_id}.agent_comm"
+        input_raw = raw.get(input_where, [])
+        chain = raw.get(where) or default
+        chains = [c for c in (input_raw, [] if agent_id in rows else chain) if c]
+        if chains:
+            _refuse_unknown_params(params, chains, f"bind.agents.{agent_id}")
+        if input_raw:  # the user-input chain: the agent is only hosted on it, never dialled
+            if input_where in direct:
+                raise BindError(
+                    f"Flavour {input_where}: {input_raw[0]['row']!r} is a link to one url, so it cannot host"
+                )
+            input_chain = _for_agent(input_raw, agent_id, params, f"bind.agents.{agent_id}")
+            _check_agent_on_chain(agent_id, input_chain, ["listen"])
+            agent_input[agent_id] = input_chain
+        usage = entry.get("usage") or list(default_usage)
         if agent_id in rows:
             _check_agent_keyed_row(agent_id, rows[agent_id], entries)
             continue  # the released direct path, untouched
-        chain = raw.get(where) or default
         if not chain:
-            if entry.get("usage") or entry.get("params"):
+            if entry.get("usage") and input_raw:
+                raise BindError(
+                    f"Flavour bind.agents.{agent_id}.usage applies to agent_comm, and this agent has none; "
+                    "the input chain is always listened on"
+                )
+            if not input_raw and (entry.get("usage") or params):
                 raise BindError(f"Flavour bind.agents.{agent_id} has usage or params but no chain: set agent_comm")
             continue
-        chain = _for_agent(chain, agent_id, entry.get("params") or {}, f"bind.agents.{agent_id}")
+        chain = _for_agent(chain, agent_id, params, f"bind.agents.{agent_id}")
         _check_agent_on_chain(agent_id, chain, usage)
         if where in direct:
             link = chain[0]
@@ -532,9 +560,13 @@ def bind_flavour(
             continue
         agent_chains[agent_id] = chain
         agent_usage[agent_id] = usage
-    _refuse_shared_bottoms(agent_chains)
+    _refuse_shared_bottoms({**agent_chains, **{f"{a}.input": c for a, c in agent_input.items()}})
     if (flavour_spec or {}).get("require_usage"):
-        missing = [agent_id for agent_id in known if agent_id not in rows and agent_id not in agent_chains]
+        missing = [
+            agent_id
+            for agent_id in known
+            if agent_id not in rows and agent_id not in agent_chains and agent_id not in agent_input
+        ]
         if missing:
             raise BindError(f"require_usage: agent {missing[0]!r} has no bind chain or agent-keyed Application row")
     stacks = dict(resolved.stacks or {})
@@ -566,6 +598,7 @@ def bind_flavour(
         "applications": rows,
         "agent_chains": agent_chains,
         "agent_usage": agent_usage,
+        "agent_input_chains": agent_input,
         "llm_stack": list(llm_steps),
         "tool_stack": list(tool_steps),
         "agent_llm_pipelines": agent_llm,

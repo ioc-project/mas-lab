@@ -50,6 +50,8 @@ class ResolvedInfra:
     # agent_usage is what this deployment does with it (connect, listen).
     agent_chains: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     agent_usage: dict[str, list[str]] = field(default_factory=dict)
+    # agent_input_chains is the chain a served agent receives its user input on (bind.agents.<id>.input).
+    agent_input_chains: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     stacks: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     # The records of the ``Identity`` infra rows, by id: a scheme and its params (a secret one is a SecretRef).
     identities: dict[str, dict[str, Any]] = field(default_factory=dict)

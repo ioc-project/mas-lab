@@ -228,6 +228,15 @@ An agent the Flavour puts on a chain (`bind.agent_comm`, for example over a SLIM
 `usage: connect` only, or with `spec.loop`, is refused, and so are `--no-control` and `--control-dir` (a chain
 advertises no control endpoint).
 
+An agent can receive its user input on a chain of its own, apart from the chain it uses to talk to peers:
+`bind.agents.<id>.input` lists the rows, bottom first, like `agent_comm` (for example `input: [desk-node-a2a, desk-a2a]`).
+The agent is only hosted on it, never dialled there, so every row must allow `usage: listen`, and `usage` in the agent's
+entry applies to `agent_comm` only. `params` keyed by a row apply to whichever of the agent's chains holds that row.
+An identity row in the list checks who sends the message. Every command that links an agent on its chains hosts it:
+`serve`, `chat`, `tui`, `run-mas` and the benchmark runner. The same row cannot be the bottom of both chains of one agent.
+A message that arrives on an input chain carries the field `x.mas.input: user`; the field is dropped from every message
+that arrives any other way. It is a label for plugins and traces to read: nothing in the runtime acts on it yet.
+
 In a MAS, `delegates_to` names the allowed target. The infra manifest chooses
 local bus or A2A by matching the endpoint name to the agent id. Public exposure
 is also an infra endpoint setting. See [Open standards → A2A](standards/a2a.md)

@@ -349,7 +349,7 @@ def agents_from_manifest(
     reached at its own url; else the library default ``agent_comm`` plugin.
     ``identity`` is the agent's name on the bottom layer of each chain it joins.
     """
-    from mas.ctl.infra.identities import agent_chains, chain_for, chain_identities, peers_of
+    from mas.ctl.infra.identities import agent_chains, chain_for, chain_identities, input_chain_for, peers_of
     from mas.runtime.registry import get_registry
 
     agent_ids = document_agent_ids(document)[:_MAX_AGENTS]
@@ -364,6 +364,13 @@ def agents_from_manifest(
         row = apps.get(agent_id)
         joined = agent_chains(agent_id, peers=peers, infra=infra)
         own = chain_for(infra, agent_id)
+        entry_rows: dict[str, Any] = {}
+        if own:
+            entry_rows["rows"] = [str(layer.get("row") or "") for layer in own]
+        entry_chain = input_chain_for(infra, agent_id)
+        if entry_chain:
+            entry_rows["input"] = [str(layer.get("type") or "") for layer in entry_chain]
+            entry_rows["input_rows"] = [str(layer.get("row") or "") for layer in entry_chain]
         if own:
             comm = [str(layer.get("type") or "") for layer in own]
         elif joined:
@@ -376,6 +383,7 @@ def agents_from_manifest(
             "id": _clip(agent_id, limit=64),
             "comm": [_clip(layer, limit=64) for layer in comm],
             "identity": _clip(names.get(agent_id, ""), limit=96) if names.get(agent_id) else "",
+            **entry_rows,
         }
         if infra is not None:
             from mas.runtime.layers.compose import layer_id
@@ -388,6 +396,15 @@ def agents_from_manifest(
                 row["tools"] = [_clip(name, limit=64) for name in tool_names if name]
         out.append(row)
     return out
+
+
+def _stack_text(rows: Any, types: Any) -> str:
+    """A chain as ``row (protocol) → row (protocol)``, bottom first; just the protocols when no row names are known."""
+    kinds = [str(kind) for kind in types or []]
+    names = [str(name) for name in rows or []]
+    if len(names) != len(kinds):
+        return ", ".join(kinds)
+    return " → ".join(kind if name == kind else f"{name} ({kind})" for name, kind in zip(names, kinds, strict=True))
 
 
 def render_infra_show(payload: dict[str, Any]) -> str:
@@ -425,11 +442,13 @@ def render_infra_show(payload: dict[str, Any]) -> str:
             agent_id = str(agent.get("id") or "").strip()
             if not agent_id:
                 continue
-            parts = [", ".join(agent.get("comm") or []) or "(none)"]
+            parts = [_stack_text(agent.get("rows"), agent.get("comm")) or "(none)"]
             identity = str(agent.get("identity") or "").strip()
             if identity:
                 parts.append(identity)
             lines.append(f"  {agent_id}  {'  '.join(parts)}")
+            if agent.get("input"):
+                lines.append(f"    input  {_stack_text(agent.get('input_rows'), agent.get('input'))}")
     if not lines:
         lines.append("(no llm, tool, or agent destinations)")
     return "\n".join(lines) + "\n"
