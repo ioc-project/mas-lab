@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from mas.library.standard.lib.comm.capabilities import CAPABILITY_FLAGS
@@ -12,13 +12,16 @@ from mas.library.standard.lib.stack import Envelope, Layer, StackError
 from mas.testkit.mocks.layer import MockLower
 
 
-async def check_layer(make: Callable[[], Layer], *, lower_answer: Any = "ok", expect: Any = "ok") -> None:
+async def check_layer(
+    make: Callable[[], Layer], *, lower_answer: Any = "ok", expect: Any = "ok", meta: Mapping[str, Any] | None = None
+) -> None:
     """A layer above the bottom: unbound send fails, lifecycle is idempotent, capabilities only grow,
     a plain send reaches the layer below.
 
     The layer below answers ``lower_answer``; the layer must return ``expect``. A
     protocol layer passes the framed answer its decoder reads (for ``a2a``, a
-    JSON-RPC response) and the reply text it should decode to."""
+    JSON-RPC response) and the reply text it should decode to. ``meta`` is added to the meta of the send, for a layer
+    that needs more of it than a target (a context id)."""
     unbound = make()
     try:
         await unbound.asend(Envelope(payload="x"))
@@ -41,7 +44,7 @@ async def check_layer(make: Callable[[], Layer], *, lower_answer: Any = "ok", ex
     for name, value in lower.capabilities().items():
         assert caps[name] or not value, f"layer turned capability {name!r} off"
 
-    env = Envelope(payload="hello", headers={"h": "1"}, meta={"target": "b"})
+    env = Envelope(payload="hello", headers={"h": "1"}, meta={"target": "b", **(meta or {})})
     answer = await layer.asend(env)
     assert answer == expect
     assert lower.seen, "the send never reached the layer below"

@@ -165,7 +165,7 @@ A layer plays one of two roles:
 | Role | `needs_lower` | Examples |
 | --- | --- | --- |
 | Transport | `False`: sits at the bottom and answers the send | `slim`, `local-group`, `http`, any `agent_comm` link with `send(target, task, ...)` |
-| Protocol | `True`: changes what is sent or how it is framed | `a2a-rpc`, `trace_context` (deprecated), a `BoundLayer` decorator (deprecated) |
+| Protocol | `True`: changes what is sent or how it is framed | `a2a-rpc`, `identity`, `agentbridge-task`, `trace_context` (deprecated), a `BoundLayer` decorator (deprecated) |
 
 `Stack.serve(handler)` builds the inbound chain: each layer, top first,
 wraps the handler of the layers above it, and the bottom layer gets the
@@ -243,6 +243,14 @@ and the layer's error is the `__cause__`. So the send tool reports a
 failed send like any other: the
 `delegate_to_<id>` tool returns
 `[send] agent '<id>' via <transport> failed: <message>` to the model.
+
+A layer above the identity layer can change the text and write to the message fields. On send, `with_(payload=...)`
+changes the text before the identity layer seals it. On receive, the handler the layer returns from `serve` runs after
+the identity layer verified the message; it hands the agent a new payload and adds `x.<owner>.<name>` entries to
+`meta["fields"]`, the open map the inbox keeps (the layer has to drop a field of its own names that came with the
+message, or a peer could forge it). `agentbridge-task` does this for the task header of the AGNTCY agentbridge
+([card](https://github.com/ioc-project/mas-lab/blob/main/library-ioa/src/library_ioa/plugins/agentbridge/agentbridge-task.md));
+the stack orders layers by `priority` (higher is outside), not by the order a Flavour lists them, so a layer meant to sit above the identity layer declares a priority above `identity`'s 10. A layer of this kind passes the `framing_layer` kit (`mas-ctl verify --plugin framing_layer NAME`).
 
 `mas.testkit.contracts.layer` holds the checks every
 layer must pass. `check_layer` is for a layer above the bottom: unbound

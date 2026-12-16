@@ -114,6 +114,20 @@ plugins:
       plus_name: a2a
       row_params: [description, version, skills, card, manifest, peer]
   - type: layer
+    name: agentbridge-task
+    urn: mas.layer.agentbridge-task
+    module: library_ioa.plugins.agentbridge.task
+    class: AgentbridgeTaskLayer
+    description: >
+      The task header of the AGNTCY agentbridge: written on send, read on receive. Above the identity layer, so the
+      header is inside the seal.
+    shortcuts:
+      - agentbridge-task
+    attributes:
+      priority: 20  # wraps outside the identity layer (10), so the header is inside the seal
+      recommends_below: [identity]  # works without one
+      why: the header is then only what the sender wrote; an identity layer below puts it inside the seal and makes it trusted
+  - type: layer
     name: http
     urn: mas.layer.http
     module: library_ioa.plugins.http_layer.transport
