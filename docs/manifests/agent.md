@@ -1103,7 +1103,7 @@ _Used by:_ `spec.llm`
 | `provider` | `string` | Engine provider hint (`mock`, `openai`, `azure`, …). |
 | `temperature` | `number` [0–2] | Sampling temperature override. |
 | `max_tokens` | `integer` ≥ 1 | Maximum output tokens override. |
-| `reasoning`, `reasoning_effort`, `extra` | — | Same meaning as on a [`ModelEntry`](#modelentry). |
+| `reasoning`, `extra` | — | Same meaning as on a [`ModelEntry`](#modelentry). |
 
 `llm` also accepts every sampling field that [`ModelEntry`](#modelentry) lists.
 

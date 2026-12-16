@@ -12,7 +12,7 @@ from typing import Any
 from mas.ctl.compose.models import ResolvedInfra
 from mas.ctl.infra.bind import apply_agent_call_stacks
 from mas.ctl.infra.resolve import leaf_api_key_ref, resolution_anchor, resolve_infra_refs
-from mas.ctl.manifest.sampling import primary_model_entry, resolve_sampling_param, warn_llm_spec_fallback
+from mas.ctl.manifest.sampling import primary_model_entry, warn_llm_spec_fallback
 from mas.ctl.session.manifest_config import engine_use_tool_loop, kernel_config_from_manifest
 from mas.ctl.workspace.config import UserConfig, WorkspaceConfig, merge_infra_refs
 from mas.runtime import hostenv
@@ -21,9 +21,7 @@ from mas.runtime.driver.mocks import AutoCtxAssembler
 from mas.runtime.engine.infra_pipeline import filter_pipeline_for_kind, split_pipeline_layers
 from mas.runtime.engine.llm_cache import resolve_cache_path
 from mas.runtime.engine.llm_live import LiveLlmEngine
-from mas.runtime.engine.llm_output_limits import resolve_output_limits
 from mas.runtime.engine.llm_reasoning import reasoning_settings_from_manifest
-from mas.runtime.engine.llm_request import DEFAULT_TEMPERATURE
 from mas.runtime.engine.tool_workers import ToolPlacement
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.layers.compose import response_store_layer
@@ -373,20 +371,17 @@ def build_engine(
         retry_overlay=retry_overlay,
         media_store=media_store,
     )
+    from mas.ctl.validate.model_settings import model_setting_findings
+    from mas.runtime.deprecation import warn_once
+
+    for finding in model_setting_findings((manifest or {}).get("spec") or {}):  # the check a session change also runs
+        warn_once(f"spec-finding:{finding}", finding)
     engine = LiveLlmEngine(
         media_store=media_store,
         ctx=ctx,
         manifest=manifest,
         api_base=api_base or "https://api.openai.com/v1",
         model=model,
-        temperature=resolve_sampling_param(manifest, "temperature", DEFAULT_TEMPERATURE, model=model),
-        output_limits=resolve_output_limits(
-            manifest,
-            model=model,
-            generation=llm_proxy.get("generation"),
-        ),
-        reasoning_effort=reasoning.effort,
-        reasoning=reasoning.to_spec_dict(),
         cache_path=None,
         use_cache=False,
         cache_read=False,

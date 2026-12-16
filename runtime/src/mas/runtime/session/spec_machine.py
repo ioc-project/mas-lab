@@ -9,6 +9,8 @@ carries its own guard. A plugin only re-reads and proposes again after a ``CONFL
 
 * ``APPLY``: the session is live and, when the change names the state it expects, that is still the state.
 * ``BUSY``: the session is being checkpointed or is over; a snapshot never sees a half-revised spec.
+* ``REJECT``: the change cannot take effect (the shared check, ``mas.ctl.session.live_change``, found a problem in the
+  spec as it would become). It never becomes a revision.
 * ``CONFLICT``: someone changed the state since the proposer read it.
 """
 
@@ -25,9 +27,18 @@ class SpecConflict(ValueError):
     """A delta was computed from a state the running spec no longer has. Re-read and propose it again."""
 
 
+class SpecRejected(ValueError):
+    """The shared check found a problem in the spec a delta would produce. ``findings`` lists them."""
+
+    def __init__(self, findings: list[str]) -> None:
+        super().__init__("; ".join(findings))
+        self.findings = list(findings)
+
+
 class SpecVerdict(str, Enum):
     APPLY = "apply"
     BUSY = "busy"
+    REJECT = "reject"
     CONFLICT = "conflict"
 
 
@@ -40,10 +51,16 @@ def spec_on_delta(
     expected: Mapping[str, Any] | str | None = None,
     *,
     guarded: bool = False,
+    invalid: bool = False,
 ) -> SpecVerdict:
-    """The verdict on one delta. *guarded* deltas apply only to the state they expected (``None`` is ``{}``)."""
+    """The verdict on one delta. *guarded* deltas apply only to the state they expected (``None`` is ``{}``).
+
+    *invalid* is the result of the shared check on the spec the delta would produce.
+    """
     if lifecycle in _CLOSED:
         return SpecVerdict.BUSY
+    if invalid:
+        return SpecVerdict.REJECT
     if guarded and (current or {}) != (expected or {}):
         return SpecVerdict.CONFLICT
     return SpecVerdict.APPLY

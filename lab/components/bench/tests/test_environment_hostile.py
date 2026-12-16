@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from mas.ctl.session.manager import SessionManager
 from mas.lab.benchmark.environment.attach import refuse_environment_in_workers
 from mas.lab.benchmark.environment.clock import RunClock
 from mas.lab.benchmark.environment.engine import RunEnvironment, _ScopedFixtures
@@ -222,9 +223,10 @@ def test_empty_session_id_is_nobody_not_everybody() -> None:
     made: list = []
 
     class Manager:
-        def control(self, *, capability):
-            made.append(capability)
-            return SimpleNamespace()
+        def plugin_control(self, session_id, plugin_type, name):
+            handle = SessionManager().plugin_control(session_id, plugin_type, name)
+            made.append(handle.capability)
+            return handle
 
     class Port:
         def triggers(self):

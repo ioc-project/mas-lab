@@ -90,9 +90,6 @@ models:
         - reasoning.encrypted_content
 ```
 
-`reasoning_effort: low` remains a deprecated alias for `reasoning.effort`.
-If you set both, the nested object wins.
-
 | Field | Default | Effect |
 |-------|---------|--------|
 | `reasoning.effort` | omitted | Sent as Chat Completions `reasoning_effort`. `none` / `disable` turn thinking off where the backend allows it (GPT-5.1+, Ollama via LiteLLM). gpt-oss cannot fully disable thinking: use a low effort and `exclude`. |
@@ -120,8 +117,8 @@ An explicit `max_completion_tokens` wins over this mapping.
 The request never carries both fields, and carries neither when no limit is configured.
 Defaults, ceilings, and `on_truncation` are in [agent.md: Output-token limits](agent.md#output-token-limits).
 
-`reasoning_effort` is a top-level Chat Completions field.
-The nested `reasoning` object carries only `budget_tokens`, `exclude`, and `mode`.
+On the wire, the OpenAI plugin sends the effort as the top-level Chat Completions field `reasoning_effort`.
+The nested `reasoning` object it sends carries only `budget_tokens`, `exclude`, and `mode`.
 Strict OpenAI and Azure Chat Completions return HTTP 400 on an unexpected nested `reasoning` object, so effort is not duplicated inside it.
 
 ## Thinking on Anthropic, Bedrock and Gemini
@@ -204,8 +201,40 @@ spec:
           think: true
 ```
 
-The runtime still reads the deprecated `spec.llm.reasoning` (and overlay `patch.llm.reasoning`).
-It does so only when the matching `models[]` entry has no `reasoning` block.
+## Changing it while the agent runs
+
+`spec.models[].reasoning.effort` is the value the agent **starts** with.
+A plugin that is allowed to may change it, and `reasoning.budget_tokens`, `temperature` or any other model setting, while the session lives.
+The change is a running-spec change, so it is gated, checked and recorded like any other:
+see [Changing a live session](../references/live-changes.md).
+
+A design pattern that wants a higher effort for its planning step declares the path in its library row:
+
+```yaml
+- type: design_pattern
+  name: plan_then_act
+  attributes:
+    effects:
+      writes: [".agent.spec.models[*].reasoning.effort"]
+```
+
+and changes it through its own handle, which can change nothing else:
+
+```python
+control = ctx.plugin_control("design_pattern", "plan_then_act")
+control.set_spec_values(ctx.session_id, changes={".agent.spec.models[main].reasoning.effort": "high"}, reason="plan step")
+```
+
+- The new value applies from the **next** model call. A call in progress finishes with the value it started with.
+- The value is checked first, with the same check `mas-ctl validate` runs on a manifest: it must be one of the efforts, and the model must support it ([catalog](llm-model-catalog.md)).
+  A value that fails is rejected and never becomes a spec revision.
+- Several values in one call change together, in one revision, or not at all.
+- Each call's record carries the effort it was sent with, and the LLM cache key includes it, so a replay reproduces the sequence.
+
+## Deprecated
+
+- `reasoning_effort: low` on a model row is the old spelling of `reasoning.effort: low`. It still works and warns once. If you set both, the nested object wins. See [Deprecations](../references/deprecations.md).
+- `spec.llm.reasoning` (and overlay `patch.llm.reasoning`) is still read, only when the matching `models[]` entry has no `reasoning` block.
 
 ## See also
 

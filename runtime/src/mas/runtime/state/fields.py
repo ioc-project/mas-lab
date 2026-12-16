@@ -58,6 +58,9 @@ def state_fields_of(obj_or_cls: Any) -> tuple[Any, ...]:
 class PluginState:
     """A named map. Only fields made with ``state_field`` are serialized."""
 
+    def refresh(self) -> None:
+        """Called before a read through a view. A map derived from another map rebuilds its fields here."""
+
     def before_snapshot(self) -> None:
         """Called before this map is encoded. Copy live, non-state structures into the state fields here.
 

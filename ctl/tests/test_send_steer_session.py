@@ -151,7 +151,7 @@ async def test_denied_steer_is_an_agent_comm_error() -> None:
             actor="planner",
             surface="peer",
             session_ids=frozenset({"worker-sess"}),
-            methods=frozenset({"steer"}),
+            **ControlCapability.grants("steer"),
         )
 
         def steer(self, session_id: str, **_kwargs: object) -> None:
@@ -203,7 +203,7 @@ async def test_pause_only_control_cannot_steer() -> None:
             actor="link",
             surface="plugin",
             session_ids=frozenset({"other"}),
-            methods=frozenset({"pause"}),
+            **ControlCapability.grants("pause"),
         )
     )
     comm = LocalAgentComm(

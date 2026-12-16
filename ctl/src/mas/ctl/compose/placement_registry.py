@@ -4,21 +4,20 @@
 
 from __future__ import annotations
 
-from mas.ctl.placement.bus.adapter import RuntimeCommEndpoint
-from mas.ctl.placement.bus.inproc import InProcessCommBus
-from mas.ctl.placement.protocol import MaterializedRun, PlacementBackend
 from mas.ctl.compose.framework_registry import get_framework_adapter
 from mas.ctl.compose.kernel_registry import get_runtime_backend
 from mas.ctl.compose.models import EffectiveBindManifest, PlacementPlan
+from mas.ctl.compose.roster import fill_session_roster
+from mas.ctl.placement.bus.adapter import RuntimeCommEndpoint
+from mas.ctl.placement.bus.inproc import InProcessCommBus
+from mas.ctl.placement.protocol import MaterializedRun, PlacementBackend
 from mas.runtime.driver.instance import RuntimeInstance
 
 
 class LocalInprocBackend:
     name = "local-inproc"
 
-    def materialize(
-        self, bind: EffectiveBindManifest, plan: PlacementPlan
-    ) -> MaterializedRun:
+    def materialize(self, bind: EffectiveBindManifest, plan: PlacementPlan) -> MaterializedRun:
         run = MaterializedRun()
         bus = InProcessCommBus()
         infra = bind.resolved_infra
@@ -38,6 +37,7 @@ class LocalInprocBackend:
             run.instances[agent.agent_id] = instance
             bus.register(agent.agent_id, RuntimeCommEndpoint(agent.agent_id, instance))
         run.bus = bus
+        fill_session_roster(bind, run.instances)
         return run
 
 

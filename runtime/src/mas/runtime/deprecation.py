@@ -152,6 +152,13 @@ DEPRECATIONS: dict[str, Deprecation] = _rows(
         removal=None,
         docs="manifests/mas.md",
     ),
+    Deprecation(
+        "models.reasoning-effort",
+        "manifest",
+        "reasoning_effort on a model row",
+        "use reasoning.effort",
+        docs="manifests/llm-reasoning.md",
+    ),
     # ── Infra manifests, pipelines and endpoints ─────────────────────────────
     Deprecation(
         "infra.usage",

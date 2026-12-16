@@ -404,11 +404,20 @@ def validate_data(
             result.issues.append(ValidationIssue("error", f"is {message}", path=where))
 
     if resolved_kind == "control":
-        from mas.ctl.session.flavour_control.plugins import duplicate_plugin_id_findings, priority_findings
+        from mas.ctl.session.flavour_control.plugins import (
+            duplicate_plugin_id_findings,
+            map_dependency_findings,
+            priority_findings,
+        )
 
         spec = data.get("spec") if isinstance(data.get("spec"), dict) else {}
         for where, message in [*duplicate_plugin_id_findings(spec), *priority_findings(spec)]:
             result.issues.append(ValidationIssue("error", message, path=where))
+        for message in map_dependency_findings(spec, reads=False):
+            result.issues.append(ValidationIssue("error", message, path="spec"))
+        # A publisher may sit in another Control of the same agent: alone, a missing one is a warning.
+        for message in sorted(set(map_dependency_findings(spec)) - set(map_dependency_findings(spec, reads=False))):
+            result.issues.append(ValidationIssue("warning", message, path="spec"))
 
     if resolved_kind == "mas":
         for msg in agency_group_findings(data):
@@ -420,11 +429,34 @@ def validate_data(
         for path, msg in collect_agent_control_keys_deprecation(data):
             result.issues.append(ValidationIssue("warning", msg, path=path))
 
+    if resolved_kind == "agent":
+        from mas.ctl.validate.deprecations import collect_model_row_deprecations
+        from mas.ctl.validate.model_settings import model_setting_findings
+
+        for path, msg in collect_model_row_deprecations(data):
+            result.issues.append(ValidationIssue("warning", msg, path=path))
+        spec = data.get("spec") if isinstance(data.get("spec"), dict) else {}
+        for msg in model_setting_findings(
+            spec
+        ):  # the check the engine runs at startup and the session runs on a change
+            result.issues.append(ValidationIssue("warning", msg, path="spec.models"))
+
     if resolved_kind in {"agent", "overlay"}:
         from mas.ctl.validate.deprecations import collect_system_tool_kind_deprecation
 
         for path, msg in collect_system_tool_kind_deprecation(data):
             result.issues.append(ValidationIssue("warning", msg, path=path))
+
+    if resolved_kind == "library":
+        from mas.ctl.session.live_change import manifest_findings, undeclared_finding
+
+        for index, row in enumerate(data.get("plugins") or []):
+            if isinstance(row, dict):  # the check a plugin's manifest gets when it is attached
+                name = f"{row.get('type')}:{row.get('name')}"
+                for msg in manifest_findings(row.get("attributes") or {}, plugin=name):
+                    result.issues.append(ValidationIssue("error", msg, path=f"plugins[{index}].attributes.effects"))
+                if (note := undeclared_finding(row)) is not None:
+                    result.issues.append(ValidationIssue("warning", note, path=f"plugins[{index}].attributes.effects"))
 
     if resolved_kind == "infra":
         from mas.ctl.validate.deprecations import collect_endpoint_usage_deprecation

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from mas.ctl.session.manager import SessionManager
 from mas.library.standard.lib.environment_port import reset_environment_port, set_environment_port
 from mas.library.standard.lib.triggers import compile_trigger
 from mas.library.standard.plugins.governance.environment import EnvironmentPlugin
@@ -123,9 +124,10 @@ def test_bind_session_asks_manager_for_control() -> None:
             seen["entry_agent"] = entry_agent
 
     class Manager:
-        def control(self, *, capability):
-            seen["capability"] = capability
-            return SimpleNamespace(actor="environment", capability=capability)
+        def plugin_control(self, session_id, plugin_type, name):
+            handle = SessionManager().plugin_control(session_id, plugin_type, name)
+            seen["capability"] = handle.capability
+            return handle
 
     port = RecordingPort()
     token = set_environment_port(port)
@@ -138,8 +140,9 @@ def test_bind_session_asks_manager_for_control() -> None:
         assert seen["session_id"] == "s1"
         assert seen["entry_agent"] == "entry"
         cap = seen["capability"]
-        assert cap.actor == "environment"
-        assert seen["control"].actor == "environment"
+        assert cap.actor == "governance:environment"
+        assert seen["control"].capability.actor == "governance:environment"
+        assert cap.writes and cap.reads
         empty = EnvironmentPlugin()
         empty.bind_session(SimpleNamespace())
         nobody = empty.transition_filters()

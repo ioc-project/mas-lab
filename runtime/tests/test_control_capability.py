@@ -9,19 +9,18 @@ def test_intersect_drops_methods_and_sessions_the_parent_lacks() -> None:
     parent = ControlCapability(
         actor="admin",
         surface="admin",
-        methods=frozenset({"steer", "inspect"}),
+        **ControlCapability.grants("steer", "inspect"),
         session_ids=frozenset({"s1"}),
     )
     child = ControlCapability(
         actor="peer",
         surface="peer",
-        methods=frozenset({"steer", "pause"}),
+        **ControlCapability.grants("steer", "pause"),
         session_ids=frozenset({"s1", "s2"}),
     )
     narrowed = parent.intersect(child)
     assert narrowed.actor == "peer"
     assert narrowed.surface == "peer"
-    assert narrowed.methods == frozenset({"steer"})
     assert narrowed.session_ids == frozenset({"s1"})
     assert narrowed.allows("steer", "s1")
     assert not narrowed.allows("pause", "s1")
@@ -33,17 +32,15 @@ def test_intersect_restricted_parent_keeps_methods_when_child_is_unrestricted() 
     parent = ControlCapability(
         actor="admin",
         surface="admin",
-        methods=frozenset({"steer"}),
+        **ControlCapability.grants("steer"),
         session_ids=frozenset({"s1"}),
     )
     child = ControlCapability(
         actor="peer",
         surface="peer",
-        methods=None,
         session_ids=frozenset({"s1"}),
     )
     narrowed = parent.intersect(child)
-    assert narrowed.methods == frozenset({"steer"})
     assert narrowed.allows("steer", "s1")
     assert not narrowed.allows("pause", "s1")
 
@@ -52,13 +49,13 @@ def test_intersect_restricted_parent_keeps_sessions_when_child_is_unrestricted()
     parent = ControlCapability(
         actor="admin",
         surface="admin",
-        methods=frozenset({"steer"}),
+        **ControlCapability.grants("steer"),
         session_ids=frozenset({"s1"}),
     )
     child = ControlCapability(
         actor="peer",
         surface="peer",
-        methods=frozenset({"steer"}),
+        **ControlCapability.grants("steer"),
         session_ids=None,
     )
     narrowed = parent.intersect(child)
@@ -72,12 +69,20 @@ def test_intersect_unrestricted_parent_keeps_child_methods() -> None:
     child = ControlCapability(
         actor="peer",
         surface="peer",
-        methods=frozenset({"steer"}),
+        **ControlCapability.grants("steer"),
         session_ids=frozenset({"s1"}),
     )
     narrowed = parent.intersect(child)
-    assert narrowed.methods == frozenset({"steer"})
     assert narrowed.session_ids == frozenset({"s1"})
     assert narrowed.allows("steer", "s1")
     assert not narrowed.allows("pause", "s1")
     assert not narrowed.allows("steer", "s2")
+
+
+def test_row_for_finds_the_declared_effects_of_a_plugin_class_without_importing_it_by_name() -> None:
+    from mas.library.standard.plugins.governance.budget import BudgetPlugin
+    from mas.library.standard.plugins.governance.sample import SampleGovernancePlugin
+    from mas.runtime.boundary.control.effects import row_for
+
+    assert row_for(BudgetPlugin) == {"reads": [".state.accounting", ".state.usage"], "writes": []}
+    assert row_for(SampleGovernancePlugin) is None

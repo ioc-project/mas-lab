@@ -6,14 +6,14 @@ from copy import deepcopy
 from typing import Any
 
 from mas.ctl.overlay.merge import apply_identity_merge_patch, merge_overlay
-from mas.ctl.overrides.model import OverridePath, ParsedOverride, PathSegment, identity_pair
-from mas.ctl.overrides.parser import parse_override
 from mas.ctl.overrides.schema import (
     assert_cli_allowed,
     assert_path_declared,
     load_target_schema,
 )
 from mas.ctl.validate.schemas import load_schema
+from mas.runtime.spec.path_model import OverridePath, ParsedOverride, PathSegment, identity_pair
+from mas.runtime.spec.path_parser import parse_override
 
 _ROOT_TARGETS = {
     "agent": "Agent",
@@ -41,8 +41,7 @@ def _require_standalone_target(document: dict[str, Any], override: ParsedOverrid
     actual = _standalone_agent_name(document)
     if actual and actual != path.target_name:
         raise ValueError(
-            f"this session is standalone agent {actual!r}; "
-            f"{override.source!r} selects {path.target_name!r}"
+            f"this session is standalone agent {actual!r}; {override.source!r} selects {path.target_name!r}"
         )
 
 
@@ -227,14 +226,8 @@ def _document_roots(schema_kind: str) -> set[str]:
 def _unknown_document_root(root: str, schema_kind: str) -> str:
     expected = schema_kind.replace("-", "_")
     if root == "manifest":
-        return (
-            f"override root 'manifest' is not a session node; this file is {expected!r} "
-            f"— use .{expected}.…"
-        )
-    return (
-        f"override path does not match this document; this file is {schema_kind!r} "
-        f"— use .{expected}.…"
-    )
+        return f"override root 'manifest' is not a session node; this file is {expected!r} — use .{expected}.…"
+    return f"override path does not match this document; this file is {schema_kind!r} — use .{expected}.…"
 
 
 def _assert_live_selectors(document: dict[str, Any], path: OverridePath) -> None:
@@ -247,9 +240,7 @@ def _assert_live_selectors(document: dict[str, Any], path: OverridePath) -> None
                 raise ValueError(f"no {segment.name!r} entry matches {segment.selector_text}")
             return
         if not isinstance(current, dict):
-            raise ValueError(
-                f"path segment {segment.name!r} does not exist on a {type(current).__name__} value"
-            )
+            raise ValueError(f"path segment {segment.name!r} does not exist on a {type(current).__name__} value")
         value = current.get(segment.name)
         if segment.map_key is not None:
             if value is not None and not isinstance(value, dict):

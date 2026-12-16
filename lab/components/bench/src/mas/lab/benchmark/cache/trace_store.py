@@ -285,7 +285,7 @@ def with_infra_overrides(infra_info: "dict | None", run_overrides: "tuple[str, .
     belongs in the key; without it a changed override replays the old traces. ``None`` (a portable cache) stays
     ``None``: those runs are meant to hit whatever the infra is.
     """
-    from mas.ctl.overrides import parse_override
+    from mas.runtime.spec.path_parser import parse_override
 
     infra = sorted(o for o in run_overrides if parse_override(o).path.root == "infra")
     if infra_info is None or not infra:

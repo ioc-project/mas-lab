@@ -24,6 +24,7 @@ from mas.runtime.boundary.control.contract import (
     SessionPaused,
     SessionSnapshotView,
 )
+from mas.runtime.boundary.control.effects import EFFECTS, allowed
 from mas.runtime.engine.llm_output_limits import estimate_model_cost_usd
 from mas.runtime.schema.observability import ObsEventKind
 from mas.runtime.session import SessionStatus
@@ -47,9 +48,15 @@ class SessionControl:
         self.events: list[ControlEvent] = manager.control_events
 
     def _require(self, method: str, session_id: str) -> Any:
-        if not self.capability.allows(method, session_id):
-            self._trace(method, session_id, kind="control_denied", denied=True, reason="capability")
-            raise ControlDenied(method, session_id, reason="capability token does not allow this call")
+        cap = self.capability
+        if not cap.allows(method, session_id):
+            if cap.session_ids is not None and session_id not in cap.session_ids:
+                why = "capability token is for another session"
+            else:  # name the first effect of the call that is outside what the caller declared
+                op, path = next((e for e in EFFECTS[method] if not allowed(cap.reads, cap.writes, *e)), ("", ""))
+                why = f"capability of {cap.actor!r} did not declare effects.{op}s {path!r}"
+            self._trace(method, session_id, kind="control_denied", denied=True, reason=why)
+            raise ControlDenied(method, session_id, reason=why)
         return self._manager.get(session_id)
 
     def scoped(self, capability: ControlCapability) -> SessionControl:
@@ -813,6 +820,7 @@ class SessionControl:
         observe: Callable[[dict[str, Any]], Any] | None = None,
         expected: Any = None,
         guarded: bool = False,
+        check: Callable[[dict[str, Any], dict[str, Any]], list[str]] | None = None,
     ) -> Any:
         """Ask the spec machine whether *delta* applies; if so apply it and bring the session up to date.
 
@@ -821,14 +829,27 @@ class SessionControl:
         longer the state. Both refusals are traced. The machine decides against the very spec the log then
         appends to (*observe* reads the state from it), so two writers never both pass.
         """
-        from mas.runtime.session.spec_machine import SpecConflict, SpecVerdict, spec_on_delta
+        import copy
+
+        from mas.runtime.session.spec_machine import SpecConflict, SpecRejected, SpecVerdict, spec_on_delta
         from mas.runtime.session.state import ManifestRef
 
         def decide(spec: dict[str, Any]) -> None:
             current = observe(spec) if observe is not None else None
-            verdict = spec_on_delta(session.status, current, expected, guarded=guarded)
+            findings: list[str] = []
+            if check is not None:  # the check sees the spec the delta would produce, in the same step that claims it
+                after = copy.deepcopy(spec)
+                try:
+                    self._manager.spec_log.preview(after, delta)
+                    findings = check(spec, after)
+                except ValueError as exc:
+                    findings = [str(exc)]
+            verdict = spec_on_delta(session.status, current, expected, guarded=guarded, invalid=bool(findings))
             if verdict is SpecVerdict.APPLY:
                 return
+            if verdict is SpecVerdict.REJECT:
+                self._trace("spec_delta", session_id, kind="control_denied", denied=True, reason="; ".join(findings))
+                raise SpecRejected(findings)
             why = f"session is {session.status.value}" if verdict is SpecVerdict.BUSY else "state changed since read"
             self._trace("spec_delta", session_id, kind="control_denied", denied=True, reason=why)
             if verdict is SpecVerdict.BUSY:
@@ -929,6 +950,47 @@ class SessionControl:
 
     def enable_peer(self, session_id: str, *, name: str, reason: str, by: str = "") -> int:
         return self._spec_peer_delta("enable_peer", session_id, name=name, reason=reason, by=by)
+
+    def set_spec_values(self, session_id: str, *, changes: dict[str, Any], reason: str) -> int:
+        session = self._require("set_spec_values", session_id)
+        from mas.ctl.session.live_change import (
+            allowed,
+            assignments_for,
+            change_findings,
+            parse_path,
+            registered_readers,
+        )
+        from mas.runtime.session.spec_machine import SpecRejected
+        from mas.runtime.session.spec_revision import SpecDelta
+
+        cap = self.capability
+        for path in changes:  # the paths the caller names; the paths the change touches are checked again below
+            try:
+                parse_path(str(path))
+            except ValueError as exc:
+                raise SpecRejected([str(exc)]) from exc
+            if not allowed(cap.reads, cap.writes, "write", str(path)):
+                why = f"capability of {cap.actor!r} did not declare effects.writes {path!r}"
+                self._trace("set_spec_values", session_id, kind="control_denied", denied=True, reason=why)
+                raise ControlDenied("set_spec_values", session_id, reason=why)
+        readers = registered_readers()
+        rev = self._revise_spec(
+            session,
+            session_id,
+            SpecDelta("overrides", {"assignments": assignments_for(changes)}),
+            reason=reason,
+            check=lambda before, after: change_findings(
+                before, after, reads=cap.reads, writes=cap.writes, readers=readers
+            ),
+        )
+        self._trace(
+            "set_spec_values",
+            session_id,
+            kind="spec_revised",
+            reason=reason,
+            payload={"revision": rev.revision, "hash": rev.content_hash, "paths": sorted(changes)},
+        )
+        return rev.revision
 
     def layer_state(self, session_id: str, *, layer: str) -> dict:
         self._require("layer_state", session_id)

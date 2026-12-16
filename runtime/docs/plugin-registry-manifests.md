@@ -56,6 +56,7 @@ plugins:
     shortcuts: [my_step]             # optional: defaults to [name]
     description: "..."               # optional
     attributes: {}                   # optional: merged into PluginEntry.attributes
+    maps: {publishes: [], reads: []} # optional: state maps this plugin owns and reads (docs/references/state-maps.md)
     provides_types: [my_new_thing]   # optional: see below
     requires: []                     # optional: import names needed to use this plugin
     extra: ""                        # optional: pip/uv extra that installs requires:

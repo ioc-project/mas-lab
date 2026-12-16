@@ -61,7 +61,7 @@ Every layer also accepts `extra` (merged into the body) and `extra_headers` / `e
 | tools, `tool_choice` | `tools` and `tool_choice` as given |
 | `response_format` | `response_format` as given |
 | sampling | Every sampling field as a body field, bounded by the catalog; `temperature` is always sent |
-| reasoning | `reasoning_effort` and the other fields of [llm-reasoning.md](llm-reasoning.md), catalog-gated |
+| reasoning | `reasoning.effort` and the other fields of [llm-reasoning.md](llm-reasoning.md), catalog-gated |
 | prompt cache | `prompt_cache_key` and `prompt_cache_retention` for `openai`, `azure`, `openrouter` and `litellm`; dropped on the other named hosts; `prompt_cache_breakpoints` never |
 | usage | `prompt_tokens_details.cached_tokens` becomes `cached_tokens`; `completion_tokens_details.reasoning_tokens` becomes `reasoning_tokens` (also when streaming) |
 | media | Image parts become `image_url` data URLs; PDF file parts become `file.file_data` data URLs. Bytes come from the host media store. Media is only accepted on user turns. A model whose catalog `modalities.input` omits the part is refused before the request |

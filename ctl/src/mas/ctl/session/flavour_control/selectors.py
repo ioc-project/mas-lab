@@ -7,8 +7,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from mas.ctl.overrides.parser import parse_agent_target
 from mas.ctl.session.flavour_control.error import ControlError
+from mas.runtime.spec.path_parser import parse_agent_target
 
 _AGENT_ALIASES = frozenset({"$all", "$entry"})
 _REMOVED_ALIASES = {

@@ -57,7 +57,7 @@ def _carry_mapping_overrides(before: dict[str, Any], after: dict[str, Any], merg
 
 def _refuse_override_retarget(before: dict[str, Any], after: dict[str, Any], overrides: Any) -> None:
     """A CLI ``--override`` that moves a row holding SecretRefs restates them among its own values."""
-    from mas.ctl.overrides import parse_override
+    from mas.runtime.spec.path_parser import parse_override
 
     values = [parse_override(source).value for source in overrides]
     old = _infra_rows(before)

@@ -51,6 +51,7 @@ def validate_control_document(data: Any, path: Path) -> dict[str, Any]:
         drop_absent_optional,
         duplicate_plugin_id_findings,
         keyed_items,
+        map_dependency_findings,
         priority_findings,
         resolve_pipeline_item,
         undeclared_path_findings,
@@ -64,6 +65,9 @@ def validate_control_document(data: Any, path: Path) -> dict[str, Any]:
 
     for key, item in keyed_items(spec):
         resolve_pipeline_item(item, key=key)
+    # Alone, a Control may leave a publisher to another Control of the agent: reads are checked per agent.
+    for message in map_dependency_findings(spec, reads=False):
+        raise ControlError(f"Control {str(path)!r} {message}")
     for where, message in undeclared_path_findings(spec):
         raise ControlError(f"Control {str(path)!r} {where} {message}")
     for where, message in absolute_path_findings(data):

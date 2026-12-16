@@ -18,7 +18,7 @@ class _SteerHandle:
             actor="peer",
             surface="peer",
             session_ids=frozenset({"s1"}),
-            methods=frozenset({"steer"}),
+            **ControlCapability.grants("steer"),
         )
         self.seen: list[tuple[str, dict[str, Any]]] = []
 

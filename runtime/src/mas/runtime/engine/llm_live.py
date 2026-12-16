@@ -178,9 +178,14 @@ class LiveLlmEngine(Lifecycle):
 
     ctx: AutoCtxAssembler | None = None
     manifest: dict | None = None
+    # The spec-log content hash the model settings were last resolved at (see ``_refresh_live_settings``).
+    _settings_hash: str | None = field(default=None, init=False, repr=False)
+    _explicit: frozenset[str] = field(default=frozenset(), init=False, repr=False)
+    _max_tokens_arg: int | None = field(default=None, init=False, repr=False)
     api_base: str = "https://api.openai.com/v1"
     model: str = "gpt-4o-mini"
-    temperature: float = DEFAULT_TEMPERATURE
+    # None takes the model row's temperature, then the catalog default.
+    temperature: float | None = None
     # None sends no limit (server default). Reasoning models bill thinking
     # against the same budget, see llm_output_limits.
     max_tokens: int | None = None
@@ -225,6 +230,55 @@ class LiveLlmEngine(Lifecycle):
         self._pending_tool = name
         self._pending_tool_args = dict(arguments or {})
 
+    def _refresh_live_settings(self) -> None:
+        """Take the model settings from the running spec when it has changed since the last call.
+
+        The session's spec log gives each revision a content hash. The engine remembers the hash it last read and
+        compares it on each call (no copy of the spec unless it moved), then resolves every model setting again
+        from the whole spec at that revision, so a call sees the spec before a change or after it, never half of one.
+        """
+        ctx = self.ctx
+        log = getattr(ctx, "spec_log", None) or getattr(getattr(ctx, "managed_session", None), "spec_log", None)
+        session_id = getattr(ctx, "session_id", None)
+        if log is None or not session_id:
+            return
+        head = log.latest(str(session_id))
+        if head is None or head.content_hash == self._settings_hash:
+            return
+        first = self._settings_hash is None
+        self._settings_hash = head.content_hash
+        if first and head.revision == 0:
+            return  # the spec this engine was built from
+        live = {**(self.manifest or {}), "spec": log.current_spec(str(session_id))}
+        self._resolve_model_settings(live)
+
+    def _resolve_model_settings(self, manifest: dict | None) -> None:
+        """Resolve every setting the model row gives from ``manifest``, except those the constructor fixed."""
+        explicit = self._explicit
+        if "reasoning" not in explicit:
+            self.reasoning = coerce_reasoning_settings(reasoning_settings_from_manifest(manifest, model=self.model))
+            self.reasoning_effort = self.reasoning.effort
+        sampling = sampling_settings_from_manifest(manifest, model=self.model)
+        if (seed := current_run_seed()) is not None:  # the run's seed wins over a model's own
+            sampling = SamplingSettings({**sampling.values, "seed": seed})
+        self.sampling = sampling
+        if "temperature" not in explicit:
+            value = sampling.values.get("temperature")
+            self.temperature = float(value) if value is not None else DEFAULT_TEMPERATURE
+        if "output_limits" not in explicit:
+            self.output_limits = resolve_output_limits(
+                manifest,
+                model=self.model,
+                generation=(self.llm_proxy or {}).get("generation"),
+                max_tokens_override=self._max_tokens_arg,
+            )
+            self.max_tokens = self.output_limits.max_tokens
+        if "extra_body" not in explicit:
+            self.extra_body = extra_from_manifest(manifest, model=self.model)
+        if "tool_call_recovery" not in explicit:
+            entry = model_entry_from_manifest(manifest, model=self.model) or {}
+            self.tool_call_recovery = tool_call_recovery_from_spec(entry.get("tool_call_recovery"))
+
     def set_tool_for_correlation(self, correlation_id: int, name: str, arguments: dict[str, Any] | None = None) -> None:
         self._pending_tools_by_cid[correlation_id] = (name, dict(arguments or {}))
 
@@ -236,29 +290,22 @@ class LiveLlmEngine(Lifecycle):
 
         self.model = resolve_model_recursive(self.model, infra_spec) or self.model
 
-        self.reasoning = coerce_reasoning_settings(
-            self.reasoning
-            if self.reasoning is not None
-            else reasoning_settings_from_manifest(self.manifest, model=self.model),
-            effort=self.reasoning_effort,
-        )
-        self.reasoning_effort = self.reasoning.effort
-        self.sampling = sampling_settings_from_manifest(self.manifest, model=self.model)
-        if (seed := current_run_seed()) is not None:  # the run's seed wins over a model's own
-            self.sampling = SamplingSettings({**self.sampling.values, "seed": seed})
-        if self.output_limits is None:
-            self.output_limits = resolve_output_limits(
-                self.manifest,
-                model=self.model,
-                generation=(self.llm_proxy or {}).get("generation"),
-                max_tokens_override=self.max_tokens,
+        self._max_tokens_arg = self.max_tokens
+        self._explicit = frozenset(
+            name
+            for name, given in (
+                ("reasoning", self.reasoning is not None or self.reasoning_effort is not None),
+                ("temperature", self.temperature is not None),
+                ("output_limits", self.output_limits is not None),
+                ("extra_body", self.extra_body is not None),
+                ("tool_call_recovery", self.tool_call_recovery is not None),
             )
-        self.max_tokens = self.output_limits.max_tokens
-        if self.extra_body is None:
-            self.extra_body = extra_from_manifest(self.manifest, model=self.model)
-        if self.tool_call_recovery is None:
-            entry = model_entry_from_manifest(self.manifest, model=self.model) or {}
-            self.tool_call_recovery = tool_call_recovery_from_spec(entry.get("tool_call_recovery"))
+            if given
+        )
+        if "reasoning" in self._explicit:
+            self.reasoning = coerce_reasoning_settings(self.reasoning, effort=self.reasoning_effort)
+            self.reasoning_effort = self.reasoning.effort
+        self._resolve_model_settings(self.manifest)
         spec = ((self.manifest or {}).get("spec") or {}) if isinstance(self.manifest, dict) else {}
         if self.llm_provider is None:
             self.llm_provider = self._default_llm_provider()
@@ -963,6 +1010,7 @@ class LiveLlmEngine(Lifecycle):
             raise RuntimeError("no LLM provider configured")
         on_chunk = self.ctx.on_stream_chunk if self.ctx is not None else None
         use_model = (model or self.model or "").strip() or self.model
+        self._refresh_live_settings()
         from mas.runtime.contracts.content_types import check_messages_modalities
 
         check_messages_modalities(use_model, messages)

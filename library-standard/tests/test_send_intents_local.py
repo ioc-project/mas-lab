@@ -66,7 +66,7 @@ class _Control:
             actor="peer",
             surface="peer",
             session_ids=frozenset({"sess-1", "worker-sess", "sess-9"}),
-            methods=frozenset({"steer"}),
+            **ControlCapability.grants("steer"),
         )
 
     def steer(

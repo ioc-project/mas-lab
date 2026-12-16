@@ -134,6 +134,7 @@ plugins:
       priority: 0
       protocol_layer: true
       features: [tools, streaming, structured_output, media]
+      effects: {reads: [".agent.spec.models[*].reasoning.effort", ".agent.spec.models[*].reasoning.budget_tokens"]}
   - type: llm_provider
     name: anthropic
     urn: mas.llm_provider.anthropic
@@ -154,6 +155,7 @@ plugins:
       priority: 0
       protocol_layer: true
       features: [tools, streaming, structured_output, prompt_cache, thinking, media]
+      effects: {reads: [".agent.spec.models[*].reasoning.effort", ".agent.spec.models[*].reasoning.budget_tokens"]}
   - type: llm_provider
     name: gemini
     urn: mas.llm_provider.gemini
@@ -174,6 +176,7 @@ plugins:
       priority: 0
       protocol_layer: true
       features: [tools, streaming, structured_output, thinking, media]
+      effects: {reads: [".agent.spec.models[*].reasoning.effort", ".agent.spec.models[*].reasoning.budget_tokens"]}
   - type: llm_provider
     name: openresponses
     urn: mas.llm_provider.openresponses
@@ -194,6 +197,7 @@ plugins:
       priority: 0
       protocol_layer: true
       features: [tools, streaming, structured_output, prompt_cache, thinking, media]
+      effects: {reads: [".agent.spec.models[*].reasoning.effort", ".agent.spec.models[*].reasoning.budget_tokens"]}
   - type: llm_provider
     name: vertex
     urn: mas.llm_provider.vertex
@@ -214,6 +218,7 @@ plugins:
       priority: 0
       protocol_layer: true
       features: [tools, streaming, structured_output, thinking, media]
+      effects: {reads: [".agent.spec.models[*].reasoning.effort", ".agent.spec.models[*].reasoning.budget_tokens"]}
       proxy_fields: [project, location]
   - type: llm_provider
     name: azure
@@ -256,6 +261,7 @@ plugins:
       priority: 0
       protocol_layer: true
       features: [tools, prompt_cache, thinking, media]
+      effects: {reads: [".agent.spec.models[*].reasoning.effort", ".agent.spec.models[*].reasoning.budget_tokens"]}
   - type: llm_provider
     name: groq
     urn: mas.llm_provider.groq
@@ -631,16 +637,28 @@ plugins:
     urn: mas.cm.stack
     module: mas.library.standard.plugins.context.conversation
     class: StackConversation
+    attributes:
+      effects:
+        reads: [.session.history]
+        writes: [.session.context]
   - type: context_manager
     name: sliding_window
     urn: mas.cm.sliding_window
     module: mas.library.standard.plugins.context.conversation
     class: SlidingWindowConversation
+    attributes:
+      effects:
+        reads: [.session.history]
+        writes: [.session.context]
   - type: context_manager
     name: summarising
     urn: mas.cm.summarising
     module: mas.library.standard.plugins.context.conversation
     class: SummarizingConversation
+    attributes:
+      effects:
+        reads: [.session.history]
+        writes: [.session.context]
 
   # Summarizer sub-plugins (composed by summarising context manager)
   - type: summarizer
@@ -664,6 +682,9 @@ plugins:
     urn: mas.ctx.assembler
     module: mas.library.standard.plugins.context.assembler
     class: ContextAssemblerPlugin
+    attributes:
+      effects:
+        reads: [.session.context, .session.working_memory]
     shortcuts:
       - assembler
 
@@ -715,6 +736,9 @@ plugins:
     urn: mas.gov.budget
     module: mas.library.standard.plugins.governance.budget
     class: BudgetPlugin
+    attributes:
+      effects:
+        reads: [.state.accounting, .state.usage]
     description: >
       Ceilings: TERMINATE once a run issued max_llm_calls LLM calls or
       max_tool_calls tool calls, used max_tokens tokens or max_cost_usd
@@ -745,6 +769,21 @@ plugins:
       actions at the governance synchronous point when a port is bound.
     attributes:
       expose_as_system_tool: false
+      attributes:
+      effects:
+          reads:
+            - .session.lifecycle
+            - .session.queue
+            - .session.history
+            - .session.inflight
+            - .session.checkpoints
+            - .session.working_memory
+          writes:
+            - .session.lifecycle
+            - .session.queue
+            - .session.inflight
+            - .session.checkpoints
+            - .agent.spec.tools[*].enabled
   - type: governance
     name: gdb
     urn: mas.gov.gdb

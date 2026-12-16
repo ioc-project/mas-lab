@@ -42,7 +42,7 @@ SPAWNS = {
 }
 YAML_READERS = dict.fromkeys(
     [
-        "ctl/src/mas/ctl/overrides/parser.py",
+        "runtime/src/mas/runtime/spec/path_parser.py",
         "ctl/src/mas/ctl/validate/providers.py",
         "ctl/src/mas/ctl/overlay/merge.py",
         "ctl/src/mas/ctl/libraries/bundles.py",

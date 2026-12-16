@@ -66,6 +66,9 @@ properties:
   reasoning_effort:
     type: string
     enum: [none, disable, minimal, low, medium, high, xhigh, max]
+    deprecated: true
+    x-deprecation: models.reasoning-effort
+    x-replaced-by: reasoning.effort
     description: Deprecated alias for reasoning.effort.
   reasoning:
     $ref: "./llm-reasoning.schema.yaml"

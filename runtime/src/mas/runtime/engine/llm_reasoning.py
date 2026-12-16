@@ -133,6 +133,10 @@ def reasoning_settings_from_entry(
         effort = _norm_effort((entry or {}).get("reasoning_effort")) or _norm_effort(
             (fallback or {}).get("reasoning_effort")
         )
+        if effort:
+            from mas.runtime.deprecation import warn_deprecated_once
+
+            warn_deprecated_once("models.reasoning-effort", f"Model {model or '?'!r} sets reasoning_effort: {effort}.")
     budget = _opt_int(block.get("budget_tokens"))
     if budget is None:
         budget = _opt_int((entry or {}).get("reasoning_tokens"))

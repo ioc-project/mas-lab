@@ -18,6 +18,7 @@ from mas.runtime.boundary.control.contract import (
     ControlDenied,
     SessionPaused,
 )
+from mas.runtime.boundary.control.effects import covers, effects_of
 from mas.runtime.boundary.delegation.policy import SEND_INTENTS
 
 MAX_MESSAGE_SIZE = 1_048_576
@@ -28,7 +29,6 @@ STEER_INTENT = "steer"
 UNTRUSTED_INTENTS = frozenset({"inform", "ask", PUBLISH_INTENT, STEER_INTENT})
 STEER_MODES = frozenset({"after", "preempt", "replace"})
 _STEER_MODE_ALIASES = {"enqueue": "after", "amend": "preempt", "inject_now": "preempt"}
-PEER_STEER_METHODS = frozenset({"steer"})
 
 
 def normalize_send_intent(raw: object) -> str:
@@ -138,7 +138,7 @@ def peer_steer_capability(*, actor: str, session_id: str) -> ControlCapability:
         actor=who,
         surface="peer",
         session_ids=frozenset({str(session_id)}),
-        methods=PEER_STEER_METHODS,
+        **ControlCapability.grants("steer"),
     )
 
 
@@ -161,7 +161,9 @@ def peer_steer_control(control: Any, *, actor: str, session_id: str) -> Any:
         if handle_cap is None or not handle_cap.allows("steer", session_id):
             raise AgentCommError("steer is not allowed")
         return handle
-    extra = cap.methods is None or bool(set(cap.methods) - PEER_STEER_METHODS)
+    reads, writes = effects_of("steer")
+    patterns = None if cap.reads is None or cap.writes is None else (*cap.reads, *cap.writes)
+    extra = patterns is None or any(not covers((*reads, *writes), pattern) for pattern in patterns)
     wide = cap.session_ids is None or session_id not in cap.session_ids
     if extra or wide:
         raise AgentCommError("control allows more than steer")

@@ -229,6 +229,30 @@ def duplicate_plugin_id_findings(spec: dict[str, Any] | None) -> list[tuple[str,
     return findings
 
 
+def map_dependency_findings(lists: dict[str, Any] | None, *, reads: bool = True) -> list[str]:
+    """Messages for the maps the plugins in *lists* (Control keys to items) declare on their cards.
+
+    A kernel map published, a map with two publishers, and with *reads* a map read that no listed plugin publishes.
+    """
+    from mas.runtime.registry import get_registry
+    from mas.runtime.state.declarations import map_findings
+
+    registry = get_registry()
+    enabled = []
+    for key, items in (lists or {}).items():
+        if key not in LIST_TYPES:
+            continue
+        for item in _as_plugin_list(items):
+            try:
+                name, _cfg = parse_plugin_item(item)
+            except ControlError:
+                continue
+            hits = registry.entries_named(name, tuple(LIST_TYPES[key]))
+            if len(hits) == 1 and all(hits[0].urn != e.urn for e in enabled):
+                enabled.append(hits[0])
+    return map_findings(enabled, registry.all_entries(), reads=reads)
+
+
 def priority_findings(spec: dict[str, Any] | None) -> list[tuple[str, str]]:
     """``(path, message)`` for a plugin ``priority`` that is not an integer."""
     findings: list[tuple[str, str]] = []
@@ -352,6 +376,9 @@ def control_lists_for_agent(
         if lists:
             union = union_plugin_set(lists, key)
             out[key] = union if key == OBSERVABILITY else sort_governance_set(union)
+    problems = map_dependency_findings(out)
+    if problems:
+        raise ControlError(f"agent {agent_id!r}: {'; '.join(problems)}")
     return out
 
 

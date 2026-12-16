@@ -71,10 +71,10 @@ class KernelConfig:
 
     def __post_init__(self) -> None:
         from mas.runtime.boundary.gov.ingress_chain import RegisteredIngressPlugin
-        from mas.runtime.state.accounting import ensure_accounting
+        from mas.runtime.state.kernel_maps import ensure_kernel_maps
         from mas.runtime.state.permits import ensure_permits
 
-        ensure_accounting(self.state)
+        ensure_kernel_maps(self.state)
         ensure_permits(self.state)
         self._bind_governance(self.egress_governance_plugin)
         for entry in self.ingress_governance_plugins:
