@@ -72,6 +72,7 @@ LIBRARY_TYPES = frozenset(
         "harness",
         "related_state",
         "execute_sandbox",
+        "sandbox_policy",
         "circuit_breaker",
         "retry",
         "layer",

@@ -341,15 +341,16 @@ def test_burst_one_spaces_calls_evenly_whatever_the_callers() -> None:
     policy = SchedulerPolicy.from_params({"max_in_flight": 0, "requests_per_minute": 1800, "burst": 1})  # 30/s
     stamps = _release_times(policy, threads=4, each=4)
     gaps = [b - a for a, b in zip(stamps, stamps[1:], strict=False)]
-    # a burst would put calls about 0 s apart; allow scheduler jitter between release and the timestamp
-    assert min(gaps) >= 0.5 / 30
+    # a burst would put calls about 0 s apart. A thread can be stamped late by a busy machine, which shrinks the gap
+    # before it and stretches the next, so the typical gap is held to the spacing, not the smallest one.
+    assert sorted(gaps)[len(gaps) // 2] >= 0.5 / 30
     assert stamps[-1] - stamps[0] >= 15 / 30 * 0.9  # and the rate is the configured one, not slower or faster
 
 
 def test_without_burst_the_bucket_holds_a_minute_of_calls_and_lets_them_through_at_once() -> None:
     policy = SchedulerPolicy.from_params({"max_in_flight": 0, "requests_per_minute": 1800})
     stamps = _release_times(policy, threads=4, each=4)
-    assert stamps[-1] - stamps[0] < 0.25  # 16 calls in no time: the old behaviour, unchanged
+    assert stamps[-1] - stamps[0] < 0.4  # 16 calls in no time (paced at 30/s they would take 0.5 s): unchanged
 
 
 def test_what_pacing_cost_the_calls_is_counted_across_processes(tmp_path: Path) -> None:

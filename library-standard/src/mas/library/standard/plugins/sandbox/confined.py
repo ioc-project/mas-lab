@@ -44,14 +44,30 @@ class SandboxTimeout(TimeoutError):
 # the child: it raises if it cannot confine, and the body then never runs.
 
 
-def _seatbelt_apply(root: Path) -> None:
+def _quote(path: str) -> str:
+    return path.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _seatbelt_apply(
+    root: Path, *, deny_network: bool = False, deny_signals: bool = False, deny_read: tuple[str, ...] = ()
+) -> None:
     """macOS: the Seatbelt kernel sandbox (what ``sandbox-exec`` drives), applied to this process with the same profile
-    language. Reads stay open; writes are refused except under ``root`` and a few device nodes."""
-    path = str(root).replace("\\", "\\\\").replace('"', '\\"')
+    language. Reads stay open; writes are refused except under ``root`` and a few device nodes. ``deny_network`` also
+    refuses every network operation; ``deny_signals`` refuses a signal to any process but the body itself;
+    ``deny_read`` refuses reading anything under the listed paths (``root`` stays readable)."""
+    path = _quote(str(root))
+    reads = "".join(f'(deny file-read* (subpath "{_quote(p)}"))' for p in deny_read)
+    if reads:
+        reads += (
+            f'(allow file-read* (subpath "{path}"))'  # a later rule wins: root is readable even under a denied path
+        )
     profile = (
         "(version 1)(allow default)(deny file-write*)"
         f'(allow file-write* (subpath "{path}") (literal "/dev/null") (literal "/dev/tty")'
         ' (literal "/dev/dtracehelper"))'
+        + reads
+        + ("(deny network*)" if deny_network else "")
+        + ("(deny signal)(allow signal (target self))" if deny_signals else "")
     )
     lib = ctypes.CDLL("libSystem.B.dylib")
     err = ctypes.c_char_p()
@@ -64,6 +80,7 @@ def _seatbelt_apply(root: Path) -> None:
 _LL_CREATE, _LL_ADD, _LL_RESTRICT = 444, 445, 446
 _LL_WRITE_BITS = (1 << 1) | (1 << 4) | (1 << 5) | sum(1 << n for n in range(6, 13))  # write file .. make sym
 _LL_REFER, _LL_TRUNCATE = 1 << 13, 1 << 14
+_LL_READ_FILE, _LL_READ_DIR = 1 << 2, 1 << 3
 
 
 def _landlock_abi() -> int:
@@ -76,26 +93,87 @@ def _landlock_abi() -> int:
         return 0
 
 
-def _landlock_apply(root: Path) -> None:
+_LL_NET_BIND_CONNECT = (1 << 0) | (
+    1 << 1
+)  # ABI 4: handled_access_net, no rule added means every TCP bind/connect refused
+_LL_SCOPE_SIGNAL = 1 << 1  # ABI 6: a signal only to a process in the same Landlock domain
+
+
+def _readable_places(denied: tuple[str, ...]) -> list[Path]:
+    """Landlock only grants: to forbid reading some paths, grant reading everything else. Walk down from ``/``; a
+    directory with no denied path under or at it is granted whole, one that has is opened and its entries tried in
+    turn. A symlink is skipped: the kernel checks the place it points to."""
+    forbidden = [Path(os.path.realpath(p)) for p in denied]
+    places: list[Path] = []
+
+    def inside(place: Path) -> bool:  # at or under a denied path
+        return any(place == f or f in place.parents for f in forbidden)
+
+    def walk(directory: Path) -> None:
+        try:
+            entries = list(os.scandir(directory))
+        except OSError:
+            return
+        for entry in entries:
+            place = Path(entry.path)
+            if entry.is_symlink() or inside(place):
+                continue
+            if any(place in f.parents for f in forbidden):
+                walk(place)  # a denied path is below: open this directory
+            else:
+                places.append(place)
+
+    walk(Path("/"))
+    return places
+
+
+def _landlock_apply(
+    root: Path, *, deny_network: bool = False, deny_signals: bool = False, deny_read: tuple[str, ...] = ()
+) -> None:
     abi = _landlock_abi()
     if abi < 1:
         raise SandboxUnavailable("Landlock is not available in this kernel")
+    if deny_network and abi < 4:
+        raise SandboxUnavailable(f"deny_network needs Landlock ABI 4 (kernel 6.7); this kernel has ABI {abi}")
+    if deny_signals and abi < 6:
+        raise SandboxUnavailable(f"deny_signals needs Landlock ABI 6 (kernel 6.12); this kernel has ABI {abi}")
     handled = _LL_WRITE_BITS | (_LL_REFER if abi >= 2 else 0) | (_LL_TRUNCATE if abi >= 3 else 0)
+    reads = _LL_READ_FILE | _LL_READ_DIR
+    if deny_read:
+        handled |= reads
     libc = ctypes.CDLL(None, use_errno=True)
-    attr = ctypes.c_uint64(handled)
+    # struct landlock_ruleset_attr: handled_access_fs, handled_access_net (ABI 4), scoped (ABI 6); the size says how
+    # many fields this call knows, so an older kernel is given only what it understands
+    fields = [handled]
+    if abi >= 4:
+        fields.append(_LL_NET_BIND_CONNECT if deny_network else 0)
+    if abi >= 6:
+        fields.append(_LL_SCOPE_SIGNAL if deny_signals else 0)
+    attr = (ctypes.c_uint64 * len(fields))(*fields)
     fd = libc.syscall(_LL_CREATE, ctypes.byref(attr), ctypes.sizeof(attr), 0)
     if fd < 0:
         raise SandboxUnavailable(f"landlock_create_ruleset failed (errno {ctypes.get_errno()})")
 
     class _Rule(ctypes.Structure):
         _pack_ = 1
+        _layout_ = "ms"  # packed either way: 8 + 4 bytes, no padding; named so Python 3.14 does not warn
         _fields_ = [("allowed_access", ctypes.c_uint64), ("parent_fd", ctypes.c_int32)]
 
     try:
-        for place in (root, Path("/dev/null")):
-            pfd = os.open(place, os.O_PATH | os.O_CLOEXEC)
+        grants: list[tuple[Path, int]] = [
+            (root, handled),
+            (Path("/dev/null"), (1 << 1) | (_LL_TRUNCATE if abi >= 3 else 0)),
+        ]
+        if deny_read:
+            for place in _readable_places(deny_read):
+                grants.append((place, reads if place.is_dir() else _LL_READ_FILE))
+        for place, access in grants:
             try:
-                rule = _Rule(handled if place == root else (1 << 1) | (_LL_TRUNCATE if abi >= 3 else 0), pfd)
+                pfd = os.open(place, os.O_PATH | os.O_CLOEXEC)
+            except OSError:
+                continue  # a place that vanished or cannot be opened stays unreadable: the safe side
+            try:
+                rule = _Rule(access, pfd)
                 if libc.syscall(_LL_ADD, fd, 1, ctypes.byref(rule), 0) != 0:  # LANDLOCK_RULE_PATH_BENEATH
                     raise SandboxUnavailable(f"landlock_add_rule failed (errno {ctypes.get_errno()})")
             finally:
@@ -134,18 +212,29 @@ class ConfinedSandbox:
     ``confines_writes`` is True on an instance that has a backend; without one the constructor raises
     ``SandboxUnavailable``, so an unconfined run never happens under this name. Optional ``timeout_s`` kills a body
     that runs too long; ``max_memory_bytes`` caps its address space (Linux only; refused elsewhere, never ignored).
+    ``deny_network`` makes the kernel refuse every network operation of the body (Seatbelt; Landlock needs ABI 4,
+    kernel 6.7) and declares ``confines_network``; ``deny_signals`` refuses a signal to any process but the body
+    (Seatbelt; Landlock needs ABI 6, kernel 6.12) and declares ``confines_processes``;
+    ``deny_read`` (a list of paths) makes the kernel refuse every read under them (root stays readable) and declares
+    ``confines_reads``. A backend that cannot do what was asked raises ``SandboxUnavailable``: an option is refused,
+    never ignored.
 
     Limits of the model: the body runs in a copy of the process, so what it changes in memory (module state, objects
     the host holds) is not seen by the host. Its outcome comes back as JSON, never as pickle (the parent does not
     unpickle bytes a confined body controls): a result that JSON can encode arrives as the JSON value (a tuple becomes
     a list, a dict key a string); any other part of it arrives as its ``repr``. An exception arrives as its type name
     and message and is rebuilt only if it is a builtin exception type (or this module's ``SandboxUnavailable`` or
-    ``SandboxTimeout``); any other type becomes a ``RuntimeError`` that names the original. Reads, network and
-    signals are not confined.
+    ``SandboxTimeout``); any other type becomes a ``RuntimeError`` that names the original. Reads are
+    confined only for the paths of ``deny_read``; the network and signals only when ``deny_network`` and
+    ``deny_signals`` are asked for.
     """
 
     name = "confined"
     confines_writes = False  # becomes True on an instance once a backend is active
+    confines_network = False  # True on an instance made with deny_network
+    confines_processes = False  # True on an instance made with deny_signals
+    confines_reads = False  # True on an instance made with deny_read
+    denied_reads: tuple[str, ...] = ()  # the paths of deny_read, absolute: what the kit tries to read
     runs_in_process = False  # the body runs in a forked child: the kit does not check what reads host memory
 
     def __init__(
@@ -154,6 +243,9 @@ class ConfinedSandbox:
         *,
         timeout_s: float | None = None,
         max_memory_bytes: int | None = None,
+        deny_network: bool = False,
+        deny_signals: bool = False,
+        deny_read: list[str] | tuple[str, ...] | None = None,
     ) -> None:
         found = _backend()
         if found is None:
@@ -163,7 +255,18 @@ class ConfinedSandbox:
                 "it needs macOS (Seatbelt) or Linux with Landlock (kernel 5.13+). It will not run unconfined; "
                 "choose another sandbox or run on a supported host."
             )
-        self.backend, self._apply = found
+        self.backend, apply = found
+        denied: tuple[str, ...] = ()
+        if deny_read:
+            if isinstance(deny_read, str) or not all(isinstance(p, str) and p.strip() for p in deny_read):
+                raise ValueError(f"deny_read must be a list of paths, got {deny_read!r}")
+            denied = tuple(os.path.abspath(os.path.expanduser(p)) for p in deny_read)
+        extras: dict[str, Any] = {}
+        if deny_network or deny_signals:
+            extras.update(deny_network=deny_network, deny_signals=deny_signals)
+        if denied:
+            extras["deny_read"] = denied
+        self._apply = (lambda root: apply(root, **extras)) if extras else apply
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         (self.root / ".tmp").mkdir(exist_ok=True)
@@ -181,6 +284,13 @@ class ConfinedSandbox:
             limits["max_memory_bytes"] = int(max_memory_bytes)
         self.limits = limits  # always present: empty when no limit is set
         self.confines_writes = True
+        if deny_network:
+            self.confines_network = True
+        if deny_signals:
+            self.confines_processes = True
+        if denied:
+            self.confines_reads = True
+            self.denied_reads = denied
         self._timeout = limits.get("timeout_s")
         self._memory = limits.get("max_memory_bytes")
 

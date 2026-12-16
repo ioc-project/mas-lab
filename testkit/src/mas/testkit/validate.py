@@ -114,6 +114,16 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--trace", action="store_true", help="print the failing trace of each violation")
         sp.add_argument("--details", action="store_true", help="show every invariant's message, skipped ones too")
         sp.add_argument("--json", action="store_true", dest="as_json")
+    every = sub.add_parser("plugin", help="check a plugin against every contract it implements")
+    every.add_argument(
+        "target", help="a registered name (every kind it is registered under), or module:Class with --kind"
+    )
+    every.add_argument("--kind", action="append", dest="only_kinds", help="only this kind (repeatable)")
+    every.add_argument("--params", help="JSON settings the plugin is made with")
+    every.add_argument("--only", action="append", help="run only this invariant id (repeatable)")
+    every.add_argument("--trace", action="store_true", help="print the failing trace of each violation")
+    every.add_argument("--details", action="store_true", help="show every invariant's message, skipped ones too")
+    every.add_argument("--json", action="store_true", dest="as_json")
     cert = sub.add_parser("certify", help="check a plugin and keep the certificate")
     cert.add_argument("plugin_kind", choices=certify.kinds())
     cert.add_argument("target")
@@ -178,6 +188,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(_digest(Subject(cls, name, _load_spec(args.spec), reply=args.reply)), sort_keys=True))
         return 0
 
+    if args.kind == "plugin":
+        return _validate_every(args)
     if args.kind == "verify":
         payload = json.loads(sys.stdin.read() or "{}")
         report = verify.verify(
@@ -324,6 +336,51 @@ def _print_report(
     else:
         print(report_mod.render(data, details=details, trace=trace))
     return 0 if data["ok"] else 1
+
+
+def kinds_of(target: str, only: list[str] | None = None) -> list[str]:
+    """The kinds a plugin is checked against: every kind the kit covers that the registry has a plugin of this name
+    under, narrowed by ``only``. A ``module:Class`` or ``file.py:Class`` carries no registration, so it needs
+    ``only``."""
+    known = certify.kinds()
+    if unknown := sorted(set(only or ()) - set(known)):
+        raise SystemExit(f"error: no contract of kind {unknown}; known: {', '.join(known)}")
+    if ":" in target:
+        if not only:
+            raise SystemExit(f"error: {target} is not registered: say which contracts to check it against with --kind")
+        return list(only)
+    from mas.runtime.registry import get_registry
+
+    registry = get_registry()
+    held = [k for k in known if registry.entries_named(target, certify._category(k))]
+    if not held:
+        raise SystemExit(
+            f"error: no registered plugin {target!r} of a kind the kit covers; give module:Class with --kind"
+        )
+    chosen = [k for k in held if not only or k in only]
+    if not chosen:
+        raise SystemExit(f"error: {target!r} is registered as {', '.join(held)}, not as {', '.join(only or [])}")
+    return chosen
+
+
+def _validate_every(args: argparse.Namespace) -> int:
+    """Every contract the plugin implements, one report each; exit 1 when one of them fails."""
+    params = json.loads(args.params or "{}")
+    results, worst = [], 0
+    for name in kinds_of(args.target, args.only_kinds):
+        k = certify.kind(name)
+        cls, plugin = k.load(args.target)
+        report = k.run(cls, plugin, params, args.only)
+        if args.only and not report:
+            continue  # the invariant belongs to another kind
+        data = report_mod.build(name, args.target, report, traces=base.TRACES, with_traces=args.trace)
+        results.append({"kind": name, **data})
+        if not args.as_json:
+            print(report_mod.render(data, details=args.details, trace=args.trace))
+        worst = max(worst, 0 if data["ok"] else 1)
+    if args.as_json:
+        print(json.dumps({"target": args.target, "ok": worst == 0, "kinds": results}, indent=2))
+    return worst
 
 
 def _validate_plain(args: argparse.Namespace) -> int:

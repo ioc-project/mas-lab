@@ -15,20 +15,29 @@ _EPILOG = (
     "verify SPEC reads the certificates of the plugins the spec names. By default only violations (by severity, with "
     "class, tier and statement) and totals are shown; --details adds the messages, --trace names the command that "
     "prints the failing traces, --verbose lists every guarantee.\n\n"
-    "verify --plugin KIND TARGET checks one plugin (a registered name, module:Class or file.py:Class) against the "
-    "invariants of its contract and exits 1 when one fails; --certify keeps the result as its certificate. "
-    "(mas-ctl validate checks that a file is well-formed against the schemas.)"
+    "verify --plugin NAME checks a registered plugin against every contract it implements (--kind narrows it, --only "
+    "narrows to invariants); verify --plugin KIND TARGET checks one plugin (a registered name, module:Class or "
+    "file.py:Class) against the one contract KIND. Either exits 1 when an invariant fails; --certify keeps the result "
+    "as the plugin's certificate (it needs one KIND). (mas-ctl validate checks that a file is well-formed against the "
+    "schemas.)"
 )
 
 
 @click.command("verify", epilog=_EPILOG)
-@click.argument("target")
+@click.argument("target", required=False)
 @click.option(
     "--plugin",
     "kind",
     default=None,
-    metavar="KIND",
-    help="Check one plugin of this kind instead of a spec: TARGET is then a name, module:Class or file.py:Class.",
+    metavar="KIND_OR_NAME",
+    help="Check one plugin instead of a spec. With a NAME alone (--plugin confined): every contract the plugin "
+    "implements; --kind narrows it. With --plugin KIND TARGET: that one contract, as before.",
+)
+@click.option(
+    "--kind",
+    "kinds",
+    multiple=True,
+    help="With --plugin NAME: only this contract (repeatable), for a plugin that implements several.",
 )
 @click.option("-o", "--overlay", "overlays", multiple=True, type=click.Path(exists=True, path_type=Path))
 @click.option("--run", is_flag=True, help="Check the plugins that have no valid certificate, and keep theirs.")
@@ -67,8 +76,9 @@ _EPILOG = (
     help="With --plugin design_pattern: also write each run there as JSON (implies --trace).",
 )
 def verify_cmd(
-    target: str,
+    target: str | None,
     kind: str | None,
+    kinds: tuple[str, ...],
     overlays: tuple[Path, ...],
     run: bool,
     strict: bool,
@@ -92,6 +102,12 @@ def verify_cmd(
 
     if importlib.util.find_spec("mas.testkit") is None:
         raise click.ClickException("the checks live in mas-lab-testkit: pip install mas-lab-testkit")
+    if kind is not None and target is None:
+        _check_every_contract(
+            kind, kinds, params=params, only=only, certify=certify, trace=trace, details=details, as_json=as_json
+        )
+    if kinds:
+        raise click.UsageError("--kind goes with --plugin NAME, to narrow the contracts it is checked against")
     if kind is not None:
         _check_plugin(
             kind,
@@ -135,6 +151,8 @@ def verify_cmd(
     ]
     if plugin_only:
         raise click.UsageError(f"{', '.join(plugin_only)} go with --plugin KIND (a spec takes none of them)")
+    if target is None:
+        raise click.UsageError("give a SPEC to read, or --plugin NAME (or --plugin KIND TARGET) to check one plugin")
     manifest = Path(target)
     if not manifest.exists():
         raise click.BadParameter(
@@ -177,6 +195,35 @@ def verify_cmd(
         default=str,
     )
     raise SystemExit(subprocess.run(cmd, input=payload, text=True, check=False, env=child_env({}, lab=True)).returncode)
+
+
+def _check_every_contract(
+    name: str,
+    kinds: tuple[str, ...],
+    *,
+    params: str | None,
+    only: tuple[str, ...],
+    certify: bool,
+    trace: bool,
+    details: bool,
+    as_json: bool,
+) -> None:
+    """One plugin against every contract it implements (the kit finds them from the registry); the checks run in the
+    testkit, as a child process."""
+    if certify:
+        raise click.UsageError("--certify keeps one certificate per contract: name it, --plugin KIND TARGET")
+    cmd = [sys.executable, "-m", "mas.testkit.validate", "plugin", name]
+    for kind in kinds:
+        cmd += ["--kind", kind]
+    for inv_id in only:
+        cmd += ["--only", inv_id]
+    cmd += ["--params", params] if params else []
+    cmd += ["--trace"] if trace else []
+    cmd += ["--details"] if details else []
+    cmd += ["--json"] if as_json else []
+    from mas.runtime.secrets import child_env
+
+    raise SystemExit(subprocess.run(cmd, check=False, env=child_env({}, lab=True)).returncode)
 
 
 def _check_plugin(

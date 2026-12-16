@@ -208,6 +208,7 @@ def serve_agent_cmd(
                 endpoint,
                 blocking=True,
                 control_dir=None if no_control else (control_dir or default_control_dir()),
+                infra=infra,
             )
         finally:
             peer_handles.close()

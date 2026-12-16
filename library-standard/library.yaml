@@ -34,6 +34,7 @@ types:
   - engine_tool_provider
   - related_state
   - execute_sandbox
+  - sandbox_policy
   - circuit_breaker
   - infra_middleware
   - hitl_responder
@@ -927,6 +928,27 @@ plugins:
     class: ConfinedSandbox
     shortcuts:
       - confined
+  - type: sandbox_policy
+    name: native
+    urn: mas.sandbox_policy.native
+    module: mas.library.standard.plugins.sandbox.policy
+    class: NativePolicy
+    shortcuts:
+      - native
+  - type: sandbox_policy
+    name: srt
+    urn: mas.sandbox_policy.srt
+    module: mas.library.standard.plugins.sandbox.policy
+    class: SrtPolicy
+    shortcuts:
+      - srt
+  - type: sandbox_policy
+    name: oci
+    urn: mas.sandbox_policy.oci
+    module: mas.library.standard.plugins.sandbox.policy
+    class: OciPolicy
+    shortcuts:
+      - oci
   - type: layer
     name: llm_cache
     urn: mas.infra_middleware.llm_cache

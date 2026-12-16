@@ -241,6 +241,7 @@ def tui_cmd(
                 resolved_infra.applications,
                 hosted_agent_ids=set(hosted),
                 manifests={agent_name: agent_data} if hosted else None,
+                infra=resolved_infra,
             )
             try:
                 run_curses_session(controller, infra_lines=infra_lines)

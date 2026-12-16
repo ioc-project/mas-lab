@@ -26,6 +26,14 @@ allOf:
       properties:
         spec:
           $ref: "./fragments/runtime-engine.schema.yaml"
+  - if:
+      properties:
+        kind: {const: Sandbox}
+      required: [kind]
+    then:
+      properties:
+        spec:
+          $ref: "./fragments/infra-sandbox.schema.yaml"
 
 properties:
   apiVersion:
@@ -52,6 +60,7 @@ properties:
       - ServiceBundle
       - Stack
       - Identity
+      - Sandbox
 
   metadata:
     type: object

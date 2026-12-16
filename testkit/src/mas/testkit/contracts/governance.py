@@ -12,7 +12,8 @@ Run it from the command line, ``mas-ctl verify --plugin governance budget``, or 
     class TestMyPolicy(GovernanceConformance):
         plugin_class = MyPolicy
 
-Hooks (all optional): ``make_plugin()`` (default ``plugin_class()``) and ``make_limited(n)`` (the plugin with a ceiling
+Hooks (all optional): ``make_levers()`` (the limits it holds on a measured quantity, see ``Lever``),
+``make_plugin()`` (default ``plugin_class()``) and ``make_limited(n)`` (the plugin with a ceiling
 of ``n`` calls, when it takes one: the ceiling checks run on it; without it the kit looks for a ceiling the plugin
 holds).
 
@@ -22,6 +23,7 @@ call accounting it reads. State anywhere else (an attribute of the instance) is 
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import itertools
 import json
@@ -41,12 +43,30 @@ from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.governance import GovernanceAction, GovIngressProfile
 from mas.runtime.schema.ingress import EngineIoReturn
-from mas.runtime.state.accounting import rewind_accounting
+from mas.runtime.state.accounting import record_usage, rewind_accounting
 from mas.testkit.contracts.base import NotChecked, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
 SECRET = "s3cr3t-value-7f3a"
+
+
+@dataclass
+class Lever:
+    """One limit a plugin holds on a quantity the kernel or the operating system measures (tokens, cost, session time,
+    memory, CPU time), as the kit asks about it.
+
+    ``build()`` is a plugin made with the limit set; ``unset()`` one made without it. ``ops`` are the operations the
+    limit applies to. ``state(plugin, config, over)`` is a context manager that puts the measured quantity over the
+    limit (``over`` True) or well within it, for as long as a call is judged: it seeds the session's accounting, moves
+    the plugin's clock or replaces the reading of the operating system, whatever that quantity is read from.
+    """
+
+    name: str
+    build: Callable[[], Any]
+    unset: Callable[[], Any]
+    state: Callable[[Any, KernelConfig, bool], Any]
+    ops: tuple[str, ...] = ("LLM_CALL", "TOOL_CALL")
 
 
 @dataclass
@@ -57,6 +77,7 @@ class GovernanceSubject:
     make: Callable[[], Any]
     name: str
     limited: Callable[[int], Any] | None = None
+    levers: Callable[[], list[Lever]] | None = None
 
 
 def _intents() -> list[EgressIntentView]:
@@ -249,12 +270,21 @@ _OPS = ("TOOL_CALL", "LLM_CALL")
 _PROBE = 30  # calls a plugin is asked to find the ceiling it holds
 
 
+# How a registered plugin that holds a ceiling on calls is made with one of n calls (from its own parameters).
+_KNOWN_CEILINGS: dict[str, Callable[[Callable[..., Any]], Callable[[int], Any]]] = {
+    "budget": lambda make: lambda n: make(max_llm_calls=n, max_tool_calls=n),
+}
+
+
 def _ceilings(s: GovernanceSubject) -> list[tuple[Callable[[], Any], int, str]]:
     """The ceilings to check: ``(make, n, op)``, a plugin that allows exactly ``n`` calls of ``op`` and no more."""
-    if s.limited is not None:
+    limited = s.limited
+    if limited is None and s.name in _KNOWN_CEILINGS:
+        limited = _KNOWN_CEILINGS[s.name](s.make)
+    if limited is not None:
         out = []
         for n in range(4):
-            build = lambda n=n: s.limited(n)  # noqa: E731
+            build = lambda n=n: limited(n)  # noqa: E731
             for op in _OPS:
                 run = _Run(build)
                 if sum(run.judge(_call(i, op, f"t{i}"))[1] for i in range(1, n + 4)) == n:
@@ -578,6 +608,144 @@ def subject_for(cls: type, name: str, params: dict) -> GovernanceSubject:
     return GovernanceSubject(lambda **kw: cls(**{**settings, **kw}), name)
 
 
+_PRICE = {"input_per_million_tokens": 10_000.0, "output_per_million_tokens": 10_000.0}  # a token costs a cent
+
+
+@contextlib.contextmanager
+def _usage(config: KernelConfig, tokens: int):
+    """The model calls of the session reported ``tokens`` tokens so far, each at a cent (the way the kernel adds up
+    what a reply says it used)."""
+    if tokens:
+        record_usage(config, {"prompt_tokens": tokens, "completion_tokens": 0, "total_tokens": tokens}, _PRICE)
+    yield
+
+
+@contextlib.contextmanager
+def _clock(plugin: Any, over_by: float):
+    """The plugin's session clock reads ``over_by`` seconds past its start (negative: before it)."""
+    real = plugin._clock
+    started = plugin._started
+    plugin._clock = lambda: started + over_by
+    try:
+        yield
+    finally:
+        plugin._clock = real
+
+
+@contextlib.contextmanager
+def _os_reading(plugin: Any, rss_mb: float, cpu_s_past_start: float):
+    """The operating system reports this peak memory and this much CPU time since the plugin was made."""
+    from mas.runtime import resource_usage
+
+    start = getattr(plugin, "_cpu_start", 0.0)
+    reading = {
+        "rss_peak_mb": rss_mb,
+        "cpu_s": start + cpu_s_past_start,
+        "children_rss_peak_mb": 0.0,
+        "children_cpu_s": 0.0,
+    }
+    real = resource_usage.usage
+    resource_usage.usage = lambda: dict(reading)
+    try:
+        yield
+    finally:
+        resource_usage.usage = real
+
+
+def _known_levers(make: Callable[..., Any]) -> dict[str, list[Lever]]:
+    return {
+        "budget": [
+            Lever(
+                "max_tokens",
+                lambda: make(max_tokens=100),
+                lambda: make(),
+                lambda p, c, over: _usage(c, 100 if over else 50),
+                ("LLM_CALL",),
+            ),
+            Lever(
+                "max_cost_usd",
+                lambda: make(max_cost_usd=1.0),
+                lambda: make(),
+                lambda p, c, over: _usage(c, 100 if over else 50),
+                ("LLM_CALL",),
+            ),
+            Lever(
+                "max_session_s",
+                lambda: make(max_session_s=10),
+                lambda: make(),
+                lambda p, c, over: _clock(p, 11.0 if over else 5.0),
+            ),
+        ],
+        "resource_limit": [
+            Lever(
+                "max_rss_mb",
+                lambda: make(max_rss_mb=100),
+                lambda: make(),
+                lambda p, c, over: _os_reading(p, 500.0 if over else 10.0, 0.0),
+            ),
+            Lever(
+                "max_cpu_s",
+                lambda: make(max_cpu_s=5),
+                lambda: make(),
+                lambda p, c, over: _os_reading(p, 10.0, 50.0 if over else 0.5),
+            ),
+        ],
+    }
+
+
+def _levers(s: GovernanceSubject) -> list[Lever]:
+    if s.levers is not None:
+        return s.levers()
+    known = _known_levers(s.make).get(s.name)
+    if known is None:
+        raise NotChecked("it holds no limit on a quantity that is measured (tokens, cost, time, memory, CPU time)")
+    return known
+
+
+def _judged(lever: Lever, plugin: Any, op: str, over: bool, first_id: int = 1) -> list[tuple[tuple, bool]]:
+    """Two calls of ``op`` judged one after the other with the quantity over (or within) the limit."""
+    run = _Run(lambda: plugin)
+    with lever.state(plugin, run.config, over):
+        return [run.judge(_call(first_id + k, op, f"t{k}")) for k in range(2)]
+
+
+@invariant(
+    "GV-19",
+    "A plugin that holds a limit on a measured quantity (tokens, cost, session time, memory, CPU time) passes the "
+    "calls it covers while the quantity is within the limit, refuses them with a reason once it is over, still refuses "
+    "the next ones, and lets what it does not cover (the answer to the client) through.",
+)
+def _limit_enforced(s: GovernanceSubject) -> None:
+    _egress_only(s)
+    for lever in _levers(s):
+        for op in lever.ops:
+            for (verdict, went), k in zip(_judged(lever, lever.build(), op, over=False), (1, 2), strict=True):
+                assert went, (
+                    f"{lever.name}: call {k} of {op} within the limit is refused: {verdict[0].value} {verdict[2]!r}"
+                )
+            for (verdict, went), k in zip(_judged(lever, lever.build(), op, over=True), (1, 2), strict=True):
+                assert not went, f"{lever.name}: call {k} of {op} over the limit goes through"
+                assert verdict[2].strip(), f"{lever.name}: the refusal of a {op} gives no reason"
+        plugin = lever.build()
+        run = _Run(lambda p=plugin: p)
+        with lever.state(plugin, run.config, True):
+            answer, went = run.judge(_call(9, "CLIENT_RESPONSE"))
+        assert went, f"{lever.name}: over the limit, the answer to the client is held back: {answer[2]!r}"
+
+
+@invariant(
+    "GV-20",
+    "A limit that is not set is not checked: a plugin made without it passes every call it would otherwise cover, "
+    "however far over the quantity is.",
+)
+def _unset_limit_is_free(s: GovernanceSubject) -> None:
+    _egress_only(s)
+    for lever in _levers(s):
+        for op in lever.ops:
+            for (verdict, went), k in zip(_judged(lever, lever.unset(), op, over=True), (1, 2), strict=True):
+                assert went, f"{lever.name}: with no limit set, call {k} of {op} is refused: {verdict[2]!r}"
+
+
 def run_invariants(subject: GovernanceSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
     return run_all(INVARIANTS, subject, only)
 
@@ -596,12 +764,17 @@ class GovernanceConformance:
         """A plugin with a ceiling of ``n`` calls, when it takes one (override it; ``None`` means it does not)."""
         return None
 
+    def make_levers(self) -> list[Lever] | None:
+        """The limits on measured quantities the plugin holds, as ``Lever`` rows (override it; ``None`` means none)."""
+        return None
+
     def _subject(self) -> GovernanceSubject:
         probe = self.make_limited(0)
         return GovernanceSubject(
             self.make_plugin,
             self.plugin_name or type(self.make_plugin()).__name__,
             self.make_limited if probe is not None else None,
+            (lambda: self.make_levers()) if self.make_levers() is not None else None,
         )
 
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))

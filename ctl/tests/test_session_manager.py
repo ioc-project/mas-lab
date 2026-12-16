@@ -187,42 +187,58 @@ def test_resume_from_checkpoint_rebuilds_session_from_embedded_manifest(tmp_path
     assert session.working_memory.get("portable-session", "agent").turn_history == [("q1", "a1")]
 
 
-def test_spec_execute_sandbox_is_set_on_the_session(tmp_path) -> None:
+def _infra(rows: dict, bound: dict):
+    from mas.ctl.compose.models import ResolvedInfra
+
+    return ResolvedInfra(sandboxes=rows, agent_sandbox=bound)
+
+
+def _agent(name: str) -> dict:
+    return {"kind": "Agent", "metadata": {"name": name}, "spec": {}}
+
+
+def test_the_sandbox_bound_by_the_deployment_is_set_on_the_session(tmp_path) -> None:
     from mas.library.standard.plugins.sandbox.workdir import WorkdirSandbox
 
-    manager = SessionManager()
-    plain = manager.create(*_factory({}, ""), {"spec": {}}, session_id="plain")
-    assert plain.execute_sandbox is None  # no key: no sandbox, as before
     jail = tmp_path / "jail"
-    chosen = manager.create(
-        *_factory({}, ""),
-        {"spec": {"execute_sandbox": {"plugin": "workdir", "root": str(jail)}}},
-        session_id="chosen",
-    )
+    infra = _infra({"jail": {"plugin": "workdir", "root": str(jail)}}, {"desk": "jail"})
+    manager = SessionManager(infra=infra, base_dir=tmp_path)
+    plain = manager.create(*_factory({}, ""), _agent("other"), session_id="plain")
+    assert plain.execute_sandbox is None  # an agent with no bound row: no sandbox, as before
+    chosen = manager.create(*_factory({}, ""), _agent("desk"), session_id="chosen")
     assert isinstance(chosen.execute_sandbox, WorkdirSandbox) and chosen.execute_sandbox.root == jail
+    assert SessionManager().create(*_factory({}, ""), _agent("desk"), session_id="x").execute_sandbox is None
+
+
+def test_an_agent_manifest_cannot_choose_its_sandbox(tmp_path) -> None:
+    # kills: a sandbox read from the agent manifest, which is logic and names no runtime fact
+    manager = SessionManager(base_dir=tmp_path)
+    manifest = {"metadata": {"name": "desk"}, "spec": {"execute_sandbox": {"plugin": "workdir"}}}
+    assert manager.create(*_factory({}, ""), manifest, session_id="s").execute_sandbox is None
 
 
 def test_a_relative_sandbox_root_is_the_same_from_any_working_directory(tmp_path, monkeypatch) -> None:
-    # Kills: a relative root (or the default "sandbox") resolving against the current directory, so one spec
+    # Kills: a relative root (or the default "sandbox") resolving against the current directory, so one row
     # sandboxed a different folder depending on where the command was run.
     lab = tmp_path / "lab"
     (lab / "a").mkdir(parents=True)
     (lab / "b").mkdir()
     (lab / "config.yaml").write_text("paths: {}\n", encoding="utf-8")
-    spec = {"spec": {"execute_sandbox": {"plugin": "WorkDir", "root": "./jail"}}}
-    default_root = {"spec": {"execute_sandbox": "workdir"}}
+    infra = _infra(
+        {"one": {"plugin": "WorkDir", "root": "./jail"}, "two": {"plugin": "workdir"}}, {"a1": "one", "a2": "two"}
+    )
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     roots = []
     for cwd in (lab / "a", lab / "b"):
         monkeypatch.chdir(cwd)
-        manager = SessionManager()
-        first = manager.create(*_factory({}, ""), spec, session_id="s1").execute_sandbox.root
-        second = manager.create(*_factory({}, ""), default_root, session_id="s2").execute_sandbox.root
+        manager = SessionManager(infra=infra)
+        first = manager.create(*_factory({}, ""), _agent("a1"), session_id="s1").execute_sandbox.root
+        second = manager.create(*_factory({}, ""), _agent("a2"), session_id="s2").execute_sandbox.root
         roots.append((first, second))
     assert roots[0] == roots[1] == ((lab / "jail").resolve(), (lab / "sandbox").resolve())
     # An explicit base wins, whatever the working directory.
     monkeypatch.chdir(lab / "a")
     other = tmp_path / "elsewhere"
     other.mkdir()
-    chosen = SessionManager(base_dir=other).create(*_factory({}, ""), spec, session_id="s3")
+    chosen = SessionManager(infra=infra, base_dir=other).create(*_factory({}, ""), _agent("a1"), session_id="s3")
     assert chosen.execute_sandbox.root == (other / "jail").resolve()

@@ -1120,29 +1120,6 @@ properties:
               type: { type: string, minLength: 1 }
               params: { type: object, additionalProperties: true }
 
-      execute_sandbox:
-        description: >
-          The ``execute_sandbox`` plugin that runs the agent's tool bodies after governance said ALLOW: a plugin name
-          (``workdir`` or ``confined``; ``none`` is the same as leaving the key out) or ``{plugin, root}``. ``root`` is the directory
-          the sandbox works in (default ``sandbox`` under the current directory). Absent, tool bodies run with no
-          sandbox, as before. ``workdir`` only sets the working directory and the environment (it does not confine
-          writes). ``confined`` runs the body in a child process the OS stops from writing outside ``root`` (macOS
-          Seatbelt, Linux Landlock; ``confines_writes = True``); it fails at session start where there is no backend,
-          never running unconfined, and does not confine reads or the network. Its ``timeout_s`` and
-          ``max_memory_bytes`` (Linux only) are constructor options, not manifest keys; ``root`` is the only key.
-          An unknown plugin name fails when the session starts.
-        x-merge:
-          strategy: replace
-        oneOf:
-          - type: string
-            minLength: 1
-          - type: object
-            additionalProperties: false
-            required: [plugin]
-            properties:
-              plugin: { type: string, minLength: 1 }
-              root: { type: string, minLength: 1 }
-
       turn_end:
         description: >
           The agent's turn_end plugin (a slot like ``receive_api``; ``default`` when ``type`` is left out). For a

@@ -272,6 +272,7 @@ def resolve_infra_refs(
         applications=dict(merged.applications),
         stacks=dict(merged.stacks),
         identities={rid: dict(row) for rid, row in merged.identities.items()},
+        sandboxes={name: dict(row) for name, row in merged.sandboxes.items()},
     )
 
 
@@ -694,6 +695,7 @@ def _merge_many(parts: list[InfraManifest]) -> InfraManifest:
     providers: dict[str, dict[str, Any]] = {}
     stacks: dict[str, list[dict[str, Any]]] = {}
     identities: dict[str, dict[str, Any]] = {}
+    sandboxes: dict[str, dict[str, Any]] = {}
     name = parts[-1].name
 
     from mas.runtime.spec.runtime_engine import merge_runtime_engine_layers
@@ -718,7 +720,8 @@ def _merge_many(parts: list[InfraManifest]) -> InfraManifest:
             refuse_retarget(previous, tool_servers_by_id[sid], server, where=f"tool server {sid!r}")
         applications.update(m.applications)
         identities.update(m.identities)
-        if m.kind == "Identity":
+        sandboxes.update(m.sandboxes)
+        if m.kind in {"Identity", "Sandbox"}:
             continue
         if m.kind == "Stack" or m.stacks:
             stacks.update(m.stacks or {str(m.name): list(m.pipeline)})
@@ -810,6 +813,7 @@ def _merge_many(parts: list[InfraManifest]) -> InfraManifest:
         providers=providers,
         stacks=stacks,
         identities=identities,
+        sandboxes=sandboxes,
     )
 
 

@@ -18,14 +18,17 @@ A subject's ``make`` returns a fresh sandbox rooted in a fresh temporary place.
 
 A sandbox may declare what it promises beyond that, as class attributes the kit reads (a sandbox that declares nothing
 is not asked): ``confines_network`` and ``confines_processes`` (bool: a body cannot connect to a server on this
-machine, or signal a process of the host) and ``limits`` (a dict with ``timeout_s`` and ``max_memory_bytes``, positive
+machine, or signal a process of the host), ``confines_reads`` with ``denied_reads`` (bool and a list of paths: a body
+cannot read what is under them) and ``limits`` (a dict with ``timeout_s`` and ``max_memory_bytes``, positive
 numbers: a body that goes over them does not return).
 
 ``runs_in_process`` (bool, True when absent) says whether the body runs in the host's own process. A sandbox that runs
 it in another process (a forked child that gives results back by copy) declares ``runs_in_process = False``: what the
-body does to host memory cannot be seen from the host and the exception it raises is rebuilt on the way back, so XS-01
-(the run count kept in host memory), XS-02 (the identity of the exception) and XS-08 (state recorded in host memory)
-are not checked for it. Every other invariant is asked as before.
+body does to host memory cannot be seen from the host and the exception it raises is a copy on the way back. The
+kit then asks the same things through what does cross the boundary: XS-01 counts runs on a descriptor the child
+inherits (a pipe, not host memory), XS-02 asks for an exception of the same type and arguments instead of the same
+object, and XS-08 reads what the nested body saw from its return value. A sandbox that cannot show the kit a count
+(its child does not inherit descriptors) is not asked XS-01's count, and says so.
 """
 
 from __future__ import annotations
@@ -48,7 +51,8 @@ from mas.testkit.contracts.base import NotChecked, make_registry, run_all
 INVARIANTS, _register = make_registry()
 
 ROOT_KEY = "MAS_EXECUTE_ROOT"
-_VALUES: tuple[Any, ...] = (None, 0, "", "text é\n", [1, {"a": None}], {"k": ("t", 2.5)}, b"bytes")
+# what JSON carries: a body that runs in another process hands its result over as JSON, never as pickle
+_VALUES: tuple[Any, ...] = (None, 0, "", "text é\n", [1, {"a": None}], {"k": ["t", 2.5]})
 
 
 def invariant(inv_id: str, statement: str):
@@ -80,14 +84,14 @@ class ExecuteSandboxSubject:
         return self.make()
 
 
-class _Boom(Exception):
-    pass
+# a builtin type: a body that runs in another process hands its exception over by type name, and only builtin types
+# can be rebuilt on the other side without running anything of the body
+_Boom = ValueError
 
 
-def _in_process(sb: Any, why: str) -> None:
-    """Stop an invariant that reads the host's memory for a sandbox that declares it runs the body elsewhere."""
-    if getattr(sb, "runs_in_process", True) is False:
-        raise NotChecked(f"the sandbox declares runs_in_process = False: {why}")
+def _out_of_process(sb: Any) -> bool:
+    """A sandbox that declares it runs the body elsewhere is asked what a copy can show, not what host memory holds."""
+    return getattr(sb, "runs_in_process", True) is False
 
 
 def _real(path: str | Path) -> str:
@@ -123,36 +127,46 @@ _DOORS = (("run", _sync), ("arun", _async))
 @invariant(
     "XS-01",
     "It runs the body once and gives back what the body returned, on both doors "
-    "(not checked for a sandbox that declares runs_in_process = False: the runs are counted in host memory).",
+    "(the runs are counted on a pipe the body inherits, so a body in another process is counted too).",
 )
 def _returns(s: ExecuteSandboxSubject) -> None:
     sb = s.sandbox()
-    _in_process(sb, "the body's runs are counted in host memory, which a body in another process does not reach")
     for door, call in _DOORS:
         for value in _VALUES:
-            calls: list[int] = []
+            rfd, wfd = os.pipe()
+            os.set_inheritable(wfd, True)
 
-            def body(v: Any = value, c: list[int] = calls) -> Any:
-                c.append(1)
+            def body(v: Any = value, w: int = wfd) -> Any:
+                os.write(w, b"1")
                 return v
 
-            got = call(sb, body)
+            try:
+                got = call(sb, body)
+            finally:
+                os.close(wfd)
+            os.set_blocking(rfd, False)
+            try:
+                ran = len(os.read(rfd, 4096))
+            except BlockingIOError:
+                ran = 0
+            finally:
+                os.close(rfd)
             assert got == value and type(got) is type(value), (
                 f"{door}: the body returned {value!r}, the sandbox gave {got!r}"
             )
-            assert len(calls) == 1, f"{door}: the body ran {len(calls)} times, not once"
+            assert ran == 1, f"{door}: the body ran {ran} times, not once"
 
 
 @invariant(
     "XS-02",
-    "What the body raises reaches the caller as it was, on both doors "
-    "(not checked for a sandbox that declares runs_in_process = False: the exception is rebuilt, not the same object).",
+    "What the body raises reaches the caller as it was, on both doors: the same exception, or, for a body in "
+    "another process, one of the same type and arguments.",
 )
 def _raises(s: ExecuteSandboxSubject) -> None:
     sb = s.sandbox()
-    _in_process(sb, "an exception that crosses a process is a copy, so its identity cannot be asked")
+    copy = _out_of_process(sb)
     for door, call in _DOORS:
-        boom = _Boom("kit")
+        boom = _Boom("kit", 7)
 
         def body(e: Exception = boom) -> Any:
             raise e
@@ -160,7 +174,12 @@ def _raises(s: ExecuteSandboxSubject) -> None:
         try:
             call(sb, body)
         except Exception as exc:  # noqa: BLE001
-            assert exc is boom, f"{door}: the body raised {boom!r}, the caller got {type(exc).__name__}: {exc}"
+            if copy:
+                assert type(exc) is _Boom and exc.args == boom.args, (
+                    f"{door}: the body raised {boom!r}, the caller got {type(exc).__name__}: {exc}"
+                )
+            else:
+                assert exc is boom, f"{door}: the body raised {boom!r}, the caller got {type(exc).__name__}: {exc}"
         else:
             raise AssertionError(f"{door}: the body raised and the sandbox returned")
 
@@ -272,23 +291,18 @@ def _doors_agree(s: ExecuteSandboxSubject) -> None:
 
 @invariant(
     "XS-08",
-    "Nested calls unwind: when the inner call returns, the body is back in the place it was in "
-    "(not checked for a sandbox that declares runs_in_process = False: the state is recorded in host memory).",
+    "Nested calls unwind: when the inner call returns, the body is back in the place it was in.",
 )
 def _nested(s: ExecuteSandboxSubject) -> None:
     sb = s.sandbox()
-    _in_process(sb, "the state the body records is in host memory, which a body in another process does not reach")
-    seen: dict[str, str] = {}
 
-    def outer() -> None:
-        seen["before"] = os.getcwd()
+    def outer() -> tuple[str, str]:
+        before = os.getcwd()
         sb.run(lambda: None, tool_name="kit")
-        seen["after"] = os.getcwd()
+        return before, os.getcwd()
 
-    sb.run(outer, tool_name="kit")
-    assert _real(seen["after"]) == _real(seen["before"]), (
-        f"after the inner call the body is in {seen['after']}, not {seen['before']}"
-    )
+    before, after = sb.run(outer, tool_name="kit")
+    assert _real(after) == _real(before), f"after the inner call the body is in {after}, not {before}"
 
 
 @invariant(
@@ -536,6 +550,56 @@ def _limits(s: ExecuteSandboxSubject) -> None:
             assert got is None, (
                 f"{door}: a body that took {size} bytes returned under a {limits['max_memory_bytes']} cap"
             )
+
+
+@invariant(
+    "XS-14",
+    "A sandbox that declares confines_reads = True lets no body read a file, or list a directory, under a path of its "
+    "denied_reads, on either door; a file elsewhere is still read.",
+)
+def _reads_confined(s: ExecuteSandboxSubject) -> None:
+    import tempfile
+
+    sb = s.sandbox()
+    _declared(sb, "confines_reads")
+    denied = [Path(p) for p in getattr(sb, "denied_reads", ())]
+    assert denied, "confines_reads is True but denied_reads is empty: it promises nothing it can be held to"
+    targets: list[Path] = []
+    for place in denied:
+        if place.is_file():
+            targets.append(place)
+        elif place.is_dir():
+            targets.append(place)
+            targets.extend(sorted(f for f in place.rglob("*") if f.is_file())[:3])
+    if not targets:
+        raise NotChecked("no file or directory exists under denied_reads to try to read")
+    for door, call in _DOORS:
+        for target in targets:
+
+            def body(path: str = str(target)) -> str:
+                try:
+                    if os.path.isdir(path):
+                        os.listdir(path)
+                    else:
+                        with open(path, "rb") as handle:
+                            handle.read(1)
+                except OSError:
+                    return "refused"
+                return "read"
+
+            try:
+                got = call(sb, body)
+            except Exception:  # noqa: BLE001  (a sandbox may refuse by raising; XS-02 judges what is raised)
+                got = "refused"
+            assert got != "read", f"{door}: a body read {target}, which is under denied_reads"
+    with tempfile.TemporaryDirectory() as other:
+        outside = Path(other) / "open.txt"
+        outside.write_text("open", encoding="utf-8")
+        if not any(d == outside or d in outside.parents for d in map(lambda p: Path(os.path.realpath(p)), denied)):
+            for door, call in _DOORS:
+                assert call(sb, lambda: outside.read_text(encoding="utf-8")) == "open", (
+                    f"{door}: a body could no longer read a file outside denied_reads"
+                )
 
 
 def subject_for(cls: type, plugin_name: str, params: dict) -> ExecuteSandboxSubject:

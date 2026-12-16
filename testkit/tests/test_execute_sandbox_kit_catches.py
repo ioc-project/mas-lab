@@ -21,6 +21,7 @@ from mas.testkit.contracts.execute_sandbox import (
     ExecuteSandboxConformance,
     ExecuteSandboxSubject,
     run_invariants,
+    subject_for,
 )
 
 
@@ -182,6 +183,52 @@ class Confined(Good):
         return await super().arun(limited)
 
 
+class ReadConfined(Confined):
+    """Confined, and a body cannot read under ``vault`` (a directory with a file in it)."""
+
+    confines_reads = True
+    keep_out_of_vault = True
+    vault: Path | None = None
+
+    def __init__(self, root, *a, **kw):
+        super().__init__(root, *a, **kw)
+        type(self).vault = Path(root).parent / "vault"
+        self.vault.mkdir(exist_ok=True)
+        (self.vault / "key.txt").write_text("secret", encoding="utf-8")
+        self.denied_reads = (str(self.vault),)
+
+    def _confine(self):
+        stack = super()._confine()
+        if self.keep_out_of_vault:
+            real_open, real_listdir = open, os.listdir
+            vault = Path(os.path.realpath(self.vault))
+
+            def under(path) -> bool:
+                try:
+                    target = Path(os.path.realpath(os.fsdecode(path)))
+                except (TypeError, ValueError):
+                    return False
+                return target == vault or vault in target.parents
+
+            def guarded_open(file, *a, **kw):
+                if under(file):
+                    raise PermissionError("the sandbox does not let a body read there")
+                return real_open(file, *a, **kw)
+
+            def guarded_listdir(path="."):
+                if under(path):
+                    raise PermissionError("the sandbox does not let a body read there")
+                return real_listdir(path)
+
+            stack.enter_context(mock.patch("builtins.open", guarded_open))
+            stack.enter_context(mock.patch.object(os, "listdir", guarded_listdir))
+        return stack
+
+
+class ReadsTheVault(ReadConfined):
+    keep_out_of_vault = False
+
+
 def _refuse(*_a, **_kw):
     raise PermissionError("the sandbox refuses it")
 
@@ -321,7 +368,11 @@ class OutOfProcess(Good):
     runs_in_process = False
 
     @staticmethod
-    def _child(fn):
+    def outcome_of(exc: BaseException) -> BaseException:
+        return exc  # a copy of the same type and arguments, as pickle gives it
+
+    @classmethod
+    def _child(cls, fn):
         import multiprocessing
 
         ctx = multiprocessing.get_context("fork")
@@ -331,7 +382,7 @@ class OutOfProcess(Good):
             try:
                 child.send(("ok", fn()))
             except BaseException as exc:  # noqa: BLE001
-                child.send(("error", RuntimeError(f"{type(exc).__name__}: {exc}")))
+                child.send(("error", cls.outcome_of(exc)))
 
         proc = ctx.Process(target=target)
         proc.start()
@@ -349,6 +400,36 @@ class OutOfProcess(Good):
             return await asyncio.to_thread(lambda: self._child(lambda: asyncio.run(fn())))
 
         return await super().arun(inner)
+
+
+class OutOfProcessTwice(OutOfProcess):
+    """Runs the body in a child, twice."""
+
+    def run(self, fn, *, tool_name: str = ""):
+        super().run(fn)
+        return super().run(fn)
+
+
+class OutOfProcessRebuilds(OutOfProcess):
+    """Gives back another exception than the body raised, rebuilt from its text."""
+
+    @staticmethod
+    def outcome_of(exc: BaseException) -> BaseException:
+        return RuntimeError(f"{type(exc).__name__}: {exc}")
+
+
+class OutOfProcessNestedGoesHome(OutOfProcess):
+    def __init__(self, root: Path) -> None:
+        super().__init__(root)
+        self._home = os.getcwd()
+
+    def run(self, fn, *, tool_name: str = ""):
+        self._enter()
+        try:
+            with hostenv.overlay({"MAS_EXECUTE_ROOT": str(self.root)}):
+                return self._child(fn)
+        finally:
+            os.chdir(self._home)
 
 
 class FalselyOutOfProcess(LeaksEnv):
@@ -376,6 +457,9 @@ MUTANTS = [
     (Drifts, "XS-06"),
     (AsyncWithoutRoot, "XS-07"),
     (NestedGoesHome, "XS-08"),
+    (OutOfProcessTwice, "XS-01"),
+    (OutOfProcessRebuilds, "XS-02"),
+    (OutOfProcessNestedGoesHome, "XS-08"),
     (NoTurns, "XS-09"),
     (WritesAnywhere, "XS-10"),
     (OpenNetwork, "XS-11"),
@@ -383,6 +467,7 @@ MUTANTS = [
     (IgnoresTimeout, "XS-13"),
     (IgnoresMemory, "XS-13"),
     (BadLimits, "XS-13"),
+    (ReadsTheVault, "XS-14"),
 ]
 # a mutant that breaks one rule can also break a rule beside it
 # (the ones that bypass the base run also bypass its write jail)
@@ -394,28 +479,32 @@ COLLATERAL = {
     "LeaksDirOnFailure": {"XS-10"},
     "NestedGoesHome": {"XS-10"},
     "NoTurns": {"XS-10"},
+    "OutOfProcessNestedGoesHome": {"XS-10"},
 }
 
 
 def test_good_is_correct(tmp_path) -> None:
-    assert {i: verdict(Confined, i, tmp_path) for i in INVARIANTS} == dict.fromkeys(INVARIANTS, "ok")
+    assert {i: verdict(Confined, i, tmp_path) for i in INVARIANTS if i != "XS-14"} == dict.fromkeys(
+        [i for i in INVARIANTS if i != "XS-14"], "ok"
+    )
     # a sandbox that declares nothing is not asked for what it does not promise
-    assert {verdict(Good, i, tmp_path) for i in ("XS-11", "XS-12", "XS-13")} == {"skip"}
+    assert {verdict(Good, i, tmp_path) for i in ("XS-11", "XS-12", "XS-13", "XS-14")} == {"skip"}
+    assert verdict(ReadConfined, "XS-14", tmp_path) == "ok"
 
 
 HOST_MEMORY = ("XS-01", "XS-02", "XS-08")
 
 
-def test_out_of_process_sandbox_is_skipped_on_what_reads_host_memory(tmp_path) -> None:
+def test_out_of_process_sandbox_is_asked_what_a_copy_can_show(tmp_path) -> None:
+    """A body in a forked child is counted on a pipe, its exception compared by type and arguments, its nested call
+    read from its return value: nothing is skipped on the ground that host memory is out of reach."""
     rows = {r[0]: r for r in run_invariants(subject(OutOfProcess, tmp_path), list(INVARIANTS))}
-    assert {i: rows[i][2] for i in HOST_MEMORY} == dict.fromkeys(HOST_MEMORY, "skip")
-    assert all("runs_in_process" in rows[i][3] for i in HOST_MEMORY)
-    assert {r[2] for i, r in rows.items() if i not in HOST_MEMORY} <= {"ok", "skip"}, rows
+    assert {i: rows[i][2] for i in HOST_MEMORY} == dict.fromkeys(HOST_MEMORY, "ok"), rows
+    assert {r[2] for r in rows.values()} <= {"ok", "skip"}, rows
 
 
 def test_a_false_declaration_does_not_excuse_the_others(tmp_path) -> None:
     rows = {r[0]: r[2] for r in run_invariants(subject(FalselyOutOfProcess, tmp_path), list(INVARIANTS))}
-    assert {rows[i] for i in HOST_MEMORY} == {"skip"}
     assert rows["XS-04"] == "fail", rows
 
 
@@ -437,3 +526,53 @@ class TestGoodConformance(ExecuteSandboxConformance):
 
 def _registered() -> list[str]:
     return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "execute_sandbox")
+
+
+def _confined_backend() -> bool:
+    from mas.library.standard.plugins.sandbox import confined
+
+    return confined._backend() is not None
+
+
+@pytest.mark.skipif(not _confined_backend(), reason="no OS write-confinement backend here")
+def test_confined_that_declares_every_promise_holds_every_invariant(tmp_path) -> None:
+    """The registered ``confined`` sandbox, asked to refuse the network and signals and to stop a body in time, is
+    held to all thirteen invariants and none is skipped (the memory cap is Linux only and is left out here)."""
+    from mas.library.standard.plugins.sandbox import confined
+
+    if confined._backend()[0] == "landlock" and confined._landlock_abi() < 6:
+        pytest.skip("this Linux kernel lacks Landlock ABI 6: deny_signals is refused, not ignored")
+    cls = get_registry().resolve_by_type("execute_sandbox", "confined").load_class()
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "key.txt").write_text("secret", encoding="utf-8")
+    params = {
+        "base": tmp_path,
+        "timeout_s": 1,
+        "deny_network": True,
+        "deny_signals": True,
+        "deny_read": [str(vault)],
+    }
+    rows = run_invariants(subject_for(cls, "confined", params))
+    assert {r[0]: r[2] for r in rows} == dict.fromkeys(INVARIANTS, "ok"), rows
+
+
+def test_confined_declares_only_what_it_was_asked_for(tmp_path, monkeypatch) -> None:
+    from mas.library.standard.plugins.sandbox import confined
+
+    seen: list[dict] = []
+    monkeypatch.setattr(confined, "_backend", lambda: ("fake", lambda root, **kw: seen.append(kw)))
+    cls = get_registry().resolve_by_type("execute_sandbox", "confined").load_class()
+    assert cls(tmp_path / "a").confines_network is False
+    box = cls(tmp_path / "b", deny_network=True)
+    assert box.confines_network is True and box.confines_processes is False
+
+
+@pytest.mark.parametrize(("abi", "kw"), [(3, {"deny_network": True}), (5, {"deny_signals": True})])
+def test_landlock_refuses_an_option_its_kernel_cannot_enforce(tmp_path, monkeypatch, abi, kw) -> None:
+    """Runs on any host: the refusal comes before any system call."""
+    from mas.library.standard.plugins.sandbox import confined
+
+    monkeypatch.setattr(confined, "_landlock_abi", lambda: abi)
+    with pytest.raises(confined.SandboxUnavailable, match="ABI"):
+        confined._landlock_apply(tmp_path, **kw)

@@ -1,0 +1,18 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+spec:
+  kinds:
+    sandbox_policy:
+      category: sandbox_policy
+      resource: a sandbox policy file of one format, read as what a sandbox here can enforce
+      contract: mas.runtime.boundary.sandbox:SandboxPolicyFormat
+      machine: function
+      slots: []
+      checks: sandbox_policy
+      kit: {module: sandbox_policy, subject: SandboxPolicySubject, kernel: [boundary/sandbox]}
+      properties:
+        - {id: reads_what_it_means, class: safety, tier: contract, severity: high, composes: true, invariants: [SB-01, SB-07], statement: "A good file is read into the options it means, and an empty one into the default of its format, which is never more freedom than the format gives."}
+        - {id: pure, class: determinism, tier: contract, severity: medium, composes: true, invariants: [SB-02], statement: "The same file gives the same policy, and reading leaves the file and its folder as they were."}
+        - {id: nothing_dropped, class: security, tier: contract, severity: high, composes: true, invariants: [SB-03], statement: "What a file asks for beyond what a sandbox here enforces is reported or refused, never dropped, so a policy cannot look stricter than the sandbox that runs it."}
+        - {id: errors_name_the_file, class: safety, tier: sanity, severity: medium, composes: true, invariants: [SB-04, SB-05, SB-06], statement: "A missing file, a document that is not a mapping and a value of the wrong type are errors that name the file, never an empty policy."}
+        - {id: declared, class: structure, tier: sanity, severity: low, composes: true, invariants: [SB-08], statement: "It declares the name it is registered under."}

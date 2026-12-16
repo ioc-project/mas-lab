@@ -5,8 +5,8 @@
 # Verify a spec
 
 `mas-ctl validate` and `mas-ctl verify` answer different questions. `validate` asks whether a file is well-formed
-against the schemas. `verify` asks what the plugins a spec names guarantee; with `--plugin KIND TARGET` it checks one
-plugin against the invariants of its contract.
+against the schemas. `verify` asks what the plugins a spec names guarantee; with `--plugin NAME` it checks one
+plugin against the invariants of every contract it implements.
 
 `mas-ctl verify` says what is guaranteed about an agent spec, from what the testkit found when it checked each plugin
 the spec names, confronted with a catalogue of properties. It never guesses: a plugin is checked, not yet checked, or of a kind the kit has no contract for, and a property no check covers is listed as a gap.
@@ -140,9 +140,9 @@ properties a spec can be guaranteed (checked by an invariant) and gaps (named, w
 | `design_pattern` | 35 (DP-01 to DP-35) | 23 | 0 | the agent's control loop, which decides what to ask next |
 | `engine_tool_provider` | 13 (ET-01 to ET-13) | 10 | 0 | the tools that run another agent (delegate to a peer, spawn a child), and the children the |
 | `eval_metric` | 10 (EM-01 to EM-10) | 8 | 0 | the score of one run, written next to the other metrics of an evaluation |
-| `execute_sandbox` | 13 (XS-01 to XS-13) | 8 | 0 | the host's directory and environment while a tool body runs after governance said ALLOW |
+| `execute_sandbox` | 14 (XS-01 to XS-14) | 8 | 0 | the host's directory and environment while a tool body runs after governance said ALLOW |
 | `executor` | 12 (EX-01 to EX-12) | 11 | 0 | one attempt at a run, its deadline, and the verdict the retrier and the result file are bu |
-| `governance` | 18 (GV-01 to GV-18) | 14 | 0 | what is allowed, judged at every call and every engine return |
+| `governance` | 20 (GV-01 to GV-20) | 16 | 0 | what is allowed, judged at every call and every engine return |
 | `hitl_contract` | 11 (HC-01 to HC-11) | 9 | 0 | the question a tool asks a human and the answer that resumes the agent |
 | `hitl_responder` | 9 (HR-01 to HR-09) | 8 | 0 | the answer to a question the kernel asked a human |
 | `identity_scheme` | 54 (IS-01 to IS-54) | 9 | 0 | the identity an agent presents, verifies and delegates (wallet, verifier, evidence) |
@@ -154,6 +154,7 @@ properties a spec can be guaranteed (checked by an invariant) and gaps (named, w
 | `related_state` | 12 (RL-01 to RL-12) | 11 | 0 | the workspace files a session works in, kept beside the checkpoint by a pointer and put ba |
 | `retrier` | 11 (RT-01 to RT-11) | 8 | 0 | whether a failed run runs again and after how long, in-process and across rounds rebuilt f |
 | `run_selector` | 10 (RS-01 to RS-10) | 9 | 0 | which planned runs a pipeline runs next, from the pool the host hands over and the scores |
+| `sandbox_policy` | 8 (SB-01 to SB-08) | 5 | 0 | the policy file a sandbox row points at, read in its own format (native, srt, oci) |
 | `scenario_generator` | 10 (SG-01 to SG-10) | 9 | 0 | the runs an experiment plans, which every result row, resume and retry is keyed by |
 | `scheduler` | 9 (SC-01 to SC-09) | 8 | 0 | the order an experiment's planned runs are started in, and so which runs a resumed experim |
 | `secret_store` | 13 (SS-01 to SS-13) | 12 | 0 | the values behind the secret refs of a manifest |
@@ -174,10 +175,36 @@ properties a spec can be guaranteed (checked by an invariant) and gaps (named, w
 | `webserver` | 11 (WS-01 to WS-11) | 8 | 0 | the server that serves an agent's ASGI application on a host and a port |
 
 A sandbox of kind `execute_sandbox` may declare `runs_in_process = False` (a class attribute, `True` when absent) when it
-runs the tool body in another process and gives results back by copy. XS-01 (runs counted in host memory), XS-02
-(identity of the exception) and XS-08 (state recorded in host memory) then report `skip` with a reason that names the
-attribute; the other invariants are asked as before, so a sandbox that declares it without running elsewhere still
-fails them.
+runs the tool body in another process and gives results back by copy. Host memory is then out of reach, so the kit asks
+the same three things through what does cross the boundary: XS-01 counts the runs on a pipe the body inherits, XS-02
+compares the exception by type and arguments instead of identity, and XS-08 reads what the nested body saw from its return value.
+A sandbox that declares it without running elsewhere is still held to the other invariants.
+
+A sandbox is asked about the network, signals, reads and limits only when it declares them (`confines_network`,
+`confines_processes`, `confines_reads` with `denied_reads`, `limits`), so a run of `confined` with no options skips XS-11 to XS-14 for the plain reason that it
+promises nothing there. Give the options to see them held:
+
+```bash
+mas-ctl verify --plugin confined --params '{"timeout_s": 1, "deny_network": true, "deny_signals": true, "deny_read": ["/path/with/files"]}'   # 14/14 on macOS
+```
+
+`mas-ctl verify --plugin NAME` checks a registered plugin against every contract it implements (the kinds of the kit that
+have a plugin of that name); `--kind K` narrows it, `--only ID` narrows to invariants. A plugin that is not registered
+(`module:Class`, `file.py:Class`) needs `--kind`. `--plugin KIND TARGET` is the older form, for one contract, and the only
+one that takes `--certify`.
+
+### Limits of the kernel, and of the plugins that hold one
+
+Two groups of production limits have checks of their own (see [Hardening for production](hardening.md#how-each-lever-is-checked)).
+A plugin that holds a limit on a measured quantity (the `budget` plugin: tokens, cost, session time; `resource_limit`:
+peak memory, CPU time) is held to GV-19 and GV-20 of the governance kit: it passes the calls within the limit, refuses
+them with a reason once over and keeps refusing, still lets the answer to the client through, and does nothing when the
+limit is not set. A plugin gives its limits to the kit as `Lever` rows (`GovernanceConformance.make_levers`); the kit
+knows the two registered ones by name. The limits that belong to the kernel and not to a plugin (a tool's
+`timeout_seconds`, `engine.timeout`, `traces.max_bytes`, the `sys_stats` record of a run's end) have no subject to
+certify: `mas.testkit.contracts.kernel_limits` (KL-01 to KL-06) runs against the kernel itself, as a pytest mixin
+(`KernelLimitsConformance`), and its tests replace each enforcement with a version that does not enforce to see the
+invariant turn red.
 
 Each kind has a pytest mixin (`<Kind>Conformance`) and runs from `mas-ctl verify --plugin KIND TARGET`. Every kit is
 mutation-tested: each invariant has a deliberately broken plugin that must turn it red, and every registered plugin must

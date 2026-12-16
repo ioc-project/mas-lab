@@ -523,7 +523,9 @@ def chat_cmd(
             ),
         )
         session_manager = SessionManager(
-            checkpoint_store=controller_store, base_dir=session.manifest_dir or session.original_cwd
+            checkpoint_store=controller_store,
+            base_dir=session.manifest_dir or session.original_cwd,
+            infra=resolved_infra,
         )
         managed_session = session_manager.create(instance, controller, agent_data or {})
         if load_checkpoint_path is not None:
@@ -601,6 +603,7 @@ def chat_cmd(
                 resolved_infra.applications,
                 hosted_agent_ids=set(hosted),
                 manifests={str(agent_name): agent_data} if hosted else None,
+                infra=resolved_infra,
             )
             try:
                 rc = run_session_loop(controller, interactive=interactive, scripted=scripted)

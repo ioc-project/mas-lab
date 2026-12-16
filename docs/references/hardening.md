@@ -45,7 +45,7 @@ live in one reviewable file. The table says which.
 | Peak memory and CPU time of the run | `resource_limit` `max_rss_mb`, `max_cpu_s` in a Control | no limit. Checked before each LLM and tool call; the run ends with `resource-limit:rss` or `resource-limit:cpu` |
 | Memory and CPU of a skill script | `resource_limit` `tool_max_memory_mb`, `tool_max_cpu_s` | the fixed 512 MiB and 60 s. These values lower them, never raise them. Memory is address space: enforced on Linux, accepted and not enforced on macOS |
 | Trace size on disk | `traces.max_bytes` in `config.yaml` ([traces.md](traces.md)) | no cap. The file gets one `trace_truncated` record (`reason: trace_max_bytes`) and no more; the run goes on |
-| Where a tool body may write | `spec.execute_sandbox: confined` (or `{plugin: confined, root: ./sandbox}`) in the Agent | no sandbox: a tool body runs in the lab process with its rights. `confined` makes the kernel refuse a write outside the root (an absolute path, `..`, a symlink): Seatbelt on macOS, Landlock on Linux (5.13+). With no backend the session fails to start and never runs unconfined. `workdir` only sets the directory and confines nothing |
+| Where a tool body may write | a `kind: Sandbox` infra row (`plugin: confined`, with `params` or a `policy` file) that the Flavour binds with `bind.sandbox` ([sandbox.md](../manifests/sandbox.md)) | no sandbox: a tool body runs in the lab process with its rights. `confined` makes the kernel refuse a write outside the root (an absolute path, `..`, a symlink): Seatbelt on macOS, Landlock on Linux (5.13+). With no backend the session fails to start and never runs unconfined. `workdir` only sets the directory and confines nothing |
 | Hosts a tool call may reach | `gov_egress_allowlist` with `allowed_hosts` in a Control | any host |
 
 A production overlay for an agent that spawns subagents and reasons with `react` looks like this. The list of
@@ -141,6 +141,55 @@ of a column over every scenario, item and run.
 ### Gaps: limits that do not exist
 
 - Memory and CPU limits are checked between calls, not continuously: one long LLM or tool call can pass `max_rss_mb` or `max_cpu_s` before the run is stopped. There is no limit on the memory or CPU of a tool body other than a skill script (an in-process tool shares the lab's numbers), and the child numbers count only children that have ended. Windows has no `resource` module: nothing is recorded or checked there.
-- Tool isolation is write confinement only. `spec.execute_sandbox: confined` stops a tool body from writing outside its root (macOS Seatbelt, Linux Landlock); it does not confine reads, the network (`confines_network` is not declared), signals to other processes, memory or CPU (`timeout_s` and, on Linux, `max_memory_bytes` are constructor options, not manifest keys yet), and it is not a container. `workdir` confines nothing. Without `spec.execute_sandbox`, a tool body runs in the lab process with its rights. No bubblewrap or container plugin exists.
+- Tool isolation is write confinement by default. A `Sandbox` row with `plugin: confined` stops a tool body from writing outside its root (macOS Seatbelt, Linux Landlock); it confines reads only under the paths of `deny_read`, and the network, signals to other processes, time and memory only through options (`deny_network`, `deny_signals`, `timeout_s` and, on Linux, `max_memory_bytes`), which the row gives as `params` or reads from a policy file (`native`, `srt` or `oci` format). It is not a container. `workdir` confines nothing. Without a bound `Sandbox` row, a tool body runs in the lab process with its rights. No bubblewrap or container plugin exists.
 - The token limit sees only usage a provider reports and only the model calls that reach the reply path: the history summarizer's tokens are not added. A `max_session_s` or tool timeout bounds nothing while the process waits inside a call that has no timeout of its own: keep `proxy.timeout` and MCP `timeout` set. `control.budget` of an Agent spec stays unread; use the plugin.
 - The trace cap truncates the trace, it does not stop the run, and it covers `events.jsonl` only, not the conversation archive or other files a run writes.
+## The confined sandbox
+
+`confined` is a first sandbox for running skill scripts and tool bodies you do not fully trust, in the spirit of a
+`chroot`: it changes where the body may write and nothing else. The operating system, not the plugin, refuses the write,
+so a body that tries an absolute path, `..` or a symlink gets `PermissionError` and the host's files stay as they were.
+
+| It does | It does not |
+| --- | --- |
+| Refuse writes outside `root` (the body's working directory, with `root/.tmp` as its temporary directory) | Confine **reads**: the body reads any file the host user can read |
+| Run the body in a child process, so a crash or a leak of memory state stays there | Confine the network or signals, unless you ask (`deny_network`, `deny_signals`; macOS tested) |
+| Kill a body after `timeout_s`, and cap its address space with `max_memory_bytes` on Linux | Isolate the kernel's attack surface: it is not a container or a virtual machine |
+| Refuse to exist where there is no backend, instead of running unconfined | Run on Windows |
+
+| Platform | Backend | Status |
+| --- | --- | --- |
+| macOS | Seatbelt | Tested: `mas-ctl verify --plugin confined` with `--params '{"timeout_s": 1, "deny_network": true, "deny_signals": true}'` holds 13 of 13 invariants; with `"deny_read": ["<an existing directory>"]` too, 14 of 14. |
+| Linux 5.13+ | Landlock | **Verified on one kernel.** The write confinement, `deny_read`, `deny_network` and `deny_signals` were run against a real Linux 6.12.122 kernel (aarch64, Landlock ABI 6, Alpine `linux-virt`, booted in QEMU): 13 of 13 checks hold, including the refusal of a write, a read, a listing, a connection and a signal. Not run: other kernels (ABI 1 to 5 are covered by scripted system calls and the refusal of an option an old kernel cannot enforce) and x86_64. A GitHub Linux runner runs the tests too, and they fail there if it offers no backend. |
+
+```bash
+mas-ctl verify --plugin confined                                            # every contract it implements; network, signals, reads and limits skip: it promises none by default
+mas-ctl verify --plugin confined --params '{"timeout_s": 1, "deny_network": true, "deny_signals": true, "deny_read": ["/path/with/files"]}'
+mas-ctl verify --plugin confined --kind execute_sandbox --only XS-10 --details   # the write confinement alone
+```
+
+Two projects are close in purpose, and neither is used here. agntcy/shadi, with its `shadictl` tool, is a possible
+stronger backend, hardening the host that runs a skill. OpenEnv describes environments with `reset`, `step` and `state`,
+which is nearer to what MAS Lab calls a scenario than to this sandbox.
+
+## How each lever is checked
+
+A lever that is a plugin has a contract in the testkit, with a deliberately broken plugin per invariant. A lever that is
+kernel configuration has a conformance test that replaces its enforcement with one that does not enforce, and must see
+it fail. `mas-ctl verify --plugin NAME` runs every contract a plugin implements; `--kind` and `--only` narrow it
+([Verify a spec](verify.md)).
+
+| Lever | Check | Mutant that must fail |
+| --- | --- | --- |
+| policy file formats (kind `sandbox_policy`) | SB-01 to SB-08: a good file is read, reading leaves nothing behind, what the sandbox cannot enforce is reported, a missing or malformed file is refused | `testkit/tests/test_sandbox_policy_kit_catches.py`: one broken format per invariant |
+| `confined` sandbox (kind `execute_sandbox`) | XS-01 to XS-14: result and exception through the child, host directory and environment back, own place, write confinement, network, signals, limits, reads | `testkit/tests/test_execute_sandbox_kit_catches.py`: one broken sandbox per invariant, with the out-of-process ones for XS-01, XS-02, XS-08 |
+| `budget` tokens, cost, session time | GV-19, GV-20 and the call ceilings GV-10 to GV-12 of the governance kit | `testkit/tests/test_governance_limits_kit_catches.py`, and the registered plugin with its enforcement removed |
+| `resource_limit` memory and CPU | GV-19, GV-20 | the same, with `refusal` removed |
+| Tool `timeout_seconds`, `engine.timeout` | KL-01 to KL-03 on the kernel (`mas.testkit.contracts.kernel_limits`) | `testkit/tests/test_kernel_limits_kit_catches.py`: timeout removed, `engine.timeout` ignored, the larger bound applied, a default timeout |
+| `traces.max_bytes` | KL-04, KL-05 | cap ignored, no marker, records written after the cap, cap ignored when compressed, a default cap |
+| `sys_stats` record | KL-06 | an empty record, a record where the system gives no numbers |
+
+What is not checked: that a limit is *set* in your spec (that is what `--flavour prod-hardened` and your overlay write into the spec), the
+`budget` plugin in `on_exceeded: respond` mode (the engine answers there, not the plugin), and any Linux behaviour of the
+`confined` sandbox beyond its refusal to exist without a backend.
+
