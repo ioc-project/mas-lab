@@ -202,6 +202,7 @@ nav:
           - Compiled defaults: references/defaults.md
           - Release checks: references/release-checks.md
           - No silent changes: references/no-silent-changes.md
+          - Deprecations: references/deprecations.md
           - Ids: references/ids.md
           - MAS: manifests/mas.md
           - Overlay: manifests/overlay.md

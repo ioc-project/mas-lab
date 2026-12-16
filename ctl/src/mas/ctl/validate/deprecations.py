@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from mas.runtime.deprecation import deprecation_message
 from mas.runtime.spec.endpoint_usage import deprecated_usage
 
 # Keys that used to appear on experiment: and are now schema-rejected.
@@ -20,7 +21,7 @@ from mas.runtime.spec.endpoint_usage import deprecated_usage
 # a soft-deprecated alias of `application:` for one more release — it stays
 # schema-accepted (see docs/schemas/lab/experiment.schema.yaml's `mas:` def,
 # which is `deprecated: true` but not additionalProperties-rejected) and the
-# loader warns via NOTICES["experiment.mas"] rather than raising. Listing it
+# loader warns via the registry row "experiment.mas" rather than raising. Listing it
 # here would contradict the schema's own removed-keys list (see that file's
 # top-level description) and the loader's intentional soft-acceptance.
 REMOVED_EXPERIMENT_KEYS = {
@@ -60,16 +61,14 @@ def collect_deprecated_uses(
     root: dict[str, Any] | None = None,
     path: str = "",
 ) -> list[str]:
-    """Return warning strings for instance keys marked ``deprecated: true``."""
+    """Return warning strings for instance keys marked ``deprecated: true``; each names its ``x-deprecation`` row."""
     if not isinstance(schema, dict):
         return []
     root = root if root is not None else schema
     schema = _deref(schema, root)
     msgs: list[str] = []
     if schema.get("deprecated") and path:
-        replaced = schema.get("x-replaced-by")
-        hint = f"; use {replaced}" if replaced else ""
-        msgs.append(f"{path} is deprecated{hint}")
+        msgs.append(deprecation_message(str(schema["x-deprecation"]), f"Set here: {path}."))
     if isinstance(instance, dict):
         props = schema.get("properties") or {}
         for key, sub in props.items():
@@ -130,12 +129,7 @@ def collect_delegates_to_deprecation(data: dict[str, Any]) -> list[tuple[str, st
     if not labels:
         return []
     listed = ", ".join(labels)
-    return [
-        (
-            path,
-            f"delegates_to is deprecated, still supported, no removal date; used by nodes: {listed}",
-        )
-    ]
+    return [(path, deprecation_message("manifest.workflow.delegates-to", f"Used by nodes: {listed}."))]
 
 
 def collect_dispatch_deprecation(data: dict[str, Any]) -> list[tuple[str, str]]:
@@ -144,12 +138,7 @@ def collect_dispatch_deprecation(data: dict[str, Any]) -> list[tuple[str, str]]:
     if not labels:
         return []
     listed = ", ".join(labels)
-    return [
-        (
-            path,
-            f"dispatch is deprecated and ignored; the model chooses parallel tool calls; set by nodes: {listed}",
-        )
-    ]
+    return [(path, deprecation_message("manifest.workflow.dispatch", f"It is ignored. Set by nodes: {listed}."))]
 
 
 def collect_workflow_deprecations(data: dict[str, Any]) -> list[tuple[str, str]]:
@@ -214,9 +203,7 @@ def collect_flavour_key_deprecation(data: dict[str, Any]) -> list[tuple[str, str
     if not ignored:
         return []
     listed = ", ".join(ignored)
-    verb = "is" if len(ignored) == 1 else "are"
-    whom = "it" if len(ignored) == 1 else "them"
-    return [(path, f"{listed} {verb} deprecated and ignored; nothing reads {whom}")]
+    return [(path, deprecation_message("manifest.flavour.ignored-keys", f"Set here: {listed}."))]
 
 
 def _usage_rows(node: Any, path: str) -> list[tuple[str, dict[str, Any]]]:
@@ -299,25 +286,21 @@ def collect_agent_control_keys_deprecation(data: dict[str, Any]) -> list[tuple[s
         return []
     out: list[tuple[str, str]] = []
     if present:
-        verb, whom = ("is", "it") if len(present) == 1 else ("are", "them")
         out.append(
             (
                 where,
-                f"{', '.join(present)} {verb} deprecated and still applied when no matching Control names {whom}: "
-                f"put {whom} in a kind: Control document that a Flavour attaches (spec.control)",
+                deprecation_message(
+                    "manifest.agent.control-keys",
+                    f"Set here: {', '.join(present)}. They still apply when no matching Control names them.",
+                ),
             )
         )
     if budget:
         out.append(
-            (
-                where,
-                f"{budget[0]} is deprecated and still enforced: "
-                "name the budget plugin in a kind: Control spec.governance instead",
-            )
+            (where, deprecation_message("manifest.agent.budget", f"Set here: {budget[0]}. It is still enforced."))
         )
     if unread:
-        verb = "is" if len(unread) == 1 else "are"
-        out.append((where, f"{', '.join(unread)} {verb} deprecated and read by no plugin: remove it"))
+        out.append((where, deprecation_message("manifest.agent.control-unread", f"Set here: {', '.join(unread)}.")))
     return out
 
 
@@ -351,8 +334,7 @@ def collect_system_tool_kind_deprecation(data: dict[str, Any]) -> list[tuple[str
             out.append(
                 (
                     f"{where}[{index}]",
-                    f"{{kind: system, name: {name}}} is deprecated and still grants the plugin: "
-                    f"list {name!r} in spec.system_plugins (params become the plugin settings)",
+                    deprecation_message("manifest.agent.tools-kind-system", f"It still grants {name!r}."),
                 )
             )
     return out
@@ -380,7 +362,7 @@ def collect_endpoint_usage_deprecation(
         msgs.append(
             (
                 f"{path}.usage",
-                f"usage: {usage} is deprecated, still supported; use usage: {replacement}",
+                deprecation_message("infra.usage", f"Set here: usage: {usage} (use usage: {replacement})."),
             )
         )
     return msgs

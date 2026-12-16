@@ -162,7 +162,7 @@ def test_deprecated_middleware_key_and_type_warn_once() -> None:
     reset_alias_warnings()
     inner = _Inner()
     step = {"middleware": "retry", "params": {"max_attempts": 1, "backoff_s": 0, "jitter": False}}
-    with pytest.warns(DeprecationWarning, match="read-only alias of layer"):
+    with pytest.warns(DeprecationWarning, match="Use layer: NAME"):
         wrap_call_stack(inner, [step])
     wrap_call_stack(inner, [step])
 
@@ -185,9 +185,9 @@ def test_spec_control_retry_forwards(caplog: pytest.LogCaptureFixture) -> None:
     )
     retry = next(step for step in steps if layer_id(step) == "retry")
     assert retry["params"]["max_attempts"] == 7
-    assert "spec.control.retry is deprecated" in caplog.text
+    assert "Set as spec.control.retry" in caplog.text
     pipeline_from_agent_spec({"control": {"retry": {"llm": {"max_attempts": 7}}}}, [], kind="llm")
-    assert caplog.text.count("spec.control.retry is deprecated") == 1
+    assert caplog.text.count("Set as spec.control.retry") == 1
 
 
 def test_spec_control_circuit_breaker_forwards(caplog: pytest.LogCaptureFixture) -> None:
@@ -202,13 +202,13 @@ def test_spec_control_circuit_breaker_forwards(caplog: pytest.LogCaptureFixture)
     )
     breaker = next(step for step in steps if layer_id(step) == "circuit_breaker")
     assert breaker["params"]["failure_threshold"] == 3
-    assert "spec.control.circuit_breaker is deprecated" in caplog.text
+    assert "Set as spec.control.circuit_breaker" in caplog.text
     pipeline_from_agent_spec(
         {"control": {"circuit_breaker": {"failure_threshold": 3}}},
         [],
         kind="llm",
     )
-    assert caplog.text.count("spec.control.circuit_breaker is deprecated") == 1
+    assert caplog.text.count("Set as spec.control.circuit_breaker") == 1
 
 
 def test_middleware_key_wraps_the_same_class_as_layer() -> None:

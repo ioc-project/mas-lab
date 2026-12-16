@@ -85,6 +85,7 @@ properties:
 
       mas:
         deprecated: true
+        x-deprecation: lab.mas
         description: >
           DEPRECATED. Alias of applications[0]. Loaders still accept
           lab.mas and emit a warning. Replace with lab.applications.

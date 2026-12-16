@@ -390,8 +390,9 @@ def _legacy_ceiling(key: str, value: Any) -> int | None:
     else:
         raise SpecBindingError(f"spec.budget.{key} must be a number, got {value!r}")
     warn_deprecated_once(
-        f"spec.budget.{key}.value",
-        f"spec.budget.{key} is {value!r}; it applies as {coerced}. Use a whole number of calls.",
+        "manifest.agent.budget-value",
+        f"spec.budget.{key} is {value!r}; it applies as {coerced}.",
+        key=key,
     )
     return coerced
 
@@ -410,10 +411,7 @@ def _legacy_budget_ceilings(agent_spec: dict[str, Any] | None) -> dict[str, int]
         return {}
     from mas.runtime.deprecation import warn_deprecated_once
 
-    warn_deprecated_once(
-        "spec.budget",
-        "Agent spec.budget is deprecated and still enforced; name the budget governance plugin instead.",
-    )
+    warn_deprecated_once("manifest.agent.budget", "It is still enforced.")
     return ceilings
 
 

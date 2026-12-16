@@ -41,7 +41,7 @@ class CacheLLMProvider:
     ) -> None:
         from mas.runtime.deprecation import warn_deprecated_once
 
-        warn_deprecated_once("llm-provider:cache", "llm_provider kind 'cache' is deprecated; use the llm_cache layer")
+        warn_deprecated_once("plugin.llm-provider-cache")
         if inner is None:
             raise ValueError("CacheLLMProvider requires an inner LLMProvider")
         self.inner = inner

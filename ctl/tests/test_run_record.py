@@ -295,7 +295,7 @@ def test_an_events_flag_still_works_and_says_what_replaces_it(args: list[str], n
 
     result = click.testing.CliRunner().invoke(cmd, args)
     assert result.exit_code == 0, result.output
-    assert f"warning: {named} is deprecated" in result.output
+    assert f"warning: Deprecated since 0.3, removed in 0.5: {named}." in result.output
     assert seen  # the value still reaches the command
 
 

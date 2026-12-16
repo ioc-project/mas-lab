@@ -1245,3 +1245,15 @@ async def test_cache_provider_achat_completion_parity(tmp_path) -> None:
     out = await reader.achat_completion(model="m", messages=[{"role": "user", "content": "hi"}])
     assert out["content"] == "cached-async"
     assert reader_inner.calls == 0
+
+
+def test_the_cache_provider_kind_warns_once_with_its_registry_text(caplog: pytest.LogCaptureFixture) -> None:
+    from mas.runtime.deprecation import reset_deprecation_warnings
+
+    reset_deprecation_warnings()
+    with caplog.at_level("WARNING", logger="mas.runtime"):
+        for _ in range(2):
+            with pytest.raises(ValueError, match="requires an inner"):
+                CacheLLMProvider(None)
+    assert caplog.text.count("llm_provider kind cache") == 1
+    assert "Use the llm_cache layer" in caplog.text

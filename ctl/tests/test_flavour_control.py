@@ -1371,8 +1371,8 @@ def test_agent_budget_and_control_keys_are_deprecated_with_a_readable_message() 
         "spec": {"budget": {"max_llm_calls": 1}, "control": {"rate_limiter": {"requests_per_minute": 1}}},
     }
     messages = [message for _where, message in collect_agent_control_keys_deprecation(agent)]
-    assert any("spec.budget is deprecated and still enforced" in m for m in messages)
-    assert any("spec.control.rate_limiter is deprecated and read by no plugin" in m for m in messages)
+    assert any("Agent spec.budget" in m for m in messages)
+    assert any("spec.control.rate_limiter" in m for m in messages)
     assert not any("{" in m for m in messages)
     # An Overlay's spec.control is the attach list of Control refs, not a leftover.
     overlay = {"kind": "Overlay", "spec": {"target": {"kind": "Agent"}, "control": ["gov.yaml"], "patch": {}}}

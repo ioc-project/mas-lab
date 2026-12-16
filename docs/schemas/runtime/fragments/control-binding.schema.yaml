@@ -27,6 +27,7 @@ properties:
   retry:
     type: object
     deprecated: true
+    x-deprecation: manifest.agent.control-pipeline
     additionalProperties: false
     description: Deprecated. Still applied as a retry pipeline step (one warning).
     properties:
@@ -36,6 +37,7 @@ properties:
         $ref: "./retry-policy.schema.yaml"
   circuit_breaker:
     deprecated: true
+    x-deprecation: manifest.agent.control-pipeline
     oneOf:
       - type: "null"
       - type: object

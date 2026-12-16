@@ -47,7 +47,7 @@ def test_dispatch_validates_and_warns_once_listing_the_nodes() -> None:
     warnings = _dispatch_warnings(result)
     assert len(warnings) == 1
     message = warnings[0].message
-    assert "deprecated and ignored" in message
+    assert "It is ignored." in message
     assert "parallel tool calls" in message
     listed = message.split("nodes:", 1)[-1]
     assert "broker" in listed and "hotels" in listed and "flights" not in listed
@@ -60,7 +60,7 @@ def test_a_node_id_is_listed_once() -> None:
     nodes = [{"id": "broker", "dispatch": "parallel"}, {"id": "broker", "dispatch": "all"}, {"dispatch": "all"}]
     data = {"spec": {"workflow": {"entry": "broker", "nodes": [{"id": "broker"}, *nodes]}}}
     [(_path, message)] = collect_dispatch_deprecation(data)
-    assert message.endswith("set by nodes: broker, nodes[3]")
+    assert message.endswith("Set by nodes: broker, nodes[3].")
 
 
 def test_no_dispatch_no_warning() -> None:
@@ -127,5 +127,5 @@ spec:
     )
     compose_run(ComposeRequest(manifest=mas_path, workspace_root=tmp_path, infra_refs=["standard:openai"]))
     err = capsys.readouterr().err
-    assert err.count("dispatch is deprecated and ignored") == 1
-    assert "set by nodes: alpha" in err
+    assert err.count("dispatch on a workflow node") == 1
+    assert "Set by nodes: alpha" in err

@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from mas.runtime.deprecation import deprecation_message
+
 _logger = logging.getLogger(__name__)
 
 
@@ -351,7 +353,9 @@ class PluginRegistry:
             self._warned.add(key)
             target = self._entries.get(self._deprecated[key])
             names = ", ".join(sorted(str(sc) for sc in target.shortcuts)) if target else self._deprecated[key]
-            _logger.warning("plugin alias %r is deprecated: use %s (%s)", key, names, self._deprecated[key])
+            _logger.warning(
+                deprecation_message("plugin.alias", f"Alias {key!r} is now {names} ({self._deprecated[key]}).")
+            )
 
     def validate_aliases(self) -> None:
         """Raise if any registered alias points at an unregistered URN.
@@ -509,10 +513,9 @@ class PluginRegistry:
             return
         self._warned.add(key)
         _logger.warning(
-            "plugin type %s is deprecated (%s): register it as a %s",
-            wanted,
-            entry.urn,
-            actual or "layer",
+            deprecation_message(
+                "plugin.type-layer", f"{entry.urn} is registered as type {wanted}, not {actual or 'layer'}."
+            )
         )
 
     def get(

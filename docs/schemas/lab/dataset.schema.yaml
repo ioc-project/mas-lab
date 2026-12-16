@@ -97,38 +97,48 @@ properties:
               $ref: "urn:mas-lab:run-input:v1#/properties/expectations"
             prompt:
               deprecated: true
+              x-deprecation: dataset.legacy_item
               description: >
                 DEPRECATED. Use inputs.user (string). Loader warns.
                 See https://ioc-project.github.io/mas-lab/manifests/dataset-migration/
             query:
               deprecated: true
+              x-deprecation: dataset.legacy_item
               description: DEPRECATED. Use inputs.user.
             question:
               deprecated: true
+              x-deprecation: dataset.legacy_item
               description: DEPRECATED. Use inputs.user.
             text:
               deprecated: true
+              x-deprecation: dataset.legacy_item
               description: DEPRECATED. Use inputs.user.
             input:
               deprecated: true
+              x-deprecation: dataset.legacy_item
               description: DEPRECATED. Use inputs.user.
             user:
               deprecated: true
+              x-deprecation: dataset.legacy_item
               description: >
                 DEPRECATED at item top-level. Use inputs.user.
             turns:
               deprecated: true
+              x-deprecation: dataset.legacy_item
               description: >
                 DEPRECATED. Split into inputs.user / inputs.hitl strings.
             expected_answer:
               deprecated: true
+              x-deprecation: dataset.legacy_item
               description: DEPRECATED. Use expectations.ground_truth.
             ground_truth:
               deprecated: true
+              x-deprecation: dataset.legacy_item
               description: >
                 DEPRECATED at item top-level. Use expectations.ground_truth.
             correct_action:
               deprecated: true
+              x-deprecation: dataset.legacy_expectations
               description: >
                 DEPRECATED at item top-level. Use expectations.details.correct_action.
             scenarios:

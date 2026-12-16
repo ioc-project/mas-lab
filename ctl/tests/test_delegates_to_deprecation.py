@@ -63,9 +63,9 @@ def test_manifest_with_delegates_to_validates_and_warns_once_with_node_ids() -> 
     warnings = _delegates_warnings(result)
     assert len(warnings) == 1
     message = warnings[0].message
-    assert "deprecated" in message
-    assert "still supported" in message
-    assert "no removal date" in message
+    assert "Deprecated" in message
+    assert "since 0.3" in message
+    assert "no removal planned" in message
     assert "broker" in message
     assert "hotels" in message
     assert "flights" not in message.split("nodes:", 1)[-1]
@@ -99,7 +99,7 @@ def test_workflow_kind_warns_once_with_node_ids() -> None:
     warnings = _delegates_warnings(result)
     assert len(warnings) == 1
     assert "broker" in warnings[0].message
-    assert "still supported" in warnings[0].message
+    assert "no removal planned" in warnings[0].message
 
 
 def test_manifest_without_delegates_to_has_no_warning() -> None:
@@ -243,9 +243,9 @@ def test_compose_run_prints_delegates_to_warning(tmp_path: Path, capsys) -> None
         )
     )
     err = capsys.readouterr().err
-    assert "delegates_to is deprecated, still supported, no removal date" in err
+    assert "no removal planned: delegates_to on a workflow node" in err
     assert "alpha" in err
-    assert err.count("delegates_to is deprecated") == 1
+    assert err.count("delegates_to on a workflow node") == 1
 
 
 def test_compose_run_warns_again_on_a_second_compose(tmp_path: Path, capsys) -> None:
@@ -258,7 +258,7 @@ def test_compose_run_warns_again_on_a_second_compose(tmp_path: Path, capsys) -> 
     compose_run(req)
     compose_run(req)
     err = capsys.readouterr().err
-    assert err.count("delegates_to is deprecated") == 2
+    assert err.count("delegates_to on a workflow node") == 2
 
 
 def test_compose_run_without_delegates_to_prints_no_warning(tmp_path: Path, capsys) -> None:
@@ -270,7 +270,7 @@ def test_compose_run_without_delegates_to_prints_no_warning(tmp_path: Path, caps
             infra_refs=["standard:openai"],
         )
     )
-    assert "delegates_to is deprecated" not in capsys.readouterr().err
+    assert "delegates_to on a workflow node" not in capsys.readouterr().err
 
 
 def test_compose_run_warns_when_overlay_sets_delegates_to(tmp_path: Path, capsys) -> None:
@@ -305,9 +305,9 @@ spec:
         )
     )
     err = capsys.readouterr().err
-    assert "delegates_to is deprecated, still supported, no removal date" in err
+    assert "no removal planned: delegates_to on a workflow node" in err
     assert "alpha" in err
-    assert err.count("delegates_to is deprecated") == 1
+    assert err.count("delegates_to on a workflow node") == 1
 
 
 def test_delegates_to_still_wires_the_same_tools(tmp_path: Path) -> None:
@@ -373,4 +373,4 @@ def test_run_mas_prints_the_delegates_to_warning_once(tmp_path, capsys) -> None:
     engine = EngineSelection(engine=SimulatedEngine(llm_next_step=lambda _cid: "STOP", stop_text="hi"), mode="injected")
     with patch("mas.ctl.session.bootstrap.build_engine", return_value=engine):
         assert execute_run_mas(mas, prompt="hi", infra_refs=["standard:openai"]) == 0
-    assert capsys.readouterr().err.count("delegates_to is deprecated") == 1
+    assert capsys.readouterr().err.count("delegates_to on a workflow node") == 1

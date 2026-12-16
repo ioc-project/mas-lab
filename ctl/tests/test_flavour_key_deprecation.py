@@ -45,9 +45,7 @@ def test_unread_keys_and_observability_warn_once() -> None:
     assert len(warnings) == 1
     message = warnings[0].message
     assert warnings[0].path == "spec"
-    assert (
-        "agent_comm, tools, telemetry, observability, control are deprecated and ignored; nothing reads them" in message
-    )
+    assert "Set here: agent_comm, tools, telemetry, observability, control." in message
 
 
 def test_only_observability_is_deprecated_and_ignored() -> None:
@@ -56,7 +54,7 @@ def test_only_observability_is_deprecated_and_ignored() -> None:
     )
     assert result.ok
     [warning] = _warnings(result)
-    assert "observability is deprecated and ignored; nothing reads it" in warning.message
+    assert "Set here: observability." in warning.message
 
 
 def test_bind_only_flavour_does_not_warn() -> None:
@@ -78,10 +76,10 @@ def test_overlay_setting_leftover_keys_warns() -> None:
         },
     }
     result = validate_data(overlay, kind="overlay", strict=True, resolve_refs=False)
-    warnings = [issue for issue in _warnings(result) if "deprecated" in issue.message]
+    warnings = [issue for issue in _warnings(result) if "deprecated" in issue.message.lower()]
     assert len(warnings) == 1
     assert warnings[0].path == "spec.patch"
-    assert "agent_comm, observability are deprecated and ignored; nothing reads them" in warnings[0].message
+    assert "Set here: agent_comm, observability." in warnings[0].message
 
 
 def test_bundled_flavours_are_quiet(capsys) -> None:
@@ -101,4 +99,4 @@ def test_flavour_file_warns_once_on_stderr(tmp_path, capsys) -> None:
     resolve_flavour(str(path))
     err = capsys.readouterr().err
     assert err.count("warning:") == 1
-    assert "tools, observability are deprecated and ignored; nothing reads them" in err
+    assert "Set here: tools, observability." in err

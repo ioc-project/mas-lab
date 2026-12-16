@@ -57,8 +57,8 @@ def test_the_collector_flags_each_deprecated_key(key: str) -> None:
     doc = {"kind": "Agent", "metadata": {"name": "a"}, "spec": {key: []}}
     [(where, message)] = collect_agent_control_keys_deprecation(doc)
     assert where == "spec"
-    assert f"spec.{key} is deprecated" in message
-    assert "still applied" in message
+    assert f"Set here: spec.{key}" in message
+    assert "still apply" in message
     assert "kind: Control" in message
 
 
@@ -68,13 +68,14 @@ def test_agent_spec_control_warns_only_for_the_keys_nothing_reads() -> None:
     assert collect_agent_control_keys_deprecation(still_applied) == []
     unread = {"kind": "Agent", "spec": {"control": {"budget": {"max_tokens": 1}, "rate_limiter": {}}}}
     [(_, message)] = collect_agent_control_keys_deprecation(unread)
-    assert message == "spec.control.budget, spec.control.rate_limiter are deprecated and read by no plugin: remove it"
+    assert message.endswith("Set here: spec.control.budget, spec.control.rate_limiter.")
+    assert "no plugin reads them" in message
 
 
 def test_the_collector_names_every_key_once() -> None:
     doc = {"kind": "MAS", "spec": {"observability": [], "governance": []}}
     [(_, message)] = collect_agent_control_keys_deprecation(doc)
-    assert message.startswith("spec.observability, spec.governance are deprecated")
+    assert "Set here: spec.observability, spec.governance." in message
 
 
 def test_other_kinds_and_clean_specs_are_quiet() -> None:

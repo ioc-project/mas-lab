@@ -741,18 +741,19 @@ step is `{layer: NAME, for: [llm, tool, send], per: all | destination, params: {
 `retry`, `circuit_breaker`, `llm_cache`, `llm_scheduler`, `fault_inject` and the
 impair layers are registered as plugin type `layer`.
 
-Each old spelling below still works and warns once. Move to the new one; the old
-ones are dropped in a later release.
+Each old spelling still works and warns once; the list of them, with the release that
+deprecated each and the release that removes it, is [Deprecations](../references/deprecations.md).
+What to know while they work:
 
-| Deprecated | Use | Behaviour today |
-| --- | --- | --- |
-| `middleware: NAME` on a pipeline step | `layer: NAME` | Read as `layer`. When both are present, `layer` wins. |
-| `applies_to` | `for` | Read-only alias. Mixing both in one mapping is an error. |
-| `spec.interceptors` (infra), `infra_interceptors` (workspace) | `spec.pipeline`, workspace `middleware` | Read-only aliases. |
-| Agent `spec.control.retry` / `spec.control.circuit_breaker` | a `retry` / `circuit_breaker` step in the infra `pipeline` | Still applied (one warning) as pipeline steps. Fields keep their names; see [reliability.md](../references/reliability.md#spec-knobs). |
-| `--override` address `spec.interceptors[middleware=X]` | `spec.pipeline[layer=X]` | Read as the new address; warns once. |
-| plugin types `infra_middleware`, `circuit_breaker` | plugin type `layer` | A lookup under the old type resolves to the `layer` row and warns once. A library row that still registers under an old type keeps loading. |
-| a layer class that does not derive from `LayerBase` | derive from `mas.runtime.layers.LayerBase` | Loads and warns once. |
+- When `middleware` and `layer` are both on a step, `layer` wins. Mixing `applies_to` and `for` in one mapping is an error.
+- `spec.interceptors` (infra) and `infra_interceptors` (workspace) are read-only aliases of `spec.pipeline` and the
+  workspace `middleware` key.
+- `spec.control.retry` and `spec.control.circuit_breaker` are applied as pipeline steps, with one warning. Fields keep
+  their names; see [reliability.md](../references/reliability.md#spec-knobs).
+- An `--override` address `spec.interceptors[middleware=X]` is read as `spec.pipeline[layer=X]`.
+- A lookup under the plugin type `infra_middleware` or `circuit_breaker` resolves to the `layer` row. A library row that
+  still registers under an old type keeps loading.
+- A layer class that does not derive from `LayerBase` loads and warns once.
 
 **Moving a library row.** Register the plugin as `layer` and let the class (or the
 row's `attributes`) say where it sits:

@@ -46,6 +46,7 @@ properties:
         type: object
         additionalProperties: false
         deprecated: true
+        x-deprecation: experiment.output_schema
         x-replaced-by: "plotnine/config.df_schema (and compute_ci output paths)"
         description: >
           DEPRECATED. Prefer plot-step df_schema and the files those steps write.
@@ -128,12 +129,14 @@ properties:
           - allOf:
               - $ref: "#/$defs/level_section"
               - deprecated: true
+                x-deprecation: experiment.application_post
                 description: "DEPRECATED. Use experiment-level post: (CLI --depth exp)."
 
       applications:
         type: array
         minItems: 1
         deprecated: true
+        x-deprecation: experiment.applications
         x-replaced-by: "application: {app|manifest, configs_dir}"
         description: >
           DEPRECATED. Use application: {app|manifest, configs_dir}.
@@ -175,6 +178,7 @@ properties:
 
       mas:
         deprecated: true
+        x-deprecation: experiment.mas
         description: >
           DEPRECATED. Alias of application: {app|manifest, configs_dir}.
           Loaders still accept mas: {manifest|app, configs_dir} (and
@@ -521,6 +525,7 @@ properties:
         type: object
         additionalProperties: false
         deprecated: true
+        x-deprecation: experiment.execution
         description: >
           DEPRECATED. Split into experiment.design, experiment.schedule, and
           experiment.bench_emulation. Still accepted for one release (dual-read
@@ -557,11 +562,13 @@ properties:
             type: string
             enum: [coverage, depth, as_generated]
             deprecated: true
+            x-deprecation: experiment.execution
             description: "Deprecated alias of schedule.plugin."
           ordering:
             type: string
             enum: [coverage, depth, as_generated]
             deprecated: true
+            x-deprecation: experiment.execution
             description: "Deprecated alias of schedule.plugin."
           runner:
             type: string
@@ -577,6 +584,7 @@ properties:
             type: integer
             minimum: 1
             deprecated: true
+            x-deprecation: experiment.execution
             description: "Deprecated; use run.n_runs (design replication)."
           emulation:
             type: object
@@ -604,6 +612,7 @@ properties:
       test:
         $ref: "#/$defs/level_section"
         deprecated: true
+        x-deprecation: experiment.test_key
         x-replaced-by: "item:"
         description: "DEPRECATED. Use item: (matches CLI --item)."
       scenario:
@@ -804,10 +813,12 @@ $defs:
       mode:
         type: string
         deprecated: true
+        x-deprecation: experiment.design.mode
         description: "Deprecated alias of plugin. Rewritten at load."
       couplings:
         type: array
         deprecated: true
+        x-deprecation: experiment.design.one-factor-keys
         minItems: 1
         items:
           type: object
@@ -821,6 +832,7 @@ $defs:
       vary:
         type: object
         deprecated: true
+        x-deprecation: experiment.design.one-factor-keys
         additionalProperties: false
         required: [axis, values]
         description: "Deprecated top-level one_factor key; use params.vary."
@@ -834,6 +846,7 @@ $defs:
       pin_scenarios:
         type: array
         deprecated: true
+        x-deprecation: experiment.design.one-factor-keys
         minItems: 1
         items:
           type: string
@@ -841,6 +854,7 @@ $defs:
       pin_items:
         type: array
         deprecated: true
+        x-deprecation: experiment.design.one-factor-keys
         minItems: 1
         description: "Deprecated top-level one_factor key; use params.pin_items."
 
@@ -874,49 +888,58 @@ $defs:
         type: string
         enum: [coverage, depth, as_generated]
         deprecated: true
+        x-deprecation: experiment.schedule.ordering
         description: "Deprecated alias of schedule.plugin. Rewritten at load."
       strategy:
         type: string
         enum: [coverage, depth, as_generated]
         deprecated: true
+        x-deprecation: experiment.schedule.ordering
         description: "Deprecated alias of schedule.plugin. Rewritten at load."
       timeout:
         type: integer
         minimum: 1
         deprecated: true
+        x-deprecation: experiment.schedule.executor
         description: "Deprecated; use executor.timeout. Still rewritten at load. Unset: no limit."
       max_attempts:
         type: integer
         minimum: 1
         default: 3
         deprecated: true
+        x-deprecation: experiment.schedule.executor
         description: "Deprecated; use retry.params.max_attempts. Still rewritten at load."
       retry_backoff_s:
         type: number
         minimum: 0
         default: 2.0
         deprecated: true
+        x-deprecation: experiment.schedule.executor
         description: "Deprecated; use retry.params.backoff_s. Still rewritten at load."
       runner:
         type: string
         minLength: 1
         default: native
         deprecated: true
+        x-deprecation: experiment.schedule.executor
         description: "Deprecated; use executor.runner. Still rewritten at load."
       reset_state:
         type: boolean
         deprecated: true
+        x-deprecation: experiment.schedule.executor
         description: "Deprecated; use executor.reset_state. Still rewritten at load."
       worker_processes:
         type: integer
         minimum: 1
         default: 1
         deprecated: true
+        x-deprecation: experiment.schedule.executor
         description: "Deprecated; use executor.worker_processes. Still rewritten at load."
       worker_max_runs:
         type: integer
         minimum: 1
         deprecated: true
+        x-deprecation: experiment.schedule.executor
         description: "Deprecated; use executor.worker_max_runs. Still rewritten at load."
 
   experiment_retry:

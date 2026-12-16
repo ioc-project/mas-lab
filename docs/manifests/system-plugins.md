@@ -131,15 +131,16 @@ build_manifest_tool_provider(
 
 ## Deprecated spellings
 
-Each still works and warns once, naming its replacement. `mas-ctl validate` warns
-per `{kind: system}` entry.
+Each still works and warns once, naming its replacement. The list, with the release that deprecated each and the
+release that removes it, is [Deprecations](../references/deprecations.md). What to know while they work:
 
-| Deprecated | Use | Behaviour today |
-| --- | --- | --- |
-| `{kind: system, name: X, params: {...}}` in `spec.tools` | `X: {...}` in `spec.system_plugins` | Grants the same plugin; `params` become its settings; `enabled: false` turns it off. When both name one plugin, `spec.system_plugins` wins. |
-| `spawn_subagent` | `subagents` (tool `create_subagent`) | Names the same plugin. |
-| `system_tools=` argument of the host loaders | `system_plugins=` | Same list. |
-| plugin type `system_tool` | `system_plugin` | A registered row loads through an adapter. Named settings reach the tool constructor. Its `communication` attribute (`hitl` / `user_io`) still wraps the tool. |
+- A `{kind: system, name: X, params: {...}}` entry in `spec.tools` grants the same plugin; `params` become its settings,
+  and `enabled: false` turns it off. When both name one plugin, `spec.system_plugins` wins. `mas-ctl validate` warns
+  per entry.
+- The `system_tools=` argument of the host loaders is the same list as `system_plugins=`.
+- `spawn_subagent` names the same plugin as `subagents` (tool `create_subagent`).
+- A row registered under the plugin type `system_tool` loads through an adapter. Named settings reach the tool
+  constructor. Its `communication` attribute (`hitl` / `user_io`) still wraps the tool.
 
 ## Overlays
 
