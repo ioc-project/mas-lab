@@ -207,3 +207,232 @@ def test_write_subcommands_refuse_the_env_store_and_write_nothing(
     assert "the env store reads MAS_SECRET_* variables" in result.output
     assert "--secret-store file" in result.output
     assert not (work / ".mas").exists()
+
+
+class FixedGenerator:
+    PARAMS_SCHEMA = {"type": "object", "properties": {"tag": {"type": "string"}}, "additionalProperties": False}
+
+    def generate(self, ref, params):
+        return b"fixed-" + str(params.get("tag", "")).encode()
+
+
+class RacingGenerator:
+    """Writes the secret itself between the caller's check and its write: another process won the race."""
+
+    PARAMS_SCHEMA = {"type": "object"}
+    store: Path
+
+    def generate(self, ref, params):
+        (self.store / "member-key").write_bytes(b"winner")
+        return b"loser"
+
+
+@pytest.fixture
+def custom_generator():
+    """A third-party generator, registered by URN and shortcut like any library plugin."""
+    from mas.runtime.registry import register_plugin, unregister_plugin
+
+    urn = "mas.secret_generator.test-fixed"
+    register_plugin(urn, FixedGenerator, shortcuts=["test-fixed"], attributes={"plugin_type": "secret_generator"})
+    yield "test-fixed"
+    unregister_plugin(urn)
+
+
+def test_generate_writes_a_fresh_ed25519_seed_and_keeps_one_that_exists(tmp_path: Path) -> None:
+    import base64
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    store = _store(tmp_path)
+    args = ("--secrets-dir", str(store), "secrets", "generate", "--type", "ed25519-seed")
+    first = _cli(*args, "member-key", "outsider-key")
+    assert first.exit_code == 0, first.output
+    assert first.output.splitlines() == ["member-key  created", "outsider-key  created"]
+    seed = (store / "member-key").read_bytes()
+    raw = base64.b64decode(seed, validate=True)
+    assert len(raw) == 32
+    Ed25519PrivateKey.from_private_bytes(raw)  # loads as an Ed25519 key
+    assert seed != (store / "outsider-key").read_bytes()
+    if _POSIX:
+        assert stat.S_IMODE((store / "member-key").stat().st_mode) == 0o400
+    again = _cli(*args, "member-key")
+    assert again.output.splitlines() == ["member-key  kept"] and (store / "member-key").read_bytes() == seed
+    forced = _cli(*args, "--force", "member-key")
+    assert forced.output.splitlines() == ["member-key  replaced"] and (store / "member-key").read_bytes() != seed
+    assert seed.decode() not in first.output + again.output + forced.output
+
+
+def test_generate_needs_a_type_and_names_the_known_ones_for_an_unknown_one(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    missing = _cli("--secrets-dir", str(store), "secrets", "generate", "k")
+    assert missing.exit_code != 0 and "--type" in missing.output
+    unknown = _cli("--secrets-dir", str(store), "secrets", "generate", "--type", "nope", "k")
+    assert unknown.exit_code != 0
+    assert "known generators: ed25519-seed, random-bytes" in unknown.output
+    assert not (store / "k").exists()
+    not_a_generator = _cli("--secrets-dir", str(store), "secrets", "generate", "--type", "file", "k")
+    assert not_a_generator.exit_code != 0 and "is not a secret generator" in not_a_generator.output
+
+
+def test_random_bytes_needs_both_params_and_writes_the_encoding_asked(tmp_path: Path) -> None:
+    import base64
+
+    store = _store(tmp_path)
+    args = ("--secrets-dir", str(store), "secrets", "generate", "--type", "random-bytes")
+    for params in (
+        [],
+        ["--param", "bytes=8"],
+        ["--param", "encoding=hex"],
+        ["--param", "bytes=0", "--param", "encoding=hex"],
+    ):
+        result = _cli(*args, *params, "tok")
+        assert result.exit_code != 0 and "random-bytes" in result.output, params
+    assert not (store / "tok").exists()
+    assert _cli(*args, "--param", "bytes=8", "--param", "encoding=hex", "h").exit_code == 0
+    assert _cli(*args, "--param", "bytes=8", "--param", "encoding=base64", "b").exit_code == 0
+    assert len(bytes.fromhex((store / "h").read_text())) == 8
+    assert len(base64.b64decode((store / "b").read_bytes(), validate=True)) == 8
+    bad = _cli(*args, "--param", "bytes", "x")
+    assert bad.exit_code != 0 and "KEY=VALUE" in bad.output
+
+
+def test_a_third_party_generator_is_used_by_name(tmp_path: Path, custom_generator: str) -> None:
+    store = _store(tmp_path)
+    result = _cli(
+        "--secrets-dir", str(store), "secrets", "generate", "--type", custom_generator, "--param", "tag=x", "k"
+    )
+    assert result.exit_code == 0, result.output
+    assert (store / "k").read_bytes() == b"fixed-x"
+    workspace = types.SimpleNamespace(
+        root=tmp_path, _data={"secrets": {"generate": [{"name": "w", "type": "mas.secret_generator.test-fixed"}]}}
+    )
+    ctl_store.build_resolver(directory=store, store="file", workspace=workspace)
+    assert (store / "w").read_bytes() == b"fixed-"
+
+
+def test_generate_refuses_the_env_store(tmp_path: Path) -> None:
+    result = _cli(
+        "--secrets-dir", str(tmp_path), "--secret-store", "env", "secrets", "generate", "--type", "ed25519-seed", "k"
+    )
+    assert result.exit_code != 0 and "env store" in result.output
+
+
+def _generate_workspace(tmp_path: Path, *entries: dict):
+    return types.SimpleNamespace(root=tmp_path, _data={"secrets": {"generate": list(entries)}})
+
+
+def test_the_workspace_generate_list_creates_missing_secrets_when_the_store_is_built(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    write_file_secret(store, "kept", "old")
+    workspace = _generate_workspace(
+        tmp_path,
+        {"name": "member-key", "type": "ed25519-seed"},
+        {"name": "kept", "type": "ed25519-seed"},
+        {"name": "api-token", "type": "random-bytes", "params": {"bytes": 4, "encoding": "hex"}},
+    )
+    resolver = ctl_store.build_resolver(directory=store, store="file", workspace=workspace)
+    assert resolver.describe(SecretRef(name="member-key")).present
+    assert len((store / "api-token").read_text()) == 8
+    assert (store / "kept").read_bytes() == b"old"
+    seed = (store / "member-key").read_bytes()
+    ctl_store.build_resolver(directory=store, store="file", workspace=workspace)
+    assert (store / "member-key").read_bytes() == seed
+
+
+def test_a_secret_that_is_not_listed_is_never_generated(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    workspace = _generate_workspace(tmp_path, {"name": "member-key", "type": "ed25519-seed"})
+    resolver = ctl_store.build_resolver(directory=store, store="file", workspace=workspace)
+    assert not resolver.describe(SecretRef(name="openai")).present
+    assert not (store / "openai").exists()
+
+
+def test_an_unknown_type_in_the_list_writes_nothing(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    workspace = _generate_workspace(
+        tmp_path, {"name": "first", "type": "ed25519-seed"}, {"name": "second", "type": "nope"}
+    )
+    with pytest.raises(SecretRefError, match="known generators: ed25519-seed, random-bytes"):
+        ctl_store.build_resolver(directory=store, store="file", workspace=workspace)
+    assert not store.exists()
+
+
+def test_generate_never_overwrites_a_secret_that_appears_after_the_check(tmp_path: Path) -> None:
+    """Two processes generating one name at once end with one value: the loser links nothing over the winner's file."""
+    from mas.runtime.registry import register_plugin, unregister_plugin
+
+    store = ctl_write.init_secrets_dir(_store(tmp_path))
+
+    RacingGenerator.store = store
+    register_plugin("mas.secret_generator.test-racing", RacingGenerator, attributes={"plugin_type": "secret_generator"})
+    try:
+        assert ctl_write.generate_file_secret(store, "member-key", "mas.secret_generator.test-racing") == "kept"
+    finally:
+        unregister_plugin("mas.secret_generator.test-racing")
+    assert (store / "member-key").read_bytes() == b"winner"
+    assert sorted(p.name for p in store.iterdir()) == [".gitignore", "member-key"]  # no temporary file is left
+
+
+@pytest.mark.parametrize("name", ["../x", "/etc/passwd", "UPPER", ""])
+def test_generate_refuses_a_bad_name_before_it_looks_at_the_disk(tmp_path: Path, name: str) -> None:
+    with pytest.raises(SecretRefError):
+        ctl_write.generate_file_secret(_store(tmp_path), name, "ed25519-seed")
+
+
+def test_generate_keeps_a_symlink_and_replaces_a_keyed_secret_only_with_force(tmp_path: Path) -> None:
+    store = ctl_write.init_secrets_dir(_store(tmp_path))
+    outside = tmp_path / "outside"
+    outside.write_text("x")
+    if _POSIX:
+        (store / "linked").symlink_to(outside)
+        assert ctl_write.generate_file_secret(store, "linked", "ed25519-seed") == "kept"
+        assert outside.read_text() == "x"
+    write_file_secret(store, "keyed", "old", key="seed")
+    (store / "keyed" / "value").unlink(missing_ok=True)
+    assert ctl_write.generate_file_secret(store, "keyed", "ed25519-seed") == "created"
+    assert ctl_write.generate_file_secret(store, "keyed", "ed25519-seed") == "kept"
+    assert ctl_write.generate_file_secret(store, "keyed", "ed25519-seed", force=True) == "replaced"
+
+
+def test_a_generate_list_needs_the_file_store(tmp_path: Path) -> None:
+    env = _generate_workspace(tmp_path, {"name": "k", "type": "ed25519-seed"})
+    with pytest.raises(SecretRefError, match="file store"):
+        ctl_store.build_resolver(directory=_store(tmp_path), store="env", workspace=env)
+
+
+@pytest.mark.parametrize(
+    ("bad", "message"),
+    [
+        ("member-key", "'member-key' is not of type 'array'"),
+        (["member-key"], "'member-key' is not of type 'object'"),
+        ([{"type": "ed25519-seed"}], "secrets.generate.0.name is required"),
+        ([{"name": 3, "type": "ed25519-seed"}], "3 is not of type 'string'"),
+        ([{"name": "k"}], "secrets.generate.0.type is required"),
+        ([{"name": "k", "type": ""}], "should be non-empty"),
+        ([{"name": "k", "type": "ed25519-seed", "params": ["x"]}], "\\['x'\\] is not of type 'object'"),
+        ([{"name": "k", "type": "ed25519-seed", "bytes": 3}], "secrets.generate.0.bytes is not a valid property"),
+        ([{"name": "k", "type": "ed25519-seed"}, {"name": "k", "type": "ed25519-seed"}], "twice: k"),
+    ],
+)
+def test_a_malformed_generate_list_is_refused_with_a_clear_error(tmp_path: Path, bad, message: str) -> None:
+    ws = types.SimpleNamespace(root=tmp_path, _data={"secrets": {"generate": bad}})
+    with pytest.raises(ValueError, match=message):
+        ctl_store.build_resolver(directory=_store(tmp_path), store="file", workspace=ws)
+    assert not _store(tmp_path).exists()
+
+
+def test_params_a_generator_does_not_accept_are_refused_before_anything_is_written(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    ws = _generate_workspace(tmp_path, {"name": "k", "type": "ed25519-seed", "params": {"bytes": 4}})
+    with pytest.raises(SecretRefError, match="'ed25519-seed' for 'k': params .*bytes"):
+        ctl_store.build_resolver(directory=store, store="file", workspace=ws)
+    assert not (store / "k").exists()
+
+
+@pytest.mark.skipif(not _POSIX, reason="POSIX modes")
+def test_a_loose_store_directory_is_a_clean_error_for_generate(tmp_path: Path) -> None:
+    store = ctl_write.init_secrets_dir(_store(tmp_path))
+    store.chmod(0o755)
+    ws = _generate_workspace(tmp_path, {"name": "k", "type": "ed25519-seed"})
+    with pytest.raises(SecretRefError, match="cannot write"):
+        ctl_store.build_resolver(directory=store, store="file", workspace=ws)

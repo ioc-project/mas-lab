@@ -56,3 +56,40 @@ def test_a_job_for_another_store_is_refused(store: Path, tmp_path: Path) -> None
     with pytest.raises(ValueError, match="restart the controller"):
         run_benchmark_worker(registry, WorkerRunner(registry), other)
     assert own.args() == ["--secret-store", "file", "--secrets-dir", str(store)]
+
+
+def test_the_lab_store_settings_carry_the_entries_to_generate(tmp_path: Path) -> None:
+    from mas.ctl.secrets import GenerateEntry
+    from mas.lab.secret_host import SecretHostSettings
+    from mas.runtime.secrets import SecretRef, current_resolver, set_process_resolver
+
+    entry = GenerateEntry("member-key", "ed25519-seed")
+    settings = SecretHostSettings("file", str(tmp_path / "store"), False, (entry,))
+    again = SecretHostSettings.from_payload(settings.to_payload())
+    assert again.generate == (entry,)
+    before = current_resolver()
+    try:
+        again.install_process()
+        assert current_resolver().describe(SecretRef(name="member-key")).present
+        assert not current_resolver().describe(SecretRef(name="other")).present
+    finally:
+        set_process_resolver(before)
+
+
+def test_a_job_that_asks_for_other_generated_secrets_than_the_daemon_made_is_refused(tmp_path: Path) -> None:
+    from mas.ctl.secrets import GenerateEntry
+    from mas.lab.secret_host import SecretHostSettings, refuse_other_store
+    from mas.runtime.secrets import current_resolver, set_process_resolver
+
+    store = str(tmp_path / "store")
+    a, b = GenerateEntry("a", "ed25519-seed"), GenerateEntry("b", "ed25519-seed")
+    other_type = GenerateEntry("a", "random-bytes", {"bytes": 4, "encoding": "hex"})
+    before = current_resolver()
+    try:
+        SecretHostSettings("file", store, False, (a,)).install_process()
+        refuse_other_store(SecretHostSettings("file", store, False, (a,)).to_payload())
+        for job in ((a, b), (other_type,)):
+            with pytest.raises(ValueError, match="restart the controller"):
+                refuse_other_store(SecretHostSettings("file", store, False, job).to_payload())
+    finally:
+        set_process_resolver(before)

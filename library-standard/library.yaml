@@ -44,6 +44,7 @@ types:
   - receive_api
   - runtime
   - secret_store
+  - secret_generator
   - identity_scheme
   - topology
   - comm_pattern
@@ -1148,6 +1149,20 @@ plugins:
     class: EnvSecretStore
     shortcuts:
       - env
+  - type: secret_generator
+    name: ed25519-seed
+    urn: mas.secret_generator.ed25519-seed
+    module: mas.library.standard.plugins.secrets.generators
+    class: Ed25519SeedGenerator
+    shortcuts:
+      - ed25519-seed
+  - type: secret_generator
+    name: random-bytes
+    urn: mas.secret_generator.random-bytes
+    module: mas.library.standard.plugins.secrets.generators
+    class: RandomBytesGenerator
+    shortcuts:
+      - random-bytes
   - type: identity_scheme
     name: none
     urn: mas.identity_scheme.none

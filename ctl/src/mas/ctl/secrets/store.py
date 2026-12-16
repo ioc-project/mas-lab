@@ -4,14 +4,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from mas.runtime.secrets import SecretRefError, SecretResolver
+from mas.ctl.secrets.generate import GenerateEntry, generator_for, parse_generate
+from mas.ctl.secrets.write import generate_file_secret
+from mas.ctl.validate.validator import validate_data
+from mas.runtime.secrets import SecretError, SecretRefError, SecretResolver
 
 
 def secrets_block(workspace: Any) -> dict[str, Any]:
-    """The workspace ``secrets:`` block (``dir``, ``store``, ``allow_loose_permissions``)."""
+    """The workspace ``secrets:`` block (``dir``, ``store``, ``allow_loose_permissions``, ``generate``)."""
     data = getattr(workspace, "_data", None)
     block = data.get("secrets") if isinstance(data, dict) else None
     return dict(block) if isinstance(block, dict) else {}
@@ -26,6 +30,14 @@ def secrets_dir_from_workspace(workspace: Any, *, override: Path | str | None = 
     return (root / Path(str(raw)).expanduser()).resolve()
 
 
+def generate_entries(workspace: Any) -> tuple[GenerateEntry, ...]:
+    """The secrets the workspace asks the file store to create when they are missing (``secrets.generate``)."""
+    block = secrets_block(workspace)
+    if block:  # the config schema is the one check of its shape
+        validate_data({"secrets": block}, kind="config", source="config.yaml: secrets").raise_if_failed()
+    return parse_generate(block.get("generate"))
+
+
 def secret_store_kind(workspace: Any, *, override: str | None = None) -> str:
     return str(override or secrets_block(workspace).get("store") or "").strip() or "file"
 
@@ -36,13 +48,19 @@ def build_resolver(
     store: str = "file",
     workspace: Any = None,
     allow_loose_permissions: bool | None = None,
+    generate: Sequence[GenerateEntry] | None = None,
 ) -> SecretResolver:
     """Construct the store plugin and wrap it. Ctl only.
 
-    ``allow_loose_permissions`` defaults to the workspace ``secrets.allow_loose_permissions``.
+    ``allow_loose_permissions`` defaults to the workspace ``secrets.allow_loose_permissions``. ``generate`` (default:
+    the workspace ``secrets.generate``) lists the file store secrets that are made by their generator plugin when
+    they are missing.
     """
     kind = (store or "file").strip() or "file"
+    entries = generate_entries(workspace) if generate is None else tuple(generate)
     if kind == "env":
+        if entries:
+            raise SecretRefError("secrets.generate needs the file store; the env store cannot be written")
         from mas.library.standard.plugins.secrets.env_store import EnvSecretStore
         from mas.runtime import hostenv
 
@@ -54,6 +72,13 @@ def build_resolver(
     if allow_loose_permissions is None:
         allow_loose_permissions = secrets_block(workspace).get("allow_loose_permissions") is True
     path = secrets_dir_from_workspace(workspace, override=directory)
+    for entry in entries:
+        generator_for(entry.type)  # an unknown type is refused before anything is written
+    for entry in entries:
+        try:
+            generate_file_secret(path, entry.name, entry.type, entry.params)
+        except (PermissionError, SecretError) as exc:
+            raise SecretRefError(f"secrets.generate cannot write {entry.name!r}: {exc}") from None
     return SecretResolver(FileSecretStore(path, allow_loose_permissions=allow_loose_permissions))
 
 

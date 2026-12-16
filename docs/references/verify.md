@@ -157,6 +157,7 @@ properties a spec can be guaranteed (checked by an invariant) and gaps (named, w
 | `sandbox_policy` | 8 (SB-01 to SB-08) | 5 | 0 | the policy file a sandbox row points at, read in its own format (native, srt, oci) |
 | `scenario_generator` | 10 (SG-01 to SG-10) | 9 | 0 | the runs an experiment plans, which every result row, resume and retry is keyed by |
 | `scheduler` | 9 (SC-01 to SC-09) | 8 | 0 | the order an experiment's planned runs are started in, and so which runs a resumed experim |
+| `secret_generator` | 7 (GE-01 to GE-07) | 6 | 0 | the value of a secret that mas-ctl writes into the file store when it is missing |
 | `secret_store` | 13 (SS-01 to SS-13) | 12 | 0 | the values behind the secret refs of a manifest |
 | `send_api` | 11 (SN-01 to SN-11) | 8 | 0 | the tools an agent is given to send and delegate to other agents, restricted to the peers |
 | `skill_catalog` | 10 (KC-01 to KC-10) | 10 | 0 | the list of skills the model is told it may activate (name and when-to-use only) |
