@@ -232,7 +232,7 @@ The former `agents_add` and `agents_remove` patch fields are not supported. Use 
 
 #### Setting `count` on agency entries
 
-`patch.agents.$op.count` maps an agency id to a count. It sets `count` on each named entry and leaves the other entries unchanged. An id that is not in `spec.agency.agents` is an error. The value must be an integer from 1 to 256.
+`patch.agents.$op.count` maps an agency id to a count. It sets `count` on each named entry and leaves the other entries unchanged. An id that is not in `spec.agency.agents` is an error. The value must be an integer of at least 1.
 
 ```yaml
 target:

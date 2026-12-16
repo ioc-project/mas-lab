@@ -419,7 +419,9 @@ def validate_data(
         for message in sorted(set(map_dependency_findings(spec)) - set(map_dependency_findings(spec, reads=False))):
             result.issues.append(ValidationIssue("warning", message, path="spec"))
 
-    if resolved_kind == "mas":
+    if resolved_kind == "mas" and not any(
+        i.level == "error" for i in result.issues
+    ):  # the group rules read a document the schema already accepted
         for msg in agency_group_findings(data):
             result.issues.append(ValidationIssue("error", msg, path="spec.agency.agents"))
 

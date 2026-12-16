@@ -446,10 +446,10 @@ def merge_mas_overlays(
     if overrides:
         mas, cli_agent_patches = apply_overrides(mas, tuple(overrides), root="mas", validate=validate)
         agent_patches = accumulate_agent_patches(agent_patches, cli_agent_patches)
-    mas = _expand_groups(mas)
-    agent_patches = rekey_agent_patches(agent_patches, mas)
     if validate and overrides and validation_enabled():
         validate_data(mas, source="CLI overrides", kind="mas").raise_if_failed()
+    mas = _expand_groups(mas)
+    agent_patches = rekey_agent_patches(agent_patches, mas)
     return mas, agent_patches
 
 

@@ -238,7 +238,6 @@ properties:
                     count:
                       type: integer
                       minimum: 1
-                      maximum: 256
                       description: >
                         Number of agents this entry stands for. The entry creates the group <id>
                         and mas-ctl expands it into the agents <id>-1 .. <id>-<count>, each from
@@ -276,7 +275,6 @@ properties:
                     count:
                       type: integer
                       minimum: 1
-                      maximum: 256
                       description: "Number of copies of this inline agent, as for a ref entry."
                     member_name:
                       type: string
