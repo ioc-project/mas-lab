@@ -223,6 +223,11 @@ a2a send -a http://127.0.0.1:9005 "Hello"
 `mas-ctl chat`, `tui`, and `run-mas` with the same `--infra-ref` bind that URL
 in-process. `serve` is the dedicated blocking process.
 
+An agent the Flavour puts on a chain (`bind.agent_comm`, for example over a SLIM relay) is hosted the same way: give it
+`usage: listen` and `mas-ctl serve` opens the chain listener and stays up until SIGINT or SIGTERM. A chain agent with
+`usage: connect` only, or with `spec.loop`, is refused, and so are `--no-control` and `--control-dir` (a chain
+advertises no control endpoint).
+
 In a MAS, `delegates_to` names the allowed target. The infra manifest chooses
 local bus or A2A by matching the endpoint name to the agent id. Public exposure
 is also an infra endpoint setting. See [Open standards → A2A](standards/a2a.md)
