@@ -124,3 +124,29 @@ def test_a_control_with_an_absolute_path_is_refused_on_load(tmp_path: Path) -> N
     proc = _chat(tmp_path, "--control", str(control))
     assert proc.returncode != 0
     assert "absolute path '/etc/x.gdb'" in proc.stderr
+
+
+def test_a_bare_name_picks_a_control_mas_lab_ships(tmp_path) -> None:
+    import pytest
+    from mas.ctl.session.flavour_control.documents import load_control
+    from mas.ctl.session.flavour_control.error import ControlError
+    from mas.ctl.session.flavour_control.refs import find_control
+
+    for name, plugins in {
+        "native": ["mas.observability.native"],
+        "otel": ["mas.observability.otel"],
+        "native-otel": ["mas.observability.native", "mas.observability.otel"],
+        "off": [],
+    }.items():
+        found = find_control(name, [tmp_path], from_cli=True)
+        listed = [next(iter(i)) if isinstance(i, dict) else i for i in load_control(found)["spec"]["observability"]]
+        assert listed == plugins, name
+    assert find_control("with-hardened", [tmp_path], from_cli=True).name == "with-hardened.yaml"
+
+    (tmp_path / "native").write_text("kind: Control\n", encoding="utf-8")  # a file of that name wins
+    assert find_control("native", [tmp_path], from_cli=True) == (tmp_path / "native").resolve()
+
+    with pytest.raises(ControlError, match="bundled names: .*native"):
+        find_control("nope", [tmp_path], from_cli=True)
+    with pytest.raises(ControlError):  # from a Flavour file a bare name is a file, not a bundled name
+        find_control("otel", [tmp_path])

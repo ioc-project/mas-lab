@@ -79,15 +79,25 @@ The agent and MAS `spec.observability` key is deprecated and still applied when 
 Use this for experiments. `--control` on this Control turns on native events.
 
 ```bash
-mas-ctl chat agent.yaml --control docs/schemas/examples/controls/observability-native.yaml
-mas-ctl run-mas mas.yaml --control docs/schemas/examples/controls/observability-native.yaml
+mas-ctl chat agent.yaml --control native
+mas-ctl run-mas mas.yaml --control native
 ```
 
-Source: [observability-native.yaml](../schemas/examples/controls/observability-native.yaml).
+MAS Lab ships these Controls, so a bare name is enough. A file with that name in the working folder wins over the shipped one.
+
+| Name | Plugins | Replaces |
+| --- | --- | --- |
+| `native` | native `traces/events.jsonl` | `--events` |
+| `otel` | OpenTelemetry spans | `--events-format otel` |
+| `native-otel` | both | `--events-format both` |
+| `off` | none, nothing is recorded | `--no-events` |
+
+`with-hardened` and `openclaw` are also shipped. The full file is `pkg://mas.library.standard/controls/NAME.yaml` (for example `observability-native.yaml`); an unknown name lists the bundled names in its error.
+
 
 ### Option 3: pass flags for one session (deprecated)
 
-The `--events*` flags below still work and print a warning on stderr that names what replaces them: a Control for the plugin set (options 1 and 2), `--run-dir` for the file. `--events-sink` is not deprecated.
+The `--events*` flags below still work and print a warning on stderr that names what replaces them: a bundled Control for the plugin set (`--control native`, `otel`, `native-otel`, `off`), `--run-dir` for the file. `--events-sink` is not deprecated.
 
 These flags work on `chat`, `tui`, `serve`, and `run-mas`. They override the manifest for that session.
 

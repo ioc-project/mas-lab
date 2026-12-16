@@ -153,7 +153,14 @@ def test_controls_dir_holds_only_controls_that_name_no_absolute_path() -> None:
     from mas.ctl.validate import validate_file
 
     files = sorted(CONTROLS.glob("*.yaml"))
-    assert {path.name for path in files} == {"observability-native.yaml", "openclaw.yaml", "with-hardened.yaml"}
+    assert {path.name for path in files} == {
+        "observability-native.yaml",
+        "observability-native-otel.yaml",
+        "observability-off.yaml",
+        "observability-otel.yaml",
+        "openclaw.yaml",
+        "with-hardened.yaml",
+    }
     for path in files:
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
         assert doc["kind"] == "Control", path.name
