@@ -88,6 +88,8 @@ def make_runtime_handler(
     ``context_id`` is the A2A ``contextId``: pass it to continue that conversation,
     omit it to start a new one. ``caller`` is the verified caller, when the listener verifies one:
     the listener has already put ``context_id`` behind that caller (``conversation_id``).
+    The controller also binds this id for outgoing sends, so a peer can
+    continue a delegation without mixing callers from different conversations.
     Every conversation runs on its own runtime
     (kernel, context, engine), built by ``conversation_factory`` or, by
     default, ``instance.conversation_factory``. The template ``instance`` is
@@ -154,6 +156,7 @@ def make_runtime_handler(
                 display=_SilentDisplay(),
                 exchange_hub=exchange_hub,
                 session_id=session_id,
+                context_id=session_id,
             )
             manager.create(live, controller, manifest or {}, session_id=session_id)
             if host is not None:
