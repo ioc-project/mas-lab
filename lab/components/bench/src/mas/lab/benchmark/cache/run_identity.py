@@ -35,8 +35,8 @@ def compiled_manifest(
     ``None`` when the file does not compile as an Agent or a MAS: the run hash then keeps the loaded config only.
     """
     from mas.ctl.compile import CompileError, compile_manifest
-    from mas.ctl.overrides import parse_override
     from mas.ctl.paths import resolve_overlay_ref_entries
+    from mas.runtime.spec.path_parser import parse_override
 
     manifest = Path(manifest)
     try:

@@ -5,9 +5,9 @@ from __future__ import annotations
 import pytest
 from mas.ctl.overlay.merge import OverlayTargetError, merge_overlay
 from mas.ctl.overrides.apply import apply_cli_overrides, apply_manifest_overrides
-from mas.ctl.overrides.parser import parse_override
 from mas.ctl.overrides.schema import path_is_declared, path_may_create
 from mas.ctl.validate.schemas import load_schema
+from mas.runtime.spec.path_parser import parse_override
 
 
 def _path(source: str):

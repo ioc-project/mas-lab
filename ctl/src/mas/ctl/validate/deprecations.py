@@ -340,6 +340,21 @@ def collect_system_tool_kind_deprecation(data: dict[str, Any]) -> list[tuple[str
     return out
 
 
+def collect_model_row_deprecations(data: dict[str, Any]) -> list[tuple[str, str]]:
+    """One warning per ``spec.models[]`` row that still sets ``reasoning_effort``."""
+    spec = data.get("spec") if isinstance(data, dict) else None
+    rows = spec.get("models") if isinstance(spec, dict) else None
+    out: list[tuple[str, str]] = []
+    for index, row in enumerate(rows if isinstance(rows, list) else ()):
+        if isinstance(row, dict) and "reasoning_effort" in row:
+            label = str(row.get("id") or row.get("model") or index)
+            detail = f"Set here: reasoning_effort: {row['reasoning_effort']}."
+            out.append(
+                (f"spec.models[{label}].reasoning_effort", deprecation_message("models.reasoning-effort", detail))
+            )
+    return out
+
+
 def collect_endpoint_usage_deprecation(
     data: Any = None,
     *,

@@ -51,9 +51,7 @@ def resolve_session_infra(
             cli_interceptors=cli_middleware,
         )
     kwargs["runtime_refs"] = list(runtime_refs_cli)
-    from mas.ctl.overrides.parser import parse_override
+    from mas.runtime.spec.path_parser import parse_override
 
-    kwargs["overrides"] = [
-        source for source in overrides if parse_override(source).path.root == "infra"
-    ]
+    kwargs["overrides"] = [source for source in overrides if parse_override(source).path.root == "infra"]
     return resolve_infra_refs(merged, **kwargs)

@@ -14,7 +14,6 @@ from typing import Mapping
 
 from mas.library.standard.lib.environment_port import get_environment_port
 from mas.library.standard.lib.triggers import Trigger
-from mas.runtime.boundary.control.contract import ControlCapability
 from mas.runtime.boundary.gov.filter import GovTransitionFilter
 from mas.runtime.boundary.gov.policy import EgressIntentView
 from mas.runtime.boundary.gov.transition import GovTransition
@@ -26,22 +25,6 @@ PLUGIN_ID = "environment"
 # Driver: empty transition_filters() means everything. A plugin that should
 # see nobody must return a filter that matches no real transition.
 _NOBODY = GovTransitionFilter(hook="ingress", kind=("ENVIRONMENT_NONE",))
-
-_ENV_METHODS = frozenset(
-    {
-        "pause",
-        "resume",
-        "steer",
-        "enqueue_input",
-        "snapshot",
-        "persist",
-        "cancel_inflight",
-        "disable_tool",
-        "enable_tool",
-        "inspect",
-        "list_checkpoints",
-    }
-)
 
 
 def _on_for(transition: GovTransition) -> str:
@@ -107,20 +90,8 @@ class EnvironmentPlugin:
             return
         session_id = _session_id(session)
         handle = control
-        if manager is not None:
-            try:
-                make = manager.control
-            except AttributeError:
-                make = None
-            if make is not None:
-                handle = make(
-                    capability=ControlCapability(
-                        actor="environment",
-                        surface="plugin",
-                        session_ids=frozenset({session_id}) if session_id else frozenset(),
-                        methods=_ENV_METHODS,
-                    )
-                )
+        if manager is not None:  # what the plugin may do is the ``effects`` of its library row
+            handle = manager.plugin_control(session_id, "governance", "environment")
         port.bind_control(handle, session_id=session_id, entry_agent=_entry_agent(session))
 
     def transition_filters(self) -> list[GovTransitionFilter]:

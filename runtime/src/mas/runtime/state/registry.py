@@ -120,6 +120,8 @@ class StateView:
 
     def __getattr__(self, name: str) -> Any:
         state = object.__getattribute__(self, "_state")
+        if isinstance(state, PluginState):
+            state.refresh()
         names = {fld.name for fld in (state_fields_of(state) or fields(state))}
         if name not in names:
             raise AttributeError(f"state view has no field {name!r}")

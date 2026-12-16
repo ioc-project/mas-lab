@@ -73,6 +73,9 @@ class AutoCtxAssembler(PluginState):
     subagent_templates: list[dict[str, Any]] = field(default_factory=list)
     # Running-spec handle for call layers: ControlContract narrowed to ``layer_state`` / ``set_layer_state``.
     layer_control: Any | None = None
+    # ``(plugin_type, name) -> ControlContract`` that may do only what that plugin declared in the ``effects`` of its
+    # library row; set by the session manager.
+    plugin_control: Any | None = None
     # The running spec (copied from the agent spec at start, then revised); set by the session manager.
     current_spec: dict[str, Any] | None = None
     on_stream_chunk: Any = None

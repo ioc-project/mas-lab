@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import copy
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -24,6 +24,7 @@ _ALLOWED_DELTAS = frozenset(
         "set_pattern",
         "overlay_factor",
         "swap_layer_state",
+        "overrides",
     }
 )
 
@@ -64,7 +65,10 @@ class SpecRevision:
 class SpecRevisionLog:
     """Per-session spec spine. Restore a snapshot by replaying to that revision."""
 
-    def __init__(self) -> None:
+    def __init__(self, appliers: Mapping[str, Callable[[dict[str, Any], SpecDelta], None]] | None = None) -> None:
+        # How a delta that the runtime cannot apply alone is applied: ``overrides`` is applied by mas-ctl with the
+        # same code the CLI overrides use, so a live change and a command-line one mean the same thing.
+        self._appliers = dict(appliers or {})
         self._revs: dict[str, list[SpecRevision]] = {}
         self._manifests: dict[str, dict[str, Any]] = {}
         self._heads: dict[str, int] = {}
@@ -145,7 +149,7 @@ class SpecRevisionLog:
                 raise ValueError("manifest spec must be an object")
             if decide is not None:
                 decide(copy.deepcopy(spec))
-            _apply_delta(spec, delta)
+            self.preview(spec, delta)
             ref = ManifestRef.from_content(manifest)
             rev = SpecRevision(
                 revision=parent.revision + 1,
@@ -165,6 +169,10 @@ class SpecRevisionLog:
             self._revs[session_id].append(rev)
             return rev
         raise RuntimeError(f"spec log for {session_id!r} kept changing; delta {delta.kind} not applied")
+
+    def preview(self, spec: dict[str, Any], delta: SpecDelta) -> None:
+        """Apply *delta* to *spec* in place: what the log does to the spec it appends to."""
+        _apply_delta(spec, delta, self._appliers)
 
     def has(self, session_id: str) -> bool:
         return session_id in self._manifests
@@ -200,7 +208,11 @@ class SpecRevisionLog:
         self._claims = {key: tok for key, tok in self._claims.items() if key[0] != session_id}
 
 
-def _apply_delta(spec: dict[str, Any], delta: SpecDelta) -> None:
+def _apply_delta(
+    spec: dict[str, Any],
+    delta: SpecDelta,
+    appliers: Mapping[str, Callable[[dict[str, Any], SpecDelta], None]] | None = None,
+) -> None:
     if delta.kind in {"disable_tool", "enable_tool"}:
         name = str(delta.payload.get("name") or "")
         if not name:
@@ -266,6 +278,15 @@ def _apply_delta(spec: dict[str, Any], delta: SpecDelta) -> None:
                 states.pop(layer, None)
             if not states:
                 spec.pop(LAYER_STATE_KEY, None)
+        return
+    if delta.kind == "overrides":
+        apply = (appliers or {}).get("overrides")
+        if apply is None:
+            raise ValueError("this spec log has no applier for overrides")
+        assignments = delta.payload.get("assignments")
+        if not isinstance(assignments, list) or not assignments:
+            raise ValueError("overrides requires payload.assignments, a non-empty list of PATH=VALUE")
+        apply(spec, delta)  # one delta, one revision: all of the assignments or none
         return
     if delta.kind == "materialize":
         return

@@ -75,6 +75,9 @@ class MasRuntimePyKernelBackend:
         infra = resolved_infra or self._infra
         backend = MasRuntimePyKernelBackend(resolved_infra=infra)
         instances = {a.agent_id: backend.create_agent_runtime(bind, a.agent_id) for a in bind.agents}
+        from mas.ctl.compose.roster import fill_session_roster
+
+        fill_session_roster(bind, instances)
         return MaterializedLocal(instances=instances, infra=infra)
 
 

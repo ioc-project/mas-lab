@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from mas.ctl.adapters.checkpoint import JsonCheckpointStore
+from mas.ctl.session.live_change import apply_overrides as _apply_overrides
 from mas.library.standard.lib.comm.turn_queue import TurnInputQueue
 from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
 from mas.runtime.boundary.control.contract import ControlCapability, ControlEvent
@@ -46,7 +47,7 @@ class SessionManager:
     sessions: dict[str, Session] = field(default_factory=dict)
     turn_queue: TurnInputQueue = field(default_factory=TurnInputQueue)
     snapshot_tree: SnapshotTree = field(default_factory=SnapshotTree)
-    spec_log: SpecRevisionLog = field(default_factory=SpecRevisionLog)
+    spec_log: SpecRevisionLog = field(default_factory=lambda: SpecRevisionLog({"overrides": _apply_overrides}))
     control_events: list[ControlEvent] = field(default_factory=list)
     # Where a relative ``execute_sandbox`` root starts: the manifest's or lab's directory. None: the lab root
     # found from the working directory when first needed, else that directory. Resolved once.
@@ -295,17 +296,13 @@ class SessionManager:
                     actor="layers",
                     surface="plugin",
                     session_ids=frozenset({session.session_id}),
-                    methods=frozenset(
-                        {
-                            "layer_state",
-                            "swap_layer_state",
-                            "disable_tool",
-                            "enable_tool",
-                            "disable_peer",
-                            "enable_peer",
-                        }
+                    **ControlCapability.grants(
+                        "layer_state", "swap_layer_state", "disable_tool", "enable_tool", "disable_peer", "enable_peer"
                     ),
                 ),
+            )
+            ctx.plugin_control = lambda plugin_type, name, _sid=session.session_id: self.plugin_control(
+                _sid, plugin_type, name
             )
             ctx.control = SessionControl(
                 self,
@@ -313,19 +310,17 @@ class SessionManager:
                     actor="llm",
                     surface="llm",
                     session_ids=frozenset({session.session_id}),
-                    methods=frozenset(
-                        {
-                            "pause",
-                            "resume",
-                            "inspect",
-                            "list_checkpoints",
-                            "navigate",
-                            "cancel_inflight",
-                            "run_script",
-                            "snapshot",
-                            "persist",
-                            "steer",
-                        }
+                    **ControlCapability.grants(
+                        "pause",
+                        "resume",
+                        "inspect",
+                        "list_checkpoints",
+                        "navigate",
+                        "cancel_inflight",
+                        "run_script",
+                        "snapshot",
+                        "persist",
+                        "steer",
                     ),
                 ),
             )
@@ -339,6 +334,36 @@ class SessionManager:
             kernel.config = replace(config, on_decision_snapshot=session.on_governance_decision)
         self._bind_debug_plugins(session)
 
+    def plugin_control(self, session_id: str, plugin_type: str, name: str) -> Any:
+        """A control handle that may do only what the plugin declared in the ``effects`` of its library row.
+
+        The manifest is read here, when the plugin is attached: a row that does not parse, or names a path the
+        schema does not declare, is refused. What a plugin may do is data, visible in the docs and checkable by
+        ``mas-ctl validate``, not something the plugin asks for at run time. A plugin that declared nothing gets a
+        handle that refuses every write.
+        """
+        from mas.ctl.session.control import SessionControl
+        from mas.ctl.session.live_change import manifest_findings
+        from mas.runtime.registry import get_registry
+
+        entries = get_registry().entries_named(name, plugin_type)
+        if not entries:
+            raise KeyError(f"no {plugin_type} plugin named {name!r}")
+        attributes = entries[0].attributes
+        if findings := manifest_findings(attributes, plugin=f"{plugin_type}:{name}"):
+            raise ValueError("; ".join(findings))
+        effects = attributes.get("effects") or {}
+        return SessionControl(
+            self,
+            capability=ControlCapability(
+                actor=f"{plugin_type}:{name}",
+                surface="plugin",
+                session_ids=frozenset({session_id}) if session_id else frozenset(),
+                reads=frozenset(str(p) for p in effects.get("reads") or ()),
+                writes=frozenset(str(p) for p in effects.get("writes") or ()),
+            ),
+        )
+
     def _bind_debug_plugins(self, session: Session) -> None:
         kernel = getattr(session.instance, "kernel", None)
         config = getattr(kernel, "config", None)
@@ -350,15 +375,7 @@ class SessionManager:
                 actor="debug_script",
                 surface="plugin",
                 session_ids=frozenset({session.session_id}),
-                methods=frozenset(
-                    {
-                        "pause",
-                        "resume",
-                        "inspect",
-                        "snapshot",
-                        "list_checkpoints",
-                    }
-                ),
+                **ControlCapability.grants("pause", "resume", "inspect", "snapshot", "list_checkpoints"),
             )
         )
         for plugin in chain:

@@ -203,6 +203,7 @@ nav:
           - Release checks: references/release-checks.md
           - No silent changes: references/no-silent-changes.md
           - Deprecations: references/deprecations.md
+          - Changing a live session: references/live-changes.md
           - Ids: references/ids.md
           - MAS: manifests/mas.md
           - Overlay: manifests/overlay.md
@@ -241,6 +242,7 @@ nav:
           - LLM cache: references/llm-cache.md
           - Contracts: references/contracts.md
           - Snapshots vs checkpoints: references/snapshots.md
+          - State maps: references/state-maps.md
           - Kernel invariants: references/kernel-invariants.md
           - Kernel operations: references/kernel-primitives.md
           - Thin waist: references/thin-waist.md

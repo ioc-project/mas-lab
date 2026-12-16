@@ -51,7 +51,7 @@ _RUN_OVERRIDE_ROOTS = frozenset({"mas", "agent", "infra"})
 
 def _run_overrides(raw: dict, from_cli: list[str]) -> tuple[str, ...]:
     """The overrides every run applies: ``experiment.overrides``, then the CLI ones. Each is checked now."""
-    from mas.ctl.overrides import parse_override
+    from mas.runtime.spec.path_parser import parse_override
 
     body = raw.get("experiment") if isinstance(raw.get("experiment"), dict) else {}
     declared = body.get("overrides") or []
@@ -102,7 +102,8 @@ def load_experiment(
 
         run_overrides_cli: list[str] = []
         if overrides:
-            from mas.ctl.overrides import apply_cli_overrides, overrides_for_root, parse_override
+            from mas.ctl.overrides import apply_cli_overrides, overrides_for_root
+            from mas.runtime.spec.path_parser import parse_override
 
             on_experiment = overrides_for_root(tuple(overrides), "experiment")
             run_overrides_cli = [o for o in overrides if parse_override(o).path.root != "experiment"]

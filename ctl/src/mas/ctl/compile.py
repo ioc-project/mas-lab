@@ -519,7 +519,7 @@ def apply_overrides(
     document: dict[str, Any], overrides: tuple[str, ...], *, root: str, validate: bool
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Apply session-tree assignments in CLI order; returns the document and the per-agent patches of a MAS."""
-    from mas.ctl.overrides.parser import parse_override
+    from mas.runtime.spec.path_parser import parse_override
 
     result = document
     extra: dict[str, Any] = {}

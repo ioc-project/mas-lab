@@ -15,11 +15,10 @@ from mas.ctl.overrides import (
     max_tokens_overrides,
     overlay_for_session_agent,
     overrides_for_root,
-    parse_override,
 )
-from mas.ctl.overrides.parser import parse_agent_target
 from mas.ctl.runtime_cli import load_merged_agent_manifest
 from mas.ctl.validate.schemas import load_schema
+from mas.runtime.spec.path_parser import parse_agent_target, parse_override
 
 OVERLAY_CONTRACT_FIXTURES = Path(__file__).parents[2] / "tests/fixtures/overlay-contracts"
 

@@ -131,7 +131,7 @@ def test_capability_token_scopes_methods_and_sessions() -> None:
             actor="observer",
             surface="llm",
             session_ids=frozenset({"s1"}),
-            methods=frozenset({"inspect", "list_checkpoints"}),
+            **ControlCapability.grants("inspect", "list_checkpoints"),
         )
     )
     observer.inspect("s1")
@@ -373,7 +373,7 @@ def test_scoped_drops_methods_and_sessions_the_parent_lacks() -> None:
         capability=ControlCapability(
             actor="admin",
             surface="admin",
-            methods=frozenset({"steer", "inspect"}),
+            **ControlCapability.grants("steer", "inspect"),
             session_ids=frozenset({"s1"}),
         )
     )
@@ -381,7 +381,7 @@ def test_scoped_drops_methods_and_sessions_the_parent_lacks() -> None:
         ControlCapability(
             actor="planner",
             surface="peer",
-            methods=frozenset({"steer", "pause"}),
+            **ControlCapability.grants("steer", "pause"),
             session_ids=frozenset({"s1", "s2"}),
         )
     )
@@ -401,13 +401,11 @@ def test_scoped_unrestricted_child_cannot_gain_methods() -> None:
         capability=ControlCapability(
             actor="admin",
             surface="admin",
-            methods=frozenset({"steer"}),
+            **ControlCapability.grants("steer"),
             session_ids=frozenset({"s1"}),
         )
     )
-    peer = parent.scoped(
-        ControlCapability(actor="planner", surface="peer", methods=None, session_ids=frozenset({"s1"}))
-    )
+    peer = parent.scoped(ControlCapability(actor="planner", surface="peer", session_ids=frozenset({"s1"})))
     peer.steer("s1", text="go via Lyon", mode="after")
     with pytest.raises(ControlDenied, match="capability"):
         peer.pause("s1", reason="no")
@@ -421,12 +419,12 @@ def test_scoped_unrestricted_child_cannot_gain_sessions() -> None:
         capability=ControlCapability(
             actor="admin",
             surface="admin",
-            methods=frozenset({"steer"}),
+            **ControlCapability.grants("steer"),
             session_ids=frozenset({"s1"}),
         )
     )
     peer = parent.scoped(
-        ControlCapability(actor="planner", surface="peer", methods=frozenset({"steer"}), session_ids=None)
+        ControlCapability(actor="planner", surface="peer", **ControlCapability.grants("steer"), session_ids=None)
     )
     peer.steer("s1", text="go via Lyon", mode="after")
     with pytest.raises(ControlDenied, match="capability"):
@@ -442,7 +440,7 @@ def test_scoped_unrestricted_parent_keeps_child_methods() -> None:
         ControlCapability(
             actor="planner",
             surface="peer",
-            methods=frozenset({"steer"}),
+            **ControlCapability.grants("steer"),
             session_ids=frozenset({"s1"}),
         )
     )

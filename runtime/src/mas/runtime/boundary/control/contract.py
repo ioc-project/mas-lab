@@ -85,34 +85,43 @@ class ControlCapability:
     actor: str
     surface: Surface
     session_ids: frozenset[str] | None = None
-    methods: frozenset[str] | None = None
+    # What this caller may read and change, in the session-tree path vocabulary of the CLI overrides
+    # (``.session.queue``, ``.agent.spec.models[*].temperature``). A pattern covers the paths below it.
+    # ``None`` is no restriction; a plugin gets its patterns from the ``effects`` its library row declares.
+    reads: frozenset[str] | None = None
+    writes: frozenset[str] | None = None
+
+    @staticmethod
+    def grants(*methods: str) -> dict[str, frozenset[str]]:
+        """The ``reads`` and ``writes`` of a capability that offers exactly these control calls."""
+        from mas.runtime.boundary.control.effects import effects_of
+
+        reads, writes = effects_of(*methods)
+        return {"reads": reads, "writes": writes}
 
     def allows(self, method: str, session_id: str) -> bool:
         if self.session_ids is not None and session_id not in self.session_ids:
             return False
-        if self.methods is not None and method not in self.methods:
-            return False
-        return True
+        from mas.runtime.boundary.control.effects import method_allowed
+
+        return method_allowed(self.reads, self.writes, method)
 
     def intersect(self, other: ControlCapability) -> ControlCapability:
         """Narrow ``other`` so it cannot do more than this token."""
-        if self.methods is None:
-            methods = other.methods
-        elif other.methods is None:
-            methods = self.methods
-        else:
-            methods = self.methods & other.methods
         if self.session_ids is None:
             session_ids = other.session_ids
         elif other.session_ids is None:
             session_ids = self.session_ids
         else:
             session_ids = self.session_ids & other.session_ids
+        from mas.runtime.boundary.control.effects import narrow
+
         return ControlCapability(
             actor=other.actor,
             surface=other.surface,
             session_ids=session_ids,
-            methods=methods,
+            reads=narrow(self.reads, other.reads),
+            writes=narrow(self.writes, other.writes),
         )
 
 
@@ -296,6 +305,15 @@ class ControlContract(Protocol):
 
     def enable_peer(self, session_id: str, *, name: str, reason: str, by: str = "") -> int:
         """Undo a ``disable_peer``. With ``by``, only a disable made by that actor is undone."""
+        ...
+
+    def set_spec_values(self, session_id: str, *, changes: dict[str, Any], reason: str) -> int:
+        """Change running-spec values in one revision: every path or none.
+
+        Each path must be one the caller declared (``spec_writes``). The values are checked with
+        spec they would produce; a finding raises ``SpecRejected`` and nothing is written. Returns the new
+        spec revision.
+        """
         ...
 
     def layer_state(self, session_id: str, *, layer: str) -> dict[str, Any]:

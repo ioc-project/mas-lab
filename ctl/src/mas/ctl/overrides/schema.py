@@ -12,8 +12,8 @@ import re
 from typing import Any, Iterator
 
 from jsonschema import Draft7Validator
-from mas.ctl.overrides.model import OverridePath, PathSegment, identity_pair
 from mas.ctl.validate.schemas import load_schema
+from mas.runtime.spec.path_model import OverridePath, PathSegment, identity_pair
 
 _OPEN_MAP: dict[str, Any] = {"additionalProperties": True}
 
@@ -107,9 +107,7 @@ def _walk_patch_field(
         # Plugin bindings are one-key maps (`{native: {path: …}}`), not
         # identity rows. Enter the array-item schema via wildcard.
         item_seg = (
-            PathSegment(field.name, selector=ident)
-            if ident is not None
-            else PathSegment(field.name, wildcard=True)
+            PathSegment(field.name, selector=ident) if ident is not None else PathSegment(field.name, wildcard=True)
         )
         prefix = (*segments[:-1], item_seg)
         for key, child in item.items():
@@ -223,9 +221,7 @@ def _if_matches(if_schema: Any, instance: Any) -> bool:
         return False
 
 
-def _child_schema(
-    node: dict[str, Any], name: str, instance: Any | None, root: dict[str, Any]
-) -> dict[str, Any] | None:
+def _child_schema(node: dict[str, Any], name: str, instance: Any | None, root: dict[str, Any]) -> dict[str, Any] | None:
     node = _with_if_then(_deref(node, root), instance)
     if instance is None and "if" in node:
         return _union_if_then_child(node, name, root)
@@ -252,9 +248,7 @@ def _union_if_then_child(node: dict[str, Any], name: str, root: dict[str, Any]) 
     return allowed[0] if len(allowed) == 1 else {"anyOf": allowed}
 
 
-def _all_of_child(
-    node: dict[str, Any], name: str, instance: Any | None, root: dict[str, Any]
-) -> dict[str, Any] | None:
+def _all_of_child(node: dict[str, Any], name: str, instance: Any | None, root: dict[str, Any]) -> dict[str, Any] | None:
     children: list[dict[str, Any]] = []
     rest = {key: value for key, value in node.items() if key != "allOf"}
     if rest:
@@ -278,9 +272,7 @@ def _all_of_child(
     return children[0] if len(children) == 1 else {"allOf": children}
 
 
-def _any_of_child(
-    node: dict[str, Any], name: str, instance: Any | None, root: dict[str, Any]
-) -> dict[str, Any] | None:
+def _any_of_child(node: dict[str, Any], name: str, instance: Any | None, root: dict[str, Any]) -> dict[str, Any] | None:
     allowed: list[dict[str, Any]] = []
     key = "oneOf" if "oneOf" in node else "anyOf"
     rest = {name_: value for name_, value in node.items() if name_ != key}
@@ -478,7 +470,5 @@ def _instance_child(current: Any, segment: PathSegment) -> Any:
             return value[segment.selector]
         return None
     key, expected = segment.selector
-    matches = [
-        item for item in value if isinstance(item, dict) and item.get(key) == expected
-    ]
+    matches = [item for item in value if isinstance(item, dict) and item.get(key) == expected]
     return matches[0] if len(matches) == 1 else None

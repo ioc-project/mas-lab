@@ -628,7 +628,7 @@ def apply_merge_patch(target: Any, patch: Any) -> Any:
 
 
 def _merge_identity_list(existing: list[Any], incoming: list[Any]) -> list[Any]:
-    from mas.ctl.overrides.model import identity_match
+    from mas.runtime.spec.path_model import identity_match
 
     result = [deepcopy(item) for item in existing]
     index: dict[tuple[str, Any], int] = {}
@@ -654,7 +654,7 @@ def _merge_identity_list(existing: list[Any], incoming: list[Any]) -> list[Any]:
 
 def apply_identity_merge_patch(target: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
     """RFC 7396, except identity lists are hierarchy (same as CLI ``[id=…]``)."""
-    from mas.ctl.overrides.model import identity_pair
+    from mas.runtime.spec.path_model import identity_pair
 
     merged = deepcopy(target)
     for key, value in patch.items():
@@ -1243,7 +1243,7 @@ def _overlay_target_name(overlay: dict[str, Any]) -> str | None:
 def _check_override_targets(overrides: list[str] | tuple[str, ...], target_name: str | None) -> None:
     """An override of an Agent overlay that selects an agent (``.mas.agent[db]``) must select the overlay's own
     ``target.name``: the overlay applies it to every agent it targets, so any other selector would patch them all."""
-    from mas.ctl.overrides.parser import parse_override
+    from mas.runtime.spec.path_parser import parse_override
 
     for source in overrides:
         selected = parse_override(str(source)).path.target_name

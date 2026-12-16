@@ -7,8 +7,8 @@ import re
 from typing import Any
 
 import yaml
-from mas.ctl.overrides.model import OverridePath, ParsedOverride, PathSegment
 from mas.runtime.engine.call_kinds import warn_legacy_key
+from mas.runtime.spec.path_model import OverridePath, ParsedOverride, PathSegment
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
 _CONFIG_ALIASES = {"config": "workspace"}
