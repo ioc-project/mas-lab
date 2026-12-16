@@ -17,6 +17,7 @@ from mas.ctl.overrides import (
     overrides_for_root,
 )
 from mas.ctl.runtime_cli import load_merged_agent_manifest
+from mas.ctl.validate import validate_data
 from mas.ctl.validate.schemas import load_schema
 from mas.runtime.spec.path_parser import parse_agent_target, parse_override
 
@@ -630,10 +631,10 @@ def test_override_sets_the_count_of_an_agency_entry(selector: str) -> None:
     ]
 
 
-@pytest.mark.parametrize("value", ["0", "300", "two", "true"])
-def test_override_refuses_a_count_that_is_not_one_to_256(value: str) -> None:
-    with pytest.raises(ValueError, match="count"):
-        apply_cli_overrides(_COUNT_MAS, (f".mas.spec.agency.agents[id=worker].count={value}",), root="mas")
+@pytest.mark.parametrize("value", ["0", "-1", "two", "true"])
+def test_override_refuses_a_count_that_is_not_a_positive_integer(value: str) -> None:
+    out = apply_cli_overrides(_COUNT_MAS, (f".mas.spec.agency.agents[id=worker].count={value}",), root="mas")
+    assert not validate_data(out, kind="mas").ok
 
 
 def _agent_overlay_with_override(override: str, target_name: str | None = None) -> dict:

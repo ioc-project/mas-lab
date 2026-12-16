@@ -170,7 +170,7 @@ _Used by:_ `spec.agency`
 |-------|------|----------|-------------|
 | `id` | `string` | **yes** | Logical agent id used by workflow nodes and delegation targets. |
 | `ref` | `string` | no | Path to an Agent manifest relative to the MAS manifest. Omit for an external agent resolved through an infra Application endpoint. |
-| `count` | `integer` | no | Number of agents this entry stands for, 1 to 256. Omit for one agent. See [Groups of agents with `count`](#groups-of-agents-with-count). |
+| `count` | `integer` | no | Number of agents this entry stands for, 1 or more. Omit for one agent. See [Groups of agents with `count`](#groups-of-agents-with-count). |
 
 #### Short-form entry (`spec.agents[]`)
 
@@ -221,7 +221,7 @@ spec:
 
 The rules:
 
-- `count` is an integer from 1 to 256. The ids are `<id>-1` to `<id>-<n>`. The suffix is always added. `count: 1` gives `worker-1`.
+- `count` is an integer of at least 1. The ids are `<id>-1` to `<id>-<n>`. The suffix is always added. `count: 1` gives `worker-1`.
 - `member_name` renames the copies: `member_name: "leaf-{id}"` gives `leaf-1`, `leaf-2`; `{id}` is the index from 1 (`{id:02d}` pads it) and `{group}` is the entry `id`. It must use `{id}` and give distinct ids. mas-ctl removes it from the copies.
 - Expansion marks each copy row of a `ref` entry with `group: <id>`; mas-ctl writes it, do not author it. A marked copy is named after its id on load; members of an explicit group keep their own names.
 - Every copy uses the same `ref`, or the same inline definition. Compose, `run-mas`, and overlay `$all` identify an inline copy by `metadata.name`.
@@ -278,7 +278,7 @@ patch:
       count: {worker: 2}
 ```
 
-Each id must match an entry in `spec.agency.agents`, or the overlay fails. The value follows the same rule as `count`: an integer from 1 to 256. The op runs before expansion, so it needs the authored manifest, not an expanded one (`worker-1`, `worker-2`).
+Each id must match an entry in `spec.agency.agents`, or the overlay fails. The value follows the same rule as `count`: an integer of at least 1. The op runs before expansion, so it needs the authored manifest, not an expanded one (`worker-1`, `worker-2`).
 
 Adding `count` to an entry that had none changes its id. `worker` becomes `worker-1` and `worker-2`. Declare `count` in the base manifest for a sweep, so the ids stay the same across the variants.
 

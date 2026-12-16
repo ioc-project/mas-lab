@@ -23,9 +23,6 @@ from typing import Any
 
 from mas.ctl.infra.identities import agency_row_id
 
-# The largest ``count``. A sweep typo must fail here, not after thousands of agents are loaded.
-MAX_COUNT = 256
-
 
 class AgencyGroupError(ValueError):
     """A ``count`` entry, or a reference to a count group, is not valid."""
@@ -33,15 +30,6 @@ class AgencyGroupError(ValueError):
 
 def _is_inline(entry: dict[str, Any]) -> bool:
     return str(entry.get("kind", "")).lower() == "agent" and isinstance(entry.get("spec"), dict)
-
-
-def check_count(value: Any, gid: str) -> int:
-    """*value* as a count, or :class:`AgencyGroupError` when it is not an integer in ``1..MAX_COUNT``."""
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise AgencyGroupError(f"agency agent {gid!r}: count must be an integer, got {value!r}")
-    if value < 1 or value > MAX_COUNT:
-        raise AgencyGroupError(f"agency agent {gid!r}: count must be between 1 and {MAX_COUNT}, got {value}")
-    return value
 
 
 def _agency(spec: dict[str, Any]) -> dict[str, Any] | None:
@@ -91,7 +79,7 @@ def _implicit_groups(rows: list[Any]) -> dict[str, list[str]]:
         gid = agency_row_id(entry)
         if not gid:
             raise AgencyGroupError("agency entry with count has no id")
-        count = check_count(entry["count"], gid)
+        count = entry["count"]
         if gid in groups:
             raise AgencyGroupError(f"agency group {gid!r} is declared twice")
         ref = entry.get("ref")
@@ -119,6 +107,7 @@ def _explicit_groups(authored: Any, agent_ids: set[str], implicit: dict[str, lis
         if gid in agent_ids:
             raise AgencyGroupError(f"agency agent {gid!r} is both a group and a declared agent")
         resolved: list[str] = []
+        listed: set[str] = set()
         for member in members:
             if member in authored:
                 raise AgencyGroupError(f"spec.agency.groups.{gid} names group {member!r}; groups do not nest")
@@ -126,7 +115,10 @@ def _explicit_groups(authored: Any, agent_ids: set[str], implicit: dict[str, lis
             unknown = [m for m in expanded if m not in agent_ids]
             if unknown:
                 raise AgencyGroupError(f"spec.agency.groups.{gid} names agents that are not in the agency: {unknown}")
-            resolved.extend(m for m in expanded if m not in resolved)
+            for m in expanded:
+                if m not in listed:
+                    listed.add(m)
+                    resolved.append(m)
         out[gid] = resolved
     return out
 
@@ -215,10 +207,14 @@ def _check_collisions(rows: list[Any], groups: dict[str, list[str]]) -> None:
 def _rewrite_references(spec: dict[str, Any], groups: dict[str, list[str]]) -> None:
     def targets(names: list[Any]) -> list[Any]:
         out: list[Any] = []
+        seen: set[str] = set()
         for name in names:
-            expanded = groups.get(name, [name]) if isinstance(name, str) else [name]
-            for item in expanded:
-                if item not in out:
+            for item in groups.get(name, [name]) if isinstance(name, str) else [name]:
+                if not isinstance(item, str):
+                    if item not in out:
+                        out.append(item)
+                elif item not in seen:
+                    seen.add(item)
                     out.append(item)
         return out
 
