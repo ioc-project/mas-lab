@@ -295,7 +295,7 @@ async def test_deprecated_system_tool_type_still_loads_and_warns_once(caplog: py
             load_system_plugins(spec)
         assert (await bound.acall("legacy_probe", {})) == "legacy-ok"
         assert [d["name"] for d in bound.advertise()] == ["legacy_probe"]
-        warnings = [r.getMessage() for r in caplog.records if "system_tool is deprecated" in r.getMessage()]
+        warnings = [r.getMessage() for r in caplog.records if "plugin type system_tool" in r.getMessage()]
         assert len(warnings) == 1
         assert "legacy_probe" not in load_system_plugins({}).tool_names()
     finally:

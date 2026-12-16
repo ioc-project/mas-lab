@@ -17,6 +17,7 @@ properties:
   delegates_to:
     type: array
     deprecated: true
+    x-deprecation: manifest.workflow.delegates-to
     description: >
       Deprecated, still supported, no removal date. IDs of agents this node
       may delegate to.
@@ -34,6 +35,7 @@ properties:
   dispatch:
     type: string
     deprecated: true
+    x-deprecation: manifest.workflow.dispatch
     description: >
       Deprecated, still accepted, ignored. The model chooses parallel tool
       calls; a node does not fan out to its peers.

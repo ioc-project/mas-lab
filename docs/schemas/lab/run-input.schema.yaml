@@ -40,6 +40,7 @@ properties:
           - $ref: "urn:mas-lab:fragments:user-parts:v1"
           - type: array
             deprecated: true
+            x-deprecation: dataset.role_list_user
             description: >
               DEPRECATED. OpenAI-style [{role, content}] from older
               datasets. Use a string or list of strings. Loader warns.
@@ -157,11 +158,13 @@ properties:
             additionalProperties: true
           correct_action:
             deprecated: true
+            x-deprecation: dataset.legacy_expectations
             description: >
               DEPRECATED. Use expectations.details.correct_action.
               Loader still accepts this key and folds it under details.
           governance:
             deprecated: true
+            x-deprecation: dataset.legacy_expectations
             description: >
               DEPRECATED. Use expectations.details.governance.
               Loader still accepts this key and folds it under details.

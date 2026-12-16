@@ -64,6 +64,7 @@ properties:
             delegates_to:
               type: array
               deprecated: true
+              x-deprecation: manifest.workflow.delegates-to
               description: >
                 Deprecated, still supported, no removal date. IDs of nodes this
                 node can delegate sub-tasks to. Empty list → leaf node. Only

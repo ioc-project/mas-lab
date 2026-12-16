@@ -884,6 +884,7 @@ properties:
               required: [kind, name]
               additionalProperties: false
               deprecated: true
+              x-deprecation: manifest.agent.tools-kind-system
               description: >
                 Deprecated: list the plugin in spec.system_plugins instead. A
                 {kind: system, name, params} entry grants the same system plugin
@@ -1057,6 +1058,7 @@ properties:
 
       governance:
         deprecated: true
+        x-deprecation: manifest.agent.control-keys
         oneOf:
           - $ref: "./fragments/governance-binding.schema.yaml"
         description: >
@@ -1155,6 +1157,7 @@ properties:
       budget:
         type: object
         deprecated: true
+        x-deprecation: manifest.agent.budget
         x-merge:
           strategy: mapping_merge_or_ops
         description: >
@@ -1178,6 +1181,7 @@ properties:
         allOf:
           - $ref: "./fragments/control-binding.schema.yaml"
         deprecated: true
+        x-deprecation: manifest.agent.control-pipeline
         x-merge:
           strategy: mapping_ops
         description: >
@@ -1190,6 +1194,7 @@ properties:
 
       observability:
         deprecated: true
+        x-deprecation: manifest.agent.control-keys
         oneOf:
           - $ref: "./fragments/observability-binding.schema.yaml"
         description: >

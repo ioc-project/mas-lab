@@ -8,8 +8,9 @@ from collections.abc import Iterable, Sequence
 
 import click
 from mas.ctl.overrides.bind import combine_overrides
+from mas.runtime.deprecation import deprecation_message
 
-BIND_ALIAS_WARNING = "warning: --bind is deprecated; use --connect"
+BIND_ALIAS_WARNING = f"warning: {deprecation_message('flag.bind')}"
 
 
 def _warn_bind_alias(

@@ -197,7 +197,7 @@ def test_the_debugger_has_one_name_and_its_old_names_are_deprecated(caplog) -> N
     registry._warned.discard("debug_script")
     with caplog.at_level(logging.WARNING, logger="mas.runtime.registry"):
         assert registry.resolve_by_type("governance", "debug_script").class_name == "DebugScriptPlugin"
-    assert any("'debug_script' is deprecated" in r.getMessage() for r in caplog.records)
+    assert any("Alias 'debug_script'" in r.getMessage() for r in caplog.records)
     assert [e.urn for e in registry.entries_named("gdb")] == ["mas.gov.gdb"]
 
 

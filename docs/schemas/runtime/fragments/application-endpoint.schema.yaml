@@ -59,6 +59,7 @@ properties:
       - type: string
         enum: [use, deploy, use-and-deploy]
         deprecated: true
+        x-deprecation: infra.usage
         x-replaced-by: "connect, listen, or [connect, listen]"
   expose:
     type: boolean

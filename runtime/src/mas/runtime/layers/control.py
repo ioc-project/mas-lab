@@ -35,8 +35,9 @@ def pipeline_from_agent_spec(
         if not isinstance(raw, Mapping) or not raw:
             continue
         warn_deprecated_once(
-            f"spec.control.{key}",
-            f"spec.control.{key} is deprecated: list a {name} layer on the infra pipeline",
+            "manifest.agent.control-pipeline",
+            f"Set as spec.control.{key}: list a {name} layer.",
+            key=key,
         )
         if set(_SLOTS.values()) & set(raw):
             _merge_slot(steps, name, kind, raw.get(_SLOTS.get(kind, "")))

@@ -408,7 +408,7 @@ def load_local_tool_provider(
         spec.setdefault("skills", skills_spec)
     host_plugins = list(system_plugins)
     if system_tools:
-        warn_deprecated_once("host-system-tools", "the system_tools= argument is deprecated: pass system_plugins=")
+        warn_deprecated_once("api.system-tools-argument")
         host_plugins.extend(system_tools)
     local.system_plugins = load_system_plugins(
         spec,

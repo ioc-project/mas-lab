@@ -63,10 +63,7 @@ def _entry(name: str) -> PluginEntry | None:
     if not hits:
         hits = registry.entries_named(name, LEGACY_SYSTEM_TOOL)
         for entry in hits:
-            warn_deprecated_once(
-                f"system-tool-type:{entry.urn}",
-                f"plugin type system_tool is deprecated ({entry.urn}): register it as a system_plugin",
-            )
+            warn_deprecated_once("plugin.type-system-tool", f"Plugin {entry.urn} is registered under it.")
     if len(hits) > 1:
         raise ManifestToolLoadError(f"system plugin name {name!r} is ambiguous: {sorted(e.urn for e in hits)}")
     if not hits:
@@ -74,10 +71,7 @@ def _entry(name: str) -> PluginEntry | None:
     entry = hits[0]
     key = name.strip().lower()
     if key in {str(old).lower() for old in entry.attributes.get("deprecated_names") or ()}:
-        warn_deprecated_once(
-            f"system-plugin-name:{key}",
-            f"system plugin name {name!r} is deprecated: use {entry.urn.rsplit('.', 1)[-1]!r}",
-        )
+        warn_deprecated_once("plugin.name", f"{name!r} is now {entry.urn.rsplit('.', 1)[-1]!r}.", key=key)
     return entry
 
 
@@ -125,11 +119,7 @@ def grants(spec: Mapping[str, Any], *, host_requested: Iterable[str] = ()) -> di
                 raise ManifestToolLoadError(
                     "spec.tools {kind: system} entry needs a name; list the plugin in spec.system_plugins"
                 )
-            warn_deprecated_once(
-                f"kind-system:{name}",
-                f"spec.tools entry {{kind: system, name: {name}}} is deprecated: list {name!r} in spec.system_plugins "
-                "(its params become the plugin settings)",
-            )
+            warn_deprecated_once("manifest.agent.tools-kind-system", f"Plugin: {name!r}.", key=name)
             settings = dict(raw.get("params") or {})
             if raw.get("enabled") is False:
                 settings["enabled"] = False

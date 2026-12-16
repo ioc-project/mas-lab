@@ -13,6 +13,8 @@ from __future__ import annotations
 import warnings
 from typing import Any
 
+from mas.runtime.deprecation import deprecation_message
+
 _CALL_KIND_ALIASES: dict[str, str] = {
     "llm": "llm",
     "llm_call": "llm",
@@ -25,6 +27,14 @@ _CALL_KIND_ALIASES: dict[str, str] = {
 }
 
 _SEEN_ALIAS_WARNINGS: set[tuple[str, str, str]] = set()
+
+#: The registry row of each legacy key (see :mod:`mas.runtime.deprecation`).
+_ALIAS_IDS = {
+    "middleware": "infra.pipeline.middleware-key",
+    "applies_to": "infra.pipeline.applies-to",
+    "interceptors": "infra.pipeline.interceptors",
+    "infra_interceptors": "infra.pipeline.interceptors",
+}
 
 
 def normalize_call_kind(raw: Any) -> str:
@@ -87,7 +97,7 @@ def warn_legacy_key(old: str, new: str, *, where: str) -> None:
         return
     _SEEN_ALIAS_WARNINGS.add(key)
     warnings.warn(
-        f"{old} is a read-only alias of {new} ({where}); write {new}",
+        deprecation_message(_ALIAS_IDS[old], f"Found {old!r} where {new!r} is meant, in {where}."),
         DeprecationWarning,
         stacklevel=3,
     )

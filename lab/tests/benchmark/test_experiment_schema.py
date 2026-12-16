@@ -276,7 +276,7 @@ def test_legacy_schedule_ordering_still_validates() -> None:
     data["experiment"]["schedule"] = {"ordering": "depth"}
     warnings = validate_manifest(data, source="experiment.yaml", kind="experiment", strict=True, resolve_refs=False)
     assert warnings
-    assert all("deprecated" in msg for msg in warnings)
+    assert all("deprecated" in msg.lower() for msg in warnings)
 
 
 def test_execution_max_attempts_zero_fails_schema() -> None:
@@ -314,7 +314,7 @@ def test_legacy_design_mode_still_validates() -> None:
     }
     warnings = validate_manifest(data, source="experiment.yaml", kind="experiment", strict=True, resolve_refs=False)
     assert warnings
-    assert all("deprecated" in msg for msg in warnings)
+    assert all("deprecated" in msg.lower() for msg in warnings)
 
 
 def test_one_factor_vary_rejects_unknown_axis() -> None:

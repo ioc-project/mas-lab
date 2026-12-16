@@ -21,6 +21,7 @@ from mas.ctl.adapters.obs.config import ObservabilityConfig
 from mas.ctl.compose.models import ResolvedInfra
 from mas.ctl.run_record import active_run, keeping_run
 from mas.ctl.session.manifest_config import observability_config_from_manifest
+from mas.runtime.deprecation import deprecation_message
 
 
 def run_dir_option(fn: Callable) -> Callable:
@@ -65,12 +66,12 @@ def run_dir_option(fn: Callable) -> Callable:
 EVENTS_FLAGS_DOC = "docs/cli/observability.md"
 
 
-def _deprecated(flag: str, use: str, *, unset: tuple = (None, False, ())) -> Callable:
+def _deprecated(id: str, *, unset: tuple = (None, False, ())) -> Callable:
     """A click callback: the flag still works, and a warning on stderr names what replaces it."""
 
     def warn(ctx: click.Context, param: click.Parameter, value: Any) -> Any:
         if value not in unset:
-            click.echo(f"warning: {flag} is deprecated; {use} ({EVENTS_FLAGS_DOC})", err=True)
+            click.echo(f"warning: {deprecation_message(id, f'See {EVENTS_FLAGS_DOC}.')}", err=True)
         return value
 
     return warn
@@ -82,14 +83,14 @@ def observability_options(fn: Callable) -> Callable:
     fn = click.option(
         "--events/--no-events",
         default=None,
-        callback=_deprecated("--events/--no-events", "use --control native or --control off", unset=(None,)),
+        callback=_deprecated("flag.events", unset=(None,)),
         help="Deprecated: use --control native or --control off. Turn recording on or off.",
     )(fn)
     fn = click.option(
         "--events-file",
         default=None,
         type=click.Path(),
-        callback=_deprecated("--events-file", "use --run-dir DIR, the log is DIR/traces/events.jsonl"),
+        callback=_deprecated("flag.events-file"),
         help="Deprecated: use --run-dir. Write the native JSONL log here. Adds native if it is not selected.",
     )(fn)
     fn = click.option(
@@ -98,7 +99,7 @@ def observability_options(fn: Callable) -> Callable:
         "events_stdout",
         is_flag=True,
         default=False,
-        callback=_deprecated("--events-stderr", "use --run-dir DIR and follow DIR/traces/events.jsonl"),
+        callback=_deprecated("flag.events-stderr"),
         help="Deprecated: use --run-dir and follow its events file. Also stream native JSONL on stderr. "
         "--events-stdout is a legacy alias.",
     )(fn)
@@ -106,7 +107,7 @@ def observability_options(fn: Callable) -> Callable:
         "--events-format",
         default=None,
         type=click.Choice(["native", "boundary", "both", "otel"], case_sensitive=False),
-        callback=_deprecated("--events-format", "use --control native, otel or native-otel"),
+        callback=_deprecated("flag.events-format"),
         help="Deprecated: use --control native, otel or native-otel. native, otel, and both replace the plugin set.",
     )(fn)
     fn = click.option(

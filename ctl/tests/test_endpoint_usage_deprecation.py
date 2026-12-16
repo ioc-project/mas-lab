@@ -10,6 +10,7 @@ import pytest
 from mas.ctl.overrides.bind import expand_connects, expand_listens
 from mas.ctl.validate import validate_data
 from mas.ctl.validate.deprecations import collect_endpoint_usage_deprecation
+from mas.runtime.deprecation import deprecation_message
 from mas.runtime.spec.endpoint_usage import deprecated_usage, usage_connects, usage_listens, usage_modes
 
 
@@ -75,9 +76,9 @@ def test_new_values_validate_without_warning(build: Any, usage: Any) -> None:
 def test_old_values_validate_and_warn(build: Any, usage: str, replacement: str) -> None:
     result = validate_data(build(usage), source="test", kind="infra")
     assert result.ok
-    warnings = [i for i in result.issues if i.level == "warning" and "deprecated" in i.message]
+    warnings = [i for i in result.issues if i.level == "warning" and "deprecated" in i.message.lower()]
     assert len(warnings) == 1
-    assert f"usage: {usage} is deprecated" in warnings[0].message
+    assert f"Set here: usage: {usage}" in warnings[0].message
     assert f"use usage: {replacement}" in warnings[0].message
     assert warnings[0].path.endswith(".usage")
 
@@ -105,7 +106,10 @@ def test_bundle_rows_are_found() -> None:
 def test_resolved_rows_warn_as_compose_passes_them() -> None:
     rows = [("endpoints.qa", {"usage": "use-and-deploy"}), ("tool_servers[t]", {"usage": "connect"})]
     assert collect_endpoint_usage_deprecation(rows=rows) == [
-        ("endpoints.qa.usage", "usage: use-and-deploy is deprecated, still supported; use usage: [connect, listen]")
+        (
+            "endpoints.qa.usage",
+            deprecation_message("infra.usage", "Set here: usage: use-and-deploy (use usage: [connect, listen])."),
+        )
     ]
 
 

@@ -8,7 +8,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from mas.runtime.deprecation import warn_deprecated_once
+from mas.runtime.deprecation import warn_deprecated_once, warn_once
 from mas.runtime.engine.call_kinds import (
     normalize_call_kind,
     normalize_call_kinds,
@@ -57,10 +57,7 @@ def _registered_layer(name: str) -> tuple[Any, str] | tuple[None, str]:
     for legacy in LEGACY_LAYER_TYPES:
         variant = registry.resolve_by_type(legacy, name)
         if variant is not None:
-            warn_deprecated_once(
-                f"layer-type:{legacy}:{name}",
-                f"plugin type {legacy} is deprecated ({name}): register it as a layer",
-            )
+            warn_deprecated_once("plugin.type-layer", f"Plugin {name!r} is registered as type {legacy}.")
             return variant, legacy
     return None, ""
 
@@ -100,7 +97,7 @@ def _layer_class(name: str) -> type | None:
         return _load_layer(name)
     except LayerLoadError as exc:
         if "does not load" in str(exc):
-            warn_deprecated_once(f"layer-unavailable:{name}", f"{exc}; reading its library row only")
+            warn_once(f"layer-unavailable:{name}", f"{exc}; reading its library row only")
         return None
 
 
@@ -343,8 +340,9 @@ def apply_layer(engine: Any, spec: dict[str, Any]) -> Any:
     wrapped = plugin_cls.wrap(engine, dict(spec.get("params") or {}), call_kinds=layer_call_kinds(spec))
     if not isinstance(wrapped, LayerBase):
         warn_deprecated_once(
-            f"layer-base:{type(wrapped).__module__}.{type(wrapped).__qualname__}",
-            f"layer {name!r} ({type(wrapped).__qualname__}) does not derive from LayerBase",
+            "infra.layer-base",
+            f"Layer {name!r} is {type(wrapped).__qualname__}.",
+            key=f"{type(wrapped).__module__}.{type(wrapped).__qualname__}",
         )
     return wrapped
 

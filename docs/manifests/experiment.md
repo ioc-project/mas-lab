@@ -727,7 +727,8 @@ See [pipeline-steps.md](https://github.com/ioc-project/mas-lab/blob/main/lab/doc
 
 ### Deprecated and removed keys
 
-`applications`, `mas`, `execution`, and `test` are deprecated aliases. They still load with a warning.
+The full list of deprecated keys, with the release that deprecated each and the release that removes it, is
+[Deprecations](../references/deprecations.md). `applications`, `mas`, `execution`, and `test` still load with a warning.
 `experiment.applications` takes a one-item list. `lab.mas` in `lab-config.yaml` is also deprecated.
 Rewrite the binding like this:
 

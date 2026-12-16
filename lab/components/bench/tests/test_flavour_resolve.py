@@ -40,7 +40,7 @@ def test_a_flavour_file_with_a_leftover_key_warns_like_mas_ctl(tmp_path, capsys)
     flavour.write_text(_LEFTOVER, encoding="utf-8")
     document, path = load_named_flavour(str(flavour))
     assert path == flavour.resolve() and document["kind"] == "Flavour"
-    assert "warning: tools is deprecated and ignored" in capsys.readouterr().err
+    assert "Set here: tools" in capsys.readouterr().err
 
 
 def test_a_bundled_flavour_stays_quiet(capsys) -> None:
