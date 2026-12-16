@@ -74,6 +74,16 @@ def _load_spec(raw: str | None) -> dict:
         raise SystemExit(f"error: --spec is neither a JSON file nor JSON: {exc}") from None
 
 
+def _positive(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, not {value}")
+    return value
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mas-testkit validate", description=__doc__)
     sub = parser.add_subparsers(dest="kind", required=True)
@@ -113,11 +123,21 @@ def main(argv: list[str] | None = None) -> int:
     cert.add_argument("--json", action="store_true", dest="as_json")
     allp = sub.add_parser("certify-all", help="certify every registered plugin of every kind the kit covers")
     allp.add_argument("--out", help="write the certificates to this folder (a release ships them)")
-    allp.add_argument("--kind", action="append", dest="only_kinds", help="only this kind (repeatable)")
+    allp.add_argument(
+        "--kind", action="append", dest="only_kinds", choices=certify.kinds(), help="only this kind (repeatable)"
+    )
     allp.add_argument(
         "--changed",
         metavar="FILE",
         help="certify only the plugins these changed files can affect: FILE lists one path per line ('-' is stdin)",
+    )
+    allp.add_argument(
+        "--jobs", type=_positive, default=1, metavar="N", help="certify N kinds at once, each in its own process"
+    )
+    allp.add_argument(
+        "--allow-uncertifiable",
+        action="store_true",
+        help="do not fail on a plugin the kit cannot build (no optional libraries here; CI never passes it)",
     )
     allp.add_argument("--json", action="store_true", dest="as_json")
     sub.add_parser("certificates", help="list the certificates kept, with their state").add_argument(
@@ -185,9 +205,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.changed:
             text = sys.stdin.read() if args.changed == "-" else Path(args.changed).read_text(encoding="utf-8")
             changed = [Path(line.strip()) for line in text.splitlines() if line.strip()]
-        report = certify.issue_all(args.only_kinds, out=Path(args.out) if args.out else None, changed=changed)
+        out = Path(args.out) if args.out else None
+        report = certify.issue_all(args.only_kinds, out=out, changed=changed, jobs=args.jobs)
         print(json.dumps(report, indent=2) if args.as_json else _print_all(report))
-        return 1 if report["failed"] or report["unfixed"] else 0
+        # With --changed, certifying nothing is right (no changed file can affect a plugin); otherwise it is a miss.
+        nothing = not report["certified"] and changed is None
+        if nothing:
+            print("error: no plugin was certified", file=sys.stderr)
+        return 1 if nothing or report["failed"] or (report["uncertifiable"] and not args.allow_uncertifiable) else 0
     if args.kind == "certificates":
         rows = certify.listing()
         if args.as_json:
@@ -275,8 +300,6 @@ def _print_all(report: dict) -> str:
         lines.append(f"{len(report['skipped'])} plugins skipped: no changed file can affect them")
     for key, label in (
         ("failed", "FAILED"),
-        ("known", "known "),
-        ("unfixed", "FIXED, delete it from known_findings.d"),
         ("uncertifiable", "not certifiable"),
     ):
         for r in report[key]:

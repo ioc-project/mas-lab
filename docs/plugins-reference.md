@@ -132,25 +132,28 @@ practical examples.
 
 ### Execute_Sandbox
 
-| Class            | Full module path                               | Library            |
-| ---------------- | ---------------------------------------------- | ------------------ |
-| `WorkdirSandbox` | `mas.library.standard.plugins.sandbox.workdir` | `library-standard` |
+| Class             | Full module path                                | Library            |
+| ----------------- | ----------------------------------------------- | ------------------ |
+| `ConfinedSandbox` | `mas.library.standard.plugins.sandbox.confined` | `library-standard` |
+| `WorkdirSandbox`  | `mas.library.standard.plugins.sandbox.workdir`  | `library-standard` |
 
 ### Governance
 
-| Class                    | Full module path                                             | Library            |
-| ------------------------ | ------------------------------------------------------------ | ------------------ |
-| `BacktrackOnErrorPlugin` | `mas.library.standard.plugins.governance.backtrack_on_error` | `library-standard` |
-| `BudgetPlugin`           | `mas.library.standard.plugins.governance.budget`             | `library-standard` |
-| `DebugScriptPlugin`      | `mas.library.standard.plugins.governance.debug_script`       | `library-standard` |
-| `EgressAllowlistPlugin`  | `mas.library.standard.plugins.governance.egress_allowlist`   | `library-standard` |
-| `EnvironmentPlugin`      | `mas.library.standard.plugins.governance.environment`        | `library-standard` |
-| `IdentityGate`           | `mas.library.standard.plugins.identity.gate`                 | `library-standard` |
-| `IdentityGuard`          | `mas.library.standard.plugins.identity.guard`                | `library-standard` |
-| `NoUndeclaredPeerPlugin` | `mas.library.standard.plugins.governance.no_undeclared_peer` | `library-standard` |
-| `NoUndeclaredToolPlugin` | `mas.library.standard.plugins.governance.no_undeclared_tool` | `library-standard` |
-| `RetryOnErrorPlugin`     | `mas.library.standard.plugins.governance.retry_on_error`     | `library-standard` |
-| `SampleGovernancePlugin` | `mas.library.standard.plugins.governance.sample`             | `library-standard` |
+| Class                     | Full module path                                             | Library            |
+| ------------------------- | ------------------------------------------------------------ | ------------------ |
+| `BacktrackOnErrorPlugin`  | `mas.library.standard.plugins.governance.backtrack_on_error` | `library-standard` |
+| `BudgetPlugin`            | `mas.library.standard.plugins.governance.budget`             | `library-standard` |
+| `DebugScriptPlugin`       | `mas.library.standard.plugins.governance.debug_script`       | `library-standard` |
+| `EgressAllowlistPlugin`   | `mas.library.standard.plugins.governance.egress_allowlist`   | `library-standard` |
+| `EnvironmentPlugin`       | `mas.library.standard.plugins.governance.environment`        | `library-standard` |
+| `IdentityGate`            | `mas.library.standard.plugins.identity.gate`                 | `library-standard` |
+| `IdentityGuard`           | `mas.library.standard.plugins.identity.guard`                | `library-standard` |
+| `NoUndeclaredPeerPlugin`  | `mas.library.standard.plugins.governance.no_undeclared_peer` | `library-standard` |
+| `NoUndeclaredToolPlugin`  | `mas.library.standard.plugins.governance.no_undeclared_tool` | `library-standard` |
+| `ResourceLimitPlugin`     | `mas.library.standard.plugins.governance.resource_limit`     | `library-standard` |
+| `RetryOnErrorPlugin`      | `mas.library.standard.plugins.governance.retry_on_error`     | `library-standard` |
+| `SampleGovernancePlugin`  | `mas.library.standard.plugins.governance.sample`             | `library-standard` |
+| `SkillAllowedToolsPlugin` | `mas.library.skills.plugins.gov_skill_allowed_tools`         | `library-skills`   |
 
 ### Hitl_Contract
 
@@ -258,10 +261,9 @@ practical examples.
 
 ### Related_State
 
-| Class                     | Full module path                                          | Library            |
-| ------------------------- | --------------------------------------------------------- | ------------------ |
-| `CopyDirRelatedState`     | `mas.library.standard.plugins.related_state.copy_dir`     | `library-standard` |
-| `GitWorktreeRelatedState` | `mas.library.standard.plugins.related_state.git_worktree` | `library-standard` |
+| Class                 | Full module path                                      | Library            |
+| --------------------- | ----------------------------------------------------- | ------------------ |
+| `CopyDirRelatedState` | `mas.library.standard.plugins.related_state.copy_dir` | `library-standard` |
 
 ### Secret_Store
 
@@ -434,6 +436,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `ClickhouseDumpStep`                    | step                 | `library-telemetry` |
 | `CompareKgStep`                         | step                 | `library-kg`        |
 | `CompareOtelSpansStep`                  | step                 | `library-telemetry` |
+| `ConfinedSandbox`                       | execute_sandbox      | `library-standard`  |
 | `ContextAssemblerPlugin`                | assembler            | `library-standard`  |
 | `ControlRpcProtocol`                    | control_protocol     | `library-standard`  |
 | `CopyDirRelatedState`                   | related_state        | `library-standard`  |
@@ -470,7 +473,6 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `FullMesh`                              | topology             | `library-standard`  |
 | `GeminiLLMProvider`                     | llm_provider         | `library-standard`  |
 | `GeminiLLMProvider`                     | layer                | `library-standard`  |
-| `GitWorktreeRelatedState`               | related_state        | `library-standard`  |
 | `GroqLLMProvider`                       | llm_provider         | `library-standard`  |
 | `GroqLLMProvider`                       | layer                | `library-standard`  |
 | `HealthProbeLayer`                      | layer                | `library-standard`  |
@@ -534,6 +536,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `ReplayLayer`                           | layer                | `library-standard`  |
 | `Reply`                                 | send_api             | `library-standard`  |
 | `RequestHumanInputPlugin`               | system_plugin        | `library-standard`  |
+| `ResourceLimitPlugin`                   | governance           | `library-standard`  |
 | `RetryLayer`                            | layer                | `library-standard`  |
 | `RetryOnErrorPlugin`                    | governance           | `library-standard`  |
 | `Ring`                                  | topology             | `library-standard`  |
@@ -548,6 +551,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `SendTo`                                | send_api             | `library-standard`  |
 | `SendTool`                              | engine_tool_provider | `library-standard`  |
 | `SinglePassPlugin`                      | design_pattern       | `library-standard`  |
+| `SkillAllowedToolsPlugin`               | governance           | `library-skills`    |
 | `SkillCatalogPlugin`                    | skill_catalog        | `library-skills`    |
 | `SkillToolsPlugin`                      | skill_tools          | `library-skills`    |
 | `SlidingWindowConversation`             | context_manager      | `library-standard`  |

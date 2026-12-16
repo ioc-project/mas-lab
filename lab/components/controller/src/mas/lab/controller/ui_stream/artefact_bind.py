@@ -171,6 +171,7 @@ class ArtefactLink:
     consumers: list[str] = field(default_factory=list)
     plot: str | None = None
     tree: str = "pipeline"
+    error: str = ""  # set when the run coordinate cannot name an artefact: the link has no uri, the listing goes on
 
     def as_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -193,6 +194,8 @@ class ArtefactLink:
             data["key"] = self.key
         if self.plot:
             data["plot"] = self.plot
+        if self.error:
+            data["error"] = self.error
         return data
 
     def envelope_fields(self) -> dict[str, Any]:
@@ -227,10 +230,16 @@ def link_for(
     else:
         rel = f"pipeline/{name}.jsonl"
     data = dict(ref or {})
+    try:
+        uri = artefact_uri(name, data)
+        error = ""
+    except ValueError as exc:  # one run with a coordinate that cannot be an identity must not break the listing
+        uri, error = "", str(exc)
     return ArtefactLink(
         name=name,
         stream=stream,
-        uri=artefact_uri(name, data),
+        uri=uri,
+        error=error,
         address=artefact_address(name, data),
         path=rel,
         complete=complete,

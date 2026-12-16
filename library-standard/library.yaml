@@ -716,10 +716,25 @@ plugins:
     module: mas.library.standard.plugins.governance.budget
     class: BudgetPlugin
     description: >
-      Call ceilings: TERMINATE once a run issued max_llm_calls LLM calls or
-      max_tool_calls tool calls. Unset means no limit.
+      Ceilings: TERMINATE once a run issued max_llm_calls LLM calls or
+      max_tool_calls tool calls, used max_tokens tokens or max_cost_usd
+      dollars (from the usage the model calls reported), or ran max_session_s
+      seconds. Unset means no limit.
     shortcuts:
       - budget
+  - type: governance
+    name: resource_limit
+    urn: mas.gov.resource_limit
+    module: mas.library.standard.plugins.governance.resource_limit
+    class: ResourceLimitPlugin
+    description: >
+      Memory and CPU sanity limits: TERMINATE once the process (or a child it
+      started) passes max_rss_mb of peak memory or max_cpu_s of CPU time, with the
+      reason resource-limit:rss or resource-limit:cpu. tool_max_cpu_s and
+      tool_max_memory_mb lower the limits of skill script subprocesses.
+      Unset means no limit.
+    shortcuts:
+      - resource_limit
   - type: governance
     name: environment
     urn: mas.gov.environment
@@ -855,11 +870,6 @@ plugins:
     module: mas.library.standard.plugins.hitl.contracts
     class: RegistryUserIOContract
   - type: related_state
-    name: git_worktree
-    urn: mas.related_state.git_worktree
-    module: mas.library.standard.plugins.related_state.git_worktree
-    class: GitWorktreeRelatedState
-  - type: related_state
     name: copy_dir
     urn: mas.related_state.copy_dir
     module: mas.library.standard.plugins.related_state.copy_dir
@@ -871,7 +881,13 @@ plugins:
     class: WorkdirSandbox
     shortcuts:
       - workdir
-      - git_worktree
+  - type: execute_sandbox
+    name: confined
+    urn: mas.execute_sandbox.confined
+    module: mas.library.standard.plugins.sandbox.confined
+    class: ConfinedSandbox
+    shortcuts:
+      - confined
   - type: layer
     name: llm_cache
     urn: mas.infra_middleware.llm_cache

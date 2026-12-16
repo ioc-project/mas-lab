@@ -13,13 +13,7 @@ from mas.testkit.contracts.turn_end import INVARIANTS, TurnEndConformance, TurnE
 
 
 class Good(DefaultCall):
-    """The default plugin, refusing a bound that is not a number it can reach."""
-
-    def __init__(self, **kw):
-        max_s = kw.get("max_s")
-        if isinstance(max_s, float) and max_s != max_s:
-            raise TurnEndError("turn_end max_s must be a positive number")
-        super().__init__(**kw)
+    """The default plugin."""
 
 
 class NoName(Good):
@@ -168,7 +162,6 @@ MUTANTS = [
     (Multiline, "TE-07"),
     (Writes, "TE-08"),
     (Lenient, "TE-09"),
-    (DefaultCall, "TE-09"),
     (NotAnEnd, "TE-10"),
     (NoTool, "TE-10"),
     (LaxEnd, "TE-10"),
@@ -205,14 +198,6 @@ def test_good_is_checked_through_a_lambda() -> None:
     assert {i: v for i, _, v, _ in run(Good, {})} == dict.fromkeys(INVARIANTS, "ok")
 
 
-FINDINGS = {
-    ("default", "TE-09"): (
-        "DefaultCall accepts max_s=nan: 'nan <= 0' is false, so the bound is kept and elapsed >= nan is never true; "
-        "a request is never stopped by time"
-    ),
-}
-
-
 def _registered() -> list[str]:
     return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "turn_end")
 
@@ -220,8 +205,7 @@ def _registered() -> list[str]:
 def _cases():
     for name in _registered():
         for inv_id in INVARIANTS:
-            mark = [pytest.mark.xfail(strict=True, reason=FINDINGS[name, inv_id])] if (name, inv_id) in FINDINGS else []
-            yield pytest.param(name, inv_id, marks=mark, id=f"{name}-{inv_id}")
+            yield pytest.param(name, inv_id, id=f"{name}-{inv_id}")
 
 
 @pytest.mark.parametrize(("name", "inv_id"), list(_cases()))

@@ -30,6 +30,9 @@ _STRIP_KEYS = frozenset(
     }
 )
 
+# Records whose content is the machine and the moment (peak memory, CPU time), not the run: left out of parity.
+_VOLATILE_KINDS = frozenset({"sys_stats"})
+
 _UUID_RE = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
     re.I,
@@ -97,7 +100,7 @@ def normalize_events_lines(lines: Iterator[str]) -> list[dict[str, Any]]:
             event = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if isinstance(event, dict):
+        if isinstance(event, dict) and event.get("kind") not in _VOLATILE_KINDS:
             normalized.append(_normalize_event(event))
     normalized.sort(key=lambda e: (e.get("agent_id", ""), e.get("kind", ""), json.dumps(e, sort_keys=True)))
     return normalized

@@ -7,7 +7,6 @@ from mas.runtime.workspace_config import RuntimeWorkspaceConfig
 def test_config_path_is_fixed_at_load_time(tmp_path, monkeypatch):
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / ".git").mkdir()
     config = repo / "config.yaml"
     config.write_text("paths:\n  labs_dir: data/labs\n", encoding="utf-8")
     fake_home = tmp_path / "home"

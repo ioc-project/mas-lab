@@ -79,6 +79,12 @@ class DesignPatternPlugin(ABC):
     ) -> list[EgressSymbol]:
         """Apply one ingress symbol to M_dp (and related δ tables)."""
 
+    def validate_params(self, config: KernelConfigProtocol) -> None:  # noqa: B027
+        """Refuse params the pattern cannot run with. The kernel calls it when it is configured, before any message.
+
+        Raise ``ValueError`` with the reason. The default accepts everything.
+        """
+
     @abstractmethod
     def on_user_input(self, ctx: ContextView, event: object) -> DpState:
         """Typically transition IDLE → CTX_BUILD."""

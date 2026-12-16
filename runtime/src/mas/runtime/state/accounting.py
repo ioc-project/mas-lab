@@ -4,12 +4,16 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 from mas.runtime.boundary.gov.policy import EgressIntentView
 from mas.runtime.state.fields import PluginState, state_field
 
 ACCOUNTING_MAP = "accounting"
+
+_logger = logging.getLogger(__name__)
+_warned_unpriced = False
 
 # A call can only be judged again while it is the one the kernel is working on (a human approval,
 # a retry). The ids of a turn are all kept until the next turn starts, so a batch of any size is
@@ -29,6 +33,58 @@ class Accounting(PluginState):
 
     calls: dict[tuple[str, str], int] = state_field(default_factory=dict, cumulative=True)
     seen: set[tuple[str, int]] = state_field(default_factory=set)
+    # What the model calls used, per agent: ``prompt_tokens``, ``completion_tokens``, ``total_tokens``,
+    # ``cost_usd`` (calls with a known price only) and ``unpriced_calls`` (calls that reported usage
+    # but had no price). Cumulative like ``calls``: tokens spent are not given back by a backtrack.
+    usage: dict[tuple[str, str], float] = state_field(default_factory=dict, cumulative=True)
+
+    def used(self, key: str, *, agent: str | None = None) -> float:
+        """One usage quantity for one agent, or the sum over agents when *agent* is omitted."""
+        if agent is not None:
+            return float(self.usage.get((agent, key), 0))
+        return sum(float(n) for (_, name), n in self.usage.items() if name == key)
+
+    def record_usage(self, usage: object, pricing: object, *, agent: str, cid: int | None = None) -> None:
+        """Add the usage a model call reported. A call that reported none adds nothing.
+
+        With a kernel *cid*, a call is added once: the same result committed again adds nothing. A model call
+        has no price unless the engine supplied ``pricing``; the first such call is logged as a warning, since a
+        ``max_cost_usd`` limit cannot be checked against calls without a price.
+        """
+        if not isinstance(usage, dict) or not usage:
+            return
+        if cid is not None and cid > 0 and ("USAGE", cid) in self.seen:
+            return
+
+        def whole(name: str) -> int | None:
+            raw = usage.get(name)  # type: ignore[union-attr]
+            if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw < 0:
+                return None
+            return int(raw)
+
+        prompt, completion, total = whole("prompt_tokens"), whole("completion_tokens"), whole("total_tokens")
+        if total is None and (prompt is not None or completion is not None):
+            total = (prompt or 0) + (completion or 0)
+        if total is None:
+            return
+        if cid is not None and cid > 0:
+            self.seen.add(("USAGE", cid))
+        for key, value in (("prompt_tokens", prompt), ("completion_tokens", completion), ("total_tokens", total)):
+            if value:
+                self.usage[(agent, key)] = float(self.usage.get((agent, key), 0)) + value
+        from mas.runtime.engine.llm_output_limits import estimate_model_cost_usd
+
+        cost = estimate_model_cost_usd("", usage, pricing_override=pricing if isinstance(pricing, dict) else None)
+        if cost is None:
+            global _warned_unpriced
+            if not _warned_unpriced:
+                _warned_unpriced = True
+                _logger.warning(
+                    "a model call reported usage but has no known price: its cost is not counted, and a "
+                    "max_cost_usd limit cannot be checked (set the model pricing)"
+                )
+        key = "unpriced_calls" if cost is None else "cost_usd"
+        self.usage[(agent, key)] = float(self.usage.get((agent, key), 0)) + (1 if cost is None else cost)
 
     def count(self, op: str, *, agent: str | None = None) -> int:
         """Count for one agent, or the sum over agents when *agent* is omitted."""
@@ -94,6 +150,13 @@ def record_call(config: object, op: str, *, cid: int | None = None) -> None:
     accounting = _accounting_of(config)
     if accounting is not None:
         accounting.record(op, agent=config.agent_id, cid=cid)  # type: ignore[attr-defined]
+
+
+def record_usage(config: object, usage: object, pricing: object = None, *, cid: int | None = None) -> None:
+    """Add what one model call reported (tokens, and cost where the engine knew a price)."""
+    accounting = _accounting_of(config)
+    if accounting is not None:
+        accounting.record_usage(usage, pricing, agent=config.agent_id, cid=cid)  # type: ignore[attr-defined]
 
 
 def ensure_accounting(registry: object) -> Accounting:

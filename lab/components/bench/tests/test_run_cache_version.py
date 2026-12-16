@@ -34,15 +34,15 @@ def _built_by(entry: Path, mas_lab_version: str | None) -> None:
     (entry / "run.json").write_text(json.dumps(run))
 
 
-def test_the_build_is_fine_grained_and_recorded_in_the_entry(tmp_path: Path, monkeypatch) -> None:
+def test_the_build_is_the_package_version_and_a_source_hash_recorded_in_the_entry(tmp_path: Path, monkeypatch) -> None:
     lab = _lab(tmp_path)
     assert _run(lab, tmp_path, _Runner("a"), monkeypatch)
     (entry,) = _entries(tmp_path)
     build = mas_lab_build()
     assert version.entry_build(entry) == build
     assert build["mas_lab_version"] != "unknown"
-    if build["mas_lab_commit"] != "unknown":  # a git checkout: release, commits since it, commit
-        assert re.match(r"\d+(\.\d+)*-\d+-g[0-9a-f]+", build["mas_lab_version"])
+    assert re.fullmatch(r"[0-9a-f]{16}", build["mas_lab_commit"])
+    assert version.source_hash() == build["mas_lab_commit"]
     versions = run_cache_versions(tmp_path / "out", tmp_path / "cache")
     assert sum(versions.values()) == 1
 

@@ -76,10 +76,10 @@ library of the same name. MAS Lab searches in this order:
 3. Installed libraries (entry points)
 4. `MAS_LIBRARY_PATHS`
 5. An upward walk from the anchors or current directory, looking for
-   `library.yaml`. It stops at `.git` and `.lab`. A `library.yaml` on the lab
+   `library.yaml`. It stops at `.lab` and at your home directory. A `library.yaml` on the lab
    root is not registered twice.
 
-`.git` ends the walk. It is not a search root.
+Your home directory ends the walk. It is not a search root.
 
 ---
 

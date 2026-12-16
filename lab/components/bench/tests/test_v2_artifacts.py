@@ -177,3 +177,17 @@ def test_artifact_live_vs_sealed_same_consumer() -> None:
     sealed.seal()
     assert live.digest == sealed.digest
     assert live.materialize() == sealed.materialize()
+
+
+async def test_batches_and_iteration_hand_out_copies_in_order() -> None:
+    # kills: a batch or an iterated record that is the artifact's own, so an edit changes what it holds
+    art = Artifact(name="data", key=_key(), spec=ArtifactType(name="data", shape="records"))
+    art.append([{"n": i} for i in range(5)])
+    art.seal()
+    batches = [b async for b in art.batches(size=2)]
+    assert [[r["n"] for r in b] for b in batches] == [[0, 1], [2, 3], [4]]
+    batches[0][0]["n"] = 99
+    seen = [r async for r in art]
+    assert [r["n"] for r in seen] == [0, 1, 2, 3, 4]
+    seen[0]["n"] = 99
+    assert [r["n"] for r in art.records()] == [0, 1, 2, 3, 4]

@@ -8,14 +8,12 @@ import copy
 import time
 from typing import Any
 
+# library-ioa and fastapi are installed by `task install-dev`; a missing one is an error, not a skipped file.
+import fastapi  # noqa: F401
 import pytest
-
-pytest.importorskip("library_ioa")
-pytest.importorskip("fastapi")
-
-from library_ioa.plugins.a2a.exposure import A2AExposure  # noqa: E402
-from mas.runtime.registry import get_registry  # noqa: E402
-from mas.testkit.contracts.agent_expose import (  # noqa: E402
+from library_ioa.plugins.a2a.exposure import A2AExposure
+from mas.runtime.registry import get_registry
+from mas.testkit.contracts.agent_expose import (
     INVARIANTS,
     AgentExposeConformance,
     AgentExposeSubject,

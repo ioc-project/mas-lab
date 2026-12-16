@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, ClassVar
 
+from mas.library.standard.lib.comm.capabilities import capability_set
 from mas.library.standard.lib.comm.headers import merge_headers
 from mas.library.standard.lib.stack import Unauthenticated
 from mas.library.standard.lib.stack.layer import LinkIdentity
@@ -34,6 +35,11 @@ class A2AAgentComm(LinkIdentity, AgentCommContract):
     """
 
     HONOURED_SEND_INTENTS = frozenset({"task"})
+    # One peer at a time, by name: A2A has no groups, no broadcast and no delivery guarantee beyond the request.
+    CAPABILITIES: ClassVar[dict[str, bool]] = capability_set(unicast=True)
+    # The peer learns its caller only from the identity the node verified (see a2a-rpc.md), never from what this link
+    # says: the link puts no sender on the wire for the receiver to read.
+    CARRIES_SENDER: ClassVar[bool] = False
     plugin_id = "a2a"
 
     def __init__(
@@ -106,7 +112,7 @@ class A2AAgentComm(LinkIdentity, AgentCommContract):
         # auth-required task on the task it came from
         extra = dict(context.metadata) if context is not None else {}
         hook: dict[str, Any] = {}
-        service = str(getattr(context, "service", "") or "")
+        service = str(context.service or "") if context is not None else ""
         if service:
             if service not in self.services:
                 raise AgentCommError(f"service {service!r} is not supported")

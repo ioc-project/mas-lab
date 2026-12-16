@@ -125,7 +125,6 @@ class PlotNineStep(FigureStep):
 
     async def execute(self, ctx: "ExecutionContext") -> StepOutput:  # noqa: F821
         config = self.apply_style(self.config, ctx)
-        self.config = config
         # Force non-interactive backend before any matplotlib/plotnine import so
         # the step works from worker threads (benchmark run) as well as the main
         # thread (benchmark pipeline run).
@@ -156,8 +155,6 @@ class PlotNineStep(FigureStep):
             theme,
             theme_minimal,
         )
-
-        config = self.config
 
         # ── Input — file path or @step-name reference ──────────────────
         data_source: str = config.get("data", "")

@@ -85,3 +85,22 @@ async def test_factory_loads_example_model_and_instructions() -> None:
 def test_blank_instructions_keep_package_default() -> None:
     plugin = LlmSummarizer(instructions="  ")
     assert plugin.instructions == SUMMARIZE_INSTRUCTIONS
+
+
+def test_text_view_shows_tool_calls_by_name_and_arguments() -> None:
+    from mas.library.standard.plugins.context.summarizer import _text_view
+
+    history = [
+        {"role": "user", "content": "find it"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {"id": "c1", "type": "function", "function": {"name": "search_docs", "arguments": '{"q": "x"}'}},
+                {"id": "c2", "type": "function", "function": {"name": "big", "arguments": "y" * 5000}},
+            ],
+        },
+    ]
+    view = _text_view(history)
+    assert 'search_docs({"q": "x"})' in view
+    assert "big(" in view and len(view) < 1000

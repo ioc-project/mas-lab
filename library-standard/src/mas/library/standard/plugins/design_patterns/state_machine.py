@@ -79,7 +79,7 @@ from mas.runtime.schema.egress import EgressSymbol, EmitClientResponse
 from mas.runtime.schema.ingress import ToolCallSpec
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model, field_validator, model_validator
 
-from .base import _DeterministicBase, _TurnState
+from .base import _DeterministicBase, _TurnState, refuse_unknown_params
 
 MAX_DEPTH = 4  # a state machine run as a child of a state machine, and so on
 
@@ -780,6 +780,8 @@ class StateMachinePlugin(_DeterministicBase):
         child = _instantiate(name)
         if isinstance(child, _DeterministicBase):
             child._depth = self._depth + 1
+        if isinstance(child, StateMachinePlugin):
+            child._clock = self._clock  # one clock for the whole run
         return child
 
     def protocol_lines(self, q: QProduct | None) -> list[str]:
@@ -796,6 +798,13 @@ class StateMachinePlugin(_DeterministicBase):
         return lines
 
     # --- definition (overridden by presets) ---
+
+    # The params the pattern reads: the keys of the state table (a preset names its own).
+    TABLE_KEYS: frozenset[str] = frozenset({"states", "start", "vars", "signals"})  # and the kernel's own params
+
+    def validate_params(self, config: KernelConfig) -> None:
+        """Refuse a param it does not read when the kernel is configured (a bad table ends the run with a message)."""
+        refuse_unknown_params(self.plugin_id, config, self.TABLE_KEYS)
 
     def definition(self, config: KernelConfig, participants: list[str]) -> dict[str, Any]:
         spec = getattr(config, "agent_spec", None) or {}
@@ -1120,6 +1129,7 @@ class StateMachinePlugin(_DeterministicBase):
         """The machine of region ``name`` and the state it runs on (a view of this machine's turn state)."""
         region = StateMachinePlugin()
         region._depth = self._depth + 1
+        region._clock = self._clock  # one clock for the whole run
         return region, QProduct(dp_data=st.regions[name])
 
     def _region_state(self, st: _MachineState, name: str) -> _MachineState:

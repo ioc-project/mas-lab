@@ -1220,3 +1220,15 @@ def test_ingest_control_structure_and_artefact_ticks() -> None:
     assert "artifact.metric" in bus_topics
     assert "metric.scope" in bus_topics
     assert "job.progress" in bus_topics
+
+
+def test_link_for_flags_a_coordinate_that_cannot_be_an_identity() -> None:
+    from mas.lab.controller.ui_stream.artefact_bind import link_for
+
+    bad = link_for("events", {"experiment": "e#1", "scenario": "s", "test": "t", "run": "1"})
+    assert bad.uri == ""
+    assert "invalid artefact experiment" in bad.error
+    assert bad.as_dict()["error"] == bad.error
+    good = link_for("events", {"experiment": "e", "scenario": "s", "test": "t", "run": "1"})
+    assert good.uri and not good.error
+    assert "error" not in good.as_dict()

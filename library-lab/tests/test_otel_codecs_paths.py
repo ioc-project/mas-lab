@@ -70,3 +70,85 @@ def test_clickhouse_decode_needs_an_id() -> None:
 def test_encode_refuses_an_unknown_artifact(codec, tmp_path) -> None:
     with pytest.raises(TypeError, match="expected list"):
         codec(DatastoreSpec(path=str(tmp_path))).encode(42)
+
+
+@pytest.mark.parametrize("cls", [oc.FilesystemOtelCodec, oc.FilesystemEventsCodec])
+def test_filesystem_codec_stays_in_its_store_and_keeps_the_earlier_file(cls, tmp_path) -> None:
+    store = tmp_path / "store"
+    codec = cls(DatastoreSpec(type="filesystem", path=str(store)))
+    codec.encode([{"a": 1}], filename="x.jsonl")
+    for name in ("../escape.jsonl", str(tmp_path / "abs.jsonl"), "sub/../../e.jsonl"):
+        with pytest.raises(ValueError):
+            codec.encode([{"a": 2}], filename=name)
+    assert not (tmp_path / "escape.jsonl").exists() and not (tmp_path / "abs.jsonl").exists()
+    with pytest.raises(TypeError):
+        codec.encode([{"bad": object()}], filename="x.jsonl")
+    assert codec.decode(filename="x.jsonl") == [{"a": 1}]
+    assert [p.name for p in store.iterdir()] == ["x.jsonl"]
+
+
+def _one_span() -> list[dict]:
+    return [
+        {
+            "name": "s",
+            "context": {"trace_id": "0x" + "1" * 32, "span_id": "0x" + "2" * 16, "trace_state": "[]"},
+            "kind": "SpanKind.INTERNAL",
+            "parent_id": None,
+            "start_time": "2026-01-01T00:00:00.000000Z",
+            "end_time": "2026-01-01T00:00:01.000000Z",
+            "status": {"status_code": "OK"},
+            "attributes": {"application_id": "app", "session.id": "s1"},
+            "events": [],
+            "links": [],
+            "resource": {"attributes": {"service.name": "app"}, "schema_url": ""},
+        }
+    ]
+
+
+def test_otlp_push_refused_or_unreachable_is_an_error_not_a_success(monkeypatch) -> None:
+    from mas.library.telemetry.collector import otlp
+
+    codec = oc.OtlpOtelCodec(DatastoreSpec(type="otlp", uri="http://127.0.0.1:9"))
+    for failure in ("HTTP 500: boom", "Connection refused"):
+        monkeypatch.setattr(otlp, "_http_post_json", lambda url, payload, f=failure: f)
+        with pytest.raises(RuntimeError, match="did not take the spans"):
+            codec.encode(_one_span())
+    monkeypatch.setattr(otlp, "_http_post_json", lambda url, payload: None)
+    codec.encode(_one_span())
+
+
+@pytest.mark.parametrize("filename", ["", None, 3, "bad\x00name", "../out.jsonl", "/etc/passwd", "."])
+def test_a_filename_outside_the_store_is_refused(tmp_path, filename) -> None:
+    # kills: a filename that climbs out of the store, is absolute, empty or not a name being written or read
+    with pytest.raises(ValueError):
+        oc._inside(tmp_path, filename)
+
+
+def test_a_filename_inside_the_store_resolves_under_it(tmp_path) -> None:
+    # kills: a plain or nested name refused
+    assert oc._inside(tmp_path, "spans.jsonl") == (tmp_path / "spans.jsonl").resolve()
+    assert oc._inside(tmp_path, "sub/spans.jsonl") == (tmp_path / "sub" / "spans.jsonl").resolve()
+
+
+def test_an_atomic_write_stores_a_list_and_copies_a_file(tmp_path) -> None:
+    # kills: a list not written as one json object per line, a file not copied
+    out = tmp_path / "deep" / "spans.jsonl"
+    oc._write_jsonl_atomic(out, [{"a": 1}, {"b": 2}])
+    assert out.read_text().splitlines() == ['{"a": 1}', '{"b": 2}']
+    source = tmp_path / "src.jsonl"
+    source.write_text('{"c": 3}\n')
+    oc._write_jsonl_atomic(out, source)
+    assert out.read_text() == '{"c": 3}\n'
+    assert [p.name for p in out.parent.iterdir()] == ["spans.jsonl"]
+
+
+def test_a_refused_or_failed_write_leaves_the_earlier_file_and_no_temp_file(tmp_path) -> None:
+    # kills: a bad artifact truncating the earlier file, a failed copy leaving a temp file behind
+    out = tmp_path / "spans.jsonl"
+    out.write_text("old\n")
+    with pytest.raises(TypeError):
+        oc._write_jsonl_atomic(out, 42)
+    with pytest.raises(FileNotFoundError):
+        oc._write_jsonl_atomic(out, tmp_path / "missing.jsonl")
+    assert out.read_text() == "old\n"
+    assert [p.name for p in tmp_path.iterdir()] == ["spans.jsonl"]

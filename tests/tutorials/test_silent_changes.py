@@ -253,7 +253,7 @@ async def test_a_message_cap_that_drops_history_warns_once_per_agent_session(cap
     warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert warned == [
         "StackConversation: max_messages=4 dropped the oldest 6 message(s), keeping the last 4 "
-        "(tool-group aligned); raise max_messages to keep more history"
+        "(whole user turns); raise max_messages to keep more history"
     ]
 
 

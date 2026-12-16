@@ -130,6 +130,16 @@ class AtomicDisk(JsonCheckpointStore):
 class TornDisk(JsonCheckpointStore):
     """Truncates the checkpoint in place and writes into it: a write that fails leaves half a file."""
 
+    def save(self, snapshot, *, label=""):
+        self.turn_counter += 1
+        safe = "".join(c if c.isalnum() or c in "-_" else "-" for c in (label or f"turn-{self.turn_counter:04d}"))
+        path = self.directory / f"{safe}.checkpoint.json"
+        payload = dict(snapshot) if snapshot.get("version") == 2 else {"version": 1, "kernel": snapshot}
+        if self.payload_validator is not None:
+            self.payload_validator(payload)
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path
+
 
 def verdict(cls: type, inv_id: str) -> str:
     (row,) = run_invariants(CheckpointStoreSubject(cls, cls.__name__), [inv_id])
@@ -201,19 +211,11 @@ class TestGoodConformance(CheckpointStoreConformance):
     plugin_class = Good
 
 
-# The in-tree disk and hybrid stores write the checkpoint file in place, so a write that fails halfway leaves the
-# previous checkpoint of the same label unreadable. A finding of the kit, not of the invariant.
-TORN = "writes the checkpoint file in place: a write that fails halfway destroys the previous checkpoint"
-
-
 def _registered() -> list[str]:
     return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "checkpoint_store")
 
 
-REGISTERED = [
-    pytest.param(name, marks=pytest.mark.xfail(strict=True, reason=TORN) if name in ("disk", "hybrid") else ())
-    for name in _registered()
-]
+REGISTERED = _registered()
 
 
 @pytest.mark.parametrize("name", REGISTERED)

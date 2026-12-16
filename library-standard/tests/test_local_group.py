@@ -781,3 +781,73 @@ def test_a_reply_wait_has_no_bound_unless_reply_timeout_s_is_set() -> None:
     fabric = LocalGroupFabric()
     assert LocalGroupAgentComm(name="acme/lab/mas/a", fabric=fabric).reply_timeout_s is None
     assert LocalGroupAgentComm(name="acme/lab/mas/b", fabric=fabric, reply_timeout_s=3).reply_timeout_s == 3.0
+
+
+async def test_a_resend_with_the_same_message_id_is_answered_once_without_a_new_turn() -> None:
+    # Kills: a resend delivered again to the handler, which answers it anew.
+    fabric = LocalGroupFabric()
+    calls: list[str] = []
+
+    async def handler(task: str, **_kw: Any) -> str:
+        calls.append(task)
+        return f"ack {len(calls)}"
+
+    a = LocalGroupAgentComm(name="acme/lab/mas/a", fabric=fabric, on_request=handler)
+    LocalGroupAgentComm(name="acme/lab/mas/b", fabric=fabric, on_request=handler)
+    first = await a.asend("b", "one", context=SendContext(message_id="m-1"))
+    again = await a.asend("b", "two", context=SendContext(message_id="m-1"))
+    assert again == first and len(calls) == 1
+    assert await a.asend("b", "three", context=SendContext(message_id="m-2")) != first
+
+
+async def test_a_cancelled_first_run_does_not_cancel_the_duplicates_waiting_for_it() -> None:
+    # kills: CancelledError of the first run delivered to every concurrent duplicate waiter
+    import asyncio
+
+    from mas.library.standard.plugins.agentcomm.local_group import LocalGroupAgentComm, LocalGroupFabric
+
+    comm = LocalGroupAgentComm(name="acme/lab/mas/a", fabric=LocalGroupFabric())
+    started, calls = asyncio.Event(), []
+
+    async def slow() -> str:
+        calls.append("first")
+        started.set()
+        await asyncio.sleep(30)
+        return "never"
+
+    async def retry() -> str:
+        calls.append("retry")
+        return "answer"
+
+    key = ("s", "x", "m1")
+    first = asyncio.ensure_future(comm._once(key, slow))
+    await started.wait()
+    waiter = asyncio.ensure_future(comm._once(key, retry))
+    await asyncio.sleep(0.01)
+    first.cancel()
+    assert await asyncio.wait_for(waiter, 5) == "answer"
+    assert calls == ["first", "retry"]
+    assert await comm._once(key, slow) == "answer"  # the retry's answer is what a resend now gets
+
+
+async def test_a_cancelled_waiter_does_not_cancel_the_run_the_others_wait_for() -> None:
+    import asyncio
+
+    from mas.library.standard.plugins.agentcomm.local_group import LocalGroupAgentComm, LocalGroupFabric
+
+    comm = LocalGroupAgentComm(name="acme/lab/mas/a", fabric=LocalGroupFabric())
+    gate = asyncio.Event()
+
+    async def run() -> str:
+        await gate.wait()
+        return "done"
+
+    key = ("s", "x", "m2")
+    first = asyncio.ensure_future(comm._once(key, run))
+    await asyncio.sleep(0.01)
+    w1 = asyncio.ensure_future(comm._once(key, run))
+    w2 = asyncio.ensure_future(comm._once(key, run))
+    await asyncio.sleep(0.01)
+    w1.cancel()
+    gate.set()
+    assert await first == "done" and await w2 == "done"

@@ -508,26 +508,16 @@ class TestGoodConformance(AgentCommConformance):
     remote = staticmethod(fake_remote(FakeRemote))
 
 
-# Registered links that break an invariant: a finding, kept visible, never weakened away.
-KNOWN = {
-    ("local_group", "AC-12"): "a resend with the same message id is delivered again and gets a new answer",
-}
-# Registered links the kit cannot exercise offline: the reason.
-NOT_HERMETIC: dict[str, str] = {}
-
-
 def _registered() -> list[str]:
     return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "agent_comm")
 
 
-def test_every_registered_link_has_a_mesh_or_a_reason() -> None:
-    assert [n for n in _registered() if n not in MESHES and n not in REMOTES and n not in NOT_HERMETIC] == []
+def test_every_registered_link_has_a_mesh() -> None:
+    assert [n for n in _registered() if n not in MESHES and n not in REMOTES] == []
 
 
 @pytest.mark.parametrize("inv_id", list(INVARIANTS))
 @pytest.mark.parametrize("name", [n for n in _registered() if n in MESHES or n in REMOTES])
-def test_registered_link_holds(name: str, inv_id: str, request: pytest.FixtureRequest) -> None:
-    if (name, inv_id) in KNOWN:
-        request.applymarker(pytest.mark.xfail(strict=True, reason=KNOWN[(name, inv_id)]))
+def test_registered_link_holds(name: str, inv_id: str) -> None:
     (row,) = run_invariants(AgentCommSubject(lambda: None, name), [inv_id])
     assert row[2] in ("ok", "skip"), f"{inv_id}: {row[3]}"

@@ -14,6 +14,7 @@ inside runtime.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -26,6 +27,8 @@ from mas.runtime.boundary.obs.operator import ObservabilityOperator
 from mas.runtime.registry import get_registry
 from mas.runtime.transport.config import ProtocolTransportConfig, TransportObservabilityConfig
 from mas.runtime.transport.emit import bind_config
+
+_logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from mas.runtime.driver.instance import RuntimeInstance
@@ -76,6 +79,9 @@ class ObsPluginSet:
     _mas_call_id: str = field(default="", init=False, repr=False)
     _run_started: bool = field(default=False, init=False, repr=False)
     _closed: bool = field(default=False, init=False, repr=False)
+    # Hand every plugin a ``sys_stats`` record when the run closes. Off unless asked: True, or ``None`` and the
+    # host sets ``MAS_SYS_STATS=1``. The record adds a line to every trace, so it is opt-in.
+    sys_stats: bool | None = None
 
     def subscribe_to(self, op: ObservabilityOperator, *, agent_id: str, run_id: str = "") -> None:
         if op in self._all_operators:
@@ -127,10 +133,36 @@ class ObsPluginSet:
         for plugin in self.plugins:
             plugin.flush()
 
+    def _record_sys_stats(self) -> None:
+        """Hand every plugin the ``sys_stats`` record: peak memory and CPU time of this process and its children.
+
+        The numbers are process-wide peaks since the process started, not this run's own consumption: with several
+        runs in one process (a controller, a benchmark worker) each reports the largest of them so far.
+        Only when ``sys_stats`` is on (the field, or ``MAS_SYS_STATS`` in the host environment).
+        """
+        enabled = self.sys_stats
+        if enabled is None:
+            enabled = str(hostenv.get("MAS_SYS_STATS", "") or "").strip().lower() in {"1", "true", "yes", "on"}
+        if not enabled:
+            return
+        from mas.runtime.resource_usage import sys_stats_record
+
+        record = sys_stats_record()
+        if record is None:
+            return
+        if self._mas_call_id:
+            record["parent_call_id"] = self._mas_call_id
+        for plugin in self.plugins:
+            try:
+                plugin.on_record(dict(record))
+            except Exception:
+                _logger.debug("observability plugin failed on the sys_stats record", exc_info=True)
+
     def close(self, status: str = "success", error: str = "") -> None:
         if self._closed:
             return
         self._closed = True
+        self._record_sys_stats()  # before the run's call span closes: the record is a child of it
         self.end_run(status, error)
         self.flush()
         for plugin in self.plugins:

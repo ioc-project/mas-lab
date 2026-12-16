@@ -4,7 +4,7 @@
 # Type: Hook Interception (Contract 1)
 #
 # This contract verifies that ALL agent actions pass through governance hooks
-# without bypasses. Critical for ensuring Theorem 1 assumptions hold.
+# without bypasses. Critical for ensuring the governance guarantees hold.
 
 contract:
   name: "Complete Hook Coverage"

@@ -21,6 +21,15 @@ class CoupledGenerator:
         couplings = params.get("couplings")
         if not couplings:
             raise ValueError("design.mode is coupled but design.couplings is missing or empty")
+        if not isinstance(couplings, (list, tuple)):
+            raise ValueError("design.couplings must be a list of {scenario, items} entries")
+        for pair in couplings:
+            if not isinstance(pair, dict):
+                raise ValueError(f"design.couplings entry must be a mapping with scenario and items, got {pair!r}")
+            if pair.get("items") is not None and (
+                isinstance(pair["items"], (str, bytes)) or not isinstance(pair["items"], (list, tuple))
+            ):
+                raise ValueError(f"design.couplings items must be a list of item ids, got {pair['items']!r}")
 
     def generate(self, ctx: DesignContext) -> list[PlannedRun]:
         lookup = items_by_id(ctx.dataset_items)

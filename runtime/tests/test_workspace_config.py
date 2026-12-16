@@ -15,7 +15,6 @@ def _flavour(ws: WorkspaceConfig) -> str | None:
 def test_workspace_walk_up_prefers_nearest_file(tmp_path, monkeypatch):
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / ".git").mkdir()
 
     ws = repo / "config.yaml"
     ws.write_text("mas_ctl:\n  flavour: local\n", encoding="utf-8")
@@ -37,7 +36,6 @@ def test_workspace_walk_up_prefers_nearest_file(tmp_path, monkeypatch):
 def test_workspace_global_fallback(tmp_path, monkeypatch):
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / ".git").mkdir()
 
     deep = repo / "x" / "y"
     deep.mkdir(parents=True)

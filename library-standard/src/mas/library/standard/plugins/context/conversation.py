@@ -4,7 +4,7 @@
 
 Each context manager **is** a plugin with strategy code (not an empty shell):
 
-- ``StackConversation`` — optional ``max_messages`` cap, tool-group aligned.
+- ``StackConversation`` — optional ``max_messages`` cap, keeping whole user turns.
 - ``SlidingWindowConversation`` — keep the last N user turns; drop older.
 - ``SummarizingConversation`` — keep last ``keep_turns`` verbatim, hysteresis
   cache, then call a **summarizer sub-plugin** (registry type ``summarizer``:
@@ -25,7 +25,7 @@ import hashlib
 import logging
 from typing import Any, Callable
 
-from mas.library.standard.lib.context.payload import split_user_turns, start_of_tool_group
+from mas.library.standard.lib.context.payload import split_user_turns
 from mas.library.standard.lib.context.pinned_history import split_pinned_prefix
 from mas.runtime.aio import settle
 from mas.runtime.contracts.context_manager_contract import ContextManagerContract
@@ -43,10 +43,12 @@ def _flatten(turns: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
 
 
 class StackConversation(ContextManagerContract):
-    """Keep full history, optionally capped to last ``max_messages`` messages.
+    """Keep full history, optionally capped to ``max_messages`` messages.
 
-    If the cut would land on a tool result, the slice starts at that result's
-    assistant instead, so the ask and answers stay together.
+    The cap keeps whole user turns (a user message and everything up to the next one), the newest first, as
+    many as fit in ``max_messages``: a turn is kept whole or dropped whole, so a window never starts in the middle
+    of a turn and a tool ask never loses its answers. The newest turn is always kept, even when it alone is longer
+    than the cap, so the result is never empty.
     """
 
     def __init__(self, max_messages: int | None = None) -> None:
@@ -63,16 +65,22 @@ class StackConversation(ContextManagerContract):
         _ = budget_tokens
         if not past or self.max_messages is None or len(past) <= self.max_messages:
             return list(past)
-        start = start_of_tool_group(past, len(past) - self.max_messages)
+        start = len(past)
+        for turn in reversed(split_user_turns(past)):
+            if start < len(past) and len(past) - start + len(turn) > self.max_messages:
+                break
+            start -= len(turn)
+        how = "whole user turns"
         evicted = start
         if evicted:
             # the first time loudly, then quietly: the same cap trims every later call of the run
             (_log.debug if self._cap_reported else _log.warning)(
                 "StackConversation: max_messages=%d dropped the oldest %d message(s), keeping the last %d "
-                "(tool-group aligned); raise max_messages to keep more history",
+                "(%s); raise max_messages to keep more history",
                 self.max_messages,
                 evicted,
                 len(past) - start,
+                how,
             )
             self._cap_reported = True
         _, pinned = split_pinned_prefix(list(past[:start]))
@@ -214,6 +222,57 @@ class SummarizingConversation(ContextManagerContract):
         self._cached_prefix_ids = None
         self._cached_skills = []
 
+    @staticmethod
+    def _fit(
+        head: list[dict[str, Any]], pinned: list[dict[str, Any]], turns: list[list[dict[str, Any]]], budget: int
+    ) -> list[dict[str, Any]]:
+        """``head`` (the summary), ``pinned`` and the turns kept verbatim, trimmed to the token budget.
+
+        What does not fit goes oldest first, a whole user turn at a time, then the summary, then the pinned rows:
+        the pinned (never-pin) rows go last on every path, and a turn that is dropped hands its own pinned rows
+        over to ``pinned`` instead of taking them along. No budget (0: none given, only the ``summary_threshold``
+        that triggers a compaction) trims nothing.
+        """
+        from mas.runtime.engine.llm_output_limits import estimate_prompt_tokens
+
+        def joined() -> list[dict[str, Any]]:
+            return head + pinned + _flatten(turns)
+
+        if budget <= 0:
+            return joined()
+
+        def drop_oldest_turn() -> None:
+            nonlocal turns, pinned
+            for row in split_pinned_prefix(turns[0])[1]:
+                if row not in pinned:
+                    pinned = pinned + [row]
+            turns = turns[1:]
+
+        kept = len(turns)
+        # sizes are kept as running totals: one estimate per turn, not one per loop of the whole prompt
+        sizes = [estimate_prompt_tokens(t) for t in turns]
+        total = estimate_prompt_tokens(head) + estimate_prompt_tokens(pinned) + sum(sizes)
+        while turns and total > budget:
+            sizes.pop(0)
+            drop_oldest_turn()
+            total = estimate_prompt_tokens(head) + estimate_prompt_tokens(pinned) + sum(sizes)
+        while turns and estimate_prompt_tokens(joined()) > budget:  # the sum of parts rounds a little low
+            sizes.pop(0)
+            drop_oldest_turn()
+        if head and estimate_prompt_tokens(joined()) > budget:
+            head = []
+        if pinned and estimate_prompt_tokens(joined()) > budget:
+            pinned = []
+        if len(turns) < kept:
+            _log.warning(
+                "SummarizingConversation: the last %d turn(s) kept verbatim do not fit a budget of %d tokens; "
+                "dropped the oldest %d. Lower keep_turns or raise context_window.",
+                kept,
+                budget,
+                kept - len(turns),
+            )
+        return joined()
+
     def _budget(self, budget_tokens: int) -> int:
         return budget_tokens if budget_tokens > 0 else self.summary_threshold
 
@@ -269,12 +328,11 @@ class SummarizingConversation(ContextManagerContract):
                 return cached
 
         if len(turns) <= keep:
-            return list(past)
+            return self._fit([], [], turns, budget_tokens)
 
         to_compress = turns[:-keep]
         verbatim = turns[-keep:]
         to_compress_msgs, pinned_msgs = split_pinned_prefix(_flatten(to_compress))
-        verbatim_msgs = pinned_msgs + _flatten(verbatim)
         n_compressed = len(to_compress)
         self._cached_skills = pinned_msgs
 
@@ -300,7 +358,7 @@ class SummarizingConversation(ContextManagerContract):
                 raw_tokens,
                 high,
             )
-            return verbatim_msgs
+            return self._fit([], pinned_msgs, verbatim, budget_tokens)
 
         try:
             summary_text = await settle(self._summarize_fn(to_compress_msgs))
@@ -310,7 +368,7 @@ class SummarizingConversation(ContextManagerContract):
                 exc,
                 keep,
             )
-            return verbatim_msgs
+            return self._fit([], pinned_msgs, verbatim, budget_tokens)
 
         if not (isinstance(summary_text, str) and summary_text.strip()):
             self._cached_summary = None
@@ -332,7 +390,7 @@ class SummarizingConversation(ContextManagerContract):
                 high,
                 model or "agent",
             )
-            return verbatim_msgs
+            return self._fit([], pinned_msgs, verbatim, budget_tokens)
 
         self._cached_summary = summary_text
         self._remember_prefix(to_compress, n_compressed)
@@ -355,4 +413,4 @@ class SummarizingConversation(ContextManagerContract):
             high,
             keep,
         )
-        return [self._summary_block(n_compressed, summary_text)] + verbatim_msgs
+        return self._fit([self._summary_block(n_compressed, summary_text)], pinned_msgs, verbatim, budget_tokens)

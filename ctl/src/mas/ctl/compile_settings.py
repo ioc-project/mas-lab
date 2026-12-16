@@ -21,6 +21,7 @@ _GOVERNANCE_KEYS = ("max_gov_retries", "gov_policy_profile", "gov_ingress_profil
 _ENGINE_KEYS = {
     "engine_queue_depth": "queue_depth",
     "max_auto_steps": "max_auto_steps",
+    "enforce_tool_timeouts": "enforce_tool_timeouts",
     "tool_worker": "tool_worker",
     "tool_concurrency": "tool_concurrency",
 }

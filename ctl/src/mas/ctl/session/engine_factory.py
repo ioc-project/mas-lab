@@ -394,6 +394,8 @@ def build_engine(
         stream=stream,
         use_tool_loop=tool_loop,
         tool_placement=ToolPlacement(worker=kernel_cfg.tool_worker, concurrency=kernel_cfg.tool_concurrency),
+        tool_timeout_s=kernel_cfg.engine_timeout_s,
+        enforce_tool_timeouts=kernel_cfg.enforce_tool_timeouts,
         llm_proxy=llm_proxy,
         llm_proxies=llm_proxies or None,
         http_timeout=http_timeout,

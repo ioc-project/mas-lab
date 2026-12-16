@@ -23,3 +23,7 @@ spec:
         unavailable: retry
         application: allow
         fatal: block
+  # Optional: skipped, with no error but a logged warning, when no installed library provides it. library-skills
+  # does; with it installed, a skill's allowed-tools list is enforced as a restriction while the skill is active.
+  - gov_skill_allowed_tools:
+      optional: true

@@ -252,7 +252,7 @@ A checkpoint restore does **not** roll back fixture state or occurrence
 counts. Environment events are a view, not a journal. In a lab run with a
 virtual clock, recorded `now` reads the run clock.
 
-Planned formal rows (no TLA in this branch): occurrence counts are world
+Planned rows: occurrence counts are world
 state; environment.jsonl is not a recovery journal; virtual `RunClock`
 is the source of `now` for a lab run.
 

@@ -26,7 +26,7 @@ mas-ctl chat agent.yaml -q "What is the speed of light?"
 | 2 — Instructions | Full `SKILL.md` body | When model calls `activate_skill(name)` | <5000 (recommended) |
 | 3 — Resources | Scripts, references, assets | When model calls `read_skill_file(skill, path)` | Varies |
 
-The catalog holds each skill's name and when-to-use text from the frontmatter. The description tells the model when the skill applies and to call `activate_skill(name)`. The body says how to apply the skill and is not in the catalog.
+The catalog holds each skill's name and when-to-use text from the frontmatter. The description tells the model when the skill applies and to call `activate_skill(name)`. The body says how to apply the skill and is not in the catalog. A description longer than 1024 characters is cut in the catalog with an ellipsis (the full text stays in the skill file).
 
 ## Step 1 — Write a SKILL.md
 
@@ -193,6 +193,32 @@ Reads one file from the skill's directory. The path is relative to that director
 {"skill": "answer-formatting", "path": "references/examples.md"}
 → {"content": "# Examples\n...", "skill": "...", "path": "..."}
 ```
+
+## Restricting tools with `allowed-tools`
+
+A skill may list tools in its front matter (`allowed-tools: python bash`, tool names separated by spaces). The Agent Skills spec calls the field experimental and defines it as a list of tools that are "pre-approved to run": a permission grant, not a restriction. MAS Lab has two modes:
+
+- **Permissive (the default).** The list is stored and returned with the skill, and nothing else happens: it is informational and no tool call is refused because of it.
+- **Hardened.** The `gov_skill_allowed_tools` governance plugin (`skill_allowed_tools` is a shortcut) enforces the list as a restriction while the skill is active. This is stricter than the spec, which only pre-approves. The `with-hardened` Control of library-standard lists it as an optional row (`optional: true`, by id only), so `--flavour prod-hardened` enables it when library-skills is installed and skips it with no error and no notice when it is not; the enforcement is on there and nowhere else. See [Hardening for production](../../docs/references/hardening.md#the-levers).
+
+To turn it on without the Flavour, name the plugin in `spec.governance`:
+
+```yaml
+spec:
+  governance:
+    - gov_skill_allowed_tools            # on
+    # - gov_skill_allowed_tools: {enabled: false}   # named but switched off
+```
+
+The rule, checked before every tool call at the kernel's egress chokepoint (so it holds for local, MCP, delegation and engine tools alike):
+
+- While at least one active skill has a non-empty `allowed-tools`, the model may call only the tools in the union of those lists, plus the skill tools (`activate_skill`, `list_skill_files`, `read_skill_file`, `run_skill_script`). Entries are tool names, matched exactly.
+- A skill with no list restricts nothing and adds nothing. With no active skill that has a list, every call passes.
+- A skill is active from its activation until it is unloaded (`activate_skill(name, unload=true)`, see `allow_unload`); a checkpoint restore keeps it. Unloading lifts that skill's part of the restriction at once. A skill the model never unloads restricts the whole session, and `auto_load: true` activates every listed skill at the start.
+- A refused call comes back to the model as a tool error that names the skill and its allowed tools, never the call's arguments. The call does not run.
+- Calls the model emits in the same step as `activate_skill` are judged before the skill is active.
+
+A governance chain replaces the default egress policy (`hitl_on_tool` and the destructive profiles), as for any governance plugin: put it next to `gov_no_undeclared_tool` or the plugins you already use.
 
 ## Shell tool (optional — trusted environments only)
 

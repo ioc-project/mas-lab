@@ -11,7 +11,7 @@ ALIASES = AliasTable(
     events={
         DISCOVERY: Alias(
             event="mcp.tools.discovered",
-            attributes={"tools": "capability.content", "agent_id": "agent.name"},
+            attributes={"tools": "capability.content"},  # agent.name comes from the event's own agent_id field
         ),
         # mcp.message.* is INFORMATIONAL in SCOPE (the tool call is the fact).
     }

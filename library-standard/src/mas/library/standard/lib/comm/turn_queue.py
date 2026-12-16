@@ -32,13 +32,15 @@ from mas.runtime.boundary.receive_api import Envelope
 QueuedAction = Literal["turn", "steer"]
 
 
-def _insert_index(n: int, at: QueueAt) -> int:
+def _insert_index(n: int, at: QueueAt, *, clamp: bool = False) -> int:
     if at == "tail":
         return n
     if at == "head":
         return 0
     if isinstance(at, bool) or not isinstance(at, int):
         raise ValueError(f"enqueue at must be 'head', 'tail', or an index in [0, {n}], got {at!r}")
+    if at > n and clamp:
+        return n  # the queue shrank since the caller looked: the place it chose is now the tail
     if at < 0 or at > n:
         raise ValueError(f"enqueue at={at} is out of range [0, {n}]")
     return at
@@ -120,13 +122,16 @@ class TurnInputQueue:
         correlation_id: int = 0,
         caller_call_id: str = "",
         context_id: str = "",
+        clamp: bool = False,
     ) -> str:
+        """Put an input in the queue. With ``clamp`` an index past the end means the tail: a caller that chose it from
+        a view of the queue may be looking at a queue the worker has since drained."""
         input_id = str(uuid.uuid4())
         if action == "steer" and not text.startswith("/steer "):
             text = f"/steer {text}"
         with self._lock(session_id, agent_id):
             state = self._state(session_id, agent_id)
-            index = _insert_index(len(state.items), at)
+            index = _insert_index(len(state.items), at, clamp=clamp)
             state.items.insert(
                 index,
                 QueuedInput(

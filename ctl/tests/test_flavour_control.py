@@ -648,6 +648,80 @@ def test_bundled_prod_hardened_is_prod_plus_the_with_hardened_control() -> None:
     assert [row["name"] for row in spec["_controls"]] == ["with-hardened"]
 
 
+_SKILL_TOOLS = "mas.gov.skill_allowed_tools"
+
+
+def _without_plugin(monkeypatch: pytest.MonkeyPatch, urn: str) -> None:
+    """The registry as it is when the library that ships *urn* is not installed."""
+    import mas.runtime.registry as registry_module
+
+    real = registry_module.get_registry()
+
+    class _Without:
+        def __getattr__(self, name: str):
+            return getattr(real, name)
+
+        def entries_named(self, *args, **kwargs) -> list:
+            return [entry for entry in real.entries_named(*args, **kwargs) if entry.urn != urn]
+
+    monkeypatch.setattr(registry_module, "get_registry", lambda: _Without())
+
+
+def test_hardened_enables_an_optional_plugin_when_it_is_installed() -> None:
+    prod = _lists(resolve_controls(resolve_flavour("prod-hardened")), agent_id="desk")["governance"]
+    ids = [next(iter(item)) if isinstance(item, dict) else item for item in prod]
+    assert "gov_skill_allowed_tools" in ids
+    # `optional` is a Control key, not a plugin parameter
+    assert all("optional" not in str(item) for item in prod)
+
+
+def test_hardened_resolves_without_the_optional_plugin(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # kills: an absent optional plugin failing the Control, leaving a row, or being dropped silently
+    _without_plugin(monkeypatch, _SKILL_TOOLS)
+    caplog.set_level("WARNING")
+    prod = _lists(resolve_controls(resolve_flavour("prod-hardened")), agent_id="desk")["governance"]
+    assert "gov_skill_allowed_tools" not in str(prod)
+    assert "gov_no_undeclared_tool" in str(prod)
+    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert any("gov_skill_allowed_tools" in m and "with-hardened" in m for m in warned)
+
+
+def test_an_unknown_plugin_that_is_not_optional_is_still_refused(tmp_path: Path) -> None:
+    for row in ("no_such_plugin", {"no_such_plugin": {"optional": False}}):
+        path = tmp_path / "c.yaml"
+        path.write_text(f"apiVersion: control/v1\nkind: Control\nmetadata: {{name: c}}\nspec:\n  governance: [{row}]\n")
+        with pytest.raises(ControlError, match="unknown plugin"):
+            load_control(path)
+
+
+def test_optional_must_be_a_boolean(tmp_path: Path) -> None:
+    path = tmp_path / "c.yaml"
+    path.write_text(
+        "apiVersion: control/v1\nkind: Control\nmetadata: {name: c}\n"
+        "spec:\n  governance:\n  - gov_no_undeclared_tool: {optional: maybe}\n"
+    )
+    with pytest.raises(ControlError):
+        load_control(path)
+    result = validate_data(
+        {
+            "apiVersion": "control/v1",
+            "kind": "Control",
+            "metadata": {"name": "c"},
+            "spec": {"governance": [{"gov_no_undeclared_tool": {"optional": "maybe"}}]},
+        },
+        kind="control",
+    )
+    assert not result.ok
+
+
+def test_default_flavour_never_has_the_optional_plugin() -> None:
+    for name in (None, "local"):
+        controls = resolve_controls(resolve_flavour(name))
+        assert "gov_skill_allowed_tools" not in str(_lists(controls, agent_id="desk"))
+
+
 def test_local_flavour_is_the_default() -> None:
     assert resolve_flavour("local") == resolve_flavour()
 

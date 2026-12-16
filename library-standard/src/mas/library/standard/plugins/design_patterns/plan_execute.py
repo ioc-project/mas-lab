@@ -82,6 +82,11 @@ class PlanExecutePlugin(ReactPlugin):
             self.reset_turn(q)
         return super().handle_event(q, run, event, config=config)
 
+    def on_steer(self, ctx: QProduct, event: object, *, config: KernelConfig) -> DpState:
+        if ctx.dp == DpState.IDLE:  # a steer from idle starts a turn, which plans again
+            self.reset_turn(ctx)
+        return super().on_steer(ctx, event, config=config)
+
     def reset_turn(self, q: QProduct) -> None:
         """Start a turn from the plan phase. Only this pattern's keys: a parent state machine keeps its own."""
         q.dp_data.update({"phase": _PHASE_PLAN, "plan": [], "executed_idx": 0, "failures": 0})

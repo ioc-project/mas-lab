@@ -47,6 +47,7 @@ def test_the_folder_holds_what_ran_and_how_it_ended(tmp_path: Path) -> None:
     assert run["overrides"] == [".mas.x", ".agent.y"]  # the paths only: a value may be a credential
     assert run["model_data"] == {"a": {"main": record}} and run["flavour"] == "prod"
     assert {k: run[k] for k in ("mas_lab_version", "mas_lab_commit")} == mas_lab_build()
+    assert run["source_hash"] == run["mas_lab_commit"]  # the clearer name; the old key is its alias
 
     folder.finish(0)
     assert _read(tmp_path / "r1" / "result.json")["status"] == "ok"

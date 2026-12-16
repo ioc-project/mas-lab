@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 
 from mas.runtime.boundary.gov.plugin import verify_hitl_resolve
@@ -30,6 +31,8 @@ from mas.runtime.machines.tool import tool_on_abort
 from mas.runtime.schema.egress import EgressSymbol, EmitHitlRequest, NoOp
 from mas.runtime.schema.hitl import HitlQuestionType, HitlResolveChoice
 from mas.runtime.schema.ingress import EngineIoReturn, HitlResolve
+
+logger = logging.getLogger(__name__)
 
 
 def _operator_tool_text(*, blocked: bool, tool_ran: bool, tool_name: str, steering: str) -> str:
@@ -139,6 +142,19 @@ def _refuse_unverified_allow(hold: HitlHold, event: HitlResolve, *, config: Kern
     )
 
 
+def log_unanswerable_hitl(run: RunLedger, request_id: int, when: str) -> None:
+    """Report an answer that no pending request takes, and change nothing.
+
+    An id the kernel has handed out (at or below the ledger's allocation mark) is a duplicate or a late answer to a
+    request already resolved or abandoned: INFO. An id it never issued is a mistake of the sender: WARNING.
+    """
+    suffix = f" {when}" if when else ""
+    if 0 < request_id <= run.allocated_high:
+        logger.info("late or duplicate HITL answer for request %s%s (already resolved); ignored", request_id, suffix)
+    else:
+        logger.warning("HITL answer for unknown request %s%s (never issued); ignored", request_id, suffix)
+
+
 def apply_hitl_resolve(
     q: QProduct,
     run: RunLedger,
@@ -150,6 +166,7 @@ def apply_hitl_resolve(
     """Governance resolves HITL; DP stays AWAITING_INGRESS (waiting on tool chain)."""
     hold = q.hitl_holds.get(event.request_id)
     if hold is None:
+        log_unanswerable_hitl(run, event.request_id, "")
         return [NoOp()]
 
     if hold.is_ingress:

@@ -3,7 +3,7 @@
 """
 Integration test demonstrating the contract testing framework.
 
-This test implements the example from the MaskAT formal verification paper,
+This test is an example of the contract testing framework,
 testing a "No PII Leakage" governance hook.
 """
 

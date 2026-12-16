@@ -87,3 +87,4 @@ def test_a_live_run_records_the_mas_lab_that_built_the_entry(tmp_path: Path, mon
     run = json.loads((entry / "run.json").read_text())
     assert {k: run[k] for k in ("mas_lab_version", "mas_lab_commit")} == mas_lab_build()
     assert run["mas_lab_version"] != "unknown"
+    assert run["mas_lab_commit"] != "unknown"

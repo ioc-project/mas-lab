@@ -13,8 +13,6 @@ from mas.library.standard.plugins.design_patterns.supervised import Deterministi
 from mas.library.standard.plugins.design_patterns.verifier import DeterministicVerifierPlugin
 from mas.library.standard.plugins.design_patterns.voting import DeterministicVotingPlugin
 from mas.runtime.registry import get_registry
-from mas.runtime.schema.egress import RaiseBoundaryError
-from mas.runtime.schema.ingress import CtxAssemblyComplete, UserInputReceived
 
 _MOVED = (
     ("deterministic_voting", "DeterministicVotingPlugin", "mas.library.standard.plugins.design_patterns.voting"),
@@ -53,12 +51,10 @@ def test_registry_resolves_the_moved_patterns_from_library_standard() -> None:
 
 
 def _refused(plugin_cls: type, peers: list, params: dict | None) -> str:
-    d = driver(plugin_cls, peers, params=params)
-    d.feed(UserInputReceived(user_turn_id="u1", text="q"))
-    out = d.kernel.transition(CtxAssemblyComplete(collect_id="u1"))
-    errors = [s for s in out.egress if isinstance(s, RaiseBoundaryError)]
-    assert [e.code for e in errors] == ["PLUGIN_ERROR"] and not d.calls
-    return errors[0].message
+    """The reason the kernel refuses these params when it is configured, before any message."""
+    with pytest.raises(ValueError) as refused:
+        driver(plugin_cls, peers, params=params)
+    return str(refused.value)
 
 
 # --- turn scope ---

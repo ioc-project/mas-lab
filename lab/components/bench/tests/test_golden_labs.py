@@ -41,3 +41,13 @@ def test_resolve_lab_spec_by_manifest_label():
     label, path = resolve_lab_spec("lifecycle-control", root=ROOT, manifest=manifest)
     assert label == "lifecycle-control"
     assert path.is_file()
+
+
+def test_sys_stats_records_are_not_part_of_golden_parity() -> None:
+    from mas.lab.benchmark.golden.events import normalize_events_lines
+
+    lines = [
+        '{"kind": "tool_call_end", "agent_id": "a"}',
+        '{"kind": "sys_stats", "agent_id": "a", "stats": {"rss_peak_mb": 123.4}}',
+    ]
+    assert [e["kind"] for e in normalize_events_lines(iter(lines))] == ["tool_call_end"]

@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-# v2 plugin contract registry — maps contract IDs to TLA machines and Python modules.
+# v2 plugin contract registry — maps contract IDs to Python modules.
 # Authority: docs/design/plugin-contracts.md
 apiVersion: mas/v1
 kind: ContractRegistry
@@ -10,7 +10,6 @@ spec:
   contracts:
     - id: DesignPatternPlugin
       alias: [MealyPlugin, DesignPatternContract, M_dp]
-      tla: DesignPatternScheduler.tla
       module: mas.runtime.machines.design_pattern.protocol
       ingress: [USER_INPUT_RECEIVED, CTX_ASSEMBLY_COMPLETE, ENGINE_IO_RETURN, HITL_RESOLVE]
       egress: [REQUEST_CTX_ASSEMBLY, INVOKE_ENGINE_IO, EMIT_CLIENT_RESPONSE, EMIT_HITL_REQUEST]
@@ -21,7 +20,6 @@ spec:
 
     - id: EngineContract
       alias: [M_model, M_tool, execution_engine]
-      tla: EngineEnvironment.tla
       module: mas.runtime.engine.protocol
       ingress: [InvokeEngineIo via driver]
       egress: [EngineIoReturn]
@@ -31,7 +29,6 @@ spec:
 
     - id: CtxAssembler
       alias: [CtxAssemblerContract, M_ctx]
-      tla: ContextMachine.tla
       module: mas.runtime.boundary.context.protocol
       ingress: [RequestCtxAssembly]
       egress: [CtxAssemblyComplete]
@@ -40,7 +37,6 @@ spec:
 
     - id: HitlResponder
       alias: [M_gov_hitl]
-      tla: Governance.tla
       module: mas.runtime.boundary.hitl.responders
       ingress: [EmitHitlRequest]
       egress: [HitlResolve]
@@ -49,16 +45,12 @@ spec:
 
     - id: ObservabilitySink
       alias: [M_obs]
-      tla: Observability.tla
       module: mas.runtime.boundary.obs.protocol
       implementations:
         - ObservabilityOperator
 
     - id: EnvelopeProduct
       alias: [M_envelope, execute_contract_call]
-      tla: EnvelopeProduct.tla
-      tla_root: external-formal-repo/tla/specs
-      note: Formal TLA specs — maintained outside this OSS release
       module: mas.runtime.kernel.envelope
       ingress: [observability_post_execute, contract_end, governance_validate]
       egress: [obs_wrap_gov_authorize, governance_authorize, contract_start, observability_pre_execute]

@@ -197,6 +197,8 @@ class LiveLlmEngine(Lifecycle):
     # Textual tool-call heuristics turned on; None reads spec.models[].tool_call_recovery (off by default).
     tool_call_recovery: frozenset[str] | None = None
     tool_placement: Any | None = None  # ToolPlacement from the RuntimeEngine; None = defaults
+    tool_timeout_s: float | None = None  # RuntimeEngine ``engine.timeout``: seconds one provider tool call may take
+    enforce_tool_timeouts: bool = False  # engine.enforce_tool_timeouts: also honour each tool's own timeout_seconds
     llm_proxy: dict[str, Any] | None = None
     llm_proxies: dict[str, dict[str, Any]] | None = None
     http_timeout: float | None = None
@@ -595,6 +597,8 @@ class LiveLlmEngine(Lifecycle):
                 correlation_id=io.correlation_id,
                 caller_call_id=io.call_id,
                 placement=self.tool_placement,
+                timeout_s=self.tool_timeout_s,
+                honour_tool_timeouts=self.enforce_tool_timeouts,
                 media_store=self.media_store,
             )
             return EngineIoReturn(

@@ -217,8 +217,12 @@ class ToolSpec:
     idempotent: bool = False
     """True if the tool is safe to retry with the same arguments."""
 
-    timeout_seconds: Optional[int] = None
-    """Wall-clock limit advertised to the model (seconds). ``None``: no limit."""
+    timeout_seconds: int | None = None
+    """Advertised max wall-clock time of one call (seconds). ``None``: none declared.
+
+    Advertised only by default. The engine cancels a local tool call past it just when the deployment sets
+    ``engine.enforce_tool_timeouts: true`` (the smaller of this and ``engine.timeout`` wins). MCP tools
+    are not bounded by it."""
 
     execution_mode: str = "sync"
     """Execution contract: ``sync`` | ``async`` | ``realtime``."""

@@ -253,7 +253,12 @@ class _Engine:
 
 def _instance(engine: _Engine, _parallel: bool = True, **params: object) -> RuntimeInstance:
     instance = RuntimeInstance.from_parts(
-        config=KernelConfig(agent_spec=_spec(**params), agent_id="desk", parallel_tool_calls=_parallel),
+        config=KernelConfig(
+            pattern_plugin_id="state_machine",
+            agent_spec=_spec(**params),
+            agent_id="desk",
+            parallel_tool_calls=_parallel,
+        ),
         engine=engine,
         enable_observability=False,
         enable_coordination=False,

@@ -52,7 +52,6 @@ _SKIP_DIRS = frozenset(
     {
         ".venv",
         "__pycache__",
-        ".git",
         "logs",
         "output",
         "results",
@@ -201,7 +200,7 @@ def run_hygiene_check(
         if not os.path.isdir(root_abs):
             continue
         for dirpath, dirs, files in os.walk(root_abs):
-            dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
+            dirs[:] = [d for d in dirs if d not in _SKIP_DIRS and not d.startswith(".")]
             for fn in files:
                 if fn.endswith((".yaml", ".json")):
                     full = os.path.join(dirpath, fn)

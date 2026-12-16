@@ -4,13 +4,18 @@
 
 from __future__ import annotations
 
+import functools
 import logging
+import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from mas.runtime.aio import new_thread
 
 logger = logging.getLogger(__name__)
 
@@ -61,9 +66,34 @@ _SAFE_ENV_KEYS: frozenset[str] = frozenset(
     }
 )
 
+# What is kept of each output stream of a script: the rest is read and dropped.
+MAX_STREAM_BYTES = 1024 * 1024
+
 # POSIX resource limits (best-effort — ignored on platforms without resource module)
 _POSIX_CPU_LIMIT_SECS = 60  # hard upper bound on CPU time
 _POSIX_MEM_LIMIT_BYTES = 512 * 1024 * 1024  # 512 MiB address space
+
+# A spec can lower both (never raise them): the ``resource_limit`` governance plugin sets these two host
+# variables from its ``tool_max_cpu_s`` and ``tool_max_memory_mb``. Unset, the fixed limits above apply.
+CPU_LIMIT_ENV = "MAS_TOOL_CPU_LIMIT_S"
+MEMORY_LIMIT_ENV = "MAS_TOOL_MEMORY_LIMIT_MB"
+
+
+def tool_limits() -> tuple[int, int]:
+    """CPU seconds and address-space bytes for a script: the fixed limits, lowered by the host variables if set."""
+    from mas.runtime import hostenv
+
+    cpu, mem = _POSIX_CPU_LIMIT_SECS, _POSIX_MEM_LIMIT_BYTES
+    try:
+        raw = hostenv.get(CPU_LIMIT_ENV)
+        if raw and 1 <= float(raw) < float("inf"):  # "inf" lowers nothing: the fixed limit stays
+            cpu = min(cpu, int(float(raw)))
+        raw = hostenv.get(MEMORY_LIMIT_ENV)
+        if raw and 0 < float(raw) < float("inf"):
+            mem = min(mem, int(float(raw) * 1024 * 1024))
+    except (ValueError, OverflowError):
+        pass  # a malformed value keeps the fixed limits
+    return cpu, mem
 
 
 @dataclass
@@ -212,16 +242,13 @@ def _execute(
     logger.info("Executing: %s (timeout=%ds)", label, timeout_val)
 
     try:
-        result = subprocess.run(
+        returncode, out, err = run_bounded(
             cmd,
-            input=stdin,
-            capture_output=True,
-            text=True,
+            stdin=stdin,
             timeout=timeout_val,
             cwd=str(cwd),
             env=safe_env,
-            check=False,
-            preexec_fn=_posix_set_limits if sys.platform != "win32" else None,
+            preexec_fn=functools.partial(_posix_set_limits, *tool_limits()) if sys.platform != "win32" else None,
         )
     except subprocess.TimeoutExpired:
         return ScriptResult(
@@ -237,10 +264,122 @@ def _execute(
         )
 
     return ScriptResult(
-        exit_code=result.returncode,
-        stdout=result.stdout,
-        stderr=result.stderr,
+        exit_code=returncode,
+        stdout=out,
+        stderr=err,
     )
+
+
+def _drain(stream, limit: int, kept: bytearray, dropped: list[int]) -> None:
+    """Read *stream* to its end in chunks, keeping the first *limit* bytes (the rest is counted, not held)."""
+    try:
+        while chunk := stream.read(64 * 1024):
+            room = limit - len(kept)
+            if room > 0:
+                kept += chunk[:room]
+            if len(chunk) > max(room, 0):
+                dropped[0] += len(chunk) - max(room, 0)
+    except (OSError, ValueError):
+        pass
+
+
+def _text(kept: bytearray, dropped: list[int]) -> str:
+    text = bytes(kept).decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")  # as text=True did
+    if dropped[0]:
+        text += f"\n[output cut: {dropped[0]} more bytes not kept]"
+    return text
+
+
+def _feed(proc: subprocess.Popen, data: bytes) -> None:
+    try:
+        proc.stdin.write(data)
+    except (OSError, ValueError):
+        pass  # the script closed its stdin or ended: nothing more to give it
+    finally:
+        try:
+            proc.stdin.close()  # also after a failed write: the pipe end is never left open
+        except (OSError, ValueError):
+            pass
+
+
+def run_bounded(
+    cmd: list[str],
+    *,
+    stdin: str = "",
+    timeout: float,
+    cwd: str | None = None,
+    env: dict[str, str] | None = None,
+    preexec_fn=None,
+    max_stream_bytes: int | None = None,
+) -> tuple[int, str, str]:
+    """Run *cmd* and return ``(exit code, stdout, stderr)`` with each stream cut at *max_stream_bytes*.
+
+    The streams are read in chunks while the process runs, so a script that prints a great deal never
+    fills memory: what is past the bound is dropped and a marker closes the kept text. The process runs
+    in its own process group; at the timeout the whole group is killed (the script and what it started)
+    and ``subprocess.TimeoutExpired`` is raised.
+    """
+    if max_stream_bytes is None:
+        max_stream_bytes = MAX_STREAM_BYTES
+    popen_kw: dict = {"preexec_fn": preexec_fn}
+    if sys.platform != "win32":
+        popen_kw["start_new_session"] = True
+    proc = subprocess.Popen(  # noqa: S603 - argv list, never a shell
+        cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=cwd,
+        env=env,
+        **popen_kw,
+    )
+    out, err, out_dropped, err_dropped = bytearray(), bytearray(), [0], [0]
+    threads = [
+        new_thread(target=_drain, args=(proc.stdout, max_stream_bytes, out, out_dropped), daemon=True),
+        new_thread(target=_drain, args=(proc.stderr, max_stream_bytes, err, err_dropped), daemon=True),
+        new_thread(target=_feed, args=(proc, stdin.encode("utf-8", errors="replace")), daemon=True),
+    ]
+    for t in threads:
+        t.start()
+
+    def _kill_group() -> None:
+        try:
+            if sys.platform != "win32":
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:
+                proc.kill()
+        except (ProcessLookupError, PermissionError, OSError):
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+    def _release() -> None:
+        for t in threads:
+            t.join(2)  # bounded: a process left holding a pipe does not hold the answer
+        for stream in (proc.stdout, proc.stderr, proc.stdin):
+            try:
+                stream.close()
+            except (OSError, ValueError):
+                pass
+
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_group()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        _release()
+        raise
+    except BaseException:
+        _kill_group()
+        _release()
+        raise
+    _kill_group()  # what the script started and left running dies with it, and closes the pipes the drains read
+    _release()
+    return proc.returncode, _text(out, out_dropped), _text(err, err_dropped)
 
 
 def guard_path_traversal(script_name: str, base_dir: Path) -> Path | None:
@@ -314,7 +453,7 @@ def _build_safe_env(cwd: Path, extra_env: dict[str, str]) -> dict[str, str]:
     return child_env(declared)
 
 
-def _posix_set_limits() -> None:
+def _posix_set_limits(cpu_secs: int = _POSIX_CPU_LIMIT_SECS, mem_bytes: int = _POSIX_MEM_LIMIT_BYTES) -> None:
     """Apply POSIX resource limits before exec (called in child process)."""
     try:
         import resource as _resource
@@ -323,7 +462,7 @@ def _posix_set_limits() -> None:
         try:
             _resource.setrlimit(
                 _resource.RLIMIT_CPU,
-                (_POSIX_CPU_LIMIT_SECS, _POSIX_CPU_LIMIT_SECS),
+                (cpu_secs, cpu_secs),
             )
         except (OSError, ValueError):
             pass  # already stricter or not supported
@@ -331,7 +470,7 @@ def _posix_set_limits() -> None:
         try:
             _resource.setrlimit(
                 _resource.RLIMIT_AS,
-                (_POSIX_MEM_LIMIT_BYTES, _POSIX_MEM_LIMIT_BYTES),
+                (mem_bytes, mem_bytes),
             )
         except (OSError, ValueError):
             pass

@@ -13,7 +13,6 @@ import pytest
 from mas.lab.benchmark.codecs.base import Codec
 from mas.lab.infra.datastore import DatastoreSpec
 from mas.runtime.registry import get_registry
-from mas.testkit.certify import known_findings
 from mas.testkit.contracts.codec import INVARIANTS, CodecConformance, CodecSubject, run_invariants, subject_for
 
 
@@ -433,12 +432,6 @@ def _subject(name: str) -> CodecSubject:
 
 REGISTERED = ["events_filesystem", "kg_neo4j", "otel_traces_filesystem", "otel_traces_otlp", "otel_traces_clickhouse"]
 
-# What a registered codec does that breaks an invariant: reported, not hidden.
-FINDINGS: dict[str, dict[str, str]] = {}
-for (_kind, _plugin, _inv), _why in known_findings().items():
-    if _kind == "codec":
-        FINDINGS.setdefault(_plugin.replace("-", "_"), {})[_inv] = _why
-
 
 def _registered() -> list[str]:
     return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "codec")
@@ -450,22 +443,8 @@ def test_every_registered_codec_is_covered() -> None:
 
 @pytest.mark.parametrize("name", sorted(REGISTERED))
 def test_registered_codec_holds(name: str) -> None:
-    known = FINDINGS.get(name, {})
     rows = run_invariants(_subject(name))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip") and i not in known] == []
-
-
-@pytest.mark.parametrize(
-    ("name", "inv_id"),
-    [
-        pytest.param(n, i, marks=pytest.mark.xfail(strict=True, reason=f"FINDING: {why}"))
-        for n, found in FINDINGS.items()
-        for i, why in found.items()
-    ],
-)
-def test_registered_codec_finding(name: str, inv_id: str) -> None:
-    (row,) = run_invariants(_subject(name), [inv_id])
-    assert row[2] == "ok", row[3]
+    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []
 
 
 def test_a_codec_with_no_store_to_run_on_is_checked_only_where_it_applies() -> None:

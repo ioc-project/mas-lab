@@ -115,8 +115,12 @@ def overlay_rel(lib_dir: Path, overlay: str | None) -> Path | None:
         candidate = folder / name
         if candidate.is_file():
             return candidate
-    skip = {".cache", "versions", "node_modules", ".git"}
-    matches = [path for path in lib_dir.rglob(name) if not skip.intersection(path.parts)]
+    skip = {".cache", "versions", "node_modules"}
+
+    def _hidden(path: Path) -> bool:
+        return any(p.startswith(".") for p in path.relative_to(lib_dir).parts)
+
+    matches = [path for path in lib_dir.rglob(name) if not skip.intersection(path.parts) and not _hidden(path)]
     return matches[0] if matches else None
 
 
@@ -206,9 +210,7 @@ def _standard_run_dir(lib_dir: Path, ref: DataSourceRef) -> Path | None:
             return None
         if not glob_ok:
             return None
-        return _newest_scenario_run(
-            root, scenario, item, glob_ok=True, experiment=ref.experiment
-        )
+        return _newest_scenario_run(root, scenario, item, glob_ok=True, experiment=ref.experiment)
 
     for root in local_roots:
         found = _match(root, glob_ok=True)

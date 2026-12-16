@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from typing import Any
 
@@ -12,6 +13,8 @@ from mas.lab.benchmark.execution.roles import AttemptRecord, RetryDecision, reje
 
 DEFAULT_MAX_ATTEMPTS = 3
 DEFAULT_BACKOFF_S = 2.0
+MAX_DELAY_S = 24 * 3600.0
+"""No wait is longer than a day, whatever the backoff or the endpoint's hint."""
 
 
 class NativeRetrier:
@@ -28,8 +31,13 @@ class NativeRetrier:
         if isinstance(attempts, bool) or not isinstance(attempts, int) or attempts < 1:
             raise ValueError("retry.max_attempts must be an integer >= 1 (total tries, the first included)")
         backoff = params.get("backoff_s", DEFAULT_BACKOFF_S)
-        if isinstance(backoff, bool) or not isinstance(backoff, (int, float)) or backoff < 0:
-            raise ValueError("retry.backoff_s must be a number >= 0")
+        if (
+            isinstance(backoff, bool)
+            or not isinstance(backoff, (int, float))
+            or not math.isfinite(backoff)
+            or backoff < 0
+        ):
+            raise ValueError("retry.backoff_s must be a finite number >= 0")
         self.max_attempts = attempts
         self.backoff_s = float(backoff)
 
@@ -43,8 +51,9 @@ class NativeRetrier:
             return RetryDecision(False, 0.0, "not retryable")
         if len(history) >= self.max_attempts:
             return RetryDecision(False, 0.0, f"{self.max_attempts} attempts spent")
-        delay = self.backoff_s * (2 ** (len(history) - 1))
+        delay = self.backoff_s * (2.0 ** min(len(history) - 1, 64))
         hinted = retry_after_seconds(last.error)
         if hinted is not None:
             delay = max(delay, hinted)
-        return RetryDecision(True, delay, "transient failure")
+        delay = delay if math.isfinite(delay) else MAX_DELAY_S
+        return RetryDecision(True, min(max(delay, 0.0), MAX_DELAY_S), "transient failure")

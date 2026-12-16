@@ -156,9 +156,14 @@ def default_base() -> str:
     return "HEAD~1"
 
 
+# Deleted paths count: removing a contract, a test or a library source can change what CI must run. A rename is
+# reported as the deletion of the old path and the addition of the new one (``--no-renames``).
+DIFF_ARGS = ("--name-only", "--no-renames", "--diff-filter=ACMRTD")
+
+
 def changed_files(base: str, head: str = "HEAD") -> list[str]:
     result = subprocess.run(
-        ["git", "diff", "--name-only", "--diff-filter=ACMRT", f"{base}...{head}"],
+        ["git", "diff", *DIFF_ARGS, f"{base}...{head}"],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
@@ -170,7 +175,7 @@ def changed_files(base: str, head: str = "HEAD") -> list[str]:
     files = {line.strip() for line in result.stdout.splitlines() if line.strip()}
     if head == "HEAD":
         extra = subprocess.run(
-            ["git", "diff", "--name-only", "--diff-filter=ACMRT", "--cached"],
+            ["git", "diff", *DIFF_ARGS, "--cached"],
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,

@@ -21,10 +21,14 @@ class OneFactorGenerator:
         vary = params.get("vary") or {}
         axis = vary.get("axis") if isinstance(vary, dict) else None
         values = (vary.get("values") or []) if isinstance(vary, dict) else []
-        if axis not in {"scenario", "item"} or not values:
+        if axis not in {"scenario", "item"} or not values or not isinstance(values, (list, tuple)):
             raise ValueError(
                 "design.mode is one_factor; design.vary must set axis (scenario|item) and a non-empty values list"
             )
+        for key in ("pin_scenarios", "pin_items"):
+            pinned = params.get(key)
+            if pinned is not None and not isinstance(pinned, (list, tuple)):
+                raise ValueError(f"design.{key} must be a list of ids, got {pinned!r}")
 
     def generate(self, ctx: DesignContext) -> list[PlannedRun]:
         vary = ctx.params["vary"]

@@ -29,6 +29,17 @@ properties:
       timeout:
         type: ["number", "null"]
         minimum: 0
+        default: null
+        description: >
+          Seconds one provider tool call may take. Past it the call is cancelled and answered with an
+          error result. Null or 0 means no limit. A tool's own `timeout_seconds` is advertised only, unless
+          `enforce_tool_timeouts` is true.
+      enforce_tool_timeouts:
+        type: boolean
+        default: false
+        description: >
+          When true, a local tool's own `timeout_seconds` (or `get_timeout_seconds()`) also bounds its call;
+          the smaller of it and `timeout` wins.
       tool_worker:
         type: string
         enum: [inline, thread]

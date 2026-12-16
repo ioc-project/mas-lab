@@ -234,15 +234,6 @@ class TestGoodConformance(ExecutorConformance):
     plugin_class = Good
 
 
-FINDINGS = {
-    "native": {
-        "EX-02": "a runner result whose content is None comes back with output None, not text",
-        "EX-12": "a runner that returns None (or anything but a mapping) makes attempt raise an AttributeError instead of giving an error result",  # noqa: E501
-        "EX-03": "a runner that raises an exception with no message (RuntimeError(), a bare assert) gives an error with no reason",  # noqa: E501
-    }
-}
-
-
 def _registered() -> list[str]:
     return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "executor")
 
@@ -250,20 +241,5 @@ def _registered() -> list[str]:
 @pytest.mark.parametrize("name", _registered())
 def test_registered_executor_holds(name: str) -> None:
     cls = get_registry().resolve_by_type("executor", name).load_class()
-    known = FINDINGS.get(name, {})
     rows = run_invariants(ExecutorSubject(cls, name))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip") and i not in known] == []
-
-
-@pytest.mark.parametrize(
-    ("name", "inv_id"),
-    [
-        pytest.param(n, i, marks=pytest.mark.xfail(strict=True, reason=f"FINDING: {why}"))
-        for n, found in FINDINGS.items()
-        for i, why in found.items()
-    ],
-)
-def test_registered_executor_finding(name: str, inv_id: str) -> None:
-    cls = get_registry().resolve_by_type("executor", name).load_class()
-    (row,) = run_invariants(ExecutorSubject(cls, name), [inv_id])
-    assert row[2] == "ok", row[3]
+    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []

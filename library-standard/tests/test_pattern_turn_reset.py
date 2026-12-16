@@ -23,3 +23,15 @@ def test_tree_of_thoughts_restarts_from_the_generate_phase_and_keeps_foreign_key
     assert q.dp_data["tot_phase"] == "GENERATE"
     assert q.dp_data["tot_pass"] == 0 and q.dp_data["best_score"] == 0.0
     assert q.dp_data["state_machine_child"] == "x"
+
+
+def test_plan_execute_plans_again_for_a_steer_from_idle() -> None:
+    from mas.runtime.kernel.config import KernelConfig
+    from mas.runtime.kernel.state import DpState
+    from mas.runtime.schema.ingress import OperatorSteerReceived
+
+    q = QProduct(dp=DpState.IDLE, dp_data={"phase": "SYNTH", "plan": [1], "executed_idx": 1})
+    event = OperatorSteerReceived(steer_id="s1", context_text="go via Lyon")
+    # Kills: a steer from idle that resumes the synthesis phase of the turn before, so it answers without planning.
+    PlanExecutePlugin().on_steer(q, event, config=KernelConfig(pattern_plugin_id="plan_execute", agent_id="a"))
+    assert q.dp_data["phase"] != "SYNTH" and q.dp_data["plan"] == []

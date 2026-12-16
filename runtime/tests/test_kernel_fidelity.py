@@ -1561,3 +1561,206 @@ def test_a_result_row_says_whether_it_is_an_answer_a_failure_or_a_refusal() -> N
     expected = ["answer", "failure", "failure", "refusal", "failure"]
     assert [r.outcome for r in run.events] == [r.outcome for r in restored.events] == expected
     assert restored.events[1].failure_class == "unavailable"
+
+
+# --- Abort answers every call, an unknown answer is reported, the stricter paused answer wins ---
+
+
+def _error_rows(kernel):
+    return [(r.tool_name, r.response_kind, r.placeholder) for r in kernel.run.events if r.response_kind == "ERROR"]
+
+
+def test_an_abort_answers_the_tool_call_it_interrupts_as_unknown_like_a_pause() -> None:
+    # Kills: an abort that leaves an in-flight tool call without a result row (an invalid transcript in traces and
+    # snapshots), or answers it as a normal result.
+    from mas.runtime.kernel.inflight import register_inflight
+    from mas.runtime.schema.ingress import LifecycleAbort
+
+    inst = RuntimeInstance.from_parts(engine=ScriptedEngine(), config=KernelConfig())
+    kernel = inst.kernel
+    cid = kernel.run.allocate_correlation_id()
+    register_inflight(kernel.q, cid, kind="TOOL", op="TOOL_CALL")
+    kernel.q.pending_tools_by_cid[cid] = ("slow_tool", {"n": 1})
+    kernel.q.call_slots[cid] = "call_1_0"
+    kernel.transition(LifecycleAbort())
+    (row,) = [r for r in kernel.run.events if r.correlation_id == cid]
+    assert (row.response_kind, row.tool_name, row.tool_arguments, row.call_id, row.placeholder) == (
+        "ERROR",
+        "slow_tool",
+        {"n": 1},
+        "call_1_0",
+        True,
+    )
+    assert "abort" in row.text and "unknown" in row.text
+    assert cid not in kernel.q.pending_tools_by_cid and kernel.q.outbound_waits == []
+
+
+@pytest.mark.parametrize("paused_first", [False, True])
+def test_an_abort_answers_a_call_held_for_a_human_answer(paused_first) -> None:
+    # Kills: the held call's TOOL_CALL row staying without a result row after an abort (with or without a pause
+    # before it, which keeps the hold).
+    _engine, inst = _held_tool()
+    kernel = inst.kernel
+    assert kernel.q.hitl_holds
+    if paused_first:
+        inst.pause()
+        assert not _error_rows(kernel)  # a pause keeps the hold: the call is still waiting for its answer
+    inst.abort()
+    assert _error_rows(kernel) == [("t", "ERROR", True)]
+    assert kernel.q.hitl_holds == {}
+    inst.abort()  # a second abort writes nothing more
+    assert len(_error_rows(kernel)) == 1
+
+
+def test_a_pause_then_an_abort_does_not_answer_an_interrupted_call_twice() -> None:
+    # Kills: the abort answering again a call the pause already answered.
+    from mas.runtime.kernel.inflight import register_inflight
+    from mas.runtime.schema.ingress import LifecycleAbort, LifecyclePause
+
+    inst = RuntimeInstance.from_parts(engine=ScriptedEngine(), config=KernelConfig())
+    kernel = inst.kernel
+    cid = kernel.run.allocate_correlation_id()
+    register_inflight(kernel.q, cid, kind="TOOL", op="TOOL_CALL")
+    kernel.q.pending_tools_by_cid[cid] = ("slow_tool", {})
+    kernel.transition(LifecyclePause())
+    kernel.transition(LifecycleAbort())
+    assert len([r for r in kernel.run.events if r.correlation_id == cid]) == 1
+
+
+@pytest.mark.parametrize("paused", [False, True])
+def test_an_answer_for_an_unknown_request_is_reported_and_changes_nothing(paused, caplog) -> None:
+    # Kills: a human answer for an id nobody asked about vanishing without a trace, running or paused.
+    _engine, inst = _held_tool()
+    kernel = inst.kernel
+    (rid,) = kernel.q.hitl_holds
+    if paused:
+        inst.pause()
+    before = (dict(kernel.q.hitl_holds), len(kernel.run.events), kernel.q.dp, kernel.q.gov_state)
+    with caplog.at_level("WARNING"):
+        _answer(inst, rid + 100)
+    assert any("unknown request" in m and str(rid + 100) in m for m in caplog.messages)
+    assert (dict(kernel.q.hitl_holds), len(kernel.run.events), kernel.q.dp, kernel.q.gov_state) == before
+
+
+@pytest.mark.parametrize("order", [("SKIP", "BLOCK"), ("BLOCK", "SKIP"), ("ALLOW", "SKIP")])
+def test_the_stricter_answer_given_while_paused_wins_block_over_skip_over_approval(order) -> None:
+    # Kills: SKIP then BLOCK keeping the skip (the turn went on after a refusal) or a skip undoing a block.
+    engine, inst = _held_tool()
+    (rid,) = inst.kernel.q.hitl_holds
+    inst.pause()
+    for name in order:
+        _answer(inst, rid, HitlResolveChoice[name])
+    kept = HitlResolve.model_validate(inst.kernel.q.hitl_holds[rid].deferred)
+    assert kept.resolution.value == max(order, key=lambda n: {"ALLOW": 0, "SKIP": 1, "BLOCK": 2}[n])
+    done = inst.resume()
+    assert engine.tool_runs == []
+    if "BLOCK" in order:
+        assert done.client_responses and "blocked" in done.client_responses[0].content
+
+
+class BlockFirstModelCall:
+    def __init__(self) -> None:
+        self.blocked = False
+
+    def evaluate_egress(self, intent, *, config):  # noqa: ARG002
+        if intent.op == "LLM_CALL" and not self.blocked:
+            self.blocked = True
+            return GovDecision.BLOCK, "no-model", "the model call is refused"
+        return GovDecision.ALLOW, "no-model", "ok"
+
+
+def test_a_block_on_the_model_call_ends_the_turn_with_a_recoverable_error_and_the_next_turn_runs() -> None:
+    # Kills: a blocked model call leaving the session stuck, or the block surfacing as a fatal error or a client
+    # response; the block is a boundary error (GOV_BLOCK, recoverable) and the ledger has no dangling row.
+    engine = ScriptedEngine()
+    inst = RuntimeInstance.from_parts(
+        engine=engine, config=KernelConfig(egress_governance_plugin=BlockFirstModelCall())
+    )
+    first = inst.run_user_text("one")
+    assert [(e.code, e.recoverable) for e in first.boundary_errors] == [("GOV_BLOCK", True)]
+    assert not first.client_responses and engine.llm_calls == 0
+    assert inst.kernel.q.dp == DpState.IDLE and inst.kernel.q.hitl_holds == {}
+    second = inst.run_user_text("two")
+    assert not second.boundary_errors
+    assert [r.content for r in second.client_responses] == ["answer-1"]
+
+
+def test_an_abort_answers_the_calls_queued_behind_a_held_call() -> None:
+    # Kills: the rest of a batch behind a held call (queued, never judged) ending the turn with no result row, so
+    # the transcript has tool calls nobody answered.
+    engine = BatchEngine(["held", "b", "c"])
+    inst = RuntimeInstance.from_parts(
+        engine=engine, config=KernelConfig(egress_governance_plugin=HoldTool("held"), parallel_tool_calls=True)
+    )
+    inst.run_user_text("go")
+    assert [t["tool_name"] for t in inst.kernel.q.queued_tools] == ["b", "c"]
+    inst.abort()
+    declared, results = _transcript(inst)
+    assert sorted(declared.values()) == ["b", "c", "held"]
+    assert sorted(n for n, _c in results) == sorted(declared.values())  # every declared call has a result row
+    assert inst.kernel.q.queued_tools == []
+
+
+def _inflight_kernel():
+    from mas.runtime.kernel.inflight import register_inflight
+
+    inst = RuntimeInstance.from_parts(engine=ScriptedEngine(), config=KernelConfig())
+    kernel = inst.kernel
+    cid = kernel.run.allocate_correlation_id()
+    register_inflight(kernel.q, cid, kind="TOOL", op="TOOL_CALL")
+    kernel.q.pending_tools_by_cid[cid] = ("slow_tool", {"n": 1})
+    kernel.q.call_slots[cid] = "call_1_0"
+    return kernel, cid
+
+
+def test_abandoning_a_turn_answers_its_in_flight_call_and_drops_the_late_result() -> None:
+    # Kills: abandon_turn closing the turn with a tool call that has no result row (an invalid transcript), and a
+    # late engine result then being appended as a second row.
+    kernel, cid = _inflight_kernel()
+    kernel.abandon_turn()
+    (row,) = [r for r in kernel.run.events if r.correlation_id == cid]
+    assert (row.response_kind, row.tool_name, row.call_id, row.placeholder) == ("ERROR", "slow_tool", "call_1_0", True)
+    assert "unknown" in row.text and kernel.q.outbound_waits == [] and cid not in kernel.q.pending_tools_by_cid
+    kernel.transition(_ret_for(cid))
+    assert len([r for r in kernel.run.events if r.correlation_id == cid]) == 1
+
+
+def _ret_for(cid: int):
+    from mas.runtime.schema.ingress import EngineIoReturn
+
+    return EngineIoReturn(correlation_id=cid, response_kind="TOOL_RESULT", next_step="LLM_CALL", text="late")
+
+
+def test_abandoning_a_turn_does_not_change_a_frozen_snapshot() -> None:
+    # Kills: abandon_turn ending the turn on the very state a snapshot froze (copy-on-write was skipped).
+    kernel, cid = _inflight_kernel()
+    frozen = kernel.freeze_cow()
+    before_waits = len(frozen.q.outbound_waits)
+    kernel.abandon_turn()
+    assert len(frozen.q.outbound_waits) == before_waits == 1
+    assert not any(r.correlation_id == cid for r in frozen.run.events)
+    kernel.restore(json.loads(json.dumps(kernel.snapshot())))
+    assert [r for r in kernel.run.events if r.correlation_id == cid and r.response_kind == "ERROR"]
+
+
+def test_abandoning_a_turn_keeps_a_hold_and_the_calls_queued_behind_it() -> None:
+    # The human answer survives the abandoned turn, and so does the rest of its batch: they run after it.
+    engine = BatchEngine(["held", "b", "c"])
+    inst = RuntimeInstance.from_parts(
+        engine=engine, config=KernelConfig(egress_governance_plugin=HoldTool("held"), parallel_tool_calls=True)
+    )
+    inst.run_user_text("go")
+    inst.kernel.abandon_turn()
+    assert inst.kernel.q.hitl_holds and [t["tool_name"] for t in inst.kernel.q.queued_tools] == ["b", "c"]
+
+
+def test_a_duplicate_answer_to_a_resolved_request_is_info_not_a_warning(caplog) -> None:
+    # Kills: a human double-click or a late answer logged as a WARNING like an id nobody ever issued.
+    _engine, inst = _held_tool()
+    (rid,) = inst.kernel.q.hitl_holds
+    _answer(inst, rid)  # resolves it
+    caplog.set_level("INFO")
+    caplog.clear()
+    _answer(inst, rid)
+    records = [r for r in caplog.records if str(rid) in r.getMessage() and "HITL" in r.getMessage()]
+    assert records and all(r.levelname == "INFO" for r in records)

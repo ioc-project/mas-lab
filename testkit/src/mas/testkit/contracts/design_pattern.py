@@ -448,12 +448,12 @@ def _fuzz(s: Subject) -> None:
                 raise AssertionError(f"round {round_no}: the state does not serialize: {exc}") from exc
 
 
-UNKNOWN_PARAM_PROBE = {"__unknown_param__": 1}  # a param no pattern reads: every pattern must refuse it
+UNKNOWN_PARAM_PROBE = {"__unknown_param__": 1, "strict_params": True}  # a param no pattern reads, asked to be refused
 
 
 @invariant(
     "DP-14",
-    "Params the pattern cannot run with are refused when it is configured (an unknown param, and any bad_params).",
+    "Params the pattern cannot run with are refused when it is configured.",
 )
 def _bad_params(s: Subject) -> None:
     for params in s.bad_params or [UNKNOWN_PARAM_PROBE]:

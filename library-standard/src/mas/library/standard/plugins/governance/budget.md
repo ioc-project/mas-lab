@@ -14,7 +14,8 @@
 | **Manifest keys** | Control `spec.governance` |
 
 Stops a run once it has made `max_llm_calls` LLM calls or `max_tool_calls` tool
-calls. The kernel counts every call that runs (the `accounting` map, kept in a
+calls, has used `max_tokens` tokens or `max_cost_usd` dollars, or has run
+`max_session_s` seconds. The kernel counts every call that runs (the `accounting` map, kept in a
 checkpoint); the plugin holds no count of its own and only compares. A field left
 unset has no limit. A call another plugin blocked, or one a human has not yet
 approved, is not counted. A MODIFY call runs, so it is counted. A call judged
@@ -27,7 +28,47 @@ them.
 |---|---|---|---|
 | `max_llm_calls` | integer ≥ 0 | unset | Maximum LLM calls in a run. |
 | `max_tool_calls` | integer ≥ 0 | unset | Maximum tool calls in a run. |
+| `max_tokens` | integer ≥ 0 | unset | Maximum total tokens (prompt plus completion) the model calls of the run used. |
+| `max_cost_usd` | number ≥ 0 | unset | Maximum cost in US dollars of the model calls of the run. |
+| `max_session_s` | number ≥ 0 | unset | Maximum wall-clock seconds of the session. |
 | `on_exceeded` | `terminate` \| `respond` | `terminate` | What the run does at the ceiling (below). |
+
+### Tokens and cost
+
+The kernel adds up the `usage` each accepted model reply reports (`prompt_tokens`,
+`completion_tokens`, `total_tokens`; a missing total is the sum of the other two) in
+the same accounting map as the call counts, so it survives a checkpoint. The
+plugin compares at the next LLM call: the call that crosses the limit completes,
+every later LLM call is refused with `budget exceeded: N of M tokens used`
+(`budget exceeded: $S of $M used` for cost). The reason holds only counts and
+amounts, never an argument, a prompt or a reply. Tool calls are not refused by a
+token or cost limit; they are what the next LLM call would follow.
+
+- A reply with no usage (some providers, a scripted engine) adds nothing, so a token
+  limit cannot see it.
+- Tokens are what the model calls the engine made reported. A call the engine makes
+  itself outside the reply path (the history summarizer) is counted as a call, but
+  its tokens are not added.
+- A reply answered from the LLM cache carries the usage of the call that was cached, and
+  adds it, as it counts as a call.
+- Cost needs a price. It is taken from the model catalog's pricing, or the infra
+  `models.generation.pricing` override (see [infra manifests](../../../../../../../docs/manifests/infra.md)),
+  and counts cached input at the cached rate. A model with no known price adds no
+  cost, and once such a call has run a `max_cost_usd` limit cannot be checked: the
+  next LLM call is refused with `budget cannot check max_cost_usd: N LLM calls had no
+  known price`, instead of passing without a check. Without a `max_cost_usd`, an
+  unpriced call is no problem.
+
+### Session time
+
+`max_session_s` counts from the moment the plugin is built, which is when the
+session's governance is built (a MAS builds every agent's governance at its start).
+It is read at each LLM or tool call: a call already in flight is not interrupted
+(use `proxy.timeout`, a tool's `timeout_seconds` or `engine.timeout` for that), and
+every later LLM or tool call is refused with the reason
+`session-limit:time: the session reached its time limit of N s`, which ends the run
+with `TERMINATE`. A run restored from a checkpoint starts a new clock. With `respond`,
+the client is answered `Budget exceeded: session time limit reached.` instead.
 
 `on_exceeded: terminate` ends the run with the reason `budget exceeded: N of M LLM
 calls used` (or `tool calls`). `on_exceeded: respond` is what Agent `spec.budget`

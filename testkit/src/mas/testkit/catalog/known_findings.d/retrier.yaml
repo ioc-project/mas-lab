@@ -1,2 +1,0 @@
-- {kind: retrier, plugin: native, invariant: RT-02, reason: "a retry-after hint in the error text, however large, becomes the wait: one hostile or broken endpoint sleeps the run for years"}
-- {kind: retrier, plugin: native, invariant: RT-10, reason: "backoff_s accepts nan and infinity, so a decision can carry a nan or infinite wait"}

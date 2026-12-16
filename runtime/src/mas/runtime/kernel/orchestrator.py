@@ -7,10 +7,11 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.dp_step import step_design_pattern
-from mas.runtime.kernel.hitl_step import apply_hitl_resolve
+from mas.runtime.kernel.hitl_step import apply_hitl_resolve, log_unanswerable_hitl
 from mas.runtime.kernel.ingress_step import stop_if_passed
 from mas.runtime.kernel.state import (
     DpState,
@@ -32,6 +33,7 @@ from mas.runtime.schema.ingress import (
     HitlApprove,
     HitlResolve,
     IngressSymbol,
+    LifecycleAbort,
     LifecyclePause,
     LifecycleResume,
     OperatorSteerReceived,
@@ -45,10 +47,23 @@ INTERRUPTED_BY_PAUSE = (
     "This call was interrupted by a pause. It may have executed; its outcome is unknown. "
     "Do not repeat it unless you have checked that it did not run."
 )
+INTERRUPTED_BY_ABORT = (
+    "This call was interrupted by an abort. It may have executed; its outcome is unknown. "
+    "Do not repeat it unless you have checked that it did not run."
+)
+INTERRUPTED_BY_ABANDON = (
+    "This call was interrupted because the turn ran out of steps. It may have executed; its outcome is unknown. "
+    "Do not repeat it unless you have checked that it did not run."
+)
+NOT_RUN_BY_INTERRUPTION = "This call did not run: the turn was interrupted before it was started."
 
 
-def _approves(answer: HitlResolve) -> bool:
-    return answer.resolution in {HitlResolveChoice.ALLOW, HitlResolveChoice.SCHEDULE}
+def _strictness(answer: HitlResolve) -> int:
+    """How much an answer refuses: an approval 0, a skip 1 (the call does not run, the turn goes on), the others 2
+    (a block ends the turn, a terminate stops the session)."""
+    if answer.resolution in {HitlResolveChoice.ALLOW, HitlResolveChoice.SCHEDULE}:
+        return 0
+    return 1 if answer.resolution == HitlResolveChoice.SKIP else 2
 
 
 # Upper bound on evaluate_next iterations per transition to prevent runaway loops.
@@ -82,6 +97,74 @@ class RuntimeKernel:
     def __post_init__(self) -> None:
         if self.plugin is None:
             self.plugin = _load_design_pattern_plugin(self.config.pattern_plugin_id)
+        if (validate := getattr(self.plugin, "validate_params", None)) is not None:  # optional on a plugin
+            validate(self.config)  # a pattern that cannot run with its params is refused here, not mid-turn
+
+    def abandon_turn(self) -> None:
+        """The driver gave up on the turn (its dispatch ceiling ran out): nothing of it stays open, human answers do.
+
+        Every call it leaves unanswered gets an error row in the ledger, as an abort does, and a late result of
+        one is dropped. Copy-on-write like a step: a snapshot that froze the state is not changed.
+        """
+        from mas.runtime.session.cow import writable
+
+        self.q = writable(self.q)
+        self.run = writable(self.run)
+        parked = {int(h.ingress_return.get("correlation_id", 0)) for h in self.q.hitl_holds.values() if h.is_ingress}
+        cancelled = [
+            w.correlation_id for w in self.q.outbound_waits if w.kind == "TOOL" and w.correlation_id not in parked
+        ]
+        calls, slots, queued = dict(self.q.pending_tools_by_cid), dict(self.q.call_slots), list(self.q.queued_tools)
+        end_turn(self.q, keep_holds=True)
+        self._answer_interrupted(cancelled, {}, calls, slots, queued, INTERRUPTED_BY_ABANDON)
+
+    def _answer_interrupted(
+        self,
+        cancelled: list[int],
+        held: dict[int, Any],
+        calls: dict[int, tuple[str, dict]],
+        slots: dict[int, str],
+        queued: list[dict],
+        text: str,
+    ) -> None:
+        """Give every call a pause, an abort or an abandoned turn interrupted its answer in the ledger.
+
+        A call without a result row makes the next model prompt invalid. The answer is an error row that says the
+        outcome is unknown, never a normal result; if the real result arrives later it is dropped (see
+        ``apply_engine_io_return``). The calls queued behind them never started: their row says so. Calls
+        already answered are skipped, so a pause followed by an abort answers nothing twice.
+        """
+        answered = {r.correlation_id for r in self.run.events if r.response_kind in {"ERROR", "TOOL_RESULT"}}
+        for cid in [*cancelled, *(c for c in held if c not in cancelled)]:
+            if cid in answered:
+                continue
+            name, args = calls.get(cid, ("", {}))
+            call_id = slots.get(cid, "")
+            if cid in held:
+                name, args, call_id = held[cid].tool_name, held[cid].tool_arguments, held[cid].call_id
+            self.run.append_placeholder(
+                cid=cid,
+                text=text,
+                tool_name=name,
+                tool_arguments=args,
+                call_id=call_id,
+                response_kind="ERROR",
+            )
+            self.q.pending_tools_by_cid.pop(cid, None)
+            self.q.call_slots.pop(cid, None)
+        if self.q.queued_tools:
+            return  # still queued behind a kept hold: they run, or are answered, later
+        declared = {r.call_id for r in self.run.events if r.call_id and r.response_kind in {"ERROR", "TOOL_RESULT"}}
+        for item in queued:
+            if str(item.get("call_id") or "") in declared:
+                continue
+            self.run.append_placeholder(
+                text=NOT_RUN_BY_INTERRUPTION,
+                tool_name=str(item.get("tool_name") or ""),
+                tool_arguments=dict(item.get("tool_arguments") or {}),
+                call_id=str(item.get("call_id") or ""),
+                response_kind="ERROR",
+            )
 
     def _restore(self, saved: tuple[QProduct, tuple[int, int]] | None) -> None:
         """Put the state and the ledger back to the snapshot a ``transition`` took when it began."""
@@ -142,33 +225,35 @@ class RuntimeKernel:
 
         egress: list[EgressSymbol] = []
         pausing = isinstance(event, LifecyclePause) and self.q.ctrl == LifecycleState.RUNNING
+        aborting = isinstance(event, LifecycleAbort) and self.q.ctrl != LifecycleState.STOPPED
         # A result parked in an ingress hold is answered already (its hold releases it); the others are cancelled.
+        # An abort drops the holds, so it answers the parked results and the calls held before they ran as well.
         parked = {int(h.ingress_return.get("correlation_id", 0)) for h in self.q.hitl_holds.values() if h.is_ingress}
         cancelled = (
             [w.correlation_id for w in self.q.outbound_waits if w.kind == "TOOL" and w.correlation_id not in parked]
             if pausing
+            else [w.correlation_id for w in self.q.outbound_waits if w.kind == "TOOL"]
+            if aborting
             else []
         )
         calls = dict(self.q.pending_tools_by_cid)
         slots = dict(self.q.call_slots)
+        held = (
+            {h.request_id: h for h in self.q.hitl_holds.values() if not h.is_ingress and h.tool_name}
+            if aborting
+            else {}
+        )
+        queued = list(self.q.queued_tools)
         egress.extend(step_lifecycle(self.q, event))
-        if pausing and self.q.ctrl == LifecycleState.PAUSED:
-            # A pause does not stop a tool that is already running, so the outcome of a call it interrupted is
-            # unknown. The call still gets an answer in the ledger (a tool call without a result makes the next
-            # model prompt invalid): an error row that says so, never a normal result. If the real result
-            # arrives later it is dropped (see ``apply_engine_io_return``).
-            for cid in cancelled:
-                name, args = calls.get(cid, ("", {}))
-                self.run.append_placeholder(
-                    cid=cid,
-                    text=INTERRUPTED_BY_PAUSE,
-                    tool_name=name,
-                    tool_arguments=args,
-                    call_id=slots.get(cid, ""),
-                    response_kind="ERROR",
-                )
-                self.q.pending_tools_by_cid.pop(cid, None)
-                self.q.call_slots.pop(cid, None)
+        if (pausing and self.q.ctrl == LifecycleState.PAUSED) or (aborting and self.q.ctrl == LifecycleState.STOPPED):
+            # A pause or an abort does not stop a tool that is already running, so the outcome of a call it
+            # interrupted is unknown. The call still gets an answer in the ledger (a tool call without a result
+            # makes the next model prompt invalid): an error row that says so, never a normal result. If the real
+            # result arrives later it is dropped (see ``apply_engine_io_return``). A call held for a human answer
+            # survives a pause (its hold is kept) but not an abort, which answers it the same way.
+            self._answer_interrupted(
+                cancelled, held, calls, slots, queued, INTERRUPTED_BY_PAUSE if pausing else INTERRUPTED_BY_ABORT
+            )
 
         if self.q.ctrl != LifecycleState.RUNNING:
             # Paused or stopped: only lifecycle events move the kernel. Pause cancelled every wait but
@@ -239,12 +324,14 @@ class RuntimeKernel:
         answer = self._as_resolve(event)
         hold = self.q.hitl_holds.get(answer.request_id) if answer is not None else None
         if hold is None:
+            if answer is not None:
+                log_unanswerable_hitl(self.run, answer.request_id, "while paused")
             return
         if hold.deferred:
-            # One answer per hold, as when running. A deny always beats an allow, in either order, so a
-            # refusal given during the pause cannot be undone by a later approval.
+            # One answer per hold, as when running. The stricter answer wins, in either order (block over skip
+            # over approval), so a refusal given during the pause cannot be undone by a later, milder answer.
             kept = HitlResolve.model_validate(hold.deferred)
-            if _approves(kept) and not _approves(answer):
+            if _strictness(answer) > _strictness(kept):
                 hold.deferred = answer.model_dump(mode="json")
                 return
             logger.warning(

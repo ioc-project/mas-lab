@@ -1,2 +1,0 @@
-- {kind: scenario_generator, plugin: coupled, invariant: SG-07, reason: "a malformed design (wrong types) passes validate_params and fails in generate with a TypeError, not a ValueError"}
-- {kind: scenario_generator, plugin: one_factor, invariant: SG-07, reason: "a malformed design (wrong types) passes validate_params and fails in generate with a TypeError, not a ValueError"}

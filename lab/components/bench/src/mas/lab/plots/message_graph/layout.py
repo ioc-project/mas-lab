@@ -1,13 +1,23 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
 
+"""SVG geometry helpers."""
+
 from __future__ import annotations
 
-"""SVG geometry helpers."""
+from mas.lab.plots.message_graph.constants import (
+    _BOX_H,
+    _BOX_W,
+    _LANE_STEP,
+    _MARGIN_LEFT,
+    _MARGIN_TOP,
+    _SLOT_W,
+)
 
 # ---------------------------------------------------------------------------
 # SVG geometry helpers
 # ---------------------------------------------------------------------------
+
 
 def _lane_y(agent_idx_map: dict[str, int], agent_id: str) -> float:
     return _MARGIN_TOP + (agent_idx_map.get(agent_id, 0) + 0.5) * _LANE_STEP
@@ -46,4 +56,3 @@ def _nice_time_interval(span: float, max_ticks: int = 10) -> float:
         if c >= raw:
             return c
     return candidates[-1]
-

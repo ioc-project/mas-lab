@@ -11,6 +11,7 @@ from typing import Any
 from mas.ctl.workspace.config import WorkspaceConfig, _find_workspace_file
 from mas.runtime import hostenv
 from mas.runtime.constants import WORKSPACE_CONFIG_FILENAME
+from mas.runtime.workspace_config import find_project_root
 
 _CONFIG_FILE = WORKSPACE_CONFIG_FILENAME
 
@@ -35,11 +36,7 @@ _find_config = _find_workspace_file
 
 def find_workspace_root(start: Path | None = None) -> Path | None:
     """Find workspace root by walking up to ``config.yaml``."""
-    current = (start or Path.cwd()).resolve()
-    for directory in [current, *current.parents]:
-        if (directory / _CONFIG_FILE).is_file():
-            return directory
-    return None
+    return find_project_root(start)
 
 
 def project_workspace_root(start: Path | None = None) -> Path | None:
@@ -47,7 +44,7 @@ def project_workspace_root(start: Path | None = None) -> Path | None:
 
     ``MAS_WORKSPACE_ROOT`` / ``mas-lab serve --workspace`` wins even when
     that folder has no ``config.yaml``. Otherwise walk from *start* (cwd)
-    for a project ``config.yaml``, stopping at ``.git``. User
+    for a project ``config.yaml``, stopping at your home directory. User
     ``$XDG_CONFIG_HOME/mas/config.yaml`` is not a project pin — it must
     not shrink or flood the catalog.
     """
@@ -55,13 +52,7 @@ def project_workspace_root(start: Path | None = None) -> Path | None:
     if env:
         path = Path(env).expanduser().resolve()
         return path if path.is_dir() else None
-    current = (start or Path.cwd()).resolve()
-    for directory in [current, *current.parents]:
-        if (directory / _CONFIG_FILE).is_file():
-            return directory
-        if (directory / ".git").exists():
-            break
-    return None
+    return find_project_root(start)
 
 
 __all__ = [

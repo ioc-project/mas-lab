@@ -343,3 +343,61 @@ async def test_a_turn_has_one_termination_and_sends_nothing_after_it() -> None:
         )
     finally:
         _TURN.reset(token)
+
+
+def test_a_restricted_entry_refuses_an_address_of_the_view_it_was_not_given() -> None:
+    # Kills: `peers` / `groups` limiting what the tools list but not what a call may name.
+    view = AddressView(("alpha", "beta"), {"team": ("alpha", "beta")})
+    send = Send(params={"peers": ["alpha"]})
+    send.select(view)
+    assert isinstance(send.resolve("send", {"to": "alpha", "message": "m"}), Call)
+    assert isinstance(send.resolve("send", {"to": "team", "message": "m"}), Call)
+    assert send.resolve("send", {"to": "beta", "message": "m"}).startswith("[send]")
+    delegate = DelegateTo(params={"groups": []})
+    delegate.tools(view, {})
+    assert delegate.resolve("delegate_to_team", {"task": "t"}).startswith("[send]")
+    assert isinstance(delegate.resolve("delegate_to_beta", {"task": "t"}), Call)
+
+
+def test_a_restricted_entry_still_refuses_when_nothing_matches_and_before_it_saw_a_view() -> None:
+    # Kills: a restriction that only holds after tools(): the fallback is explicit, a closed list stays closed.
+    view = AddressView(("alpha", "beta"), {"team": ("alpha", "beta")})
+    closed = Send(params={"peers": [], "groups": []})
+    closed.select(view)
+    for target in ("alpha", "beta", "team"):
+        assert str(closed.resolve("send", {"to": target, "message": "m"})).startswith("[send]")
+    assert str(closed.resolve("send", {"to": "ghost", "message": "m"})).startswith("[send]")  # not in the view at all
+    # before any view: an address is judged by peers OR groups, whichever lets it through (the documented fallback)
+    fresh = Send(params={"peers": ["alpha"], "groups": []})
+    assert isinstance(fresh.resolve("send", {"to": "alpha", "message": "m"}), Call)
+    assert str(fresh.resolve("send", {"to": "beta", "message": "m"})).startswith("[send]")
+    wide = Send()
+    assert isinstance(wide.resolve("send", {"to": "anything", "message": "m"}), Call)
+    # a name that is a peer in the view is judged by peers only, even if a group pattern would let it through
+    both = Send(params={"peers": ["alpha"], "groups": ["*"]})
+    both.select(view)
+    assert str(both.resolve("send", {"to": "beta", "message": "m"})).startswith("[send]")
+    assert isinstance(both.resolve("send", {"to": "team", "message": "m"}), Call)
+
+
+def test_resolve_before_tools_honours_end_and_after_an_undeclared_tools_call_ignores_it() -> None:
+    # Kills: the unknown state treated as "undeclared" (end silently dropped) or the reverse after tools()
+    send = Send()
+    assert send._end_declared is None
+    assert (
+        send.resolve("send", {"message": "m", "intent": "inform", "end": True}).ends is True
+    )  # not known yet: honoured
+    send.tools(AddressView(("alpha",), {}), {"spec": {}})  # no turn_end: no `end` option
+    assert send._end_declared is False
+    assert send.resolve("send", {"message": "m", "intent": "inform", "end": True}).ends is False
+    send.tools(AddressView(("alpha",), {}), {"spec": {"turn_end": {}}})
+    assert send._end_declared is True
+    assert send.resolve("send", {"message": "m", "intent": "inform", "end": True}).ends is True
+
+
+def test_end_is_ignored_when_the_tool_does_not_declare_it() -> None:
+    view = AddressView(("alpha",), {})
+    send = Send()
+    (tool,) = send.tools(view, {"spec": {}})  # no turn_end: no `end` option
+    assert "end" not in tool["parameters"]["properties"]
+    assert send.resolve("send", {"message": "m", "end": True}) == send.resolve("send", {"message": "m"})

@@ -72,6 +72,10 @@ def commit_engine_io_return(
     late = bool(run.events) and event.correlation_id < run.events[-1].correlation_id
     run_append = run.append_inflight if inflight or late else run.append
     row = from_engine_return(event)
+    if event.usage:
+        from mas.runtime.state.accounting import record_usage
+
+        record_usage(config, event.usage, event.pricing, cid=event.correlation_id)
     called = q.pending_tools_by_cid.get(event.correlation_id)
     if called is None and q.pending_tool_name and event.correlation_id == q.pending_engine_correlation_id:
         called = (q.pending_tool_name, q.pending_tool_args)  # the single call just sent (a batch has its own map)

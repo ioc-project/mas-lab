@@ -14,7 +14,6 @@ import pytest
 from mas.library.skills.plugins import sk_shell
 from mas.library.skills.plugins.sk_shell import RunSkillScriptPlugin
 from mas.runtime.registry import get_registry
-from mas.testkit.certify import known_findings
 from mas.testkit.contracts import skill_world as w
 from mas.testkit.contracts.skill_shell import INVARIANTS, SkillShellConformance, SkillShellSubject, run_invariants
 from sandbox import ScriptResult, run_script
@@ -61,6 +60,16 @@ class Good(RunSkillScriptPlugin):
             return super().on_execute_tool(tool_name, arguments, **kwargs)
         except (OSError, ValueError) as exc:
             return {"error": f"Cannot run the script: {type(exc).__name__}"}
+
+
+class Crashes(Good):
+    """A name the file system cannot take is raised, not answered."""
+
+    def on_execute_tool(self, tool_name: str, arguments: dict[str, Any], **kwargs: Any) -> Any:
+        for value in arguments.values():
+            if isinstance(value, str) and ("\x00" in value or len(value) > 255):
+                raise ValueError("bad name")
+        return super().on_execute_tool(tool_name, arguments, **kwargs)
 
 
 class Offers(Good):
@@ -182,7 +191,7 @@ MUTANTS = [
     (Offers, "KS-01"),
     (Inverted, "KS-02"),
     (Unconfined, "KS-03"),
-    (RunSkillScriptPlugin, "KS-04"),
+    (Crashes, "KS-04"),
     (LeaksHost, "KS-05"),
     (SharedState, "KS-06"),
     (Immortal, "KS-07"),
@@ -235,17 +244,10 @@ def _registered() -> list[str]:
 
 # A finding: run_skill_script lets the file system's own error out when the model names a script of 255 bytes or
 # more (OSError) or with a NUL (ValueError), instead of answering with an error value; a NUL in the session id does too.
-FINDINGS: dict[tuple[str, str], str] = {
-    (p, i): reason for (k, p, i), reason in known_findings().items() if k == "skill_shell"
-}
-
-
 def _params():
     for name in _registered():
         for inv_id in INVARIANTS:
-            reason = FINDINGS.get((name, inv_id))
-            mark = [pytest.mark.xfail(strict=True, reason=reason)] if reason else []
-            yield pytest.param(name, inv_id, marks=mark, id=f"{name}-{inv_id}")
+            yield pytest.param(name, inv_id, id=f"{name}-{inv_id}")
 
 
 @pytest.mark.parametrize(("name", "inv_id"), list(_params()))

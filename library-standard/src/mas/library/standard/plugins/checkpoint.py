@@ -16,6 +16,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
 
+from mas.library.standard.lib.atomic_write import write_text_atomic
+
+_write_atomic = write_text_atomic  # the shared helper, under the name this module has always used
+
 
 @dataclass
 class JsonCheckpointStore:
@@ -48,7 +52,7 @@ class JsonCheckpointStore:
             }
         if self.payload_validator is not None:
             self.payload_validator(payload)
-        path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        _write_atomic(path, json.dumps(payload, indent=2))
         return path
 
     def load(self, path: Path) -> dict:

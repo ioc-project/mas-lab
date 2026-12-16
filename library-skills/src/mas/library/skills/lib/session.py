@@ -43,6 +43,9 @@ class ActivatedSkill:
     name: str = ""
     turn: int = 0  # conversation turn index when activated (informational)
     notices: int = 0  # how many times re-activation was attempted (for telemetry)
+    # The skill's ``allowed-tools`` list as it was when the skill was activated (empty = the skill names none).
+    # The governance plugin ``gov_skill_allowed_tools`` reads it from the session map, so it needs no registry.
+    allowed_tools: tuple[str, ...] = ()
 
 
 @dataclass(eq=False)
@@ -69,10 +72,10 @@ class SkillSessionState(PluginState, Stateful):
     # Mutation
     # ------------------------------------------------------------------
 
-    def mark_activated(self, name: str, turn: int = 0) -> ActivatedSkill:
+    def mark_activated(self, name: str, turn: int = 0, allowed_tools: tuple[str, ...] = ()) -> ActivatedSkill:
         """Record *name* as activated.  Idempotent — returns existing record on repeat."""
         if name not in self.activated:
-            self.activated[name] = ActivatedSkill(name=name, turn=turn)
+            self.activated[name] = ActivatedSkill(name=name, turn=turn, allowed_tools=tuple(allowed_tools or ()))
         return self.activated[name]
 
     def note_reactivation_attempt(self, name: str) -> None:

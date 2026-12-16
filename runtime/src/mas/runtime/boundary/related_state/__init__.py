@@ -4,8 +4,8 @@
 
 Coding harnesses treat the execute filesystem as state. Putting file
 bytes in ``QProduct`` would grow the kernel without bound. This plugin
-stores a *fingerprint and locator* on the snapshot; an adapter (git,
-copy, overlayfs, …) owns the bytes.
+stores a *fingerprint and locator* on the snapshot; an adapter (copy,
+overlayfs, …) owns the bytes.
 """
 
 from __future__ import annotations
@@ -82,7 +82,9 @@ def coerce_refs(raw: list[Any] | None) -> list[RelatedStateRef]:
     return refs
 
 
-def restore_all(plugins: list[RelatedStatePlugin] | None, session_id: str, refs: list[RelatedStateRef] | list[Any] | None) -> None:
+def restore_all(
+    plugins: list[RelatedStatePlugin] | None, session_id: str, refs: list[RelatedStateRef] | list[Any] | None
+) -> None:
     by_name = {p.name: p for p in plugins or []}
     for ref in coerce_refs(list(refs or [])):
         plugin = by_name.get(ref.plugin)

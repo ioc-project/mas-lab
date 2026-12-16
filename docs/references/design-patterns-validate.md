@@ -79,7 +79,7 @@ exported trace name an invariant by its id.
 | DP-11 | A turn starts clean: a user input or a steer from idle clears the turn scope, and turn two asks as turn one did. | Turn-scoped fields are dirtied and a user input or steer starts a turn; turn two must ask what turn one asked, unless the pattern says its run spans turns (`RUN_SPANS_TURNS = True`: a protocol run, which a second task waits for). |
 | DP-12 | A return nobody waits for (stale, duplicate or unknown id) is ignored: no egress and no change. | A return with an unknown id at idle. |
 | DP-13 | Inputs in any order never make the pattern raise or leave a state that cannot be checkpointed. | Seeded random sequences of 12 inputs, 8 rounds. |
-| DP-14 | Params the pattern cannot run with are refused when it is configured (when bad_params are given). | Only with `bad_params`: each must be refused when the kernel is configured. |
+| DP-14 | Params the pattern cannot run with are refused when it is configured (an unknown param under `strict_params`, and any `bad_params`). | An unknown param with `strict_params: true` must be refused when the kernel is configured, and so must each of `bad_params`. Without `strict_params`, `react` and `single_pass` log a warning once and ignore an unknown param. |
 | DP-15 | A pattern ends its turn however the model and the provider behave: under the dispatch ceiling, no hang and no loop. | Hostile scenarios under a dispatch ceiling of 60 and a 60 s watchdog: a model that always asks for a tool, a provider that never recovers, random replies. |
 | DP-16 | A reply that is empty, huge, malformed or out of phase never makes the pattern raise or leaves it without an outcome. | The same hostile scenarios: no `PLUGIN_ERROR`, and every feed ends in an outcome or idle. |
 | DP-17 | A fresh pattern restored from a checkpoint taken after any step carries on exactly as the uninterrupted run does. | After each step k of three scenarios a fresh pattern is restored from the JSON checkpoint; the run must end as the uninterrupted one. |
@@ -106,15 +106,12 @@ Time is the one input a pattern may read besides the event, and only through an 
 it. `state_machine` reads time for its `elapsed` signal this way, and shares its clock with every child pattern and region.
 
 Every invariant has a deliberately broken pattern in `testkit/tests/test_design_pattern_kit_catches.py` that turns it red
-(DP-14 and DP-23 are checked with the hook they need; DP-33 to DP-35 check the kernel under the pattern, so their
-mutants are broken kernels). Every registered pattern passes all of them but DP-16, DP-17 and DP-24, which the kernel
-breaks for every pattern until it is fixed, DP-33 (an abort leaves the calls it interrupts without a result row) and
-DP-35 (a block given after a skip while paused does not replace it), as do state tables that compose (a child pattern,
-a nested state machine, parallel regions, a signal).
+(DP-14 and DP-23 are checked with the hook they need), and every registered pattern passes all of them, as do state
+tables that compose (a child pattern, a nested state machine, parallel regions, a signal).
 
-## The model, and the specification
+## The reference schedule
 
-`mas.testkit.contracts.dp_model` is the design pattern machine as a model: the scheduler's phases and edges, what one
+`mas.testkit.contracts.dp_model` describes the design pattern machine: the scheduler's phases and edges, what one
 step may do to the phase for each kind of input, and what a pattern asks for after a model reply (`react`: a tool call
 asks for a tool call, a delegation for a memory or transport call when enabled, a model call for another, a stop for
 nothing and ends the turn; `single_pass`: nothing, whatever the reply says; `cot`: like `react`, except that a stop

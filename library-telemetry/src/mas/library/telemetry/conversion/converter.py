@@ -222,6 +222,7 @@ class MasOtelConverter:
         self._run_id: str = ""
         self._session_uuid: str = str(session_uuid or uuid.uuid4())
         self._session_uuid_pinned: bool = bool(session_uuid)
+        self._session_given: bool = bool(session_uuid)  # the caller chose the session: no event renames it
         # call_id → (span, context_token)
         self._open_spans: Dict[str, Tuple[Any, Any]] = {}
         # call_id → SpanContext for closed interval spans (point-span parent linking)
@@ -257,6 +258,9 @@ class MasOtelConverter:
         self._timestamp_offset_s = float(timestamp_offset_s or 0.0)
         self._shared_trace_id: int | None = None
         self._request_trace: str = ""  # the comm trace id of the event being converted, for the spans it opens
+        # the session the event being converted names (its spans carry it; the run's bookends carry the pinned one)
+        self._event_session: str = ""
+        self._task_id: str = ""  # the task of the event being converted, for the spans it opens
         self._mas_call_end_ts: Optional[float] = None
         # ioa_observe.state.* of the mas_call_end record, for session.end.
         self._session_state_attrs: Dict[str, Any] = {}
@@ -297,12 +301,16 @@ class MasOtelConverter:
             self._maybe_end_session(kind)
             return
         self._request_trace = str(event.get("trace_id") or "")
+        self._task_id = str(event.get("task_id") or "")
         run_id = event.get("run_id") or (event.get("context") or {}).get("run_id", "")
         if run_id and run_id not in self._SENTINEL_RUN_IDS:
             self._run_id = run_id
         explicit_session_id = str(
             event.get("session_id") or (event.get("context") or {}).get("session_id") or ""
         ).strip()
+        self._event_session = (
+            explicit_session_id if explicit_session_id not in self._SENTINEL_RUN_IDS and not self._session_given else ""
+        )
         if explicit_session_id and explicit_session_id not in self._SENTINEL_RUN_IDS and not self._session_uuid_pinned:
             self._session_uuid = explicit_session_id
             self._session_uuid_pinned = True
@@ -475,9 +483,12 @@ class MasOtelConverter:
         self._call_id_agents.clear()
         self._closed_call_ids.clear()
         self._run_id = ""
+        self._event_session = ""
+        self._task_id = ""
         self._session_uuid = str(uuid.uuid4())
         self._snapshot_version = 0
         self._session_uuid_pinned = False
+        self._session_given = False
         self._agent_span_ids.clear()
         self._agent_sequence = 0
         self._orphan_call_end_total = 0
@@ -540,9 +551,13 @@ class MasOtelConverter:
             if not (self._converter_profile == "observe_sdk" and boundary_name in self._REAL_SDK_MIRRORED_BOUNDARIES):
                 overlay[semconv.SESSION_NAME] = self._app_name
             if self._session_uuid:
-                overlay[semconv.SESSION_ID] = semconv.session_id_for(self._app_name, self._session_uuid)
+                overlay[semconv.SESSION_ID] = semconv.session_id_for(
+                    self._app_name, self._event_session or self._session_uuid
+                )
         if self._request_trace:
             overlay["mas.trace_id"] = self._request_trace  # joins the span to the request's records and A2A events
+        if self._task_id:
+            overlay["mas.task.id"] = self._task_id  # the task the event belongs to
         attrs = {**attrs, **overlay}
         if set_call_id and call_id:
             attrs.setdefault("mas.call.id", call_id)

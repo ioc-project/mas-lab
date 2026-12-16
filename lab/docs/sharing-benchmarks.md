@@ -42,7 +42,7 @@ The bundle is an allowlist. A file is included only when all of these hold:
   `pipelines`, `prompts`, `skills`, `tools`.
 - Its suffix is one of `.yaml`, `.yml`, `.json`, `.toml`, `.csv`, `.md`,
   `.txt`, `.py`, `.sh`, `.jinja`, `.j2`.
-- No directory on the path is `.git`, `.venv`, `node_modules`, `__pycache__`,
+- No directory on the path is hidden (its name starts with a dot), `node_modules`, `__pycache__`,
   or a tool cache (`.pytest_cache`, `.mypy_cache`, `.ruff_cache`).
 - It is not a sensitive file: `.env*`, `id_rsa`, `id_dsa`, `id_ecdsa`,
   `known_hosts`, `authorized_keys`, certificate or key suffixes (`.pem`,

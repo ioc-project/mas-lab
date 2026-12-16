@@ -522,7 +522,9 @@ def chat_cmd(
                 save_checkpoint_each_turn=save_checkpoint,
             ),
         )
-        session_manager = SessionManager(checkpoint_store=controller_store)
+        session_manager = SessionManager(
+            checkpoint_store=controller_store, base_dir=session.manifest_dir or session.original_cwd
+        )
         managed_session = session_manager.create(instance, controller, agent_data or {})
         if load_checkpoint_path is not None:
             session_manager.restore_checkpoint(

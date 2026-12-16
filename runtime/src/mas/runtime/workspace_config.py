@@ -2,7 +2,8 @@
 #  SPDX-License-Identifier: Apache-2.0
 """Workspace config discovery for mas-runtime (no mas-ctl import).
 
-Project ``config.yaml`` at the repo root, then ``$XDG_CONFIG_HOME/mas/config.yaml``.
+Project ``config.yaml`` in the nearest ancestor lab directory (a walk ends at the nearest one, and at your home),
+then ``$XDG_CONFIG_HOME/mas/config.yaml``.
 The legacy workspace filename is not read (see ``LEGACY_WORKSPACE_CONFIG_FILENAME``).
 """
 
@@ -18,6 +19,45 @@ from mas.runtime.spec.yaml_errors import safe_yaml_load
 from mas.runtime.xdg import mas_user_config_file
 
 _CONFIG_FILE = WORKSPACE_CONFIG_FILENAME
+
+
+def project_ancestors(start: Path | None = None) -> list[Path]:
+    """Directories a project walk visits, nearest first.
+
+    A project is a lab: the directory holding ``config.yaml``. The walk goes from *start* (cwd by default)
+    upward and ends at the nearest directory holding that marker (included), so a marker above the nearest one
+    is never reached. It also ends at the user's home directory: home is a candidate only when it holds
+    ``config.yaml`` itself, and nothing above it is ever visited (the user config lives in the XDG config
+    path). The filesystem root is never visited, so a stray ``/config.yaml`` is not a project. A *start*
+    outside the home directory walks up to its nearest marker or to the child of the root. Callers
+    stop at their own marker; this helper bounds the walk.
+    """
+    current = (start or Path.cwd()).resolve()
+    try:
+        home: Path | None = Path.home().resolve()
+    except (RuntimeError, OSError):
+        home = None
+    out: list[Path] = []
+    for directory in (current, *current.parents):
+        if directory.parent == directory:
+            break  # the filesystem root
+        marked = (directory / _CONFIG_FILE).is_file()
+        if home is not None and directory == home:
+            if marked:
+                out.append(directory)
+            break
+        out.append(directory)
+        if marked:
+            break
+    return out
+
+
+def find_project_root(start: Path | None = None) -> Path | None:
+    """Nearest ancestor (see :func:`project_ancestors`) holding ``config.yaml``."""
+    for directory in project_ancestors(start):
+        if (directory / _CONFIG_FILE).is_file():
+            return directory
+    return None
 
 
 def library_search_paths(raw: Any) -> list[str]:
@@ -76,13 +116,9 @@ def find_workspace_file(start: Path | None = None) -> Path | None:
         candidate = root / _CONFIG_FILE
         return candidate if candidate.is_file() else None
 
-    current = (start or Path.cwd()).resolve()
-    for directory in [current, *current.parents]:
-        candidate = directory / _CONFIG_FILE
-        if candidate.is_file():
-            return candidate
-        if (directory / ".git").exists():
-            break
+    root = find_project_root(start)
+    if root is not None:
+        return root / _CONFIG_FILE
 
     user_config = _user_config_path()
     return user_config if user_config.is_file() else None

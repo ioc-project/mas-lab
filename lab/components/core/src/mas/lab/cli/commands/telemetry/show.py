@@ -7,6 +7,42 @@ from __future__ import annotations
 import click
 from mas.runtime.trace_io import open_trace
 
+_RESOURCE_FIELDS = (
+    ("rss_peak_mb", "Peak memory (lab process)", "MB"),
+    ("children_rss_peak_mb", "Peak memory (largest child process)", "MB"),
+    ("cpu_s", "CPU time (lab process)", "s"),
+    ("children_cpu_s", "CPU time (child processes)", "s"),
+)
+
+
+def resource_lines(events: list[dict]) -> list[str]:
+    """Lines for the summary: the maximum of each ``sys_stats`` resource value, and a truncated trace if any."""
+    peaks: dict[str, float] = {}
+    for e in events:
+        stats = e.get("stats") if e.get("kind") == "sys_stats" else None
+        if not isinstance(stats, dict):
+            continue
+        for key, _label, _unit in _RESOURCE_FIELDS:
+            value = stats.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                peaks[key] = max(peaks.get(key, 0.0), float(value))
+    lines: list[str] = []
+    if peaks:
+        lines.append("")
+        lines.append("Resources (maximum over the run):")
+        for key, label, unit in _RESOURCE_FIELDS:
+            if key in peaks:
+                lines.append(f"  {label:40s} {peaks[key]:>9.2f} {unit}")
+    for e in events:
+        if e.get("kind") == "trace_truncated":
+            lines.append("")
+            lines.append(
+                f"Trace truncated: {e.get('reason')} (max_bytes={e.get('max_bytes')}, "
+                f"{e.get('dropped')} record(s) dropped)"
+            )
+            break
+    return lines
+
 
 @click.command("show")
 @click.argument("trace_file", type=click.Path(exists=True, dir_okay=False))
@@ -110,6 +146,8 @@ def show_cmd(
         click.echo("Event breakdown:")
         for kind, count in sorted(kinds.items(), key=lambda x: -x[1]):
             click.echo(f"  {kind:40s} {count:>5d}")
+        for line in resource_lines(events):
+            click.echo(line)
     else:
         for e in events:
             kind = e.get("kind") or e.get("event") or "?"

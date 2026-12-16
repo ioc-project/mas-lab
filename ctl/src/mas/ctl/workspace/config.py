@@ -255,15 +255,23 @@ class WorkspaceConfig:
 
     @property
     def traces(self) -> dict[str, Any]:
-        """``traces:`` block: ``compression`` (``zstd`` default, or ``none``) and zstd ``level``."""
+        """``traces:`` block: ``compression`` (``zstd`` default, or ``none``), zstd ``level`` and ``max_bytes``.
+
+        ``max_bytes`` caps each run's trace file on disk (an integer >= 1; unset means no cap): past it the file
+        gets one ``trace_truncated`` record and no more.
+        """
         raw = self._data.get("traces") or {}
         raw = raw if isinstance(raw, dict) else {}
         compression = str(raw.get("compression") or "zstd").strip().lower()
         if compression not in ("zstd", "none"):
             raise ValueError(f"config.yaml traces.compression must be 'zstd' or 'none', not {compression!r}")
+        max_bytes = raw.get("max_bytes")
+        if max_bytes is not None and (isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 1):
+            raise ValueError(f"config.yaml traces.max_bytes must be an integer >= 1, not {max_bytes!r}")
         return {
             "compression": compression,
             "level": int(raw.get("level") or DEFAULT_LEVEL),
+            "max_bytes": max_bytes,
         }
 
     @property

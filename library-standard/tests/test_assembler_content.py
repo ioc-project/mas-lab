@@ -42,3 +42,25 @@ def test_inject_user_prepends_and_appends_text_parts():
     assert content[0]["text"].endswith("before") or "before" in content[0]["text"]
     assert content[-1] == {"type": "text", "text": "after"}
     assert {"type": "text", "text": "body"} in content
+
+
+def test_rows_the_context_manager_dropped_are_reported_on_every_assembly_of_the_session():
+    import asyncio
+
+    from mas.runtime.driver.mocks import AutoCtxAssembler
+
+    history = []
+    for n in range(1, 8):
+        history += [
+            {"role": "user", "content": f"question {n} " + "word " * 80},
+            {"role": "assistant", "content": f"answer {n} " + "word " * 80},
+        ]
+    plugin = ContextAssemblerPlugin()
+    ctx = AutoCtxAssembler(last_user_text="now", committed_messages=list(history))
+    out = asyncio.run(plugin.assemble_messages(ctx, manifest={}, context_window=400, completion_tokens=50))
+    shown = len([m for m in out if m["role"] != "system"]) - 1
+    assert ctx.context_usage_trimmed.get("dropped_messages") == len(history) - shown
+    ctx.context_usage_trimmed = {}
+    out = asyncio.run(plugin.assemble_messages(ctx, manifest={}))
+    shown = len([m for m in out if m["role"] != "system"]) - 1
+    assert ctx.context_usage_trimmed.get("dropped_messages") == len(history) - shown

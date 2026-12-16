@@ -48,6 +48,22 @@ from .skill_plugin_registry import SkillPluginRegistry, coerce_skill_impl
 
 logger = logging.getLogger(__name__)
 
+#: The tools this plugin defines (see ``list_tools``): the one place the names are listed. The governance plugin
+#: ``gov_skill_allowed_tools`` keeps these callable under a restriction. ``run_skill_script`` (``sk_shell``) is not
+#: here on purpose: it runs code, so the restriction applies to it.
+ACTIVATE_SKILL_TOOL = "activate_skill"
+SKILL_TOOL_NAMES: frozenset[str] = frozenset({ACTIVATE_SKILL_TOOL, "list_skill_files", "read_skill_file"})
+
+# A skill body or a skill file longer than this many characters is cut before it enters the context.
+MAX_SKILL_TEXT_CHARS = 200_000
+
+
+def _bounded_text(text: str, what: str) -> str:
+    """*text* cut at MAX_SKILL_TEXT_CHARS, with a closing marker that says it was cut."""
+    if len(text) <= MAX_SKILL_TEXT_CHARS:
+        return text
+    return text[:MAX_SKILL_TEXT_CHARS] + f"\n[{what} cut: the first {MAX_SKILL_TEXT_CHARS} characters of {len(text)}]"
+
 
 def _unload_flag(arguments: dict[str, Any]) -> bool:
     """True when the caller passed unload=true (bool, or common string forms)."""
@@ -318,6 +334,7 @@ class SkillToolsPlugin(ToolContract):
             # Enumerate bundled resources (tier 3 — listed but not yet loaded)
             resources = skill_resources(record.base_dir)
 
+        body = _bounded_text(body, "skill body")
         content_parts = [f'<skill_content name="{name}">', body]
         if resources:
             content_parts.append("\n<skill_resources>")
@@ -336,7 +353,7 @@ class SkillToolsPlugin(ToolContract):
         # Mark as activated in session state
         if session is not None:
             turn = getattr(ctx, "turn_index", 0) or 0
-            session.mark_activated(name, turn=turn)
+            session.mark_activated(name, turn=turn, allowed_tools=tuple(record.allowed_tools or ()))
             logger.debug("activate_skill(%r): activated at turn %d", name, turn)
 
         # Register body in ActivatedSkillsContextPlugin for compaction protection
@@ -486,10 +503,13 @@ class SkillToolsPlugin(ToolContract):
                 content = backend_plugin.read_resource(skill, path)
             except Exception as exc:
                 return {"error": f"Cannot read {path!r}: {failure_reason(exc)}"}
-            return {"skill": skill, "path": path, "content": content}
+            return {"skill": skill, "path": path, "content": _bounded_text(str(content), "file")}
 
         base = record.base_dir.resolve()
-        target = (base / path).resolve()
+        try:
+            target = (base / path).resolve()
+        except (OSError, ValueError):  # a NUL, or a name too long for the filesystem
+            return {"error": f"File {path!r} not found in skill {skill!r}"}
 
         # Security: reject any path that escapes the skill directory
         try:
@@ -497,11 +517,20 @@ class SkillToolsPlugin(ToolContract):
         except ValueError:
             return {"error": f"Path {path!r} escapes the skill directory — access denied"}
 
-        if not target.is_file():
+        try:
+            is_file = target.is_file()
+        except (OSError, ValueError):
+            is_file = False
+        if not is_file:
             return {"error": f"File {path!r} not found in skill {skill!r}"}
 
         try:
-            content = target.read_text(encoding="utf-8")
+            with target.open(encoding="utf-8") as fh:
+                content = fh.read(MAX_SKILL_TEXT_CHARS + 1)  # one more than kept: tells a cut file from a full one
+                if len(content) > MAX_SKILL_TEXT_CHARS:
+                    content = content[:MAX_SKILL_TEXT_CHARS] + (
+                        f"\n[file cut: the first {MAX_SKILL_TEXT_CHARS} characters kept, the rest not read]"
+                    )
         except (OSError, UnicodeDecodeError) as exc:
             return {"error": f"Cannot read {path!r}: {failure_reason(exc)}"}
 

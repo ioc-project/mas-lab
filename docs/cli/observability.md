@@ -228,7 +228,7 @@ mas-lab telemetry convert  path/to/traces/events.jsonl -o spans.jsonl --app-name
 mas-lab telemetry push     spans.jsonl --endpoint http://localhost:4318
 ```
 
-`show` summarises the log. `convert` writes OpenTelemetry spans. `push` sends spans to a collector.
+`show` summarises the log. The summary ends with the maximum peak memory and CPU time of the run (from its `sys_stats` record: `rss_peak_mb`, `cpu_s`, `children_rss_peak_mb`, `children_cpu_s`) and a line when the trace was cut at `traces.max_bytes`. `convert` writes OpenTelemetry spans. `push` sends spans to a collector.
 
 ## Benchmarks
 

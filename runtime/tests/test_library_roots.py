@@ -294,12 +294,11 @@ def test_discover_library_roots_one_broken_installed_library_does_not_hide_other
     assert good_lib.resolve() in roots
 
 
-def test_discover_library_roots_does_not_scan_git_checkout_siblings(tmp_path, monkeypatch) -> None:
-    """A .git ancestor is a walk boundary, not a library search root."""
+def test_discover_library_roots_does_not_scan_lab_siblings(tmp_path, monkeypatch) -> None:
+    """A .lab directory is a walk boundary, not a library search root."""
     checkout = tmp_path / "mas-lab"
-    (checkout / ".git").mkdir(parents=True)
     lab = checkout / "library-lab"
-    lab.mkdir()
+    lab.mkdir(parents=True)
     (lab / "library.yaml").write_text("name: lab\n", encoding="utf-8")
     nested = checkout / "labs" / "lifecycle-control.lab"
     nested.mkdir(parents=True)
@@ -313,6 +312,20 @@ def test_discover_library_roots_does_not_scan_git_checkout_siblings(tmp_path, mo
 
     roots = discover_library_roots(nested)
     assert lab.resolve() not in roots
+
+
+def test_ancestor_library_walk_stops_at_the_home_directory(tmp_path, monkeypatch) -> None:
+    """A library.yaml in the home directory or above it is never an ancestor library."""
+    home = tmp_path / "home"
+    work = home / "work" / "proj"
+    work.mkdir(parents=True)
+    (tmp_path / "library.yaml").write_text("name: above\n", encoding="utf-8")
+    (home / "library.yaml").write_text("name: home\n", encoding="utf-8")
+    (home / "work" / "library.yaml").write_text("name: work\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+
+    found = library_roots._ancestor_named_libraries(work)
+    assert found == {"work": (home / "work").resolve()}
 
 
 def test_discover_library_roots_includes_nested_lab_library(tmp_path, monkeypatch) -> None:

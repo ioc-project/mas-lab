@@ -157,7 +157,7 @@ jobs:
         with:
           install-dev: "true"
       - name: Certify every registered plugin
-        run: task certify-all OUT=certificates
+        run: task certify-all JOBS=4 OUT=certificates
       - uses: actions/upload-artifact@v4
         with:
           name: plugin-certificates

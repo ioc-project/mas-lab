@@ -120,7 +120,7 @@ The registry requires `id` and `protocol`. URL and other connection fields depen
 | Tool name, parameters, title, hints, `output_schema` | `kind: Tool` |
 | Remote connection policy (`protocol`, URL, headers, timeout, pagination) | `infra/v1` `ToolServerRegistry` |
 | Local tool and skill paths | implicit `ToolServerRegistry` with `protocol: local` (`tools/`, `skills/`) |
-| Per-tool wall-clock cap advertised to the LLM | `kind: Tool` `timeout_seconds` (optional) |
+| Per-tool wall-clock cap, enforced by the engine | `kind: Tool` `timeout_seconds` (optional; unset means no limit) |
 | Secrets | `headers: { Authorization: {secret: NAME} }` (omit the block when unused) |
 | API / URL override | a plain `url` in the manifest or an overlay |
 

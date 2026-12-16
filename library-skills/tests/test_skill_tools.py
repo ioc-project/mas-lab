@@ -632,3 +632,24 @@ def test_run_skill_script_gives_the_reason_when_it_cannot_start(tmp_path: Path, 
     for args in ({"script": "run.py"}, {"command": ["uvx", "tool"]}):
         out = plugin.on_execute_tool("run_skill_script", {"skill": "my-skill", **args}, ctx=ctx)
         assert out["error"] == "Cannot create the state directory for skill 'my-skill': Permission denied"
+
+
+def test_a_large_body_and_a_large_file_are_cut(tmp_path: Path):
+    from mas.library.skills.plugins.sk_tools import MAX_SKILL_TEXT_CHARS
+
+    reg, skill_dir = _registry_with_skill(tmp_path)
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: my-skill\ndescription: Does something.\n---\n" + "B" * (MAX_SKILL_TEXT_CHARS * 3), encoding="utf-8"
+    )
+    (skill_dir / "references" / "big.md").write_text("F" * (MAX_SKILL_TEXT_CHARS * 3), encoding="utf-8")
+
+    class Ctx:
+        skill_registry = reg
+
+    plugin = SkillToolsPlugin()
+    body = plugin.on_execute_tool("activate_skill", {"name": "my-skill"}, ctx=Ctx())
+    assert len(body["content"]) < MAX_SKILL_TEXT_CHARS + 1000 and "cut" in body["content"]
+    big = plugin.on_execute_tool("read_skill_file", {"skill": "my-skill", "path": "references/big.md"}, ctx=Ctx())
+    assert len(big["content"]) < MAX_SKILL_TEXT_CHARS + 200 and "[file cut" in big["content"]
+    small = plugin.on_execute_tool("read_skill_file", {"skill": "my-skill", "path": "references/rules.md"}, ctx=Ctx())
+    assert small["content"] == "# Rules\n\nContent."

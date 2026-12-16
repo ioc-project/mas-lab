@@ -16,7 +16,6 @@ from unittest import mock
 import pytest
 from mas.runtime import hostenv
 from mas.runtime.registry import get_registry
-from mas.testkit.certify import known_findings
 from mas.testkit.contracts.execute_sandbox import (
     INVARIANTS,
     ExecuteSandboxConformance,
@@ -71,6 +70,7 @@ class Good:
     """The workdir idea, with calls that run at once taking turns, and a body that may write only in the place."""
 
     name = "good"
+    confines_writes = True
 
     def __init__(self, root: Path) -> None:
         self.root = Path(root)
@@ -447,17 +447,10 @@ def _registered() -> list[str]:
 
 # A finding: the workdir sandbox changes the process working directory around an awaited body, so two tool calls
 # that run at once see each other's directory, and the host's directory is left as the sandbox root when they end.
-FINDINGS: dict[tuple[str, str], str] = {
-    (p, i): reason for (k, p, i), reason in known_findings().items() if k == "execute_sandbox"
-}
-
-
 def _params():
     for name in _registered():
         for inv_id in INVARIANTS:
-            reason = FINDINGS.get((name, inv_id))
-            mark = [pytest.mark.xfail(strict=True, reason=reason)] if reason else []
-            yield pytest.param(name, inv_id, marks=mark, id=f"{name}-{inv_id}")
+            yield pytest.param(name, inv_id, id=f"{name}-{inv_id}")
 
 
 @pytest.mark.parametrize(("name", "inv_id"), list(_params()))

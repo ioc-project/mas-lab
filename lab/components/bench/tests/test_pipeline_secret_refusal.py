@@ -72,7 +72,6 @@ def test_include_depth_is_capped(tmp_path: Path) -> None:
 def test_an_infra_store_file_with_a_secret_does_not_load(tmp_path: Path, case: str) -> None:
     from mas.lab.infra.stores import resolve_datastore
 
-    (tmp_path / ".git").mkdir()
     (tmp_path / "config.yaml").write_text("mas_lab:\n  infra: stores.yaml\n", encoding="utf-8")
     line = _LINES[case].replace("api_key", "password")
     stores = f"kind: Datastore\nspec:\n  stores:\n    kg:\n      kind: neo4j\n      {line}\n"

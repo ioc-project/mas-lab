@@ -464,7 +464,9 @@ def _bundle_path_in_package(pkg: str, lib_name: str, bundle_name: str) -> Path |
 
 _RUNTIME_ENGINE_SPEC_KEYS = frozenset({"engine", "cache", "stream", "parallel"})
 _RUNTIME_ENGINE_CACHE_KEYS = frozenset({"enabled", "read", "write"})
-_RUNTIME_ENGINE_ENGINE_KEYS = frozenset({"queue_depth", "max_auto_steps", "timeout", "tool_worker", "tool_concurrency"})
+_RUNTIME_ENGINE_ENGINE_KEYS = frozenset(
+    {"queue_depth", "max_auto_steps", "timeout", "enforce_tool_timeouts", "tool_worker", "tool_concurrency"}
+)
 
 
 def _validate_runtime_engine_spec(spec: dict[str, Any]) -> None:
@@ -478,6 +480,11 @@ def _validate_runtime_engine_spec(spec: dict[str, Any]) -> None:
         for key in engine:
             if key not in _RUNTIME_ENGINE_ENGINE_KEYS:
                 raise ValueError(f"RuntimeEngine spec.engine: unknown field {key!r}")
+        timeout = engine.get("timeout")
+        if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout < 0):
+            raise ValueError(f"RuntimeEngine spec.engine.timeout must be a number >= 0 or null, got {timeout!r}")
+        if "enforce_tool_timeouts" in engine and not isinstance(engine["enforce_tool_timeouts"], bool):
+            raise ValueError("RuntimeEngine spec.engine.enforce_tool_timeouts must be true or false")
         from mas.runtime.engine.tool_workers import ToolPlacement
 
         ToolPlacement(

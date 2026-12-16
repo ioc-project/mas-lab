@@ -6,12 +6,8 @@ from __future__ import annotations
 
 import asyncio
 import os
-import shutil
-import subprocess
 
-import pytest
 from mas.library.standard.lib import tls
-from mas.library.standard.plugins.related_state.git_worktree import GitWorktreeRelatedState
 from mas.library.standard.plugins.sandbox.workdir import WorkdirSandbox
 from mas.runtime import hostenv
 
@@ -39,12 +35,3 @@ def test_workdir_sandbox_exports_its_root_only_through_the_overlay(tmp_path) -> 
     assert os.getcwd() == before
     assert hostenv.get("MAS_EXECUTE_ROOT") is None
     assert "MAS_EXECUTE_ROOT" not in os.environ
-
-
-@pytest.mark.skipif(not shutil.which("git"), reason="git is not installed")
-def test_git_capture_uses_the_host_environment(tmp_path) -> None:
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    (tmp_path / "a.txt").write_text("one", encoding="utf-8")
-    with hostenv.overlay({"PATH": os.environ["PATH"]}):
-        ref = GitWorktreeRelatedState(tmp_path).capture("s1")
-    assert ref.adapter != "content-hash" and ref.fingerprint

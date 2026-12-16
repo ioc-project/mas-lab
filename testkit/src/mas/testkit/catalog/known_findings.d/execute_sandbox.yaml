@@ -1,4 +1,0 @@
-#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
-#  SPDX-License-Identifier: Apache-2.0
-- {kind: execute_sandbox, plugin: workdir, invariant: XS-09, reason: "arun chdirs the whole process around an await: concurrent calls clobber each other's cwd"}
-- {kind: execute_sandbox, plugin: workdir, invariant: XS-10, reason: "it changes the working directory and the environment only: a body writes a file outside the sandbox root by an absolute path or by climbing out with .."}

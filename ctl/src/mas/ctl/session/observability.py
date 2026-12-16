@@ -58,6 +58,8 @@ def obs_config_to_binding(config: ObservabilityConfig) -> ObservabilityBinding |
         native_cfg = dict(plugin_configs.get("native") or {})
         native_cfg.setdefault("compression", traces["compression"])
         native_cfg.setdefault("compression_level", traces["level"])
+        if traces["max_bytes"] is not None:
+            native_cfg.setdefault("max_bytes", traces["max_bytes"])
         plugin_configs["native"] = native_cfg
     transport = TransportObservabilityConfig.from_plugins(plugins, plugin_configs).overlay_cli(config.transport_cli)
     if config.transport_cli and not transport.present:

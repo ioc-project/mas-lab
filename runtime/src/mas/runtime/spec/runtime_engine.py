@@ -36,6 +36,8 @@ def normalize_runtime_engine_spec(spec: dict[str, Any]) -> dict[str, Any]:
             out["max_auto_steps"] = engine["max_auto_steps"]
         if engine.get("timeout") is not None:
             out["timeout"] = engine["timeout"]
+        if "enforce_tool_timeouts" in engine:
+            out["enforce_tool_timeouts"] = engine["enforce_tool_timeouts"]
         if "tool_worker" in engine:
             out["tool_worker"] = engine["tool_worker"]
         if "tool_concurrency" in engine:
@@ -61,6 +63,11 @@ def apply_runtime_engine_to_kernel(
     if "max_auto_steps" in runtime_engine:
         raw = runtime_engine["max_auto_steps"]
         cfg = replace(cfg, max_auto_steps=None if raw is None else int(raw))
+    if "timeout" in runtime_engine:
+        raw = runtime_engine["timeout"]
+        cfg = replace(cfg, engine_timeout_s=float(raw) if raw else None)  # 0 and null: no limit
+    if "enforce_tool_timeouts" in runtime_engine:
+        cfg = replace(cfg, enforce_tool_timeouts=bool(runtime_engine["enforce_tool_timeouts"]))
     if "tool_worker" in runtime_engine:
         cfg = replace(cfg, tool_worker=str(runtime_engine["tool_worker"]))
     if "tool_concurrency" in runtime_engine:

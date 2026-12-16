@@ -47,7 +47,7 @@ Legend: ✅ implemented, ⚠️ partial, ❌ not implemented, 🔲 out of scope.
 | `compatibility` field — optional | ✅ | Stored in `SkillRecord.compatibility`; returned by `activate_skill` |
 | `tags` field — optional | ✅ | Stored as `SkillRecord.tags: tuple[str, ...]` |
 | `metadata` field — optional | ✅ | Stored in `SkillRecord.metadata: tuple[tuple[str,str],...]`; `.metadata_dict` accessor |
-| `allowed-tools` field — experimental | ✅ | Stored in `SkillRecord.allowed_tools: tuple[str, ...]`; returned by `activate_skill` |
+| `allowed-tools` field — experimental | ✅ | Stored in `SkillRecord.allowed_tools: tuple[str, ...]`. The spec defines it as pre-approved tools (a permission grant); the default treats it as informational. `with-hardened` (so `--flavour prod-hardened`) enforces it as a restriction (`gov_skill_allowed_tools`, stricter than the spec) |
 | Malformed YAML fallback (unquoted colons) | ✅ | `_parse_yaml_block()` retries with quoting fix |
 | Name > 64 chars → warn, load anyway | ✅ | Lenient: warning logged, skill still loaded |
 | Name doesn't match directory → warn, load | ✅ | Lenient: warning logged, skill still loaded |
@@ -132,7 +132,7 @@ Legend: ✅ implemented, ⚠️ partial, ❌ not implemented, 🔲 out of scope.
 | `compatibility` | No | `SkillRecord.compatibility` | Returned in `activate_skill` response |
 | `tags` | No | `SkillRecord.tags` | Stored; not yet used for filtering |
 | `metadata` | No | `SkillRecord.metadata` | `metadata_dict` accessor available |
-| `allowed-tools` | No | `SkillRecord.allowed_tools` | Stored; governance wiring not yet implemented |
+| `allowed-tools` | No | `SkillRecord.allowed_tools`, `ActivatedSkill.allowed_tools` | Spec meaning: pre-approved tools. Default: informational, nothing enforced. `with-hardened`: a restriction while the skill is active (`gov_skill_allowed_tools`, stricter than the spec; [user guide](user-guide.md#restricting-tools-with-allowed-tools)) |
 
 ---
 
@@ -140,7 +140,7 @@ Legend: ✅ implemented, ⚠️ partial, ❌ not implemented, 🔲 out of scope.
 
 | Feature | Decision |
 |---------|----------|
-| `metadata` + `allowed-tools` fields | Stored in raw `meta` dict; not yet wired to anything useful. Wiring them into `GovernancePolicyEngine` needs skill and activation state in the condition data of `evaluate_trigger()`; that engine is declarative and YAML-driven (trigger, condition, action; see `runtime/src/mas/runtime/boundary/gov/policy_engine.py`). |
+| `metadata` field | Stored in raw `meta` dict; not wired to anything. |
 | User-explicit skill activation (`/skill-name`) | Needs a session-layer hook (for example a `mas-ctl chat` pre-processor). |
 | Skill filtering / disable flag | No per-skill disable mechanism in MAS Lab manifests today. Use `spec.skills` ref list as the allowlist (omit unwanted skills). |
 | `activate_skill` JSON Schema `enum` | `ManifestToolProvider` loads tools without access to a live registry at schema time. Workaround: description text lists valid names. Full enum requires registry-aware tool loading. |

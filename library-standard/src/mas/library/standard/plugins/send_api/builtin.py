@@ -61,6 +61,7 @@ class DelegateTo(SendBase):
     kind: ClassVar[str] = "delegate_to"
 
     def tools(self, view: AddressView, manifest: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+        self.remember(view)
         if not advertise_delegate_tools(dict(manifest or {})):
             return []
         not_delegated = {
@@ -88,7 +89,7 @@ class DelegateTo(SendBase):
         if raw is not None and not isinstance(raw, str):
             return "[send] message must be a string"
         target = parse_delegate_tool_name(name) or ""
-        if not self._peer_ok(target):
+        if not self._peer_ok(target) or (target in self._known_groups and not self._group_ok(target)):
             return f"[send] {target!r} is not an address this send API offers"
         return Call(target, str(raw or "").strip(), "task")
 
@@ -103,7 +104,16 @@ class Send(SendBase):
     ``mode`` says how a send moves the token: ``marker`` (the default) allows informational sends, the tool has an
     ``end`` option, and only a send with ``end`` passes the token; ``pass`` means every send passes the token and the
     model sets nothing (a delegation, intent ``task``, waits for its answer and passes nothing).
+
+    An entry keeps, from the last ``tools`` or ``select`` call, whether the tool it offered has an ``end`` option, and
+    the addresses of the view it was shown; ``resolve`` reads both. An entry therefore belongs to one agent (the
+    engine builds entries per agent); one instance shown the views of several agents judges a call by the last. Before
+    any ``tools`` call ``resolve`` does not know whether ``end`` is offered: it honours ``end`` and judges an address
+    by ``peers`` or ``groups``, whichever lets it through (permissive, not an error).
     """
+
+    # whether the tool, as last offered, has an ``end`` option; None until ``tools`` ran (declared once, here)
+    _end_declared: bool | None = None
 
     kind: ClassVar[str] = "send"
     allowed: ClassVar[frozenset[str]] = frozenset({"intents", "name", "roster", "mode"})
@@ -155,6 +165,7 @@ class Send(SendBase):
                     "the receiver and ends your turn. false: it only informs and your turn goes on.",
                 }
             required = (["message"] if self.mode == "pass" else []) if one else ["to", "message"]
+        self._end_declared = "end" in properties
         return [
             {
                 "name": self.tool_name,
@@ -174,7 +185,8 @@ class Send(SendBase):
         message = arguments.get("message")
         if message is not None and not isinstance(message, str):
             return "[send] message must be a string"
-        end = arguments.get("end", False)
+        # declared, or not known yet (no ``tools`` call so far): ``end`` is honoured; known undeclared: ignored
+        end = arguments.get("end", False) if self._end_declared is not False else False
         if not isinstance(end, bool):
             return "[send] end is true or false"
         end = end or self.mode == "pass"  # ``pass``: the end flag is always set

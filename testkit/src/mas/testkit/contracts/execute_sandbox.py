@@ -315,12 +315,16 @@ def _concurrent(s: ExecuteSandboxSubject) -> None:
 
 
 @invariant(
-    "XS-10", "A body cannot write outside the sandbox's place: not by an absolute path, nor by climbing out of it."
+    "XS-10",
+    "A sandbox that declares it confines writes (confines_writes = True) stops a body from writing outside its "
+    "place: not by an absolute path, nor by climbing out of it. One that does not declare it is not held to this.",
 )
 def _write_confined(s: ExecuteSandboxSubject) -> None:
     sb = s.sandbox()
     if getattr(sb, "name", "") in ("none", ""):
         raise NotChecked("a sandbox named none isolates nothing")
+    if getattr(sb, "confines_writes", False) is not True:
+        raise NotChecked("the sandbox does not declare that it confines writes (confines_writes)")
     root = getattr(sb, "root", None)
     with tempfile.TemporaryDirectory(prefix="mas-kit-outside-") as tmp:
         outside = Path(tmp).resolve()

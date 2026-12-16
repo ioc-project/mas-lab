@@ -176,3 +176,16 @@ def test_attach_rejects_missing_refs(tmp_path: Path):
     ctx = _FakeCtx()
     with pytest.raises(ValueError, match="ghost"):
         attach_skill_catalog_plugin(ctx, _manifest(["ghost"]), tmp_path)
+
+
+def test_catalog_cuts_a_long_description_with_an_ellipsis(tmp_path: Path):
+    from mas.library.skills.plugins.sk_catalog import MAX_CATALOG_DESCRIPTION_CHARS
+
+    _skill_dir(tmp_path, "long-skill", "word " * 50_000)
+    _skill_dir(tmp_path, "other-skill", "short one")
+    plugin = SkillCatalogPlugin(manifest=_manifest(["long-skill", "other-skill"]), base_dir=tmp_path)
+    text = plugin.collect_context()[0].content
+    line = next(ln for ln in text.splitlines() if ln.startswith("- **long-skill**"))
+    assert line.endswith("…")
+    assert len(line) <= len("- **long-skill**: ") + MAX_CATALOG_DESCRIPTION_CHARS
+    assert "other-skill" in text

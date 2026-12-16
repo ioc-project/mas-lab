@@ -28,11 +28,12 @@ States: **idle**, **active**, **waiting**.
 
 | state \ event | message received | send with end flag | delegation sent | delegation answered | turn failed | wake-up (queue not empty) | bound reached |
 |---|---|---|---|---|---|---|---|
-| idle | queue it | refuse (not active) | refuse | ignore (dup) | n/a | start turn -> active | n/a |
+| idle | queue it | refuse (not active) | allowed -> waiting (the slot then has no running turn: `delegate` is allowed in every state) | refuse (no answer is awaited; a duplicate answer changes nothing) | n/a | start turn -> active | n/a |
 | active | queue it (`when_busy` decides, as today) | -> idle; recipient is activated; end the loop | -> waiting | n/a | -> idle; error call runs | n/a | -> idle; error call runs, no turn starts |
-| waiting | queue it; a call is declined (`when_waiting`, as today) | refuse (a delegated turn cannot end by a send) | allowed (fan-out) | all open answers back -> active; else stay waiting | -> idle; error call runs | n/a | n/a (delegations are bounded by the caller's turn) |
+| waiting | queue it; a call is declined (`when_waiting`, as today) | refuse (a delegated turn cannot end by a send) | allowed (fan-out), refused only when the optional `max_delegations` limit is reached | all open answers back -> active (or idle when no turn runs); else stay waiting; an answer when none is open is refused | -> idle; error call runs | n/a | n/a (delegations are bounded by the caller's turn) |
 
-Outputs (the Mealy side): start turn, queue message, end loop, refuse with a reason, run the `turn_end` call.
+The table is the one of `lib/comm/activation.py` (`step`, see "The machine as a Mealy machine" below); where the
+two differ, the code is right. A refused event changes nothing. Outputs (the Mealy side): start turn, queue message, end loop, refuse with a reason, run the `turn_end` call.
 "Refuse" always returns the existing `[send] ...` text, so models read the same errors.
 A turn that stops for a human (HITL) is **active** with its loop parked: no new state.
 
@@ -227,13 +228,6 @@ The table is a literal dict of (state, event) -> (state, action). Cheap checks t
 7. Run `library-standard`, `ctl`, `runtime` suites, the root `tests/` guards, `ruff` on the changed files; CHANGELOG line;
    one squashed signed commit.
 
-## Base of the work (as of writing)
-
-The restacked tip `fix/busy-agent-queues-messages` (`abc0cbd1`) is **not** yet stacked on `fix/turn-ends-at-its-send`
-(`f9a38105`): it sits directly on `origin/main`. This worktree is a provisional stack: `f9a38105` plus the
-busy-queue commit cherry-picked (one CHANGELOG conflict resolved by keeping both lines). Rebase onto the real tip
-when the restack is done (`git rebase --onto <tip> 0e6292d0`).
-
 ## The machine as a Mealy machine
 
 `activation.step(slot, event, limit) -> (slot, output)` is a pure, total function (`lib/comm/activation.py`). The slot is
@@ -250,4 +244,4 @@ when the restack is done (`git rebase --onto <tip> 0e6292d0`).
 A refusal changes nothing. The tests check totality, the outputs, and (over random event sequences) the invariants:
 counters never negative, answers never exceed delegations, idle exactly when nothing runs or waits. Writing them as a
 function found one defect of the earlier version: `finish` was allowed in `waiting` with no turn running, which left
-`turns` at -1; it is now refused. The TLA+ model and the proofs live outside this repository.
+`turns` at -1; it is now refused.

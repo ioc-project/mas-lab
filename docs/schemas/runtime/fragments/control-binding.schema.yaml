@@ -8,7 +8,8 @@ description: >
   ``retry`` and ``circuit_breaker`` are deprecated: they still load and
   become pipeline steps, with a one-time warning. Prefer a ``retry`` /
   ``circuit_breaker`` layer on the infra pipeline. ``budget`` and
-  ``rate_limiter`` remain plugin configs.
+  ``rate_limiter`` are read by nothing; token and cost limits are the
+  ``budget`` governance plugin in a Control.
 type: object
 additionalProperties: false
 properties:

@@ -135,7 +135,9 @@ properties:
               type: integer
               minimum: 1
               maximum: 3600
-              description: "Execution time in seconds, advertised to the model in the tool descriptor. Unset: no limit, nothing advertised."
+              description: >
+                Max wall-clock time of one call. The engine cancels a call past it and answers it with an
+                error result. Unset means no limit.
 
             title:
               type: string

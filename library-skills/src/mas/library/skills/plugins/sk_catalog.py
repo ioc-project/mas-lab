@@ -36,6 +36,9 @@ _CATALOG_UNLOAD = (
     "`activate_skill(name, unload=true)`. The catalog listing remains; prior "
     "tool results in the transcript are not rewritten. "
 )
+# A skill description longer than this is cut (with an ellipsis) in the catalog;
+# the full text stays in the skill's own file.
+MAX_CATALOG_DESCRIPTION_CHARS = 1024
 _CATALOG_PATHS = (
     "Resolve relative paths in skill instructions against the skill's directory using `read_skill_file(skill, path)`."
 )
@@ -240,7 +243,7 @@ def attach_skill_catalog_plugin(
             except OSError:
                 continue
             _meta, body = parse_skill_frontmatter(raw)
-            ctx.skill_session_state.mark_activated(rec.name)
+            ctx.skill_session_state.mark_activated(rec.name, allowed_tools=tuple(rec.allowed_tools or ()))
             if pin_activated:
                 activated_plugin.add_activated(rec.name, body)
 
@@ -257,8 +260,17 @@ def _format_catalog(records: list[SkillRecord], *, allow_unload: bool = False) -
         "",
     ]
     for rec in records:
-        lines.append(f"- **{rec.name}**: {rec.description}")
+        # One line per skill: a line break in the description would start another entry.
+        lines.append(f"- **{rec.name}**: {_bounded_description(rec.description)}")
     return "\n".join(lines)
+
+
+def _bounded_description(description: Any) -> str:
+    """One line of at most MAX_CATALOG_DESCRIPTION_CHARS characters, cut with an ellipsis."""
+    text = " ".join(str(description).split())
+    if len(text) <= MAX_CATALOG_DESCRIPTION_CHARS:
+        return text
+    return text[: MAX_CATALOG_DESCRIPTION_CHARS - 1].rstrip() + "\u2026"
 
 
 def _declared_skill_names(refs: list[str]) -> set[str]:

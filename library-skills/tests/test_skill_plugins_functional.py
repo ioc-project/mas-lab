@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import textwrap
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from mas.library.skills.plugins import (
@@ -270,7 +270,7 @@ class TestLangChainSkillPluginFunctional(PluginBehaviourTests):
         plugin.discover(tmp_path)
 
         with patch(
-            "mas.library.skills.plugins.skill_plugin_base.subprocess.run",
+            "mas.library.skills.plugins.skill_plugin_base.run_bounded",
             side_effect=_sp.TimeoutExpired("cmd", 1),
         ):
             result = plugin.run_script("s", "sleep.py", timeout=1)
@@ -314,8 +314,8 @@ class TestADKSkillPluginFunctional(PluginBehaviourTests):
         plugin = self.make_plugin(tmp_path)
         plugin.discover(tmp_path)
 
-        with patch("mas.library.skills.plugins.skill_plugin_base.subprocess.run") as mock_run:
-            mock_run.return_value = MagicMock(returncode=0, stdout="js\n", stderr="")
+        with patch("mas.library.skills.plugins.skill_plugin_base.run_bounded") as mock_run:
+            mock_run.return_value = (0, "js\n", "")
             plugin.run_script("js-skill", "run.js")
 
         assert mock_run.call_args[0][0][0] == "node"
@@ -329,8 +329,8 @@ class TestADKSkillPluginFunctional(PluginBehaviourTests):
         plugin = self.make_plugin(tmp_path)
         plugin.discover(tmp_path)
 
-        with patch("mas.library.skills.plugins.skill_plugin_base.subprocess.run") as mock_run:
-            mock_run.return_value = MagicMock(returncode=0, stdout="hello\n", stderr="")
+        with patch("mas.library.skills.plugins.skill_plugin_base.run_bounded") as mock_run:
+            mock_run.return_value = (0, "hello\n", "")
             plugin.run_script("sh-skill", "run.sh")
 
         assert mock_run.call_args[0][0][0] == "/bin/bash"
