@@ -18,6 +18,9 @@ python scripts/record_ci_llm_cache.py
 
 Optional: `MAS_RECORD_PROVIDER` selects the inner bundle (default:
 `~/.config/mas/infra/llm-proxy.yaml` if present, else `standard:openai`).
+The cache key holds the model's canonical id, not the endpoint, so a recording made through any infra (a
+LiteLLM gateway, for example) replays on `standard:openai`. Pass the store that holds the infra's key with
+`--secrets-dir`.
 
 Then commit the updated `ci.llm-cache.json` and recaptured golden events.
 

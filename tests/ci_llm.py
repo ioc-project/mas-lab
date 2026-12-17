@@ -14,6 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 CI_REPLAY_YAML = REPO_ROOT / "tests" / "fixtures" / "llm-cache" / "ci-replay.yaml"
 CI_WRITE_YAML = REPO_ROOT / "tests" / "fixtures" / "llm-cache" / "ci-write.yaml"
 CI_CACHE_JSON = REPO_ROOT / "tests" / "fixtures" / "llm-cache" / "ci.llm-cache.json"
+CI_WEB_SEARCH_DIR = REPO_ROOT / "tests" / "fixtures" / "llm-cache" / "web-search"
 SAMPLE_WS = REPO_ROOT / "library-samples" / "sample-workspace"
 
 
@@ -73,7 +74,7 @@ def isolated_mas_env(tmp: Path) -> dict[str, str]:
     env["XDG_STATE_HOME"] = str(tmp / "xdg-state")
     env["MAS_WORKSPACE_ROOT"] = str(SAMPLE_WS)
     env["MAS_MCE_OFFLINE"] = "1"
-    env["MAS_WEB_SEARCH_CACHE"] = str(REPO_ROOT / "tests" / "fixtures" / "llm-cache" / "web-search")
+    env["MAS_WEB_SEARCH_CACHE"] = str(CI_WEB_SEARCH_DIR)
     env["MAS_WEB_SEARCH_OFFLINE"] = "1"
     return env
 

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from ci_llm import mas_infra_refs_for_ci, require_ci_cache
+from ci_llm import CI_WEB_SEARCH_DIR, mas_infra_refs_for_ci, require_ci_cache
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MAS_LAB = Path(sys.executable).parent / "mas-lab"
@@ -41,6 +41,9 @@ def smoke_env(tmp_path, monkeypatch):
     monkeypatch.setenv("MAS_HOME", str(mas_home))
     monkeypatch.setenv("MAS_TRACE_CACHE", str(trace_cache))
     monkeypatch.setenv("MAS_MCE_OFFLINE", "1")
+    # A lab that searches the web gets the recorded results: a live search changes the next prompt.
+    monkeypatch.setenv("MAS_WEB_SEARCH_CACHE", str(CI_WEB_SEARCH_DIR))
+    monkeypatch.setenv("MAS_WEB_SEARCH_OFFLINE", "1")
     monkeypatch.setenv("MAS_INFRA_REFS", mas_infra_refs_for_ci())
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
     monkeypatch.setenv("MAS_LLM_CACHE", str(tmp_path / "llm_cache.json"))
