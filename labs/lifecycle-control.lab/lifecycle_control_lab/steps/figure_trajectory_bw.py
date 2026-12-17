@@ -1,6 +1,7 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
 """Pipeline figure step (migrated from lab script)."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -13,8 +14,12 @@ from ._helpers import execute_trace_figure
 if TYPE_CHECKING:
     from mas.lab.benchmark.pipeline.executor import ExecutionContext
 
+
 def render(output_path: Path, trace_baseline_path: Path, trace_guardrail_path: Path) -> None:
-    import pathlib, re, inspect, math
+    import inspect
+    import math
+    import pathlib
+    import re
 
     # ---------------------------------------------------------------------------
     # B&W colour map — dark hex → print-ready greyscale
@@ -53,8 +58,10 @@ def render(output_path: Path, trace_baseline_path: Path, trace_guardrail_path: P
 
     def bw(svg: str) -> str:
         """Replace hex colour values in SVG with B&W equivalents."""
+
         def _sub(m: re.Match) -> str:
             return BW.get(m.group(0).lower(), m.group(0))
+
         return re.sub(r"#[0-9a-fA-F]{6}", _sub, svg)
 
     # ---------------------------------------------------------------------------
@@ -75,30 +82,33 @@ def render(output_path: Path, trace_baseline_path: Path, trace_guardrail_path: P
     M._compute_x_positions = _ns["_compute_x_positions"]
 
     # 2. Compact layout constants (same proportions, smaller)
-    M._LABEL_W  = 72
-    M._PAD_L    = 40
-    M._PAD_R    = 40
-    M._LANE_H   = 52
+    M._LABEL_W = 72
+    M._PAD_L = 40
+    M._PAD_R = 40
+    M._LANE_H = 52
     M._LANE_MID = 26
-    M._TITLE_H  = 36
+    M._TITLE_H = 36
     M._LEGEND_H = 26
-    M._PAD_BOT  = 12
-    M._TRANS_H  = 20
-    M._STATE_H  = 20
-    M._STATE_W  = 26
-    M._BADGE_R  = 8
+    M._PAD_BOT = 12
+    M._TRANS_H = 20
+    M._STATE_H = 20
+    M._STATE_W = 26
+    M._BADGE_R = 8
 
     from mas.lab.plots.multilevel_trajectory import (  # noqa: E402
-        plot_multilevel_trajectory,
         load_trace,
+        plot_multilevel_trajectory,
     )
 
     def gen_panel(trace_path: pathlib.Path, title: str) -> str:
         """Generate one B&W SVG panel from a trace file."""
         trace = load_trace(trace_path)
         svg = plot_multilevel_trajectory(
-            trace, fmt="svg", title=title,
-            width_mode="fixed", show_user_actors=False,
+            trace,
+            fmt="svg",
+            title=title,
+            width_mode="fixed",
+            show_user_actors=False,
         )
         svg = bw(svg)
         # Reduce font size
@@ -113,12 +123,11 @@ def render(output_path: Path, trace_baseline_path: Path, trace_guardrail_path: P
         inner = re.sub(r"<svg[^>]+>", "", svg).replace("</svg>", "").strip()
         return w, h, inner
 
-    def combine(inner_b: str, wb: float, hb: float,
-                inner_g: str, wg: float, hg: float) -> str:
+    def combine(inner_b: str, wb: float, hb: float, inner_g: str, wg: float, hg: float) -> str:
         """Place two panels side-by-side in a single SVG."""
         TARGET_W = 470.0
-        GAP      = 18.0
-        TITLE_H  = 18.0
+        GAP = 18.0
+        TITLE_H = 18.0
 
         sb = TARGET_W / wb
         sg = TARGET_W / wg
@@ -133,17 +142,14 @@ def render(output_path: Path, trace_baseline_path: Path, trace_guardrail_path: P
             mx = tx + TARGET_W / 2
             parts = []
             parts.append(
-                '<text'
+                "<text"
                 f' x="{mx:.0f}" y="{TITLE_H - 4:.0f}"'
                 ' text-anchor="middle" font-size="10" font-weight="bold"'
                 ' fill="#000000"'
                 ' font-family="ui-monospace,SFMono-Regular,Consolas,monospace">'
                 f"{title}</text>"
             )
-            parts.append(
-                f'<g transform="translate({tx:.1f} {TITLE_H:.1f})'
-                f' scale({scale:.6f} {scale:.6f})">'
-            )
+            parts.append(f'<g transform="translate({tx:.1f} {TITLE_H:.1f}) scale({scale:.6f} {scale:.6f})">')
             parts.append(inner)
             parts.append("</g>")
             return "\n".join(parts)
@@ -154,9 +160,7 @@ def render(output_path: Path, trace_baseline_path: Path, trace_guardrail_path: P
             f' width="{total_w:.0f}" height="{total_h:.0f}"'
             f' viewBox="0 0 {total_w:.0f} {total_h:.0f}">'
         )
-        lines.append(
-            f'<rect width="{total_w:.0f}" height="{total_h:.0f}" fill="#ffffff"/>'
-        )
+        lines.append(f'<rect width="{total_w:.0f}" height="{total_h:.0f}" fill="#ffffff"/>')
         lines.append(panel_group(inner_b, 0.0, sb, "Baseline"))
         lines.append(
             f'<line x1="{dx:.0f}" y1="{TITLE_H:.0f}"'
@@ -166,12 +170,16 @@ def render(output_path: Path, trace_baseline_path: Path, trace_guardrail_path: P
         lines.append(panel_group(inner_g, TARGET_W + GAP, sg, "+Guardrail"))
         lines.append("</svg>")
         return "\n".join(lines)
+
     output_path.parent.mkdir(parents=True, exist_ok=True)
+
 
 class FigureTrajectoryBwStep(PipelineStep):
     type = "figure_trajectory_bw"
+    uses = frozenset()
 
     async def execute(self, ctx: "ExecutionContext") -> StepOutput:
         return execute_trace_figure(ctx, self, render)
+
 
 register_step_type("figure_trajectory_bw", FigureTrajectoryBwStep)

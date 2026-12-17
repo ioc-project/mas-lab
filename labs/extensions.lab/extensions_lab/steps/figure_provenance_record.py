@@ -239,6 +239,8 @@ class FigureProvenanceRecordStep(PipelineStep):
 
     type = "figure_provenance_record"
 
+    uses = frozenset()
+
     async def execute(self, ctx: "ExecutionContext") -> StepOutput:
         import matplotlib
         import matplotlib.patches as mpatches

@@ -319,6 +319,7 @@ def render(output_path: Path, trace_baseline_path: Path, trace_guardrail_path: P
 
 class FigureTrajectoryCompactStep(PipelineStep):
     type = "figure_trajectory_compact"
+    uses = frozenset()
 
     async def execute(self, ctx: "ExecutionContext") -> StepOutput:
         return execute_trace_figure(ctx, self, render)

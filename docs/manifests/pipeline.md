@@ -222,7 +222,7 @@ They are written to files or infra sinks when a step sets `outputs` paths.
   list. A library entry says it under `attributes` (`uses: [llm]`); a step referenced by class path (a lab-local
   step) says it on its class (`uses = frozenset()`). A step that declares nothing still runs: the experiment logs a
   warning naming it, and the size question before a large run says it cannot tell whether that step calls a model.
-  A capability that does not exist is refused. A test reads the source of every shipped step and fails when it reaches
+  A capability that does not exist is refused. A test reads the source of every shipped and lab-local step and fails when it reaches
   a client its `uses` does not name.
 - **Infra of a judge (`infra_refs`):** `eval_mce` and `propose_prompts` take `infra_refs`, infra files (relative to
   the experiment) they call their model through, so the judge can use its own endpoint, key and model list. Without

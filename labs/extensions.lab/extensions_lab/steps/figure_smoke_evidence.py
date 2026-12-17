@@ -106,6 +106,8 @@ class FigureSmokeEvidenceStep(PipelineStep):
 
     type = "figure_smoke_evidence"
 
+    uses = frozenset()
+
     async def execute(self, ctx: "ExecutionContext") -> StepOutput:
         import matplotlib
 

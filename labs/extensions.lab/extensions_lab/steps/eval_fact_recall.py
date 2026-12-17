@@ -244,6 +244,8 @@ class EvalFactRecallStep(PipelineStep):
 
     type = "eval_fact_recall"
 
+    uses = frozenset()
+
     async def execute(self, ctx: "ExecutionContext") -> StepOutput:
         import pandas as pd
 
