@@ -64,13 +64,25 @@ def resolve_workspace_infra(
 
 
 def infra_cache_identity(resolved: ResolvedInfra) -> dict[str, Any]:
-    """Non-secret part of the resolved infra that changes what a run does."""
-    llm_proxy = dict(resolved.llm_proxy)
-    return {
-        "refs": list(resolved.refs),
-        "llm_proxy": llm_proxy,
-        "runtime_engine": dict(resolved.runtime_engine),
-    }
+    """The compiled infra a run sees: what it holds after resolution, never the files it came from.
+
+    Everything that changes what a run sends or does is in it (the model mappings, ``generation``, the pipelines,
+    the rows), so a changed model or limit changes the key. The paths of the refs, the token of one bind and the
+    ``api_base`` of an endpoint are not: the same infra from another folder, or behind another URL, is the same infra.
+    """
+    data = asdict(resolved)
+    for key in ("refs", "runtime_refs", "identity_scope", "issued"):
+        data.pop(key, None)
+    return _without_endpoints(data)
+
+
+def _without_endpoints(value: Any) -> Any:
+    """``value`` with every ``api_base`` key removed, at any depth (the URL is where a model is, not which one)."""
+    if isinstance(value, dict):
+        return {k: _without_endpoints(v) for k, v in value.items() if k != "api_base"}
+    if isinstance(value, list):
+        return [_without_endpoints(v) for v in value]
+    return value
 
 
 @dataclass

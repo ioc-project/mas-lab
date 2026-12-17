@@ -49,3 +49,24 @@ def test_shipped_tutorial_hashes_stable_across_empty_infra() -> None:
         run_input = {"inputs": {"user": "hello"}}
         again.append(compute_run_hash(config, run_input, str(path), 0, {}, infra_info={"llm_proxy": {"pipeline": []}}))
     assert hashes == again
+
+
+def test_infra_cache_identity_sees_the_compiled_infra_not_its_files() -> None:
+    base = {"api_base": "http://x", "mappings": {"generic-model": "bedrock/haiku"}}
+    here = infra_cache_identity(ResolvedInfra(refs=["/a/llm.yaml"], llm_proxy=dict(base)))
+    elsewhere = infra_cache_identity(ResolvedInfra(refs=["/b/llm.yaml"], llm_proxy=dict(base)))
+    other_model = infra_cache_identity(
+        ResolvedInfra(refs=["/a/llm.yaml"], llm_proxy={**base, "mappings": {"generic-model": "azure/gpt-4o"}})
+    )
+    other_limit = infra_cache_identity(
+        ResolvedInfra(refs=["/a/llm.yaml"], llm_proxy={**base, "generation": {"on_truncation": "error"}})
+    )
+    moved = infra_cache_identity(
+        ResolvedInfra(
+            refs=["/a/llm.yaml"], llm_proxy={**base, "api_base": "http://y"}, llm_stack=[{"api_base": "http://y"}]
+        )
+    )
+    assert here == elsewhere  # the same infra from another folder is the same infra
+    assert "api_base" not in str(moved)  # the same model behind another URL is the same run
+    assert here != other_model
+    assert here != other_limit  # a limit changes what a run does
