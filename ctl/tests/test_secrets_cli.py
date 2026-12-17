@@ -268,7 +268,7 @@ def test_generate_needs_a_type_and_names_the_known_ones_for_an_unknown_one(tmp_p
     assert missing.exit_code != 0 and "--type" in missing.output
     unknown = _cli("--secrets-dir", str(store), "secrets", "generate", "--type", "nope", "k")
     assert unknown.exit_code != 0
-    assert "known generators: ed25519-seed, random-bytes" in unknown.output
+    assert "known generators: ed25519-seed" in unknown.output and "random-bytes" in unknown.output
     assert not (store / "k").exists()
     not_a_generator = _cli("--secrets-dir", str(store), "secrets", "generate", "--type", "file", "k")
     assert not_a_generator.exit_code != 0 and "is not a secret generator" in not_a_generator.output
@@ -352,7 +352,7 @@ def test_an_unknown_type_in_the_list_writes_nothing(tmp_path: Path) -> None:
     workspace = _generate_workspace(
         tmp_path, {"name": "first", "type": "ed25519-seed"}, {"name": "second", "type": "nope"}
     )
-    with pytest.raises(SecretRefError, match="known generators: ed25519-seed, random-bytes"):
+    with pytest.raises(SecretRefError, match="known generators: ed25519-seed"):
         ctl_store.build_resolver(directory=store, store="file", workspace=workspace)
     assert not store.exists()
 

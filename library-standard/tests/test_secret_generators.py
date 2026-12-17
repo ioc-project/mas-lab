@@ -67,7 +67,7 @@ def test_the_largest_random_bytes_text_is_one_the_file_store_reads() -> None:
 
 def test_the_builtins_are_registered_secret_generators_that_meet_the_contract() -> None:
     registry = get_registry()
-    assert registry.list_names("secret_generator") == ["ed25519-seed", "random-bytes"]
+    assert {"ed25519-seed", "random-bytes"} <= set(registry.list_names("secret_generator"))  # other libraries add more
     for name in ("ed25519-seed", "random-bytes"):
         (entry,) = registry.entries_named(name, "secret_generator")
         assert isinstance(entry.resolve().load_class()(), SecretGenerator)

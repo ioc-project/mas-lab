@@ -99,6 +99,29 @@ only in case would share a name, so the bind refuses them. A base name with no `
 files in the store yourself. A step that belongs to no agent (the shared LLM pipeline) cannot use such a record. The
 `generate` entry also writes a `agent-key` file that nothing reads.
 
+### A key that polis derived
+
+polis (`polisctl`) derives an agent key from a human source and keeps it in the OS keychain. It has no sign call, so
+`did-key` and `agentbridge` cannot ask it to sign; they read the key as a secret. The key is a base64 32-byte seed,
+which the `key` param already reads, so no scheme changes. Put the seed in the file store once, by a command you run
+yourself, and refer to it by name:
+
+```sh
+# print the base64 seed of the polis agent key with polis's own command, and pipe it in
+<polis command that prints the agent key seed> | mas-ctl secrets set agent-key
+```
+
+```yaml
+identities:
+  - {id: me, scheme: did-key, params: {key: {secret: agent-key}, audience: tools}}
+```
+
+What is not verified: the exact output of that polis command (a trailing newline is stripped by the secret store, a base64
+seed is expected), and whether the polis team supports reading the key this way long term. The human binding
+(`POLIS-AGENT-BINDING/1`) is made by `agentbridge`, not by polis; give it to the `agentbridge` scheme as `binding`.
+MAS Lab holds the key in memory while it runs, as `agentbridge` does. A later `command` secret store would remove the
+copy into the file store. A polis sign call, if it appears, would be a `signer` plugin, not a secret.
+
 ## What goes where
 
 | Piece | Home |
