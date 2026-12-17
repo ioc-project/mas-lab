@@ -289,10 +289,11 @@ practical examples.
 
 ### Secret_Generator
 
-| Class                  | Full module path                                  | Library            |
-| ---------------------- | ------------------------------------------------- | ------------------ |
-| `Ed25519SeedGenerator` | `mas.library.standard.plugins.secrets.generators` | `library-standard` |
-| `RandomBytesGenerator` | `mas.library.standard.plugins.secrets.generators` | `library-standard` |
+| Class                         | Full module path                                     | Library            |
+| ----------------------------- | ---------------------------------------------------- | ------------------ |
+| `Ed25519SeedGenerator`        | `mas.library.standard.plugins.secrets.generators`    | `library-standard` |
+| `IdentityServiceAppGenerator` | `library_ioa.plugins.identity_service.app_generator` | `library-ioa`      |
+| `RandomBytesGenerator`        | `mas.library.standard.plugins.secrets.generators`    | `library-standard` |
 
 ### Secret_Store
 
@@ -527,6 +528,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `IdentityGuard`                         | governance           | `library-standard`  |
 | `IdentityLayer`                         | layer                | `library-standard`  |
 | `IdentityPlugin`                        | system_plugin        | `library-standard`  |
+| `IdentityServiceAppGenerator`           | secret_generator     | `library-ioa`       |
 | `Inbox`                                 | receive_api          | `library-standard`  |
 | `InboxPlugin`                           | system_plugin        | `library-standard`  |
 | `InformUserPlugin`                      | system_plugin        | `library-standard`  |

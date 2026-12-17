@@ -25,6 +25,7 @@ types:
   - webserver
   - transport_classifier
   - identity_scheme
+  - secret_generator
 
 plugins:
   - type: tool_provider
@@ -166,6 +167,14 @@ plugins:
     attributes:
       default_sdk_spans: false
       default_propagate_metadata: false
+  - type: secret_generator
+    name: identity-service-app
+    urn: mas.secret_generator.identity-service-app
+    module: library_ioa.plugins.identity_service.app_generator
+    class: IdentityServiceAppGenerator
+    description: Makes an agent an app of the AGNTCY Identity Service and stores the app's API key (needs an interpreter with the SDK).
+    shortcuts:
+      - identity-service-app
   - type: identity_scheme
     name: did-key
     urn: mas.identity_scheme.did_key

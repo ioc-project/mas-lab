@@ -1284,6 +1284,8 @@ reconciling the release notes with the code and docs currently on that branch.
 - Plugins no longer import each other for shared helpers: `lookup_scheme` moved to `mas.library.standard.lib.identity.registry`; `SlimIdentity`, the HTTP header check and the challenge header helper moved to `library_ioa.utils`.
 - `bind.identity` reads what it needs from plugin cards instead of ctl naming them: an identity scheme row declares `key_generator` (the `secret_generator` that makes its key) and the authorizer that takes a plain list declares `subject_list`. A `authorize:` policy on a scheme that cannot `verify` is refused at bind, naming the policy and the scheme. `mas-ctl` checks the chain order (`requires_below`) after the by-name step has put the identity layer on each chain.
 - Identity and authorization by name: a Flavour says `bind.identity: did-key` (or `agentbridge`) and `bind.authorize: {committee: {allow: [chair, members]}}`, and `mas-ctl` writes the rest. Each agent gets its own generated key (never shown to the agent), each allowed name becomes that agent's subject, a group is one shared list, an identity layer with `authorize` goes on every chain. `mas-ctl compile` lists the rows in its header. Swapping the scheme is one line.
+- Docs: how a key that polis derived becomes the `key` secret of `did-key` and `agentbridge` (identity reference).
+- `identity-service-app` secret generator (library-ioa): makes an agent an app of the AGNTCY Identity Service through its Python SDK (child process, `python` names an interpreter that has it) and stores the app's API key; the org key is a secret reference. Use it behind `per_agent_secret`. An app that exists while its secret does not is refused. No badge.
 
 ## [0.2.0] - 2026-09-30 (release candidate)
 
