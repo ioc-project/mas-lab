@@ -20,7 +20,6 @@ from mas.lab.benchmark.cache.trace_store import (
     extract_flavour_info,
     get_trace_cache_dir,
     run_identity,
-    with_infra_file_digests,
     with_infra_overrides,
     write_cache_inputs,
     write_run_info,
@@ -81,7 +80,7 @@ def scenario_infra_identity(
             cli_refs=_infra_refs_for_scenario(scenario_id, prepared),
         )
     )
-    return with_infra_file_digests(with_infra_overrides(info, run_overrides))
+    return with_infra_overrides(info, run_overrides)
 
 
 def _run_result_row(
