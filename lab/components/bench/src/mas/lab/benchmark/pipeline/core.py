@@ -94,6 +94,51 @@ def step_worker_safety(step_type: str, *, base_dir: Optional[Path] = None) -> bo
     return step_class.declared_worker_safe()
 
 
+STEP_CAPABILITIES = frozenset({"llm", "embeddings", "http", "db"})
+"""What a step may declare in ``uses``."""
+
+
+def step_uses(step_type: str, *, base_dir: Optional[Path] = None) -> frozenset[str] | None:
+    """The declared ``uses`` of a step type, or ``None`` when nothing declares it.
+
+    A registry entry declares it as ``uses`` (a list) under ``attributes``; any other step (a class path,
+    a lab-local step) declares it on its class.
+    """
+    for entry in get_registry().entries_named(step_type, "step"):
+        if "uses" in entry.attributes:
+            return frozenset(entry.attributes["uses"] or ())
+    step_class = resolve_step_class(step_type, base_dir=base_dir, required_base=PipelineStep)
+    return step_class.declared_uses()
+
+
+def check_step_uses(specs: list[Any], *, base_dir: Path) -> list[str]:
+    """Names of the pipeline steps that do not declare the infra they use; a step that does not resolve is skipped.
+
+    A step that declares a capability that does not exist is a mistake, not a gap: it raises ``ValueError``.
+    A step type that does not resolve is left to the run, which refuses it with its own message (a dry run of
+    a lab that has not installed it still loads). An undeclared step still runs: the run just cannot say
+    what it spends.
+    """
+    undeclared: list[str] = []
+    for spec in specs or ():
+        step_type = str(spec["type"] if isinstance(spec, dict) else spec.type)
+        name = str((spec.get("name") if isinstance(spec, dict) else spec.name) or step_type)
+        try:
+            uses = step_uses(step_type, base_dir=base_dir)
+        except (ValueError, ImportError):
+            continue
+        if uses is None:
+            undeclared.append(name)
+            continue
+        unknown = sorted(uses - STEP_CAPABILITIES)
+        if unknown:
+            raise ValueError(
+                f"pipeline step {name!r} (type {step_type!r}) declares unknown uses {unknown}; "
+                f"the capabilities are {sorted(STEP_CAPABILITIES)}"
+            )
+    return undeclared
+
+
 def list_steps() -> dict[str, Any]:
     """Return registered pipeline steps as ``{name: class_or_none}``.
 
@@ -251,6 +296,22 @@ class PipelineStep(ABC):
     on. There is no default: a step that does not declare it is refused when the
     schedule asks for process workers (see :func:`step_worker_safety`).
     """
+
+    uses: ClassVar[frozenset[str]]
+    """The infra capabilities the step reaches: any of :data:`STEP_CAPABILITIES`, or empty for none.
+
+    ``llm`` is a chat model (a judge, a generator), ``embeddings`` an embedding model, ``http`` any other
+    network call, ``db`` a database. There is no default, so a step that does not declare it is reported as
+    unknown when a run loads (see :func:`check_step_uses`): it still runs, but a run cannot say what it spends.
+    """
+
+    @classmethod
+    def declared_uses(cls) -> frozenset[str] | None:
+        """The nearest class-level ``uses`` declaration, or ``None`` when no class declares it."""
+        for klass in cls.__mro__:
+            if "uses" in vars(klass):
+                return frozenset(vars(klass)["uses"])
+        return None
 
     @classmethod
     def declared_worker_safe(cls) -> bool | None:

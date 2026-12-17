@@ -278,7 +278,11 @@ def _run_with_a_fake_controller(monkeypatch, work, planned, args, answer=None):
             return {"worker_id": "w1"}
 
     monkeypatch.setattr(bench_run, "_asks_before_running", lambda: True)
-    monkeypatch.setattr(planner, "planned_executions", lambda _path, _options: planned)
+    monkeypatch.setattr(
+        planner,
+        "plan_shape",
+        lambda _path, _options: planner.PlanShape(planned, 4, planned // 8, 2, 3, ("eval_mce",), ("my_plot",)),
+    )
     monkeypatch.setattr(controller_client, "ControllerClient", FakeClient)
     monkeypatch.setattr(controller_client, "follow_worker", lambda *_a, **_k: {"status": "completed", "exit_code": 0})
     result = CliRunner().invoke(
@@ -292,6 +296,9 @@ def test_a_large_live_run_asks_once_and_a_no_stops_it(tmp_path, monkeypatch):
     work = tutorial_copy(T03, tmp_path)
     result, created = _run_with_a_fake_controller(monkeypatch, work, 600, [], answer="n\n")
     assert result.output.count("Continue?") == 1, result.output
+    assert "600 executions (4 scenarios x 75 items x 2 runs)" in result.output, result.output
+    assert "Pipeline steps that also call a model: eval_mce (3 steps in all)" in result.output, result.output
+    assert "do not say whether they call a model: my_plot" in result.output, result.output
     assert result.exit_code != 0
     assert not created, "a controller client was created after the answer no"
 
@@ -318,7 +325,7 @@ def test_a_small_run_or_a_script_is_never_asked(tmp_path, monkeypatch):
 def test_the_size_question_counts_the_plan_of_the_run_it_guards(tmp_path):
     """Same options, same plan: the count equals the dry-run's ``Total`` for the same flags."""
     from mas.lab.benchmark.engine import BenchmarkRunOptions
-    from mas.lab.benchmark.execution.planner import planned_executions
+    from mas.lab.benchmark.execution.planner import plan_shape
 
     work = tutorial_copy(T03, tmp_path)
     r = run_cli(
@@ -328,4 +335,4 @@ def test_the_size_question_counts_the_plan_of_the_run_it_guards(tmp_path):
     )
     total = int(next(ln for ln in r.stdout.splitlines() if ln.startswith("Total")).split(":")[1].split()[0])
     options = BenchmarkRunOptions(max_runs=1, limit_scenarios=1)
-    assert planned_executions(work / "experiment.yaml", options) == total
+    assert plan_shape(work / "experiment.yaml", options).executions == total

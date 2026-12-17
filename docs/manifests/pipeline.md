@@ -217,6 +217,13 @@ They are written to files or infra sinks when a step sets `outputs` paths.
     - `persist`: `true` for the classic file path, or `always`, `on-seal`, `never` for the artefact store.
 
   Inline steps in an experiment accept a smaller set. See [experiment.md](experiment.md#artifacts).
+- **Infra a step uses (`uses`):** every step type should declare which infra it reaches, from `llm` (a chat model, for
+  example a judge), `embeddings`, `http` (any other network call) and `db`. A step that reaches none declares an empty
+  list. A library entry says it under `attributes` (`uses: [llm]`); a step referenced by class path (a lab-local
+  step) says it on its class (`uses = frozenset()`). A step that declares nothing still runs: the experiment logs a
+  warning naming it, and the size question before a large run says it cannot tell whether that step calls a model.
+  A capability that does not exist is refused. A test reads the source of every shipped step and fails when it reaches
+  a client its `uses` does not name.
 - **Defaults:** `max_active: 8`, parallel on, `streams.transport: inproc`.
   Set `bench_emulation.pipeline.max_active` on the experiment, or `pipeline.max_active` on a standalone YAML.
   `engine` and `shadow` on old YAML are ignored.
