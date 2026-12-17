@@ -38,7 +38,7 @@ from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.auth.provider import AccessToken
 from starlette.responses import JSONResponse
 
-from library_ioa.plugins.http_layer.challenge import challenge_headers
+from library_ioa.utils.http_challenge import challenge_headers
 
 
 def _body(refused: PeerChallenge) -> dict[str, Any]:

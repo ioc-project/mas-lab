@@ -238,6 +238,7 @@ nav:
           - Agent loop: references/agent-loop.md
           - Identity: references/identity.md
           - Authorization: references/authorization.md
+          - Identity by name: references/identity-by-name.md
           - Validate a design pattern: references/design-patterns-validate.md
           - Verify a spec: references/verify.md
           - LLM cache: references/llm-cache.md

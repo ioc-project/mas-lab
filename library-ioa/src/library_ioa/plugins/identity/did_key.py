@@ -29,6 +29,7 @@ except ImportError as exc:
     ) from exc
 from mas.library.standard.lib.identity.contract import (
     CAP_DESCRIBE,
+    CAP_ISSUE,
     CAP_VERIFY,
     Describer,
     Evidence,
@@ -36,6 +37,7 @@ from mas.library.standard.lib.identity.contract import (
     IdentityInfo,
     IdentityScheme,
     Inbound,
+    Issuer,
     PresentRequest,
     PublicView,
     Verified,
@@ -205,12 +207,12 @@ def inbound_now(inbound: Inbound) -> float:
         raise IdentityError("refused", "no_clock") from None
 
 
-class DidKey(IdentityScheme, Verifier, Describer):
+class DidKey(IdentityScheme, Verifier, Describer, Issuer):
     """Holder (``present``) and verifier (``verify``) of a DID-JWT in the ``authorization`` header."""
 
     scheme: ClassVar[str] = "did-key"
     ADMITS_ANY_HOLDER: ClassVar[bool] = True
-    capabilities: ClassVar[frozenset[str]] = frozenset({CAP_VERIFY, CAP_DESCRIBE})
+    capabilities: ClassVar[frozenset[str]] = frozenset({CAP_VERIFY, CAP_DESCRIBE, CAP_ISSUE})
     PARAMS_SCHEMA: ClassVar[Mapping[str, Any]] = {
         "type": "object",
         "required": ["key"],
@@ -284,6 +286,10 @@ class DidKey(IdentityScheme, Verifier, Describer):
         if "pubkey" in claims:  # a token bound to a session key is for that channel, not a bearer for any call
             raise IdentityError("refused", "bad_token")
         return Verified(subject=did, claims={"did": did}, source="signature", credential_keys=["authorization"])
+
+    async def issue(self) -> Mapping[str, str]:
+        """The identity of this key is its own did: nothing to register."""
+        return {IDENTITY: did_of(self._private())}
 
     async def describe(self, ref: str) -> PublicView:
         if ref != IDENTITY:

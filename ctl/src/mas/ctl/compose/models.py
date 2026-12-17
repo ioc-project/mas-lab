@@ -57,6 +57,10 @@ class ResolvedInfra:
     identities: dict[str, dict[str, Any]] = field(default_factory=dict)
     # One token per bind that uses identity: the wallets of two runs in one process never read each other's.
     identity_scope: str = ""
+    # Per-agent secrets of the bound identity records: derived name -> (agent, base name). Ctl makes the missing ones.
+    # What the identity schemes issued at the last bind: agent -> {identity id: subject}.
+    issued: dict[str, dict[str, str]] = field(default_factory=dict)
+    per_agent_secrets: dict[str, tuple[str, str]] = field(default_factory=dict)
     # The ``Sandbox`` infra rows, by name, and the row each agent runs its tool bodies in (``bind.sandbox`` and
     # ``bind.agents.<id>.sandbox``): an agent with no entry runs them unsandboxed, as before.
     sandboxes: dict[str, dict[str, Any]] = field(default_factory=dict)

@@ -45,6 +45,7 @@ types:
   - runtime
   - secret_store
   - secret_generator
+  - team_source
   - identity_scheme
   - authorizer
   - topology
@@ -1164,6 +1165,14 @@ plugins:
     class: RandomBytesGenerator
     shortcuts:
       - random-bytes
+  - type: team_source
+    name: inline
+    urn: mas.team_source.inline
+    module: mas.library.standard.plugins.authorize.sources
+    class: InlineTeams
+    description: Teams written in the params of the policy row (`teams`); for small teams and tests.
+    shortcuts:
+      - inline
   - type: identity_scheme
     name: none
     urn: mas.identity_scheme.none
@@ -1175,6 +1184,7 @@ plugins:
     urn: mas.authorizer.static
     module: mas.library.standard.plugins.authorize.providers
     class: Static
+    attributes: {subject_list: allow}
     description: A list of allowed subjects (`allow`) and of allowed humans (`humans`, read from the verified `human` claim).
     shortcuts:
       - static
@@ -1186,6 +1196,14 @@ plugins:
     description: Every caller the identity scheme verified; the explicit way to say anyone with a valid key.
     shortcuts:
       - any-authenticated
+  - type: authorizer
+    name: issued
+    urn: mas.authorizer.issued
+    module: mas.library.standard.plugins.authorize.providers
+    class: Issued
+    description: Exactly the identities mas-ctl issued for the agents it bound; no list in the manifest.
+    shortcuts:
+      - issued
   - type: authorizer
     name: team
     urn: mas.authorizer.team

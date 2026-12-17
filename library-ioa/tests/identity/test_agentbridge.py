@@ -251,7 +251,7 @@ def test_present_seals_the_message_text_to_seal_to_and_names_the_did() -> None:
             )
         )
     assert looks_like_proof(evidence["payload"].encode())
-    assert evidence["meta"] == {"a2a/message-metadata": {"a2a-dst-did": did_of(OTHER)}}
+    assert evidence["meta"] == {"mas/message-metadata": {"a2a-dst-did": did_of(OTHER)}}
     assert evidence["reusable"] is False
 
 

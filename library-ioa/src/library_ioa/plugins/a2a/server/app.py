@@ -45,7 +45,7 @@ from starlette.authentication import SimpleUser
 
 from library_ioa.plugins.a2a.data_parts import DATA_PARTS_KEY, DataPartError, inbound_metadata
 from library_ioa.plugins.a2a.server.owner import VerifiedOwner, VerifiedOwnerContextBuilder
-from library_ioa.plugins.http_layer.challenge import challenge_headers
+from library_ioa.utils.http_challenge import challenge_headers
 
 _DYNAMIC_PROTO_MESSAGES = {
     "google.protobuf.Any",

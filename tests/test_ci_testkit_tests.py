@@ -223,6 +223,7 @@ def names(selected):
         (f"{SRC}contracts/turn_end.py", "test_turn_end_kit_catches.py"),
         (f"{SRC}catalog/contracts.d/secret_store.yaml", "test_secret_store_kit_catches.py"),
         (f"{SRC}catalog/contracts.d/secret_generator.yaml", "test_secret_generator_kit_catches.py"),
+        (f"{SRC}catalog/contracts.d/team_source.yaml", "test_team_source_kit_catches.py"),
         (f"{SRC}catalog/contracts.d/authorizer.yaml", "test_authorizer_kit_catches.py"),
         (f"{SRC}catalog/contracts.d/framing_layer.yaml", "test_framing_layer_kit_catches.py"),
         (f"{SRC}contracts/identity_invariants.py", "test_identity_kit_catches.py"),  # imported by identity.py

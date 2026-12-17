@@ -78,6 +78,7 @@ from mas.library.standard.lib.identity.contract import (
 )
 from mas.library.standard.lib.identity.principal import CapturedPrincipal, bind, current_principal
 from mas.library.standard.lib.identity.refusal import denial
+from mas.library.standard.lib.identity.registry import lookup_scheme
 from mas.library.standard.lib.identity.rules import validate
 from mas.library.standard.lib.stack import (
     SESSION_HOOK_META,
@@ -95,7 +96,6 @@ from mas.library.standard.lib.stack import (
 from mas.library.standard.plugins.identity.http_auth import IdentityAuth
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError
 
-SCHEME_TYPE = "identity_scheme"
 HEADERS_KEY = "mas.headers"
 EXTENSIONS_HEADER = "a2a-extensions"
 
@@ -126,21 +126,6 @@ def reset_shared() -> None:
     """Forget every process-wide wallet (tests)."""
     with _SHARED_LOCK:
         _SHARED.clear()
-
-
-def lookup_scheme(name: str, extra: Mapping[str, type] | None = None) -> type | None:
-    """The scheme class named ``name``: ``extra`` first, then the ``identity_scheme`` plugin registry."""
-    if extra is not None and name in extra:
-        return extra[name]
-    from mas.runtime.registry import PluginUnavailable, get_registry
-
-    info = get_registry().resolve_by_type(SCHEME_TYPE, name)
-    if info is None:
-        return None
-    try:
-        return info.load_class()
-    except (PluginUnavailable, ImportError):
-        return None
 
 
 def _refusal_task(task: str) -> str:

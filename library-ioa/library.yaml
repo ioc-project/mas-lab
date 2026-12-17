@@ -173,6 +173,7 @@ plugins:
     class: DidKey
     requires: [cryptography]
     extra: did-key
+    attributes: {key_generator: ed25519-seed}
     description: An agent is its own Ed25519 key, shown as a did:key and a signed DID-JWT; the verifier trusts only the member DIDs it is given.
   - type: identity_scheme
     name: agentbridge
@@ -181,4 +182,5 @@ plugins:
     class: AgentBridge
     requires: [cryptography]
     extra: did-key
+    attributes: {key_generator: ed25519-seed}
     description: did-key plus the conventions of the AGNTCY agentbridge - the signed-message envelope, the human binding, the SLIM app token.

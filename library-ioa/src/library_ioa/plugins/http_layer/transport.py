@@ -26,20 +26,7 @@ from mas.runtime.secrets.transport import reveal_headers_for
 from mas.runtime.secrets.url import has_unsafe_chars, origin
 from mas.runtime.transport.http_timeout import http_timeout
 
-# Headers the HTTP client writes from the request itself; a row or a send that set them could split or
-# re-route the request.
-_FRAMING_HEADERS = frozenset(
-    {"host", "content-length", "transfer-encoding", "connection", "keep-alive", "upgrade", "te", "trailer"}
-)
-
-
-def sendable(headers: Mapping[str, str] | None) -> dict[str, str]:
-    """``headers`` validated, names lowercased; ``AgentCommError`` for a framing header."""
-    checked = validate_headers(headers)
-    framing = sorted(set(checked) & _FRAMING_HEADERS)
-    if framing:
-        raise AgentCommError(f"http transport sets {', '.join(framing)} itself")
-    return checked
+from library_ioa.utils.http_headers import sendable
 
 
 def _check_header_names(headers: Mapping[str, Any] | None) -> None:

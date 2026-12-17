@@ -32,7 +32,7 @@ from unittest import mock
 
 import jsonschema
 import pytest
-from mas.library.standard.lib.authorize import Authorizer, Context, Decision
+from mas.library.standard.lib.authorize import AuthorizeError, Authorizer, Context, Decision
 from mas.testkit.contracts.base import NotChecked, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
@@ -49,6 +49,7 @@ SAMPLES: dict[str, list[dict[str, Any]]] = {
         {"team": "kit-team", "source": "kit-source"},
         {"team": "kit-team", "source": "kit-source", "match": "human"},
     ],
+    "issued": [{"subjects": [MEMBER]}, {"subjects": []}],
     "all": [{"policies": ["kit-allow", "kit-deny"]}, {"policies": ["kit-allow"]}],
     "any": [{"policies": ["kit-allow", "kit-deny"]}, {"policies": ["kit-deny"]}],
 }
@@ -311,6 +312,23 @@ def _no_world(s: AuthorizerSubject) -> None:
         loop.close()
         assert not env.asked, f"{params}: it read the environment variable {env.asked[0]!r}"
         assert not written, f"{params}: it wrote {written[0]!r}"
+
+
+@invariant(
+    "AZ-11",
+    "A provider that admits what the host issued refuses to build without it, and allows nobody it did not list.",
+)
+def _needs_issued(s: AuthorizerSubject) -> None:
+    if not getattr(s.cls(), "NEEDS_ISSUED", False):
+        raise NotChecked("it does not admit issued subjects")
+    for params in s.examples():
+        bare = {k: v for k, v in params.items() if k != "subjects"}
+        try:
+            plugin = s.build(bare)
+        except AuthorizeError:
+            continue
+        assert not s.decide(plugin, STRANGER, {}).allow, "built without issued subjects, it allows a stranger"
+        raise AssertionError("it builds without the subjects the host issued")
 
 
 def subject_for(cls: type, plugin_name: str, params: dict) -> AuthorizerSubject:

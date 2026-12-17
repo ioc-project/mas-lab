@@ -140,6 +140,16 @@ properties:
         attributes:
           type: object
           properties:
+            key_generator:
+              type: string
+              description: >
+                Identity scheme rows: the `secret_generator` that makes this scheme's key. `bind.identity` uses it to
+                make one key for each agent.
+            subject_list:
+              type: string
+              description: >
+                Authorizer rows: the param that holds a plain list of subjects. `bind.authorize` writes the allowed
+                agents' subjects there.
             provides:
               type: array
               uniqueItems: true

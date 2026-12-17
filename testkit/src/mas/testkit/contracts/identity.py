@@ -76,6 +76,7 @@ from mas.library.standard.lib.identity.contract import (
     CAP_DELEGATE,
     CAP_DESCRIBE,
     CAP_HANDSHAKE,
+    CAP_ISSUE,
     CAP_REVOKE,
     CAP_SIGN,
     CAP_VERIFY,
@@ -93,6 +94,7 @@ from mas.library.standard.lib.identity.contract import (
     IdentityError,
     IdentityScheme,
     Inbound,
+    Issuer,
     PresentRequest,
     Revoker,
     Verifier,
@@ -480,6 +482,8 @@ class SchemeConformance(SchemeInvariants):
             assert inspect.iscoroutinefunction(cast(Verifier, scheme).verify)
         if CAP_DESCRIBE in declared:
             assert inspect.iscoroutinefunction(cast(Describer, scheme).describe)
+        if CAP_ISSUE in declared:
+            assert inspect.iscoroutinefunction(cast(Issuer, scheme).issue), "issue must be async"
         if CAP_REVOKE in declared:
             assert inspect.iscoroutinefunction(cast(Revoker, scheme).revoke)
         if CAP_HANDSHAKE in declared:
@@ -682,6 +686,30 @@ class SchemeConformance(SchemeInvariants):
         listed = scheme.identities()
         view = check_public_view(run(cast(Describer, scheme).describe(listed[0]["id"] if listed else "id1")))
         assert not _leaks(self.canary, view), "describe shows a secret"
+
+    def test_issue_names_each_listed_identity_once_and_changes_nothing(self) -> None:
+        """``issue`` names a subject for each identity the wallet lists; a second call names the same; no secret."""
+        scheme = self.make_scheme()
+        if CAP_ISSUE not in type(scheme).capabilities:
+            return
+        first = run(cast(Issuer, scheme).issue())
+        again = run(cast(Issuer, scheme).issue())
+        listed = {info["id"]: info for info in scheme.identities()}
+        assert first and set(first) <= set(listed), "issue must name only identities the wallet lists, and at least one"
+        assert all(isinstance(v, str) and v for v in first.values()), "an issued subject is a non-empty string"
+        assert dict(first) == dict(again), "a second issue names different subjects"
+        assert not _leaks(self.canary, dict(first)), "issue shows a secret"
+        assert scheme.identities() == list(listed.values()), "issue changed the wallet"
+
+    def test_an_issued_subject_is_the_subject_the_wallet_lists(self) -> None:
+        """Where the wallet lists a ``subject`` for an identity, ``issue`` names the same one."""
+        scheme = self.make_scheme()
+        if CAP_ISSUE not in type(scheme).capabilities:
+            return
+        issued = run(cast(Issuer, scheme).issue())
+        for info in scheme.identities():
+            if info.get("subject") and info["id"] in issued:
+                assert issued[info["id"]] == info["subject"], "issue and identities name different subjects"
 
     def test_verify_denies_or_verifies_cleanly(self) -> None:
         scheme = self.make_scheme()

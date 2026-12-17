@@ -11,7 +11,7 @@ from mas.library.standard.lib.stack.layer import LinkIdentity
 from mas.runtime.boundary.agentcomm.protocol import AgentCommContract, AgentCommError, SendContext, current_session
 
 from library_ioa.plugins.a2a.client import A2AClient, peer_error
-from library_ioa.plugins.http_layer.transport import sendable
+from library_ioa.utils.http_headers import sendable
 
 logger = logging.getLogger(__name__)
 

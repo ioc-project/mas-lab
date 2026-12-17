@@ -16,9 +16,9 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from library_ioa.plugins.identity.did_key import did_of
-from library_ioa.plugins.identity.slim_identity import SlimIdentity
 from library_ioa.plugins.slim.actor import _SHARED_LOOP
 from library_ioa.plugins.slim.service import SlimService
+from library_ioa.utils.slim_identity import SlimIdentity
 from mas.library.standard.lib.identity.contract import IdentityError
 from mas.library.standard.lib.stack import StackHandle
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError

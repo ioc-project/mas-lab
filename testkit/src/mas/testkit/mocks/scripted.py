@@ -15,6 +15,7 @@ from typing import Any, ClassVar, TypeAlias
 
 from mas.library.standard.lib.identity.contract import (
     CAP_DELEGATE,
+    CAP_ISSUE,
     CAPABILITIES,
     Describer,
     Evidence,
@@ -49,7 +50,7 @@ class MockScripted(IdentityScheme, Handshaker, Verifier, Describer, Revoker):
 
     scheme: ClassVar[str] = "scripted"
     ANONYMOUS_OK: ClassVar[bool] = True  # a mock returns what it was given, whoever calls
-    capabilities: ClassVar[frozenset[str]] = CAPABILITIES - {CAP_DELEGATE}
+    capabilities: ClassVar[frozenset[str]] = CAPABILITIES - {CAP_DELEGATE, CAP_ISSUE}
     PARAMS_SCHEMA: ClassVar[Mapping[str, Any]] = {
         "type": "object",
         "additionalProperties": False,

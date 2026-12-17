@@ -915,7 +915,7 @@ async def test_peer_and_a_destination_did_shape_the_call_of_the_target_they_name
 ) -> None:
     link, calls = _fake_client(monkeypatch)
     layer = A2ALayer(peer={"b": "agntcy/agentbridge/abc-a2a"})
-    await _call(layer, link, "b", metadata={"a2a/message-metadata": {"a2a-dst-did": "did:key:z6Mk"}})
+    await _call(layer, link, "b", metadata={"mas/message-metadata": {"a2a-dst-did": "did:key:z6Mk"}})
     assert calls[0]["card"] == ("b", "agntcy/agentbridge/abc-a2a")
     assert calls[0]["message"].parts[0].text == "hi"
     assert calls[0]["message"].metadata["a2a-dst-did"] == "did:key:z6Mk"
@@ -940,7 +940,7 @@ async def test_a_scheme_cannot_replace_a_field_of_the_layer_or_send_what_is_not_
     link, calls = _fake_client(monkeypatch)
     envelope = Envelope(
         payload="hi",
-        meta={"target": "b", "correlation_id": 1, "metadata": {"a2a/message-metadata": extra}},
+        meta={"target": "b", "correlation_id": 1, "metadata": {"mas/message-metadata": extra}},
         headers={"traceparent": "00-11-22-01"},
     )
     with pytest.raises(AgentCommError, match="message metadata"):
