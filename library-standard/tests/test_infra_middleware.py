@@ -224,7 +224,7 @@ async def test_llm_cache_copies_legacy_key_into_routed_slot(tmp_path) -> None:
     assert out.text == "old-hit"
     assert inner.calls == 0
     stored = json.loads(cache_path.read_text(encoding="utf-8"))
-    routed = bind_route_cache_key(preview, leaf="", model="m-a", api_base="https://a.example/v1")
+    routed = bind_route_cache_key(preview, model="m-a")
     assert routed in stored
 
 
@@ -243,5 +243,5 @@ async def test_llm_cache_ainvoke_copies_legacy_key_into_routed_slot(tmp_path) ->
     assert out.text == "old-hit"
     assert inner.calls == 0
     stored = json.loads(cache_path.read_text(encoding="utf-8"))
-    routed = bind_route_cache_key(preview, leaf="", model="m-a", api_base="https://a.example/v1")
+    routed = bind_route_cache_key(preview, model="m-a")
     assert routed in stored

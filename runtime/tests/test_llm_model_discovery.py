@@ -19,7 +19,7 @@ from mas.runtime.registry.llm_model_discovery import (
     normalize_allowed,
     resolve_discovered_model,
 )
-from mas.runtime.registry.llm_provider_registry import canonical_model_name, discover_wildcard_leaves, leaf_for_model
+from mas.runtime.registry.llm_provider_registry import discover_wildcard_leaves, infra_model_name, leaf_for_model
 
 PROXY_IDS = [
     "azure/gpt-4o-mini",
@@ -74,8 +74,8 @@ def test_mapping_wins_over_discovery(monkeypatch):
     base = "http://127.0.0.1:9/v1"
     monkeypatch.setitem(disc._DISCOVERED, base, tuple(PROXY_IDS))
     leaf = {"api_base": base, "allowed": "*", "mappings": {"gpt-4o": "azure/gpt-4o-mini"}}
-    assert canonical_model_name("gpt-4o", leaf) == "azure/gpt-4o-mini"
-    assert canonical_model_name("claude-haiku-4-5", leaf) == ("bedrock/global.anthropic.claude-haiku-4-5-20251001-v1:0")
+    assert infra_model_name("gpt-4o", leaf) == "azure/gpt-4o-mini"
+    assert infra_model_name("claude-haiku-4-5", leaf) == ("bedrock/global.anthropic.claude-haiku-4-5-20251001-v1:0")
 
 
 def test_wildcard_normalization_string_and_list_agree_and_mixing_is_refused():
@@ -160,9 +160,7 @@ def test_router_sends_a_short_name_to_the_discovering_leaf(fake_models):
 
     routed = leaf_for_model("claude-haiku-4-5", leaves)
     assert routed["api_base"] == base
-    assert canonical_model_name("claude-haiku-4-5", routed) == (
-        "bedrock/global.anthropic.claude-haiku-4-5-20251001-v1:0"
-    )
+    assert infra_model_name("claude-haiku-4-5", routed) == ("bedrock/global.anthropic.claude-haiku-4-5-20251001-v1:0")
     assert leaf_for_model("some-other-model", leaves)["api_base"] == "http://127.0.0.1:9/v1"
 
 

@@ -251,9 +251,9 @@ def test_lookup_preview_falls_back_to_legacy_key_with_one_leaf() -> None:
     preview = "assembled prompt"
     old_key = legacy_preview_cache_key(preview)
     cache = {old_key: "recorded"}
-    write_key, entry = lookup_preview_cache(cache, preview, leaf="arm", model="m", api_base="https://a", leaf_count=1)
+    write_key, entry = lookup_preview_cache(cache, preview, model="m", leaf_count=1)
     assert entry == "recorded"
-    assert write_key == bind_route_cache_key(preview, leaf="arm", model="m", api_base="https://a")
+    assert write_key == bind_route_cache_key(preview, model="m")
     assert write_key != old_key
 
 
@@ -261,17 +261,49 @@ def test_lookup_preview_ignores_legacy_key_with_several_leaves() -> None:
     preview = "assembled prompt"
     old_key = legacy_preview_cache_key(preview)
     cache = {old_key: "recorded-other-host"}
-    write_key, entry = lookup_preview_cache(cache, preview, leaf="arm", model="m", api_base="https://a", leaf_count=2)
+    write_key, entry = lookup_preview_cache(cache, preview, model="m", leaf_count=2)
     assert entry is None
-    assert write_key == bind_route_cache_key(preview, leaf="arm", model="m", api_base="https://a")
+    assert write_key == bind_route_cache_key(preview, model="m")
     assert old_key in cache
 
 
 def test_lookup_preview_prefers_routed_key() -> None:
     preview = "assembled prompt"
-    write_key = bind_route_cache_key(preview, leaf="arm", model="m", api_base="https://a")
+    write_key = bind_route_cache_key(preview, model="m")
     old_key = legacy_preview_cache_key(preview)
     cache = {old_key: "legacy", write_key: "routed"}
-    found_key, entry = lookup_preview_cache(cache, preview, leaf="arm", model="m", api_base="https://a", leaf_count=1)
+    found_key, entry = lookup_preview_cache(cache, preview, model="m", leaf_count=1)
     assert found_key == write_key
     assert entry == "routed"
+
+
+def test_canonical_model_id_names_a_model_by_the_catalog_not_by_an_infra() -> None:
+    from mas.runtime.engine.llm_model_catalog import canonical_model_id
+
+    served = "bedrock/global.anthropic.claude-haiku-4-5-20251001-v1:0"
+    assert canonical_model_id("claude-haiku-4-5", served) == "claude-haiku-4-5"
+    # an alias of the spec that the catalog does not know falls to the name the infra serves
+    assert canonical_model_id("generic-model", "azure/gpt-4o") == "gpt-4o"
+    assert canonical_model_id("openai/gpt-4o") == "gpt-4o"
+    # a model outside the catalog keeps the name it was asked by
+    assert canonical_model_id("my-private-model", "vendor/my-private-model-v2") == "my-private-model"
+    assert canonical_model_id(None, "") == ""
+
+
+def test_cache_key_follows_the_model_and_not_the_endpoint() -> None:
+    from types import SimpleNamespace
+
+    from mas.runtime.engine.llm_cache import cache_route_from_engine
+
+    def engine(api_base: str, served: str) -> SimpleNamespace:
+        leaf = {"api_base": api_base, "api_key": {"secret": "k"}, "mappings": {"claude-haiku-4-5": served}}
+        return SimpleNamespace(model="claude-haiku-4-5", api_base=api_base, llm_proxies={"proxy": leaf})
+
+    litellm = cache_route_from_engine(
+        engine("https://litellm.example/v1", "bedrock/global.anthropic.claude-haiku-4-5-v1:0")
+    )
+    direct = cache_route_from_engine(engine("https://api.anthropic.example/v1", "claude-haiku-4-5-20251001"))
+    assert litellm[0] == direct[0] == "claude-haiku-4-5"
+    preview = "same prompt"
+    assert bind_route_cache_key(preview, model=litellm[0]) == bind_route_cache_key(preview, model=direct[0])
+    assert bind_route_cache_key(preview, model="gpt-4o") != bind_route_cache_key(preview, model="claude-haiku-4-5")

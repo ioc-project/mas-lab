@@ -309,7 +309,7 @@ async def test_legacy_middleware_cache_hits_with_one_leaf(tmp_path) -> None:
     assert out.text == "old-hit"
     assert inner.calls == 0
     stored = json.loads(cache_path.read_text(encoding="utf-8"))
-    routed = bind_route_cache_key(preview, leaf="", model="m-a", api_base="https://a.example/v1")
+    routed = bind_route_cache_key(preview, model="m-a")
     assert routed in stored
     assert stored[routed] == "old-hit" or "old-hit" in stored.values()
 
