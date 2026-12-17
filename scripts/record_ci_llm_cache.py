@@ -16,8 +16,11 @@ Usage (repo root; the provider key is the ``openai`` secret of the file store):
 The store defaults to the repository's ``.mas/secrets``; the recording runs read it, never
 an environment variable.
 
-``MAS_RECORD_PROVIDER`` overrides the inner LLM bundle (default: ``standard:openai``). The recording needs
-an OpenAI key: cache keys include the ``api_base``, so a gateway cannot record what ``standard:openai`` replays.
+The recording goes through the LLM infra of your own config: ``~/.config/mas/infra/llm-proxy.yaml`` when it
+exists (a gateway such as LiteLLM), else ``standard:openai``. ``MAS_RECORD_PROVIDER`` names another inner LLM
+bundle. The cache key holds the model's canonical id, not the endpoint, so a recording made through any
+infra replays on ``standard:openai``. Pass the store that holds the infra's key with ``--secrets-dir``
+(for example ``~/.config/mas/secrets``).
 """
 
 from __future__ import annotations
@@ -37,6 +40,10 @@ REPO = Path(__file__).resolve().parents[1]
 WRITE = REPO / "tests" / "fixtures" / "llm-cache" / "ci-write.yaml"
 REPLAY = REPO / "tests" / "fixtures" / "llm-cache" / "ci-replay.yaml"
 CACHE = REPO / "tests" / "fixtures" / "llm-cache" / "ci.llm-cache.json"
+# The model the replay asks for: ``standard:openai`` maps ``default`` to it. The labs pin no model, so a
+# recording made through another infra must pin the same one, or its entries answer another model.
+MODEL = "gpt-4o-mini"
+USER_PROXY = Path.home() / ".config" / "mas" / "infra" / "llm-proxy.yaml"
 T01 = REPO / "docs" / "tutorials" / "01-building-an-agent"
 SAMPLE_WS = REPO / "library-samples" / "sample-workspace"
 
@@ -74,14 +81,13 @@ def _openai_secret_present(directory: Path) -> bool:
 
 
 def _provider() -> str:
-    """The inner LLM bundle to record with.
-
-    A cache key includes the leaf name and the ``api_base``, and the replay runs on ``standard:openai``
-    (``https://api.openai.com/v1``). A recording made through another gateway therefore replays nothing, so
-    the default is ``standard:openai`` and ``MAS_RECORD_PROVIDER`` is for a provider with the same leaf and
-    ``api_base``.
-    """
-    return os.environ.get("MAS_RECORD_PROVIDER", "").strip() or "standard:openai"
+    """The inner LLM bundle to record with: ``MAS_RECORD_PROVIDER``, your own infra, else ``standard:openai``."""
+    named = os.environ.get("MAS_RECORD_PROVIDER", "").strip()
+    if named:
+        return named
+    if USER_PROXY.is_file():
+        return str(USER_PROXY.resolve())
+    return "standard:openai"
 
 
 def _experiments() -> list[tuple[str, Path]]:
@@ -114,6 +120,7 @@ def _isolate(tmp: Path, *, refs: str) -> dict[str, str]:
     env["XDG_STATE_HOME"] = str(tmp / "xdg-state")
     env["MAS_WORKSPACE_ROOT"] = str(SAMPLE_WS)
     env["MAS_INFRA_REFS"] = refs
+    env["MAS_CTL_MODEL"] = MODEL
     env["MAS_MCE_OFFLINE"] = "1"
     env["MAS_WEB_SEARCH_CACHE"] = str(CACHE.parent / "web-search")
     return env

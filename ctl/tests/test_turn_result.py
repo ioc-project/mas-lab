@@ -43,3 +43,13 @@ def test_react_without_a_text_answer_is_a_failed_turn_the_inbox_raises() -> None
         assert NO_TEXT_ANSWER in str(exc)
     else:
         raise AssertionError("the inbox must raise for a turn with no text answer")
+
+
+def test_a_run_whose_last_turn_ended_in_error_is_an_error_run() -> None:
+    from mas.ctl.benchmark.runner import turn_failure
+
+    text = "LLM completion truncated inside a tool call"
+    cut = SimpleNamespace(responses=[SimpleNamespace(content=text, finish_reason="error")])
+    done = SimpleNamespace(responses=[SimpleNamespace(content="The plan.", finish_reason="stop")])
+    assert turn_failure(cut).startswith("LLM completion truncated")
+    assert turn_failure(done) == ""

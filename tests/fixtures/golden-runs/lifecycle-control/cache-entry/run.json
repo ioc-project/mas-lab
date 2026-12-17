@@ -1,16 +1,16 @@
 {
-  "run_hash": "93f9c96d42dd41e06253",
-  "created_at": "2026-12-14T09:59:58.634921Z",
+  "run_hash": "627b0fe37b2186817a58",
+  "created_at": "2026-12-17T17:00:20.386407Z",
   "item_id": "1",
   "run_idx": 0,
   "model": "",
   "api_base": "",
   "prompt": "What is 2+2? Use the calculator if helpful.",
   "model_seed": null,
-  "mas_lab_version": "0.2.0-230-gea20aaee-dirty",
-  "mas_lab_commit": "ea20aaee8b7fbeb680974806492219339cc55008",
+  "mas_lab_version": "0.2.0",
+  "mas_lab_commit": "c4458fe03f03a1d5",
   "mas": {
     "app": "trip-planner",
-    "mas_ref": "~/repos/worktrees/mas-lab-explicit-sampling/library-samples/apps/trip-planner/mas.yaml"
+    "mas_ref": "~/repos/worktrees/mas-lab-ci-cache-rerecord/library-samples/apps/trip-planner/mas.yaml"
   }
 }

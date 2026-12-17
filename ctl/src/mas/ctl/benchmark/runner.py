@@ -953,7 +953,7 @@ class MasBenchRunner:
             instance.stop()
 
         text = run_answer(results[-1].text if results else "", chains)
-        error = run_failure(chains)
+        error = run_failure(chains) or (turn_failure(results[-1]) if results else "")
 
         meta: dict[str, Any] = {"run_seed": run_seed, "turns": len(queries)}
         if topology:
@@ -972,6 +972,16 @@ def run_answer(last_text: str, chains: ChainHandles | None) -> str:
     """What ``reply`` told the user, in order (``mas-ctl run-mas`` prints the same), else the last turn's text."""
     said = [text for to, _sender, text in chains.answers if to == "user"] if chains is not None else []
     return "\n\n".join(said) if said else last_text
+
+
+def turn_failure(turn: Any) -> str:
+    """The text of a turn that ended with ``finish_reason=error`` (a model call cut at the token limit, a refused
+    call), or ``""``. Such a run is an error, not an ``ok`` run whose answer is the error text."""
+    responses = getattr(turn, "responses", None) or list(getattr(getattr(turn, "trace", None), "client_responses", ()))
+    for resp in responses:
+        if getattr(resp, "finish_reason", "stop") == "error" and str(getattr(resp, "content", "")).strip():
+            return str(resp.content).strip()
+    return ""
 
 
 def run_failure(chains: ChainHandles | None) -> str:
