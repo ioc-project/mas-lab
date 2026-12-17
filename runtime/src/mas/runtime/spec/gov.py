@@ -126,8 +126,6 @@ def parse_gov_spec(raw: list | None) -> GovernanceBinding:
 def _hitl_responder_params(raw: Any) -> dict[str, Any] | None:
     if raw is None:
         return None
-    if not isinstance(raw, dict):
-        raise SpecBindingError(f"spec.governance.hitl_responder must be a mapping, got {type(raw).__name__}")
     return dict(raw)
 
 
@@ -262,26 +260,6 @@ def build_kernel_config(
     if isinstance(binding.gov_ingress_profile, str):
         kwargs["gov_ingress_profile"] = GovIngressProfile(binding.gov_ingress_profile)
 
-    if binding.backtrack is not None:
-        if not isinstance(binding.backtrack, dict):
-            raise SpecBindingError("spec.governance.backtrack must be an object")
-        allowed = {"repeat_threshold", "max_backtracks_per_session", "steps", "on_cap_reached"}
-        unknown = set(binding.backtrack) - allowed
-        if unknown:
-            raise SpecBindingError(f"spec.governance.backtrack: unknown field {sorted(unknown)[0]!r}")
-        for key in ("repeat_threshold", "max_backtracks_per_session", "steps"):
-            value = binding.backtrack.get(key)
-            if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 1):
-                raise SpecBindingError(f"spec.governance.backtrack.{key} must be an integer >= 1")
-        if binding.backtrack.get("on_cap_reached", "hitl") not in {
-            "hitl",
-            "terminate",
-            "stop_backtracking",
-        }:
-            raise SpecBindingError(
-                "spec.governance.backtrack.on_cap_reached must be hitl, terminate, or stop_backtracking"
-            )
-
     recovery_entry: RegisteredIngressPlugin | None = None
     if binding.error_recovery_plugin:
         recovery_cfg = dict(binding.backtrack or {})
@@ -318,14 +296,8 @@ def build_kernel_config(
     if recovery_entry is not None:
         chain.append(recovery_entry)
     for entry in binding.ingress_plugins:
-        if not isinstance(entry, dict):
-            raise SpecBindingError("spec.governance.ingress_plugins entries must be objects")
-        name = str(entry.get("type") or entry.get("name") or "").strip()
-        if not name:
-            raise SpecBindingError(f"spec.governance.ingress_plugins entry missing type/name: {entry!r}")
-        chain_mode = str(entry.get("chain") or "stop")
-        if chain_mode not in {"stop", "continue"}:
-            raise SpecBindingError("spec.governance.ingress_plugins.chain must be stop or continue")
+        name = str(entry.get("type") or entry.get("name")).strip()
+        chain_mode = entry.get("chain", "stop")
         plugin_cfg = {
             key: value
             for key, value in entry.items()
@@ -334,21 +306,8 @@ def build_kernel_config(
         plugin = _instantiate(name, plugin_cfg)
         if plugin is None:
             raise SpecBindingError(f"ingress governance plugin {name!r} was not found")
-        raw_kinds = entry.get("response_kind")
-        if raw_kinds is None:
-            kinds: tuple[str, ...] = ("TOOL_RESULT",)
-        elif isinstance(raw_kinds, str) and raw_kinds.strip():
-            kinds = (raw_kinds.strip(),)
-        elif (
-            isinstance(raw_kinds, (list, tuple))
-            and raw_kinds
-            and all(isinstance(k, str) and k.strip() for k in raw_kinds)
-        ):
-            kinds = tuple(str(k).strip() for k in raw_kinds)
-        else:
-            raise SpecBindingError(
-                "spec.governance.ingress_plugins.response_kind must be a string or a list of strings"
-            )
+        raw_kinds = entry.get("response_kind", "TOOL_RESULT")
+        kinds = (raw_kinds.strip(),) if isinstance(raw_kinds, str) else tuple(str(k).strip() for k in raw_kinds)
         chain.append(
             RegisteredIngressPlugin(
                 plugin=plugin,

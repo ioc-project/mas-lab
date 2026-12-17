@@ -631,7 +631,7 @@ def test_infra_show_refuses_an_agent_named_row_with_no_protocol(
         app, ["infra", "resolved", str(mas), "--infra-ref", str(rows), "--flavour", str(flavour)]
     )
     assert result.exit_code == 1
-    assert "Application 'billing' is named by an agent but names no protocol" in result.output
+    assert "validation failed" in result.output and "billing" in result.output  # the infra schema needs a protocol
     assert "Traceback" not in result.output
 
 

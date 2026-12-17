@@ -46,8 +46,8 @@ def test_spec_receive_api_is_validated() -> None:
     parse_receive_api({"type": "inbox", "params": {"when_busy": "queue"}})
     with pytest.raises(SpecBindingError, match="not a registered receive API plugin"):
         parse_receive_api("no-such")
-    with pytest.raises(SpecBindingError, match="unknown"):
-        parse_receive_api({"type": "inbox", "extra": 1})
+    extra = {**doc, "spec": {**doc["spec"], "communication": {"receive_api": {"type": "inbox", "extra": 1}}}}
+    assert not validate_data(extra, kind="agent", strict=True, resolve_refs=False).ok
     with pytest.raises(SpecBindingError, match="when_busy"):
         parse_receive_api({"type": "inbox", "params": {"when_busy": "nope"}})
     from mas.library.standard.plugins.receive_api.inbox import Inbox

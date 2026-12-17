@@ -294,7 +294,6 @@ def test_link_needs_the_stacks_shared_service() -> None:
         ({"url": "http://127.0.0.1:46357", "secret": _SECRET, "identity": "acme/lab"}, "three-part"),
         ({"url": "http://127.0.0.1:46357", "identity": "acme/lab/mas"}, "requires a secret"),
         ({"secret": _SECRET, "identity": "acme/lab/mas"}, "requires url"),
-        ({"url": "http://127.0.0.1:46357", "secret": _SECRET, "identity": "acme/lab/mas", "x": 1}, "unknown params"),
     ],
 )
 def test_the_shared_service_checks_the_row_params(params: dict, message: str) -> None:
@@ -1491,12 +1490,6 @@ def test_no_thread_left_after_stop() -> None:
     desk.close()
     assert desk._actor.thread is None
     assert desk._actor._loop is None
-
-
-def test_the_slim_layer_rejects_unknown_params() -> None:
-    desk = _desk(swallowed="nope")
-    with pytest.raises(AgentCommError, match=r"unknown params \['swallowed'\]"):
-        desk.start()
 
 
 def test_handle_close_stops_the_actor() -> None:

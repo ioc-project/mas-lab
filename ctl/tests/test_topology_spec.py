@@ -97,9 +97,6 @@ def test_a_written_delegation_stays_a_delegation_and_is_not_repeated_as_a_peer()
         ({"kind": "star", "params": {"hub": "ghost"}}, "topology hub names 'ghost'"),
         ({"kind": "star", "params": {"hubb": "boss"}}, "unknown parameter"),
         ({"kind": "star", "params": {"directed": "false"}}, "directed must be true or false"),
-        ({"params": {}}, "is a shape name or"),
-        ({"kind": "star", "params": ["boss"]}, "is a shape name or"),
-        (["ring"], "is a shape name or"),
     ],
 )
 def test_a_shape_that_does_not_fit_is_an_error_that_says_why(topology: Any, needle: str) -> None:
@@ -231,11 +228,14 @@ def test_member_name_renames_the_agents_of_a_count_group() -> None:
 
 
 def test_a_bad_member_name_is_refused() -> None:
-    for bad in ("leaf", "{nope}-{id}", 3):
+    for bad in ("leaf", 3):  # the schema: a string that uses {id}
         mas = _mas(None, workers=2)
         mas["spec"]["agency"]["agents"][1]["member_name"] = bad
-        with pytest.raises(AgencyGroupError, match="member_name"):
-            expand_agency_groups(mas)
+        assert not validate_data(mas, kind="mas", resolve_refs=False).ok
+    mas = _mas(None, workers=2)
+    mas["spec"]["agency"]["agents"][1]["member_name"] = "{nope}-{id}"  # a template the format cannot fill
+    with pytest.raises(AgencyGroupError, match="member_name"):
+        expand_agency_groups(mas)
 
 
 def test_a_full_mesh_can_publish_one_group_with_every_agent() -> None:

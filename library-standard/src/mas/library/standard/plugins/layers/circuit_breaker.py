@@ -41,26 +41,10 @@ LAYER = "circuit_breaker"
 _BY = LAYER
 _TOOL = "tool:"
 _PEER = "peer:"
-_FAILURE_CLASSES = {item.value: item for item in FailureClass}
-_KEYS = frozenset({"failure_threshold", "reset_timeout_s", "on", "enabled", "plugin"})
 
 
 def _parse_on(raw: Any) -> tuple[FailureClass, ...]:
-    if raw is None or raw is True:
-        return (FailureClass.UNAVAILABLE,)
-    if isinstance(raw, str):
-        raw = [raw]
-    if not isinstance(raw, (list, tuple)):
-        raise ValueError("circuit_breaker.on must be a list of failure-class names")
-    out: list[FailureClass] = []
-    for item in raw:
-        key = str(item).strip().lower()
-        if key not in _FAILURE_CLASSES:
-            raise ValueError(
-                f"circuit_breaker.on: unknown failure class {item!r} (expected {sorted(_FAILURE_CLASSES)})"
-            )
-        out.append(_FAILURE_CLASSES[key])
-    return tuple(out) or (FailureClass.UNAVAILABLE,)
+    return tuple(FailureClass(item) for item in raw or ()) or (FailureClass.UNAVAILABLE,)
 
 
 @dataclass(frozen=True)
@@ -74,21 +58,13 @@ class BreakerPolicy:
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any] | None) -> BreakerPolicy:
+        """The rules ``raw`` describes; the ``circuit_breaker`` schema checks their shape."""
         data = dict(raw or {})
         if True in data and "on" not in data:  # YAML reads a bare ``on:`` key as True
             data["on"] = data.pop(True)
-        unknown = set(data) - _KEYS
-        if unknown:
-            raise ValueError(f"circuit_breaker: unknown field {sorted(str(k) for k in unknown)[0]!r}")
-        threshold = data.get("failure_threshold", cls.failure_threshold)
-        if not isinstance(threshold, int) or isinstance(threshold, bool) or threshold < 1:
-            raise ValueError("circuit_breaker.failure_threshold must be an integer >= 1")
-        reset = data.get("reset_timeout_s", cls.reset_timeout_s)
-        if not isinstance(reset, (int, float)) or isinstance(reset, bool) or reset < 0:
-            raise ValueError("circuit_breaker.reset_timeout_s must be a number >= 0")
         return cls(
-            failure_threshold=threshold,
-            reset_timeout_s=float(reset),
+            failure_threshold=data.get("failure_threshold", cls.failure_threshold),
+            reset_timeout_s=float(data.get("reset_timeout_s", cls.reset_timeout_s)),
             on=_parse_on(data.get("on")),
             enabled=data.get("enabled") is not False,
         )

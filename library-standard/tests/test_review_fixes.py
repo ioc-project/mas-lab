@@ -6,10 +6,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import pytest
 from mas.library.standard.plugins.layers.retry import RetryLayer
 from mas.library.standard.plugins.system_tools.spawn_subagent import SubagentsPlugin
-from mas.runtime.registry.provider_protocol import ManifestToolLoadError
 
 
 def test_a_retry_layer_for_both_kinds_retries_a_tool_only_when_it_is_safe() -> None:
@@ -24,21 +22,6 @@ def test_a_retry_layer_params_apply_to_both_policies() -> None:
     layer = RetryLayer.wrap(object(), {"max_attempts": 7}, call_kinds=("llm", "tool"))
     assert layer.policy.max_attempts == 7
     assert layer.tool_policy.max_attempts == 7 and layer.tool_policy.require_idempotent
-
-
-@pytest.mark.parametrize(
-    "settings",
-    [
-        {"max_depth": -1},
-        {"max_spawns": "x"},
-        {"max_spawns": True},
-        {"templates": "abc"},
-        {"templates": [{"ref": "x.yaml"}]},
-    ],
-)
-def test_a_bad_subagents_setting_is_a_load_error(settings: dict) -> None:
-    with pytest.raises(ManifestToolLoadError):
-        SubagentsPlugin(**settings)
 
 
 def test_subagents_max_spawns_none_is_unlimited() -> None:

@@ -745,11 +745,6 @@ def test_require_usage_is_a_declared_field_not_the_name_prod() -> None:
     assert bound.agent_chains == {}
 
 
-def test_bind_tools_is_a_named_stack() -> None:
-    with pytest.raises(BindError, match=r"bind.tools is \{stack: NAME\}"):
-        bind_session(ResolvedInfra(), {"bind": {"tools": ["mcp-tools"]}}, agent_ids=["desk"])
-
-
 def test_flavour_attaches_a_control_to_named_agents_the_way_bind_names_chains(tmp_path: Path) -> None:
     desk = _write_control(tmp_path, name="desk-gov", spec={"plugins": ["sample_governance"]})
     bill = _write_control(tmp_path, name="bill-gov", spec={"plugins": ["retry_on_error"]})
@@ -1419,7 +1414,7 @@ def test_the_bench_style_call_keeps_native_when_the_flavour_names_a_sink(tmp_pat
 @pytest.mark.parametrize("bad", ["high", True, 1.5])
 def test_a_non_integer_priority_is_refused_at_load(tmp_path: Path, bad: object) -> None:
     path = _write_control(tmp_path, spec={"governance": [{"gov_no_undeclared_tool": {"priority": bad}}]})
-    with pytest.raises(ControlError, match="priority must be an integer"):
+    with pytest.raises(ControlError, match="is invalid"):
         load_control(path)
 
 

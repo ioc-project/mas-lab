@@ -11,31 +11,6 @@ from typing import Any, Mapping
 from mas.runtime.reliability.classes import FailureClass
 
 
-def _binding_error(message: str) -> Exception:
-    from mas.runtime.spec.gov import SpecBindingError
-
-    return SpecBindingError(message)
-
-
-_FAILURE_CLASSES = {item.value: item for item in FailureClass}
-
-
-def _parse_classes(raw: Any, *, field_name: str, default: tuple[FailureClass, ...]) -> tuple[FailureClass, ...]:
-    if raw is None:
-        return default
-    if isinstance(raw, str):
-        raw = [raw]
-    if not isinstance(raw, (list, tuple)):
-        raise _binding_error(f"{field_name} must be a list of failure-class names")
-    out: list[FailureClass] = []
-    for item in raw:
-        key = str(item).strip().lower()
-        if key not in _FAILURE_CLASSES:
-            raise _binding_error(f"{field_name}: unknown failure class {item!r} (expected {sorted(_FAILURE_CLASSES)})")
-        out.append(_FAILURE_CLASSES[key])
-    return tuple(out) or default
-
-
 @dataclass(frozen=True)
 class RetryPolicy:
     """How many times to re-issue the same HTTP/tool call (infra layer)."""
@@ -100,69 +75,27 @@ class RetryPolicy:
         )
 
     @classmethod
-    def from_mapping(cls, raw: Any, *, field_name: str, default: RetryPolicy | None = None) -> RetryPolicy:
+    def from_mapping(cls, raw: Mapping[str, Any] | None, *, default: RetryPolicy | None = None) -> RetryPolicy:
+        """The policy ``raw`` describes over ``default``. The shape (keys, types, ranges, ``retries`` xor
+        ``max_attempts``) is the ``retry-policy`` schema's."""
         base = default or cls()
         if raw is None:
             return base
-        if not isinstance(raw, Mapping):
-            raise _binding_error(f"{field_name} must be an object")
-        allowed = {
-            "max_attempts",
-            "retries",
-            "backoff_s",
-            "backoff_multiplier",
-            "jitter",
-            "retry_on",
-            "require_idempotent",
-            "max_backoff_s",
-            "honor_retry_after",
-            "max_retry_after_s",
-        }
-        unknown = set(raw) - allowed
-        if unknown:
-            raise _binding_error(f"{field_name}: unknown field {sorted(unknown)[0]!r}")
-        if "retries" in raw and "max_attempts" in raw:
-            raise _binding_error(f"{field_name}: set retries or max_attempts, not both")
-        if "retries" in raw:
-            retries = raw["retries"]
-            if not isinstance(retries, int) or isinstance(retries, bool) or retries < 0:
-                raise _binding_error(f"{field_name}.retries must be an integer >= 0")
-            max_attempts = retries + 1
-        else:
-            max_attempts = raw.get("max_attempts", base.max_attempts)
-        if not isinstance(max_attempts, int) or isinstance(max_attempts, bool) or max_attempts < 1:
-            raise _binding_error(f"{field_name}.max_attempts must be an integer >= 1")
-        backoff_s = raw.get("backoff_s", base.backoff_s)
-        if not isinstance(backoff_s, (int, float)) or isinstance(backoff_s, bool) or backoff_s < 0:
-            raise _binding_error(f"{field_name}.backoff_s must be a number >= 0")
-        multiplier = raw.get("backoff_multiplier", base.backoff_multiplier)
-        if not isinstance(multiplier, (int, float)) or isinstance(multiplier, bool) or multiplier < 1:
-            raise _binding_error(f"{field_name}.backoff_multiplier must be a number >= 1")
-        jitter = base.jitter if raw.get("jitter") is None else bool(raw.get("jitter"))
-        require_idempotent = (
-            base.require_idempotent if raw.get("require_idempotent") is None else bool(raw.get("require_idempotent"))
-        )
-        max_backoff = base.max_backoff_s if raw.get("max_backoff_s") is None else raw.get("max_backoff_s")
-        if max_backoff is not None and (
-            not isinstance(max_backoff, (int, float)) or isinstance(max_backoff, bool) or max_backoff < 0
-        ):
-            raise _binding_error(f"{field_name}.max_backoff_s must be a number >= 0 or null")
-        honor_retry_after = (
-            base.honor_retry_after if raw.get("honor_retry_after") is None else bool(raw.get("honor_retry_after"))
-        )
-        max_retry_after = raw.get("max_retry_after_s", base.max_retry_after_s)
-        if not isinstance(max_retry_after, (int, float)) or isinstance(max_retry_after, bool) or max_retry_after < 0:
-            raise _binding_error(f"{field_name}.max_retry_after_s must be a number >= 0")
+
+        def pick(key: str) -> Any:
+            value = raw.get(key)
+            return getattr(base, key) if value is None else value
+
         return cls(
-            max_attempts=max_attempts,
-            backoff_s=float(backoff_s),
-            backoff_multiplier=float(multiplier),
-            jitter=jitter,
-            retry_on=_parse_classes(raw.get("retry_on"), field_name=f"{field_name}.retry_on", default=base.retry_on),
-            require_idempotent=require_idempotent,
-            max_backoff_s=None if max_backoff is None else float(max_backoff),
-            honor_retry_after=honor_retry_after,
-            max_retry_after_s=float(max_retry_after),
+            max_attempts=raw["retries"] + 1 if "retries" in raw else pick("max_attempts"),
+            backoff_s=float(pick("backoff_s")),
+            backoff_multiplier=float(pick("backoff_multiplier")),
+            jitter=pick("jitter"),
+            retry_on=tuple(FailureClass(item) for item in raw["retry_on"]) if raw.get("retry_on") else base.retry_on,
+            require_idempotent=pick("require_idempotent"),
+            max_backoff_s=None if pick("max_backoff_s") is None else float(pick("max_backoff_s")),
+            honor_retry_after=pick("honor_retry_after"),
+            max_retry_after_s=float(pick("max_retry_after_s")),
         )
 
 
@@ -170,5 +103,5 @@ def llm_retry_policy(**overrides: Any) -> RetryPolicy:
     """RetryPolicy for live LLM HTTP."""
     policy = RetryPolicy.llm_default()
     if overrides:
-        policy = RetryPolicy.from_mapping(overrides, field_name="llm.retry", default=policy)
+        policy = RetryPolicy.from_mapping(overrides, default=policy)
     return policy

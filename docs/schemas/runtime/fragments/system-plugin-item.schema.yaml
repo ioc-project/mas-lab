@@ -13,6 +13,13 @@ oneOf:
   - type: object
     minProperties: 1
     maxProperties: 1
+    properties:
+      subagents:
+        $ref: "./subagents-params.schema.yaml"
+      create_subagent:
+        $ref: "./subagents-params.schema.yaml"
+      spawn_subagent:
+        $ref: "./subagents-params.schema.yaml"
     additionalProperties:
       type: object
       additionalProperties: true

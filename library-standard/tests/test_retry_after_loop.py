@@ -14,7 +14,6 @@ from mas.library.standard.lib.retry import RetryPolicy, call_with_retry
 from mas.library.standard.lib.retry.loop import acall_with_retry
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 from mas.runtime.reliability.classify import classify_llm_failure
-from mas.runtime.spec.gov import SpecBindingError
 
 _LOOP = "mas.library.standard.lib.retry.loop"
 
@@ -140,35 +139,19 @@ def test_async_loop_caps_and_ignores_when_disabled(clock: list[float]) -> None:
 
 
 def test_retry_policy_parses_and_serialises_new_fields() -> None:
-    policy = RetryPolicy.from_mapping({"honor_retry_after": False, "max_retry_after_s": 7}, field_name="retry")
+    policy = RetryPolicy.from_mapping({"honor_retry_after": False, "max_retry_after_s": 7})
     assert policy.honor_retry_after is False
     assert policy.max_retry_after_s == 7.0
     mapping = policy.to_mapping()
     assert mapping["honor_retry_after"] is False
     assert mapping["max_retry_after_s"] == 7.0
-    round_trip = RetryPolicy.from_mapping(mapping, field_name="retry")
+    round_trip = RetryPolicy.from_mapping(mapping)
     assert round_trip == policy
 
 
-@pytest.mark.parametrize("raw", [{"max_retry_after_s": -1}, {"max_retry_after_s": "5"}, {"max_retry_after_s": True}])
-def test_retry_policy_rejects_bad_max_retry_after(raw: dict[str, Any]) -> None:
-    with pytest.raises(SpecBindingError, match="max_retry_after_s"):
-        RetryPolicy.from_mapping(raw, field_name="retry")
-
-
-def test_retry_policy_coerces_honor_flag_like_jitter() -> None:
-    policy = RetryPolicy.from_mapping({"honor_retry_after": 0}, field_name="retry")
-    assert policy.honor_retry_after is False
-
-
 def test_retries_zero_is_one_attempt() -> None:
-    policy = RetryPolicy.from_mapping({"retries": 0}, field_name="retry")
+    policy = RetryPolicy.from_mapping({"retries": 0})
     assert policy.max_attempts == 1
-
-
-def test_retries_and_max_attempts_together_is_an_error() -> None:
-    with pytest.raises(SpecBindingError, match="not both"):
-        RetryPolicy.from_mapping({"retries": 0, "max_attempts": 2}, field_name="retry")
 
 
 def test_retries_zero_does_not_retry_a_429(clock: list[float]) -> None:
@@ -178,7 +161,7 @@ def test_retries_zero_does_not_retry_a_429(clock: list[float]) -> None:
         n["c"] += 1
         raise _transient(None)
 
-    policy = RetryPolicy.from_mapping({"retries": 0, "backoff_s": 0, "jitter": False}, field_name="retry")
+    policy = RetryPolicy.from_mapping({"retries": 0, "backoff_s": 0, "jitter": False})
     with pytest.raises(ClassifiedFailure) as excinfo:
         call_with_retry(boom, policy=policy, classify=lambda exc: exc, idempotent=True)
     assert excinfo.value.code == "HTTP_429"

@@ -27,8 +27,28 @@ def _field_path(path: str, field: str) -> str:
     return f"{path}.{field}"
 
 
-def _removed_hint(field: str) -> str:
-    return hint_for_removed_experiment_key(field)
+_IDENTITY_HINT = "an identity concern: declare an Identity infra row and bind it in the Flavour"
+_PATH_HINTS = {
+    **{f"spec.{key}": _IDENTITY_HINT for key in ("identity", "identities", "credential", "credentials")},
+    "spec.implementation": "use spec.impl",
+    "spec.impl.type": "use spec.impl.kind",
+    "spec.infra_refs": "use workspace config or --infra-ref",
+    "spec.infra_ref": "use workspace config or --infra-ref",
+    "spec.runtime_refs": "use workspace config or --runtime-ref",
+    "spec.runtime_ref": "use workspace config or --runtime-ref",
+    "spec.infra_interceptors": "use workspace config",
+    "spec.infra_interceptor": "use workspace config",
+    "spec.execution": "configure RuntimeEngine via workspace runtime_refs or --runtime-ref",
+    "spec.context_plugin": "use spec.assembler",
+}
+
+
+def _invalid_property(path: str, field: str, *, removed_keys: bool = True) -> str:
+    """``<path>.<field> is not a valid property``, with the hint for a key that was renamed or removed."""
+    full = _field_path(path, field)
+    msg = f"{full} is not a valid property"
+    extra = _PATH_HINTS.get(full) or (hint_for_removed_experiment_key(field) if removed_keys else "")
+    return f"{msg} ({extra})" if extra else msg
 
 
 def humanize_schema_error(err: Any) -> str:
@@ -38,30 +58,25 @@ def humanize_schema_error(err: Any) -> str:
 
     m = _UNKNOWN_PROPERTY_SINGLE_RE.match(message)
     if m:
-        return f"{_field_path(path, m.group('field'))} is not a valid property"
+        return _invalid_property(path, m.group("field"), removed_keys=False)
 
     m = _UNKNOWN_PROPERTY_RE.match(message)
     if m:
         fields = re.findall(r"'([^']+)'", m.group("fields"))
         if len(fields) == 1:
-            return f"{_field_path(path, fields[0])} is not a valid property"
+            return _invalid_property(path, fields[0], removed_keys=False)
         joined = ", ".join(_field_path(path, name) for name in fields)
         return f"{joined} are not valid properties"
 
     m = _ADDITIONAL_PROPERTY_RE.match(message)
     if m:
-        field = m.group("field")
-        msg = f"{_field_path(path, field)} is not a valid property"
-        extra = _removed_hint(field)
-        return f"{msg} ({extra})" if extra else msg
+        return _invalid_property(path, m.group("field"))
 
     m = _ADDITIONAL_PROPERTIES_MULTI_RE.match(message)
     if m:
         fields = re.findall(r"'([^']+)'", m.group("fields"))
         if len(fields) == 1:
-            msg = f"{_field_path(path, fields[0])} is not a valid property"
-            extra = _removed_hint(fields[0])
-            return f"{msg} ({extra})" if extra else msg
+            return _invalid_property(path, fields[0])
         joined = ", ".join(_field_path(path, name) for name in fields)
         return f"{joined} are not valid properties"
 

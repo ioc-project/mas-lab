@@ -77,11 +77,7 @@ def _infra_plugin_param_schemas() -> list[Path]:
         "infra-middleware-params-by-id.schema.yaml",
         "infra-middleware-inline.schema.yaml",
     }
-    return sorted(
-        path
-        for path in _FRAGMENTS.glob("infra-*-params.schema.yaml")
-        if path.name not in skip
-    )
+    return sorted(path for path in _FRAGMENTS.glob("infra-*-params.schema.yaml") if path.name not in skip)
 
 
 def _infra_middleware_path_param_keys() -> frozenset[str]:
@@ -99,34 +95,6 @@ def _property_defaults(schema: dict[str, Any], base: Path) -> dict[str, Any]:
     return defaults
 
 
-def _nested_keys(schema: dict[str, Any], *path: str) -> frozenset[str]:
-    node: Any = schema
-    for key in path:
-        node = (node.get("properties") or {}).get(key)
-        if not isinstance(node, dict):
-            return frozenset()
-    props = node.get("properties") or {}
-    return frozenset(props.keys())
-
-
-def _object_branch(schema: dict[str, Any]) -> dict[str, Any]:
-    """Prefer the object alternative when a slot is ``string | object``."""
-    if schema.get("properties"):
-        return schema
-    for alt in schema.get("oneOf") or []:
-        if isinstance(alt, dict) and (alt.get("type") == "object" or alt.get("properties")):
-            return alt
-    return schema
-
-
-def _agent_binding_keys(agent: dict[str, Any], binding: str) -> frozenset[str]:
-    spec = (agent.get("properties") or {}).get("spec") or {}
-    spec_props = spec.get("properties") or {}
-    binding_schema = _object_branch(spec_props.get(binding) or {})
-    props = binding_schema.get("properties") or {}
-    return frozenset(props.keys())
-
-
 def _render_frozenset(name: str, keys: frozenset[str]) -> str:
     ordered = ",\n    ".join(repr(k) for k in sorted(keys))
     if not keys:
@@ -134,10 +102,7 @@ def _render_frozenset(name: str, keys: frozenset[str]) -> str:
     return f"{name} = frozenset(\n    {{\n    {ordered},\n    }}\n)\n"
 
 
-def _render_bindings(agent: dict[str, Any]) -> str:
-    llm = _load(_FRAGMENTS / "llm-binding.schema.yaml")
-    execution = _load(_FRAGMENTS / "execution-binding.schema.yaml")
-    control = _load(_FRAGMENTS / "control-binding.schema.yaml")
+def _render_bindings() -> str:
     assembly = _load(_FRAGMENTS / "context-manager-assembly-params.schema.yaml")
     strategy = _load(_FRAGMENTS / "context-manager-strategy-params.schema.yaml")
 
@@ -150,13 +115,6 @@ def _render_bindings(agent: dict[str, Any]) -> str:
         "",
     ]
     chunks = [
-        ("LLM_BINDING_KEYS", _property_keys(llm, _FRAGMENTS)),
-        ("EXECUTION_BINDING_KEYS", _property_keys(execution, _FRAGMENTS)),
-        ("EXECUTION_CACHE_KEYS", _nested_keys(execution, "cache")),
-        ("CONTROL_BINDING_KEYS", _property_keys(control, _FRAGMENTS)),
-        ("DESIGN_PATTERN_BINDING_KEYS", _agent_binding_keys(agent, "design_pattern")),
-        ("CONTEXT_MANAGER_BINDING_KEYS", _agent_binding_keys(agent, "context_manager")),
-        ("ASSEMBLER_BINDING_KEYS", _agent_binding_keys(agent, "assembler")),
         (
             "CONTEXT_MANAGER_ASSEMBLY_PARAM_KEYS",
             _property_keys(assembly, _FRAGMENTS),
@@ -254,8 +212,7 @@ def _render_defaults() -> str:
 
 
 def generate() -> tuple[str, str]:
-    agent = _load(_SCHEMA_ROOT / "agent.schema.yaml")
-    return _render_bindings(agent), _render_defaults()
+    return _render_bindings(), _render_defaults()
 
 
 def main() -> int:

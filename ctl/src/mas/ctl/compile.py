@@ -358,8 +358,8 @@ def compile_manifest(
             )
         except ControlError as exc:
             raise CompileError(str(exc)) from exc
-        if validate and overrides and validation_enabled():
-            validate_data(agent, source="CLI overrides", kind="agent").raise_if_failed()
+        if validate and validation_enabled():
+            validate_data(agent, source=str(manifest), kind="agent", resolve_refs=False).raise_if_failed()
         return CompiledManifest(
             kind="Agent",
             source=manifest,
@@ -463,8 +463,8 @@ def merge_mas_overlays(
     if overrides:
         mas, cli_agent_patches = apply_overrides(mas, tuple(overrides), root="mas", validate=validate)
         agent_patches = accumulate_agent_patches(agent_patches, cli_agent_patches)
-    if validate and overrides and validation_enabled():
-        validate_data(mas, source="CLI overrides", kind="mas").raise_if_failed()
+    if validate and validation_enabled():
+        validate_data(mas, source="merged MAS", kind="mas", resolve_refs=False).raise_if_failed()
     mas = _expand_groups(mas)
     agent_patches = rekey_agent_patches(agent_patches, mas)
     return mas, agent_patches
@@ -781,9 +781,9 @@ def load_overlays(
             if check:
                 validate_data(raw, source=str(ov_path), kind="control").raise_if_failed()
             continue
-        overlay = normalize_overlay(raw, name=ov_path.stem)
         if check:
-            validate_data(overlay, source=str(ov_path), kind="overlay").raise_if_failed()
+            validate_data(raw, source=str(ov_path), kind="overlay").raise_if_failed()
+        overlay = normalize_overlay(raw, name=ov_path.stem)
         overlay = tag_overlay_tool_refs(overlay, ov_path.parent)
         target_kind = _overlay_target_kind(overlay)
         if target_kind in _MAS_KINDS or target_kind == "agent":

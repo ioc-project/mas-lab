@@ -1,6 +1,10 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Model/access separation rules — ported from mas-lab v1 validator step 3."""
+"""Model/access separation rules: what the schemas cannot say.
+
+The forbidden spec keys of Agent, MAS and Overlay (infra refs, runtime refs, execution, identity) are the schemas'
+``additionalProperties``; here, a Flavour's forbidden blocks and the access and model keys anywhere in a MAS or
+Overlay."""
 
 from __future__ import annotations
 
@@ -13,20 +17,6 @@ _CANVAS_EXTENSION_KEYS = ("x-canvas-positions", "x-canvas-node-ids", "x-text-inp
 
 def _is_set(val: Any) -> bool:
     return val is not None and val != "" and val is not False
-
-
-# Identity is infra: an Agent, a MAS or an Overlay never names an identity or a credential directly under ``spec``.
-_IDENTITY_KEYS = ("identity", "identities", "credential", "credentials")
-
-
-def _identity_violations(node: Any, level: str = "spec") -> list[str]:
-    if not isinstance(node, dict):
-        return []
-    return [
-        f"{level}.{key} is an identity concern — declare an Identity infra row and bind it in the Flavour"
-        for key in _IDENTITY_KEYS
-        if _is_set(node.get(key)) and node.get(key) != [] and node.get(key) != {}
-    ]
 
 
 def _iter_paths(obj: Any, prefix: str = ""):
@@ -79,27 +69,6 @@ class FlavourSeparationValidator(SeparationValidator):
         return violations
 
 
-class AgentSeparationValidator(SeparationValidator):
-    kind = "agent"
-
-    @classmethod
-    def _collect_violations(cls, data: dict[str, Any]) -> list[str]:
-        spec = data.get("spec", {}) or {}
-        violations: list[str] = []
-        if spec.get("execution"):
-            violations.append(
-                "spec.execution is forbidden on Agent — use workspace runtime_refs, "
-                "$XDG_CONFIG_HOME/mas/runtime/, or --runtime-ref"
-            )
-        if spec.get("runtime_refs") or spec.get("runtime_ref"):
-            violations.append("spec.runtime_refs is forbidden on Agent — use workspace config or CLI")
-        if spec.get("infra_refs") or spec.get("infra_ref"):
-            violations.append("spec.infra_refs is forbidden on Agent — use workspace config.yaml or --infra-ref")
-        if spec.get("infra_interceptors") or spec.get("infra_interceptor"):
-            violations.append("spec.infra_interceptors is forbidden on Agent — use workspace config or CLI")
-        return violations + _identity_violations(spec)
-
-
 class MASSeparationValidator(SeparationValidator):
     kind = "mas"
     _ACCESS_KEYS: ClassVar[frozenset[str]] = frozenset({"api_base", "api_key"})
@@ -107,14 +76,6 @@ class MASSeparationValidator(SeparationValidator):
     @classmethod
     def _collect_violations(cls, data: dict[str, Any]) -> list[str]:
         violations: list[str] = []
-        spec = data.get("spec", {}) or {}
-        if spec.get("runtime_refs") or spec.get("runtime_ref"):
-            violations.append("spec.runtime_refs is forbidden on MAS — use workspace config or CLI")
-        if spec.get("infra_refs") or spec.get("infra_ref"):
-            violations.append("spec.infra_refs is forbidden on MAS — use workspace config.yaml or --infra-ref")
-        if spec.get("infra_interceptors") or spec.get("infra_interceptor"):
-            violations.append("spec.infra_interceptors is forbidden on MAS — use workspace config or CLI")
-        violations += _identity_violations(spec)
         for path, val in _iter_paths(data):
             if path.startswith("spec.agency.agents["):
                 continue
@@ -134,14 +95,6 @@ class OverlaySeparationValidator(MASSeparationValidator):
         violations: list[str] = []
         spec = data.get("spec") or {}
         target_kind = str((spec.get("target") or {}).get("kind") or "").strip().lower()
-        patch = spec.get("patch") if isinstance(spec.get("patch"), dict) else {}
-        if spec.get("runtime_refs") or spec.get("runtime_ref"):
-            violations.append("spec.runtime_refs is forbidden on Overlay — use workspace config or CLI")
-        if spec.get("infra_refs") or spec.get("infra_ref"):
-            violations.append("spec.infra_refs is forbidden on Overlay — use workspace config.yaml or --infra-ref")
-        if spec.get("infra_interceptors") or spec.get("infra_interceptor"):
-            violations.append("spec.infra_interceptors is forbidden on Overlay — use workspace config or CLI")
-        violations += _identity_violations(spec) + _identity_violations(patch, "spec.patch")
         for path, val in _iter_paths(data):
             if "agency.agents[" in path:
                 continue
@@ -154,15 +107,6 @@ class OverlaySeparationValidator(MASSeparationValidator):
                 if target_kind == "agent" and path.startswith("spec.patch"):
                     continue
                 violations.append(f"{path} is model-selection — move to agent spec.models")
-        if isinstance(patch, dict):
-            if patch.get("execution"):
-                violations.append("spec.patch.execution is forbidden — use workspace runtime_refs or --runtime-ref")
-            if patch.get("runtime_refs") or patch.get("runtime_ref"):
-                violations.append("spec.patch.runtime_refs is forbidden — use workspace config or CLI")
-            if patch.get("infra_refs") or patch.get("infra_ref"):
-                violations.append("spec.patch.infra_refs is forbidden — use workspace config or CLI")
-            if patch.get("infra_interceptors") or patch.get("infra_interceptor"):
-                violations.append("spec.patch.infra_interceptors is forbidden — use workspace config or CLI")
         return violations
 
 
@@ -190,7 +134,6 @@ class PlacementPlanSeparationValidator(SeparationValidator):
 
 
 _SEPARATION: dict[str, type[SeparationValidator]] = {
-    "agent": AgentSeparationValidator,
     "flavour": FlavourSeparationValidator,
     "mas": MASSeparationValidator,
     "overlay": OverlaySeparationValidator,

@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 from mas.ctl.manifest.agency_groups import agency_group_findings
-from mas.ctl.overlay.normalize import normalize_overlay
 from mas.ctl.validate.providers import check_provider_tool_claims
 from mas.ctl.validate.refs import check_refs, resolve_refs_enabled
 from mas.ctl.validate.schema_errors import humanize_schema_error
@@ -64,75 +63,6 @@ def _looks_like_path_ref(value: str) -> bool:
     return "/" in value or "\\" in value or value.endswith((".yaml", ".yml", ".json", ".py"))
 
 
-def _validate_tool_manifest_semantics(data: dict[str, Any]) -> list[ValidationIssue]:
-    issues: list[ValidationIssue] = []
-    spec = data.get("spec")
-    if not isinstance(spec, dict):
-        return issues
-
-    if "implementation" in spec:
-        issues.append(
-            ValidationIssue(
-                "error",
-                "spec.implementation is not supported; use spec.impl",
-                path="spec.implementation",
-            )
-        )
-
-    impl = spec.get("impl")
-    if not isinstance(impl, dict):
-        issues.append(
-            ValidationIssue(
-                "error",
-                "spec.impl is required and must be an object",
-                path="spec.impl",
-            )
-        )
-        return issues
-
-    module_path = impl.get("module_path")
-    if not isinstance(module_path, str) or not module_path.strip():
-        issues.append(
-            ValidationIssue(
-                "error",
-                "spec.impl.module_path is required and must be a non-empty string",
-                path="spec.impl.module_path",
-            )
-        )
-
-    class_name = impl.get("class_name")
-    if class_name is not None and not isinstance(class_name, str):
-        issues.append(
-            ValidationIssue(
-                "error",
-                "spec.impl.class_name must be a string or null",
-                path="spec.impl.class_name",
-            )
-        )
-
-    impl_kind = impl.get("kind")
-    allowed_kinds = {"python", "remote_tool", "openapi"}
-    if impl_kind is not None and impl_kind not in allowed_kinds:
-        issues.append(
-            ValidationIssue(
-                "error",
-                "spec.impl.kind must be one of: python, remote_tool, openapi",
-                path="spec.impl.kind",
-            )
-        )
-
-    if "type" in impl:
-        issues.append(
-            ValidationIssue(
-                "error",
-                "spec.impl.type is not supported; use spec.impl.kind",
-                path="spec.impl.type",
-            )
-        )
-
-    return issues
-
-
 _ALLOWED_TOOL_REF_PREFIXES = ("./", "../", "pkg://", "samples:", "standard:", "bundle://")
 
 
@@ -160,16 +90,7 @@ def _check_system_plugin_name(name_or_item: Any, path: str, *, parse: bool, issu
 def _check_kind_system_item(item: Any, path: str, issues: list[ValidationIssue]) -> None:
     if not isinstance(item, dict) or item.get("kind") != "system":
         return
-    name = str(item.get("name") or "").strip()
-    if not name:
-        issues.append(
-            ValidationIssue(
-                "error",
-                "spec.tools {kind: system} entry needs a name; list the plugin in spec.system_plugins",
-                path=path,
-            )
-        )
-        return
+    name = str(item["name"]).strip()
     _check_system_plugin_name(name, path, parse=False, issues=issues)
 
 
@@ -229,21 +150,14 @@ def _validate_agent_tool_refs_semantics(
     agent_manifest_dir: Path | None,
 ) -> list[ValidationIssue]:
     issues: list[ValidationIssue] = []
-    tools = spec.get("tools")
-    if not isinstance(tools, list):
-        return issues
-
-    for idx, entry in enumerate(tools):
+    for idx, entry in enumerate(spec.get("tools") or []):
         if isinstance(entry, str):
             if issue := _explicit_path_ref_issue(entry, f"spec.tools.{idx}"):
                 issues.append(issue)
             continue
 
-        if not isinstance(entry, dict):
-            continue
-
         ref = entry.get("ref")
-        if isinstance(ref, str):
+        if ref is not None:
             if issue := _explicit_path_ref_issue(ref, f"spec.tools.{idx}.ref"):
                 issues.append(issue)
             if agent_manifest_dir and ref.startswith(("./", "../")):
@@ -256,16 +170,6 @@ def _validate_agent_tool_refs_semantics(
                             path=f"spec.tools.{idx}.ref",
                         )
                     )
-
-        module_path = entry.get("module_path")
-        if module_path is not None and not isinstance(module_path, str):
-            issues.append(
-                ValidationIssue(
-                    "error",
-                    "spec.tools[].module_path must be a string",
-                    path=f"spec.tools.{idx}.module_path",
-                )
-            )
 
     return issues
 
@@ -288,29 +192,6 @@ def _validate_overlay_semantics(
                 )
             )
 
-    patch = (data.get("spec") or {}).get("patch")
-    if not isinstance(patch, dict):
-        return issues
-
-    agents = patch.get("agents")
-    if not isinstance(agents, dict):
-        return issues
-
-    for agent_id, agent_patch in agents.items():
-        if not isinstance(agent_patch, dict):
-            continue
-        context = agent_patch.get("context")
-        if not isinstance(context, dict):
-            continue
-        role = context.get("role")
-        if role is not None and not isinstance(role, (str, list, dict)):
-            issues.append(
-                ValidationIssue(
-                    "error",
-                    "context.role must be string, list, or $op object",
-                    path=f"spec.patch.agents.{agent_id}.context.role",
-                )
-            )
     return issues
 
 
@@ -318,8 +199,7 @@ def _unmet_needs_issues(data: dict[str, Any]) -> list[ValidationIssue]:
     """The design pattern card's ``needs`` the agent does not meet (see ``unmet_needs``)."""
     from mas.ctl.session.receive_api import receive_name, unmet_needs
 
-    spec, meta = data.get("spec"), data.get("metadata")
-    name = str(meta.get("name") or "") if isinstance(meta, dict) else ""
+    spec, name = data["spec"], str(data["metadata"].get("name") or "")
     try:
         receive = receive_name(spec)
         # Named here, a receive API that does not fit is an error; absent, the MAS may give the agent one.
@@ -372,10 +252,14 @@ def validate_data(
 
     schema = load_schema(resolved_kind)
     validator = jsonschema.Draft7Validator(schema, registry=lab_schema_registry())
-    for err in sorted(validator.iter_errors(data), key=lambda e: _path_sort_key(e.path)):
+    schema_errors = sorted(validator.iter_errors(data), key=lambda e: _path_sort_key(e.path))
+    for err in schema_errors:
         path = ".".join(str(p) for p in err.path) or "(root)"
         level = "error" if strict else "warning"
         result.issues.append(ValidationIssue(level, humanize_schema_error(err), path=path))
+    if schema_errors:  # every other check reads a document the schema already accepted
+        result.ok = not any(i.level == "error" for i in result.issues)
+        return result
 
     if resolved_kind == "experiment":
         from mas.ctl.validate.deprecations import collect_experiment_deprecations
@@ -407,11 +291,10 @@ def validate_data(
         from mas.ctl.session.flavour_control.plugins import (
             duplicate_plugin_id_findings,
             map_dependency_findings,
-            priority_findings,
         )
 
-        spec = data.get("spec") if isinstance(data.get("spec"), dict) else {}
-        for where, message in [*duplicate_plugin_id_findings(spec), *priority_findings(spec)]:
+        spec = data["spec"]
+        for where, message in duplicate_plugin_id_findings(spec):
             result.issues.append(ValidationIssue("error", message, path=where))
         for message in map_dependency_findings(spec, reads=False):
             result.issues.append(ValidationIssue("error", message, path="spec"))
@@ -419,9 +302,7 @@ def validate_data(
         for message in sorted(set(map_dependency_findings(spec)) - set(map_dependency_findings(spec, reads=False))):
             result.issues.append(ValidationIssue("warning", message, path="spec"))
 
-    if resolved_kind == "mas" and not any(
-        i.level == "error" for i in result.issues
-    ):  # the group rules read a document the schema already accepted
+    if resolved_kind == "mas":
         for msg in agency_group_findings(data):
             result.issues.append(ValidationIssue("error", msg, path="spec.agency.agents"))
 
@@ -437,7 +318,7 @@ def validate_data(
 
         for path, msg in collect_model_row_deprecations(data):
             result.issues.append(ValidationIssue("warning", msg, path=path))
-        spec = data.get("spec") if isinstance(data.get("spec"), dict) else {}
+        spec = data["spec"]
         for msg in model_setting_findings(
             spec
         ):  # the check the engine runs at startup and the session runs on a change
@@ -453,15 +334,14 @@ def validate_data(
         from mas.ctl.session.live_change import manifest_findings, undeclared_finding
         from mas.ctl.validate.layer_declarations import layer_findings
 
-        for index, row in enumerate(data.get("plugins") or []):
-            if isinstance(row, dict):  # the check a plugin's manifest gets when it is attached
-                name = f"{row.get('type')}:{row.get('name')}"
-                for msg in manifest_findings(row.get("attributes") or {}, plugin=name):
-                    result.issues.append(ValidationIssue("error", msg, path=f"plugins[{index}].attributes.effects"))
-                if (note := undeclared_finding(row)) is not None:
-                    result.issues.append(ValidationIssue("warning", note, path=f"plugins[{index}].attributes.effects"))
-                for level, msg in layer_findings(row, [r for r in data["plugins"] if isinstance(r, dict)]):
-                    result.issues.append(ValidationIssue(level, msg, path=f"plugins[{index}].attributes"))
+        for index, row in enumerate(data.get("plugins") or []):  # the check a plugin's manifest gets when attached
+            name = f"{row.get('type')}:{row.get('name')}"
+            for msg in manifest_findings(row.get("attributes") or {}, plugin=name):
+                result.issues.append(ValidationIssue("error", msg, path=f"plugins[{index}].attributes.effects"))
+            if (note := undeclared_finding(row)) is not None:
+                result.issues.append(ValidationIssue("warning", note, path=f"plugins[{index}].attributes.effects"))
+            for level, msg in layer_findings(row, data["plugins"]):
+                result.issues.append(ValidationIssue(level, msg, path=f"plugins[{index}].attributes"))
 
     if resolved_kind == "infra":
         from mas.ctl.validate.deprecations import collect_endpoint_usage_deprecation
@@ -484,7 +364,7 @@ def validate_data(
 
     from mas.ctl.validate.identity import collect_identity_issues
 
-    result.issues.extend(collect_identity_issues(data, resolved_kind))
+    result.issues.extend(collect_identity_issues(data))
 
     if resolved_kind == "agent":
         try:
@@ -497,18 +377,9 @@ def validate_data(
         except Exception as exc:
             result.issues.append(ValidationIssue("error", str(exc), path="spec"))
             result.ok = False
-        agent_spec = data.get("spec")
         result.issues.extend(_unmet_needs_issues(data))
-        result.issues.extend(_validate_system_plugins(agent_spec if isinstance(agent_spec, dict) else {}))
-        result.issues.extend(
-            _validate_agent_tool_refs_semantics(
-                agent_spec if isinstance(agent_spec, dict) else {},
-                agent_manifest_dir=base_dir,
-            )
-        )
-
-    if resolved_kind == "tool":
-        result.issues.extend(_validate_tool_manifest_semantics(data))
+        result.issues.extend(_validate_system_plugins(data["spec"]))
+        result.issues.extend(_validate_agent_tool_refs_semantics(data["spec"], agent_manifest_dir=base_dir))
 
     if resolved_kind == "overlay":
         result.issues.extend(
@@ -580,16 +451,6 @@ def validate_file(
         return ValidationResult(ok=True, kind=None, source=str(path), issues=[])
     if declared_kind(raw) is None and kind is None:
         return ValidationResult(ok=True, kind=None, source=str(path), issues=[])
-    if (kind == "overlay") or (kind is None and declared_kind(raw) == "overlay"):
-        try:
-            raw = normalize_overlay(raw, name=path.stem)
-        except Exception as exc:
-            return ValidationResult(
-                ok=False,
-                kind="overlay",
-                source=str(path),
-                issues=[ValidationIssue("error", str(exc))],
-            )
     return validate_data(
         raw,
         source=str(path),

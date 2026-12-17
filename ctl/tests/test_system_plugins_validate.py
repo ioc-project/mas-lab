@@ -63,10 +63,9 @@ def test_kind_system_entry_with_an_unknown_name_is_an_error() -> None:
     assert not result.ok
 
 
-def test_kind_system_entry_without_a_name_is_an_error() -> None:
+def test_kind_system_entry_without_a_name_is_refused() -> None:
     result = _validate(_agent(tools=[{"kind": "system"}]))
-    assert not result.ok
-    assert any(i.level == "error" and i.path == "spec.tools[0]" and "needs a name" in i.message for i in result.issues)
+    assert not result.ok  # the schema requires a name
 
 
 def test_overlay_patch_with_kind_system_warns() -> None:
@@ -97,7 +96,7 @@ def test_overlay_add_of_unknown_system_plugin_is_an_error() -> None:
     assert "unknown system plugin" in error.message
 
 
-def test_overlay_kind_system_add_without_a_name_is_an_error() -> None:
+def test_overlay_kind_system_add_without_a_name_is_refused() -> None:
     overlay = {
         "apiVersion": "mas/v1",
         "kind": "Overlay",
@@ -105,11 +104,10 @@ def test_overlay_kind_system_add_without_a_name_is_an_error() -> None:
         "spec": {"target": {"kind": "Agent"}, "patch": {"tools": {"$op": {"add": [{"kind": "system"}]}}}},
     }
     result = validate_data(overlay, kind="overlay", strict=True, resolve_refs=False)
-    assert not result.ok
-    assert any(i.level == "error" and "needs a name" in i.message for i in result.issues)
+    assert not result.ok  # the schema requires a name
 
 
-def test_overlay_kind_system_add_of_unknown_name_is_an_error() -> None:
+def test_overlay_kind_system_add_of_unknown_name_is_refused() -> None:
     overlay = {
         "apiVersion": "mas/v1",
         "kind": "Overlay",
@@ -121,7 +119,6 @@ def test_overlay_kind_system_add_of_unknown_name_is_an_error() -> None:
     }
     result = validate_data(overlay, kind="overlay", strict=True, resolve_refs=False)
     assert not result.ok
-    assert any(i.level == "error" and "unknown system plugin" in i.message for i in result.issues)
 
 
 def test_overlay_removes_a_system_plugin_by_any_of_its_names() -> None:

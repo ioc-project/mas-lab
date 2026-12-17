@@ -22,25 +22,6 @@ from library_ioa.plugins.slim.bindings import load_slim_bindings
 from library_ioa.plugins.slim.endpoint import require_secret, use_insecure_client_config
 from library_ioa.utils.slim_identity import SlimIdentity
 
-PARAMS = frozenset(
-    {
-        "url",
-        "identity",
-        "secret",
-        "dev",
-        "timeout_s",
-        "reply_timeout_s",
-        "auth_mode",
-        "max_message_size",
-        "scheme",
-        "scheme_params",
-        "tls_ca",
-        "tls_cert",
-        "tls_key",
-    }
-)
-AUTH_MODES = ("shared_secret", "scheme")
-
 
 def _why(exc: IdentityError) -> str:
     """``code`` and ``reason`` of an identity error: it holds no value, only a closed code and a short slug."""
@@ -100,8 +81,6 @@ class SlimService:
         if not address:
             raise AgentCommError("SLIM layer requires url")
         self.auth_mode = str(auth_mode or "shared_secret")
-        if self.auth_mode not in AUTH_MODES:
-            raise AgentCommError(f"SLIM layer auth_mode must be one of {', '.join(AUTH_MODES)}")
         self.scheme: Any = None
         self._secret_ref: SecretRef | None = None
         self._secret_literal = ""
@@ -116,13 +95,6 @@ class SlimService:
                 self._secret_ref = parse_secret_ref(secret, field="secret")
             else:
                 self._secret_literal = require_secret(str(secret))
-        for label, seconds in (("timeout_s", timeout_s), ("reply_timeout_s", reply_timeout_s)):
-            if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or seconds <= 0:
-                raise AgentCommError(f"SLIM layer {label} must be a positive number of seconds")
-        if max_message_size is not None and (
-            isinstance(max_message_size, bool) or not isinstance(max_message_size, int) or max_message_size <= 0
-        ):
-            raise AgentCommError("SLIM layer max_message_size must be a positive number of bytes")
         parts = parse_name(str(identity or "").strip().strip("/")) if str(identity or "").strip() else ()
         if len(parts) != 3:
             raise AgentCommError(f"SLIM layer identity must be a three-part org/ns/service name, got {identity!r}")
@@ -152,9 +124,6 @@ class SlimService:
 
     @classmethod
     def from_params(cls, params: Mapping[str, Any]) -> SlimService:
-        unknown = set(params) - PARAMS
-        if unknown:
-            raise AgentCommError(f"SLIM layer: unknown params {sorted(unknown)}")
         return cls(**dict(params))
 
     def reveal_secret(self) -> str:

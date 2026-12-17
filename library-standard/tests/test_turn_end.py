@@ -435,15 +435,9 @@ def test_a_delegation_is_not_cut_by_the_bound(make_net: Any) -> None:
 @pytest.mark.parametrize(
     ("params", "needle"),
     [
-        ({"end": "send"}, "turn_end end is {call"),
-        ({"end": {"call": "send", "to": "a2"}}, "turn_end end is {call"),
         ({"end": {"call": "send", "with": {"to": "a2"}}}, "must end the turn"),
         ({"error": {"call": "nowhere"}}, "not a tool of the agent's send APIs"),
         ({"end": {"call": "send", "with": {"to": "a2", "end": "yes"}}}, "end is true or false"),
-        ({"max_turns": 0}, "integer of at least 1"),
-        ({"max_turns": 0.5}, "integer of at least 1"),
-        ({"max_turns": True}, "integer of at least 1"),
-        ({"max_s": 0}, "positive number"),
         ({"next": 1}, "unexpected keyword argument 'next'"),
     ],
 )
@@ -742,11 +736,3 @@ def test_an_end_send_that_cannot_be_addressed_is_refused_and_sends_nothing() -> 
     host.run_request("a1", SESSION, "go")
     assert told == ["[send] more than one address: name one in `to`"]
     assert [dest for dest, *_ in link.sent] == ["a2"]  # only the turn end call: the refused send ended nothing
-
-
-@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
-def test_default_refuses_a_non_finite_max_s(bad: float) -> None:
-    from mas.library.standard.plugins.turn_end.default import DefaultCall
-
-    with pytest.raises(TurnEndError):
-        DefaultCall(max_s=bad)

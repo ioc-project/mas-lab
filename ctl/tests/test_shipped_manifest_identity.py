@@ -54,9 +54,6 @@ _MAS_PATHS = _discover("MAS")
     ids=lambda p: str(p.relative_to(_ROOT)),
 )
 def test_shipped_agent_declares_identity(path: Path) -> None:
-    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
-    issues = collect_identity_issues(doc, "agent")
-    assert not issues, f"{path.relative_to(_ROOT)}: {[i.message for i in issues]}"
     result = validate_file(path, kind="agent", strict=True, resolve_refs=False)
     identity_errors = [
         issue
@@ -72,9 +69,6 @@ def test_shipped_agent_declares_identity(path: Path) -> None:
     ids=lambda p: str(p.relative_to(_ROOT)),
 )
 def test_shipped_mas_declares_identity(path: Path) -> None:
-    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
-    issues = collect_identity_issues(doc, "mas")
-    assert not issues, f"{path.relative_to(_ROOT)}: {[i.message for i in issues]}"
     result = validate_file(path, kind="mas", strict=True, resolve_refs=False)
     identity_errors = [
         issue
@@ -98,7 +92,7 @@ def test_shipped_events_to_otel_steps_do_not_use_service_name() -> None:
                 continue
             if not isinstance(doc, dict):
                 continue
-            issues = collect_identity_issues(doc, str(doc.get("kind") or "").lower())
+            issues = collect_identity_issues(doc)
             bad = [i for i in issues if "service_name is not MAS identity" in i.message]
             if bad:
                 failures.append(f"{path.relative_to(_ROOT)}: {[i.message for i in bad]}")

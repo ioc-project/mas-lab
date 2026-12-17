@@ -95,3 +95,12 @@ allOf:
       properties:
         params:
           $ref: "./control-binding.schema.yaml#/properties/circuit_breaker"
+  - if:
+      properties:
+        layer:
+          enum: [slim]
+      required: [layer]
+    then:
+      properties:
+        params:
+          $ref: "./infra-slim-params.schema.yaml"

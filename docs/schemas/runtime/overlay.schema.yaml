@@ -43,6 +43,12 @@ properties:
         type: string
         description: "Alternative patch identifier (lab-style). Mutually exclusive with name."
         default: ""
+      tags:
+        type: array
+        items:
+          type: string
+        default: []
+        description: "Free labels (ignored by the merge)."
       description:
         type: string
         default: ""

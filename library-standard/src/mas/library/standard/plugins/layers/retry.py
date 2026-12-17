@@ -19,11 +19,11 @@ from mas.runtime.schema.ingress import EngineIoReturn
 def _policy_for(params: dict[str, Any] | None, call_kinds: tuple[str, ...] | None) -> RetryPolicy:
     kinds = tuple(call_kinds or ())
     default = RetryPolicy.tools_default() if kinds == ("tool",) else RetryPolicy.llm_default()
-    return RetryPolicy.from_mapping(params, field_name="retry", default=default)
+    return RetryPolicy.from_mapping(params, default=default)
 
 
 def _tool_policy_for(params: dict[str, Any] | None) -> RetryPolicy:
-    return RetryPolicy.from_mapping(params, field_name="retry", default=RetryPolicy.tools_default())
+    return RetryPolicy.from_mapping(params, default=RetryPolicy.tools_default())
 
 
 @dataclass

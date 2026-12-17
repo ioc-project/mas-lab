@@ -1079,9 +1079,12 @@ properties:
             minLength: 1
           - type: object
             additionalProperties: false
+            anyOf:
+              - required: [type]
+              - required: [ref]
             properties:
-              type: { type: string }
-              ref: { type: string }
+              type: { type: string, minLength: 1 }
+              ref: { type: string, minLength: 1 }
               params: { type: object, additionalProperties: true }
 
       user_io_contract:
@@ -1093,9 +1096,12 @@ properties:
             minLength: 1
           - type: object
             additionalProperties: false
+            anyOf:
+              - required: [type]
+              - required: [ref]
             properties:
-              type: { type: string }
-              ref: { type: string }
+              type: { type: string, minLength: 1 }
+              ref: { type: string, minLength: 1 }
               params: { type: object, additionalProperties: true }
 
       loop:
@@ -1142,6 +1148,15 @@ properties:
             properties:
               type: { type: string, minLength: 1 }
               params: { type: object, additionalProperties: true }
+            if:
+              not:
+                required: [type]
+                properties:
+                  type: { not: { const: default } }
+            then:
+              properties:
+                params:
+                  $ref: "./fragments/turn-end-default-params.schema.yaml"
 
       llm:
         $ref: "./fragments/llm-binding.schema.yaml"

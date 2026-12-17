@@ -248,6 +248,7 @@ properties:
                         apply to every member. Not provided: text templating in prompts.
                     member_name:
                       type: string
+                      pattern: "[{]id"
                       description: >
                         With count: the id of each copy, as a template. {id} is the index from 1 ({id:02d}
                         pads it) and {group} the entry id. It must use {id} and give distinct ids.
@@ -278,6 +279,7 @@ properties:
                       description: "Number of copies of this inline agent, as for a ref entry."
                     member_name:
                       type: string
+                      pattern: "[{]id"
                       description: "Template for the ids of the copies, as for a ref entry."
 
           groups:
@@ -288,6 +290,7 @@ properties:
               group implicitly. An expanded manifest lists every group, implicit ones included.
             additionalProperties:
               type: array
+              minItems: 1
               items:
                 type: string
 
@@ -379,8 +382,27 @@ properties:
                 description: "An installed topology plugin: full_mesh, star, ring, pipeline or custom."
               params:
                 type: object
-                description: "Parameters of the shape (hub, directed, order, links). An unknown key is an error."
+                description: >
+                  Parameters of the shape (members, hub, directed, order, links). The shape's plugin refuses an
+                  unknown key. An agent or group name is a string; a list names several.
                 default: {}
+                properties:
+                  members: &topology_names
+                    oneOf:
+                      - type: string
+                      - type: array
+                        minItems: 1
+                        items: {type: string}
+                  hub: *topology_names
+                  order: *topology_names
+                  directed: {type: boolean}
+                  links:
+                    type: array
+                    items:
+                      type: array
+                      minItems: 2
+                      maxItems: 2
+                      items: *topology_names
 
       tools_ref:
         type: [string, "null"]

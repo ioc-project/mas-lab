@@ -58,6 +58,7 @@ properties:
 
   spec:
     type: object
+    required: [impl]
     additionalProperties: false
     properties:
 
@@ -285,6 +286,7 @@ properties:
               openapi  — OpenAPI endpoint; module_path points to the OpenAPITool adapter.
           module_path:
             type: string
+            minLength: 1
             description: >
               Dotted Python module path, e.g. library-samples/tools/calc.py.
               May also be a relative filesystem path (./tools/my_tool.py).
