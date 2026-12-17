@@ -41,6 +41,8 @@ def test_a_credential_in_a_url_is_refused_without_quoting_it(url: str) -> None:
     [
         "git@github.com:org/repo.git",
         "repo/image:tag@sha256:abcdef",
+        "library-ioc-eval:sre-triage@v2",
+        "samples:sre-triage@v1.1",
         "user@example.com",
         "http://host/a;b=c",
         "https://h/p@x?tokens_used=3&page=2",
