@@ -160,7 +160,7 @@ def _validate_patch_fields_against_target_schema(
         raise OverlayTargetError(str(error)) from error
 
 
-def _ops_dict(value: Any) -> dict[str, Any] | None:
+def ops_dict(value: Any) -> dict[str, Any] | None:
     if isinstance(value, dict) and isinstance(value.get(_OVERLAY_OP_KEY), dict):
         value = value[_OVERLAY_OP_KEY]
     if not isinstance(value, dict):
@@ -179,7 +179,7 @@ def _agency_ops(value: Any) -> dict[str, Any] | None:
     if isinstance(value, dict) and isinstance(value.get(_OVERLAY_OP_KEY), dict):
         if "count" in value[_OVERLAY_OP_KEY]:
             return value[_OVERLAY_OP_KEY]
-    return _ops_dict(value)
+    return ops_dict(value)
 
 
 def _apply_agency_counts(rows: list[Any], counts: Any) -> list[Any]:
@@ -222,7 +222,7 @@ def _merge_list_ops(
     *,
     dedupe_key=None,
 ) -> list[Any]:
-    ops = _ops_dict(incoming)
+    ops = ops_dict(incoming)
     if ops is None:
         # Implicit replace ergonomics: raw list means "replace".
         if isinstance(incoming, list):
@@ -280,7 +280,7 @@ def merge_context_chunk(existing: Any, incoming: Any) -> Any:
     one-item list first -- so an overlay can add or remove a single fragment
     (e.g. append one sentence to spec.context.role) without restating the rest.
     """
-    if _ops_dict(incoming) is None:
+    if ops_dict(incoming) is None:
         return deepcopy(incoming)
     return _merge_list_ops(_as_fragment_list(existing), incoming)
 
@@ -297,7 +297,7 @@ def merge_context_map(existing: Any, incoming: dict[str, Any]) -> dict[str, Any]
 
 
 def _merge_mapping_ops(existing: dict[str, Any], incoming: Any) -> dict[str, Any]:
-    ops = _ops_dict(incoming)
+    ops = ops_dict(incoming)
     if ops is None:
         if isinstance(incoming, dict):
             # Implicit replace ergonomics for mapping fields.
@@ -335,7 +335,7 @@ def _plugin_entry_key(item: Any) -> str:
 
 
 def _merge_plugin_list_ops(existing: list[Any], incoming: Any) -> list[Any]:
-    ops = _ops_dict(incoming)
+    ops = ops_dict(incoming)
     if ops is None:
         if isinstance(incoming, list):
             return list(incoming)
@@ -394,7 +394,7 @@ def _merge_value_by_meta(existing: Any, incoming: Any, meta: dict[str, Any]) -> 
     if incoming is None:
         return None
 
-    ops = _ops_dict(incoming)
+    ops = ops_dict(incoming)
     if ops is not None:
         if strategy in _LIST_OP_STRATEGIES:
             existing = _require_existing_list(existing)
@@ -427,7 +427,7 @@ def _merge_value_by_meta(existing: Any, incoming: Any, meta: dict[str, Any]) -> 
                 return str(item.get(identity) or "")
             return str(item)
 
-        if _ops_dict(incoming) is not None:
+        if ops_dict(incoming) is not None:
             try:
                 return _merge_list_ops(existing_list, incoming, dedupe_key=_item_key)
             except ValueError as exc:
@@ -464,7 +464,7 @@ def _merge_value_by_meta(existing: Any, incoming: Any, meta: dict[str, Any]) -> 
         def _has_explicit_identity(item: Any) -> bool:
             return isinstance(item, dict) and any(item.get(f) for f in fields)
 
-        if _ops_dict(incoming) is not None:
+        if ops_dict(incoming) is not None:
             try:
                 return _merge_list_ops(existing_list, incoming, dedupe_key=_merge_key)
             except ValueError as exc:
@@ -519,7 +519,7 @@ def _merge_value_by_meta(existing: Any, incoming: Any, meta: dict[str, Any]) -> 
 
     if strategy == "mapping_merge_or_ops":
         existing_map = existing if isinstance(existing, dict) else {}
-        if isinstance(incoming, dict) and _ops_dict(incoming) is not None:
+        if isinstance(incoming, dict) and ops_dict(incoming) is not None:
             return _merge_mapping_ops(existing_map, incoming)
         if isinstance(incoming, dict) and isinstance(existing_map, dict):
             merged = deepcopy(existing_map)
@@ -581,7 +581,7 @@ def _merge_plugin_binding(existing: Any, incoming: Any) -> Any:
     base = _plugin_binding_object(existing)
     if not isinstance(incoming, dict):
         return deepcopy(incoming)
-    if _ops_dict(incoming) is not None:
+    if ops_dict(incoming) is not None:
         return _merge_mapping_ops(base, incoming)
     incoming_id = plugin_binding_id(incoming, field="plugin binding")
     base_id = plugin_binding_id(base, field="plugin binding")
@@ -657,7 +657,7 @@ def apply_identity_merge_patch(target: dict[str, Any], patch: dict[str, Any]) ->
             continue
         if isinstance(value, list) and value and all(identity_pair(item) is not None for item in value):
             merged[key] = _merge_identity_list(existing if isinstance(existing, list) else [], value)
-        elif isinstance(value, dict) and _ops_dict(value) is None and isinstance(existing, dict):
+        elif isinstance(value, dict) and ops_dict(value) is None and isinstance(existing, dict):
             merged[key] = apply_identity_merge_patch(existing, value)
         else:
             merged[key] = deepcopy(value)
@@ -754,7 +754,7 @@ def extract_mas_agent_patches(
     if not isinstance(overlay_agents, dict) or _agency_ops(overlay_agents) is not None:
         return {}
     had_entry_key = _AGENT_ALIAS_ENTRY in overlay_agents
-    resolved = _resolve_mas_agent_patches(overlay_agents, mas_spec)
+    resolved = resolve_mas_agent_patches(overlay_agents, mas_spec)
     agency = mas_spec.get("agency") if isinstance(mas_spec.get("agency"), dict) else {}
     agents_list = list(agency.get("agents") or [])
     by_id = {agency_row_id(a): a for a in agents_list if isinstance(a, dict) and agency_row_id(a)}
@@ -877,8 +877,8 @@ def rekey_agent_patches(patches: dict[str, Any], mas: dict[str, Any]) -> dict[st
 
 def _compose_list_op_patches(left: Any, right: Any) -> dict[str, Any]:
     """Stack two `$op` collection patches (add lists concatenate)."""
-    a = _ops_dict(left) or {}
-    b = _ops_dict(right) or {}
+    a = ops_dict(left) or {}
+    b = ops_dict(right) or {}
     out: dict[str, Any] = {}
     if a.get("clear") or b.get("clear"):
         out["clear"] = True
@@ -903,15 +903,15 @@ def _compose_list_op_patches(left: Any, right: Any) -> dict[str, Any]:
 
 def _keep_unresolved_ops(existing: Any, incoming: Any) -> Any:
     """Park `$op` until the Agent YAML is loaded, when two aliases stack onto
-    the same agency id (see _resolve_mas_agent_patches._layer).
+    the same agency id (see resolve_mas_agent_patches._layer).
 
     Resolving `$op.add` against an empty agent spec would collapse it to a
     short list; the later per-agent overlay merge (once that Agent's own
     document is loaded) needs the `$op` wrapper intact to compose correctly.
     Nested maps (e.g. context.role) are walked the same way.
     """
-    if _ops_dict(incoming) is not None:
-        if _ops_dict(existing) is not None:
+    if ops_dict(incoming) is not None:
+        if ops_dict(existing) is not None:
             return _compose_list_op_patches(existing, incoming)
         if existing in (None, [], {}):
             return deepcopy(incoming)
@@ -961,7 +961,7 @@ def _require_workflow_entry(alias: str, entry: str) -> str:
     raise OverlayTargetError(f"patch.agents.{alias} requires spec.workflow.entry on the merged MAS")
 
 
-def _resolve_mas_agent_patches(overlay_agents: dict[str, Any], spec: dict[str, Any]) -> dict[str, Any]:
+def resolve_mas_agent_patches(overlay_agents: dict[str, Any], spec: dict[str, Any]) -> dict[str, Any]:
     """Expand ``$entry`` / ``$all`` onto agency ids.
 
     Specificity (later wins, patches compose with ``$op``): ``$all``, then ``$entry``, then a named id.
@@ -1040,7 +1040,7 @@ def merge_flavour_overlay(base: dict[str, Any], overlay: dict[str, Any]) -> dict
             continue
         meta = flavour_meta.get(key)
         if meta is None:
-            if _ops_dict(ov_val) is not None:
+            if ops_dict(ov_val) is not None:
                 raise OverlayTargetError(f"$op is not valid for Flavour field {key!r}")
             base_spec[key] = deepcopy(ov_val)
             continue
@@ -1070,7 +1070,7 @@ def merge_control_overlay(base: dict[str, Any], overlay: dict[str, Any]) -> dict
         if meta is not None:
             base_spec[key] = _merge_value_by_meta(base_spec.get(key), incoming, meta)
             continue
-        if _ops_dict(incoming) is not None:
+        if ops_dict(incoming) is not None:
             raise OverlayTargetError(f"$op is not valid for Control field {key!r}")
         base_spec[key] = deepcopy(incoming)
     return merged
@@ -1094,7 +1094,7 @@ def merge_agent_overlay(base: dict[str, Any], overlay: dict[str, Any]) -> dict[s
         if meta is not None:
             base_spec[key] = _merge_value_by_meta(base_spec.get(key), incoming, meta)
             continue
-        if _ops_dict(incoming) is not None:
+        if ops_dict(incoming) is not None:
             raise OverlayTargetError(f"$op is not valid for Agent field {key!r}")
 
         if isinstance(incoming, dict) and isinstance(base_spec.get(key), dict):
@@ -1125,7 +1125,7 @@ def merge_mas_overlay(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str
         meta = mas_meta.get(key)
         if meta is not None:
             base_spec[key] = _merge_value_by_meta(base_spec.get(key), value, meta)
-        elif _ops_dict(value) is not None:
+        elif ops_dict(value) is not None:
             raise OverlayTargetError(f"$op is not valid for MAS field {key!r}")
         else:
             if isinstance(value, dict) and isinstance(base_spec.get(key), dict):
@@ -1168,7 +1168,7 @@ def merge_mas_overlay(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str
         # Validate aliases / unknown $entry. Form A patches are returned to
         # the caller (compile / compose) — they are not stored on this MAS.
         extract_mas_agent_patches(overlay, base_spec)
-        overlay_agents = _resolve_mas_agent_patches(overlay_agents, base_spec)
+        overlay_agents = resolve_mas_agent_patches(overlay_agents, base_spec)
         agency = base_spec.setdefault("agency", {})
         agents_list = list(agency.get("agents") or [])
         by_id = {agency_row_id(a): a for a in agents_list if isinstance(a, dict) and agency_row_id(a)}

@@ -23,7 +23,7 @@ def _apply_overlay_workflow(overlay_spec: dict, config: dict) -> None:
 
 def _resolved_overlay_agents(overlay_spec: dict, config: dict) -> dict:
     """Resolve ``patch.agents.$entry`` against the merged workflow entry."""
-    from mas.ctl.overlay.merge import _resolve_mas_agent_patches
+    from mas.ctl.overlay.merge import resolve_mas_agent_patches
 
     raw = overlay_spec.get("agents")
     if not isinstance(raw, dict) or raw.get("$op") is not None:
@@ -32,14 +32,14 @@ def _resolved_overlay_agents(overlay_spec: dict, config: dict) -> dict:
     if not workflow.get("entry"):
         workflow["entry"] = str((config.get("mas") or {}).get("entry_agent") or "").strip()
     spec = {"workflow": workflow, "agency": {"agents": config.get("agents") or []}}
-    return _resolve_mas_agent_patches(raw, spec)
+    return resolve_mas_agent_patches(raw, spec)
 
 
 def _apply_overlay_agent_collection_ops(overlay_spec: dict, config: dict, mas_yaml: Path) -> None:
     """Apply the canonical ``patch.agents.$op`` operations to loaded agent configs."""
-    from mas.ctl.overlay.merge import _ops_dict
+    from mas.ctl.overlay.merge import ops_dict
 
-    ops = _ops_dict(overlay_spec.get("agents"))
+    ops = ops_dict(overlay_spec.get("agents"))
     if ops is None:
         return
 
@@ -112,7 +112,7 @@ def _apply_overlay_plugin_list(
     A raw list concatenates (with plugin-id dedup). ``{"$op": ...}`` uses
     overlay merge semantics so ``$op.add`` / ``$op.clear`` match Agent YAML.
     """
-    from mas.ctl.overlay.merge import _ops_dict, merge_agent_overlay
+    from mas.ctl.overlay.merge import merge_agent_overlay, ops_dict
 
     incoming = _MISSING
     if overlay:
@@ -122,7 +122,7 @@ def _apply_overlay_plugin_list(
     if incoming is _MISSING or not config.get("agents"):
         return False
 
-    ops = _ops_dict(incoming)
+    ops = ops_dict(incoming)
     if ops is None:
         patch_value = list(incoming or [])
         if not patch_value:

@@ -22,6 +22,14 @@ class LayerBase(Lifecycle):
     call_kinds: ClassVar[tuple[str, ...]] = ()
     #: Higher wraps outside. ``None``: from the library row, else 0.
     priority: ClassVar[int | None] = None
+    #: Capability names this layer gives to the layers above it. Any name; a layer's ``requires_below`` asks for it.
+    provides: ClassVar[tuple[str, ...]] = ()
+    #: Capabilities a layer below this one must provide. A pipeline where none does refuses to build, and says which.
+    requires_below: ClassVar[tuple[str, ...]] = ()
+    #: Capabilities that make this layer work better when a layer below provides them. Never refuses; shown as advice.
+    recommends_below: ClassVar[tuple[str, ...]] = ()
+    #: One line: why the layer needs or recommends what it lists. Strict needs must give it.
+    why: ClassVar[str] = ""
     stores_llm_responses: ClassVar[bool] = False
     paces_llm_calls: ClassVar[bool] = False
     #: The layer reacts to the inner call raising (retry, circuit breaker); not for the shared ``per: all`` copy.

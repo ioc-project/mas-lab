@@ -101,13 +101,20 @@ def _call(layer: Any, io: InvokeEngineIo) -> EngineIoReturn:
     return asyncio.run(layer.ainvoke(io))
 
 
-@invariant("CL-01", "It declares where it sits with values the pipeline reads: per, call kinds, priority.")
+@invariant(
+    "CL-01",
+    "It declares where it sits with values the pipeline reads: per, call kinds, priority, what it provides and needs.",
+)
 def _declared(s: CallLayerSubject) -> None:
     c = s.cls
     assert getattr(c, "per", "") in ("", "all", "destination"), f"per is {c.per!r}"
     kinds = tuple(getattr(c, "call_kinds", ()) or ())
     assert set(kinds) <= KINDS, f"call_kinds {kinds} names kinds the pipeline does not have"
     assert getattr(c, "priority", None) is None or isinstance(c.priority, int), f"priority is {c.priority!r}"
+    for names in ("provides", "requires_below", "recommends_below"):
+        got = getattr(c, names, ())
+        assert isinstance(got, tuple) and all(isinstance(n, str) and n for n in got), f"{names} is {got!r}"
+    assert isinstance(getattr(c, "why", ""), str), "why is not text"
     for flag in ("stores_llm_responses", "paces_llm_calls", "observes_failures"):
         assert isinstance(getattr(c, flag, False), bool), f"{flag} is not a bool"
 

@@ -379,10 +379,10 @@ def _load_dataset_lookup(
         requested_columns = dataset_config.get("columns")
         # Resolve by name if path not provided
         if not ds_path_raw and ds_name:
-            from mas.lab.benchmark.experiment import _resolve_dataset_by_name
+            from mas.lab.benchmark.experiment import resolve_dataset_by_name
 
             try:
-                resolved = _resolve_dataset_by_name(
+                resolved = resolve_dataset_by_name(
                     config_path.parent if config_path else Path("."),
                     ds_name,
                     locator=dataset_config.get("locator"),

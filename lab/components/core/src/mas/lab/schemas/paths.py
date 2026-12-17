@@ -1,6 +1,7 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
 """Resolve manifest schema files from installed package dependencies."""
+
 from __future__ import annotations
 
 from importlib import resources
@@ -9,9 +10,9 @@ from pathlib import Path
 
 def runtime_schema_dir() -> Path:
     """YAML schemas shipped with mas-runtime / docs/schemas/runtime."""
-    from mas.ctl.validate.schemas import _SCHEMA_ROOT
+    from mas.ctl.validate.schemas import SCHEMA_ROOT
 
-    return _SCHEMA_ROOT / "runtime"
+    return SCHEMA_ROOT / "runtime"
 
 
 def _repo_checkout_root() -> Path | None:

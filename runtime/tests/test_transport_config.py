@@ -144,12 +144,12 @@ def test_empty_observability_is_off() -> None:
 
 def test_unknown_protocol_rejected_at_bind() -> None:
     """Mutation: unknown protocol names are stored without a load-time error."""
-    from mas.runtime.boundary.obs.plugins import _bind_transport, _transport_plugin_defaults
+    from mas.runtime.boundary.obs.plugins import _transport_plugin_defaults, bind_transport
 
     if not _transport_plugin_defaults():
         pytest.skip("transport classifiers not registered")
     with pytest.raises(ValueError, match="unknown transport protocol"):
-        _bind_transport(
+        bind_transport(
             TransportObservabilityConfig(
                 present=True,
                 protocols={"not-a-protocol": ProtocolTransportConfig()},

@@ -31,7 +31,7 @@ def _packaged_schema_root() -> Path:
     return Path(str(resources.files("mas.ctl") / "_schemas"))
 
 
-_SCHEMA_ROOT = _repo_checkout_schema_root() or _packaged_schema_root()
+SCHEMA_ROOT = _repo_checkout_schema_root() or _packaged_schema_root()
 
 _KIND_MAP: dict[str, str] = {
     "agent": "runtime/agent.schema.yaml",
@@ -98,7 +98,7 @@ _YAML_KIND.update(dict(Authorization="infra"))
 
 
 def schema_root() -> Path:
-    return _SCHEMA_ROOT
+    return SCHEMA_ROOT
 
 
 def declared_kind(data: dict) -> str | None:
@@ -130,7 +130,7 @@ def schema_path_for_kind(kind: str) -> Path | None:
     rel = _KIND_MAP.get(kind.lower().replace("-", "_"))
     if rel is None:
         return None
-    path = _SCHEMA_ROOT / rel
+    path = SCHEMA_ROOT / rel
     return path if path.exists() else None
 
 
@@ -150,7 +150,7 @@ def lab_schema_registry():
     """Registry of ``$id`` documents under docs/schemas (lab fragments + runtime)."""
     from mas.lab.schemas.validate import schema_registry_from_dir
 
-    return schema_registry_from_dir(_SCHEMA_ROOT)
+    return schema_registry_from_dir(SCHEMA_ROOT)
 
 
 _RESOLVED_SCHEMA: dict[Path, tuple[tuple[tuple[str, str], ...], Any]] = {}

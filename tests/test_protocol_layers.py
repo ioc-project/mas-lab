@@ -532,15 +532,15 @@ def test_a_replayed_json_answer_is_not_taken_for_a_completion() -> None:
 
 
 async def test_provider_exchange_preview_is_the_chat_cache_key() -> None:
-    from mas.runtime.engine.infra_pipeline import _PROVIDER_CALL, _ProviderCallEngine
+    from mas.runtime.engine.infra_pipeline import PROVIDER_CALL, _ProviderCallEngine
     from mas.runtime.engine.llm_cache import completion_cache_params, llm_cache_key
 
     payload = {"model": "m", "messages": [{"role": "user", "content": "q"}], "temperature": 0.2, "max_tokens": 5}
-    token = _PROVIDER_CALL.set(payload)
+    token = PROVIDER_CALL.set(payload)
     try:
         key = await _ProviderCallEngine(inner=object()).aexchange_preview("LLM_CALL")
     finally:
-        _PROVIDER_CALL.reset(token)
+        PROVIDER_CALL.reset(token)
     expected = llm_cache_key(
         "m", payload["messages"], None, params=completion_cache_params(temperature=0.2, max_tokens=5)
     )

@@ -623,11 +623,47 @@ def bind_flavour(
         updates["tool_pipeline"] = _replace_stack_prefix(list(resolved.tool_pipeline or []), previous_tools, tool_steps)
         updates["tool_server_registry"] = servers
     bound = dataclasses.replace(resolved, **updates)
+    check_chain_order(bound)
     try:
         bound = inline_identities(bound) or bound
         return inline_authorizations(bound) or bound
     except (IdentityBindError, AuthorizationBindError) as exc:
         raise BindError(str(exc)) from None
+
+
+def check_chain_order(resolved: ResolvedInfra) -> None:
+    """Refuse a bound chain where a layer's declared ``requires_below`` is not met: one line naming layer and fix."""
+    from mas.library.standard.lib.stack import StackError
+    from mas.library.standard.lib.stack.handle import check_order, layer_classes
+
+    chains = {
+        **(resolved.agent_chains or {}),
+        **{f"{a}.input": c for a, c in (resolved.agent_input_chains or {}).items()},
+    }
+    for agent, chain in chains.items():
+        try:
+            check_order(
+                [{k: layer[k] for k in ("type", "priority") if k in layer} for layer in chain], layer_classes(chain)
+            )
+        except StackError as exc:
+            raise BindError(f"Flavour bind: the chain of agent {agent!r}: {exc}") from None
+
+
+def chain_advice(resolved: ResolvedInfra | None) -> list[str]:
+    """Advice lines (never errors) for the bound chains: a layer works without something it recommends."""
+    from mas.library.standard.lib.stack import StackError
+    from mas.library.standard.lib.stack.handle import advise, layer_classes
+
+    out: list[str] = []
+    for agent, chain in sorted((resolved.agent_chains if resolved else {}).items()):
+        try:
+            lines = advise(
+                [{k: layer[k] for k in ("type", "priority") if k in layer} for layer in chain], layer_classes(chain)
+            )
+        except StackError:
+            continue
+        out.extend(f"agent {agent!r}: {line}" for line in lines)
+    return out
 
 
 def _rekey_bind_agents(agents: dict[str, Any], groups: Mapping[str, Sequence[str]]) -> dict[str, Any]:

@@ -386,19 +386,11 @@ def expose_agent(
     protocol = str(endpoint.get("protocol") or "").strip()
     if not protocol:
         raise ValueError("Application endpoint requires protocol")
-    try:
-        from library_ioa.plugins.a2a.grpc_extra import (
-            a2a_plugin_type,
-            a2a_row_grpc_reason,
-            require_a2a_grpc,
-        )
-    except ImportError:
-        a2a_plugin_type = None
-        a2a_row_grpc_reason = None
-    grpc_reason = a2a_row_grpc_reason(endpoint) if a2a_row_grpc_reason is not None else None
-    if grpc_reason is not None:
-        require_a2a_grpc(grpc_reason)
-    plugin_type = a2a_plugin_type(protocol) if a2a_plugin_type is not None else protocol
+    from mas.ctl.infra.row_issue import row_issue
+
+    if (issue := row_issue(endpoint)) is not None:
+        raise RuntimeError(issue)
+    plugin_type = protocol
     _refuse_unenforced_pipeline(endpoint)
     exposure = get_registry().create(
         "agent_expose",

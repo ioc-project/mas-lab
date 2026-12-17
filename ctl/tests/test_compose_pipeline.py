@@ -54,7 +54,7 @@ def test_ref_list_accepts_a_string_or_a_list():
 def test_user_config_reads_default_pipeline_as_string_or_list(tmp_path, monkeypatch):
     cfg = tmp_path / "config.yaml"
     cfg.write_text("default_pipeline: standard:llm-cache\n", encoding="utf-8")
-    monkeypatch.setattr("mas.ctl.workspace.config._user_config_path", lambda: cfg)
+    monkeypatch.setattr("mas.ctl.workspace.config.user_config_path", lambda: cfg)
     assert UserConfig.load().default_pipeline == ["standard:llm-cache"]
     cfg.write_text("default_pipeline: [standard:llm-cache, standard:retry]\n", encoding="utf-8")
     assert UserConfig.load().default_pipeline == ["standard:llm-cache", "standard:retry"]

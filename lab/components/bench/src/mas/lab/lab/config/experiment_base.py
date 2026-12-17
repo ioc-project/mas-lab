@@ -379,7 +379,7 @@ class MASRunBase:
                 # live at apps/<app>/vN/datasets/<name>/. Prefer dataset.name as a
                 # catalog id; this field is only a filesystem hint.
                 from mas.apps import get_app
-                from mas.library_catalog import _dataset_file_in_dir, resolve_catalog_id
+                from mas.library_catalog import dataset_file_in_dir, resolve_catalog_id
 
                 _dataset_name = ds.get("name", "benchmark")
                 app_root = get_app(ds["app"], base_dir)
@@ -388,21 +388,21 @@ class MASRunBase:
                     dataset = legacy
                 else:
                     versioned_dir = app_root / "datasets" / str(_dataset_name)
-                    found = _dataset_file_in_dir(versioned_dir)
+                    found = dataset_file_in_dir(versioned_dir)
                     dataset = found or resolve_catalog_id(str(_dataset_name), kind="dataset")
                     if dataset is None:
                         dataset = legacy
             elif "name" in ds:
                 locator = ds.get("locator")
                 if locator:
-                    from mas.lab.benchmark.experiment import _resolve_dataset_by_name
+                    from mas.lab.benchmark.experiment import resolve_dataset_by_name
 
-                    dataset = _resolve_dataset_by_name(base_dir, str(ds["name"]), locator=str(locator))
+                    dataset = resolve_dataset_by_name(base_dir, str(ds["name"]), locator=str(locator))
                 else:
-                    from mas.lab.benchmark.experiment import _resolve_dataset_by_name
+                    from mas.lab.benchmark.experiment import resolve_dataset_by_name
 
                     try:
-                        dataset = _resolve_dataset_by_name(base_dir, str(ds["name"]), locator=None)
+                        dataset = resolve_dataset_by_name(base_dir, str(ds["name"]), locator=None)
                     except FileNotFoundError:
                         dataset = resolve_path_ref(f"datasets/{ds['name']}.yaml", base_dir)
             else:

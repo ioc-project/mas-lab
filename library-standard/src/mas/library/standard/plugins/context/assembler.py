@@ -110,7 +110,7 @@ from mas.runtime.boundary.context.working_memory import WorkingMemoryStore
 from mas.runtime.contracts.base import BasePlugin
 from mas.runtime.contracts.cm_factory import CMFactory
 from mas.runtime.contracts.context_contract import (
-    _SYSTEM_PLACEMENTS_ORDER,
+    SYSTEM_PLACEMENTS_ORDER,
     ContextPart,
     ContextPlacement,
 )
@@ -216,7 +216,7 @@ def inject_context_plugins(
     if not raw_parts:
         return
 
-    placement_order = {pl: i for i, pl in enumerate(_SYSTEM_PLACEMENTS_ORDER)}
+    placement_order = {pl: i for i, pl in enumerate(SYSTEM_PLACEMENTS_ORDER)}
 
     def _sort_key(part: Any) -> tuple[int, int]:
         placement = getattr(part, "placement", ContextPlacement.SYSTEM_BODY)
@@ -546,7 +546,7 @@ class ContextAssemblerPlugin(BasePlugin):
                 ]
 
         # Sort: placement order first, then priority within placement
-        placement_order = {pl: i for i, pl in enumerate(_SYSTEM_PLACEMENTS_ORDER)}
+        placement_order = {pl: i for i, pl in enumerate(SYSTEM_PLACEMENTS_ORDER)}
         system_parts = [p for p in all_parts if p.placement in placement_order]
         system_parts.sort(key=lambda p: (placement_order.get(p.placement, 99), p.priority))
 

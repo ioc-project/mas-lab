@@ -808,7 +808,13 @@ names no layer. These are `attributes` of the `layer` row:
 | `retry_overlay` | The layer takes the LLM retry overrides (`MAS_LLM_HTTP_*`). |
 | `stores_llm_responses` | The layer is the response cache (`--cache-read` / `--cache-write` insert it). |
 | `paces_llm_calls` | The layer is the scheduler. |
+| `provides`, `requires_below`, `recommends_below`, `why` | Lists of capability names. A layer lists what it gives to the layers above it (`provides`), what some layer below it must give (`requires_below`, strict: only when it cannot work without it; say why in `why`) and what makes it work better (`recommends_below`: never refuses, shown as advice in the compile header). A chain where a need is not met refuses to build and names the layer and the capability. Priority still orders the chain; this says what that order must satisfy. Checked for call pipelines, for agent stacks when they are built, and by `mas-ctl` when it binds a Flavour chain (one line: layer, capability, fix). Not checked for the partial protocol-only sub-chains. The declaration is optional and schema-checked in `library.yaml`: a layer that declares nothing is accepted and runs as before. |
 | `role: transport`, `protocol_layer` | A transport (bottom) or a protocol layer. |
+
+Design note. Priority numbers stay only to place layers that need no relation. Correctness is the declared
+relation: a layer that must sit above another says `requires_below`, and a wrong priority or a missing layer fails
+at bind. Rejected: replacing priority by a full partial order (more machinery, same checks) and naming the other
+layer's id (it would tie one plugin to another; a capability name ties it to a kind).
 
 A protocol plugin row (`agent_comm`, `tool_provider`) tells ctl which URL schemes
 are its own, so ctl names no protocol:
@@ -821,6 +827,7 @@ are its own, so ctl names no protocol:
 | `connect_as` | `endpoint` (an Application row) or `tool_server` (the `#fragment` names the tool). |
 | `listen` | The scheme may be served with `--listen`. |
 | `listen_hint` | What to do instead when it may not. |
+| `row_issue` | `true`: the plugin class has `row_issue(row) -> str \| None`, one line saying what is wrong with an Application row of its protocol (a missing extra). ctl asks it when it validates or plans a run, and names no protocol. |
 
 Rename the type in the row, derive the class from `LayerBase`, and write
 `layer:` in the manifests that name it. `deprecated_types` inside the row's

@@ -106,9 +106,9 @@ def undeclared_finding(row: Mapping[str, Any]) -> str | None:
 
 def _core_reads() -> tuple[str, ...]:
     """What the LLM engine re-reads when the spec moves: the settings of a model row."""
-    from mas.runtime.engine.llm_request import _SAMPLING_KEYS
+    from mas.runtime.engine.llm_request import SAMPLING_KEYS
 
-    keys = {*_SAMPLING_KEYS, "tool_call_recovery", "extra"}
+    keys = {*SAMPLING_KEYS, "tool_call_recovery", "extra"}
     reasoning = ("effort", "budget_tokens", "exclude", "mode", "think", "include")
     return (
         *(f".agent.spec.models[*].{key}" for key in sorted(keys)),

@@ -139,6 +139,32 @@ properties:
           type: string
         attributes:
           type: object
+          properties:
+            provides:
+              type: array
+              uniqueItems: true
+              items: {type: string, minLength: 1}
+              description: >
+                Layer rows: capability names this layer gives to the layers above it in a chain.
+            recommends_below:
+              type: array
+              uniqueItems: true
+              items: {type: string, minLength: 1}
+              description: >
+                Layer rows: capability names that make this layer work better when a layer below provides them. Never
+                refuses a chain; `mas-ctl compile` and `validate` show an advice line when one is missing.
+            why:
+              type: string
+              description: >
+                Layer rows: one line saying why the layer needs (`requires_below`) or recommends (`recommends_below`)
+                what it lists. A strict need in this repository must give it.
+            requires_below:
+              type: array
+              uniqueItems: true
+              items: {type: string, minLength: 1}
+              description: >
+                Layer rows: capability names some layer below this one must provide. Strict: use it only when the layer cannot work without it, and say why in `why`. A chain that does not meet it is
+                refused when `mas-ctl` binds it (and when a stack is built), naming the layer and the capability.
         needs:
           type: object
           description: >

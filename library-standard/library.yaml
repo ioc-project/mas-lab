@@ -1225,6 +1225,7 @@ plugins:
       per: destination
       call_kinds: [llm, tool]
       priority: 10
+      provides: [identity]
   - type: governance
     name: identity_gate
     urn: mas.gov.identity_gate

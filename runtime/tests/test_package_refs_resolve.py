@@ -1,7 +1,7 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
 """Tests for the manifest-library-relative path resolver added with the
-registry refactor (``_resolve_in_library`` / ``resolve_path_ref``)."""
+registry refactor (``resolve_in_library`` / ``resolve_path_ref``)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import mas.runtime.package_refs as package_refs
 import pytest
-from mas.runtime.package_refs import _resolve_in_library, resolve_path_ref
+from mas.runtime.package_refs import resolve_in_library, resolve_path_ref
 
 
 def test_resolve_in_library_explicit_yaml(tmp_path: Path) -> None:
@@ -17,7 +17,7 @@ def test_resolve_in_library_explicit_yaml(tmp_path: Path) -> None:
     target.parent.mkdir(parents=True)
     target.write_text("x", encoding="utf-8")
 
-    assert _resolve_in_library(tmp_path, "pipelines/native-to-otel-json.yaml") == target
+    assert resolve_in_library(tmp_path, "pipelines/native-to-otel-json.yaml") == target
 
 
 def test_resolve_in_library_extension_implied(tmp_path: Path) -> None:
@@ -26,7 +26,7 @@ def test_resolve_in_library_extension_implied(tmp_path: Path) -> None:
     target.write_text("x", encoding="utf-8")
 
     # `.yaml` omitted -> resolved via the extension-candidate branch.
-    assert _resolve_in_library(tmp_path, "pipelines/native-to-otel-json") == target
+    assert resolve_in_library(tmp_path, "pipelines/native-to-otel-json") == target
 
 
 def test_resolve_in_library_pipelines_and_extension_implied(tmp_path: Path) -> None:
@@ -35,24 +35,24 @@ def test_resolve_in_library_pipelines_and_extension_implied(tmp_path: Path) -> N
     target.write_text("x", encoding="utf-8")
 
     # Neither `pipelines/` nor `.yaml` given -> resolved via the combined branch.
-    assert _resolve_in_library(tmp_path, "native-to-otel-json") == target
+    assert resolve_in_library(tmp_path, "native-to-otel-json") == target
 
 
 def test_resolve_in_library_yml_extension(tmp_path: Path) -> None:
     target = tmp_path / "flow.yml"
     target.write_text("x", encoding="utf-8")
-    assert _resolve_in_library(tmp_path, "flow") == target
+    assert resolve_in_library(tmp_path, "flow") == target
 
 
 def test_resolve_in_library_leading_slash_stripped(tmp_path: Path) -> None:
     target = tmp_path / "flow.yaml"
     target.write_text("x", encoding="utf-8")
-    assert _resolve_in_library(tmp_path, "/flow.yaml") == target
+    assert resolve_in_library(tmp_path, "/flow.yaml") == target
 
 
 def test_resolve_in_library_missing_returns_literal(tmp_path: Path) -> None:
     # Nothing exists -> literal lib_root / rel is returned (caller raises).
-    assert _resolve_in_library(tmp_path, "nope") == tmp_path / "nope"
+    assert resolve_in_library(tmp_path, "nope") == tmp_path / "nope"
 
 
 def test_resolve_path_ref_uses_library_scheme(tmp_path: Path, monkeypatch) -> None:

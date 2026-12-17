@@ -64,3 +64,18 @@ def test_rows_the_context_manager_dropped_are_reported_on_every_assembly_of_the_
     out = asyncio.run(plugin.assemble_messages(ctx, manifest={}))
     shown = len([m for m in out if m["role"] != "system"]) - 1
     assert ctx.context_usage_trimmed.get("dropped_messages") == len(history) - shown
+
+
+def test_context_plugin_parts_are_injected_in_placement_order():
+    from types import SimpleNamespace
+
+    from mas.library.standard.plugins.context.assembler import inject_context_plugins
+
+    parts = [
+        ContextPart(content="body", placement=ContextPlacement.SYSTEM_BODY, priority=1),
+        ContextPart(content="head", placement=ContextPlacement.SYSTEM_HEADER, priority=1),
+    ]
+    ctx = SimpleNamespace(plugin_collection=SimpleNamespace(collect_results=lambda name: parts))
+    out: list[str] = []
+    inject_context_plugins(ctx, out)
+    assert out == ["head", "body"]

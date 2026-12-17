@@ -131,7 +131,7 @@ def _hitl_responder_params(raw: Any) -> dict[str, Any] | None:
     return dict(raw)
 
 
-def _constructor_kwargs(plugin_cls: Any, cfg: dict[str, Any]) -> dict[str, Any]:
+def constructor_kwargs(plugin_cls: Any, cfg: dict[str, Any]) -> dict[str, Any]:
     """Drop config a plugin cannot accept.
 
     ``priority`` orders attachments on a transition; it is not a constructor
@@ -185,7 +185,7 @@ def build_kernel_config(
         if variant is None:
             raise SpecBindingError(f"governance plugin {name!r} is not registered as a governance plugin")
         plugin_cls = variant.load_class()
-        return plugin_cls(**_constructor_kwargs(plugin_cls, cfg))
+        return plugin_cls(**constructor_kwargs(plugin_cls, cfg))
 
     def _ingress_entry_for(plugin: GovernancePlugin, *, priority: int = 0) -> Any | None:
         # Ingress (tool-result) participation is opt-in and duck-typed via

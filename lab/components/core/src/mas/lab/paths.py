@@ -43,9 +43,9 @@ from mas.runtime import hostenv
 from mas.runtime.constants import LAB_CONFIG_FILENAME, WORKSPACE_CONFIG_FILENAME
 from mas.runtime.workspace_config import (
     RuntimeWorkspaceConfig,
-    _user_config_path,
     find_workspace_file,
     resolve_config_relative,
+    user_config_path,
 )
 from mas.runtime.xdg import (
     DEFAULT_PATH_SOURCE,
@@ -84,7 +84,7 @@ class ResolvedPath:
 
 def _load_user_config_yaml() -> dict:
     """Load user config from ``$XDG_CONFIG_HOME/mas/config.yaml``."""
-    cfg_path = _user_config_path()
+    cfg_path = user_config_path()
     if not cfg_path.is_file():
         return {}
     try:
@@ -157,7 +157,7 @@ def resolve_path(
 
     user_raw = _raw_from_user_config(key)
     if user_raw:
-        cfg_path = _user_config_path()
+        cfg_path = user_config_path()
         if cfg_path.is_file():
             p = resolve_config_relative(user_raw, cfg_path)
         else:

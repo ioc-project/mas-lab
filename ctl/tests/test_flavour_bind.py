@@ -84,6 +84,19 @@ def test_the_default_chain_links_every_agent_and_infra_keeps_no_endpoint_row() -
     assert "desk-node" not in resolved.applications and "desk-a2a" not in resolved.applications
 
 
+def test_a_chain_missing_a_declared_need_is_refused_at_bind(monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib
+
+    compose = importlib.import_module("mas.runtime.layers.compose")
+    rows = {"a2a-rpc": {"requires_below": ["identity"]}}
+    real = compose._layer_entry_attributes
+    monkeypatch.setattr(compose, "_layer_entry_attributes", lambda name: rows.get(name) or real(name))
+    with pytest.raises(
+        BindError, match=r"chain of agent 'triage': layer 'a2a-rpc' needs a layer that provides 'identity'"
+    ):
+        _bind({"agent_comm": ["desk-node", "desk-a2a"]})
+
+
 def test_an_agent_entry_sets_its_own_chain_and_its_usage() -> None:
     resolved = _bind(
         {
@@ -2058,3 +2071,19 @@ def test_an_agent_with_only_an_input_chain_satisfies_require_usage() -> None:
             {"bind": {"agents": {"triage": {"input": ["desk-node"]}}}, "require_usage": True},
             agent_ids=["triage", "billing"],
         )
+
+
+def test_a_missing_recommendation_binds_and_shows_advice(monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib
+
+    from mas.ctl.infra.bind import chain_advice
+
+    compose = importlib.import_module("mas.runtime.layers.compose")
+    rows = {"a2a-rpc": {"recommends_below": ["identity"], "why": "peers are then unauthenticated"}}
+    real = compose._layer_entry_attributes
+    monkeypatch.setattr(compose, "_layer_entry_attributes", lambda name: rows.get(name) or real(name))
+    resolved = _bind({"agent_comm": ["desk-node", "desk-a2a"]})  # binds: a recommendation never refuses
+    assert chain_advice(resolved)[0] == (
+        "agent 'billing': layer 'a2a-rpc' works without a layer that provides 'identity' "
+        "(peers are then unauthenticated); add one below it, for example 'identity'"
+    )

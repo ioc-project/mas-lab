@@ -13,9 +13,9 @@ from typing import Any
 from mas.ctl.infra.identities import agency_ids, agency_row_id, workflow_links, workflow_peers
 from mas.ctl.manifest.agency_groups import name_group_member
 from mas.ctl.overlay.merge import (
-    _ops_dict,
     _plugin_entry_key,
     merge_agent_overlay,
+    ops_dict,
 )
 from mas.runtime.boundary.agentcomm.protocol import AgentCommContract
 from mas.runtime.boundary.agentcomm.routing import AgentCommRoute
@@ -79,7 +79,7 @@ def _merge_agency_entry_tools(existing: list[Any], incoming: Any) -> list[Any]:
     a behavior change for anyone actually relying on ``$op`` here; nothing
     could have).
     """
-    ops = _ops_dict(incoming)
+    ops = ops_dict(incoming)
     if ops is None:
         return _merge_tool_ref_list(existing, list(incoming))
     result = list(existing)
@@ -139,7 +139,7 @@ def _plugin_list_as_add(value: Any) -> Any:
     ``sample_governance`` string). An explicit empty list still clears.
     ``$op`` values pass through.
     """
-    if _ops_dict(value) is not None:
+    if ops_dict(value) is not None:
         return copy.deepcopy(value)
     if isinstance(value, list):
         if not value:

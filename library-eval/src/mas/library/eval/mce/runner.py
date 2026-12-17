@@ -57,7 +57,7 @@ logger = logging.getLogger(__name__)
 _DEEPEVAL_METRIC_NAMES = {"answer_relevancy", "goal_success_rate"}
 
 
-def _deepeval_llm_cls() -> Any:
+def deepeval_llm_cls() -> Any:
     """DeepEval OpenAI-compatible LLM class (``GPTModel`` is a deprecated alias)."""
     try:
         from deepeval.models import OpenAIModel
@@ -76,7 +76,7 @@ def _make_deepeval_model(
 ) -> Any:
     """Build a ``deepeval.models.OpenAIModel`` from the resolved LLM config."""
     try:
-        cls = _deepeval_llm_cls()
+        cls = deepeval_llm_cls()
         return cls(
             model=model,
             api_key=api_key,
@@ -216,7 +216,7 @@ def install_openai_llm_service(
     global _service, _jury
     from mas.library.standard.lib.openai_client import openai_key_ref, reveal_openai_key
 
-    infra_api_base, infra_api_key, effective_model = _resolve_infra(model=model_override)
+    infra_api_base, infra_api_key, effective_model = resolve_infra(model=model_override)
     base_url = str(infra_api_base or "")
     key_ref = openai_key_ref(api_key if api_key is not None else infra_api_key, base_url)
     service = _JudgeService(
@@ -349,7 +349,7 @@ def _pipeline_for_routed_model(
     return steps or list((proxy or {}).get("pipeline") or [])
 
 
-def _resolve_infra(*, model: Optional[str] = None) -> tuple[str, object, str]:
+def resolve_infra(*, model: Optional[str] = None) -> tuple[str, object, str]:
     """Resolve LLM proxy config from workspace infra refs.
 
     The judge model name selects the LLMProxy leaf (same routing as the agent).

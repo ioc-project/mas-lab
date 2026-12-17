@@ -186,7 +186,7 @@ def _transport_plugin_defaults() -> dict[str, ProtocolTransportConfig]:
     return out
 
 
-def _bind_transport(config: TransportObservabilityConfig) -> None:
+def bind_transport(config: TransportObservabilityConfig) -> None:
     defaults = _transport_plugin_defaults()
     known = set(defaults)
     unknown = sorted(set(config.protocols) - known)
@@ -219,7 +219,7 @@ def bind_transport_if_idle(binding: ObservabilityBinding | None) -> None:
 
     if binding is None or is_enabled():
         return
-    _bind_transport(_resolved_transport(binding))
+    bind_transport(_resolved_transport(binding))
 
 
 def build_observability_plugin_set(
@@ -238,11 +238,11 @@ def build_observability_plugin_set(
     up with :func:`attach_observability_plugin_set`.
     """
     if binding is None:
-        _bind_transport(TransportObservabilityConfig())
+        bind_transport(TransportObservabilityConfig())
         return None
     binding = replace(binding, transport=_resolved_transport(binding))
     # Always bound: a run with no transport config must turn the process bus off, not inherit the last run's.
-    _bind_transport(binding.transport)
+    bind_transport(binding.transport)
     if not binding.plugins:
         return None
     plugins = build_observability_plugins(binding, base_dir=base_dir, agent_id=agent_id or "")

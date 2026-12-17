@@ -293,9 +293,9 @@ def _build_store(cfg: dict[str, Any]) -> DatastoreSpec:
 
 def _load_named_store(step_name: str, store_name: str) -> DatastoreSpec:
     """Load a :class:`DatastoreSpec` by ID from the workspace infra manifest."""
-    from mas.lab.connections import _load_infra_store
+    from mas.lab.connections import load_infra_store
 
-    spec = _load_infra_store(store_name)
+    spec = load_infra_store(store_name)
     if spec is None:
         raise ValueError(
             f"Step '{step_name}': store '{store_name}' not found in workspace infra manifest (config/infra/*.yaml)."

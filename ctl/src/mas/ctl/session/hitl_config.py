@@ -21,7 +21,7 @@ from mas.ctl.manifest.spec_bindings import parse_governance
 from mas.runtime.boundary.hitl.responders import HitlResponder
 from mas.runtime.registry import get_registry
 from mas.runtime.secrets import prepare_manifest
-from mas.runtime.spec.gov import _constructor_kwargs
+from mas.runtime.spec.gov import constructor_kwargs
 
 
 def _load_hitl_responder(mode: str, params: dict[str, Any] | None = None) -> HitlResponder | None:
@@ -38,7 +38,7 @@ def _load_hitl_responder(mode: str, params: dict[str, Any] | None = None) -> Hit
     if not params:
         return cls()
     resolved = prepare_manifest(dict(params))
-    kwargs = _constructor_kwargs(cls, resolved)
+    kwargs = constructor_kwargs(cls, resolved)
     unknown = sorted(str(k) for k in set(resolved) - set(kwargs))
     if unknown:
         raise ValueError(f"spec.governance.hitl_responder: {key!r} does not accept {unknown}")

@@ -78,7 +78,7 @@ def test_deepeval_failures_are_reported_without_the_body(installed, monkeypatch)
     monkeypatch.setattr("deepeval.test_case.LLMTestCase", lambda **_kw: (_ for _ in ()).throw(_HttpError(500)))
     assert runner._compute_deepeval_score("answer_relevancy", "q", "a")["error"] == "_HttpError: HTTP 500"
 
-    monkeypatch.setattr(runner, "_deepeval_llm_cls", lambda: (_ for _ in ()).throw(_HttpError(401)))
+    monkeypatch.setattr(runner, "deepeval_llm_cls", lambda: (_ for _ in ()).throw(_HttpError(401)))
     assert real_make(model="m", api_key="k", base_url=None) is None
 
 

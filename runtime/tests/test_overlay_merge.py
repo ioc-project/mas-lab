@@ -591,7 +591,7 @@ def test_merge_mas_overlay_all_then_entry_stacks():
 
 def test_merge_mas_overlay_all_and_entry_compose_on_the_same_agent_keep_op():
     """Two alias patches landing on the SAME agent ($all and $entry both reach the
-    moderator) must stack, not silently drop one: _resolve_mas_agent_patches._layer."""
+    moderator) must stack, not silently drop one: resolve_mas_agent_patches._layer."""
     overlay = _overlay(
         {
             "agents": {
