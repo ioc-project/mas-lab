@@ -9,8 +9,13 @@ from pathlib import Path
 
 import click
 from mas.ctl.secrets.inspect import list_secret_refs
-from mas.ctl.secrets.migrate import migrate_file
-from mas.ctl.secrets.store import build_resolver, secret_store_kind, secrets_dir_from_workspace
+from mas.ctl.secrets.migrate import make_secrets_explicit, migrate_file
+from mas.ctl.secrets.store import (
+    build_resolver,
+    default_secrets_dir,
+    secret_store_kind,
+    secrets_dir_from_workspace,
+)
 from mas.ctl.secrets.write import generate_file_secret, import_env_file, init_secrets_dir, write_file_secret
 from mas.ctl.workspace.config import WorkspaceConfig
 from mas.runtime.secrets import SecretError, SecretRefError
@@ -44,7 +49,7 @@ def secrets_group() -> None:
 @secrets_group.command("init")
 @click.pass_context
 def init_cmd(ctx: click.Context) -> None:
-    """Create ``<workspace>/.mas/secrets`` with mode 0700 and a ``.gitignore``."""
+    """Create the secret store directory (see ``secrets.dir``) with mode 0700 and a ``.gitignore``."""
     try:
         click.echo(str(init_secrets_dir(_writable_directory(ctx))))
     except PermissionError as exc:
@@ -192,6 +197,10 @@ def migrate_cmd(ctx: click.Context, files: tuple[str, ...], write: bool) -> None
             click.echo(f"  needs a person: {line}")
         pending += len(result.left)
         secrets.update(result.secrets)
+        if path.name == "config.yaml" and make_secrets_explicit(
+            path, default_secrets_dir(path.parent.resolve()), write=write
+        ):
+            click.echo(f"{path}: {'added' if write else 'would add'} the explicit secrets block")
     if secrets:
         click.echo(f"\nStore each secret once (file store: {directory}):")
         for secret, variable in sorted(secrets.items()):

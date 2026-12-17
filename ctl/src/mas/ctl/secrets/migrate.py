@@ -99,3 +99,40 @@ def has_old_forms(text: str) -> bool:
     """Whether *text* still uses a removed form (used to tell a person, never to rewrite)."""
     result = migrate_text(text)
     return bool(result.changed or result.left)
+
+
+_SECRETS_KEY = re.compile(r"^secrets\s*:", re.MULTILINE)
+
+
+def has_secrets_block(text: str) -> bool:
+    """Whether a config file names its secret store (a top-level ``secrets:`` key)."""
+    return bool(_SECRETS_KEY.search(text))
+
+
+def display_dir(directory: Path) -> str:
+    """A store directory as a config file writes it: ``~/...`` under the home folder."""
+    try:
+        return f"~/{directory.relative_to(Path.home())}"
+    except ValueError:
+        return str(directory)
+
+
+def secrets_block_text(directory: Path) -> str:
+    """The explicit ``secrets:`` block of a config file, with every value its default spelled out."""
+    shown = display_dir(directory)
+    return (
+        "\n# Where API keys live (`mas-ctl secrets set NAME`). Written by `mas-lab init`; the value is the store\n"
+        "# this workspace already used.\n"
+        f"secrets:\n  dir: {shown}\n  store: file\n  allow_loose_permissions: false\n"
+    )
+
+
+def make_secrets_explicit(path: Path, directory: Path, *, write: bool) -> bool:
+    """Add the explicit ``secrets:`` block to a config file that has none (``.bak`` copy kept); False if there."""
+    original = path.read_text(encoding="utf-8")
+    if has_secrets_block(original):
+        return False
+    if write:
+        path.with_name(path.name + ".bak").write_text(original, encoding="utf-8")
+        path.write_text(original.rstrip("\n") + "\n" + secrets_block_text(directory), encoding="utf-8")
+    return True

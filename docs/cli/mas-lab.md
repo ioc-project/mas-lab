@@ -21,7 +21,7 @@ mas-lab [-v] [--secrets-dir DIR] [--secret-store file|env] COMMAND ...
 | Flag | Default | Description |
 |------|---------|-------------|
 | `-v` | off | Repeatable verbosity. |
-| `--secrets-dir DIR` | workspace `secrets.dir`, else `<workspace>/.mas/secrets` | Directory of the file secret store. |
+| `--secrets-dir DIR` | workspace `secrets.dir`, else `$XDG_CONFIG_HOME/mas/secrets` | Directory of the file secret store. |
 | `--secret-store file\|env` | workspace `secrets.store`, else `file` | Secret store. `env` is for development only. |
 
 The flags apply to the command and to the controller jobs it starts. Manage the store with [`mas-ctl secrets`](mas-ctl.md#secrets); see [secrets](../references/secrets.md). A scripted-model fixture needs no secret: its proxy row names `{secret: {name: lab, optional: true}}`, and the loopback fixture ignores the key.

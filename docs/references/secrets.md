@@ -23,7 +23,7 @@ Limits:
 ## Quick start
 
 ```bash
-mas-ctl secrets init                     # <workspace>/.mas/secrets, mode 0700
+mas-ctl secrets init                     # ~/.config/mas/secrets, mode 0700
 mas-ctl secrets set openai               # hidden prompt on a terminal
 printf %s "$KEY" | mas-ctl secrets set openai   # or stdin, never an argument
 ```
@@ -65,17 +65,41 @@ Refused at load:
 - the `!!set`, `!!omap` and `!!pairs` tags; an unknown tag, as with any safe loader;
 - a document over 100 levels deep or 100,000 nodes with every alias expanded (an alias bomb, a cycle). Anchors, aliases and `<<` merge keys load.
 
+## Architecture
+
+Three layers, each with one job:
+
+| Layer | Holds | Where |
+| --- | --- | --- |
+| **Manifests** (infra, services, Flavours, overlays) | A reference, `{secret: NAME}`, never a value | Your repository |
+| **Config** (`config.yaml`) | Which store to use: `secrets.dir`, `store`, `allow_loose_permissions`, all written out | The workspace or your user folder (`$XDG_CONFIG_HOME/mas/config.yaml`) |
+| **Store** (file store by default) | The values: one file per secret, `0400` in a `0700` directory | `~/.config/mas/secrets`: one per user, shared by every workspace |
+
+How a value reaches a request:
+
+1. `mas-ctl` and `mas-lab` read the host environment once at start, reduce what children inherit, and pick the store from `--secrets-dir`, then `secrets.dir`, then the user store.
+2. A plugin holds the reference. It reveals the value only at the moment it sends the request, and only to the origin the row names.
+3. Spawn workers and the controller daemon rebuild the same store from the same directory; they never receive the value through an environment variable.
+
+Why a user store and not one store per workspace: one key serves every checkout, so a new worktree or lab starts working without copying a key, the key is never inside a folder you commit or archive, and `mas-lab init` has one place to set up. A workspace that must keep its keys apart sets `secrets.dir` (for example `.mas/secrets`) and nothing else changes.
+
 ## Stores
 
 ### File store (default)
 
 One file per secret: `<dir>/<name>`, or `<dir>/<name>/<key>` for a keyed secret. Files are `0400` (any mode without group or other bits passes), directories `0700`, owned by the user running MAS Lab. A value is at most 1 MiB, UTF-8, with no control byte; one trailing line end is stripped. A store directory that does not exist holds no secret.
 
-The directory is, in order: `--secrets-dir DIR` (on `mas-ctl` or `mas-lab`), the workspace `secrets.dir` (relative to the workspace root), else `<workspace>/.mas/secrets`. Workspace `config.yaml`:
+The directory is, in order:
+
+1. `--secrets-dir DIR` (on `mas-ctl` or `mas-lab`);
+2. the `secrets.dir` of `config.yaml` (a relative path is relative to the workspace root, `~` is your home);
+3. the user store `$XDG_CONFIG_HOME/mas/secrets`, `~/.config/mas/secrets` by default.
+
+A config from before the user store has no `secrets.dir`. To keep such a deployment working, a workspace that has a store in `<workspace>/.mas/secrets` and no user store keeps using that one. `mas-lab init` and `mas-ctl secrets migrate --write config.yaml` write the directory in use into the file (a `.bak` copy is kept); after that the fallback is never consulted. `config.yaml` spells every value out:
 
 ```yaml
 secrets:
-  dir: .mas/secrets
+  dir: ~/.config/mas/secrets      # relative paths are relative to the workspace root
   store: file                    # or env or command; --secret-store overrides
   allow_loose_permissions: false
   generate:                      # created by a generator plugin when missing; `type` is required
@@ -108,7 +132,7 @@ A refusal names the ref and a reason (`is a symlink`, `is group or world accessi
 
 ### Docker
 
-The store is `<workspace>/.mas/secrets` on the workspace mount (`/workspace/.mas/secrets` in the containers), so it stays on the host. Containers get only the variables `compose.yaml` lists; a key in your shell or `docker/.env` reaches none.
+The store is `/workspace/.mas/secrets` in the containers, on the workspace mount, so it stays on the host. The container entrypoint creates it before the user store exists, so the fallback above selects it; to keep it explicit, set `secrets.dir: .mas/secrets` in the mounted `config.yaml`. Containers get only the variables `compose.yaml` lists; a key in your shell or `docker/.env` reaches none.
 
 ```bash
 docker compose run --rm -T cli mas-ctl secrets init
@@ -163,6 +187,47 @@ Commands (`init`, `set`, `list`, `import-env`) are in the [mas-ctl reference](..
 - `.env` sets only the `MAS_LLM_*` scheduler and model keys, is not exported, and loses to the shell.
 - A service, fixture or shell step declares its child's `env`: plain strings, or `{secret: NAME}` revealed into that child only. A plain value is refused under a provider key name (`OPENAI_API_KEY`, ...), a `MAS_SECRET_*` name or an installer index variable. A shell step may copy service-exported variables with `passthrough: [NAME]`.
 - An embedding program must call `install_host_environment()` first, or keep credentials out of its environment: third-party SDKs read some (`OPENAI_ORG_ID`, `OTEL_EXPORTER_OTLP_HEADERS`) from `os.environ`.
+
+## Upgrading from v0.2
+
+Two things changed since v0.2. Both have a migration; neither needs a flag day.
+
+### 1. Keys moved out of the environment
+
+| | v0.2 | Now |
+| --- | --- | --- |
+| A key in a manifest | `api_key_env: OPENAI_API_KEY`, `env:NAME` | `api_key: {secret: openai}` |
+| Where the value lives | The shell or a `.env` file | The secret store |
+| Reaches child processes | Yes | Only a child whose own `env` names it |
+
+Why: a key in the environment goes to every child process, to logs and to traces, and lab workers could not read a key that only the parent shell held. A reference in the manifest and a value in a private file store fix all three.
+
+What to do: see [Migrating from environment variables](#migrating-from-environment-variables) below.
+
+### 2. The store moved to your user folder
+
+| | v0.2 | Now |
+| --- | --- | --- |
+| Default store | `<workspace>/.mas/secrets` | `$XDG_CONFIG_HOME/mas/secrets` (`~/.config/mas/secrets`) |
+| `config.yaml` | Nothing about secrets | `secrets: {dir, store, allow_loose_permissions}`, all written out |
+| New worktree or lab | Copy the key again | Works at once |
+
+Why: a store per workspace meant one copy of the key per checkout, in a folder that is easy to commit, archive or share by mistake, and every new worktree failed with a missing secret until it was filled. One store per user fixes that. Writing every value into `config.yaml` makes the choice visible instead of implied.
+
+What happens to an existing deployment:
+
+- **With a store in `<workspace>/.mas/secrets` and no `secrets.dir`:** it keeps working. The old folder is used while no user store exists. Nothing to do.
+- **To adopt the new layout:** run `mas-lab init` (answer yes to the secrets block) or `mas-ctl secrets migrate --write config.yaml`. Either writes the directory you use today into `config.yaml` and keeps a `.bak` copy. Then, if you want the user store, move the files once:
+
+  ```bash
+  mkdir -p -m 700 ~/.config/mas && mv <workspace>/.mas/secrets ~/.config/mas/secrets
+  mas-ctl secrets list          # names and presence, never values
+  ```
+
+  and set `secrets.dir: ~/.config/mas/secrets` (the value `init` writes for a new config).
+- **Both folders exist:** the user store wins. Move the files you still need across, then delete the old folder.
+- **Docker and CI:** the containers keep `/workspace/.mas/secrets` (see [Docker](#docker)). A CI job that writes the store itself sets `--secrets-dir` or `secrets.dir`, which always win.
+- **A new config from `mas-lab init`:** has the whole block; `mas-lab init --local` keeps the store in the project (`.mas/secrets`).
 
 ## Migrating from environment variables
 

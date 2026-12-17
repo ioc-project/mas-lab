@@ -152,7 +152,7 @@ class _LazyGroup(SecretErrorGroup):
     "secrets_dir",
     default=None,
     type=click.Path(file_okay=False),
-    help="File-store directory (default <workspace>/.mas/secrets)",
+    help="File-store directory (default $XDG_CONFIG_HOME/mas/secrets)",
 )
 @click.option("--secret-store", "secret_store", default=None, help="file (default) or env")
 @click.pass_context

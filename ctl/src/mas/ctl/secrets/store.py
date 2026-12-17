@@ -13,6 +13,7 @@ from mas.ctl.secrets.per_agent import Generation, set_generation
 from mas.ctl.secrets.write import generate_file_secret
 from mas.ctl.validate.validator import validate_data
 from mas.runtime.secrets import SecretError, SecretRefError, SecretResolver
+from mas.runtime.xdg import mas_config_dir
 
 
 def secrets_block(workspace: Any) -> dict[str, Any]:
@@ -22,12 +23,35 @@ def secrets_block(workspace: Any) -> dict[str, Any]:
     return dict(block) if isinstance(block, dict) else {}
 
 
+def user_secrets_dir() -> Path:
+    """The default store: ``$XDG_CONFIG_HOME/mas/secrets``, one per user, whichever workspace runs."""
+    return mas_config_dir() / "secrets"
+
+
+def legacy_secrets_dir(root: Path) -> Path:
+    """The store of earlier releases, inside the workspace."""
+    return root / ".mas" / "secrets"
+
+
+def default_secrets_dir(root: Path) -> Path:
+    """The store a workspace with no ``secrets.dir`` uses.
+
+    The user store; except that a deployment which already holds a store in ``<root>/.mas/secrets`` and has
+    none in the user folder keeps that one, so it goes on working. ``mas-lab init`` writes the directory into
+    ``config.yaml``, after which this fallback is never consulted.
+    """
+    user, legacy = user_secrets_dir(), legacy_secrets_dir(root)
+    return legacy.resolve() if legacy.exists() and not user.exists() else user
+
+
 def secrets_dir_from_workspace(workspace: Any, *, override: Path | str | None = None) -> Path:
-    """*override*, else the block's ``dir`` (relative to the workspace root), else ``<root>/.mas/secrets``."""
+    """*override*, else the block's ``dir`` (relative to the workspace root), else :func:`default_secrets_dir`."""
     if override:
         return Path(override).expanduser().resolve()
     root = Path(getattr(workspace, "root", None) or Path.cwd())
-    raw = secrets_block(workspace).get("dir") or Path(".mas") / "secrets"
+    raw = secrets_block(workspace).get("dir")
+    if not raw:
+        return default_secrets_dir(root)
     return (root / Path(str(raw)).expanduser()).resolve()
 
 

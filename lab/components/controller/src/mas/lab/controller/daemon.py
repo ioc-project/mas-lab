@@ -138,7 +138,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--token-file", type=Path, default=None)
     parser.add_argument("--state-dir", type=Path, default=None)
     parser.add_argument("--workspace", type=Path, default=None)
-    parser.add_argument("--secrets-dir", default=None, help="File-store directory (default <workspace>/.mas/secrets)")
+    parser.add_argument(
+        "--secrets-dir",
+        default=None,
+        help="File-store directory (default $XDG_CONFIG_HOME/mas/secrets)",
+    )
     parser.add_argument("--secret-store", default=None, help="file (default) or env")
     args = parser.parse_args(argv)
     if args.workspace is not None:

@@ -158,7 +158,7 @@ echo KEY | mas-ctl secrets set openai
 # mas-ctl secrets import-env .env
 ```
 
-The value lives in the file store (`<workspace>/.mas/secrets`). `mas-ctl secrets import-env FILE` copies dotenv lines into that store and does not export them into the process. Never commit keys.
+The value lives in the file store (`~/.config/mas/secrets` by default, the `secrets.dir` of your `config.yaml`). `mas-ctl secrets import-env FILE` copies dotenv lines into that store and does not export them into the process. Never commit keys.
 
 ### Step 3 — Set the user config
 
