@@ -2073,17 +2073,16 @@ def test_an_agent_with_only_an_input_chain_satisfies_require_usage() -> None:
         )
 
 
-def test_a_missing_recommendation_binds_and_shows_advice(monkeypatch: pytest.MonkeyPatch) -> None:
-    import importlib
-
-    from mas.ctl.infra.bind import chain_advice
-
-    compose = importlib.import_module("mas.runtime.layers.compose")
-    rows = {"a2a-rpc": {"recommends_below": ["identity"], "why": "peers are then unauthenticated"}}
-    real = compose._layer_entry_attributes
-    monkeypatch.setattr(compose, "_layer_entry_attributes", lambda name: rows.get(name) or real(name))
-    resolved = _bind({"agent_comm": ["desk-node", "desk-a2a"]})  # binds: a recommendation never refuses
-    assert chain_advice(resolved)[0] == (
-        "agent 'billing': layer 'a2a-rpc' works without a layer that provides 'identity' "
-        "(peers are then unauthenticated); add one below it, for example 'identity'"
+def test_a_chain_row_names_the_agentbridge_task_layer_and_its_params() -> None:
+    rows = _rows(
+        **{
+            "desk-id": {"protocol": "identity", "identity": "ab", "usage": _BOTH},
+            "desk-task": {"protocol": "agentbridge-task", "pattern": "Development", "epoch": 2, "usage": _BOTH},
+        }
     )
+    flavour = {"bind": {"agent_comm": ["desk-node", "desk-a2a", "desk-id", "desk-task"]}}
+    record = {"id": "ab", "scheme": "agentbridge", "params": {}}
+    resolved = bind_flavour(ResolvedInfra(applications=rows, identities={"ab": record}), flavour, agent_ids=_DESK)
+    chain = resolved.agent_chains["triage"]
+    assert [layer["type"] for layer in chain] == ["slim", "a2a-rpc", "identity", "agentbridge-task"]
+    assert chain[3]["params"] == {"pattern": "Development", "epoch": 2}

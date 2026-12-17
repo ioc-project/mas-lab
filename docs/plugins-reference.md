@@ -192,6 +192,7 @@ practical examples.
 | Class                      | Full module path                                      | Library            |
 | -------------------------- | ----------------------------------------------------- | ------------------ |
 | `A2ALayer`                 | `library_ioa.plugins.a2a.layer`                       | `library-ioa`      |
+| `AgentbridgeTaskLayer`     | `library_ioa.plugins.agentbridge.task`                | `library-ioa`      |
 | `AnthropicLLMProvider`     | `mas.library.standard.plugins.llm.anthropic`          | `library-standard` |
 | `AzureLLMProvider`         | `mas.library.standard.plugins.llm.azure`              | `library-standard` |
 | `BedrockLLMProvider`       | `mas.library.standard.plugins.llm.bedrock`            | `library-standard` |
@@ -445,6 +446,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `ActivateSkillPlugin`                   | system_plugin        | `library-skills`    |
 | `ADKSkillPlugin`                        | skill_impl           | `library-skills`    |
 | `AgentBridge`                           | identity_scheme      | `library-ioa`       |
+| `AgentbridgeTaskLayer`                  | layer                | `library-ioa`       |
 | `All`                                   | comm_pattern         | `library-standard`  |
 | `AllOf`                                 | authorizer           | `library-standard`  |
 | `AnthropicLLMProvider`                  | llm_provider         | `library-standard`  |

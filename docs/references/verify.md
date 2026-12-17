@@ -143,6 +143,7 @@ properties a spec can be guaranteed (checked by an invariant) and gaps (named, w
 | `eval_metric` | 10 (EM-01 to EM-10) | 8 | 0 | the score of one run, written next to the other metrics of an evaluation |
 | `execute_sandbox` | 14 (XS-01 to XS-14) | 8 | 0 | the host's directory and environment while a tool body runs after governance said ALLOW |
 | `executor` | 12 (EX-01 to EX-12) | 11 | 0 | one attempt at a run, its deadline, and the verdict the retrier and the result file are bu |
+| `framing_layer` | 11 (FL-01 to FL-11) | 10 | 0 | the frame a protocol puts round the text of a message above the identity layer, written on |
 | `governance` | 20 (GV-01 to GV-20) | 16 | 0 | what is allowed, judged at every call and every engine return |
 | `hitl_contract` | 11 (HC-01 to HC-11) | 9 | 0 | the question a tool asks a human and the answer that resumes the agent |
 | `hitl_responder` | 9 (HR-01 to HR-09) | 8 | 0 | the answer to a question the kernel asked a human |

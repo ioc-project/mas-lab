@@ -1,0 +1,22 @@
+spec:
+  kinds:
+    framing_layer:
+      category: layer
+      plugins: [agentbridge-task]
+      resource: the frame a protocol puts round the text of a message above the identity layer, written on send and read on receive
+      contract: mas.library.standard.lib.stack.layer:Layer
+      machine: function
+      slots: []
+      checks: framing_layer
+      kit: {module: framing_layer, subject: FramingLayerSubject, kernel: ["pkg:mas.library.standard.lib.stack"]}
+      properties:
+        - {id: declared_params, class: structure, tier: sanity, severity: medium, composes: true, invariants: [FL-01], statement: "It declares its parameters as a valid JSON Schema for an object, the examples it lists are accepted, and it builds a layer from them."}
+        - {id: params_refused, class: security, tier: sanity, severity: medium, composes: true, invariants: [FL-02], statement: "A parameter nothing reads is refused by the schema and by the layer (StackError), so a misspelled one never changes a frame unseen."}
+        - {id: round_trip, class: safety, tier: contract, severity: high, composes: true, invariants: [FL-03, FL-04], statement: "What it frames on send it reads back on receive: the agent gets the text that was sent, empty, long, multi-line, non-ASCII or looking like a frame itself; and the text does go down framed."}
+        - {id: passthrough, class: safety, tier: contract, severity: high, composes: true, invariants: [FL-05], statement: "A text that is not exactly a frame (no frame, a frame with a line removed, swapped or emptied, text in front, cut before the text) reaches the agent unchanged, with no field added."}
+        - {id: fields, class: structure, tier: contract, severity: medium, composes: true, invariants: [FL-06], statement: "What a frame says is in the message fields under namespaced names the host keeps (x.<owner>.<name>), as text; the other fields are kept and nothing outlives its message."}
+        - {id: forged_fields, class: security, tier: contract, severity: high, composes: true, invariants: [FL-07], statement: "A field of the layer's own names that arrives with a message is dropped; only a frame the layer read sets one, and its values win over a forged copy."}
+        - {id: only_text_and_fields, class: isolation, tier: contract, severity: medium, composes: true, invariants: [FL-08], statement: "Only the text and the fields change: headers and meta of the send and of the message stay as they were, and a transport that keeps the message is told the text the agent got."}
+        - {id: not_text_and_answers, class: safety, tier: contract, severity: medium, composes: true, invariants: [FL-09], statement: "A payload that is not text goes through unchanged on both sides, and so does every answer, one that looks like a frame included."}
+        - {id: unframeable, class: safety, tier: contract, severity: medium, composes: true, invariants: [FL-10], statement: "A send it cannot frame (no context id) is refused with StackError or framed anyway; it is never sent as it was."}
+        - {id: layer_contract, class: mealy, tier: invariant, severity: low, composes: true, invariants: [FL-11], statement: "It meets the layer contract: an unbound send fails, start and stop repeat, capabilities only grow, a send reaches the layer below."}

@@ -67,19 +67,38 @@ that `verify` returned (`Verified.commit`), which stores the nonce. A key the po
 sender the policy accepts still can: the cache holds 100 000 nonces for 600 s, and there is no per-sender budget. A
 host that calls `verify` itself must call `commit` or the seal is not recorded.
 
+## The task header
+
+The agentbridge puts a task header (`task_id`, `pattern`, `epoch`, `body:`) in front of the text it delegates, inside
+the sealed envelope. This scheme does not read it: the text that `verify` returns is the text that was sealed. The
+[`agentbridge-task`](../agentbridge/agentbridge-task.md) layer writes the header on send and reads it on receive, above the
+identity layer.
+
 ## Compatibility
 
-- **Origin.** The AGNTCY agentbridge (a Rust project, `agntcy/shadi`), read from its README and docs. Its source is
-  not on this machine. The scheme builds on [`did-key`](did_key.md) (RFC 8032 Ed25519, RFC 7519 JWT).
-- **Reimplemented, and why.** The envelope (`seal` and `open_seal`), the human binding (`issue_binding` and
-  `verify_binding`), the replay cache and the SLIM app token are all ours: agentbridge is Rust and no Python SDK
-  of it is known (not verified that none exists), so there is nothing to wrap. Only `cryptography` (Ed25519) and
-  `slim-bindings` (the identity provider class) are used.
-- **Version.** agentbridge: not pinned (no release or commit is recorded). `slim-bindings` 3.5.0 is locked.
-- **Conformance run.** The identity scheme kit passes for this scheme. Two golden vectors in the tests,
-  `RUST_ENVELOPE` and `RUST_CERT`, are said in their comments to come from the Rust tool; their source and the
-  agentbridge version that made them are **not verified**. The tests open the envelope and check that this code
-  issues the same certificate byte for byte. No published agentbridge conformance suite is known.
-- **Not verified.** Interop with a live agentbridge (a message captured from the real tool, with its commit id).
+- **Origin.** The AGNTCY agentbridge, a Rust project: <https://github.com/a2aproject/agentbridge>, release
+  `agntcy-agentbridge-cli-v0.8.2`, commit `f58ee60884fc58188ed71ccb713867ca2c167407` (main, past the
+  latest release tag v0.9.0, was read too: `f064e8df01d3a816d59b2a9d4f5ca5e760540c8f`). The envelope and the binding come from its
+  dependency `agntcy-polis-identity` 0.6.0 (<https://github.com/a2aproject/polis>, tag `agntcy-polis-identity-v0.6.0`,
+  commit `5a05978aec9c61497f3cf308ad3bd7e56ab6ee82`); `did_proof.rs`, `binding.rs` and `freshness.rs` were read at
+  polis commit `97f24d51e0d50def1b273817186f921b4cee5274` and `freshness.rs` also at the tag. The scheme builds on
+  [`did-key`](did_key.md) (RFC 8032 Ed25519, RFC 7519 JWT).
+- **Reimplemented, and why.** The envelope (`seal` and `open_seal`), the human binding
+  (`issue_binding` and `verify_binding`), the replay cache and the SLIM app token are all ours: agentbridge is Rust and no
+  Python SDK of it is known (not verified that none exists), so there is nothing to wrap. Only `cryptography`
+  (Ed25519) and `slim-bindings` (the identity provider class) are used.
+- **Version.** agentbridge `v0.8.2` as above (the version the interop runs used). `slim-bindings` 3.5.0 is locked.
+- **Conformance run.** The identity scheme kit passes for this scheme.
+  The golden vectors `RUST_ENVELOPE` and `RUST_CERT` in `test_agentbridge.py` are **not in the Rust sources**:
+  the tests of `did_proof.rs`, `binding.rs` and `freshness.rs` (polis `97f24d51`) build their keys with
+  `AgentIdentity::generate()` and compare no fixed bytes, and a search of the agentbridge repository for the nonce,
+  the DID and the base64 body of `RUST_ENVELOPE` finds nothing. Their origin and the version that made them stay **not
+  verified**. The tests open the envelope and check that this code issues the same certificate byte for byte. No
+  published agentbridge conformance suite is known.
+- **Differences found in the Rust envelope, not changed here.** Its payload may carry a `principal_hint` string, which
+  `open_seal` ignores, and it rejects any unknown field (`deny_unknown_fields`) while `open_seal` ignores them; it
+  accepts a seal with an empty audience (the check is skipped), where `open_seal` refuses it.
+- **Not verified.** Interop with a live agentbridge (a message captured from the real tool, with its commit id). A
+  credential presentation (`split_vp`, between the binding and the task in `owner_intake.rs`) is not handled.
 - **Wire identifiers kept.** `POLIS-DID-PROOF/1`, `POLIS-AGENT-BINDING/1`, the `a2a-dst-did` metadata key, the SLIM
   audience `polis-slim-did-jwt/v1`, the `pubkey` claim, a 300 s token lifetime, a 7 day binding cap.
