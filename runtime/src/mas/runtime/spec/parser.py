@@ -65,6 +65,12 @@ def parse_agent_spec(
     - ``KernelConfig`` built from governance spec + design pattern
     - ``ObservabilityBinding | None`` (None when observability is absent/empty)
     """
+    if "agency" in spec:
+        from mas.runtime.deprecation import warn_once
+
+        warn_once(
+            "agent.spec.agency", "spec.agency on an Agent is ignored: an agent holds only its own peers and groups."
+        )
     gov_raw = spec.get("governance")
     obs_raw = spec.get("observability")
     parse_checkpoint_policy(spec.get("checkpoint"))

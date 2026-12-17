@@ -7,11 +7,19 @@ from __future__ import annotations
 import copy
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from mas.ctl.infra.identities import agency_ids, agency_row_id, workflow_links, workflow_peers
-from mas.ctl.manifest.agency_groups import name_group_member
+from mas.ctl.infra.identities import (
+    agency_ids,
+    agency_row_id,
+    node_links,
+    workflow_links,
+    workflow_node_index,
+    workflow_peers,
+)
+from mas.ctl.manifest.agency_groups import count_copy_ids, group_members, name_after_id, name_group_member
 from mas.ctl.overlay.merge import (
     _plugin_entry_key,
     merge_agent_overlay,
@@ -93,6 +101,41 @@ def _merge_agency_entry_tools(existing: list[Any], incoming: Any) -> list[Any]:
     if "add" in ops:
         result = _merge_tool_ref_list(result, list(ops.get("add") or []))
     return result
+
+
+@dataclass(frozen=True)
+class MasIndex:
+    """What compiling one agent reads off the MAS, built once for all the agents of a compile.
+
+    Without it each agent scans the whole MAS again, and a ``count`` of n makes that n times n.
+    ``groups`` is each group with its members, ``groups_of`` each agent with the groups it is in, ``rank`` the
+    position of a group, ``nodes`` the workflow nodes by name, ``entries`` the agency rows by id and ``copies`` the
+    ids ``count`` made.
+    """
+
+    groups: dict[str, list[str]]
+    groups_of: dict[str, list[str]]
+    rank: dict[str, int]
+    nodes: dict[str, dict[str, Any]]
+    entries: dict[str, dict[str, Any]]
+    copies: frozenset[str]
+
+
+def index_mas(mas: dict[str, Any]) -> MasIndex:
+    """The :class:`MasIndex` of an expanded MAS document."""
+    groups = group_members(mas if "spec" in mas else {"spec": mas})
+    groups_of: dict[str, list[str]] = {}
+    for gid, members in groups.items():
+        for member in members:
+            groups_of.setdefault(member, []).append(gid)
+    return MasIndex(
+        groups,
+        groups_of,
+        {gid: i for i, gid in enumerate(groups)},
+        workflow_node_index(mas),
+        _agency_entries_by_id(mas),
+        frozenset(count_copy_ids(mas)),
+    )
 
 
 def _agency_entries_by_id(mas_config: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -230,9 +273,13 @@ def apply_loaded_agent_patch(
     agent_id: str,
     agent_patches: dict[str, Any] | None,
     mas_config: dict[str, Any] | None = None,
+    index: MasIndex | None = None,
 ) -> dict[str, Any]:
-    """Apply a compose/compile per-agent overlay patch onto loaded Agent YAML."""
-    agent_manifest = name_group_member(agent_manifest, agent_id=agent_id, mas_config=mas_config)
+    """Apply a compose/compile per-agent overlay patch onto loaded Agent YAML. *index* is the MAS read once."""
+    if index is None:
+        agent_manifest = name_group_member(agent_manifest, agent_id=agent_id, mas_config=mas_config)
+    elif agent_id in index.copies:
+        agent_manifest = name_after_id(agent_manifest, agent_id)
     patch = (agent_patches or {}).get(str(agent_id))
     if not isinstance(patch, dict) or not patch:
         return agent_manifest
@@ -240,7 +287,10 @@ def apply_loaded_agent_patch(
 
     cli_overrides = list(patch.get(_LOADED_AGENT_OVERRIDES) or [])
     agent_patch = {key: value for key, value in patch.items() if key != _LOADED_AGENT_OVERRIDES}
-    entry = find_agency_entry(mas_config, agent_id) if mas_config else None
+    if index is not None:
+        entry = index.entries.get(agent_id)
+    else:
+        entry = find_agency_entry(mas_config, agent_id) if mas_config else None
     result = (
         apply_agency_entry_overlay(agent_manifest, entry or {"id": agent_id}, agent_patch=agent_patch)
         if agent_patch
@@ -283,8 +333,9 @@ def compile_agent_spec(
     *,
     agent_id: str = "",
     mas: dict[str, Any] | None = None,
+    index: MasIndex | None = None,
 ) -> None:
-    """Write this agent's own next hops into its spec, in place.
+    """Write this agent's own next hops into its spec, in place. *index* is the MAS read once, for a compile of many.
 
     The MAS manifest is shorthand. The runtime reads the agent's spec: ``spec.communication.peers`` lists the
     next hops it may reach (each ``{id}``, which the running spec can mark unavailable). A spec that already
@@ -295,14 +346,17 @@ def compile_agent_spec(
     self_id = agent_id.strip() or str((agent_manifest.get("metadata") or {}).get("name") or "").strip()
     if not self_id:
         return  # no identity, no next hops to compile: the agent keeps the shorthand it was given
-    delegates, reachable = workflow_links({"spec": {"workflow": workflow}}, self_id)
+    if index is None:
+        delegates, reachable = workflow_links({"spec": {"workflow": workflow}}, self_id)
+    else:
+        delegates, reachable = node_links(index.nodes.get(self_id), self_id)
     # a link a topology gives without a delegates_to is a peer the agent can send to, with no delegation tool
     peers = [{"id": peer} for peer in delegates] + [{"id": peer, "delegate": False} for peer in reachable]
     communication = spec.setdefault("communication", {})
     if isinstance(communication, dict) and "peers" not in communication:
         communication["peers"] = peers
     if mas is not None and isinstance(communication, dict):
-        _write_groups(communication, spec.get("design_pattern"), mas, self_id)
+        _write_groups(communication, spec.get("design_pattern"), mas, self_id, index or index_mas(mas))
         _write_send_api(spec, communication, mas, self_id)
         _write_receive_api(communication, mas, self_id)
         _check_send_api(spec, self_id)
@@ -415,26 +469,43 @@ def _check_send_api(spec: dict[str, Any], self_id: str) -> None:
         raise ValueError(f"agent {self_id!r}: communication.send_api: {exc}") from exc
 
 
-def _write_groups(communication: dict[str, Any], binding: Any, mas: dict[str, Any], self_id: str) -> None:
+def _write_groups(
+    communication: dict[str, Any], binding: Any, mas: dict[str, Any], self_id: str, index: MasIndex
+) -> None:
     """Write the groups the agent can send to, and check its address policies.
 
     A group is written when every member is one of the agent's peers (it can send to it) or the agent is a member
     (a send reaches the members that are its peers). A group the agent is not in and cannot
-    reach whole, or whose only member it is, is left out.
+    reach whole, or whose only member it is, is left out. A group is written with the members that are the agent's
+    peers: a send reaches no other, so an agent in a group of a thousand that has no peer in it holds none of them.
 
     A group named like the agent or one of its peers is an error: a send to that name would be ambiguous. An
     address policy must name an installed communication pattern with parameters that fit it. A pattern that
     sends to a group says how in ``design_pattern.params: {group, address}``; ``communication.address`` wins.
     """
-    from mas.ctl.manifest.agency_groups import group_members
     from mas.library.standard.lib.comm_pattern import CommPatternError, build_pattern
 
-    reach = {str(p.get("id")) for p in communication.get("peers") or [] if isinstance(p, dict)}
-    groups = group_members(mas if "spec" in mas else {"spec": mas})
-    clash = sorted(g for g in groups if g == self_id or g in reach)
+    reach_list = list(dict.fromkeys(str(p.get("id")) for p in communication.get("peers") or [] if isinstance(p, dict)))
+    groups = index.groups
+    clash = sorted(g for g in (self_id, *reach_list) if g in groups)
     if clash:
         raise ValueError(f"agent {self_id!r}: group {clash} has the same name as the agent or one of its peers")
-    addressable = {g: list(m) for g, m in groups.items() if set(m) - {self_id} and (set(m) <= reach or self_id in m)}
+    # per group, the peers in it; only the groups of the agent and of its peers are looked at
+    inside: dict[str, list[str]] = {}
+    for peer in reach_list:
+        for gid in index.groups_of.get(peer, ()):
+            inside.setdefault(gid, []).append(peer)
+    mine = index.groups_of.get(self_id, ())
+    addressable: dict[str, list[str]] = {}
+    for gid in sorted({*inside, *mine}, key=index.rank.__getitem__):
+        members = groups[gid]
+        if members == [self_id]:
+            continue
+        peers_in = inside.get(gid, [])
+        if len(peers_in) == len(members):
+            addressable[gid] = list(members)
+        elif gid in mine and peers_in:
+            addressable[gid] = peers_in
     if addressable:
         communication.setdefault("groups", addressable)
         spec = mas.get("spec", mas)

@@ -269,22 +269,6 @@ def instantiate_runtime(
     ctx.allow_subagent_spawning = is_spawn_subagent_enabled(spec)
     ctx.allow_control_tools = is_control_tools_enabled(spec)
     ctx.subagent_templates = list((spawn_params or {}).get("templates") or [])
-    # Keep agent spec isolated from MAS workflow policy. We only surface agency
-    # participants (read-only) when available for context/routing helpers.
-    if "agency" not in spec:
-        mas_cfg = None
-        composed_app = getattr(getattr(options, "bind", None), "composed_application", None)
-        if composed_app is not None:
-            mas_cfg = getattr(composed_app, "config", None)
-        # Fallback source when available through agent_manifest wrappers.
-        if mas_cfg is None and options.agent_manifest and isinstance(options.agent_manifest.get("mas"), dict):
-            mas_cfg = options.agent_manifest.get("mas")
-
-        if isinstance(mas_cfg, dict):
-            mas_spec = mas_cfg.get("spec") if isinstance(mas_cfg.get("spec"), dict) else mas_cfg
-            agency = mas_spec.get("agency") if isinstance(mas_spec, dict) else None
-            if isinstance(agency, dict) and agency.get("agents"):
-                spec["agency"] = {"agents": list(agency.get("agents") or [])}
     # Pre-parse spec to derive kernel config once; pass to build_engine to avoid double-parsing.
     from mas.runtime.spec.parser import parse_agent_spec
 

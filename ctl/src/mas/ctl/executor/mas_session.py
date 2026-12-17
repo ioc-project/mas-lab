@@ -373,6 +373,7 @@ def load_agent_manifest_from_bind(
         manifest_dir=mp.parent,
         resolved_infra=resolved_infra or bind.resolved_infra,
         app_root=bind.mas_base_dir,
+        index=composed.index() if composed is not None else None,
     )
 
 

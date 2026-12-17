@@ -139,7 +139,6 @@ added at run time that you cannot read in the file, apart from the values listed
 | Comes from the MAS | Where it shows in the agent |
 | --- | --- |
 | Who the agent may delegate to (`workflow`) | `spec.communication.peers` |
-| The team (`agency`) | `spec.agency.agents`: the id of every agent of the MAS |
 | The MAS's model, when the agent names none | `spec.models[0].model` |
 | Overlay patches for this agent (`agents:` in an overlay) | the field they change |
 
@@ -150,12 +149,7 @@ spec:
     - {id: main, model: gpt-4o-mini}   # the agent named none: taken from the MAS
   communication:
     peers: [{id: schedule_agent}, {id: itinerary_agent}]   # from the MAS workflow
-  agency:
-    agents: [{id: moderator}, {id: schedule_agent}, {id: itinerary_agent}]   # from the MAS agency
 ```
-
-`spec.agency` is a valid Agent field for this reason: the file validates, and a run reads the same value. You do not
-write it yourself; an agent that runs alone has none.
 
 Run-time settings that no file holds: `--model` on the command line, the experiment's model, the infra's
 `models.defaults.llm`, and context windows the run resolves after the infra's model mappings. A model row that

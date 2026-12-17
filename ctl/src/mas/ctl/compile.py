@@ -25,8 +25,8 @@ from mas.ctl.compile_refs import rebase_file_refs, settle_overlay_tool_refs, tag
 from mas.ctl.compile_settings import governance_items, kernel_settings, render_settings
 from mas.ctl.infra import by_name
 from mas.ctl.infra.identities import agency_row_id, declared_entry_id
-from mas.ctl.manifest.agency_groups import AgencyGroupError, expand_agency_groups, group_members
-from mas.ctl.manifest.mas_agent_merge import apply_loaded_agent_patch
+from mas.ctl.manifest.agency_groups import AgencyGroupError, expand_agency_groups
+from mas.ctl.manifest.mas_agent_merge import MasIndex, apply_loaded_agent_patch, index_mas
 from mas.ctl.overlay import accumulate_agent_patches, loaded_agent_patches, merge_overlay, rekey_agent_patches
 from mas.ctl.overlay.normalize import normalize_overlay
 from mas.ctl.overrides import apply_root_overrides, overlay_for_session_agent, overrides_for_root
@@ -371,6 +371,7 @@ def compile_manifest(
 
     mas, agent_patches = merge_mas_overlays(doc, loaded, overrides, validate=validate)
     agents, agent_ids, relpaths, agent_dirs = _load_mas_agents(mas, mas_dir=manifest.parent)
+    index = index_mas(mas)
     for aid, adoc in list(agents.items()):
         agents[aid] = compile_agent(
             adoc,
@@ -382,10 +383,11 @@ def compile_manifest(
             app_root=manifest.parent,
             fill_defaults=fill_defaults,
             wire=wire,
+            index=index,
         )
 
     entry = declared_entry_id(mas)
-    groups = group_members(mas)
+    groups = index.groups
     settings: dict[str, dict[str, dict[str, Any]]] = {}
     try:
         for aid in list(agent_ids):
@@ -479,11 +481,13 @@ def compile_agent(
     app_root: Path | None = None,
     fill_defaults: bool = True,
     wire: bool = True,
+    index: MasIndex | None = None,
 ) -> dict[str, Any]:
     """A MAS agent as the session builds it, the loaded document changed in place: the MAS's patches for this agent,
-    its next hops from the MAS ``workflow``, its ``agency``, filesystem tool refs, then the defaults against the
-    bound infra. ``wire=False`` stops after the MAS's patches for this agent: no next hops, agency or tool names."""
-    agent = apply_loaded_agent_patch(agent, agent_id=agent_id, agent_patches=agent_patches, mas_config=mas)
+    its next hops from the MAS ``workflow``, filesystem tool refs, then the defaults against the
+    bound infra. ``wire=False`` stops after the MAS's patches for this agent: no next hops or tool names. *index* is
+    the MAS read once (:func:`index_mas`); a compile of many agents passes it so none of them scans the MAS again."""
+    agent = apply_loaded_agent_patch(agent, agent_id=agent_id, agent_patches=agent_patches, mas_config=mas, index=index)
     agent = settle_overlay_tool_refs(agent, manifest_dir)
     if not wire:
         return agent
@@ -493,11 +497,7 @@ def compile_agent(
     if isinstance(mas_spec.get("workflow"), dict):
         from mas.ctl.manifest.mas_agent_merge import compile_agent_spec
 
-        compile_agent_spec(agent, mas_spec["workflow"], agent_id=agent_id, mas=mas)
-    agency = mas_spec.get("agency")
-    if isinstance(agency, dict) and isinstance(agency.get("agents"), list):
-        roster = [{"id": row_id} for row_id in (agency_row_id(row) for row in agency["agents"]) if row_id]
-        agent.setdefault("spec", {})["agency"] = {"agents": roster}
+        compile_agent_spec(agent, mas_spec["workflow"], agent_id=agent_id, mas=mas, index=index)
     _inherit_mas_model(agent, mas_spec)
     from mas.runtime.engine.tools import resolve_manifest_tool_refs
 
@@ -861,6 +861,7 @@ def _load_mas_agents(
     agent_ids: list[str] = []
     relpaths: dict[str, str] = {}
     dirs: dict[str, Path] = {}
+    paths: dict[str, Path] = {}  # the copies a count makes share one ref: it is resolved once
     for index, entry in enumerate(_agency_entries(mas)):
         aid = agency_row_id(entry) or f"agent-{index}"
         if aid in agents:
@@ -872,7 +873,7 @@ def _load_mas_agents(
             ref = entry.get("ref")
             if not isinstance(ref, str) or not ref.strip():
                 raise CompileError(f"agency agent {aid!r} is missing ref and is not an inline Agent")
-            path = resolve_yaml_path(ref.strip(), mas_dir)
+            path = paths.get(ref.strip()) or paths.setdefault(ref.strip(), resolve_yaml_path(ref.strip(), mas_dir))
             doc = load_checked_document(path)
             agent_dir = path.parent
         agents[aid] = doc

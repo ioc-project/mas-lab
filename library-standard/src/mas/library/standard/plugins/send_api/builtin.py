@@ -59,10 +59,17 @@ class DelegateTo(SendBase):
     own and answers, as a call does. The model chooses neither the intent nor a context."""
 
     kind: ClassVar[str] = "delegate_to"
+    allowed: ClassVar[frozenset[str]] = frozenset({"listed"})
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        self.listed = self.params.get("listed", True)
+        if not isinstance(self.listed, bool):
+            raise SendApiError("api 'delegate_to': listed is true or false")
 
     def tools(self, view: AddressView, manifest: Mapping[str, Any] | None) -> list[dict[str, Any]]:
         self.remember(view)
-        if not advertise_delegate_tools(dict(manifest or {})):
+        if not self.listed or not advertise_delegate_tools(dict(manifest or {})):
             return []
         not_delegated = {
             str(p["id"]) for p in communication_peers(dict(manifest or {})) or [] if p.get("delegate") is False
@@ -98,9 +105,11 @@ class Send(SendBase):
     """One ``send(to, message, intent)`` tool whose ``to`` is any address of the view: a peer or a group.
 
     ``intents`` (default ``task``, ``inform``, ``publish``) are the ones the model may choose. ``name`` is the tool
-    name (default ``send``; two ``send`` entries need two names). ``roster`` is ``inline`` (the addresses are in the
-    tool description, the default), ``tool`` (the model gets them from a ``roster`` tool, for a large MAS) or ``none``
-    (no list: the model learns the addresses from its task).
+    name (default ``send``; two ``send`` entries need two names). ``roster`` is ``auto`` (the default: ``inline`` up to
+    ``spec.communication.roster_inline_max`` declared addresses, ``tool`` above it, with the ``roster`` entry added
+    when none is listed; resolved when the send APIs are built), ``inline`` (the addresses are in the tool
+    description), ``tool`` (the model gets them from a ``roster`` tool, for a large MAS) or ``none`` (no list: the
+    model learns the addresses from its task).
     ``mode`` says how a send moves the token: ``marker`` (the default) allows informational sends, the tool has an
     ``end`` option, and only a send with ``end`` passes the token; ``pass`` means every send passes the token and the
     model sets nothing (a delegation, intent ``task``, waits for its answer and passes nothing).
@@ -128,7 +137,7 @@ class Send(SendBase):
         self.mode = str(self.params.get("mode", "marker"))
         if self.mode not in {"pass", "marker"}:
             raise SendApiError("api 'send': mode is 'pass' or 'marker'")
-        self.roster = str(self.params.get("roster", "inline"))
+        self.roster = str(self.params.get("roster", "inline"))  # ``auto`` is resolved by ``build_send_api``
         if self.roster not in {"inline", "tool", "none"}:
             raise SendApiError("api 'send': roster is 'inline', 'tool' or 'none'")
 
