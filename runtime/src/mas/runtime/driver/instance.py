@@ -56,6 +56,18 @@ class RuntimeInstance(Lifecycle):
     conversation_close: Callable[[], None] | None = field(default=None, repr=False)
     # Counts executions per ``<agent>-<turn>`` so reused turn ids stay unique.
     _exec_id_uses: dict[str, int] = field(default_factory=dict, repr=False)
+    # Called with "pause", "resume" or "abort" once the kernel took that lifecycle event: the inbox of the agent
+    # holds its queue, serves it again, or refuses it with the kernel (docs/references/run-lifecycle.md).
+    _lifecycle_listeners: list[Callable[[str], None]] = field(default_factory=list, repr=False)
+
+    def on_lifecycle(self, listener: Callable[[str], None]) -> None:
+        """Tell ``listener`` ``"pause"``, ``"resume"`` or ``"abort"`` after the kernel applied it."""
+        self._lifecycle_listeners.append(listener)
+
+    def _lifecycle(self, kind: str, trace: DriverTrace) -> DriverTrace:
+        for listener in list(self._lifecycle_listeners):
+            listener(kind)
+        return trace
 
     def _execution_id(self, agent_id: str, turn_id: str) -> str:
         """``<agent>-<turn>-exec``, with ``-<n>`` after the first use of that pair."""
@@ -63,6 +75,18 @@ class RuntimeInstance(Lifecycle):
         n = self._exec_id_uses.get(base, 0) + 1
         self._exec_id_uses[base] = n
         return f"{base}-exec" if n == 1 else f"{base}-{n}-exec"
+
+    def _refuse_input_unless_running(self, session_id: str = "") -> None:
+        """A user input is applied or refused, never lost: a paused or aborted kernel moves on lifecycle events
+        only, so an input it could not apply raises instead of returning an empty trace."""
+        from mas.runtime.boundary.control.contract import SessionAborted, SessionPaused
+        from mas.runtime.kernel.state import LifecycleState
+
+        ctrl = self.kernel.q.ctrl
+        if ctrl == LifecycleState.PAUSED:
+            raise SessionPaused(session_id)
+        if ctrl == LifecycleState.STOPPED:
+            raise SessionAborted(session_id)
 
     def _begin_user_turn(self, text: str, turn_id: str, parent_call_id: str, content: Any = None) -> str | None:
         op = self.driver.observability
@@ -282,22 +306,22 @@ class RuntimeInstance(Lifecycle):
         self.driver.stop()
 
     def pause(self, *, reason: str = "") -> DriverTrace:
-        return self.driver.feed(LifecyclePause(reason=reason))
+        return self._lifecycle("pause", self.driver.feed(LifecyclePause(reason=reason)))
 
     def resume(self) -> DriverTrace:
-        return self.driver.feed(LifecycleResume())
+        return self._lifecycle("resume", self.driver.feed(LifecycleResume()))
 
     def abort(self, *, reason: str = "") -> DriverTrace:
-        return self.driver.feed(LifecycleAbort(reason=reason))
+        return self._lifecycle("abort", self.driver.feed(LifecycleAbort(reason=reason)))
 
     async def apause(self, *, reason: str = "") -> DriverTrace:
-        return await self.driver.afeed(LifecyclePause(reason=reason))
+        return self._lifecycle("pause", await self.driver.afeed(LifecyclePause(reason=reason)))
 
     async def aresume(self) -> DriverTrace:
-        return await self.driver.afeed(LifecycleResume())
+        return self._lifecycle("resume", await self.driver.afeed(LifecycleResume()))
 
     async def aabort(self, *, reason: str = "") -> DriverTrace:
-        return await self.driver.afeed(LifecycleAbort(reason=reason))
+        return self._lifecycle("abort", await self.driver.afeed(LifecycleAbort(reason=reason)))
 
     def feed(self, event: IngressSymbol) -> DriverTrace:
         return self.driver.feed(event)
@@ -323,6 +347,7 @@ class RuntimeInstance(Lifecycle):
         instead of starting a new one; that's the caller's job, not this
         method's — it never mints one, only forwards or omits.
         """
+        self._refuse_input_unless_running(session_id)
         exec_id = self._begin_user_turn(text, turn_id, parent_call_id, content)
         trace = self.feed(
             self._user_input_event(
@@ -358,6 +383,7 @@ class RuntimeInstance(Lifecycle):
         content: Any = None,
     ) -> DriverTrace:
         """Async twin of :meth:`run_user_text` — awaits ``driver.afeed``."""
+        self._refuse_input_unless_running(session_id)
         exec_id = self._begin_user_turn(text, turn_id, parent_call_id, content)
         trace = await self.afeed(
             self._user_input_event(

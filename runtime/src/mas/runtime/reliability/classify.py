@@ -313,13 +313,13 @@ def _classify_status(exc: Any, *, operator: str) -> ClassifiedFailure:
 
 def classify_tool_exception(exc: BaseException) -> ClassifiedFailure:
     """Tool dispatch / implementation failure."""
-    from mas.runtime.boundary.control.contract import ControlDenied, SessionPaused
+    from mas.runtime.boundary.control.contract import ControlDenied, SessionAborted, SessionPaused
     from mas.runtime.engine.manifest_tool_provider import ManifestToolLoadError
     from mas.runtime.engine.tool_routing import ExplicitToolUnavailableError, UnclaimedToolError
 
     if isinstance(exc, (ClassifiedFailure, CircuitOpenError)):
         return exc
-    if isinstance(exc, (SessionPaused, ControlDenied)):
+    if isinstance(exc, (SessionPaused, SessionAborted, ControlDenied)):
         # A refusal by the session, not a tool fault: never retried, whatever its text says.
         return ClassifiedFailure(str(exc), failure_class=FailureClass.APPLICATION, code="CONTROL")
     if type(exc).__name__ == "ToolExecutionError" and exc.__cause__ is not None:

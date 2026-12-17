@@ -152,7 +152,7 @@ properties a spec can be guaranteed (checked by an invariant) and gaps (named, w
 | `machine_conformance` | 14 (MC-01 to MC-15) | 13 | 0 | the Mealy machines of MAS Lab (the scheduler phases, a parallel batch, the activation slot, the timer inbox, the host flow) |
 | `memory` | 16 (ME-01 to ME-16) | 13 | 0 | what an agent remembers between turns and sessions (episodic, semantic, procedural) |
 | `observability` | 15 (OB-01 to OB-15) | 13 | 0 | a sink that records what the run does, beside the kernel log |
-| `receive_api` | 13 (RC-01 to RC-13) | 9 | 0 | what happens to a message that reaches the agent (queue, start a turn, steer, forward) |
+| `receive_api` | 14 (RC-01 to RC-14) | 10 | 0 | what happens to a message that reaches the agent (queue, start a turn, steer, forward) |
 | `related_state` | 12 (RL-01 to RL-12) | 11 | 0 | the workspace files a session works in, kept beside the checkpoint by a pointer and put ba |
 | `retrier` | 11 (RT-01 to RT-11) | 8 | 0 | whether a failed run runs again and after how long, in-process and across rounds rebuilt f |
 | `run_selector` | 10 (RS-01 to RS-10) | 9 | 0 | which planned runs a pipeline runs next, from the pool the host hands over and the scores |
@@ -167,7 +167,7 @@ properties a spec can be guaranteed (checked by an invariant) and gaps (named, w
 | `skill_shell` | 13 (KS-01 to KS-13) | 9 | 0 | the tool that runs a script or a command launcher of a skill |
 | `skill_tools` | 12 (KT-01 to KT-12) | 9 | 0 | the tools the model uses to activate a skill and read its files |
 | `step` | 15 (ST-01 to ST-15) | 15 | 0 | one stage of an experiment pipeline, built from a name and a config |
-| `summarizer` | 11 (SM-01 to SM-11) | 10 | 0 | the older turns of a history, compressed into text or dropped |
+| `summarizer` | 12 (SM-01 to SM-12) | 11 | 0 | the older turns of a history, compressed into text or dropped |
 | `system_plugin` | 13 (SP-01 to SP-13) | 10 | 0 | the tools the kernel runs for the agent (timer, inbox, human question, sub-agents) |
 | `timer` | 15 (TM-01 to TM-15) | 14 | 0 | the timers an agent arms to hear from itself later (a message to itself when one is due) |
 | `tool_provider` | 17 (TP-01 to TP-17) | 13 | 0 | the tools an agent may call, advertised to the model and run by name |

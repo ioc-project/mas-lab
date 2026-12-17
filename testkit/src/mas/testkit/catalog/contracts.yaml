@@ -89,6 +89,7 @@ spec:
         - {id: no_second_turn_while_waiting, class: safety, tier: composition, severity: high, composes: true, invariants: [RC-11], statement: "While the agent waits for a delegation, a message never starts a second turn."}
         - {id: refusal_changes_nothing, class: safety, tier: invariant, severity: medium, composes: true, invariants: [RC-12], statement: A declined or dropped message leaves no trace; the others end as they would without it.}
         - {id: nothing_starves, class: liveness, tier: composition, severity: high, composes: false, invariants: [RC-13], statement: "With an agent that is idle and a host that serves it, no queued message waits for ever; a pull-based API (tool) or one served by the next call starts no turn on mail by design and is exempt."}
+        - {id: paused_holds_and_keeps, class: safety, tier: composition, severity: high, composes: true, invariants: [RC-14], statement: "While the run is paused no turn starts and no message is lost; once it resumes every message put meanwhile ends in exactly one place and a queue that grew meanwhile is served in full."}
 
     governance:
       category: governance

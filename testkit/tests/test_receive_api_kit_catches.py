@@ -163,7 +163,15 @@ class NeverActivates(Fifo):
         return []
 
 
+class StarvesALongQueue(Fifo):
+    """Wakes only for a short queue: a queue that grew while the run was paused is never served."""
+
+    def activate(self, view, agent):
+        return agent.status == "idle" and 0 < view.depth <= 5
+
+
 MUTANTS = [
+    (StarvesALongQueue, "RC-14"),
     (LosesInRender, "RC-09"),
     (RepeatsInRender, "RC-09"),
     (RendersBackwards, "RC-10"),

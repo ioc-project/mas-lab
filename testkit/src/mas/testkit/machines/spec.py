@@ -58,6 +58,10 @@ NOT_A_MACHINE_ROW: dict[str, str] = {
     "kernel-invariants#30": "a result row says what it is: ledger rows",
     "kernel-invariants#31": "a batch with every call denied goes back to the pattern: needs batches (the batch inputs)",
     "kernel-invariants#32": "the dispatch ceiling: a counter the table does not have",
+    "kernel-invariants#37": (
+        "an input is applied or refused, never lost: the refusal of an input to a paused or aborted run, held by RC-14,"
+        " the kernel tests and docs/references/run-lifecycle.md; the tables have no pause or abort input yet"
+    ),
     "timer-events#the-kernel-reads-no-clock": (
         "the kernel has no clock: absence of an input; the table says what happens when due"
     ),

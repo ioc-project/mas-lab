@@ -26,6 +26,16 @@ class SessionPaused(RuntimeError):
         super().__init__(f"session {session_id!r} is paused{extra}")
 
 
+class SessionAborted(RuntimeError):
+    """The session was aborted: it takes no more input, and an abort cannot be resumed."""
+
+    def __init__(self, session_id: str, *, reason: str = "") -> None:
+        self.session_id = session_id
+        self.reason = reason
+        extra = f": {reason}" if reason else ""
+        super().__init__(f"session {session_id!r} was aborted{extra}")
+
+
 class ControlDenied(RuntimeError):
     """A control verb was refused; the refusal is still traced."""
 

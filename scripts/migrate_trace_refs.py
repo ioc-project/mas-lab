@@ -15,20 +15,25 @@ After migration, running:
 will detect _local_hit for each run and skip agent execution.
 Then eval_mce (with overwrite: false) reuses the existing metrics.json.
 """
+
 import json
 import shutil
-from datetime import datetime
 from pathlib import Path
 
 SRC_ROOT = Path.home() / ".mas-lab" / "design-space-lab"
 DST_ROOT = Path.home() / ".mas-lab" / "labs" / "topologies-trip-planner"
 
 # Minimal JSONL event — non-empty so _local_hit fires
-SENTINEL_EVENT = json.dumps({
-    "event": "session_start",
-    "timestamp": "2026-05-21T00:00:00Z",
-    "note": "legacy-run-sentinel — original traces were in design-space-lab",
-}) + "\n"
+SENTINEL_EVENT = (
+    json.dumps(
+        {
+            "event": "session_start",
+            "timestamp": "2026-05-21T00:00:00Z",
+            "note": "legacy-run-sentinel — original traces were in design-space-lab",
+        }
+    )
+    + "\n"
+)
 
 ok = skipped = missing_metrics = 0
 
@@ -36,8 +41,8 @@ for run_dir in sorted(DST_ROOT.glob("topo-*/item*/r*")):
     # ── Identify counterpart in design-space-lab ──────────────────────────
     # e.g. topo-linear-pipeline/itemc1/r1
     scenario = run_dir.parts[-3]
-    item_dir_name = run_dir.parts[-2]   # itemc1
-    run_idx_dir = run_dir.parts[-1]     # r1
+    item_dir_name = run_dir.parts[-2]  # itemc1
+    run_idx_dir = run_dir.parts[-1]  # r1
     src_run = SRC_ROOT / scenario / item_dir_name / run_idx_dir
 
     # ── Fix traces/ ───────────────────────────────────────────────────────

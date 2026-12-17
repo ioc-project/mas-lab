@@ -79,6 +79,7 @@ from mas.runtime.state.fields import PluginState, Stateful, state_field
 from mas.runtime.state.registry import plugin_map_name
 from mas.runtime.transport.emit import emit_transport, is_enabled
 
+RUNNING, PAUSED, ABORTED = "running", "paused", "aborted"
 WHEN_BUSY = frozenset({"queue", "busy", "inject", "drop"})
 FIELD_COUNT = 32
 FIELD_KEY = 128
@@ -147,6 +148,22 @@ class SessionRefused(AgentCommError):
 
     def __init__(self, session: str) -> None:
         super().__init__(f"session {session!r} is not open")
+        self.session = session
+
+
+class HostPaused(AgentCommError):
+    """The session is paused and this message needs a turn now (its sender waits for the answer): it is refused."""
+
+    def __init__(self, session: str) -> None:
+        super().__init__(f"session {session!r} is paused: a call that needs a turn now is refused until it resumes")
+        self.session = session
+
+
+class HostAborted(AgentCommError):
+    """The session was aborted: every message is refused, and the queue was refused with it."""
+
+    def __init__(self, session: str) -> None:
+        super().__init__(f"session {session!r} was aborted: it takes no more messages")
         self.session = session
 
 
@@ -414,6 +431,9 @@ class ReceiveHost(Stateful):
         # Timers past their token check, whose message is about to be put: a cancel can no longer stop them.
         self._firing: dict[tuple[str, str, str], object] = {}
         self._lock = threading.Lock()
+        # lifecycle of a run: the sessions paused and aborted ("" is every session); see ``pause``
+        self._held: set[str] = set()
+        self._aborted: set[str] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
         self.state = InboxState(host=self)
 
@@ -513,6 +533,9 @@ class ReceiveHost(Stateful):
         )
         env = checked.envelope
         self._event("put", env)
+        if self._life(env.session) == ABORTED:
+            self._refuse(env)
+            raise HostAborted(env.session)
         if checked.ignored_fields:
             self._event("ignored_fields", env)
         plugin = self.plugin_for(env.recipient)
@@ -534,6 +557,13 @@ class ReceiveHost(Stateful):
             decision = plugin.decide(env, view, agent)
             if decision.action == "steer" and not (busy and self._steer is not None):
                 decision = Decision("start")  # no running turn to steer here: the message takes a turn of its own
+            if self._life(env.session) == PAUSED and decision.action in {"start", "steer"}:
+                # Paused: nothing runs and nothing is injected. A message nobody waits for keeps its place in the
+                # queue until the resume; a call, whose sender waits for the answer, is refused.
+                if env.intent in _CALLER_INTENTS:
+                    decision = Decision("decline", reason="paused")
+                else:
+                    decision = Decision("queue")
             starts = decision.action == "start"
             if starts:
                 self._on(slot, "start")
@@ -545,6 +575,8 @@ class ReceiveHost(Stateful):
             self._refuse(env)
             if decision.reason == "busy":
                 raise PeerBusy(env.recipient)
+            if decision.reason == "paused":
+                raise HostPaused(env.session)
             raise Declined(decision.reason or "declined")
         if decision.action == "forward":
             return self._forward_to(decision.address, env, correlation_id, caller_call_id, context_id)
@@ -608,6 +640,62 @@ class ReceiveHost(Stateful):
 
     def set_plugin(self, agent_id: str, plugin: ReceiveApi) -> None:
         self._plugins[str(agent_id)] = plugin
+
+    def _life(self, session: str) -> str:
+        """The lifecycle of ``session`` here: ``aborted`` (for good), ``paused``, or ``running``."""
+        if "" in self._aborted or session in self._aborted:
+            return ABORTED
+        if "" in self._held or session in self._held:
+            return PAUSED
+        return RUNNING
+
+    def pause(self, session: str = "") -> None:
+        """Pause ``session`` (every session by default): no turn starts from the queue, a message that waits for
+        nobody is queued as usual and a call that needs a turn now is refused (:class:`HostPaused`). A turn that is
+        running is the kernel's to pause. Pausing twice, or an aborted session, changes nothing."""
+        with self._lock:
+            if self._life(session) == RUNNING:
+                self._held.add(str(session))
+
+    def resume(self, session: str = "") -> bool:
+        """Resume what :meth:`pause` held: the queue is served again, in order, each message once. False when the
+        session was aborted (an abort is final) or was not paused."""
+        with self._lock:
+            if self._life(session) != PAUSED:
+                return False
+            self._held.discard(str(session))
+            keys = {(k[0].split("\x1f")[0], k[1]) for k in self.mailbox.queue.keys() if self._life(k[1]) == RUNNING}
+        for key in sorted(keys):
+            self._wake(*key)
+            if not _wakes_on_enqueue(self.plugin_for(key[0])):
+                self._serve_waiting(key)
+        return True
+
+    def abort(self, session: str = "") -> int:
+        """Abort ``session`` (every session by default), for good: what waited in the queue is refused (each sender
+        of an asynchronous message is told, as for a failed turn), timers are dropped, a turn parked for a human is
+        dropped, and every later message is refused (:class:`HostAborted`). A turn that is running ends by itself
+        (the kernel aborts it) and gives its slot back as any turn does. Returns the messages refused."""
+        refused: list[Envelope] = []
+        with self._lock:
+            self._aborted.add(str(session))
+            self._held.discard(str(session))
+            for key in [k for k in self.mailbox.queue.keys() if self._life(k[1]) == ABORTED]:
+                ids = {item.input_id for item in self.mailbox.queue.pending(key[1], agent_id=key[0])}
+                refused += [i.envelope for i in self.mailbox.queue.remove(key[1], ids, agent_id=key[0]) if i.envelope]
+            for key in [k for k in self._timers if self._life(k[1]) == ABORTED]:
+                del self._timers[key]
+            for key in [k for k in self._paused if self._life(k[1]) == ABORTED]:
+                log, _record = self._paused.pop(key)
+                self._open.pop(log.tid, None)
+        exc = HostAborted(str(session))
+        for env in refused:
+            self.counts.refused += 1
+            self._event("refuse", env)
+            self._tell_failed(env, exc)
+        for key in list(self._wakers):
+            self._wake(*key)
+        return len(refused)
 
     def quiet(self) -> bool:
         """True when no inbox has a pending message or timer and no turn is running."""
@@ -981,7 +1069,7 @@ class ReceiveHost(Stateful):
         """Run one batch for ``key`` if the plugin says so, or, ``waited``, because it waited for the agent's turn.
         False when there is nothing more to do now."""
         agent_id, session = key
-        if self._state((*key, "")) != IDLE:
+        if self._state((*key, "")) != IDLE or self._life(session) != RUNNING:
             return False
         view = self.view(agent_id, session)
         agent = AgentView(status="idle", turn_count=self._turns.get(key, 0))
@@ -1005,19 +1093,27 @@ class ReceiveHost(Stateful):
         # One turn at a time per agent and session (I1): the worker takes the same lock a calling turn holds.
         with self.mailbox.lock(session, agent_id):
             with self._lock:  # out of the queue and into a turn in one step: a drain never sees it in neither
+                if self._life(session) != RUNNING:  # a pause or an abort that landed since the check above
+                    return False
                 taken = [item.envelope for item in self.mailbox.queue.remove(session, want, agent_id=agent_id)]
                 batch = [env for env in taken if env is not None]
                 if batch:
                     self._on((*key, ""), "start")
             if not batch:
                 return False
-            text = plugin.render(tuple(batch))
-            if len(text) > MAX_MESSAGE_SIZE:
+            try:
+                text = plugin.render(tuple(batch))
+                if len(text) > MAX_MESSAGE_SIZE:
+                    raise AgentCommError("render exceeds max size")
+                self._event("take", batch[0])
+            except Exception as exc:  # the batch left the queue and holds the slot: it is refused and released
+                logger.exception("inbox batch of %s not rendered", agent_id)
                 for env in batch:
-                    self._refuse(env)
+                    self.counts.refused += 1
+                    self._event("refuse", env)
+                    self._tell_failed(env, exc)
                 self._leave(key)
                 return True
-            self._event("take", batch[0])
             lead = batch[0]
             token = _CALLER_LOOP.set(self._worker_loop or _CALLER_LOOP.get())
             try:

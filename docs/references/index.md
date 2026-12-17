@@ -76,6 +76,7 @@ The execution kernel, contracts, and plugins (`mas-runtime`, `mas-ctl`).
 | Snapshots vs checkpoints | [snapshots.md](snapshots.md) |
 | Kernel invariants | [kernel-invariants.md](kernel-invariants.md) |
 | What you can trust, and how we know | [trust.md](trust.md) |
+| Run lifecycle (pause, resume, abort) | [run-lifecycle.md](run-lifecycle.md) |
 | Kernel operations | [kernel-primitives.md](kernel-primitives.md) |
 | Run logs | [Observability](../cli/observability.md) (CLI) |
 | Native event stream | [Event model](event-model.md) |

@@ -70,6 +70,7 @@ def _session_comm(
         local_ids=local_ids,
         handles=materialized.stack_handles,
         registries=session_registries(materialized.materialized.instances),
+        instances=materialized.materialized.instances,
         session_id=session_id,
     )
 
@@ -133,6 +134,15 @@ def _bind_receive(
         host.start_worker(agent_id, session_id)
 
 
+def follow_lifecycle(host: Any, instance: Any) -> None:
+    """The inbox follows the lifecycle of its agent's kernel: a pause holds its queue, a resume serves it, an abort
+    refuses it (``docs/references/run-lifecycle.md``). A stand-in that is no runtime instance has no lifecycle."""
+    if not isinstance(instance, RuntimeInstance):
+        return
+    actions = {"pause": host.pause, "resume": host.resume, "abort": host.abort}
+    instance.on_lifecycle(lambda kind: actions[kind]())
+
+
 def session_registries(instances: dict[str, Any]) -> dict[str, Any]:
     """Each running agent's session state registry, by agent id; a stand-in that is no runtime instance has none."""
     return {
@@ -152,6 +162,7 @@ def open_session_comm(
     handles: ChainHandles,
     peers: dict[str, set[str]] | None = None,
     registries: dict[str, Any] | None = None,
+    instances: dict[str, Any] | None = None,
     session_id: str = "",
 ) -> _SessionComm:
     """The links every entry point (run-mas, chat, tui, benchmark runs) gives its local agents.
@@ -166,6 +177,7 @@ def open_session_comm(
         session_state = (registries or {}).get(agent_id)
         if session_state is not None:
             host.declare_state(session_state, agent_id=agent_id)
+        follow_lifecycle(host, (instances or {}).get(agent_id))
     local = registry.create("agent_comm", binding=None, run_turn=run_turn, inbox_of=handles.host_of, session=session)
     if not has_chain(resolved):
         return _SessionComm(local, {}, {})
@@ -248,6 +260,7 @@ def open_single_agent_chains(
             handles=handles,
             peers={agent_id: set(declared)} if declared else {},
             registries=session_registries({agent_id: instance}),
+            instances={agent_id: instance},
             session_id=str(getattr(instance, "session_id", "") or ""),
         )
         routes = {**direct, **(comms.chain_routes.get(agent_id) or {})}

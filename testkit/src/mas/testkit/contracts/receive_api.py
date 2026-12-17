@@ -18,6 +18,7 @@ Hooks (all optional): ``make_plugin()`` (default ``plugin_class()``).
 from __future__ import annotations
 
 import itertools
+import time
 from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass, field
@@ -190,6 +191,7 @@ class Run:
     started_while_waiting: int = 0  # turns that began while the agent waited for a delegation
     drained: bool = True
     error: str = ""
+    ran_while_held: int = 0  # turns that ran while the run was paused
 
 
 def _number(text: str) -> list[int]:
@@ -245,8 +247,10 @@ def _put(host: ReceiveHost, n: int, intent: str, run: Run, forwarded: list[str])
         run.places[n] = []  # taken or queued: told from the turns and the inbox at the end
 
 
-def play(make: Callable[[], Any], *, skip: frozenset[int] = frozenset()) -> Run:
-    """Put :data:`SCRIPT` to a fresh plugin behind the real inbox host, without the messages in ``skip``."""
+def play(make: Callable[[], Any], *, skip: frozenset[int] = frozenset(), life: str = "") -> Run:
+    """Put :data:`SCRIPT` to a fresh plugin behind the real inbox host, without the messages in ``skip``.
+
+    ``life`` is the lifecycle of the run: ``"pause"`` pauses it first, and resumes it once the stream was put."""
     plugin = make()
     run, forwarded = Run(), []
     host = ReceiveHost(
@@ -266,6 +270,8 @@ def play(make: Callable[[], Any], *, skip: frozenset[int] = frozenset()) -> Run:
             host.start_worker("b", "s")
         waiting = ExitStack()
         before = 0
+        if life:
+            host.pause()
         for n, (phase, intent) in enumerate(SCRIPT, start=1):
             if phase == "wait" and not waiting._exit_callbacks:
                 before = len(run.turns)
@@ -275,9 +281,13 @@ def play(make: Callable[[], Any], *, skip: frozenset[int] = frozenset()) -> Run:
                 waiting.close()
             if n not in skip:
                 _put(host, n, intent, run, forwarded)
-                if phase != "wait":
+                if phase != "wait" and not life:  # a paused run drains only once it resumes
                     run.drained = run.drained and _serve(host, plugin)
         waiting.close()
+        if life:
+            time.sleep(0.1)  # a worker that wrongly starts a turn while paused shows itself here
+            run.ran_while_held = len(run.turns)
+            host.resume()
         run.drained = run.drained and _serve(host, plugin)
         run.pending = [i for e in host.view("b", "s").pending for i in _number(e.body)]
     except Exception as exc:  # the host is the judge of the plugin here: say what it saw
@@ -296,8 +306,8 @@ def play(make: Callable[[], Any], *, skip: frozenset[int] = frozenset()) -> Run:
     return run
 
 
-def _checked(s: ReceiveApiSubject, skip: frozenset[int] = frozenset()) -> Run:
-    run = play(s.make, skip=skip)
+def _checked(s: ReceiveApiSubject, skip: frozenset[int] = frozenset(), life: str = "") -> Run:
+    run = play(s.make, skip=skip, life=life)
     assert not run.error, f"the inbox host failed with this plugin: {run.error}"
     return run
 
@@ -353,6 +363,20 @@ def _nothing_starves(s: ReceiveApiSubject) -> None:
     run = _checked(s)
     assert run.drained, "the host did not drain the inbox in time"
     assert not run.pending, f"messages {run.pending} stayed queued after the agent was idle"
+
+
+@invariant(
+    "RC-14",
+    "While the run is paused no turn starts and no message is lost; once it resumes every message put meanwhile "
+    "ends in exactly one place and a queue that grew while paused is served in full, as if it had not been paused.",
+)
+def _paused_holds_and_keeps(s: ReceiveApiSubject) -> None:
+    run = _checked(s, life="pause")
+    assert run.ran_while_held == 0, f"{run.ran_while_held} turn(s) ran while the run was paused"
+    for i, where in sorted(run.places.items()):
+        assert len(where) == 1, f"message {i} ended {'nowhere (lost)' if not where else f'in {where}'} after the resume"
+    if getattr(s.make(), "wakes_on_enqueue", False):
+        assert run.drained and not run.pending, f"messages {run.pending} stayed queued after the resume"
 
 
 def run_invariants(subject: ReceiveApiSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
