@@ -9,6 +9,7 @@ import asyncio
 import pytest
 from library_ioa.plugins.http_layer import HttpCallTransport
 from library_ioa.plugins.mcp.client import MCPClient
+from library_ioa.plugins.mcp.layer import MCP_CARRIER
 from mas.library.standard.lib.identity.principal import bind
 from mas.library.standard.plugins.identity.layer import IdentityLayer
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError
@@ -24,6 +25,7 @@ async def test_revoking_the_identity_closes_the_held_session_and_the_next_call_i
     """Kills: a layer that never subscribes (the session outlives the revocation); a call after revoke that is sent."""
     with FakeMcp() as server:
         transport = HttpCallTransport(url=server.url + "/mcp")
+        transport.carrier = MCP_CARRIER
         IdentityLayer.wrap(transport, SHARED, call_kinds=("tool",))
         client = MCPClient(
             url=server.url + "/mcp", http_client=lambda: transport.aclient, session_hooks=transport.session_hooks()
@@ -48,6 +50,7 @@ async def test_revoking_the_identity_closes_the_held_session_and_the_next_call_i
 async def test_a_revocation_of_another_identity_leaves_the_session_alone() -> None:
     with FakeMcp() as server:
         transport = HttpCallTransport(url=server.url + "/mcp")
+        transport.carrier = MCP_CARRIER
         IdentityLayer.wrap(transport, SHARED, call_kinds=("tool",))
         other = {**SHARED, "identity": "id2"}
         client = MCPClient(

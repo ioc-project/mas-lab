@@ -29,6 +29,7 @@ from mas.library.standard.lib.comm.payload import normalize_send_intent
 from mas.library.standard.lib.identity.contract import MESSAGE_METADATA_META
 from mas.library.standard.lib.stack import (
     SESSION_HOOK_META,
+    Carrier,
     Envelope,
     Handler,
     Layer,
@@ -42,6 +43,7 @@ from mas.runtime.aio import acall
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError, bound_inbound
 
 from library_ioa.plugins.a2a.agentcard import slimrpc_agent_card
+from library_ioa.plugins.a2a.carrier import A2A_CARRIER
 from library_ioa.plugins.a2a.client import peer_error, raise_if_failed, streamed_text
 from library_ioa.plugins.a2a.data_parts import DATA_PARTS_KEY, DataPartError, inbound_metadata
 from library_ioa.plugins.a2a.handshake import complete
@@ -156,6 +158,7 @@ class A2ALayer(Layer):
     HONOURED_SEND_INTENTS: ClassVar[frozenset[str]] = frozenset({"task"})
     # slimrpc has no HTTP: headers a layer above sets cross as message metadata (``mas.headers``)
     WIRE_HEADERS: ClassVar[bool] = False
+    CARRIER: ClassVar[Carrier | None] = A2A_CARRIER
 
     def __init__(self, **params: Any) -> None:
         super().__init__()
@@ -406,7 +409,7 @@ class A2ALayer(Layer):
                 raise refused from None
             envelope = envelope.with_(
                 meta={
-                    "protocol": "a2a",
+                    "carrier": A2A_CARRIER,
                     "message_id": str(sent.message_id) if sent is not None else "",
                     # the A2A task the message continues: one that was already open. A first message names none (the
                     # SDK makes a new task for it, and a resent first message gets another), so a verifier binds to

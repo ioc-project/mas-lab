@@ -51,7 +51,7 @@ A policy that cannot answer (an error, a timeout) denies with code `unavailable`
 ## No policy
 
 A scheme that admits any holder of a valid key (`did-key`, `agentbridge`; flag `ADMITS_ANY_HOLDER`) refuses to serve
-a row that has no `authorize`. On a SLIM link the start fails with `refused:no_policy`. To let any authenticated
+a row that has no `authorize`. On a SLIM link the app fails to start with `refused:no_policy` when no identity layer with a policy sits above the link. To let any authenticated
 caller in, say so:
 
 ```yaml

@@ -6,11 +6,18 @@ from __future__ import annotations
 
 from typing import Any
 
-from mas.library.standard.lib.stack import LayerLifecycle
+from mas.library.standard.lib.stack import Carrier, LayerLifecycle
 
 from library_ioa.plugins.mcp.client import MCPClient
 from library_ioa.plugins.mcp.client.wrapper import MCPClientWrapper
 from library_ioa.plugins.mcp.spec import MCPProviderSpec, http_params
+
+#: What MCP carries: evidence in a request's ``_meta`` and the capability maps of its handshake.
+MCP_CARRIER = Carrier(
+    protocol="mcp",
+    sections={"mcp.capabilities.experimental": "map", "mcp.capabilities.extensions": "map"},
+    meta_carried=True,
+)
 
 
 class McpLayer(LayerLifecycle):

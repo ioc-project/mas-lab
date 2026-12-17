@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from library_ioa.plugins.a2a.agent_comm import A2AAgentComm
+from library_ioa.plugins.a2a.carrier import A2A_CARRIER
 from mas.library.standard.lib.identity import observe
 from mas.library.standard.lib.identity.principal import bind
 from mas.library.standard.lib.stack import Envelope, PeerChallenge, Stack
@@ -68,7 +69,7 @@ async def test_verify_and_challenge_events_hash_the_caller_and_name_no_nonce(eve
     async def handler(_envelope: Envelope) -> str:
         raise AssertionError("the handler must not run")
 
-    asked = Envelope(payload="hi", meta={"protocol": "a2a", "context_id": "ctx-1", "message_id": "msg-1"})
+    asked = Envelope(payload="hi", meta={"carrier": A2A_CARRIER, "context_id": "ctx-1", "message_id": "msg-1"})
     with pytest.raises(PeerChallenge) as refused:
         await layer.serve(handler)(asked)
     nonce = refused.value.challenge["nonce"]

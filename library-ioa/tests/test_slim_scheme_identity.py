@@ -8,7 +8,7 @@ import shutil
 import socket
 import subprocess
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,7 +20,8 @@ from library_ioa.plugins.slim.actor import _SHARED_LOOP
 from library_ioa.plugins.slim.service import SlimService
 from library_ioa.utils.slim_identity import SlimIdentity
 from mas.library.standard.lib.identity.contract import IdentityError
-from mas.library.standard.lib.stack import StackHandle
+from mas.library.standard.lib.stack import StackHandle, admission_of
+from mas.library.standard.plugins.identity.layer import IdentityLayer
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError
 from mas.runtime.secrets.ref import SecretRef
 from mas.testkit.mocks.identity import bound_secrets
@@ -48,26 +49,27 @@ def _policy(provider: str = "static", **params: object) -> dict[str, object]:
     return {"policy": "p", "policies": {"p": {"provider": provider, "params": params}}}
 
 
-def _did_key(name: str, allow: Sequence[str] = (), authorize: dict[str, object] | None = None) -> dict[str, object]:
-    return {
-        "scheme": "agentbridge",
-        "scheme_params": {"key": SecretRef(name=name)},
-        "authorize": authorize if authorize is not None else _policy(allow=list(allow)),
-    }
+def _did_key(name: str) -> dict[str, object]:
+    return {"scheme": "agentbridge", "scheme_params": {"key": SecretRef(name=name)}}
+
+
+def _identity_layer(name: str, authorize: dict[str, object] | None = None, **extra: object) -> IdentityLayer:
+    """The identity layer of an agent: the one that says who may connect, as it says who may send."""
+    return IdentityLayer(
+        identity=f"id-{name}",
+        scheme="agentbridge",
+        params={"key": SecretRef(name=name)},
+        authorize=authorize,
+        **extra,  # type: ignore[arg-type]
+    )
 
 
 def test_the_scheme_gives_the_identity_and_there_is_no_shared_secret_with_it() -> None:
-    assert _service(**_did_key("k", [DID["b"]])).scheme is not None
+    assert _service(**_did_key("k")).scheme is not None
     with pytest.raises(AgentCommError, match="not secret"):
         _service(secret="s" * 40, **_did_key("k"))
-    with pytest.raises(AgentCommError, match="authorize needs auth_mode scheme"):
-        SlimService(url=URL, identity="acme/lab/x", secret="s" * 40, authorize=_policy(allow=[]))
-    with pytest.raises(AgentCommError, match="authorize policy table cannot be built") as err:
-        _service(**{**_did_key("k"), "authorize": {"policy": "p", "policies": {}}})
-    assert "policy 'p' is not declared" in str(err.value.__cause__)
-    with pytest.raises(AgentCommError, match="cannot be built") as err:
-        _service(**{**_did_key("k"), "authorize": _policy("nope")})
-    assert "not an installed authorizer" in str(err.value.__cause__)
+    with pytest.raises(AgentCommError, match="unknown params"):  # who may connect is the stack's, not a row param
+        SlimService.from_params({"url": URL, "identity": "acme/lab/x", "auth_mode": "scheme", "authorize": {}})
     with pytest.raises(AgentCommError, match="unknown identity scheme"):
         _service(scheme="nope")
     with pytest.raises(AgentCommError, match="cannot be built"):
@@ -146,12 +148,14 @@ def test_a_scheme_that_cannot_be_built_or_sign_says_its_code_and_reason() -> Non
         _service(**{**_did_key("k"), "scheme_params": {"key": SecretRef(name="k"), "members": [DID["b"]]}})
 
 
-def test_the_link_admits_what_its_policy_lists_and_everyone_when_it_cannot_list() -> None:
-    admit = _service(**_did_key("k", [DID["b"]])).admit()
+def test_the_link_admits_what_the_identity_layer_above_it_admits() -> None:
+    with bound_secrets({"k": _pem(KEYS["a"])}):
+        admit = admission_of([_identity_layer("k", _policy(allow=[DID["b"]]))])
+        humans = admission_of([_identity_layer("k", _policy(humans=[DID["d"]]))])
+        bare = admission_of([_identity_layer("k")])
     assert admit is not None and admit(DID["b"]) and not admit(DID["c"])
-    humans = _service(**_did_key("k", authorize=_policy(humans=[DID["d"]]))).admit()
     assert humans is not None and humans(DID["c"])  # not a list of subjects: the message-level check decides
-    assert SlimService(url=URL, identity="acme/lab/x", secret="s" * 40).admit() is None
+    assert bare is None  # no policy above: the link has no opinion
 
 
 def test_the_connect_set_follows_a_team_source_and_fails_closed_when_it_fails() -> None:
@@ -162,23 +166,24 @@ def test_the_connect_set_follows_a_team_source_and_fails_closed_when_it_fails() 
             raise OSError(DID["b"])
         return team[name]
 
-    policy = _policy("team", team="people", source="chat")
-    admit = _service(**_did_key("k", authorize=policy), services={"chat": source}).admit()
-    assert admit is not None and admit(DID["b"]) and not admit(DID["c"])
+    with bound_secrets({"k": _pem(KEYS["a"])}):
+        up = admission_of(
+            [_identity_layer("k", _policy("team", team="people", source="chat"), services={"chat": source})]
+        )
+        down = admission_of(
+            [_identity_layer("k", _policy("team", team="down", source="chat"), services={"chat": source})]
+        )
+    assert up is not None and up(DID["b"]) and not up(DID["c"])
     team["people"].append(DID["c"])
-    assert admit(DID["c"])  # read at every check, not once at the start
-    down = _policy("team", team="down", source="chat")
-    gone = _service(**_did_key("k", authorize=down), services={"chat": source}).admit()
-    assert gone is not None and not gone(DID["b"])
+    assert up(DID["c"])  # read at every check, not once at the start
+    assert down is not None and not down(DID["b"])
 
 
-def test_a_start_without_a_policy_is_refused_by_a_scheme_that_admits_any_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    _old_bindings(monkeypatch, IdentityProvider=object)
+async def test_an_app_with_no_identity_layer_above_is_refused_by_a_scheme_that_admits_any_key() -> None:
     with bound_secrets({"k": _pem(KEYS["a"])}):
         service = _service(scheme="agentbridge", scheme_params={"key": SecretRef(name="k")})
         with pytest.raises(AgentCommError, match="gives no identity .refused:no_policy"):
-            service.start()
-    assert _SHARED_LOOP._refs == 0
+            await service.create_app(SimpleNamespace(Direction=SimpleNamespace(BIDIRECTIONAL=1)), _Node(), "n")
 
 
 def test_the_verifier_of_an_app_admits_the_connect_set_and_the_apps_own_did() -> None:
@@ -188,8 +193,8 @@ def test_the_verifier_of_an_app_admits_the_connect_set_and_the_apps_own_did() ->
     from library_ioa.plugins.identity.agentbridge_slim import DidProvider
 
     with bound_secrets({"k": _pem(KEYS["a"])}):
-        service = _service(**_did_key("k", [DID["b"]]))
-        _, verifier = service.scheme.slim_identity(service.admit())
+        service = _service(**_did_key("k"))
+        _, verifier = service.scheme.slim_identity(admission_of([_identity_layer("k", _policy(allow=[DID["b"]]))]))
     for name, admitted in (("a", True), ("b", True), ("c", False)):
         token = DidProvider(KEYS[name]).get_token()
         if admitted:
@@ -302,10 +307,16 @@ def team(node: str) -> Iterator[object]:
             "url": node,
             "identity": f"acme/lab/h{name}",
             "auth_mode": "scheme",
-            **_did_key(f"key-{name}", [DID[t] for t in trusts]),
+            **_did_key(f"key-{name}"),
             "timeout_s": 2.0,
         }
-        handle = StackHandle(name, [{"type": "slim", "params": params}], turn)
+        identity = {
+            "identity": f"id-{name}",
+            "scheme": "agentbridge",
+            "params": {"key": SecretRef(name=f"key-{name}")},
+            "authorize": _policy(allow=[DID[t] for t in trusts]),
+        }
+        handle = StackHandle(name, [{"type": "slim", "params": params}, {"type": "identity", "params": identity}], turn)
         handles.append(handle)
         return handle.link(name)
 

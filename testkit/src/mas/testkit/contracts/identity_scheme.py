@@ -80,6 +80,7 @@ METHODS: dict[str, str] = {
     "IS-54": "test_an_identity_layer_sends_nothing_after_revocation",
     "IS-55": "test_issue_names_each_listed_identity_once_and_changes_nothing",
     "IS-56": "test_an_issued_subject_is_the_subject_the_wallet_lists",
+    "IS-57": "test_an_identity_layer_admits_only_what_its_policy_lists",
 }
 
 

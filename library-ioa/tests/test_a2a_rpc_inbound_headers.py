@@ -91,7 +91,7 @@ async def _meta_seen(above: list[Layer]) -> dict[str, object]:
 
 async def test_the_inbound_envelope_has_the_extra_fields_only_when_a_layer_above_verifies() -> None:
     """With no layer above that wraps inbound, the handler gets the envelope it always got."""
-    extra = {"protocol", "message_id", "task_id", "metadata"}
+    extra = {"carrier", "message_id", "task_id", "metadata"}
     assert not extra & set(await _meta_seen([]))
     assert not extra & set(await _meta_seen([_Plain()]))
     assert extra <= set(await _meta_seen([_CarriesHeaders()]))

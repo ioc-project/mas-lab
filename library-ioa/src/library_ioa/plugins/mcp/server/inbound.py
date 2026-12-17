@@ -38,6 +38,7 @@ from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.auth.provider import AccessToken
 from starlette.responses import JSONResponse
 
+from library_ioa.plugins.mcp.layer import MCP_CARRIER
 from library_ioa.utils.http_challenge import challenge_headers
 
 
@@ -72,7 +73,7 @@ class InboundGate:
         envelope = Envelope(
             payload="",
             headers={k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]},
-            meta={"protocol": "mcp", "asgi": (scope, receive, send)},
+            meta={"carrier": MCP_CARRIER, "asgi": (scope, receive, send)},
         )
         try:
             await self._chain(envelope)

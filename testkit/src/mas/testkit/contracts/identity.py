@@ -1280,6 +1280,24 @@ class SchemeConformance(SchemeInvariants):
             extra = set(got.meta) - set(sent.meta) - {"session_hook"}
             assert not extra, f"the identity layer added {sorted(extra)} to the message of an off identity"
 
+    def test_an_identity_layer_admits_only_what_its_policy_lists(self) -> None:
+        """Asked who may connect, a layer with no policy says nothing; with one it admits what the policy lists."""
+        from mas.library.standard.lib.identity.caller import Caller
+
+        scheme = self.make_scheme()
+        if CAP_VERIFY not in type(scheme).capabilities:
+            raise pytest.skip.Exception("a scheme that cannot verify has no one to admit")
+        bare, _, _ = self._layer(scheme)
+        assert bare.admission() is None, "a layer with no policy gave an opinion on who may connect"
+        policy = {"policy": "p", "policies": {"p": {"provider": "static", "params": {"allow": ["listed"]}}}}
+        layer = self.layer_class()(
+            identity="rec1", scheme="under-test", caller=Caller("rec1", self.make_scheme()), authorize=policy
+        )
+        admit = layer.admission()
+        assert admit is not None, "a layer with a policy gave no admission"
+        assert admit("listed") is True, "the layer refused a subject its policy lists"
+        assert admit("stranger") is False, "the layer admitted a subject its policy does not list"
+
     def test_an_identity_layer_sends_nothing_after_revocation(self) -> None:
         """Once the identity is revoked through the wallet, a send fails closed and nothing goes down."""
         scheme = self.make_scheme()

@@ -27,6 +27,7 @@ from typing import Any
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from library_ioa.plugins.a2a.carrier import A2A_CARRIER
 from library_ioa.plugins.agentbridge.task import (
     EPOCH,
     PATTERN,
@@ -492,11 +493,17 @@ def _identity(secret: str, **params: Any) -> IdentityLayer:
     )
 
 
+class A2aLower(MockLower):
+    """A bottom layer that carries what A2A carries: text a scheme may wrap."""
+
+    CARRIER = A2A_CARRIER
+
+
 def test_the_header_is_sealed_with_the_message_and_read_after_it_is_verified() -> None:
     with bound_secrets({"me": _pem(ME), "other": _pem(OTHER)}):
         sender_id = _identity("other", seal_to=did_of(ME))
         sender_task = AgentbridgeTaskLayer(pattern="Development", epoch=3)
-        lower = MockLower("answer")
+        lower = A2aLower("answer")
         sender_id.bind(lower)
         sender_task.bind(sender_id)
         asyncio.run(sender_task.asend(Envelope(payload="hello world", meta={"target": "b", "context_id": "task-1"})))
@@ -512,9 +519,11 @@ def test_the_header_is_sealed_with_the_message_and_read_after_it_is_verified() -
             return "ok"
 
         receiver_id = _identity("me")
-        receiver_id.bind(MockLower())
+        receiver_id.bind(A2aLower())
         handler = receiver_id.serve(AgentbridgeTaskLayer().serve(agent))
-        envelope = Envelope(payload=wire.payload, headers=wire.headers, meta={**wire.meta, "protocol": "a2a"})
+        envelope = Envelope(
+            payload=wire.payload, headers=wire.headers, meta={**wire.meta, "protocol": "a2a", "carrier": A2A_CARRIER}
+        )
         assert asyncio.run(handler(envelope)) == "ok"
     assert got[0].payload == "hello world"
     fields = got[0].meta["fields"]

@@ -9,6 +9,7 @@ from typing import Any, ClassVar
 
 import httpx
 import pytest
+from library_ioa.plugins.mcp.layer import MCP_CARRIER
 from mas.library.standard.lib.identity.caller import Caller
 from mas.library.standard.lib.identity.contract import Evidence, IdentityScheme
 from mas.library.standard.plugins.identity.http_auth import IdentityAuth
@@ -224,6 +225,7 @@ async def test_credentials_in_a_redirect_url_are_refused_by_both_guards() -> Non
         with pytest.raises(AgentCommError, match="refused:redirect"):
             await client.post("http://a.test/U", content=b"{}")
     transport = HttpCallTransport(url="http://a.test/mcp")
+    transport.carrier = MCP_CARRIER
     transport.use_auth(_places())
     assert transport._same_origin in transport._options(sync=True)["event_hooks"]["request"]
     guard = transport._same_origin
@@ -287,6 +289,7 @@ async def test_the_rows_headers_are_on_the_request_before_the_auth_layer_signs_i
             return await super().present(req)
 
     transport = HttpCallTransport(url="http://a.test/mcp", headers={"X-Static": "kept"})
+    transport.carrier = MCP_CARRIER
     transport.use_auth(IdentityAuth(Caller("r", Signing()), protocol="http"))
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(lambda r: httpx.Response(200)),
@@ -301,6 +304,7 @@ def test_a_second_auth_layer_on_one_transport_is_refused() -> None:
     from library_ioa.plugins.http_layer.transport import HttpCallTransport
 
     transport = HttpCallTransport(url="http://a.test/mcp")
+    transport.carrier = MCP_CARRIER
     transport.use_auth(_places())
     with pytest.raises(AgentCommError, match="installed already"):
         transport.use_auth(_places())
@@ -326,6 +330,7 @@ def _signed_transport(url: str, headers: dict[str, str], *, follow_redirects: bo
     from mas.library.standard.plugins.identity.layer import IdentityLayer
 
     transport = HttpCallTransport(url=url, headers=headers, follow_redirects=follow_redirects)
+    transport.carrier = MCP_CARRIER
     IdentityLayer.wrap(
         transport,
         {"identity": "r", "scheme": "signer", "params": {}, "schemes": {"signer": _Signer}},

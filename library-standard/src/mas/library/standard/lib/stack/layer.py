@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, ClassVar
 
 from mas.library.standard.lib.comm.capabilities import capability_set, merge_capabilities
+from mas.library.standard.lib.stack.carrier import NO_CARRIER, Carrier
 from mas.library.standard.lib.stack.envelope import Envelope
 from mas.library.standard.lib.stack.errors import StackError
 from mas.runtime.aio import await_on_loop, run_sync, warn_sync_plugin
@@ -28,6 +29,8 @@ class LinkIdentity:
     endpoint: str = ""
     fabric_id: int | None = None
     agent_id: str = ""
+    #: What this link's protocol carries (a ``Carrier``); None: nothing said, a layer asks below.
+    CARRIER: ClassVar[Carrier | None] = None
 
     async def apeer_facts(self, target: str) -> Mapping[str, Any]:
         """What this link knows of the peer ``target`` before a send, as plain declarations (never a secret).
@@ -74,6 +77,14 @@ class ChainMember(LinkIdentity):
     def check_agent_id(cls, params: Mapping[str, Any], agent_id: str) -> None:
         """Raise ``AgentCommError`` when this layer's grammar refuses ``agent_id``; by default it takes any."""
         return None
+
+
+def admission_of(layers: Sequence[Layer]) -> Callable[[str], bool] | None:
+    """The check of every layer in ``layers`` that has an opinion (a subject must pass all), or ``None`` if none has."""
+    checks = [check for layer in layers if (check := layer.admission()) is not None]
+    if not checks:
+        return None
+    return lambda subject: all(check(subject) for check in checks)
 
 
 class Layer(ChainMember):
@@ -156,6 +167,20 @@ class Layer(ChainMember):
 
     def honoured_send_intents(self) -> frozenset[str] | None:
         return None
+
+    def admission(self) -> Callable[[str], bool] | None:
+        """Who may connect to the link below: a check of a verified peer's subject, or ``None`` for no opinion.
+
+        A link that vets connections asks the layers above it (:func:`admission_of`), so the policy that checks
+        messages is also the one that checks connections."""
+        return None
+
+    @property
+    def carrier(self) -> Carrier:
+        """What the protocol at or below this layer carries: its own ``CARRIER``, else the first one below."""
+        if self.CARRIER is not None:
+            return self.CARRIER
+        return self._lower.carrier if self._lower is not None else NO_CARRIER
 
     async def peer_facts(self, envelope: Envelope) -> Mapping[str, Any]:
         """What the bottom of the stack knows of the peer ``envelope`` is addressed to, before it is sent."""

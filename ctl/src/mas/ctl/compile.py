@@ -690,6 +690,7 @@ def render_header(compiled: CompiledManifest) -> str:
     if compiled.overlay_paths:
         overlay_list = ", ".join(str(p) for p in compiled.overlay_paths)
         lines.append(f"# Overlays: {overlay_list}")
+    lines.extend(compiled.identity_lines)
     lines.extend(f"# advice: {line}" for line in compiled.advice)
     lines.extend(compiled.identity_lines)
     lines.extend(render_settings(compiled.settings))
