@@ -196,6 +196,9 @@ async def execute_batch(
     (``Exception``, ``KeyboardInterrupt``, cancellation); on success the stack is handed to
     the caller in :class:`ExecutionResult` and closed by ``finalize_batch``.
     """
+    from mas.lab.benchmark.pipeline import usage
+
+    usage.reset()
     exit_stack = contextlib.ExitStack()
     try:
         return await _execute_batch(
