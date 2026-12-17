@@ -3,6 +3,8 @@
 experiment:
   name: cache-rerun-lifecycle-control
   description: Single-run lifecycle smoke for trace-cache invalidation tests
+  models:
+    main: gpt-4o-mini
   default_flavour: local
   application:
     app: trip-planner

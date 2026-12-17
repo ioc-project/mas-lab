@@ -27,6 +27,8 @@ experiment:
     response cache so trajectory differences are attributable only to
     governance policy activation.
 
+  models:
+    main: gpt-4o
   default_flavour: local
   application:
     app: trip-planner

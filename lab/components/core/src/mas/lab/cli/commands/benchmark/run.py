@@ -211,8 +211,8 @@ def _confirm_large_run(spec: dict) -> None:
     "allow_non_reproducible",
     is_flag=True,
     default=False,
-    help="Run a lab that reads the workspace or the user's config instead of its own infra. "
-    "The run is flagged as not reproducible.",
+    help="Run a lab that leaves something that changes its result to the machine (no model named, or generation "
+    "limits or pipeline steps the lab does not declare). A warning says what.",
 )
 @click.option(
     "--clean-stale",
@@ -268,8 +268,10 @@ def run_cmd(
         lines = "\n".join(f"  - {r}" for r in reasons)
         if not allow_non_reproducible:
             raise click.ClickException(
-                f"this lab is not reproducible:\n{lines}\nPut the infra in the lab (scenario infra_refs, a file "
-                "inside the lab folder), or run it anyway with --allow-non-reproducible."
+                f"this lab is not reproducible:\n{lines}\n"
+                "The lab fixes what changes a result: its model (`models: {main: <model>}`) and any generation "
+                "limit or pipeline step (an `infra_refs` file inside the lab). The infra of the machine only routes. "
+                "Or run it anyway with --allow-non-reproducible."
             )
         click.echo(f"warning: NOT REPRODUCIBLE: this run depends on the machine:\n{lines}", err=True)
     plugin_override = scheduler

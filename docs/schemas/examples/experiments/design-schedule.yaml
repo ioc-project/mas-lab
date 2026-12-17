@@ -8,6 +8,8 @@ experiment:
     Demonstrates the split of the former experiment.execution grab-bag.
     run.n_runs and design: define what is compared. schedule: only walks
     the matrix. bench_emulation: is held constant across runs.
+  models:
+    main: gpt-4o-mini
   application:
     manifest: ./mas.yaml
     configs_dir: ./overlays

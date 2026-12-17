@@ -3,6 +3,8 @@
 experiment:
   name: golden-design-space
   description: Golden capture — tutorial qa agent run (design-space lab fingerprint)
+  models:
+    main: gpt-4o-mini
   default_flavour: local
   application:
     manifest: ../../../../../docs/tutorials/01-building-an-agent/agent.yaml

@@ -128,7 +128,7 @@ sections:
 
       - type: command
         title: "Benchmark dry-run (no execution)"
-        command: "mas-lab benchmark run --allow-non-reproducible experiment.yaml --dry-run"
+        command: "mas-lab benchmark run experiment.yaml --dry-run"
         cache_key: "benchmark-dry-run"
         expected_exit_code: 0
 
@@ -162,6 +162,6 @@ sections:
 
           ## Next steps
 
-          - `mas-lab benchmark run --allow-non-reproducible experiment.yaml` — full benchmark run (needs a live LLM)
-          - `mas-lab benchmark run --allow-non-reproducible experiment-topology.yaml --dry-run` — plan topology comparison
+          - `mas-lab benchmark run experiment.yaml` — full benchmark run (needs a live LLM)
+          - `mas-lab benchmark run experiment-topology.yaml --dry-run` — plan topology comparison
           - Paper labs (`docs/paper/index.md`) — design-space, lifecycle, and extension experiments

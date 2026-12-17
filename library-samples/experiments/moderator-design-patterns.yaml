@@ -1,5 +1,7 @@
 experiment:
   name: moderator-design-patterns
+  models:
+    main: gpt-4o-mini
   application:
     manifest: apps/trip-planner/mas.yaml
   scenarios:

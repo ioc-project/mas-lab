@@ -5,6 +5,8 @@ experiment:
   description: >
     CI smoke for design-space.lab Exp 1.2 — one run, level-scoped
     eval/gather pipeline, isolated trace cache (cache disabled).
+  models:
+    main: gpt-4o-mini
   default_flavour: local
   application:
     app: trip-planner

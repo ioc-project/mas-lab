@@ -139,7 +139,7 @@ def test_lab_smoke_experiment_dry_run(
         pytest.skip("mas-lab CLI not in venv")
     assert experiment.is_file()
     result = subprocess.run(
-        [str(MAS_LAB), "benchmark", "run", str(experiment), "--dry-run", "--allow-non-reproducible"],
+        [str(MAS_LAB), "benchmark", "run", str(experiment), "--dry-run"],
         capture_output=True,
         text=True,
         cwd=str(REPO_ROOT),

@@ -1,5 +1,7 @@
 experiment:
   name: trip-planner-design-pattern-experiment
+  models:
+    main: gpt-4o-mini
   application:
     manifest: apps/trip-planner/mas.yaml
   scenarios:

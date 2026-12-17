@@ -3,6 +3,8 @@
 experiment:
   name: cache-rerun-extensions
   description: Single-run extensions smoke for trace-cache invalidation tests
+  models:
+    main: gpt-4o-mini
   default_flavour: local
   application:
     app: trip-planner

@@ -93,7 +93,7 @@ Use `cli`, not `backend` (the long-running API service).
 Two more checks, both from `docker/`. The dry run plans an experiment without calling the LLM. `run-mas` runs a multi-agent system and needs a key or a cache replay.
 
 ```bash
-docker compose --profile tools run --rm --no-deps cli mas-lab benchmark run --allow-non-reproducible \
+docker compose --profile tools run --rm --no-deps cli mas-lab benchmark run \
   labs/design-space.lab/01-design-patterns/experiment.yaml --dry-run
 docker compose --profile tools run --rm --no-deps cli mas-ctl run-mas path/to/mas.yaml -q "Hello"
 ```

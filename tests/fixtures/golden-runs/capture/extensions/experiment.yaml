@@ -3,6 +3,8 @@
 experiment:
   name: golden-extensions
   description: Golden capture — trip-planner run (extensions lab fingerprint)
+  models:
+    main: gpt-4o-mini
   default_flavour: local
   application:
     app: trip-planner
