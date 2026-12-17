@@ -40,7 +40,7 @@ from mas.testkit.machines.model import Machine, Move, State
 INVARIANTS, invariant = make_registry()
 
 DEEP = os.environ.get("MAS_KIT_DEEP", "") not in ("", "0")  # a nightly run: every bound below is raised
-DEPTH = 7 if DEEP else 5  # inputs in the longest sequence driven
+DEPTH = 8 if DEEP else 6  # inputs in the longest sequence driven
 ALTERNATIVES = 8  # other paths kept to a state, to check the next inputs behave alike after each
 WALKS, STEPS = (10, 5000) if DEEP else (6, 400)  # random walks of the real object, and inputs in each
 LONG_BOUND = 40 if DEEP else 10  # counters of the long table (the exhaustive one stops at the table's own bound)
@@ -54,6 +54,9 @@ CHECKS = (
     "machines/export.py",
     "machines/activation.py",
     "machines/dp_scheduler.py",
+    "machines/dp_batch.py",
+    "machines/dp_batch_retry.py",
+    "machines/host_flow.py",
     "machines/timer_inbox.py",
     "contracts/machine_drivers.py",
 )
@@ -482,6 +485,33 @@ def _hash_covers(s: MachineSubject) -> None:
     assert not loose, f"{len(loose)} file(s) run by the real object are not hashed: {_first(where, 8)}"
 
 
+@invariant(
+    "MC-14",
+    "Every row a table encodes cites a row of the design documents that exists, and every documented row is encoded "
+    "by a table or left out with a reason.",
+)
+def _table_matches_docs(s: MachineSubject) -> None:
+    from mas.testkit.machines import spec
+
+    if spec.docs_dir() is None:
+        raise NotChecked("the design documents are not next to the code")
+    others = [machines.get(n) for n in machines.NAMES if n != s.machine.name]
+    bad = spec.problems([s.machine, *others])
+    assert not bad, _first(bad)
+
+
+@invariant(
+    "MC-15",
+    "The table keeps what the design documents require of the whole machine: a turn ends, nothing leaves while "
+    "paused, no queued message is lost or taken twice, no call is left behind.",
+)
+def _global_properties(s: MachineSubject) -> None:
+    from mas.testkit.machines import global_properties
+
+    bad = global_properties.problems(s.machine)
+    assert not bad, _first(bad)
+
+
 def run_invariants(subject: MachineSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
     return run_all(INVARIANTS, subject, only)
 
@@ -497,7 +527,7 @@ def load_target(target: str) -> tuple[type, str]:
         from mas.library.standard.lib.comm.activation import Activation
 
         return Activation, target
-    if target == "timer_inbox":
+    if target in ("timer_inbox", "host_flow"):
         from mas.library.standard.lib.comm.receive_host import ReceiveHost
 
         return ReceiveHost, target
@@ -543,6 +573,21 @@ def subject_for(cls: type, name: str, params: dict) -> MachineSubject:
 
         make = drivers.ActivationDriver
         scaled = lambda n: (activation.build(n), lambda: drivers.ActivationDriver(n))  # noqa: E731
+    elif name == "dp_batch":
+        from mas.testkit.contracts import design_pattern
+
+        pattern = design_pattern.subject_for(cls, "react", {})
+        make = lambda: drivers.DpBatchDriver(pattern)  # noqa: E731
+    elif name == "dp_batch_retry":
+        from mas.testkit.contracts import design_pattern
+
+        pattern = design_pattern.subject_for(cls, "react", {})
+        make = lambda: drivers.DpBatchRetryDriver(pattern)  # noqa: E731
+    elif name == "host_flow":
+        from mas.testkit.machines import host_flow
+
+        make = drivers.HostFlowDriver
+        scaled = lambda n: (host_flow.build(n), drivers.HostFlowDriver)  # noqa: E731
     else:
         make = drivers.TimerInboxDriver
     return MachineSubject(

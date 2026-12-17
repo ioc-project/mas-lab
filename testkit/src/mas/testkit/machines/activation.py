@@ -24,10 +24,19 @@ def build(bound: int = BOUND) -> Machine:
         derived=(("state", "'waiting' if open > 0 else 'active' if turns > 0 else 'idle'"),),
         observe=("turns", "open", "state"),
         inputs=(
-            Input("start", where=f"turns < {bound}", doc="a turn begins (idle to active; another turn is counted)"),
-            Input("finish", doc="a turn is over"),
-            Input("delegate", doc="a call is sent and its answer is wanted, up to the limit"),
-            Input("answer", doc="a delegation's answer came back"),
+            Input(
+                "start",
+                where=f"turns < {bound}",
+                doc="a turn begins (idle to active; another turn is counted)",
+                spec=("activation-state#start",),
+            ),
+            Input("finish", doc="a turn is over", spec=("activation-state#finish",)),
+            Input(
+                "delegate",
+                doc="a call is sent and its answer is wanted, up to the limit",
+                spec=("activation-state#delegate",),
+            ),
+            Input("answer", doc="a delegation's answer came back", spec=("activation-state#answer",)),
         ),
         rules=(
             Rule("start", set={"turns": "turns + 1"}, out="'begin' if turns == 0 and open == 0 else 'count'"),

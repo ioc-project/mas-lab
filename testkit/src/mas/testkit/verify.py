@@ -426,6 +426,27 @@ def composition(agent: dict) -> dict:
     return {"classes": classes, "not_composing": apart, "unknown_plugins": unknown}
 
 
+def machines(agent: dict, *, run: bool) -> dict:
+    """The Mealy machines the plugins of this agent bring, each with its certificate, and how they plug together.
+
+    ``state`` is the worst state of a machine (``violated`` fails the spec); ``links`` are the declared synchronisations
+    among the machines that are present, and ``problems`` what the declared ports get wrong against the tables."""
+    from mas.testkit import machines as tables
+    from mas.testkit.machines import ports
+
+    names = ports.machines_for({p["kind"] for p in agent["plugins"]})
+    parts = [
+        check_plugin({"slot": "machine", "kind": "machine_conformance", "name": n, "params": {}, "ref": None}, run=run)
+        for n in names
+    ]
+    bad = ports.problems({n: tables.get(n) for n in names}) if names else []
+    return {
+        "parts": [{"name": p["name"], "state": p["state"], **({"why": p["why"]} if "why" in p else {})} for p in parts],
+        "links": ports.links_among(names),
+        "problems": bad,
+    }
+
+
 def required(agent: dict, wanted: list[str]) -> list[dict]:
     """Each wanted guarantee (a property id, ``kind.id`` or a class) against this agent: what carries it and whether
     every carrier is guaranteed. Nothing carrying it is a failure too: a guarantee asked for and not given."""
@@ -471,6 +492,7 @@ def verify(
         agent = {"plugins": plugins, "findings": list(item.get("findings") or [])}
         agent["spec_properties"] = spec_properties(agent, agent_id=agent_id, specs=specs, infra=infra, run=run)
         agent["composition"] = composition(agent)
+        agent["machines"] = machines(agent, run=run)
         agent["rating"] = rating.rate_spec(plugins)
         report["agents"][agent_id] = agent
         if require:
@@ -482,6 +504,10 @@ def verify(
         if any(p["state"] == "violated" for p in props) or any(
             pl["state"] in ("violated", "unloadable") for pl in plugins
         ):
+            report["ok"] = False
+        if agent["machines"]["problems"] or any(m["state"] == "violated" for m in agent["machines"]["parts"]):
+            report["ok"] = False
+        if strict and any(m["state"] in unknown for m in agent["machines"]["parts"]):
             report["ok"] = False
         if strict and any(pl["state"] in unknown for pl in plugins):
             report["ok"] = False
@@ -579,6 +605,12 @@ def render(
                 lines += [f"      open: {o}" for o in row["open"]]
             if comp["not_composing"]:
                 lines.append(f"  not composed (need a check of the whole): {', '.join(comp['not_composing'])}")
+        mach = agent.get("machines") or {"parts": [], "links": [], "problems": []}
+        lines += [f"  machine port problem: {b}" for b in mach["problems"]]
+        lines += [f"  machine {m['name']} violated" for m in mach["parts"] if m["state"] == "violated"]
+        if verbose and mach["parts"]:
+            lines.append("  machines: " + ", ".join(f"{m['name']} ({m['state']})" for m in mach["parts"]))
+            lines += [f"      {k['from']} -> {k['to']}" for k in mach["links"]]
         t = _totals(agent)
         left = t["not_checked"] + t["gap"]
         more = "" if gaps or verbose or not left else f"; {left} not checked (--gaps lists them)"

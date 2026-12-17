@@ -150,6 +150,367 @@ class TimerInboxDriver:
         self.host.close()
 
 
+class HostFlowDriver:
+    """The inbox host of the standard library as a whole: its worker, its slot, its queue and its timers, with a turn
+    the check holds open until the table says it ends.
+
+    A message is an ``inform`` (queued; a call would run in the sender's turn). A turn is a function that records the
+    text it was given and waits for ``end``. The clock is in our hand and the delay is far, so the host never fires
+    a timer by itself; ``fire`` is the due notice of the timer armed last. Nothing is waited for by the clock: the
+    driver waits for the event the host owes after the input (the worker takes a message, a turn begins, the slot
+    goes idle) and gives up after ``LIMIT`` seconds, which the table then reports as a state or an output it does not
+    have, so a lost wake-up is a failure and not a hang.
+    """
+
+    AGENT, SESSION, FAR, LIMIT = "agent-a", "s1", 10**6, 3.0
+
+    def __init__(self) -> None:
+        import threading
+
+        from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
+        from mas.library.standard.lib.comm.receive_host import ReceiveHost
+        from mas.library.standard.plugins.receive_api.inbox import Inbox
+
+        self.cond = threading.Condition()
+        self.gate = threading.Semaphore(0)
+        self.entered: list[str] = []
+        self.sent = 0
+        self.last: object | None = None
+        self.old: object | None = None
+        self.host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Inbox(), clock=lambda: 1_000.0)
+        self.host.bind(self.AGENT, self.SESSION, self._turn)
+        self.host.start_worker(self.AGENT, self.SESSION)
+
+    def _turn(self, text: str) -> str:
+        with self.cond:
+            self.entered.append(text)
+            self.cond.notify_all()
+        self.gate.acquire(timeout=10)
+        with self.cond:
+            self.cond.notify_all()
+        return text
+
+    # ---- what the host shows ----
+    def _slot(self) -> str:
+        return self.host._state((self.AGENT, self.SESSION, ""))
+
+    def _pending(self) -> int:
+        return len(self.host.view(self.AGENT, self.SESSION).pending)
+
+    def _puts(self) -> int:
+        """Messages the host has admitted so far (its own event log)."""
+        return sum(1 for e in list(self.host.events) if e.kind == "put")
+
+    def _armed(self) -> bool:
+        return "a" in self.host.timers_of(self.AGENT, self.SESSION)
+
+    def _token(self) -> object | None:
+        with self.host._lock:
+            entry = self.host._timers.get((self.AGENT, self.SESSION, "a"))
+        return entry[1] if entry else None
+
+    def _wait(self, ready: Any) -> None:
+        import time
+
+        end = time.monotonic() + self.LIMIT
+        with self.cond:
+            while not ready() and time.monotonic() < end:
+                self.cond.wait(timeout=0.005)
+
+    def _message(self, before: int, idle: bool) -> str:
+        """After a message was put: an idle slot begins a turn on it, a busy one queues it."""
+        if idle:
+            self._wait(lambda: len(self.entered) > before)
+            return "begin" if len(self.entered) > before else "lost"
+        return "queued"
+
+    # ---- the inputs ----
+    def apply(self, inp: str) -> tuple[str, bool]:
+        before, idle = len(self.entered), self._slot() == "idle"
+        if inp == "arm":
+            was = self._token()
+            if not self.host.set_timer(self.AGENT, self.SESSION, "a", self.FAR):
+                return "refuse", False
+            now = self._token()
+            if was is not None:
+                self.old = was
+            self.last = now
+            return ("armed" if was is None else "replaced"), True
+        if inp == "cancel":
+            return ("cancelled" if self.host.cancel_timer(self.AGENT, self.SESSION, "a") else "unknown"), True
+        if inp in ("fire", "stale"):
+            token = self.last if inp == "fire" else self.old
+            puts = self._puts()
+            self.host._fire_timer((self.AGENT, self.SESSION, "a"), token or object())
+            return (self._message(before, idle) if self._puts() > puts else "ignored"), True  # what the host did
+        if inp == "msg":
+            from mas.runtime.boundary.receive_api import Envelope
+
+            self.sent += 1
+            self.host.put(
+                Envelope(
+                    id=f"m{self.sent}",
+                    session=self.SESSION,
+                    sender="peer",
+                    recipient=self.AGENT,
+                    sent_at=1.0,
+                    body=f"m{self.sent}",
+                    fields={"intent": "inform"},
+                    headers={},
+                )
+            )
+            return self._message(before, idle), True
+        if inp == "end":
+            waiting = self._pending() > 0
+            self.gate.release()
+            if waiting:  # the worker must take what waits as the next turn
+                self._wait(lambda: len(self.entered) > before)
+                return ("batch" if len(self.entered) > before else "lost"), True
+            self._wait(lambda: self._slot() == "idle")
+            return ("drain" if self._slot() == "idle" else "lost"), True
+        raise ValueError(inp)
+
+    def visible(self) -> dict[str, Any]:
+        return {"timer": "armed" if self._armed() else "off", "queued": self._pending(), "slot": self._slot()}
+
+    def internals(self) -> dict[str, Any]:
+        """What the host keeps for its timers and slots: the due times, not the tokens or the counters of events."""
+        with self.host._lock:
+            timers = sorted((k, at) for k, (at, _token) in self.host._timers.items())
+        return {"timers": timers, "slots": len(self.host._slots), "paused": len(self.host._paused)}
+
+    def close(self) -> None:
+        for _ in range(8):
+            self.gate.release()
+        self.host.close()
+
+
+class _BatchGovernance:
+    """Allows every call but the one named ``h``, which it holds for a human."""
+
+    def evaluate_egress(self, intent: Any, *, config: Any) -> tuple[Any, str, str]:  # noqa: ARG002
+        from mas.runtime.kernel.coupling import GovDecision
+
+        if intent.op == "TOOL_CALL" and intent.tool_name == "h":
+            return GovDecision.HITL, "kit", "ask a human"
+        return GovDecision.ALLOW, "kit", "ok"
+
+
+class DpBatchDriver:
+    """The kernel after the model asked for three tools in one reply (``a``, ``h``, ``c``), governance holding ``h``.
+
+    ``a`` runs at once, ``h`` waits for a human, ``c`` is queued behind it. The inputs are the returns of the calls
+    that run, the human's answer to ``h`` and the lifecycle; the driver gives each return the correlation id of its
+    call and reads what the kernel keeps back as the table's variables (the call each wait belongs to is the tool of
+    the step that asked for it).
+    """
+
+    def __init__(self, subject: Any) -> None:
+        from mas.runtime.schema.ingress import (
+            CtxAssemblyComplete,
+            EngineIoReturn,
+            ToolCallSpec,
+            UserInputReceived,
+        )
+        from mas.testkit.contracts import design_pattern_world as world
+
+        self.inst = world.instance(
+            subject, egress_governance_plugin=_BatchGovernance(), hitl_once_per_turn=True, parallel_tool_calls=True
+        )
+        self.kernel = self.inst.kernel
+        self.cids: dict[str, int] = {}
+        self.kernel.transition(UserInputReceived(user_turn_id="t1", text="hi"))
+        self.kernel.transition(CtxAssemblyComplete())
+        cid = self.kernel.q.outbound_waits[0].correlation_id
+        self._go(
+            EngineIoReturn(
+                correlation_id=cid,
+                response_kind="MODEL_TEXT",
+                next_step="PARALLEL_TOOL_CALLS",
+                parallel_tools=tuple(ToolCallSpec(tool_name=n) for n in ("a", "h", "c")),
+                offered_tools=["a", "h", "c"],
+            )
+        )
+        from mas.runtime.machines.gov import gov_first_hold_id
+
+        self.cids["h"] = gov_first_hold_id(self.kernel.q)  # the held call runs under the id of its request
+
+    def _go(self, event: Any) -> str:
+        result = self.kernel.transition(event)
+        for cid, (name, _args) in self.kernel.q.pending_tools_by_cid.items():  # the call each id belongs to
+            self.cids[name] = cid
+        return DpSchedulerDriver._output(list(result.egress))
+
+    def _cid(self, name: str) -> int:
+        """The correlation id of call ``name``: ``a`` and ``h`` are known; ``c`` is the tool wait nobody else owns."""
+        if name != "c":
+            return self.cids[name]
+        own = {self.cids.get("a"), self.cids.get("h")}
+        mine = [w.correlation_id for w in self.kernel.q.outbound_waits if w.correlation_id not in own]
+        return mine[0] if mine else -1
+
+    def apply(self, inp: str) -> tuple[str, bool]:
+        from mas.runtime.machines.gov import gov_first_hold_id
+        from mas.runtime.schema.hitl import HitlResolveChoice
+        from mas.runtime.schema.ingress import (
+            EngineIoReturn,
+            HitlResolve,
+            LifecycleAbort,
+            LifecyclePause,
+            LifecycleResume,
+        )
+
+        if inp.endswith("_result"):
+            cid = self._cid(inp[0])
+            event: Any = EngineIoReturn(correlation_id=cid, response_kind="TOOL_RESULT", next_step="LLM_CALL", text="r")
+        elif inp in ("allow", "skip", "block"):
+            choice = {
+                "allow": HitlResolveChoice.ALLOW,
+                "skip": HitlResolveChoice.SKIP,
+                "block": HitlResolveChoice.BLOCK,
+            }
+            event = HitlResolve(request_id=gov_first_hold_id(self.kernel.q), resolution=choice[inp])
+        else:
+            event = {"pause": LifecyclePause, "resume": LifecycleResume, "abort": LifecycleAbort}[inp]()
+        return self._go(event), True
+
+    def visible(self) -> dict[str, Any]:
+        q = self.kernel.q
+        waits = {w.correlation_id: str(w.op).split(".")[-1] for w in q.outbound_waits}
+        if q.dp.value == "IDLE":
+            turn = "idle"
+        elif "LLM_CALL" in waits.values():
+            turn = "model"
+        else:
+            turn = "open"
+
+        def call(name: str) -> str:
+            return "inflight" if self.cids.get(name) in waits else "done"
+
+        queued = {t["tool_name"] if isinstance(t, dict) else getattr(t, "tool_name", "") for t in q.queued_tools}
+        hold = "done"
+        for held in q.hitl_holds.values():
+            answer = str((held.deferred or {}).get("resolution", "")).upper()
+            hold = {"ALLOW": "allowed", "SKIP": "skipped", "BLOCK": "blocked"}.get(answer, "held")
+        if turn == "idle":
+            a = h = c = "gone"
+        else:
+            a, h = call("a"), hold if hold != "done" else call("h")
+            own = {self.cids.get("a"), self.cids.get("h")}
+            tools = {cid for cid, op in waits.items() if op == "TOOL_CALL"}
+            c = "queued" if "c" in queued else "inflight" if tools - own - {None} else "done"
+        return {"a": a, "h": h, "c": c, "ctrl": str(q.ctrl.value).lower(), "turn": turn}
+
+    def close(self) -> None:
+        return None
+
+
+class _RetryOnceForB:
+    """Asks for a retry the first time it sees the call ``b``; allows everything else."""
+
+    def __init__(self) -> None:
+        self.n = 0
+
+    def evaluate_egress(self, intent: Any, *, config: Any) -> tuple[Any, str, str]:  # noqa: ARG002
+        from mas.runtime.kernel.coupling import GovDecision
+
+        if intent.op == "TOOL_CALL" and intent.tool_name == "b":
+            self.n += 1
+            if self.n == 1:
+                return GovDecision.RETRY, "kit", "again"
+        return GovDecision.ALLOW, "kit", "ok"
+
+
+class DpBatchRetryDriver:
+    """The kernel after the model asked for three tools in one reply, governance asking to retry ``b`` once.
+
+    ``sent`` counts the engine calls the batch made: a retried call dropped is two, one run again is four.
+    """
+
+    def __init__(self, subject: Any) -> None:
+        from mas.runtime.schema.ingress import (
+            CtxAssemblyComplete,
+            EngineIoReturn,
+            ToolCallSpec,
+            UserInputReceived,
+        )
+        from mas.testkit.contracts import design_pattern_world as world
+
+        self.inst = world.instance(
+            subject, egress_governance_plugin=_RetryOnceForB(), parallel_tool_calls=True, max_gov_retries=2
+        )
+        self.kernel = self.inst.kernel
+        self.sent = 0
+        self.kernel.transition(UserInputReceived(user_turn_id="t1", text="hi"))
+        self.kernel.transition(CtxAssemblyComplete())
+        cid = self.kernel.q.outbound_waits[0].correlation_id
+        self._go(
+            EngineIoReturn(
+                correlation_id=cid,
+                response_kind="MODEL_TEXT",
+                next_step="PARALLEL_TOOL_CALLS",
+                parallel_tools=tuple(ToolCallSpec(tool_name=n, tool_arguments={"n": n}) for n in ("a", "b", "c")),
+                offered_tools=["a", "b", "c"],
+            )
+        )
+
+    def _go(self, event: Any) -> str:
+        result = self.kernel.transition(event)
+        self.sent += sum(
+            type(e).__name__ == "InvokeEngineIo" and getattr(e, "op", "") == "TOOL_CALL" for e in result.egress
+        )
+        return DpSchedulerDriver._output(list(result.egress))
+
+    def _cid(self, name: str) -> int:
+        for cid, (tool, _args) in self.kernel.q.pending_tools_by_cid.items():
+            if tool == name:
+                return cid
+        return DpSchedulerDriver.STALE
+
+    def apply(self, inp: str) -> tuple[str, bool]:
+        from mas.runtime.schema.ingress import EngineIoReturn, LifecycleAbort, LifecyclePause, LifecycleResume
+
+        if inp.endswith("_result"):
+            event: Any = EngineIoReturn(
+                correlation_id=self._cid(inp[0]), response_kind="TOOL_RESULT", next_step="LLM_CALL", text="r"
+            )
+        else:
+            event = {"pause": LifecyclePause, "resume": LifecycleResume, "abort": LifecycleAbort}[inp]()
+        return self._go(event), True
+
+    def visible(self) -> dict[str, Any]:
+        q = self.kernel.q
+        waits = {w.correlation_id: str(w.op).split(".")[-1] for w in q.outbound_waits}
+        names = [name for cid, (name, _a) in q.pending_tools_by_cid.items() if cid in waits]
+        if q.dp.value == "IDLE":
+            turn = "idle"
+            self.sent = 0
+        elif "LLM_CALL" in waits.values():
+            turn = "model"
+        else:
+            turn = "open"
+        state = {n: "gone" if turn == "idle" else "inflight" if n in names else "done" for n in "abc"}
+        own = all(args == {"n": name} for cid, (name, args) in q.pending_tools_by_cid.items() if cid in waits)
+        return {
+            **state,
+            "args": "own" if own else "mixed",
+            "retries": q.gov_retry_count,
+            "sent": self.sent,
+            "ctrl": str(q.ctrl.value).lower(),
+            "turn": turn,
+        }
+
+    def close(self) -> None:
+        return None
+
+
+def _answer_kind(resolution: Any) -> str:
+    """A kept human answer, as the table tells it apart: a SCHEDULE is an ALLOW (``ALLOW`` and ``SCHEDULE`` run the
+    held call alike), so the choice the human typed is not hidden state."""
+    text = str(getattr(resolution, "value", resolution))
+    return "ALLOW" if text == "SCHEDULE" else text
+
+
 class _Governance:
     """The egress governance of the kernel under check: it allows, blocks the model call or holds the tool call."""
 
@@ -222,7 +583,11 @@ class DpSchedulerDriver:
             "tool_error": lambda: ret("ERROR", "STOP", text="down", failure_class="transient"),
             "stale": lambda: EngineIoReturn(correlation_id=self.STALE, response_kind="MODEL_TEXT", next_step="STOP"),
             "hitl_allow": lambda: human(HitlResolveChoice.ALLOW),
+            "hitl_schedule": lambda: human(HitlResolveChoice.SCHEDULE),
+            "hitl_skip": lambda: human(HitlResolveChoice.SKIP),
             "hitl_block": lambda: human(HitlResolveChoice.BLOCK),
+            "hitl_terminate": lambda: human(HitlResolveChoice.TERMINATE),
+            "hitl_unknown": lambda: HitlResolve(request_id=self.STALE, resolution=HitlResolveChoice.ALLOW),
             "pause": LifecyclePause,
             "resume": LifecycleResume,
             "abort": LifecycleAbort,
@@ -248,6 +613,7 @@ class DpSchedulerDriver:
             else names.get(type(e).__name__, type(e).__name__)
             for e in egress
         ]
+        out = [o for i, o in enumerate(out) if i == 0 or o != out[i - 1]]  # a step's NoOps are one
         return "+".join(out) or "none"
 
     def apply(self, inp: str) -> tuple[str, bool]:
@@ -287,7 +653,7 @@ class DpSchedulerDriver:
         q = q_product_to_dict(self.inst.kernel.q)
         kept = {name: q[name] for name in self.KEPT}
         kept["holds"] = sorted(
-            (h["tool_name"], h["pending_schedule"], str((h.get("deferred") or {}).get("resolution", "")))
+            (h["tool_name"], h["pending_schedule"], _answer_kind((h.get("deferred") or {}).get("resolution", "")))
             for h in q["hitl_holds"].values()
         )
         kept["waits"] = sorted((w["kind"], w["op"]) for w in q["outbound_waits"])
@@ -301,7 +667,13 @@ class DpSchedulerDriver:
         hold = "none"
         for held in q.hitl_holds.values():  # an answer given while paused is kept in the hold until the resume
             answer = str((held.deferred or {}).get("resolution", "")).upper()
-            hold = {"ALLOW": "allowed", "BLOCK": "blocked"}.get(answer, "held")
+            hold = {
+                "ALLOW": "allowed",
+                "SCHEDULE": "allowed",
+                "SKIP": "skipped",
+                "BLOCK": "blocked",
+                "TERMINATE": "terminated",
+            }.get(answer, "held")
         return {"phase": q.dp.value, "wait": wait, "hold": hold, "ctrl": str(q.ctrl.value).lower()}
 
     def close(self) -> None:

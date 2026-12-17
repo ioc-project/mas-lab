@@ -33,13 +33,13 @@ MACHINE = Machine(
     vars=tuple(Var(i, ("off", "armed"), "off") for i in IDS),
     observe=IDS,
     inputs=tuple(
-        Input(f"{verb}_{i}", doc=doc)
+        Input(f"{verb}_{i}", doc=doc, spec=(f"timer-events#{row}",))
         for i in IDS
-        for verb, doc in (
-            ("arm", "the agent arms the timer"),
-            ("cancel", "the agent cancels it"),
-            ("fire", "the timer that was armed last comes due"),
-            ("stale", "a due notice for a timer that was replaced or cancelled arrives"),
+        for verb, doc, row in (
+            ("arm", "the agent arms the timer", "several-timers-per-agent-and-session"),
+            ("cancel", "the agent cancels it", "several-timers-per-agent-and-session"),
+            ("fire", "the timer that was armed last comes due", "a-timer-is-a-message"),
+            ("stale", "a due notice for a timer that was replaced or cancelled arrives", "a-timer-is-a-message"),
         )
     ),
     rules=tuple(r for i in IDS for r in _rules(i)),

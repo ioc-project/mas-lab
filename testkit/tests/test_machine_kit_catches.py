@@ -13,7 +13,7 @@ from mas.library.standard.lib.comm import activation as real_activation
 from mas.testkit import certify, machines
 from mas.testkit.contracts import design_pattern, dp_model, machine
 from mas.testkit.contracts.machine import INVARIANTS, MachineSubject, load_target, run_invariants, subject_for
-from mas.testkit.contracts.machine_drivers import ActivationDriver, DpSchedulerDriver, TimerInboxDriver
+from mas.testkit.contracts.machine_drivers import ActivationDriver, DpSchedulerDriver, HostFlowDriver, TimerInboxDriver
 from mas.testkit.machines import activation as activation_table
 from mas.testkit.machines import dp_scheduler, export
 from mas.testkit.machines.model import Machine, Rule, evaluate
@@ -27,7 +27,17 @@ def test_the_real_code_conforms_to_its_table(name: str) -> None:
     rows = run_invariants(subject_for(cls, name, {}))
     assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []
     skipped = {i for i, _, v, _ in rows if v == "skip"}
-    assert skipped == {"activation": {"MC-10", "MC-11"}, "dp_scheduler": {"MC-11"}, "timer_inbox": {"MC-10"}}[name]
+    assert (
+        skipped
+        == {
+            "activation": {"MC-10", "MC-11"},
+            "dp_batch": {"MC-10", "MC-11"},
+            "dp_batch_retry": {"MC-10", "MC-11"},
+            "dp_scheduler": {"MC-11"},
+            "host_flow": {"MC-10", "MC-11"},
+            "timer_inbox": {"MC-10"},
+        }[name]
+    )
     assert len(rows) == len(INVARIANTS)
 
 
@@ -36,12 +46,23 @@ def test_every_table_is_total_and_reaches_what_it_says(name: str) -> None:
     m = machines.get(name)
     assert m.problems() == []
     graph = m.reachable()
-    assert len(graph.states) == {"activation": 9, "dp_scheduler": 13, "timer_inbox": 4}[name]
+    assert (
+        len(graph.states)
+        == {
+            "activation": 9,
+            "dp_batch": 16,
+            "dp_batch_retry": 11,
+            "dp_scheduler": 15,
+            "host_flow": 8,
+            "timer_inbox": 4,
+        }[name]
+    )
 
 
 def test_certify_all_covers_the_machines() -> None:
     # certify-all (a job of the workflow) runs the same checks as test_the_real_code_conforms_to_its_table on these
-    assert certify.registered("machine_conformance") == ["activation", "dp_scheduler", "timer_inbox"]
+    names = ["activation", "dp_batch", "dp_batch_retry", "dp_scheduler", "host_flow", "timer_inbox"]
+    assert certify.registered("machine_conformance") == names
     assert list(machines.NAMES) == certify.registered("machine_conformance")
 
 
@@ -297,7 +318,7 @@ def test_a_source_file_the_certificate_does_not_hash_is_caught() -> None:
 
 
 def test_every_invariant_has_a_mutant() -> None:
-    covered = {*MUTANTS, "MC-04", "MC-08", "MC-09", "MC-10", "MC-11", "MC-13"}
+    covered = {*MUTANTS, "MC-04", "MC-08", "MC-09", "MC-10", "MC-11", "MC-13", "MC-14", "MC-15"}
     assert covered == set(INVARIANTS)
 
 
@@ -464,3 +485,150 @@ def test_expressions_are_a_safe_subset() -> None:
     for bad in ("__import__('os')", "a.b", "[1]", "f(1)"):
         with pytest.raises(ValueError):
             evaluate(bad, {"a": 1})
+
+
+# the human's answers the table has: skip, schedule, terminate, and an answer nobody asked for
+
+
+def _scheduler_subject() -> MachineSubject:
+    cls, name = load_target("dp_scheduler")
+    return subject_for(cls, name, {"depth": 6})
+
+
+def test_a_kernel_that_keeps_the_first_answer_whatever_the_next_one_is_caught(monkeypatch) -> None:
+    # Kills: a pause that keeps a skip when a block follows (the stricter answer must win).
+    from mas.runtime.kernel import orchestrator
+
+    monkeypatch.setattr(orchestrator, "_strictness", lambda *a, **k: 0)
+    assert verdict(_scheduler_subject(), "MC-01") == "fail"
+
+
+def test_a_skip_that_is_taken_as_an_allow_is_caught() -> None:
+    from mas.runtime.machines.gov import gov_first_hold_id
+    from mas.runtime.schema.hitl import HitlResolveChoice
+    from mas.runtime.schema.ingress import HitlResolve
+
+    cls, name = load_target("dp_scheduler")
+    pattern = design_pattern.subject_for(cls, "react", {})
+
+    class SkipIsAllow(DpSchedulerDriver):
+        def _event(self, inp):
+            if inp == "hitl_skip":
+                return HitlResolve(request_id=gov_first_hold_id(self.inst.kernel.q), resolution=HitlResolveChoice.ALLOW)
+            return super()._event(inp)
+
+    subject = MachineSubject(machines.get("dp_scheduler"), "dp_scheduler", lambda: SkipIsAllow(pattern), 4)
+    assert verdict(subject, "MC-01") == "fail"
+
+
+def test_an_answer_for_an_unknown_request_that_changes_the_state_is_caught() -> None:
+    cls, name = load_target("dp_scheduler")
+    pattern = design_pattern.subject_for(cls, "react", {})
+
+    class Answers(DpSchedulerDriver):
+        def _event(self, inp):
+            if inp == "hitl_unknown":
+                return super()._event("hitl_block")  # answers the held call, not a request nobody holds
+            return super()._event(inp)
+
+    subject = MachineSubject(machines.get("dp_scheduler"), "dp_scheduler", lambda: Answers(pattern), 4)
+    assert verdict(subject, "MC-01") == "fail"
+
+
+def _batch_subject():
+    cls, name = load_target("dp_batch")
+    return subject_for(cls, name, {"depth": 6})
+
+
+def test_a_pause_that_resets_the_queue_of_a_held_batch_is_caught(monkeypatch) -> None:
+    # Kills (kernel-invariants#14, #23): a pause that drops the calls queued behind the held one.
+    from mas.runtime.kernel import state
+
+    real = state.end_turn
+
+    def forgetful(q, *, keep_holds=False):
+        queued = list(q.queued_tools)
+        real(q, keep_holds=keep_holds)
+        q.queued_tools = [] if queued else q.queued_tools
+
+    from mas.runtime.kernel import coupling
+
+    monkeypatch.setattr(coupling, "end_turn", forgetful)
+    assert verdict(_batch_subject(), "MC-01") == "fail"
+
+
+def test_a_batch_driver_that_starts_the_queue_only_after_every_call_is_back_is_caught() -> None:
+    # Kills (kernel-invariants#14): a table in which a skip waits for the calls before the held one to return.
+    from mas.testkit.machines import dp_batch
+    from mas.testkit.machines.model import Rule
+
+    table = dp_batch.MACHINE
+    rules = []
+    for r in table.rules:
+        if r.input == "skip" and "c == 'queued'" in r.guard and "c != 'queued'" not in r.guard and "running" in r.guard:
+            rules.append(Rule("skip", guard=r.guard + " and a != 'inflight'", set=r.set, out=r.out, spec=r.spec))
+            rules.append(
+                Rule("skip", guard=r.guard + " and a == 'inflight'", set={"h": "'done'"}, out="'noop'", spec=r.spec)
+            )
+        else:
+            rules.append(r)
+    rules = tuple(rules)
+    wrong = Machine(**{**table.__dict__, "rules": rules})
+    cls, name = load_target("dp_batch")
+    subject = subject_for(cls, name, {"depth": 6})
+    assert verdict(MachineSubject(wrong, name, subject.make, 6), "MC-01") == "fail"
+
+
+def test_a_table_that_breaks_the_documents_or_its_global_properties_is_caught(monkeypatch) -> None:
+    # Kills: MC-14 (a rule cites no row) and MC-15 (an end of turn that leaves a message queued).
+    from dataclasses import replace
+
+    table = machines.get("host_flow")
+    subject = MachineSubject(table, "host_flow", HostFlowDriver)
+    assert verdict(subject, "MC-14") == "ok" and verdict(subject, "MC-15") == "ok"
+    uncited = replace(
+        table,
+        rules=tuple(replace(r, spec=()) for r in table.rules),
+        inputs=tuple(replace(i, spec=()) for i in table.inputs),
+    )
+    assert verdict(MachineSubject(uncited, "host_flow", HostFlowDriver), "MC-14") == "fail"
+    leaky = replace(
+        table,
+        rules=tuple(
+            replace(r, set={**r.set, "queued": "queued - 1"}) if r.input == "end" and r.set.get("queued") == "0" else r
+            for r in table.rules
+        ),
+    )
+    assert verdict(MachineSubject(leaky, "host_flow", HostFlowDriver), "MC-15") == "fail"
+
+
+def test_a_retry_that_drops_or_repeats_a_call_of_the_batch_is_caught(monkeypatch) -> None:
+    # Kills (kernel-invariants#22): a retried call whose engine call is dropped, or sent again.
+    from mas.testkit.contracts.machine_drivers import DpBatchRetryDriver
+
+    cls, name = load_target("dp_batch_retry")
+    subject = subject_for(cls, name, {"depth": 6})
+    assert verdict(subject, "MC-01") == "ok"
+
+    class Drops(DpBatchRetryDriver):
+        def _go(self, event):
+            out = super()._go(event)
+            self.sent -= 1 if self.sent == 3 else 0  # the retried call's engine call never left
+            return out
+
+    class Repeats(DpBatchRetryDriver):
+        def _go(self, event):
+            out = super()._go(event)
+            self.sent += 1 if self.sent == 3 else 0  # the retried call ran again
+            return out
+
+    for bad in (Drops, Repeats):
+        assert (
+            verdict(
+                MachineSubject(
+                    subject.machine, name, lambda bad=bad: bad(design_pattern.subject_for(cls, "react", {})), 6
+                ),
+                "MC-01",
+            )
+            == "fail"
+        )

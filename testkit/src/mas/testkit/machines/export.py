@@ -33,7 +33,7 @@ def to_json(machine: Machine, depth: int | None = None) -> dict[str, Any]:
         "derived": dict(machine.derived),
         "observe": list(machine.observe),
         "inputs": [
-            {"name": i.name, "event": i.event, "where": i.where, "driven": i.driven, "doc": i.doc}
+            {"name": i.name, "event": i.event, "where": i.where, "driven": i.driven, "doc": i.doc, "spec": list(i.spec)}
             for i in machine.inputs
         ],
         "rules": [
@@ -44,6 +44,7 @@ def to_json(machine: Machine, depth: int | None = None) -> dict[str, Any]:
                 "out": r.out,
                 "accepted": r.accepted,
                 "via": list(r.via),
+                "spec": list(machine.cites(r)),
             }
             for r in machine.rules
         ],
