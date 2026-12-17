@@ -81,7 +81,7 @@ def test_tutorial_3_part_a_runs_live(tmp_path):
     work = tutorial_copy(T03, tmp_path)
     with FakeOpenAI(_experiment_script) as fake:
         r = run_cli(
-            ["mas-lab", "benchmark", "run", "experiment.yaml", "--no-progress"],
+            ["mas-lab", "benchmark", "run", "experiment.yaml", "--no-progress", "--allow-non-reproducible"],
             cwd=work,
             timeout=300,
             extra_env=fake.env(),
@@ -97,14 +97,22 @@ def test_dry_run_rejects_what_a_live_run_rejects(tmp_path):
     work = tutorial_copy(T03, tmp_path)
     agent = work / "agent.yaml"
     agent.write_text(agent.read_text().replace("kind: Agent", "kind: Agnet"))
-    r = run_cli(["mas-lab", "benchmark", "run", "experiment.yaml", "--dry-run"], cwd=work, timeout=60)
+    r = run_cli(
+        ["mas-lab", "benchmark", "run", "experiment.yaml", "--dry-run", "--allow-non-reproducible"],
+        cwd=work,
+        timeout=60,
+    )
     assert r.returncode != 0, f"dry-run accepted a misspelt kind\n{r.stdout}"
 
 
 def test_dry_run_prints_a_call_estimate(tmp_path):
     """The dry-run says how many model calls to expect, so a paid key is not a surprise."""
     work = tutorial_copy(T03, tmp_path)
-    r = run_cli(["mas-lab", "benchmark", "run", "experiment.yaml", "--dry-run"], cwd=work, timeout=60)
+    r = run_cli(
+        ["mas-lab", "benchmark", "run", "experiment.yaml", "--dry-run", "--allow-non-reproducible"],
+        cwd=work,
+        timeout=60,
+    )
     assert r.returncode == 0, r.stderr
     assert "estimate" in r.stdout.lower()
 
@@ -112,7 +120,11 @@ def test_dry_run_prints_a_call_estimate(tmp_path):
 def test_sample_lab_size_matches_its_manifest():
     """The executions the manifest header states equal the executions the dry-run plans."""
     manifest = REPO_ROOT / "labs" / "design-space.lab" / "02-topologies" / "experiment.yaml"
-    r = run_cli(["mas-lab", "benchmark", "run", str(manifest), "--dry-run"], cwd=manifest.parent, timeout=120)
+    r = run_cli(
+        ["mas-lab", "benchmark", "run", str(manifest), "--dry-run", "--allow-non-reproducible"],
+        cwd=manifest.parent,
+        timeout=120,
+    )
     assert r.returncode == 0, r.stderr
     planned = int(next(ln for ln in r.stdout.splitlines() if ln.strip().startswith("Total")).split(":")[1].split()[0])
     header = "\n".join(manifest.read_text().splitlines()[:12])
@@ -286,7 +298,10 @@ def _run_with_a_fake_controller(monkeypatch, work, planned, args, answer=None):
     monkeypatch.setattr(controller_client, "ControllerClient", FakeClient)
     monkeypatch.setattr(controller_client, "follow_worker", lambda *_a, **_k: {"status": "completed", "exit_code": 0})
     result = CliRunner().invoke(
-        bench_run.run_cmd, [str(work / "experiment.yaml"), *args], input=answer, catch_exceptions=False
+        bench_run.run_cmd,
+        [str(work / "experiment.yaml"), "--allow-non-reproducible", *args],
+        input=answer,
+        catch_exceptions=False,
     )
     return result, created
 
@@ -329,7 +344,18 @@ def test_the_size_question_counts_the_plan_of_the_run_it_guards(tmp_path):
 
     work = tutorial_copy(T03, tmp_path)
     r = run_cli(
-        ["mas-lab", "benchmark", "run", "experiment.yaml", "--dry-run", "--max-runs", "1", "--limit-scenarios", "1"],
+        [
+            "mas-lab",
+            "benchmark",
+            "run",
+            "experiment.yaml",
+            "--dry-run",
+            "--allow-non-reproducible",
+            "--max-runs",
+            "1",
+            "--limit-scenarios",
+            "1",
+        ],
         cwd=work,
         timeout=60,
     )

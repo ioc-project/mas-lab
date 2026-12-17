@@ -207,6 +207,14 @@ def _confirm_large_run(spec: dict) -> None:
     help="Submit via controller daemon and return immediately (print worker id).",
 )
 @click.option(
+    "--allow-non-reproducible",
+    "allow_non_reproducible",
+    is_flag=True,
+    default=False,
+    help="Run a lab that reads the workspace or the user's config instead of its own infra. "
+    "The run is flagged as not reproducible.",
+)
+@click.option(
     "--clean-stale",
     "clean_stale",
     is_flag=True,
@@ -241,6 +249,7 @@ def run_cmd(
     pipeline_attachments: tuple[str, ...],
     experiment_overlays: tuple[str, ...],
     background: bool,
+    allow_non_reproducible: bool,
     clean_stale: bool,
     assume_yes: bool,
 ) -> None:
@@ -252,6 +261,17 @@ def run_cmd(
 
     Use ``-b``/``--background`` to submit and exit immediately with the worker id.
     """
+    from mas.lab.cli.commands.benchmark.reproducible import non_reproducible_reasons
+
+    reasons = non_reproducible_reasons(experiment_yaml, infra_name=infra)
+    if reasons:
+        lines = "\n".join(f"  - {r}" for r in reasons)
+        if not allow_non_reproducible:
+            raise click.ClickException(
+                f"this lab is not reproducible:\n{lines}\nPut the infra in the lab (scenario infra_refs, a file "
+                "inside the lab folder), or run it anyway with --allow-non-reproducible."
+            )
+        click.echo(f"warning: NOT REPRODUCIBLE: this run depends on the machine:\n{lines}", err=True)
     plugin_override = scheduler
     if dry_run and not background:
         from mas.lab.benchmark.engine import _is_mas_experiment_yaml

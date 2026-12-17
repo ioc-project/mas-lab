@@ -126,7 +126,16 @@ class TestServiceBundle:
 
     def test_dry_run_shows_both_steps(self):
         r = run_cli(
-            ["mas-lab", "benchmark", "run", "experiment-services.yaml", "--infra", "local-http", "--dry-run"],
+            [
+                "mas-lab",
+                "benchmark",
+                "run",
+                "experiment-services.yaml",
+                "--infra",
+                "local-http",
+                "--dry-run",
+                "--allow-non-reproducible",
+            ],
             cwd=T03,
             timeout=30,
         )
@@ -300,7 +309,7 @@ class TestCLISubcommands:
     def test_benchmark_dry_run_patterns(self):
         """Dry-run the patterns experiment (no LLM calls)."""
         r = run_cli(
-            ["mas-lab", "benchmark", "run", "experiment.yaml", "--dry-run"],
+            ["mas-lab", "benchmark", "run", "experiment.yaml", "--dry-run", "--allow-non-reproducible"],
             cwd=T03,
             timeout=30,
         )

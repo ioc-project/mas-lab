@@ -61,7 +61,7 @@ proxy row is keyless (`{secret: {name: lab, optional: true}}`), so no secret sto
 needed: with no store directory an optional ref reads as absent.
 
 ```bash
-mas-lab benchmark run labs/revocation.lab/experiment.yaml --force
+mas-lab benchmark run --allow-non-reproducible labs/revocation.lab/experiment.yaml --force
 ```
 
 `mas-lab benchmark run` hands the run to the shared controller daemon and starts it if it is not
