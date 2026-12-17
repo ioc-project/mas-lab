@@ -16,6 +16,7 @@ from mas.lab.benchmark.pipeline.artifact_paths import check_simple_name
 from mas.lab.benchmark.pipeline.executor import ExecutionContext
 from mas.lab.benchmark.pipeline.models import ConfigParam
 from mas.lab.benchmark.pipeline.run_artifacts import missing_run_events_message, resolve_run_events, run_dir_from_ctx
+from mas.library.lab.steps.eval.judge_infra import INFRA_REFS_PARAM
 from mas.runtime import hostenv
 
 logger = logging.getLogger(__name__)
@@ -74,9 +75,12 @@ def _resolve_judge(config: dict[str, Any], ctx: ExecutionContext) -> Any:
 
 def _install_judge(config: dict[str, Any], ctx: ExecutionContext) -> tuple[str, str]:
     from mas.library.eval.mce.runner import install_openai_llm_service
+    from mas.library.lab.steps.eval.judge_infra import judge_infra
 
     judged = _resolve_judge(config, ctx)
-    effective = install_openai_llm_service(model_override=judged.model, model_source=judged.source)
+    effective = install_openai_llm_service(
+        model_override=judged.model, model_source=judged.source, **judge_infra(config, ctx)
+    )
     logger.info(
         "EvalMceStep judge model=%s source=%s",
         effective or judged.model or "(infra default)",
@@ -215,6 +219,7 @@ class EvalMceStep(PipelineStep):
             "then experiment.models.judge, then experiment.model / "
             "models.main, then application spec.models[].",
         ),
+        INFRA_REFS_PARAM,
         ConfigParam(
             "metrics_filename",
             str,
@@ -315,6 +320,9 @@ class EvalMceStep(PipelineStep):
             logger.info("eval_mce: re-scoring %s: %s", metrics_file, reason)
 
         judge_model, judge_source = _install_judge(config, ctx)
+        from mas.library.eval.mce.runner import calls_since, judge_calls
+
+        calls_before = judge_calls()
 
         max_workers = int(config.get("max_workers", 2))
         try:
@@ -354,6 +362,7 @@ class EvalMceStep(PipelineStep):
                     "error": str(exc),
                     "judge_model": judge_model,
                     "judge_model_source": judge_source,
+                    "model_calls": calls_since(calls_before),
                 },
             )
         run_ref = run_folder / ".run_ref"
@@ -387,6 +396,7 @@ class EvalMceStep(PipelineStep):
                 "output": str(metrics_file),
                 "judge_model": judge_model,
                 "judge_model_source": judge_source,
+                "model_calls": calls_since(calls_before),
             },
         )
 

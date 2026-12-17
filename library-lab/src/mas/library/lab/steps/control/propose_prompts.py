@@ -24,6 +24,7 @@ from mas.library.lab.steps.control._util import (
     setting,
     upstream_runs,
 )
+from mas.library.lab.steps.eval.judge_infra import INFRA_REFS_PARAM, judge_infra
 
 MAX_TRACE_CHARS = 60000
 _COMPLETE: Callable[..., dict[str, Any]] | None = None
@@ -90,6 +91,7 @@ class ProposePromptsStep(PipelineStep):
         ConfigParam("instruction", str, default=None, description="Extra judge system text."),
         ConfigParam("model", str, default=None, description="Judge model. Same resolver as eval_mce."),
         ConfigParam("batch_id", str, default=None, description="Batch whose complete traces are evidence."),
+        INFRA_REFS_PARAM,
     ]
 
     async def execute(self, ctx: ExecutionContext) -> StepOutput:
@@ -104,6 +106,9 @@ class ProposePromptsStep(PipelineStep):
         scores = load_scores(self, ctx)
         n = max(1, int(self.config.get("n") or 1))
         traces = _complete_traces(self, ctx, runs)
+        from mas.library.eval.mce.runner import calls_since, judge_calls
+
+        calls_before = judge_calls()
         payload = _complete_json(
             n=n,
             scored=_scored_block(runs, scores),
@@ -111,6 +116,7 @@ class ProposePromptsStep(PipelineStep):
             instruction=str(self.config.get("instruction") or DEFAULT_SYSTEM),
             model=self.config.get("model"),
             ctx=ctx,
+            infra=judge_infra(self.config, ctx),
         )
         prompts = _normalize_prompts(payload, n=n)
         return StepOutput(
@@ -120,7 +126,7 @@ class ProposePromptsStep(PipelineStep):
                 "scores": {**scores.scenarios, **scores.items},
                 "source": "judge",
             },
-            metadata={"n_prompts": len(prompts), "source": "judge"},
+            metadata={"n_prompts": len(prompts), "source": "judge", "model_calls": calls_since(calls_before)},
         )
 
 
@@ -184,6 +190,7 @@ def _complete_json(
     instruction: str,
     model: Any,
     ctx: ExecutionContext,
+    infra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     trace_block = f"Complete-run traces (scope wrappers):\n{traces}" if traces else "No complete traces."
     user = DEFAULT_USER.format(n=n, scored=scored, trace_block=trace_block)
@@ -201,7 +208,7 @@ def _complete_json(
         step_model=model,
         template_vars=ctx.template_vars,
     )
-    install_openai_llm_service(model_override=judged.model, model_source=judged.source)
+    install_openai_llm_service(model_override=judged.model, model_source=judged.source, **(infra or {}))
     return complete_json(messages)
 
 

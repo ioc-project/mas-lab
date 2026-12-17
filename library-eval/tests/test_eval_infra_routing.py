@@ -257,7 +257,7 @@ def test_install_openai_llm_service_routes_and_is_idempotent(monkeypatch) -> Non
         "pipeline": [{"middleware": "llm_scheduler", "params": {"max_in_flight": 7}}],
     }
     leaves = {"judge": dict(proxy, allowed=["judge-model"])}
-    installed: list = []
+    installed: list = []  # the judge must never install a process-wide policy: the agents run under it
 
     monkeypatch.setattr(
         runner,
@@ -293,12 +293,14 @@ def test_install_openai_llm_service_routes_and_is_idempotent(monkeypatch) -> Non
     with bound_secrets({"judge": "test-key"}):
         first = install_openai_llm_service(model_override="judge-model")
         assert first == "judge-model"
-        assert installed
-        assert installed[0][0]["params"]["max_in_flight"] == 7
+        assert installed == []
+        policy = runner._service.policy
+        assert policy.max_in_flight == 7
+        assert policy.user == "pipeline" and "user" in policy.keys
 
         second = install_openai_llm_service(model_override="judge-model")
         assert second == "judge-model"
-        assert len(installed) == 1
+        assert installed == []
         cfg = runner.llm_service_config()
         assert "api_key" not in cfg
         assert cfg["model"] == "judge-model"
@@ -320,3 +322,67 @@ def test_install_openai_llm_service_missing_secret_raises(monkeypatch) -> None:
     monkeypatch.setattr(runner, "_resolve_infra_proxy", lambda: (None, None, {}))
     with pytest.raises(SecretMissing, match="judge"):
         install_openai_llm_service(model_override="judge-model")
+
+
+def test_a_judge_without_a_scheduler_policy_is_not_limited_and_never_takes_the_agents(monkeypatch, tmp_path) -> None:
+    """No policy on the judge's infra: its calls are free, and the agents' installed policy is untouched."""
+    import mas.library.eval.mce.runner as runner
+    from mas.library.standard.lib import llm_scheduler as sched
+
+    agents = sched.SchedulerPolicy(max_in_flight=1, state_path=tmp_path / "s.json")
+    sched.install_policy(agents)
+    try:
+        monkeypatch.setattr(runner, "_resolve_infra_proxy", lambda **_k: ({"api_base": "x"}, None, {}))
+        policy = runner._judge_policy("judge-model", {})
+        assert not policy.enabled()
+        assert sched.current_policy() is agents
+    finally:
+        sched.reset_policy()
+
+
+def test_a_judge_call_does_not_wait_for_an_agent_slot(monkeypatch, tmp_path) -> None:
+    """The agents hold their one slot; a judge call under its own bucket still goes through."""
+    import mas.library.eval.mce.runner as runner
+    from mas.library.standard.lib import llm_scheduler as sched
+
+    state = tmp_path / "s.json"
+    agents = sched.SchedulerPolicy(max_in_flight=1, state_path=state)
+    judge = agents.for_owner(runner.JUDGE_OWNER)
+    assert agents.bucket_key(model="m") != judge.bucket_key(model="m")
+    sched.install_policy(agents)
+    held = sched.acquire(model="m")
+    try:
+        monkeypatch.setattr(
+            runner, "_service", runner._JudgeService(model="m", base_url="", api_key=None, policy=judge)
+        )
+        before = runner.judge_calls()
+        assert runner.paced_live_call(lambda: "answered", model="m") == "answered"
+        assert runner.calls_since(before) == {"m": 1}
+    finally:
+        sched.release(held)
+        sched.reset_policy()
+
+
+def test_a_step_names_its_own_infra_apart_from_the_workspace(tmp_path) -> None:
+    """``infra_refs`` of a step resolve relative to the experiment, and give the judge's endpoint and model."""
+    infra = (
+        "apiVersion: infra/v1\nkind: LLMProxy\nmetadata: {name: judge}\n"
+        "spec:\n  protocol: openai\n  proxy: {api_base: 'http://127.0.0.1:1/v1', api_key: {secret: judge}}\n"
+        "  models:\n    mappings: {default: judge-model}\n    allowed: [judge-model]\n"
+        "    defaults: {llm: default}\n"
+    )
+    (tmp_path / "judge.yaml").write_text(infra, encoding="utf-8")
+    api_base, api_key, model = resolve_infra(model="judge-model", infra_refs=["judge.yaml"], anchor=tmp_path)
+    assert api_base == "http://127.0.0.1:1/v1"
+    assert model == "judge-model"
+    assert str(api_key).startswith("secret:judge")
+
+
+def test_judge_infra_reads_the_step_config_relative_to_its_pipeline_file(tmp_path) -> None:
+    from types import SimpleNamespace
+
+    from mas.library.lab.steps.eval.judge_infra import judge_infra
+
+    ctx = SimpleNamespace(pipeline=SimpleNamespace(config_path=tmp_path / "experiment.yaml"))
+    assert judge_infra({}, ctx) == {}
+    assert judge_infra({"infra_refs": ["a.yaml", " "]}, ctx) == {"infra_refs": ["a.yaml"], "anchor": tmp_path}

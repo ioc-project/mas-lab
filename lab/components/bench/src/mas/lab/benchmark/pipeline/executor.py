@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from mas.lab import paths as _paths
+from mas.lab.benchmark.pipeline import usage
 from mas.lab.benchmark.pipeline.artifact_paths import (
     check_simple_name,
     resolve_step_root,
@@ -933,6 +934,7 @@ class PipelineExecutor:
             base_dir=schema_base_dir,
         )
         output = await step.execute(ctx)
+        usage.record(step_name, output.metadata)
 
         validate_payload(
             output.data,

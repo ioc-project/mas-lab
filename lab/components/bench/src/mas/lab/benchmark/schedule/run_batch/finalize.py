@@ -118,6 +118,17 @@ def print_summary(
     print("=" * 70)
 
 
+def _print_model_calls() -> None:
+    """The model calls of the pipeline steps (a judge, a proposer), apart from the agents', when there were any."""
+    from mas.lab.benchmark.pipeline import usage
+
+    lines = usage.summary_lines()
+    if lines:
+        print("Pipeline model calls (own infra and limits):")
+        for line in lines:
+            print(f"  {line}")
+
+
 _FATAL = (GeneratorExit, SystemExit)
 _INTERRUPTS = (KeyboardInterrupt, asyncio.CancelledError)
 
@@ -205,6 +216,7 @@ async def finalize_batch(
     finally:
         # Reached with services still running only when a fatal exception skipped the first stop.
         outcome.close_services(execution.exit_stack)
+        _print_model_calls()
         runs_ok = execution.total_fail == 0 and bool(execution.results_rows)
         if not execution.results_rows:
             print("Benchmark failed: no run was executed (check scenarios and dataset items).")
