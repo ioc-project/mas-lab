@@ -126,25 +126,6 @@ def test_empty_delegates_to_does_not_warn() -> None:
     assert "hotels" not in warnings[0].message.split("nodes:", 1)[-1]
 
 
-def test_unnamed_node_with_delegates_to_still_warns() -> None:
-    mas = {
-        "apiVersion": "mas/v1",
-        "kind": "MAS",
-        "metadata": {"name": "demo"},
-        "spec": {
-            "agency": {"agents": [{"id": "flights"}]},
-            "workflow": {
-                "entry": "flights",
-                "nodes": [{"delegates_to": ["flights"]}, {"id": "flights"}],
-            },
-        },
-    }
-    result = validate_data(mas, kind="mas", strict=True, resolve_refs=False)
-    warnings = _delegates_warnings(result)
-    assert len(warnings) == 1
-    assert "nodes[0]" in warnings[0].message
-
-
 def test_workflow_kind_warning_path_is_spec_nodes() -> None:
     data = {
         "apiVersion": "workflow/v1",

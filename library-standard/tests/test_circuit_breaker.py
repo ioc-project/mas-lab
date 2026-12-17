@@ -61,17 +61,6 @@ def test_yaml_on_boolean_key() -> None:
     assert policy.failure_threshold == 2
 
 
-def test_bad_params_are_refused_when_the_layer_is_built() -> None:
-    with pytest.raises(ValueError, match="unknown field"):
-        CircuitBreakerLayer(retries=3)
-    with pytest.raises(ValueError, match="failure_threshold"):
-        CircuitBreakerLayer(failure_threshold=0)
-    with pytest.raises(ValueError, match="unknown failure class"):
-        CircuitBreakerLayer(on=["gone"])
-    with pytest.raises(ValueError, match="reset_timeout_s"):
-        CircuitBreakerLayer(reset_timeout_s=-1)
-
-
 def test_circuit_open_is_logged(caplog: pytest.LogCaptureFixture) -> None:
     breaker = CircuitBreakerLayer(failure_threshold=1, reset_timeout_s=30.0)
     with caplog.at_level(logging.WARNING, logger="mas.runtime.reliability"):

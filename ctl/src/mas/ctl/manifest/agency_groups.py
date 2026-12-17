@@ -43,8 +43,6 @@ DEFAULT_MEMBER_NAME = "{group}-{id}"
 def member_ids(group: str, count: int, template: Any = None) -> list[str]:
     """The ids of a count group: *template* (``{group}`` is the group id, ``{id}`` the index from 1) per member."""
     pattern = DEFAULT_MEMBER_NAME if template is None else template
-    if not isinstance(pattern, str) or "{id" not in pattern:
-        raise AgencyGroupError(f"agency agent {group!r}: member_name must be a string using {{id}}, got {template!r}")
     try:
         ids = [pattern.format(group=group, id=index) for index in range(1, count + 1)]
     except (KeyError, IndexError, ValueError) as exc:
@@ -95,13 +93,9 @@ def _explicit_groups(authored: Any, agent_ids: set[str], implicit: dict[str, lis
     """The authored groups with implicit members resolved. *agent_ids* are the agents after expansion."""
     if authored is None:
         return {}
-    if not isinstance(authored, dict):
-        raise AgencyGroupError("spec.agency.groups must map a group id to its members")
     out: dict[str, list[str]] = {}
     for gid, members in authored.items():
         gid = str(gid)
-        if not isinstance(members, list) or not members or not all(isinstance(m, str) for m in members):
-            raise AgencyGroupError(f"spec.agency.groups.{gid} must be a non-empty list of agent or group ids")
         if gid in implicit:
             raise AgencyGroupError(f"agency group {gid!r} is declared twice (count and spec.agency.groups)")
         if gid in agent_ids:

@@ -233,13 +233,6 @@ def test_build_engine_rejects_a_string_api_key(tmp_path):
         InfraManifest.load(path)
 
 
-def test_parse_execution_rejects_removed_mocking_key():
-    from mas.ctl.manifest.spec_bindings import SpecBindingError, parse_execution
-
-    with pytest.raises(SpecBindingError, match="unknown field 'mocking'"):
-        parse_execution({"mocking": {"enabled": True}})
-
-
 def test_build_engine_replay_does_not_require_api_key(monkeypatch, tmp_path):
     from mas.ctl.infra.resolve import resolve_infra_refs
     from mas.ctl.workspace.config import UserConfig, WorkspaceConfig

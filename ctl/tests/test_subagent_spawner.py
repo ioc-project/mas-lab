@@ -302,13 +302,13 @@ def test_template_loader_rejects_refs_outside_manifest_root(tmp_path: Path):
         )
 
 
-def test_template_loader_rejects_unknown_template_keys(tmp_path: Path):
-    with pytest.raises(ValueError, match="must contain only id, ref, and description"):
+def test_template_loader_rejects_a_duplicate_template_id(tmp_path: Path):
+    with pytest.raises(ValueError, match="duplicate subagent template id"):
         load_subagent_templates(
             {
                 "spec": {
                     "system_plugins": [
-                        {"subagents": {"templates": [{"id": "w", "ref": "./w.yaml", "unexpected": True}]}}
+                        {"subagents": {"templates": [{"id": "w", "ref": "./w.yaml"}, {"id": "w", "ref": "./x.yaml"}]}}
                     ]
                 }
             },

@@ -30,10 +30,3 @@ def test_governance_error_policy_flattened():
 def test_governance_flat_dict_rejected():
     with pytest.raises(SpecBindingError, match="plugin list"):
         parse_governance({"hitl_on_tool": True})
-
-
-def test_control_retry_unknown_field_rejected():
-    from mas.ctl.manifest.spec_bindings import parse_control
-
-    with pytest.raises(SpecBindingError, match="unknown field"):
-        parse_control({"retry": {"http": {}}})

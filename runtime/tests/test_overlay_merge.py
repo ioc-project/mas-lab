@@ -366,14 +366,6 @@ def test_merge_no_spec_in_overlay():
     assert merged["spec"]["tools"] == ["x"]
 
 
-def test_normalize_rejects_shorthand_overlay():
-    import pytest
-    from mas.ctl.overlay.normalize import normalize_overlay
-
-    with pytest.raises(ValueError, match="mas/v1"):
-        normalize_overlay({"spec": {"tools": ["calc"]}})
-
-
 def test_merge_mas_overlay_patches_agency_agent_context():
     base = {
         "kind": "MAS",

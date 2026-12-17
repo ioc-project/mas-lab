@@ -197,15 +197,19 @@ def resolve_infra_refs(
             errors.append((ref, exc))
 
     merged.runtime_engine = runtime_engine
+    before_document = merged.to_document()
+    if not errors:  # a ref that failed to load leaves the merged document incomplete
+        try:
+            _validate_infra(before_document, source="merged infra")
+        except ValueError as exc:
+            errors.append(("merged infra", exc))
     if overrides:
         from mas.ctl.overrides import apply_cli_overrides
-        from mas.ctl.validate import validate_data
 
-        before_document = merged.to_document()
         try:
             merged_document = apply_cli_overrides(before_document, tuple(overrides), root="infra")
             _refuse_override_retarget(before_document.get("spec") or {}, merged_document.get("spec") or {}, overrides)
-            validate_data(merged_document, source="CLI overrides", kind="infra").raise_if_failed()
+            _validate_infra(merged_document, source="CLI overrides")
             merged = InfraManifest.from_document(prepare_manifest(merged_document))
         except ValueError as exc:
             raise InfraResolveError([*errors, ("CLI overrides", exc)]) from None
@@ -465,44 +469,13 @@ def _bundle_path_in_package(pkg: str, lib_name: str, bundle_name: str) -> Path |
     return None
 
 
-_RUNTIME_ENGINE_SPEC_KEYS = frozenset({"engine", "cache", "stream", "parallel"})
-_RUNTIME_ENGINE_CACHE_KEYS = frozenset({"enabled", "read", "write"})
-_RUNTIME_ENGINE_ENGINE_KEYS = frozenset(
-    {"queue_depth", "max_auto_steps", "timeout", "enforce_tool_timeouts", "tool_worker", "tool_concurrency"}
-)
+def _validate_infra(document: dict[str, Any], *, source: str) -> None:
+    from mas.ctl.validate import validate_data, validation_enabled
 
-
-def _validate_runtime_engine_spec(spec: dict[str, Any]) -> None:
-    for key in spec:
-        if key not in _RUNTIME_ENGINE_SPEC_KEYS:
-            raise ValueError(f"RuntimeEngine spec: unknown field {key!r}")
-    engine = spec.get("engine")
-    if engine is not None:
-        if not isinstance(engine, dict):
-            raise ValueError("RuntimeEngine spec.engine must be an object")
-        for key in engine:
-            if key not in _RUNTIME_ENGINE_ENGINE_KEYS:
-                raise ValueError(f"RuntimeEngine spec.engine: unknown field {key!r}")
-        timeout = engine.get("timeout")
-        if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout < 0):
-            raise ValueError(f"RuntimeEngine spec.engine.timeout must be a number >= 0 or null, got {timeout!r}")
-        if "enforce_tool_timeouts" in engine and not isinstance(engine["enforce_tool_timeouts"], bool):
-            raise ValueError("RuntimeEngine spec.engine.enforce_tool_timeouts must be true or false")
-        from mas.runtime.engine.tool_workers import ToolPlacement
-
-        ToolPlacement(
-            worker=str(engine.get("tool_worker", "thread")),
-            concurrency=engine.get("tool_concurrency"),
-        )  # validates the pair at load, not at the first tool call
-    for block, allowed in (("cache", _RUNTIME_ENGINE_CACHE_KEYS),):
-        raw = spec.get(block)
-        if raw is None:
-            continue
-        if not isinstance(raw, dict):
-            raise ValueError(f"RuntimeEngine spec.{block} must be an object")
-        for key in raw:
-            if key not in allowed:
-                raise ValueError(f"RuntimeEngine spec.{block}: unknown field {key!r}")
+    if validation_enabled():
+        spec = {k: v for k, v in (document.get("spec") or {}).items() if k != "runtime_engine"}  # checked per layer
+        document = {**document, "spec": spec}
+        validate_data(document, source=source, kind="infra", resolve_refs=False).raise_if_failed()
 
 
 def _load_file(
@@ -520,6 +493,8 @@ def _load_file(
     data = cache.load_yaml(path) if cache is not None else load_yaml_file(path)
     if not isinstance(data, dict):
         raise ValueError(f"{path}: expected mapping")
+    if data.get("kind") == "RuntimeEngine":  # a layer is whole; the other kinds are checked once merged
+        _validate_infra(data, source=str(path))
     data = prepare_manifest(data)
     kind = data.get("kind", "")
     if kind not in _VALID_KINDS:
@@ -615,7 +590,6 @@ def _load_file(
         from mas.runtime.spec.runtime_engine import normalize_runtime_engine_spec
 
         spec = data.get("spec") or {}
-        _validate_runtime_engine_spec(spec if isinstance(spec, dict) else {})
         return InfraManifest(
             name=str((data.get("metadata") or {}).get("name", path.stem)),
             kind=kind,

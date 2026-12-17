@@ -1,0 +1,24 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+$schema: "https://json-schema.org/draft-07/schema#"
+$id: "infra/v1#slim-params"
+title: InfraSlimParams
+description: >
+  Params of the `slim` layer, the node connection every agent on the stack shares.
+type: object
+additionalProperties: false
+properties:
+  url: { type: string }
+  identity: { type: string }
+  secret:
+    $ref: "./secret-ref.schema.yaml"
+  dev: { type: boolean }
+  timeout_s: { type: number, exclusiveMinimum: 0 }
+  reply_timeout_s: { type: number, exclusiveMinimum: 0 }
+  auth_mode: { enum: [shared_secret, scheme] }
+  scheme: { type: string }
+  scheme_params: { type: object }
+  tls_ca: { type: string }
+  tls_cert: { type: string }
+  tls_key: { type: string }
+  max_message_size: { type: integer, exclusiveMinimum: 0 }

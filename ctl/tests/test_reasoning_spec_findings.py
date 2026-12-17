@@ -13,7 +13,12 @@ from mas.runtime.engine.llm_reasoning import reasoning_settings_from_entry
 
 def _agent(reasoning: dict | None = None, **row: object) -> dict:
     model = {"id": "main", "model": "gpt-5", **row, **({"reasoning": reasoning} if reasoning else {})}
-    return {"apiVersion": "mas/v1", "kind": "Agent", "metadata": {"name": "a"}, "spec": {"models": [model]}}
+    return {
+        "apiVersion": "mas/v1",
+        "kind": "Agent",
+        "metadata": {"name": "a"},
+        "spec": {"description": "d", "models": [model]},
+    }
 
 
 def _warnings(data: dict) -> list[str]:
@@ -21,9 +26,13 @@ def _warnings(data: dict) -> list[str]:
     return [i.message for i in result.issues if i.level == "warning"]
 
 
-def test_an_effort_the_check_refuses_is_a_warning_naming_its_path() -> None:
-    [msg] = [m for m in _warnings(_agent({"effort": "hgih"})) if "effort" in m]
-    assert "models[main].reasoning.effort" in msg and "not one of" in msg
+def test_an_effort_the_model_refuses_is_a_warning_naming_its_path() -> None:
+    [msg] = [m for m in _warnings(_agent({"effort": "high"}, model="gpt-4o")) if "effort" in m]
+    assert "models[main].reasoning.effort" in msg and "does not support" in msg
+
+
+def test_an_effort_outside_the_schema_list_is_refused() -> None:
+    assert not validate_data(_agent({"effort": "hgih"}), kind="agent", resolve_refs=False).ok
 
 
 def test_a_good_effort_is_quiet() -> None:

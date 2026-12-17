@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any, Callable
 
 from mas.ctl.executor.engine_tool_context import MaterializedEngineToolContext
-from mas.ctl.manifest.spec_bindings import SpecBindingError, parse_subagent_templates
 from mas.library.standard.plugins.tools.containment import containment_roots, resolve_under_roots
 from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
 from mas.runtime.driver.instance import RuntimeInstance
@@ -63,10 +62,10 @@ def load_subagent_templates(
 ) -> dict[str, SubagentTemplate]:
     """Resolve and validate template refs within the manifest's allowed roots."""
     raw_templates = (spawn_subagent_params(manifest.get("spec")) or {}).get("templates")
-    try:
-        rows = parse_subagent_templates(raw_templates)
-    except SpecBindingError as exc:
-        raise ValueError(str(exc)) from exc
+    rows = [{"description": "", **row} for row in raw_templates or []]
+    ids = [row["id"] for row in rows]
+    if len(set(ids)) != len(ids):
+        raise ValueError(f"duplicate subagent template id {next(i for i in ids if ids.count(i) > 1)!r}")
     if not rows:
         return {}
     if manifest_dir is None:

@@ -67,12 +67,10 @@ def test_a_chain_needs_no_bound() -> None:
 @pytest.mark.parametrize(
     ("binding", "needle"),
     [
-        ({"params": {"end": "send"}}, "turn_end end is"),
         ({"params": {"error": {"call": "raise"}}}, "not a tool of the agent's send APIs"),
         ({"params": {"end": {"call": "send", "with": {"end": True}}}}, "'send', which is not a tool"),  # none offered
         ({"params": {"end": {"call": "send", "with": {"to": "a2"}}}}, "must end the turn"),
         ({"type": "nowhere"}, "not an installed turn_end plugin"),
-        ({"type": "default", "extra": 1}, "unknown field"),
     ],
 )
 def test_a_turn_end_that_does_not_fit_is_refused(binding: dict, needle: str) -> None:

@@ -45,7 +45,6 @@ def validate_cmd(
         raise SystemExit(1)
 
     from mas.ctl.compile import CompileError, compile_manifest
-    from mas.ctl.overlay.normalize import normalize_overlay
     from mas.ctl.session.flavour_control import is_control_document
     from mas.ctl.validate import validate_data
 
@@ -62,7 +61,7 @@ def validate_cmd(
                     ov_raw = _load(ov_path)
                     is_control = is_control_document(ov_raw)
                     ov_result = validate_data(
-                        ov_raw if is_control else normalize_overlay(ov_raw, name=ov_path.stem),
+                        ov_raw,
                         source=str(ov_path),
                         kind="control" if is_control else "overlay",
                         strict=strict,

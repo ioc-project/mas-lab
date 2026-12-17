@@ -11,7 +11,6 @@ from mas.ctl.session import hitl_config
 from mas.ctl.session.hitl_config import resolve_hitl_from_manifest
 from mas.runtime.schema.egress import EmitHitlRequest
 from mas.runtime.schema.hitl import HitlResolveChoice
-from mas.runtime.spec.gov import SpecBindingError, parse_gov_spec
 
 
 class _Configured:
@@ -76,13 +75,6 @@ def test_a_param_the_responder_does_not_accept_is_an_error_naming_the_key_only(
     with pytest.raises(ValueError, match="tokn") as err:
         resolve_hitl_from_manifest(agent, session_interactive=True)
     assert "s3cret" not in str(err.value)
-
-
-def test_hitl_responder_must_be_a_mapping() -> None:
-    # Kills: accepting a scalar and failing later in the responder.
-    with pytest.raises(SpecBindingError, match="mapping"):
-        parse_gov_spec([{"gate": {"hitl_responder": "x"}}])
-    assert parse_gov_spec([{"gate": {}}]).hitl_responder is None
 
 
 def _request() -> EmitHitlRequest:

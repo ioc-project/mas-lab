@@ -25,7 +25,6 @@ from mas.library.standard.plugins.system_tools.wrappers import (
     SystemToolWrapperBase,
 )
 from mas.library.standard.plugins.tools.local import LocalToolProvider, _wrap_legacy_communication
-from mas.runtime.registry.provider_protocol import ManifestToolLoadError
 from mas.runtime.system_plugins import (
     CallContext,
     SessionContext,
@@ -192,8 +191,6 @@ async def test_subagents_plugin_advertises_and_fails_closed_without_a_spawner() 
     definition, stop = keeper.tools()
     assert {"name", "keep", "group", "background"} <= set(definition.parameters["properties"])
     assert stop.name == "stop_subagent"
-    with pytest.raises(ManifestToolLoadError):
-        SubagentsPlugin(templates=_TEMPLATES, keep="yes")
     assert SubagentsPlugin().tools() == ()
     out = await plugin.acall("create_subagent", {"template": "w", "task": "t"}, state=state, context=CallContext())
     assert "unavailable" in out

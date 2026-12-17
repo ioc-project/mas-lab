@@ -53,7 +53,9 @@ def test_tool_legacy_implementation_key() -> None:
     }
     result = validate_data(manifest, kind="tool", strict=True)
     assert not result.ok
-    assert any("spec.implementation is not supported" in issue.message for issue in result.issues)
+    assert any(
+        "spec.implementation is not a valid property (use spec.impl)" in issue.message for issue in result.issues
+    )
 
 
 def test_agent_tool_ref_without_dot_slash() -> None:

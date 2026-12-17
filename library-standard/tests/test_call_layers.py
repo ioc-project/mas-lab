@@ -173,25 +173,10 @@ async def test_breaker_reports_itself_in_the_exchange_preview() -> None:
     assert (await CircuitBreakerLayer(inner=_Previewing("")).aexchange_preview("LLM_CALL")) == "[circuit_breaker]"
 
 
-@pytest.mark.parametrize(
-    "params, message",
-    [
-        ({"on": 3}, "list of failure-class"),
-        ({"on": ["nonsense"]}, "unknown failure class"),
-        ({"failure_threshold": 0}, "failure_threshold"),
-        ({"reset_timeout_s": -1}, "reset_timeout_s"),
-        ({"bogus": 1}, "unknown field"),
-    ],
-)
-def test_breaker_refuses_bad_params(params: dict[str, Any], message: str) -> None:
-    with pytest.raises(ValueError, match=message):
-        BreakerPolicy.from_mapping(params)
-
-
-def test_breaker_accepts_a_single_class_name() -> None:
-    assert BreakerPolicy.from_mapping({"on": "transient"}).on == (FailureClass.TRANSIENT,)
-    assert BreakerPolicy.from_mapping({"on": True}).on == (FailureClass.UNAVAILABLE,)
+def test_breaker_takes_its_classes_from_on_and_defaults_to_unavailable() -> None:
+    assert BreakerPolicy.from_mapping({"on": ["transient"]}).on == (FailureClass.TRANSIENT,)
     assert BreakerPolicy.from_mapping({"on": []}).on == (FailureClass.UNAVAILABLE,)
+    assert BreakerPolicy.from_mapping(None).on == (FailureClass.UNAVAILABLE,)
 
 
 def test_only_a_failed_probe_opens_the_circuit_for_a_class_outside_on() -> None:

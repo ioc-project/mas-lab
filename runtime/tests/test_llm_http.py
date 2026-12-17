@@ -21,7 +21,6 @@ from mas.runtime.reliability.classify import (
 def _fast_retry(*, max_attempts: int = 4):
     return RetryPolicy.from_mapping(
         {"max_attempts": max_attempts, "backoff_s": 0.001, "jitter": False},
-        field_name="retry",
         default=RetryPolicy.llm_default(),
     )
 

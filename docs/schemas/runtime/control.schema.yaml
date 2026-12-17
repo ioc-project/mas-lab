@@ -95,6 +95,7 @@ properties:
           same-priority order is the plugin id).
         allOf:
           - $ref: "./fragments/plugin-pipeline.schema.yaml"
+          - $ref: "./fragments/governance-binding.schema.yaml"
           - uniqueItems: true
         x-merge:
           strategy: plugin_list_ops

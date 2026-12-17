@@ -93,8 +93,9 @@ def test_spec_loop_is_validated_by_the_schema_and_the_registry() -> None:
     parse_loop("a2a-harness")
     with pytest.raises(SpecBindingError, match="not a registered agent_loop"):
         parse_loop("a2a_harnes")
-    with pytest.raises(SpecBindingError, match="unknown"):
-        parse_loop({"type": "stdio-harness", "extra": 1})
+    extra = agent()
+    extra["spec"]["loop"] = {"type": "stdio-harness", "extra": 1}
+    assert not validate_data(extra, kind="agent", strict=True, resolve_refs=False).ok
 
 
 def test_the_loop_runs_behind_the_agents_controls_and_records_boundary_events(tmp_path: Path) -> None:

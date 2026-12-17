@@ -11,7 +11,6 @@ import pytest
 from mas.ctl.compose.models import ResolvedInfra
 from mas.ctl.infra.bind import BindError, bind_flavour
 from mas.ctl.infra.identity import IdentityBindError, inline_identities, iter_uses, uses_identity
-from mas.ctl.validate.separation import check_separation
 from mas.runtime.secrets import SecretRef
 
 KEY = SecretRef(name="desk-issuer-key")
@@ -131,9 +130,20 @@ def test_a_flavour_binds_identity_through_an_llm_stack_and_a_dangling_record_is_
 @pytest.mark.parametrize("key", ["identity", "identities", "credential", "credentials"])
 def test_an_agent_or_a_mas_never_names_an_identity(kind: str, key: str) -> None:
     """Kills: an identity or a credential written in the logic, where infra owns it."""
-    problems = check_separation({"spec": {key: "x"}}, kind)
-    assert problems == [f"spec.{key} is an identity concern — declare an Identity infra row and bind it in the Flavour"]
-    assert check_separation({"spec": {key: []}}, kind) == []  # an empty value says nothing
+    from mas.ctl.validate import validate_data
+
+    spec = {"description": "d", key: "x"} if kind == "agent" else {"agency": {"agents": []}, key: "x"}
+    doc = {
+        "apiVersion": "mas/v1",
+        "kind": kind.upper() if kind == "mas" else "Agent",
+        "metadata": {"name": "n"},
+        "spec": spec,
+    }
+    result = validate_data(doc, kind=kind, strict=True, resolve_refs=False)
+    assert [i.message for i in result.issues if i.level == "error"] == [
+        f"spec.{key} is not a valid property "
+        "(an identity concern: declare an Identity infra row and bind it in the Flavour)"
+    ]
 
 
 def test_importing_the_cli_and_resolving_infra_without_identity_loads_no_identity_code() -> None:

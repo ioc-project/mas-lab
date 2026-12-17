@@ -159,13 +159,6 @@ def test_a_peer_that_sends_faster_than_the_agent_answers_waits(monkeypatch: pyte
     [
         ({"secret": "short"}, "too short"),
         ({"secret": ""}, "requires a secret"),
-        ({"auth_mode": "oauth"}, "auth_mode"),
-        ({"timeout_s": 0}, "timeout_s"),
-        ({"timeout_s": -1}, "timeout_s"),
-        ({"timeout_s": True}, "timeout_s"),
-        ({"reply_timeout_s": "soon"}, "reply_timeout_s"),
-        ({"max_message_size": 0}, "max_message_size"),
-        ({"max_message_size": 1.5}, "max_message_size"),
     ],
 )
 def test_the_service_refuses_a_bad_param_when_it_is_built(params: dict, message: str) -> None:
@@ -393,3 +386,30 @@ def test_an_error_from_the_bindings_never_carries_the_secret(monkeypatch: pytest
     assert str(raised.value) == "slim binding error"
     assert raised.value.__cause__ is None  # the original exception, which holds the secret, is not chained
     assert raised.value.__context__ is None
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"auth_mode": "oauth"},
+        {"timeout_s": 0},
+        {"timeout_s": -1},
+        {"timeout_s": True},
+        {"reply_timeout_s": "soon"},
+        {"max_message_size": 0},
+        {"max_message_size": 1.5},
+        {"swallowed": "nope"},
+        {"authorize": {}},
+    ],
+)
+def test_the_infra_schema_refuses_a_bad_slim_param(params: dict) -> None:
+    from mas.ctl.validate import validate_data
+
+    row = {
+        "layer": "slim",
+        "params": {"identity": "acme/lab/mas", "url": "http://n", "secret": {"secret": "slim"}, **params},
+    }
+    stack = {"apiVersion": "infra/v1", "kind": "Stack", "metadata": {"name": "s"}, "spec": {"layers": [row]}}
+    assert not validate_data(stack, kind="infra", resolve_refs=False).ok
+    del row["params"][next(iter(params))]
+    assert validate_data(stack, kind="infra", resolve_refs=False).ok

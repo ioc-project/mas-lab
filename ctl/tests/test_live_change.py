@@ -108,7 +108,7 @@ def test_mas_ctl_validate_checks_the_effects_of_a_library_row() -> None:
         return {
             "apiVersion": "mas/v1",
             "kind": "Library",
-            "metadata": {"name": "l"},
+            "name": "l",
             "plugins": [
                 {
                     "type": "governance",

@@ -9,10 +9,10 @@ from pathlib import Path
 import pytest
 import yaml
 from mas.ctl.validate.separation import (
-    AgentSeparationValidator,
     MASSeparationValidator,
     OverlaySeparationValidator,
 )
+from mas.ctl.validate.validator import validate_data
 
 _ROOT = Path(__file__).resolve().parents[1]
 
@@ -84,10 +84,13 @@ _CASES = _all_cases()
     ids=[str(p.relative_to(_ROOT)) for _, p, _ in _CASES],
 )
 def test_shipped_runtime_manifest_separation(validator_kind: str, path: Path, doc: dict):
-    validator = {
-        "agent": AgentSeparationValidator,
-        "mas": MASSeparationValidator,
-        "overlay": OverlaySeparationValidator,
-    }[validator_kind]
-    violations = validator.collect_violations(doc)
+    if validator_kind == "agent":
+        result = validate_data(doc, kind="agent", resolve_refs=False)
+        violations = [str(i) for i in result.issues if getattr(i, "severity", "error") == "error"]
+    else:
+        validator = {
+            "mas": MASSeparationValidator,
+            "overlay": OverlaySeparationValidator,
+        }[validator_kind]
+        violations = validator.collect_violations(doc)
     assert not violations, f"{path.relative_to(_ROOT)}: {violations}"

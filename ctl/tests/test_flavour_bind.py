@@ -261,15 +261,6 @@ def test_bind_llm_unknown_stack_is_refused() -> None:
         )
 
 
-def test_bind_llm_list_of_names_is_refused() -> None:
-    with pytest.raises(BindError, match=r"bind.llm is \{stack: NAME\}"):
-        bind_flavour(
-            ResolvedInfra(applications=_rows(), stacks={"desk-llm": []}),
-            {"bind": {"llm": ["desk-llm"]}},
-            agent_ids=_DESK,
-        )
-
-
 def test_bind_agents_llm_replaces_the_session_stack_for_that_agent() -> None:
     default = [{"layer": "retry", "for": ["llm"]}]
     own = [{"layer": "llm_cache", "for": ["llm"]}]
@@ -402,7 +393,6 @@ def test_a_one_row_chain_on_an_a2a_server_is_the_released_direct_path() -> None:
     ("bind", "rows", "message"),
     [
         ({"agent_comm": ["nowhere"]}, None, "names 'nowhere', which is no Application row"),
-        ({"agent_comm": ["desk-node"]}, _rows(**{"desk-node": {"url": "http://x"}}), "needs protocol"),
         (
             {"agent_comm": ["desk-node"], "usage": "listen"},
             _rows(**{"desk-node": {**_NODE, "usage": "connect"}}),
@@ -438,16 +428,9 @@ def test_a_one_row_chain_on_an_a2a_server_is_the_released_direct_path() -> None:
         ({"agent_comm": ["desk-a2a", "desk-node"]}, None, "the first layer must be a transport; 'a2a-rpc' needs"),
         ({"agent_comm": ["desk-node", "outage-server"]}, None, "layer 1 \\('a2a'\\) is a transport; only the first"),
         ({"agent_comm": ["outage-server", "desk-node"]}, None, "layer 1 \\('slim'\\) is a transport; only the first"),
-        ({"agent_comm": "desk-node"}, None, "list of Application row names"),
-        ({"agent_comm": ["desk-node", "desk-node"]}, None, "names a row twice"),
         ({"agents": {"ghost": {"usage": "connect"}}}, None, "bind.agents names 'ghost', which is no agent"),
-        ({"agents": {"billing": ["desk-node"]}}, None, "bind.agents.billing takes agent_comm"),
-        ({"agents": {"billing": {"agent_comm": []}}}, None, "bind.agents.billing.agent_comm is a list"),
-        ({"agents": {"billing": {"usage": "serve"}}}, None, "usage is connect, listen"),
         ({"agents": {"billing": {"usage": "connect"}}}, None, "has usage or params but no chain"),
-        ({"agent_comm": ["desk-node"], "wires": []}, None, r"bind: unknown keys \['wires'\]"),
         ({"agent_comm": ["triage"]}, _rows(triage=dict(_NODE)), "names a row that is also an agent"),
-        ({"agent_comm": ["desk-node"]}, _rows(billing={"usage": "connect"}), "named by an agent but names no protocol"),
         (
             {"agent_comm": ["desk-node"]},
             _rows(billing={"protocol": "a2a", "usage": "connect"}),
@@ -475,9 +458,27 @@ def test_a_bad_bind_is_refused(bind: dict, rows: dict | None, message: str) -> N
         _bind(bind, rows=rows)
 
 
-def test_bind_must_be_a_map() -> None:
-    with pytest.raises(BindError, match="bind must be a map"):
-        bind_flavour(ResolvedInfra(applications=_rows()), {"bind": ["desk-node"]}, agent_ids=_DESK)
+@pytest.mark.parametrize(
+    "bind",
+    [
+        ["desk-node"],
+        {"agent_comm": "desk-node"},
+        {"agent_comm": []},
+        {"agent_comm": ["desk-node", "desk-node"]},
+        {"agents": {"billing": ["desk-node"]}},
+        {"agents": {"billing": {"agent_comm": []}}},
+        {"agents": {"billing": {"usage": "serve"}}},
+        {"agents": {"billing": {"params": {"desk-node": 1}}}},
+        {"agent_comm": ["desk-node"], "wires": []},
+        {"llm": ["desk-llm"]},
+        {"tools": ["mcp-tools"]},
+    ],
+)
+def test_the_flavour_schema_refuses_a_bad_bind(bind: object) -> None:
+    from mas.ctl.validate import validate_data
+
+    flavour = {"apiVersion": "flavour/v1", "kind": "Flavour", "metadata": {"name": "f"}, "spec": {"bind": bind}}
+    assert not validate_data(flavour, kind="flavour", strict=True, resolve_refs=False).ok
 
 
 def test_a_connect_only_transport_cannot_declare_listen_and_connect_is_fine() -> None:
@@ -1588,7 +1589,6 @@ def test_planned_chains_refuses(wheres: dict, message: str) -> None:
 @pytest.mark.parametrize(
     ("row", "entries", "message"),
     [
-        ({"url": "http://127.0.0.1:1"}, {}, "names no protocol"),
         ({"protocol": "a2a"}, {}, "needs url"),
         ({"protocol": "a2a", "url": "http://127.0.0.1:1"}, {"outage": {}}, "cannot also link it"),
     ],

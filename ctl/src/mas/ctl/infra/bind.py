@@ -67,75 +67,35 @@ def refuse_retarget(before: Any, after: Any, override: Any, *, where: str, error
                 )
 
 
-def _row_names(raw: Any, where: str) -> list[str]:
-    if not isinstance(raw, list) or not raw or not all(isinstance(name, str) and name.strip() for name in raw):
-        raise BindError(f"Flavour {where} is a list of Application row names, bottom first")
-    names = [name.strip() for name in raw]
-    if len(set(names)) != len(names):
-        raise BindError(f"Flavour {where} names a row twice")
-    return names
-
-
 USAGES = ("connect", "listen")
 DEFAULT_USAGE = ["connect"]
 
 
-def _usage(raw: Any, where: str) -> list[str]:
+def _usage(raw: str | list[str]) -> list[str]:
     values = [raw] if isinstance(raw, str) else raw
-    if not isinstance(values, list) or not values or any(value not in USAGES for value in values):
-        raise BindError(f"Flavour {where}.usage is connect, listen, or [connect, listen]")
     return [usage for usage in USAGES if usage in values]
 
 
 def bound_chains(flavour_spec: dict[str, Any] | None) -> tuple[list[str], list[str], dict[str, dict[str, Any]]]:
     """The default row names of ``spec.bind.agent_comm``, the default usage, and each ``spec.bind.agents.<id>`` entry.
 
-    An entry is ``{agent_comm: [rows] | None, usage: [..] | None, params: {row: {param: value}}}``.
+    The Flavour schema checks the shape of ``bind``. An entry is
+    ``{agent_comm: [rows] | None, input: [rows] | None, usage: [..] | None, params: {row: {param: value}}}``.
     ``bind.llm`` / ``bind.tools`` and an agent's ``llm`` / ``tools`` stacks are read, and checked against the
     Stack rows, by :func:`bind_flavour`.
     """
     bind = (flavour_spec or {}).get("bind")
     if bind is None:
         return [], list(DEFAULT_USAGE), {}
-    if not isinstance(bind, dict):
-        raise BindError("Flavour bind must be a map")
-    unknown = sorted(set(bind) - {"agent_comm", "agents", "usage", "events", "llm", "tools", "sandbox", *by_name.KEYS})
-    if unknown:
-        raise BindError(f"Flavour bind: unknown keys {unknown}")
-    default = _row_names(bind["agent_comm"], "bind.agent_comm") if bind.get("agent_comm") is not None else []
-    default_usage = _usage(bind["usage"], "bind") if "usage" in bind else list(DEFAULT_USAGE)
-    agents = bind.get("agents") or {}
-    if not isinstance(agents, dict):
-        raise BindError("Flavour bind.agents is a map of agent id to {agent_comm, usage, params}")
+    default = [name.strip() for name in bind.get("agent_comm") or []]
+    default_usage = _usage(bind["usage"]) if "usage" in bind else list(DEFAULT_USAGE)
     entries: dict[str, dict[str, Any]] = {}
-    for agent_id, entry in agents.items():
-        where = f"bind.agents.{agent_id}"
-        if (
-            not isinstance(entry, dict)
-            or not entry
-            or set(entry)
-            - {
-                "agent_comm",
-                "input",
-                "usage",
-                "params",
-                "llm",
-                "tools",
-                "sandbox",
-            }
-        ):
-            raise BindError(
-                f"Flavour {where} takes agent_comm and input (lists of Application row names), "
-                "usage, params, llm, tools and sandbox"
-            )
-        params = entry.get("params") or {}
-        if not isinstance(params, dict) or not all(isinstance(value, dict) for value in params.values()):
-            raise BindError(f"Flavour {where}.params is a map of row name to {{param: value}}")
+    for agent_id, entry in (bind.get("agents") or {}).items():
         entries[str(agent_id)] = {
-            "agent_comm": _row_names(entry["agent_comm"], f"{where}.agent_comm") if "agent_comm" in entry else None,
-            "input": _row_names(entry["input"], f"{where}.input") if "input" in entry else None,
-            "usage": _usage(entry["usage"], where) if "usage" in entry else None,
-            "params": {str(row): dict(values) for row, values in params.items()},
+            "agent_comm": [name.strip() for name in entry["agent_comm"]] if "agent_comm" in entry else None,
+            "input": [name.strip() for name in entry["input"]] if "input" in entry else None,
+            "usage": _usage(entry["usage"]) if "usage" in entry else None,
+            "params": {str(row): dict(values) for row, values in (entry.get("params") or {}).items()},
         }
     return default, default_usage, entries
 
@@ -144,7 +104,7 @@ def _call_stacks(
     bind: dict[str, Any] | None, resolved: ResolvedInfra
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """``bind.llm`` / ``bind.tools`` as ``{stack: NAME}`` naming a Stack infra row."""
-    if not isinstance(bind, dict):
+    if bind is None:
         return [], []
     stacks = dict(resolved.stacks or {})
     return _optional_stack(bind, "llm", stacks, "bind.llm") or [], _optional_stack(
@@ -153,11 +113,7 @@ def _call_stacks(
 
 
 def _stack_steps(raw: Any, where: str, stacks: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
-    if not isinstance(raw, dict) or set(raw) - {"stack"}:
-        raise BindError(f"Flavour {where} is {{stack: NAME}}")
-    name = str(raw.get("stack") or "").strip()
-    if not name:
-        raise BindError(f"Flavour {where} is {{stack: NAME}}")
+    name = raw["stack"].strip()
     if name not in stacks:
         raise BindError(f"Flavour {where} names {name!r}, which is no Stack row")
     return [dict(step) for step in stacks[name]]
@@ -227,7 +183,7 @@ def _named_side_rows(
     """Row names of ``bind.events``; each name must exist as an Application row."""
     if key not in bind or bind.get(key) is None:
         return []
-    names = _row_names(bind[key], f"bind.{key}")
+    names = [name.strip() for name in bind[key]]
     for name in names:
         if name not in rows:
             raise BindError(f"Flavour bind.{key} names {name!r}, which is no Application row")
@@ -293,12 +249,9 @@ def _row_layers(name: str, rows: dict[str, Any], where: str) -> list[dict[str, A
     from mas.ctl.infra.resolve import application_endpoint_usage
 
     row = rows.get(name)
-    if not isinstance(row, dict):
+    if row is None:
         raise BindError(f"Flavour {where} names {name!r}, which is no Application row")
-    protocol = str(row.get("protocol") or "").strip()
-    if not protocol:
-        raise BindError(f"Application {name!r}: a row in {where} needs protocol, the layer it is")
-    parts = _protocol_parts(protocol, name)
+    parts = _protocol_parts(row["protocol"].strip(), name)
     try:
         capability = sorted(application_endpoint_usage(row))
     except ValueError as exc:
@@ -420,11 +373,6 @@ def _planned_chains(
 
 def _check_agent_keyed_row(agent_id: str, row: dict[str, Any], entries: dict[str, dict[str, Any]]) -> None:
     """Refuse an agent-keyed Application row (the released ``--connect`` / ``--listen`` path) that cannot be used."""
-    if not str(row.get("protocol") or row.get("kind") or "").strip():
-        raise BindError(
-            f"Application {agent_id!r} is named by an agent but names no protocol; infra rows are "
-            f"endpoints, so link the agent in the Flavour's bind.agents.{agent_id} instead"
-        )
     if not str(row.get("url") or "").strip():
         raise BindError(f"Application {agent_id!r}: an agent-keyed row needs url, where the agent is reached")
     if agent_id in entries:
@@ -507,10 +455,8 @@ def bind_flavour(
         raise BindError(str(exc)) from None
     default_names, default_usage, entries = bound_chains(flavour_spec)
     rows = dict(resolved.applications or {})
-    bind = flavour_spec.get("bind") if isinstance(flavour_spec, dict) else None
-    if isinstance(bind, dict):
-        _named_side_rows(bind, "events", rows=rows)
-    bind_map = bind if isinstance(bind, dict) else {}
+    bind_map = flavour_spec.get("bind") or {}
+    _named_side_rows(bind_map, "events", rows=rows)
     llm_steps, tool_steps = _call_stacks(bind_map, resolved)
     known = list(agent_ids) if agent_ids is not None else list(entries)
     unknown = sorted(set(entries) - set(known))
@@ -578,11 +524,11 @@ def bind_flavour(
         if missing:
             raise BindError(f"require_usage: agent {missing[0]!r} has no bind chain or agent-keyed Application row")
     stacks = dict(resolved.stacks or {})
-    bind_agents = bind_map.get("agents") if isinstance(bind_map.get("agents"), dict) else {}
+    bind_agents = bind_map.get("agents") or {}
     agent_llm: dict[str, list[dict[str, Any]]] = {}
     agent_tools: dict[str, list[dict[str, Any]]] = {}
     for agent_id in known:
-        raw_entry = bind_agents.get(agent_id) if isinstance(bind_agents.get(agent_id), dict) else {}
+        raw_entry = bind_agents.get(agent_id) or {}
         llm = _optional_stack(raw_entry, "llm", stacks, f"bind.agents.{agent_id}.llm")
         tools = _optional_stack(raw_entry, "tools", stacks, f"bind.agents.{agent_id}.tools")
         if llm is None:

@@ -4,13 +4,11 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from mas.runtime.engine.tools import CREATE_SUBAGENT_TOOL, SPAWN_SUBAGENT_NAMES, STOP_SUBAGENT_TOOL
-from mas.runtime.registry.provider_protocol import ManifestToolLoadError
 from mas.runtime.system_plugins import (
     CallContext,
     InstanceSystemPlugin,
@@ -158,29 +156,7 @@ class SubagentsPlugin(InstanceSystemPlugin):
     def __init__(self, **settings: Any) -> None:
         super().__init__()
         self.settings = dict(settings)
-        self._check_settings()
         self._state: SubagentsState | None = None
-
-    def _check_settings(self) -> None:
-        """Refuse a bad ``subagents`` setting at load, as a load error ``mas-ctl validate`` reports."""
-        group = self.settings.get("group", "subagents")
-        if not isinstance(group, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", group):
-            raise ManifestToolLoadError(f"subagents.group must be a name (letters, digits, - and _), got {group!r}")
-        if not isinstance(self.settings.get("keep", False), bool):
-            raise ManifestToolLoadError("subagents.keep must be true or false")
-        for key in ("max_depth", "max_spawns"):
-            if key not in self.settings:
-                continue
-            value = self.settings[key]
-            if value is None:
-                continue  # None is unlimited
-            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                raise ManifestToolLoadError(f"subagents.{key} must be a non-negative integer, got {value!r}")
-        templates = self.settings.get("templates", [])
-        if not isinstance(templates, list) or not all(
-            isinstance(item, dict) and str(item.get("id") or "").strip() for item in templates
-        ):
-            raise ManifestToolLoadError("subagents.templates must be a list of templates, each with an id")
 
     def make_instance(self, session: SessionContext | None) -> SpawnSubagentTool:
         return SpawnSubagentTool(keep=bool(self.settings.get("keep")))

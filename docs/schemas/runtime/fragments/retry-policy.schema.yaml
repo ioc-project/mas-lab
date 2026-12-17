@@ -8,6 +8,8 @@ description: >
   max_attempts includes the first try. Applied before ingress governance.
 type: object
 additionalProperties: false
+not:
+  required: [max_attempts, retries]
 properties:
   max_attempts:
     type: integer
@@ -39,7 +41,7 @@ properties:
       When true, transient retries run only if the call is idempotent
       (LLM HTTP always is; tools need spec.idempotent or Tool YAML idempotent).
   max_backoff_s:
-    type: number
+    type: [number, "null"]
     minimum: 0
     description: Cap on backoff_s * multiplier^attempt (jitter is applied after).
   honor_retry_after:

@@ -68,8 +68,6 @@ def test_the_scheme_gives_the_identity_and_there_is_no_shared_secret_with_it() -
     assert _service(**_did_key("k")).scheme is not None
     with pytest.raises(AgentCommError, match="not secret"):
         _service(secret="s" * 40, **_did_key("k"))
-    with pytest.raises(AgentCommError, match="unknown params"):  # who may connect is the stack's, not a row param
-        SlimService.from_params({"url": URL, "identity": "acme/lab/x", "auth_mode": "scheme", "authorize": {}})
     with pytest.raises(AgentCommError, match="unknown identity scheme"):
         _service(scheme="nope")
     with pytest.raises(AgentCommError, match="cannot be built"):
@@ -78,10 +76,6 @@ def test_the_scheme_gives_the_identity_and_there_is_no_shared_secret_with_it() -
         _service(scheme="none")
     with pytest.raises(AgentCommError, match="need auth_mode scheme"):
         SlimService(url=URL, identity="acme/lab/x", secret="s" * 40, scheme="did-key")
-    with pytest.raises(AgentCommError, match="auth_mode must be one of"):
-        SlimService(url=URL, identity="acme/lab/x", secret="s" * 40, auth_mode="mtls")
-    with pytest.raises(AgentCommError, match="unknown params"):
-        SlimService.from_params({"url": URL, "identity": "acme/lab/x", "key": "x"})
 
 
 def test_tls_files_are_files_that_go_together_and_need_https_without_dev(tmp_path: Path) -> None:

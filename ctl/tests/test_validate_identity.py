@@ -35,7 +35,6 @@ def _mas(*, name: str) -> dict:
 def test_validate_rejects_empty_agent_name() -> None:
     result = validate_data(_agent(name=""), kind="agent", strict=True, resolve_refs=False)
     assert not result.ok
-    assert any("metadata.name" in issue.message for issue in result.issues)
 
 
 def test_validate_rejects_path_agent_name() -> None:
@@ -46,7 +45,6 @@ def test_validate_rejects_path_agent_name() -> None:
         resolve_refs=False,
     )
     assert not result.ok
-    assert any("filesystem path" in issue.message for issue in result.issues)
 
 
 def test_validate_rejects_path_mas_name() -> None:
@@ -57,13 +55,16 @@ def test_validate_rejects_path_mas_name() -> None:
         resolve_refs=False,
     )
     assert not result.ok
-    assert any("filesystem path" in issue.message for issue in result.issues)
 
 
 def test_validate_accepts_declared_agent_name() -> None:
-    result = validate_data(_agent(name="qa-agent"), kind="agent", strict=True, resolve_refs=False)
-    assert not any("filesystem path" in issue.message for issue in result.issues)
-    assert not any("metadata.name is required" in issue.message for issue in result.issues)
+    assert validate_data(_agent(name="qa-agent"), kind="agent", strict=True, resolve_refs=False).ok
+
+
+def test_events_to_otel_app_name_path_is_refused() -> None:
+    step = {"type": "events_to_otel", "config": {"app_name": "/opt/agents"}}
+    issues = collect_identity_issues({"spec": {"steps": [step]}})
+    assert any("app_name" in issue.path for issue in issues)
 
 
 def test_validate_rejects_path_otel_app_name_on_overlay() -> None:
@@ -87,7 +88,6 @@ def test_validate_rejects_path_otel_app_name_on_overlay() -> None:
     }
     result = validate_data(overlay, kind="overlay", strict=True, resolve_refs=False)
     assert not result.ok
-    assert any("filesystem path" in issue.message and "app_name" in issue.path for issue in result.issues)
 
 
 def test_events_to_otel_service_name_is_not_identity() -> None:
@@ -102,8 +102,7 @@ def test_events_to_otel_service_name_is_not_identity() -> None:
                     }
                 ]
             },
-        },
-        "pipeline",
+        }
     )
     assert any("service_name is not MAS identity" in issue.message for issue in issues)
 
@@ -120,7 +119,6 @@ def test_events_to_otel_app_name_is_enough() -> None:
                     }
                 ]
             },
-        },
-        "pipeline",
+        }
     )
     assert not any("service_name is not MAS identity" in issue.message for issue in issues)
