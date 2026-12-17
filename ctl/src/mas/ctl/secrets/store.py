@@ -67,8 +67,20 @@ def build_resolver(
         from mas.runtime import hostenv
 
         return SecretResolver(EnvSecretStore(hostenv.private), ttl_s=0.0)
+    if kind == "command":
+        from mas.library.standard.plugins.secrets.command_store import CommandSecretStore
+
+        argv = secrets_block(workspace).get("argv")
+        if not isinstance(argv, list):
+            raise SecretRefError(
+                "secrets.store command needs secrets.argv, a list such as [shadictl, get-secret, --key, '{name}']"
+            )
+        try:
+            return SecretResolver(CommandSecretStore(argv), ttl_s=0.0)
+        except ValueError as exc:
+            raise SecretRefError(str(exc)) from None
     if kind != "file":
-        raise SecretRefError(f"unknown secret store {kind!r}; use file or env")
+        raise SecretRefError(f"unknown secret store {kind!r}; use file, env or command")
     from mas.library.standard.plugins.secrets.file_store import FileSecretStore
 
     if allow_loose_permissions is None:

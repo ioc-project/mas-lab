@@ -436,3 +436,25 @@ def test_a_loose_store_directory_is_a_clean_error_for_generate(tmp_path: Path) -
     ws = _generate_workspace(tmp_path, {"name": "k", "type": "ed25519-seed"})
     with pytest.raises(SecretRefError, match="cannot write"):
         ctl_store.build_resolver(directory=store, store="file", workspace=ws)
+
+
+def _workspace(**secrets: object) -> types.SimpleNamespace:
+    return types.SimpleNamespace(root=Path.cwd(), _data={"secrets": dict(secrets)})
+
+
+def test_the_command_store_is_built_from_secrets_argv(tmp_path: Path) -> None:
+    script = tmp_path / "get.py"
+    script.write_text("import sys\nsys.stdout.write('v-' + sys.argv[1])\n")
+    resolver = ctl_store.build_resolver(
+        store="command", workspace=_workspace(argv=[sys.executable, str(script), "{name}"])
+    )
+    assert resolver.reveal(SecretRef("agent-key")) == "v-agent-key"
+
+
+def test_the_command_store_needs_a_usable_argv() -> None:
+    with pytest.raises(SecretRefError, match="needs secrets.argv"):
+        ctl_store.build_resolver(store="command", workspace=_workspace())
+    with pytest.raises(SecretRefError, match=r"must hold \{name\}"):
+        ctl_store.build_resolver(store="command", workspace=_workspace(argv=["cat"]))
+    with pytest.raises(SecretRefError, match="unknown secret store"):
+        ctl_store.build_resolver(store="vault", workspace=_workspace())

@@ -1145,6 +1145,13 @@ plugins:
     shortcuts:
       - file
   - type: secret_store
+    name: command
+    urn: mas.secret_store.command
+    module: mas.library.standard.plugins.secrets.command_store
+    class: CommandSecretStore
+    shortcuts:
+      - command
+  - type: secret_store
     name: env
     urn: mas.secret_store.env
     module: mas.library.standard.plugins.secrets.env_store

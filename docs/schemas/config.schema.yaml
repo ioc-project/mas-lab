@@ -182,8 +182,15 @@ properties:
         description: File store directory, relative to the workspace root. Default `.mas/secrets`.
       store:
         type: string
-        enum: [file, env]
+        enum: [file, env, command]
         description: The secret store plugin; `--secret-store` overrides.
+      argv:
+        type: array
+        minItems: 1
+        items: {type: string, minLength: 1}
+        description: >-
+          For `store: command`: the program and arguments that print a secret. No shell. `{name}` (required) and
+          `{key}` are replaced by the secret's name and key.
       allow_loose_permissions:
         type: boolean
         description: Turn off the owner and mode checks of the file store (not the symlink, file and size checks).
