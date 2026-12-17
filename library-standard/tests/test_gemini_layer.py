@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 import pytest
 from mas.library.standard.plugins.llm.gemini import GeminiLLMProvider
-from mas.runtime.engine.infra_pipeline import _PROVIDER_CALL
+from mas.runtime.engine.infra_pipeline import PROVIDER_CALL
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 
 _OK = {
@@ -204,11 +204,11 @@ def test_invoke_needs_a_chat_in_flight(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(RuntimeError, match="in flight"):
         asyncio.run(provider.ainvoke(SimpleNamespace(correlation_id=1)))
     payload = {"model": "m", "messages": [{"role": "user", "content": "q"}]}
-    token = _PROVIDER_CALL.set(payload)
+    token = PROVIDER_CALL.set(payload)
     try:
         assert asyncio.run(provider.ainvoke(SimpleNamespace(correlation_id=2))).text
     finally:
-        _PROVIDER_CALL.reset(token)
+        PROVIDER_CALL.reset(token)
 
 
 def test_tool_choice_none(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -34,6 +34,14 @@ class A2AAgentComm(LinkIdentity, AgentCommContract):
     raise rather than going out as an ordinary task.
     """
 
+    @classmethod
+    def row_issue(cls, row: dict[str, Any]) -> str | None:
+        """Why an Application row cannot be used here (it asks for the gRPC transport and the extra is missing)."""
+        from library_ioa.plugins.a2a.grpc_extra import a2a_grpc_needed_message, a2a_row_grpc_reason, grpc_is_importable
+
+        reason = a2a_row_grpc_reason(row)
+        return None if reason is None or grpc_is_importable() else a2a_grpc_needed_message(reason)
+
     HONOURED_SEND_INTENTS = frozenset({"task"})
     # One peer at a time, by name: A2A has no groups, no broadcast and no delivery guarantee beyond the request.
     CAPABILITIES: ClassVar[dict[str, bool]] = capability_set(unicast=True)

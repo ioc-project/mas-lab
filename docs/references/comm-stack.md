@@ -291,6 +291,10 @@ and no `ChainMember`.
 `close()` is safe to call twice. Agents on one handle share a `fabric_id`,
 so a send between two of them leaves on the caller's own link.
 
+## Order and what a layer needs
+
+Priority orders the layers of a stack. A layer can also declare, on its library row, `provides`, `requires_below` (strict: a stack whose chain does not meet it is refused when `mas-ctl` binds it and when the stack is built) and `recommends_below` (never refuses: one advice line in the `mas-ctl compile` header). A layer that declares nothing is accepted.
+
 ## Capabilities
 
 A link plugin class declares flags once (`CAPABILITIES`). A plugin that

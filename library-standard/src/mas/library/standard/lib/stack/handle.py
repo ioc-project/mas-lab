@@ -96,6 +96,34 @@ def _order_by_priority(layers: list[dict[str, Any]], classes: list[type]) -> tup
     return [layers[0], *[pair[0] for pair in rest]], [classes[0], *[pair[1] for pair in rest]]
 
 
+def _require_order(layers: list[dict[str, Any]]) -> None:
+    """Refuse a stack where a layer's ``requires_below`` is not provided under it (``layers`` is bottom first)."""
+    from mas.runtime.layers.compose import LayerOrderError, require_order
+
+    try:
+        require_order(list(reversed(layers)))
+    except LayerOrderError as exc:
+        raise StackError(str(exc)) from None
+
+
+def check_order(layers: Sequence[Mapping[str, Any]], classes: Sequence[type]) -> None:
+    """Raise ``StackError`` when the chain, once ordered by priority, leaves a layer's ``requires_below`` unmet.
+
+    ``layers`` is bottom first and carries ``type`` (and ``priority``). ctl calls it when it binds a chain, so the
+    refusal comes at compile time; ``StackHandle`` calls the same check when it builds the stack.
+    """
+    ordered, _ = _order_by_priority([dict(layer) for layer in layers], list(classes))
+    _require_order(ordered)
+
+
+def advise(layers: Sequence[Mapping[str, Any]], classes: Sequence[type]) -> list[str]:
+    """Advice lines for the recommended capabilities the chain lacks (same input as :func:`check_order`)."""
+    from mas.runtime.layers.compose import recommendations
+
+    ordered, _ = _order_by_priority([dict(layer) for layer in layers], list(classes))
+    return recommendations(list(reversed(ordered)))
+
+
 def is_transport(cls: type) -> bool:
     """True when ``cls`` can sit at the bottom: it sends without a layer below."""
     from mas.library.standard.plugins.agentcomm.layer import BoundLayer
@@ -216,6 +244,7 @@ class StackHandle:
         self._registry = registry
         self._classes = layer_classes(self.layers, registry)
         self.layers, self._classes = _order_by_priority(self.layers, self._classes)
+        _require_order(self.layers)
         self._run_turn = run_turn
         self._inbox_of = inbox_of
         self._session_id = str(session_id or "")

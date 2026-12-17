@@ -23,7 +23,7 @@ OTEL_SINK_NAMES: tuple[str, ...] = ("otel", "mas.observability.otel")
 
 _CAPTURE_KEYS = frozenset({"enabled", "hooks", "internals", "sdk_spans", "propagate_metadata"})
 _PROJECTION_KEYS = frozenset({"projection", "otel_projection", "aliases"})
-_PROTOCOL_KEYS = _CAPTURE_KEYS | _PROJECTION_KEYS
+PROTOCOL_KEYS = _CAPTURE_KEYS | _PROJECTION_KEYS
 
 
 def _as_bool(value: Any, default: bool) -> bool:
@@ -98,7 +98,7 @@ class ProtocolTransportConfig:
         seed = base or cls()
         if not raw:
             return seed
-        allowed = keys if keys is not None else _PROTOCOL_KEYS
+        allowed = keys if keys is not None else PROTOCOL_KEYS
         unknown = set(raw) - allowed
         if unknown:
             raise ValueError(f"unknown transport attributes {sorted(unknown)}")

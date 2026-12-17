@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 from mas.library.standard.plugins.layers.structured import StructuredLayer
 from mas.library.standard.plugins.llm.structured import apply_structured_result, json_schema_format, schema_from_format
-from mas.runtime.engine.infra_pipeline import _PROVIDER_CALL, _provider_result_return
+from mas.runtime.engine.infra_pipeline import PROVIDER_CALL, provider_result_return
 from mas.runtime.reliability.classes import ClassifiedFailure
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn
@@ -24,10 +24,10 @@ class _Inner:
         self.seen: dict | None = None
 
     def invoke(self, io: InvokeEngineIo) -> EngineIoReturn:
-        payload = _PROVIDER_CALL.get()
+        payload = PROVIDER_CALL.get()
         self.seen = dict(payload) if isinstance(payload, dict) else None
         result = {"role": "assistant", "content": self.content}
-        return _provider_result_return(io, payload, result)
+        return provider_result_return(io, payload, result)
 
     async def ainvoke(self, io: InvokeEngineIo) -> EngineIoReturn:
         return self.invoke(io)
@@ -90,7 +90,7 @@ def test_wrap_injects_response_format_and_returns_parsed() -> None:
     inner = _Inner()
     layer = StructuredLayer.wrap(inner, {"schema": _SCHEMA, "name": "score"})
     payload = {"model": "m", "messages": [{"role": "user", "content": "q"}]}
-    token = _PROVIDER_CALL.set(payload)
+    token = PROVIDER_CALL.set(payload)
     try:
         ret = asyncio.run(layer.ainvoke(_io()))
         assert payload["response_format"]["json_schema"]["name"] == "score"
@@ -100,45 +100,45 @@ def test_wrap_injects_response_format_and_returns_parsed() -> None:
         ret = asyncio.run(layer.ainvoke(_io()))
         assert payload["_result"]["parsed"] == {"n": 1}
     finally:
-        _PROVIDER_CALL.reset(token)
+        PROVIDER_CALL.reset(token)
 
 
 def test_wrap_is_noop_without_schema() -> None:
     inner = _Inner("plain")
     layer = StructuredLayer.wrap(inner, {})
     payload = {"model": "m", "messages": []}
-    token = _PROVIDER_CALL.set(payload)
+    token = PROVIDER_CALL.set(payload)
     try:
         ret = asyncio.run(layer.ainvoke(_io()))
         assert payload["_result"]["content"] == "plain"
         assert "parsed" not in payload["_result"]
         assert ret.finish_reason == ""
     finally:
-        _PROVIDER_CALL.reset(token)
+        PROVIDER_CALL.reset(token)
 
 
 def test_wrap_leaves_a_tool_call_turn() -> None:
     class _Tools(_Inner):
         def invoke(self, io: InvokeEngineIo) -> EngineIoReturn:
-            payload = _PROVIDER_CALL.get()
+            payload = PROVIDER_CALL.get()
             result = {
                 "role": "assistant",
                 "content": None,
                 "finish_reason": "tool_calls",
                 "tool_calls": [{"id": "t1", "type": "function", "function": {"name": "echo", "arguments": "{}"}}],
             }
-            return _provider_result_return(io, payload, result)
+            return provider_result_return(io, payload, result)
 
     layer = StructuredLayer.wrap(_Tools(), {"schema": _SCHEMA})
     payload = {"model": "m", "messages": [{"role": "user", "content": "q"}]}
-    token = _PROVIDER_CALL.set(payload)
+    token = PROVIDER_CALL.set(payload)
     try:
         ret = asyncio.run(layer.ainvoke(_io()))
         assert "parsed" not in payload["_result"]
         assert payload["_result"]["tool_calls"][0]["id"] == "t1"
         assert ret.finish_reason == "tool_calls"
     finally:
-        _PROVIDER_CALL.reset(token)
+        PROVIDER_CALL.reset(token)
 
 
 def test_wrap_skips_non_llm_ops() -> None:

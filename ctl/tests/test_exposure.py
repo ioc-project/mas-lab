@@ -162,7 +162,10 @@ def test_start_materialized_exposures_serves_entry_and_local_deploy_peers() -> N
         handles.append(handle)
         return exposure
 
-    with patch("mas.runtime.registry.get_registry", return_value=SimpleNamespace(create=_create)):
+    with patch(
+        "mas.runtime.registry.get_registry",
+        return_value=SimpleNamespace(entries_named=lambda *a, **k: [], create=_create),
+    ):
         with patch("mas.ctl.session.exposure._wait_listening"):
             started = start_materialized_exposures(
                 materialized,
@@ -187,7 +190,10 @@ def test_start_hosted_exposures_is_the_chat_path() -> None:
     exposure.serve_background.return_value = handle
     endpoint = {"protocol": "a2a", "usage": "deploy", "url": "http://127.0.0.1:9001"}
 
-    with patch("mas.runtime.registry.get_registry", return_value=SimpleNamespace(create=lambda *a, **k: exposure)):
+    with patch(
+        "mas.runtime.registry.get_registry",
+        return_value=SimpleNamespace(entries_named=lambda *a, **k: [], create=lambda *a, **k: exposure),
+    ):
         with patch("mas.ctl.session.exposure._wait_listening"):
             started = start_hosted_exposures(
                 {"solo": instance},
@@ -206,7 +212,10 @@ def test_expose_agent_blocking_is_the_serve_path() -> None:
     exposure = MagicMock()
     endpoint = {"protocol": "a2a", "usage": "deploy", "url": "http://127.0.0.1:9005"}
 
-    with patch("mas.runtime.registry.get_registry", return_value=SimpleNamespace(create=lambda *a, **k: exposure)):
+    with patch(
+        "mas.runtime.registry.get_registry",
+        return_value=SimpleNamespace(entries_named=lambda *a, **k: [], create=lambda *a, **k: exposure),
+    ):
         assert (
             expose_agent(
                 instance,
@@ -231,8 +240,11 @@ def test_expose_agent_maps_a2a_plus_grpc_to_the_a2a_plugin() -> None:
         bindings.append(dict(binding or {}))
         return exposure
 
-    with patch("mas.runtime.registry.get_registry", return_value=SimpleNamespace(create=_create)):
-        with patch("library_ioa.plugins.a2a.grpc_extra.require_a2a_grpc"):
+    with patch(
+        "mas.runtime.registry.get_registry",
+        return_value=SimpleNamespace(entries_named=lambda *a, **k: [], create=_create),
+    ):
+        with patch("mas.ctl.infra.row_issue.row_issue", return_value=None):
             assert (
                 expose_agent(
                     instance,
@@ -248,7 +260,7 @@ def test_expose_agent_maps_a2a_plus_grpc_to_the_a2a_plugin() -> None:
                 is None
             )
 
-    assert bindings == [{"type": "a2a"}]
+    assert bindings == [{"type": "a2a+grpc"}]
     exposure.serve_blocking.assert_called_once()
 
 
@@ -261,7 +273,10 @@ def test_start_hosted_exposures_closes_on_listen_failure() -> None:
     exposure.serve_background.return_value = handle
     endpoint = {"protocol": "a2a", "usage": "deploy", "url": "http://127.0.0.1:9001"}
 
-    with patch("mas.runtime.registry.get_registry", return_value=SimpleNamespace(create=lambda *a, **k: exposure)):
+    with patch(
+        "mas.runtime.registry.get_registry",
+        return_value=SimpleNamespace(entries_named=lambda *a, **k: [], create=lambda *a, **k: exposure),
+    ):
         with patch("mas.ctl.session.exposure._wait_listening", side_effect=RuntimeError("bind failed")):
             with pytest.raises(RuntimeError, match="bind failed"):
                 start_hosted_exposures(

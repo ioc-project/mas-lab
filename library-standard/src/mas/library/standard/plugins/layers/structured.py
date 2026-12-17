@@ -15,7 +15,7 @@ from mas.runtime.schema.ingress import EngineIoReturn
 
 
 class StructuredLayer(LayerLifecycle):
-    """Opt-in wrap: inject ``response_format`` and validate the completion through ``_provider_result_return``."""
+    """Opt-in wrap: inject ``response_format`` and validate the completion through ``provider_result_return``."""
 
     per = "destination"
     call_kinds = ("llm",)
@@ -52,9 +52,9 @@ class StructuredLayer(LayerLifecycle):
 
 
 def _inject(schema: dict[str, Any] | None, name: str) -> dict[str, Any] | None:
-    from mas.runtime.engine.infra_pipeline import _PROVIDER_CALL
+    from mas.runtime.engine.infra_pipeline import PROVIDER_CALL
 
-    payload = _PROVIDER_CALL.get()
+    payload = PROVIDER_CALL.get()
     if not isinstance(payload, dict):
         return None
     fmt = payload.get("response_format")
@@ -68,7 +68,7 @@ def _inject(schema: dict[str, Any] | None, name: str) -> dict[str, Any] | None:
 def _validate(
     io: InvokeEngineIo, payload: dict[str, Any] | None, schema: dict[str, Any] | None, ret: EngineIoReturn
 ) -> EngineIoReturn:
-    from mas.runtime.engine.infra_pipeline import _provider_result_return
+    from mas.runtime.engine.infra_pipeline import provider_result_return
 
     if not isinstance(payload, dict):
         return ret
@@ -77,4 +77,4 @@ def _validate(
     if not resolved or not isinstance(result, dict):
         return ret
     payload["_result"] = apply_structured_result(result, resolved)
-    return _provider_result_return(io, payload, payload["_result"])
+    return provider_result_return(io, payload, payload["_result"])

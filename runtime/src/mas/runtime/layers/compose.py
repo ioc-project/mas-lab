@@ -181,6 +181,84 @@ def layer_priority(spec: dict[str, Any] | None) -> int:
     return declared if isinstance(declared, int) and not isinstance(declared, bool) else 0
 
 
+def _names(value: Any) -> tuple[str, ...]:
+    """A declared list of capability names (a class tuple or a library row list) as a tuple of strings."""
+    return tuple(str(v) for v in value) if isinstance(value, (list, tuple)) else ()
+
+
+def layer_provides(spec: dict[str, Any] | None) -> tuple[str, ...]:
+    """Capabilities the layer gives to the layers above it (class ``provides``, else the row's ``provides``)."""
+    return _names(_declared(layer_id(spec), "provides", lambda c: c.provides))
+
+
+def layer_requires_below(spec: dict[str, Any] | None) -> tuple[str, ...]:
+    """Capabilities the layer needs from a layer below it (class ``requires_below``, else the row's)."""
+    return _names(_declared(layer_id(spec), "requires_below", lambda c: c.requires_below))
+
+
+def layer_recommends_below(spec: dict[str, Any] | None) -> tuple[str, ...]:
+    """Capabilities the layer works better with below it (class ``recommends_below``, else the row's)."""
+    return _names(_declared(layer_id(spec), "recommends_below", lambda c: c.recommends_below))
+
+
+def _why(spec: dict[str, Any] | None) -> str:
+    return str(_declared(layer_id(spec), "why", lambda c: c.why) or "").strip()
+
+
+class LayerOrderError(ValueError):
+    """A layer sits where a capability it needs is not below it. Names the layer and the capability."""
+
+
+def require_order(outer_first: list[dict[str, Any]] | None) -> None:
+    """Raise :class:`LayerOrderError` when a layer's ``requires_below`` is not provided by a layer under it.
+
+    ``outer_first`` is the chain as it will wrap a call, outermost first. Priorities decide the order; this says what
+    that order must satisfy, so a wrong priority or a missing layer fails when the chain is built, not as a
+    silent wrong call.
+    """
+    steps = list(outer_first or [])
+    for index, spec in enumerate(steps):
+        below = {name for inner in steps[index + 1 :] for name in layer_provides(inner)}
+        for need in layer_requires_below(spec):
+            if need not in below:
+                raise LayerOrderError(_missing_message(layer_id(spec), need, [layer_id(s) for s in steps], _why(spec)))
+
+
+def recommendations(outer_first: list[dict[str, Any]] | None) -> list[str]:
+    """One advice line for each recommended capability no layer below provides. Never raises; the chain still binds."""
+    steps = list(outer_first or [])
+    out: list[str] = []
+    for index, spec in enumerate(steps):
+        below = {name for inner in steps[index + 1 :] for name in layer_provides(inner)}
+        for want in layer_recommends_below(spec):
+            if want not in below:
+                makers = sorted({n for n, v in layers_declaring("provides") if want in _names(v)})
+                why = _why(spec)
+                out.append(
+                    f"layer {layer_id(spec)!r} works without a layer that provides {want!r}"
+                    + (f" ({why})" if why else "")
+                    + "; add one below it"
+                    + (f", for example {makers[0]!r}" if makers else "")
+                )
+    return out
+
+
+def _missing_message(layer: str, need: str, chain: list[str], why: str = "") -> str:
+    """One plain line: the layer, what it needs, what provides it today, and the fix."""
+    makers = sorted({name for name, value in layers_declaring("provides") if need in _names(value)})
+    if makers:
+        fix = f"add one below {layer!r} (for example {makers[0]!r}), or remove {layer!r}"
+        have = f"installed layers that provide it: {', '.join(makers)}"
+    else:
+        fix = f"install a library whose layer provides {need!r}, or remove {layer!r}"
+        have = "no installed layer provides it"
+    return (
+        f"layer {layer!r} needs a layer that provides {need!r} below it{f' ({why})' if why else ''}; "
+        f"the chain, outermost first, is "
+        f"{chain}; {have}; fix: {fix}"
+    )
+
+
 def step_id(spec: dict[str, Any] | None) -> str:
     """Name of a pipeline step, so an overlay or an experiment can address it: ``id``, else ``<layer>-<for>``."""
     raw = spec or {}
@@ -374,7 +452,9 @@ def wrap_call_stack(body: Any, pipeline: list[dict[str, Any]]) -> Any:
         steps.append(step)
     if not steps:
         return body
-    for spec in reversed(order_steps(steps)):
+    ordered = order_steps(steps)
+    require_order(ordered)
+    for spec in reversed(ordered):
         wrapped = apply_layer(wrapped, spec)
     engine = BidirectionalPipelineEngine(inner=wrapped, pipeline_steps=list(steps))
     call_start(engine)

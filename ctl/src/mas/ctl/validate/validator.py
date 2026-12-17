@@ -451,6 +451,7 @@ def validate_data(
 
     if resolved_kind == "library":
         from mas.ctl.session.live_change import manifest_findings, undeclared_finding
+        from mas.ctl.validate.layer_declarations import layer_findings
 
         for index, row in enumerate(data.get("plugins") or []):
             if isinstance(row, dict):  # the check a plugin's manifest gets when it is attached
@@ -459,19 +460,19 @@ def validate_data(
                     result.issues.append(ValidationIssue("error", msg, path=f"plugins[{index}].attributes.effects"))
                 if (note := undeclared_finding(row)) is not None:
                     result.issues.append(ValidationIssue("warning", note, path=f"plugins[{index}].attributes.effects"))
+                for level, msg in layer_findings(row, [r for r in data["plugins"] if isinstance(r, dict)]):
+                    result.issues.append(ValidationIssue(level, msg, path=f"plugins[{index}].attributes"))
 
     if resolved_kind == "infra":
         from mas.ctl.validate.deprecations import collect_endpoint_usage_deprecation
 
         for path, msg in collect_endpoint_usage_deprecation(data):
             result.issues.append(ValidationIssue("warning", msg, path=path))
-        try:
-            from library_ioa.plugins.a2a.grpc_extra import collect_a2a_grpc_issues
-        except ImportError:
-            collect_a2a_grpc_issues = None
-        if collect_a2a_grpc_issues is not None:
-            for path, msg in collect_a2a_grpc_issues(data):
-                result.issues.append(ValidationIssue("error", msg, path=path))
+        from mas.ctl.infra.row_issue import endpoint_rows, row_issue
+
+        for path, row in endpoint_rows(data):
+            if (issue := row_issue(row)) is not None:
+                result.issues.append(ValidationIssue("error", f"{path}: {issue}", path=path))
         if data.get("kind") == "Authorization":
             from mas.ctl.infra.authorization import document_problems
 

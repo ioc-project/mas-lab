@@ -331,13 +331,13 @@ class HttpLlmProtocol(LayerLifecycle):
         )
 
     async def ainvoke(self, io: Any) -> Any:
-        from mas.runtime.engine.infra_pipeline import _PROVIDER_CALL, _provider_result_return
+        from mas.runtime.engine.infra_pipeline import PROVIDER_CALL, provider_result_return
 
-        payload = _PROVIDER_CALL.get()
+        payload = PROVIDER_CALL.get()
         if not isinstance(payload, dict):
             raise RuntimeError(f"{self.kind or 'llm'} layer invoked without a chat_completion in flight")
         call = {key: value for key, value in payload.items() if key != "_result"}
-        return _provider_result_return(io, payload, await self.achat_completion(**call))
+        return provider_result_return(io, payload, await self.achat_completion(**call))
 
     def _auth_header(self) -> tuple[str, str]:
         """``(header name, value prefix)`` the key travels in."""

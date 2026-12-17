@@ -115,3 +115,26 @@ def test_collect_metrics_dataset_problems_skip_enrichment(tmp_path) -> None:
     bad = tmp_path / "bad.yaml"
     bad.write_text(":\n  - [unclosed", encoding="utf-8")
     assert cm._load_dataset_lookup({"path": "bad.yaml"}, config_path=anchor.config_path) == {}
+
+
+def test_a_named_store_that_is_not_in_the_infra_manifest_is_refused(monkeypatch) -> None:
+    from mas.lab import connections
+
+    monkeypatch.setattr(connections, "load_infra_store", lambda store_id: None)
+    with pytest.raises(ValueError, match="store 'nope' not found"):
+        ser._load_named_store("s", "nope")
+    spec = DatastoreSpec(name="x", type="sqlite", path="x.db")
+    monkeypatch.setattr(connections, "load_infra_store", lambda store_id: spec)
+    assert ser._load_named_store("s", "x") is spec
+
+
+def test_collect_metrics_resolves_a_dataset_by_name_and_skips_when_it_cannot(monkeypatch, tmp_path) -> None:
+    from mas.lab.benchmark import experiment
+
+    def refuse(base, name, locator=None):
+        raise FileNotFoundError(name)
+
+    monkeypatch.setattr(experiment, "resolve_dataset_by_name", refuse)
+    assert cm._load_dataset_lookup({"name": "ds"}, config_path=tmp_path / "exp.yaml") == {}
+    monkeypatch.setattr(experiment, "resolve_dataset_by_name", lambda base, name, locator=None: tmp_path / "gone.yaml")
+    assert cm._load_dataset_lookup({"name": "ds"}, config_path=tmp_path / "exp.yaml") == {}

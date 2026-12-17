@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from mas.lab.benchmark.experiment import _resolve_dataset_by_name, _resolve_dataset_from_package
+from mas.lab.benchmark.experiment import _resolve_dataset_from_package, resolve_dataset_by_name
 
 
 def _make_dataset_manifest(tmpdir: Path, filename: str, name: str, items: list) -> Path:
@@ -39,7 +39,7 @@ def test_resolve_dataset_by_name_in_datasets_folder():
             "trip-planner-queries",
             [{"id": "q1", "prompt": "Plan a trip"}],
         )
-        resolved = _resolve_dataset_by_name(base, "trip-planner-queries")
+        resolved = resolve_dataset_by_name(base, "trip-planner-queries")
         assert resolved == base / "datasets" / "trip-queries.yaml"
 
 
@@ -60,7 +60,7 @@ def test_resolve_dataset_by_name_walks_up_past_nested_lab_config():
         nested = lab / "02-bit-exactness"
         nested.mkdir()
         (nested / "lab-config.yaml").write_text("lab:\n  name: nested\n")
-        resolved = _resolve_dataset_by_name(nested, "trip-planner-queries")
+        resolved = resolve_dataset_by_name(nested, "trip-planner-queries")
         assert resolved == expected
 
 
@@ -76,7 +76,7 @@ def test_resolve_dataset_by_name_root_fallback():
             "spec": {"items": [{"id": "1", "prompt": "Q"}]},
         }
         path.write_text(yaml.dump(manifest))
-        resolved = _resolve_dataset_by_name(base, "my-eval")
+        resolved = resolve_dataset_by_name(base, "my-eval")
         assert resolved == path
 
 
@@ -88,7 +88,7 @@ def test_resolve_dataset_by_name_stem_fallback():
         datasets_dir.mkdir()
         path = datasets_dir / "my-eval.yaml"
         path.write_text(yaml.dump({"items": [{"id": "1", "prompt": "Q"}]}))
-        resolved = _resolve_dataset_by_name(base, "my-eval")
+        resolved = resolve_dataset_by_name(base, "my-eval")
         assert resolved == path
 
 
@@ -96,7 +96,7 @@ def test_resolve_dataset_not_found_raises():
     """FileNotFoundError is raised when no match is found."""
     with tempfile.TemporaryDirectory() as tmp:
         with pytest.raises(FileNotFoundError, match="no-such-dataset"):
-            _resolve_dataset_by_name(Path(tmp), "no-such-dataset")
+            resolve_dataset_by_name(Path(tmp), "no-such-dataset")
 
 
 def test_resolve_dataset_multiple_manifests_correct_one():
@@ -107,9 +107,9 @@ def test_resolve_dataset_multiple_manifests_correct_one():
         _make_dataset_manifest(base, "b.yaml", "dataset-beta", [{"id": "b1", "prompt": "PB"}])
         _make_dataset_manifest(base, "c.yaml", "dataset-gamma", [{"id": "c1", "prompt": "PC"}])
 
-        assert _resolve_dataset_by_name(base, "dataset-alpha") == base / "datasets" / "a.yaml"
-        assert _resolve_dataset_by_name(base, "dataset-beta") == base / "datasets" / "b.yaml"
-        assert _resolve_dataset_by_name(base, "dataset-gamma") == base / "datasets" / "c.yaml"
+        assert resolve_dataset_by_name(base, "dataset-alpha") == base / "datasets" / "a.yaml"
+        assert resolve_dataset_by_name(base, "dataset-beta") == base / "datasets" / "b.yaml"
+        assert resolve_dataset_by_name(base, "dataset-gamma") == base / "datasets" / "c.yaml"
 
 
 def test_resolve_dataset_explicit_local_locator():
@@ -117,7 +117,7 @@ def test_resolve_dataset_explicit_local_locator():
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         _make_dataset_manifest(base, "q.yaml", "my-queries", [{"id": "1", "prompt": "Q"}])
-        assert _resolve_dataset_by_name(base, "my-queries", locator="local") == _resolve_dataset_by_name(
+        assert resolve_dataset_by_name(base, "my-queries", locator="local") == resolve_dataset_by_name(
             base, "my-queries"
         )
 
@@ -135,7 +135,7 @@ def test_resolve_dataset_from_package_via_syspath(tmp_path):
     sys.path.insert(0, str(tmp_path))
     try:
         # With locator="my_lib", the resolver finds the dataset in my_lib/datasets/
-        resolved = _resolve_dataset_by_name(Path("/nonexistent"), "shared-queries", locator="my_lib")
+        resolved = resolve_dataset_by_name(Path("/nonexistent"), "shared-queries", locator="my_lib")
         assert resolved == lib_root / "datasets" / "shared.yaml"
     finally:
         sys.path.remove(str(tmp_path))
@@ -159,7 +159,7 @@ def test_resolve_dataset_package_locator_preferred_over_local(tmp_path):
 
     sys.path.insert(0, str(tmp_path))
     try:
-        resolved = _resolve_dataset_by_name(lab_base, "common-queries", locator="my_lib2")
+        resolved = resolve_dataset_by_name(lab_base, "common-queries", locator="my_lib2")
         # Should find the library version, not the local one
         assert resolved == lib_root / "datasets" / "shared.yaml"
     finally:

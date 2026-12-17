@@ -155,6 +155,14 @@ class UnknownKind(Pass):
     call_kinds = ("llm", "gpu")
 
 
+class NeedsNotAName(Pass):
+    requires_below = ("identity", 3)
+
+
+class RecommendsNotAList(Pass):
+    recommends_below = "identity"
+
+
 class StopsOnce(Pass):
     def stop(self):
         assert not self.stopped, "stopped twice"
@@ -361,6 +369,8 @@ NOT_HERE = dict.fromkeys(("CL-09", "CL-10", "CL-11", "CL-12"), "skip")
 MUTANTS = [
     (SidewaysPer, "CL-01"),
     (UnknownKind, "CL-01"),
+    (NeedsNotAName, "CL-01"),
+    (RecommendsNotAList, "CL-01"),
     (StopsOnce, "CL-02"),
     (FlagsNotBool, "CL-02"),
     (TouchesEverything, "CL-03"),

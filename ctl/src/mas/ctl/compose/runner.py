@@ -180,12 +180,11 @@ def compose_run(req: ComposeRequest) -> ComposeResult:
         rows += [(f"tool_servers[{k}]", v) for k, v in resolved.tool_server_registry.items()]
         for _path, msg in collect_endpoint_usage_deprecation(rows=rows):
             print(f"warning: {msg}", file=sys.stderr)
-        try:
-            from library_ioa.plugins.a2a.grpc_extra import require_a2a_grpc_rows
-        except ImportError:
-            require_a2a_grpc_rows = None
-        if require_a2a_grpc_rows is not None:
-            require_a2a_grpc_rows(rows)
+        from mas.ctl.infra.row_issue import row_issue
+
+        for _path, row in rows:
+            if (issue := row_issue(row)) is not None:
+                raise RuntimeError(issue)
 
     if req.deployment_path:
         if req.validate and validation_enabled():

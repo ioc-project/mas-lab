@@ -8,10 +8,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from mas.ctl.workspace.config import WorkspaceConfig, _find_workspace_file
+from mas.ctl.workspace.config import WorkspaceConfig
 from mas.runtime import hostenv
 from mas.runtime.constants import WORKSPACE_CONFIG_FILENAME
-from mas.runtime.workspace_config import find_project_root
+from mas.runtime.workspace_config import find_project_root, find_workspace_file
 
 _CONFIG_FILE = WORKSPACE_CONFIG_FILENAME
 
@@ -31,7 +31,7 @@ def workspace_resolve_path(ws: WorkspaceConfig, tool: str, key: str) -> Path | N
     return (Path(root) / p).resolve()
 
 
-_find_config = _find_workspace_file
+_find_config = find_workspace_file
 
 
 def find_workspace_root(start: Path | None = None) -> Path | None:
@@ -62,5 +62,5 @@ __all__ = [
     "workspace_get",
     "workspace_resolve_path",
     "_find_config",
-    "_find_workspace_file",
+    "find_workspace_file",
 ]

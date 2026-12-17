@@ -33,7 +33,7 @@ def server() -> Iterator[FakeOpenAI]:
 def store(monkeypatch, server) -> Iterator[MemorySecretStore]:
     monkeypatch.setattr(runner, "_service", None)
     monkeypatch.setattr(runner, "_jury", None)
-    monkeypatch.setattr(runner, "_resolve_infra", lambda model=None: (server.url, {"secret": "judge"}, "judge-model"))
+    monkeypatch.setattr(runner, "resolve_infra", lambda model=None: (server.url, {"secret": "judge"}, "judge-model"))
     monkeypatch.setattr(runner, "_resolve_infra_proxy", lambda: (None, None, {}))
     monkeypatch.setattr(runner, "_resolve_infra_generation", lambda: {})
     held = MemorySecretStore({"judge": {"value": CANARY}})

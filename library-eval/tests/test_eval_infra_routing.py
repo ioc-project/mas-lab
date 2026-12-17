@@ -10,10 +10,10 @@ from types import SimpleNamespace
 import pytest
 from mas.library.eval.mce.runner import (
     _pipeline_for_routed_model,
-    _resolve_infra,
     _resolve_infra_generation,
     _resolve_infra_proxy,
     install_openai_llm_service,
+    resolve_infra,
 )
 
 
@@ -41,7 +41,7 @@ def test_resolve_infra_routes_judge_model(monkeypatch) -> None:
         lambda: (proxy, SimpleNamespace(), leaves),
     )
     monkeypatch.setattr("mas.runtime.agent_defaults.resolve_default_model", lambda _ws: None)
-    api_base, api_key, _model = _resolve_infra(model="judge-model")
+    api_base, api_key, _model = resolve_infra(model="judge-model")
     assert api_base == "https://judge.example/v1"
     assert api_key == {"secret": "judge"}
 
@@ -74,8 +74,8 @@ def test_resolve_infra_fallback_when_proxy_missing(monkeypatch) -> None:
         lambda: (None, None, {}),
     )
     # No key here: the judge key rule picks the default secret for the default endpoint only.
-    assert _resolve_infra() == ("", None, "gpt-4o")
-    assert _resolve_infra(model="judge-x") == ("", None, "judge-x")
+    assert resolve_infra() == ("", None, "gpt-4o")
+    assert resolve_infra(model="judge-x") == ("", None, "judge-x")
 
 
 def test_resolve_infra_canonicalizes_judge_alias(monkeypatch) -> None:
@@ -103,7 +103,7 @@ def test_resolve_infra_canonicalizes_judge_alias(monkeypatch) -> None:
         lambda: (proxy, SimpleNamespace(), leaves),
     )
     monkeypatch.setattr("mas.runtime.agent_defaults.resolve_default_model", lambda _ws: None)
-    api_base, api_key, resolved = _resolve_infra(model="judge-alias")
+    api_base, api_key, resolved = resolve_infra(model="judge-alias")
     assert api_base == "https://judge.example/v1"
     assert api_key == {"secret": "judge"}
     assert resolved == "judge-model"
@@ -132,7 +132,7 @@ def test_resolve_infra_unclaimed_judge_is_error(monkeypatch) -> None:
         lambda: (proxy, SimpleNamespace(), leaves),
     )
     with pytest.raises(KeyError, match="not claimed"):
-        _resolve_infra(model="unknown-judge")
+        resolve_infra(model="unknown-judge")
     with pytest.raises(KeyError, match="not claimed"):
         _pipeline_for_routed_model("unknown-judge", proxy, leaves)
 
@@ -148,7 +148,7 @@ def test_resolve_infra_uses_leaf_default_when_model_omitted(monkeypatch) -> None
         lambda: (proxy, SimpleNamespace(), {}),
     )
     monkeypatch.setattr("mas.runtime.agent_defaults.resolve_default_model", lambda _ws: None)
-    api_base, api_key, resolved = _resolve_infra()
+    api_base, api_key, resolved = resolve_infra()
     assert api_base == "https://arm.example/v1"
     assert api_key == {"secret": "arm"}
     assert resolved == "provider-a/model-a"
@@ -261,7 +261,7 @@ def test_install_openai_llm_service_routes_and_is_idempotent(monkeypatch) -> Non
 
     monkeypatch.setattr(
         runner,
-        "_resolve_infra",
+        "resolve_infra",
         lambda model=None: ("https://judge.example/v1", {"secret": "judge"}, model or "judge-model"),
     )
     monkeypatch.setattr(runner, "_resolve_infra_proxy", lambda: (proxy, SimpleNamespace(), leaves))
@@ -314,7 +314,7 @@ def test_install_openai_llm_service_missing_secret_raises(monkeypatch) -> None:
     monkeypatch.setattr(runner, "_jury", None)
     monkeypatch.setattr(
         runner,
-        "_resolve_infra",
+        "resolve_infra",
         lambda model=None: ("https://judge.example/v1", {"secret": "judge"}, "judge-model"),
     )
     monkeypatch.setattr(runner, "_resolve_infra_proxy", lambda: (None, None, {}))

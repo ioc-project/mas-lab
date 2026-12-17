@@ -19,7 +19,7 @@ import sys
 import click
 from mas.runtime import hostenv
 from mas.runtime.registry import get_registry
-from mas.runtime.transport.config import _PROTOCOL_KEYS, TransportObservabilityConfig
+from mas.runtime.transport.config import PROTOCOL_KEYS, TransportObservabilityConfig
 from mas.third_party_otel import A2A_SDK_OTEL_FLAG
 
 _logger = logging.getLogger(__name__)
@@ -106,8 +106,8 @@ def parse_cli_patches(values: tuple[str, ...]) -> dict[str, dict]:
             attr = "enabled"
         if not protocol or not attr:
             raise click.BadParameter(f"{raw!r}: expected PROTOCOL=off or PROTOCOL.ATTRIBUTE=VALUE")
-        if attr not in _PROTOCOL_KEYS:
-            raise click.BadParameter(f"{raw!r}: unknown attribute {attr!r}; one of {sorted(_PROTOCOL_KEYS)}")
+        if attr not in PROTOCOL_KEYS:
+            raise click.BadParameter(f"{raw!r}: unknown attribute {attr!r}; one of {sorted(PROTOCOL_KEYS)}")
         low = value.lower()
         parsed: bool | str
         if attr in _BOOL_ATTRS:

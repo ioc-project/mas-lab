@@ -40,9 +40,7 @@ def _load_library_manifest(root: Path) -> dict[str, Any]:
     except Exception as exc:
         raise ValueError(f"Failed to parse library manifest {manifest_path}: {exc}") from exc
     if not isinstance(data, dict):
-        raise ValueError(
-            f"Library manifest {manifest_path} must be a mapping, got {type(data).__name__}."
-        )
+        raise ValueError(f"Library manifest {manifest_path} must be a mapping, got {type(data).__name__}.")
     return data
 
 
@@ -139,10 +137,7 @@ def require_pinned_catalog_id(
     if not name or ver:
         return
     catalog = discover_apps() if kind == "app" else discover_datasets()
-    has_versions = any(
-        parse_versioned_id(key)[0] == name and parse_versioned_id(key)[1]
-        for key in catalog
-    )
+    has_versions = any(parse_versioned_id(key)[0] == name and parse_versioned_id(key)[1] for key in catalog)
     if has_versions:
         raise UnpinnedCatalogIdError(
             f"{where}: {text!r} is a versioned {kind}; pin an explicit version "
@@ -153,20 +148,14 @@ def require_pinned_catalog_id(
 def _version_named_dirs(path: Path) -> list[Path]:
     if not path.is_dir():
         return []
-    return [
-        child
-        for child in sorted(path.iterdir())
-        if child.is_dir() and child.name.startswith("v")
-    ]
+    return [child for child in sorted(path.iterdir()) if child.is_dir() and child.name.startswith("v")]
 
 
 def _version_dirs(path: Path) -> list[Path]:
     return [child for child in _version_named_dirs(path) if _is_app_directory(child)]
 
 
-def _register_catalog_entry(
-    found: dict[str, Path], name: str, path: Path, version: str | None
-) -> None:
+def _register_catalog_entry(found: dict[str, Path], name: str, path: Path, version: str | None) -> None:
     resolved = path.resolve()
     if version:
         found[versioned_id(name, version)] = resolved
@@ -188,7 +177,7 @@ def _add_latest_aliases(found: dict[str, Path]) -> dict[str, Path]:
     return aliased
 
 
-def _lookup_versioned(index: dict[str, Path], object_id: str) -> Path | None:
+def lookup_versioned(index: dict[str, Path], object_id: str) -> Path | None:
     if object_id in index:
         return index[object_id]
     name, ver = parse_versioned_id(object_id)
@@ -279,7 +268,7 @@ def _index_apps(root: Path) -> dict[str, Path]:
 
 
 @lru_cache(maxsize=None)
-def _index_datasets(root: Path) -> dict[str, Path]:
+def index_datasets(root: Path) -> dict[str, Path]:
     manifest = _load_library_manifest(root)
     found = _discover_datasets_from_manifest(root, manifest)
     for name, path in _discover_datasets_from_scan(root).items():
@@ -300,11 +289,11 @@ def resolve_id_in_library(
     not an id alias.
     """
     if kind in (None, "app"):
-        path = _lookup_versioned(_index_apps(root), object_id)
+        path = lookup_versioned(_index_apps(root), object_id)
         if path is not None:
             return path
     if kind in (None, "dataset"):
-        path = _lookup_versioned(_index_datasets(root), object_id)
+        path = lookup_versioned(index_datasets(root), object_id)
         if path is not None:
             return path
     return None
@@ -364,39 +353,31 @@ def _looks_like_dataset(path: Path) -> bool:
     if kind:
         return False
     spec = data.get("spec")
-    return isinstance(data.get("items"), list) or (
-        isinstance(spec, dict) and isinstance(spec.get("items"), list)
-    )
+    return isinstance(data.get("items"), list) or (isinstance(spec, dict) and isinstance(spec.get("items"), list))
 
 
-def _dataset_file_in_dir(path: Path) -> Path | None:
+def dataset_file_in_dir(path: Path) -> Path | None:
     if not path.is_dir():
         return None
     preferred = path / "dataset.yaml"
     if preferred.is_file() and _looks_like_dataset(preferred):
         return preferred.resolve()
-    matches = [
-        candidate.resolve()
-        for candidate in sorted(path.glob("*.yaml"))
-        if _looks_like_dataset(candidate)
-    ]
+    matches = [candidate.resolve() for candidate in sorted(path.glob("*.yaml")) if _looks_like_dataset(candidate)]
     if not matches:
         return None
     return matches[0]
 
 
 def _index_dataset_family(found: dict[str, Path], name: str, path: Path, key_ver: str | None) -> None:
-    versions = [
-        child for child in _version_named_dirs(path) if _dataset_file_in_dir(child) is not None
-    ]
+    versions = [child for child in _version_named_dirs(path) if dataset_file_in_dir(child) is not None]
     if versions:
         family = name or path.name
         for ver_dir in versions:
-            dataset = _dataset_file_in_dir(ver_dir)
+            dataset = dataset_file_in_dir(ver_dir)
             if dataset is not None:
                 _register_catalog_entry(found, family, dataset, ver_dir.name)
         return
-    dataset = path if path.is_file() else _dataset_file_in_dir(path)
+    dataset = path if path.is_file() else dataset_file_in_dir(path)
     if dataset is not None:
         _register_catalog_entry(found, name or path.stem, dataset, key_ver)
 
@@ -437,7 +418,7 @@ def _scan_generic_datasets(root: Path, found: dict[str, Path]) -> None:
 
 
 def _family_name_from_dataset_dir(path: Path) -> str:
-    dataset = _dataset_file_in_dir(path)
+    dataset = dataset_file_in_dir(path)
     if dataset is None:
         return path.name
     try:
@@ -453,9 +434,7 @@ def _family_name_from_dataset_dir(path: Path) -> str:
     return path.name
 
 
-def _scan_one_datasets_dir(
-    datasets_dir: Path, found: dict[str, Path], default_version: str | None
-) -> None:
+def _scan_one_datasets_dir(datasets_dir: Path, found: dict[str, Path], default_version: str | None) -> None:
     if not datasets_dir.is_dir():
         return
     for child in sorted(datasets_dir.iterdir()):
@@ -464,9 +443,7 @@ def _scan_one_datasets_dir(
             continue
         if not child.is_dir():
             continue
-        _index_dataset_family(
-            found, _family_name_from_dataset_dir(child), child, default_version
-        )
+        _index_dataset_family(found, _family_name_from_dataset_dir(child), child, default_version)
 
 
 def _scan_app_datasets(root: Path, found: dict[str, Path]) -> None:
@@ -505,7 +482,7 @@ def discover_datasets() -> dict[str, Path]:
     """Resolve datasets from ``library.yaml``, then generic ``datasets/`` and app version folders."""
     found: dict[str, Path] = {}
     for root in discover_library_roots():
-        for name, path in _index_datasets(root).items():
+        for name, path in index_datasets(root).items():
             found.setdefault(name, path)
     return found
 
@@ -712,7 +689,7 @@ def clear_catalog_discovery_cache() -> None:
     """Drop memoized ``library.yaml`` parses and app/dataset indices.
 
     :func:`_load_library_manifest`, :func:`apps_in_library`, :func:`_index_apps`,
-    and :func:`_index_datasets` are ``lru_cache``-memoized by resolved library
+    and :func:`index_datasets` are ``lru_cache``-memoized by resolved library
     root since they re-walk the filesystem on every call otherwise, and this
     is reachable from the per-dataset-item ``{ref:}`` resolution path. Call
     this after a library's on-disk contents change (e.g. a temp library
@@ -721,4 +698,4 @@ def clear_catalog_discovery_cache() -> None:
     _load_library_manifest.cache_clear()
     apps_in_library.cache_clear()
     _index_apps.cache_clear()
-    _index_datasets.cache_clear()
+    index_datasets.cache_clear()

@@ -92,10 +92,14 @@ class Upper(Layer):
         return "upper:" + str(await super().asend(envelope))
 
 
+class Seal(Upper):
+    """A second layer that is not a transport."""
+
+
 class Registry:
     """Resolves ids to the classes above, the way the plugin registry does."""
 
-    classes = {"wire": Wire, "plain": Plain, "upper": Upper}
+    classes = {"wire": Wire, "plain": Plain, "upper": Upper, "seal": Seal}
 
     def resolve_spec(self, kind: str, binding: dict[str, Any]) -> Any:
         if kind == "layer" and binding["type"] != "upper":
@@ -369,3 +373,35 @@ async def test_the_inbound_chain_calls_the_turn_of_the_agent_it_serves() -> None
         Envelope(payload="refund", meta={"correlation_id": 3, "caller_call_id": "c", "context_id": "x"})
     )
     assert reply == "billing:refund:(3, 'c', 'x')"
+
+
+def test_a_stack_refuses_a_layer_whose_need_is_not_below_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib
+
+    compose = importlib.import_module("mas.runtime.layers.compose")
+    rows = {"seal": {"provides": ["sealing"], "priority": 5}, "upper": {"requires_below": ["sealing"], "priority": 10}}
+    monkeypatch.setattr(compose, "_layer_class", lambda name: None)
+    monkeypatch.setattr(compose, "_layer_entry_attributes", lambda name: rows.get(name, {}))
+    stack = [_layer("wire"), _layer("seal"), _layer("upper")]
+    assert _handle(stack).layers[-1]["type"] == "upper"  # upper (10) is outside seal (5), which provides it
+    rows["seal"]["priority"] = 50  # seal moves above upper: the need is no longer met
+    with pytest.raises(StackError, match=r"'upper' needs a layer that provides 'sealing' below it"):
+        _handle(stack)
+    with pytest.raises(StackError, match="'upper' needs"):
+        _handle([_layer("wire"), _layer("upper")])
+
+
+def test_check_order_and_advise_work_on_plain_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib
+
+    from mas.library.standard.lib.stack.handle import advise, check_order
+
+    compose = importlib.import_module("mas.runtime.layers.compose")
+    rows = {"seal": {"provides": ["sealing"], "priority": 5}, "upper": {"requires_below": ["sealing"], "priority": 10}}
+    monkeypatch.setattr(compose, "_layer_class", lambda name: None)
+    monkeypatch.setattr(compose, "_layer_entry_attributes", lambda name: rows.get(name, {}))
+    layers = [_layer("wire"), _layer("seal"), _layer("upper")]
+    check_order(layers, [Wire, Plain, Upper])
+    assert advise(layers, [Wire, Plain, Upper]) == []
+    with pytest.raises(StackError, match="'upper' needs"):
+        check_order([_layer("wire"), _layer("upper")], [Wire, Upper])

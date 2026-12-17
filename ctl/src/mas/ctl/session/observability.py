@@ -80,15 +80,15 @@ def obs_config_to_binding(config: ObservabilityConfig) -> ObservabilityBinding |
 
 def _apply_transport(binding: ObservabilityBinding | None) -> None:
     """Install process transport config (or turn it off) and attach SDK-span intake when asked."""
-    from mas.runtime.boundary.obs.plugins import _bind_transport
+    from mas.runtime.boundary.obs.plugins import bind_transport
 
     if binding is None:
-        _bind_transport(TransportObservabilityConfig())
+        bind_transport(TransportObservabilityConfig())
         from mas.ctl.session.transport_obs import apply_sdk_span_env
 
         apply_sdk_span_env(TransportObservabilityConfig())
         return
-    _bind_transport(binding.transport)
+    bind_transport(binding.transport)
     if not binding.transport.present:
         return
     from mas.ctl.session.transport_obs import apply_sdk_span_env, install_configured_intake

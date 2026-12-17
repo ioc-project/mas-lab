@@ -43,14 +43,14 @@ def _resolve_model_arg(model: Any) -> Any:
     if model is not None and not isinstance(model, str):
         return model
     try:
-        from mas.library.eval.mce.runner import _deepeval_llm_cls, _resolve_infra
+        from mas.library.eval.mce.runner import deepeval_llm_cls, resolve_infra
         from mas.library.standard.lib.openai_client import openai_api_base, reveal_openai_key
     except ImportError:
         return model
 
-    api_base, api_key_ref, default_model = _resolve_infra()
+    api_base, api_key_ref, default_model = resolve_infra()
     effective_model = model or default_model or "gpt-4o"
-    cls = _deepeval_llm_cls()
+    cls = deepeval_llm_cls()
     return cls(
         model=effective_model,
         api_key=reveal_openai_key(api_key_ref, api_base),

@@ -159,7 +159,7 @@ def _scan_dir_for_dataset_name(directory: Path, name: str) -> Optional[Path]:
     return stem_fallback
 
 
-def _resolve_dataset_by_name(base_dir: Path, name: str, locator: Optional[str] = None) -> Path:
+def resolve_dataset_by_name(base_dir: Path, name: str, locator: Optional[str] = None) -> Path:
     """Resolve a Dataset manifest by its metadata.name.
 
     **locator values:**
@@ -238,9 +238,9 @@ def _resolve_dataset_from_package(name: str, package: str) -> Path:
 
     scheme_root = resolve_library_scheme_root(package)
     if scheme_root is not None:
-        from mas.library_catalog import _index_datasets, _lookup_versioned
+        from mas.library_catalog import index_datasets, lookup_versioned
 
-        hit = _lookup_versioned(_index_datasets(scheme_root), name)
+        hit = lookup_versioned(index_datasets(scheme_root), name)
         if hit is not None:
             return hit
         result = _scan_dir_for_dataset_name(scheme_root / "datasets", name)
@@ -398,7 +398,7 @@ class ExperimentConfig:
 
             dataset_path = resolve_yaml_path(str(dataset_config["path"]), base_dir)
         elif "name" in dataset_config:
-            dataset_path = _resolve_dataset_by_name(
+            dataset_path = resolve_dataset_by_name(
                 base_dir,
                 dataset_config["name"],
                 locator=dataset_config.get("locator"),

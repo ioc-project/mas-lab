@@ -16,10 +16,10 @@ from mas.runtime.secrets.manifest import check_manifest
 from mas.runtime.spec.yaml_errors import safe_yaml_load
 from mas.runtime.trace_io import DEFAULT_LEVEL
 from mas.runtime.workspace_config import (
-    _user_config_path,
     find_workspace_file,
     normalize_manifest_libraries,
     resolve_config_relative,
+    user_config_path,
 )
 from mas.runtime.xdg import mas_cache_root
 
@@ -145,7 +145,7 @@ class WorkspaceConfig:
 
     @classmethod
     def load(cls, start: Path | None = None) -> WorkspaceConfig:
-        path = _find_workspace_file(start or Path.cwd())
+        path = find_workspace_file(start or Path.cwd())
         if path is None:
             return cls({})
         try:
@@ -363,7 +363,7 @@ class UserConfig:
 
     @classmethod
     def load(cls) -> UserConfig:
-        config_path = _user_config_path()
+        config_path = user_config_path()
         if not config_path.is_file():
             return cls(default_infra="standard:production")
         try:
@@ -387,7 +387,3 @@ class UserConfig:
             cache_dir=cache_dir,
             _data=data,
         )
-
-
-def _find_workspace_file(start: Path) -> Path | None:
-    return find_workspace_file(start)

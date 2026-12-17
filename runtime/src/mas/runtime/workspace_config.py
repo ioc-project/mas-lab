@@ -95,7 +95,7 @@ def normalize_manifest_libraries(raw: Any) -> dict[str, str]:
     return {}
 
 
-def _user_config_path() -> Path:
+def user_config_path() -> Path:
     """Canonical user config path (XDG)."""
     return mas_user_config_file()
 
@@ -120,7 +120,7 @@ def find_workspace_file(start: Path | None = None) -> Path | None:
     if root is not None:
         return root / _CONFIG_FILE
 
-    user_config = _user_config_path()
+    user_config = user_config_path()
     return user_config if user_config.is_file() else None
 
 

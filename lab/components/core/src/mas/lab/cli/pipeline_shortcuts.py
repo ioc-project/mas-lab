@@ -189,13 +189,13 @@ def resolve_shortcut_pipeline(item: CliPipelineShortcut, repo_root: Path) -> Pat
     (optional ``pipelines/`` prefix and ``.yaml`` suffix) so a renamed or deleted
     YAML fails even when the library scheme is not installed in the environment.
     """
-    from mas.runtime.package_refs import _resolve_in_library
+    from mas.runtime.package_refs import resolve_in_library
     from mas.version_spec import split_library_prefix
 
     scheme, rel = split_library_prefix(item.pipeline_ref)
     if scheme is None or not rel:
         raise LookupError(f"{item.command}: {item.pipeline_ref!r} is not a library ref")
-    path = _resolve_in_library(library_root_for_shortcut(item, repo_root), rel)
+    path = resolve_in_library(library_root_for_shortcut(item, repo_root), rel)
     if not path.is_file():
         raise FileNotFoundError(
             f"{item.command}: {item.pipeline_ref} did not resolve under {library_root_for_shortcut(item, repo_root)}"

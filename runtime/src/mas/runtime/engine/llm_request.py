@@ -10,7 +10,7 @@ from typing import Any
 DEFAULT_TEMPERATURE = 0.7
 """The temperature of a model row that sets none and whose catalog entry has none: the one default, everywhere."""
 
-_SAMPLING_KEYS = (
+SAMPLING_KEYS = (
     "temperature",
     "max_tokens",
     "max_completion_tokens",
@@ -84,7 +84,7 @@ def sampling_settings_from_entry(
     model: str | None = None,
 ) -> SamplingSettings:
     values: dict[str, Any] = {}
-    for key in _SAMPLING_KEYS:
+    for key in SAMPLING_KEYS:
         if isinstance(entry, dict) and key in entry and entry[key] is not None:
             values[key] = entry[key]
         elif isinstance(fallback, dict) and key in fallback and fallback[key] is not None:
@@ -99,7 +99,7 @@ def sampling_settings_from_entry(
 
         info = default_model_catalog().get(str(name))
         if info is not None:
-            for key in _SAMPLING_KEYS:
+            for key in SAMPLING_KEYS:
                 if key in values:
                     continue
                 if key in info.defaults:

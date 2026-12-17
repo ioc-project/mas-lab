@@ -69,7 +69,7 @@ def resolve_path_ref(ref: str, base_dir: Path) -> Path:
         lib_root = _manifest_library_root(scheme, base_dir)
         if lib_root is None:
             raise LookupError(f"unknown library {scheme!r}")
-        return _resolve_in_library(lib_root, rel_path)
+        return resolve_in_library(lib_root, rel_path)
 
     catalog = _resolve_unqualified_catalog_id(ref)
     if catalog is not None:
@@ -93,7 +93,7 @@ def path_ref_for_anchor(path: Path, anchor: Path) -> str:
         return resolved.as_posix()
 
 
-def _resolve_in_library(lib_root: Path, rel_path: str) -> Path:
+def resolve_in_library(lib_root: Path, rel_path: str) -> Path:
     """Resolve a manifest-library-relative ref, URN-style.
 
     The ``.yaml``/``.yml`` extension and a leading ``pipelines/`` are both

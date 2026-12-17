@@ -190,3 +190,99 @@ async def test_a_disabled_step_is_listed_but_does_not_wrap_and_the_default_does_
         InvokeEngineIo(correlation_id=1, op="LLM_CALL")
     )
     assert on.calls == 2
+
+
+def _rows(monkeypatch: pytest.MonkeyPatch, rows: dict[str, dict]) -> None:
+    mod = importlib.import_module("mas.runtime.layers.compose")
+
+    monkeypatch.setattr(mod, "_layer_class", lambda name: None)
+    monkeypatch.setattr(mod, "_layer_entry_attributes", lambda name: rows.get(name, {}))
+
+
+def test_a_layer_that_needs_a_capability_below_it_is_checked_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mas.runtime.layers.compose import LayerOrderError, require_order
+
+    _rows(monkeypatch, {"seal": {"provides": ["signing"]}, "frame": {"requires_below": ["signing"]}, "bare": {}})
+    require_order([{"layer": "frame"}, {"layer": "bare"}, {"layer": "seal"}])  # seal is below frame: fine
+    with pytest.raises(LayerOrderError, match=r"'frame' needs a layer that provides 'signing' below it"):
+        require_order([{"layer": "seal"}, {"layer": "frame"}])  # seal is above: not met
+    with pytest.raises(LayerOrderError, match="'frame' needs"):
+        require_order([{"layer": "frame"}, {"layer": "bare"}])  # nothing provides it
+
+
+def test_the_composer_refuses_a_chain_that_misses_a_need(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mas.runtime.layers.compose import LayerOrderError, wrap_call_stack
+
+    _rows(monkeypatch, {"frame": {"requires_below": ["signing"], "priority": 20}})
+    with pytest.raises(LayerOrderError, match="'frame' needs"):
+        wrap_call_stack(object(), [{"layer": "frame", "for": ["llm"]}])
+
+
+def test_the_identity_row_declares_what_it_provides() -> None:
+    from mas.runtime.layers.compose import layer_provides, layer_requires_below
+
+    assert layer_provides({"layer": "identity"}) == ("identity",)
+    assert layer_requires_below({"layer": "identity"}) == ()
+
+
+def test_the_error_names_the_layer_what_provides_the_need_and_the_fix(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mas.runtime.layers.compose import LayerOrderError, require_order
+
+    mod = importlib.import_module("mas.runtime.layers.compose")
+    real = mod._layer_entry_attributes
+    monkeypatch.setattr(
+        mod, "_layer_entry_attributes", lambda n: {"requires_below": ["identity"]} if n == "frame" else real(n)
+    )
+    monkeypatch.setattr(mod, "_layer_class", lambda name: None)
+    with pytest.raises(LayerOrderError) as err:
+        require_order([{"layer": "frame"}, {"layer": "bare"}])
+    assert str(err.value) == (
+        "layer 'frame' needs a layer that provides 'identity' below it; the chain, outermost first, is "
+        "['frame', 'bare']; installed layers that provide it: identity; "
+        "fix: add one below 'frame' (for example 'identity'), or remove 'frame'"
+    )
+    monkeypatch.setattr(mod, "layers_declaring", lambda attr: [])
+    with pytest.raises(
+        LayerOrderError, match=r"no installed layer provides it; fix: install a library whose layer provides"
+    ):
+        require_order([{"layer": "frame"}])
+
+
+def test_a_layer_that_declares_nothing_is_accepted_as_before(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mas.runtime.layers.compose import require_order
+
+    mod = importlib.import_module("mas.runtime.layers.compose")
+    monkeypatch.setattr(mod, "_layer_class", lambda name: None)
+    monkeypatch.setattr(mod, "_layer_entry_attributes", lambda name: {})
+    require_order([{"layer": "third-party-a"}, {"layer": "third-party-b"}])
+
+
+def test_a_recommendation_never_refuses_and_gives_one_advice_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mas.runtime.layers.compose import recommendations, require_order
+
+    mod = importlib.import_module("mas.runtime.layers.compose")
+    real = mod._layer_entry_attributes
+    rows = {"frame": {"recommends_below": ["identity"], "why": "fields are then only what the sender wrote"}}
+    monkeypatch.setattr(mod, "_layer_entry_attributes", lambda n: rows.get(n) or real(n))
+    monkeypatch.setattr(mod, "_layer_class", lambda name: None)
+    chain = [{"layer": "frame"}, {"layer": "bare"}]
+    require_order(chain)  # binds
+    assert recommendations(chain) == [
+        "layer 'frame' works without a layer that provides 'identity' (fields are then only what the sender wrote); "
+        "add one below it, for example 'identity'"
+    ]
+    assert recommendations([{"layer": "frame"}, {"layer": "identity"}]) == []
+
+
+def test_a_strict_need_gives_its_reason_in_the_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mas.runtime.layers.compose import LayerOrderError, require_order
+
+    mod = importlib.import_module("mas.runtime.layers.compose")
+    real = mod._layer_entry_attributes
+    rows = {"reader": {"requires_below": ["identity"], "why": "it reads a verified credential"}}
+    monkeypatch.setattr(mod, "_layer_entry_attributes", lambda n: rows.get(n) or real(n))
+    monkeypatch.setattr(mod, "_layer_class", lambda name: None)
+    with pytest.raises(
+        LayerOrderError, match=r"needs a layer that provides 'identity' below it \(it reads a verified credential\);"
+    ):
+        require_order([{"layer": "reader"}])

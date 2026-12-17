@@ -185,15 +185,17 @@ class ContextResolver:
             if any(t.get("name") == tool_name for t in tools):
                 result = plugin.call_tool(tool_name, arguments)
                 if self._recorder is not None:
-                    self._recorder.emit({
-                        "kind": "deterministic_tool_call",
-                        "agent_id": self._agent_id,
-                        "timestamp": _time.time(),
-                        "tool_name": tool_name,
-                        "mechanism": "context_resolver",
-                        "access_mechanism": "rag",
-                        "source_type": "tool",
-                    })
+                    self._recorder.emit(
+                        {
+                            "kind": "deterministic_tool_call",
+                            "agent_id": self._agent_id,
+                            "timestamp": _time.time(),
+                            "tool_name": tool_name,
+                            "mechanism": "context_resolver",
+                            "access_mechanism": "rag",
+                            "source_type": "tool",
+                        }
+                    )
                 return result
         raise LookupError(f"No plugin provides tool '{tool_name}'")
 
@@ -243,16 +245,18 @@ class ContextResolver:
                 )
         results = results[:limit]
         if self._recorder is not None:
-            self._recorder.emit({
-                "kind": "deterministic_memory_query",
-                "agent_id": self._agent_id,
-                "timestamp": _time.time(),
-                "memory_type": memory_type,
-                "items_returned": len(results),
-                "mechanism": "context_resolver",
-                "access_mechanism": "rag",
-                "source_type": "memory",
-            })
+            self._recorder.emit(
+                {
+                    "kind": "deterministic_memory_query",
+                    "agent_id": self._agent_id,
+                    "timestamp": _time.time(),
+                    "memory_type": memory_type,
+                    "items_returned": len(results),
+                    "mechanism": "context_resolver",
+                    "access_mechanism": "rag",
+                    "source_type": "memory",
+                }
+            )
         return results
 
     # -- Agent config access ----------------------------------------------
@@ -287,7 +291,7 @@ class ContextPlacement(str, Enum):
 
 # Render order: placements that end up in the system message,
 # sorted so the assembled system message reads top-to-bottom.
-_SYSTEM_PLACEMENTS_ORDER: List[ContextPlacement] = [
+SYSTEM_PLACEMENTS_ORDER: List[ContextPlacement] = [
     ContextPlacement.SYSTEM_HEADER,
     ContextPlacement.SYSTEM_PATTERN,
     ContextPlacement.SYSTEM_AGENTS,
@@ -342,13 +346,13 @@ class ContextPart:
     source: str = "unknown"
     section_id: str = ""
     role: str = ""  # semantic provenance: e.g. "tool_result", "assertion", "instruction",
-                    # "shared_context", "specialist_output", "ontology", "memory"
-                    # distinct from placement (rendering position) and source (plugin name).
-                    # Falls back to source when empty.
+    # "shared_context", "specialist_output", "ontology", "memory"
+    # distinct from placement (rendering position) and source (plugin name).
+    # Falls back to source when empty.
     token_estimate: Optional[int] = None
     pinned: bool = False
     restricted: bool = False  # If True, this part MUST NOT cross agent boundaries.
-                              # OC metric A6 — Context Boundary Violation Count.
+    # OC metric A6 — Context Boundary Violation Count.
     expires_after_turns: Optional[int] = None
     metadata: Dict[str, Any] = field(default_factory=dict)
     provenance: Optional[ContextProvenance | Dict[str, Any]] = None

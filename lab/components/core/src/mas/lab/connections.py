@@ -81,7 +81,7 @@ def _load_named_connection(name: str) -> Dict[str, Any]:
     return dict(entry) if isinstance(entry, dict) else {}
 
 
-def _load_infra_store(store_id: str) -> Optional[Any]:
+def load_infra_store(store_id: str) -> Optional[Any]:
     """Return the ``DatastoreSpec`` for *store_id* from the nearest infra manifest.
 
     Discovers the infra bundle referenced by the nearest ``config.yaml``
@@ -195,7 +195,7 @@ def resolve_neo4j_conn(
     Returns:
         Dict with keys: ``uri``, ``user``, ``database``.
     """
-    store = _load_infra_store(store_id) if store_id else None
+    store = load_infra_store(store_id) if store_id else None
     if store is not None:
         return {
             "uri": uri or getattr(store, "uri", None) or "bolt://localhost:7687",

@@ -19,7 +19,7 @@ class _DenyingStore(MemorySecretStore):
 
 
 def _no_infra(monkeypatch):
-    monkeypatch.setattr(runner, "_resolve_infra", lambda **_: ("", None, "gpt-4o"))
+    monkeypatch.setattr(runner, "resolve_infra", lambda **_: ("", None, "gpt-4o"))
 
 
 def test_a_denied_secret_stops_the_judge(monkeypatch):

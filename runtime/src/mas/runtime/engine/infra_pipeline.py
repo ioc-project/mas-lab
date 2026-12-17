@@ -68,7 +68,7 @@ __all__ = [
     "wrap_call_stack",
 ]
 
-_PROVIDER_CALL: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
+PROVIDER_CALL: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
     "mas_infra_provider_call",
     default=None,
 )
@@ -293,7 +293,7 @@ class BidirectionalPipelineEngine(Lifecycle):
 
 
 def _provider_call_payload() -> dict[str, Any]:
-    payload = _PROVIDER_CALL.get()
+    payload = PROVIDER_CALL.get()
     if not isinstance(payload, dict):
         raise RuntimeError("infra provider pipeline invoked without a chat_completion in flight")
     return payload
@@ -311,7 +311,7 @@ class _ProviderCallEngine:
 
     @property
     def model(self) -> str:
-        payload = _PROVIDER_CALL.get() or {}
+        payload = PROVIDER_CALL.get() or {}
         return str(payload.get("model") or "")
 
     @property
@@ -328,7 +328,7 @@ class _ProviderCallEngine:
 
     async def aexchange_preview(self, op: str, *, correlation_id: int = 0) -> str:
         del op, correlation_id
-        payload = _PROVIDER_CALL.get() or {}
+        payload = PROVIDER_CALL.get() or {}
         if not isinstance(payload, dict):
             return ""
         from mas.runtime.engine.llm_cache import completion_cache_params, llm_cache_key
@@ -355,7 +355,7 @@ class _ProviderCallEngine:
     async def ainvoke(self, io: InvokeEngineIo) -> EngineIoReturn:
         payload = _provider_call_payload()
         result = await self.inner.achat_completion(**payload)
-        return _provider_result_return(io, payload, result)
+        return provider_result_return(io, payload, result)
 
 
 @dataclass
@@ -399,12 +399,12 @@ class PipedLLMProvider(Lifecycle):
         return await self._run_async(dict(kwargs))
 
     async def _run_async(self, payload: dict[str, Any]) -> dict[str, Any]:
-        token = _PROVIDER_CALL.set(payload)
+        token = PROVIDER_CALL.set(payload)
         try:
             ret = await self._stack.ainvoke(InvokeEngineIo(correlation_id=1, op="LLM_CALL"))
             return _completion_from_pipeline(ret, payload)
         finally:
-            _PROVIDER_CALL.reset(token)
+            PROVIDER_CALL.reset(token)
 
 
 @dataclass
@@ -440,7 +440,7 @@ class PipedToolCall(Lifecycle):
         return await apreview_call(self._stack, op, correlation_id=correlation_id)
 
 
-def _provider_result_return(io: InvokeEngineIo, payload: dict[str, Any], result: Any) -> EngineIoReturn:
+def provider_result_return(io: InvokeEngineIo, payload: dict[str, Any], result: Any) -> EngineIoReturn:
     import json
 
     if not isinstance(result, dict):
@@ -467,7 +467,7 @@ _COMPLETION_KEYS = frozenset({"role", "content", "tool_calls"})
 
 
 def _completion_from_cached_text(text: str) -> dict[str, Any]:
-    """The completion a cache layer replayed: the JSON ``_provider_result_return`` stored, never a bare answer."""
+    """The completion a cache layer replayed: the JSON ``provider_result_return`` stored, never a bare answer."""
     import json
 
     try:

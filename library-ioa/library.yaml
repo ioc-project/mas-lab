@@ -75,6 +75,7 @@ plugins:
       - fastapi
     attributes:
       protocol_name: a2a
+      row_issue: true
       url_schemes: {a2a: http, a2as: https}
       connect_as: endpoint
       listen: true
@@ -83,6 +84,9 @@ plugins:
     urn: mas.agent_expose.a2a
     module: library_ioa.plugins.a2a.exposure
     class: A2AExposure
+    shortcuts:
+      - a2a
+      - a2a+grpc
   - type: agent_loop
     name: a2a-harness
     urn: mas.agent_loop.a2a-harness

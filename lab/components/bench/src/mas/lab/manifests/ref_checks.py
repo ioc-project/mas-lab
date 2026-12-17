@@ -115,9 +115,9 @@ def _resolve_special_ref(ref: str, base_dir: Path) -> Path | None:
         else:
             name, locator = body, None
         try:
-            from mas.lab.benchmark.experiment import _resolve_dataset_by_name
+            from mas.lab.benchmark.experiment import resolve_dataset_by_name
 
-            return _resolve_dataset_by_name(base_dir, name, locator=locator or None)
+            return resolve_dataset_by_name(base_dir, name, locator=locator or None)
         except FileNotFoundError:
             return None
 

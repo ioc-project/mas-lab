@@ -82,6 +82,8 @@ class CompiledManifest:
     # per agent: the run-time settings the file does not carry, under the spec that owns each (compile_settings)
     settings: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
     document: dict[str, Any] | None = None
+    # advice that never fails the compile: a layer works without something it recommends (see chain_advice)
+    advice: list[str] = field(default_factory=list)
 
 
 def fill_agent_defaults(
@@ -400,6 +402,8 @@ def compile_manifest(
         raise CompileError(str(exc)) from exc
     agents = {aid: _sanitize_doc(adoc) for aid, adoc in agents.items()}
 
+    from mas.ctl.infra.bind import chain_advice
+
     return CompiledManifest(
         kind="MAS",
         source=manifest,
@@ -410,6 +414,7 @@ def compile_manifest(
         agent_relpaths=relpaths,
         agent_dirs=agent_dirs,
         settings=settings,
+        advice=chain_advice(infra),
     )
 
 
@@ -675,6 +680,7 @@ def render_header(compiled: CompiledManifest) -> str:
     if compiled.overlay_paths:
         overlay_list = ", ".join(str(p) for p in compiled.overlay_paths)
         lines.append(f"# Overlays: {overlay_list}")
+    lines.extend(f"# advice: {line}" for line in compiled.advice)
     lines.extend(render_settings(compiled.settings))
     return "\n".join(lines) + "\n"
 

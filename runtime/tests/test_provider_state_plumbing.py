@@ -9,7 +9,7 @@ import json
 from mas.runtime.boundary.context.working_memory import WorkingMemoryStore
 from mas.runtime.boundary.gov.transition import build_gov_transition
 from mas.runtime.driver.driver import _engine_payload_json
-from mas.runtime.engine.infra_pipeline import _completion_from_cached_text, _provider_result_return
+from mas.runtime.engine.infra_pipeline import _completion_from_cached_text, provider_result_return
 from mas.runtime.engine.llm_cache import middleware_cache_deserialize, middleware_cache_serialize
 from mas.runtime.engine.llm_live import LiveLlmEngine
 from mas.runtime.kernel.run_event import from_engine_return
@@ -72,14 +72,14 @@ def test_llm_live_propagates_provider_state_single_and_parallel() -> None:
 
 def test_pipeline_text_round_trip_keeps_provider_state() -> None:
     io = InvokeEngineIo(correlation_id=1, op="LLM_CALL")
-    ret = _provider_result_return(io, {}, _call_message(1))
+    ret = provider_result_return(io, {}, _call_message(1))
     assert _completion_from_cached_text(ret.text)["provider_state"] == STATE
 
 
 def test_cache_hit_replays_provider_state() -> None:
     """The llm_cache layer stores the leaf return; its text holds the whole completion."""
     io = InvokeEngineIo(correlation_id=1, op="LLM_CALL")
-    leaf = _provider_result_return(io, {}, _call_message(2))
+    leaf = provider_result_return(io, {}, _call_message(2))
     stored = middleware_cache_serialize(leaf)
     hit = middleware_cache_deserialize(stored, 5)
     replayed = _completion_from_cached_text(hit.text)
