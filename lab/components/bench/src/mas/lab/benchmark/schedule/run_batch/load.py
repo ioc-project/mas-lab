@@ -239,6 +239,19 @@ def load_experiment(
             return None
 
     _pipeline_specs = resolve_pipeline_specs(exp, experiment_yaml)
+    try:
+        from mas.lab.benchmark.pipeline.core import check_step_uses
+
+        _undeclared = check_step_uses(_pipeline_specs, base_dir=experiment_yaml.parent)
+    except ValueError as exc:  # a capability that does not exist is a mistake: refuse before any run starts
+        logger.error("%s", exc)
+        return None
+    if _undeclared:
+        logger.warning(
+            "pipeline steps that do not declare the infra they use (uses): %s. They run, but the run cannot say "
+            "whether they call a model.",
+            ", ".join(_undeclared),
+        )
     dataset_items = _view_dataset_items(
         _load_dataset_items(exp),
         dataset_filter=exp.dataset_filter,

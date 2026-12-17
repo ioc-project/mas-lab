@@ -31,6 +31,7 @@ FIXTURES = REPO_ROOT / "tests/fixtures/lab-smoke"
 
 class _RecordPre(PipelineStep):
     type = "record_pre"
+    uses = frozenset()
 
     async def execute(self, ctx) -> StepOutput:
         cfg = self.config

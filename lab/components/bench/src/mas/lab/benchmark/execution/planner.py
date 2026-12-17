@@ -10,6 +10,7 @@ refuses the plan with a message saying so.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
@@ -60,8 +61,28 @@ def plan_experiment(
     return loaded, plan_loaded(loaded, scheduler=scheduler)
 
 
-def planned_executions(experiment_yaml: Path, options: Any) -> int:
-    """How many executions a run with these ``BenchmarkRunOptions`` plans (a run skips the ones already done).
+@dataclass(frozen=True)
+class PlanShape:
+    """The size of a plan: what a run with these options would execute, and what it is made of."""
+
+    executions: int
+    scenarios: int
+    items: int
+    runs_per_item: int
+    pipeline_steps: int
+    model_steps: tuple[str, ...] = ()
+    """Types of the pipeline steps that call a model (their ``uses`` has ``llm`` or ``embeddings``)."""
+    undeclared_steps: tuple[str, ...] = ()
+    """Names of the pipeline steps that do not declare ``uses``: the plan cannot say whether they call a model."""
+
+    @property
+    def is_grid(self) -> bool:
+        """True when ``executions`` is exactly scenarios x items x runs (nothing skipped or filtered)."""
+        return self.executions == self.scenarios * self.items * self.runs_per_item
+
+
+def plan_shape(experiment_yaml: Path, options: Any) -> PlanShape:
+    """The shape of the plan a run with these ``BenchmarkRunOptions`` makes (a run skips the ones already done).
 
     Loads and plans with the options the run itself loads and plans with. Raises ``ValueError`` when the
     experiment does not load or the run would refuse the plan.
@@ -71,7 +92,33 @@ def planned_executions(experiment_yaml: Path, options: Any) -> int:
     loaded = load_experiment(Path(experiment_yaml), **options.load_kwargs())
     if loaded is None:
         raise ValueError(f"the experiment {experiment_yaml} did not load (see the log)")
-    return len(plan_loaded(loaded, scheduler=options.scheduler))
+    return PlanShape(
+        executions=len(plan_loaded(loaded, scheduler=options.scheduler)),
+        scenarios=len(loaded.scenario_ids),
+        items=len(loaded.dataset_items),
+        runs_per_item=int(loaded.n_runs),
+        pipeline_steps=len(loaded.pipeline_specs),
+        model_steps=_model_steps(loaded),
+        undeclared_steps=_undeclared_steps(loaded),
+    )
+
+
+def _undeclared_steps(loaded: Any) -> tuple[str, ...]:
+    from mas.lab.benchmark.pipeline.core import check_step_uses
+
+    return tuple(check_step_uses(loaded.pipeline_specs, base_dir=Path(loaded.experiment_yaml).parent))
+
+
+def _model_steps(loaded: Any) -> tuple[str, ...]:
+    """Types of the pipeline steps whose declared ``uses`` has a model (``llm`` or ``embeddings``)."""
+    from mas.lab.benchmark.pipeline.core import step_uses
+
+    found: list[str] = []
+    for spec in loaded.pipeline_specs:
+        uses = step_uses(spec.type, base_dir=Path(loaded.experiment_yaml).parent) or frozenset()
+        if uses & {"llm", "embeddings"} and spec.type not in found:
+            found.append(spec.type)
+    return tuple(found)
 
 
 def scheduler_of(loaded: Any, scheduler: Optional[str] = None) -> str:

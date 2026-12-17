@@ -20,25 +20,41 @@ def _asks_before_running() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
+def _size_warning(shape) -> str:
+    """The question put before a large run, in the numbers of this experiment."""
+    n = shape.executions
+    runs = f"{shape.runs_per_item} run{'s' if shape.runs_per_item != 1 else ''}"
+    grid = f" ({shape.scenarios} scenarios x {shape.items} items x {runs})" if shape.is_grid else ""
+    steps = shape.pipeline_steps
+    if not steps:
+        pipeline = ""
+    elif shape.model_steps:
+        pipeline = f" Pipeline steps that also call a model: {', '.join(shape.model_steps)} ({steps} steps in all)."
+    else:
+        pipeline = f" None of the {steps} pipeline steps calls a model."
+    if shape.undeclared_steps:
+        pipeline += f" These do not say whether they call a model: {', '.join(shape.undeclared_steps)}."
+    return (
+        f"This plans {n} executions{grid}. Each one is a full run of the MAS, so expect at least {n} model calls, "
+        f"more for every tool round and every delegated agent.{pipeline} Continue?"
+    )
+
+
 def _confirm_large_run(spec: dict) -> None:
     """Ask once before a run that plans more than ``CONFIRM_ABOVE`` executions, counted from the run's own spec."""
     from mas.lab.benchmark.engine import BenchmarkRunOptions, _is_mas_experiment_yaml
-    from mas.lab.benchmark.execution.planner import planned_executions
+    from mas.lab.benchmark.execution.planner import plan_shape
 
     options = BenchmarkRunOptions.from_spec(spec)
     path = Path(spec["experiment_yaml"])
     if options.resume or options.run or not _is_mas_experiment_yaml(path):
         return  # a resumed run has its plan already; another schema is refused by the run itself
     try:
-        total = planned_executions(path, options)
+        shape = plan_shape(path, options)
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
-    if total > CONFIRM_ABOVE:
-        click.confirm(
-            f"This runs up to {total} executions, each one a multi-agent run with judge scoring: at least {total} "
-            "model calls and usually several times that. Continue?",
-            abort=True,
-        )
+    if shape.executions > CONFIRM_ABOVE:
+        click.confirm(_size_warning(shape), abort=True)
 
 
 @click.command("run")
