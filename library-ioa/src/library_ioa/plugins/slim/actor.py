@@ -159,6 +159,7 @@ class ConnectionActor:
         timeout_s: float = 2.0,
         reply_timeout_s: float = 120.0,
         name: str = "slim-link",
+        tls: tuple[str, str, str] | None = None,
     ) -> None:
         self.endpoint = str(endpoint)
         self.dev = bool(dev)
@@ -166,6 +167,7 @@ class ConnectionActor:
         # How long a send waits for the peer's reply: a peer may run a whole model turn.
         self.reply_timeout_s = float(reply_timeout_s)
         self._name = str(name)
+        self.tls = tls  # (CA file, client certificate file, client key file), or None; the last two may be empty
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._leased = False
@@ -355,6 +357,16 @@ class ConnectionActor:
             self._config = sb.new_insecure_client_config(self.endpoint)
         else:
             self._config = sb.new_secure_client_config(self.endpoint)
+            if self.tls is not None:
+                ca, cert, key = self.tls
+                self._config.tls = sb.TlsClientConfig(
+                    insecure=False,
+                    insecure_skip_verify=False,
+                    source=sb.TlsSource.FILE(cert=cert, key=key) if cert else sb.TlsSource.NONE(),
+                    ca_source=sb.CaSource.FILE(path=ca),
+                    include_system_ca_certs_pool=False,
+                    tls_version="tls1.3",
+                )
 
     async def _guard(self, coro: Coroutine[Any, Any, Any]) -> Any:
         task = asyncio.current_task()

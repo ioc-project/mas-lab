@@ -24,6 +24,7 @@ types:
   - layer
   - webserver
   - transport_classifier
+  - identity_scheme
 
 plugins:
   - type: tool_provider
@@ -107,7 +108,7 @@ plugins:
       - a2a-rpc
     attributes:
       plus_name: a2a
-      row_params: [description, version, skills, card, manifest]
+      row_params: [description, version, skills, card, manifest, peer]
   - type: layer
     name: http
     urn: mas.layer.http
@@ -147,3 +148,19 @@ plugins:
     attributes:
       default_sdk_spans: false
       default_propagate_metadata: false
+  - type: identity_scheme
+    name: did-key
+    urn: mas.identity_scheme.did_key
+    module: library_ioa.plugins.identity.did_key
+    class: DidKey
+    requires: [cryptography]
+    extra: did-key
+    description: An agent is its own Ed25519 key, shown as a did:key and a signed DID-JWT; the verifier trusts only the member DIDs it is given.
+  - type: identity_scheme
+    name: agentbridge
+    urn: mas.identity_scheme.agentbridge
+    module: library_ioa.plugins.identity.agentbridge
+    class: AgentBridge
+    requires: [cryptography]
+    extra: did-key
+    description: did-key plus the conventions of the AGNTCY agentbridge - the signed-message envelope, the human binding, the SLIM app token.

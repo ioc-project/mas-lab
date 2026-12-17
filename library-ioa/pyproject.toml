@@ -28,6 +28,8 @@ cli = ["mcp[cli]"]
 all = ["mcp[cli]"]
 # slima2a adds the A2A "slimrpc" binding to the a2a-sdk and pins the sdk it was built against.
 slim = ["slim-bindings>=3.3.6,<4", "slima2a==0.9.3"]
+# The did-key and agentbridge identity schemes: Ed25519 keys, and the slim-bindings custom identity (3.5).
+did-key = ["cryptography>=42", "PyJWT>=2.8", "slim-bindings>=3.5,<4"]
 # A2A over gRPC. The SDK extra ships grpcio; we do not pin grpcio ourselves.
 a2a-grpc = ["a2a-sdk[grpc]>=1.1.5"]
 

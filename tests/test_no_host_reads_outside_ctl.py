@@ -98,6 +98,10 @@ HTTP_SENDERS = {
     f"{_STEPS}environment/http_call.py": "a loopback or allow-listed URL, Content-Type and declared headers",
     "library-telemetry/src/mas/library/telemetry/collector/otlp.py": "local collector export, Content-Type only",
     "library-ioa/src/library_ioa/plugins/a2a/exposure.py": "an A2A push: the credential its subscriber supplied",
+    "library-ioa/src/library_ioa/plugins/identity/did_key.py": (
+        "builds the Authorization header of a DID-JWT signed with its own key (a SecretRef the resolver reveals) and "
+        "returns it as scheme evidence; it sends nothing, the identity layer does"
+    ),
     "testkit/src/mas/testkit/contracts/identity.py": (
         "the identity kit builds a fake inbound and parent evidence carrying a canary credential; nothing is sent"
     ),
