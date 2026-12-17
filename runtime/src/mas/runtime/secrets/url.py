@@ -22,8 +22,9 @@ URL_CREDENTIAL_PARAMS = frozenset(
 # ``scheme://authority`` or ``//authority``: what reads as a URL (a WHATWG parser also reads ``http:/h``).
 _URL_RE = re.compile(r"\A(?:[A-Za-z][A-Za-z0-9+.-]*:[/\\]+|//)([^/?#]*)")
 # ``user:password@host[:port][/...]`` with no scheme (a DSN). The port is digits, so an image
-# reference such as ``repo:tag@sha256:digest`` is not one.
-_DSN_RE = re.compile(r"\A[^\s:/@?#]+:[^\s/@?#]*@[^\s:/@?#]+(?::\d+)?(?:[/?#]\S*)?\Z")
+# reference such as ``repo:tag@sha256:digest`` is not one, and neither is an app reference
+# ``library:app@v2`` (a version after the ``@``).
+_DSN_RE = re.compile(r"\A[^\s:/@?#]+:[^\s/@?#]*@(?!v\d+(?:\.\d+)*\Z)[^\s:/@?#]+(?::\d+)?(?:[/?#]\S*)?\Z")
 # URL parsers disagree on where an authority holding one of these ends.
 _DROPPED = str.maketrans("", "", "\t\r\n")
 _AUTHORITY_UNSAFE_RE = re.compile(r"[\\\x00-\x1f\x7f]")
