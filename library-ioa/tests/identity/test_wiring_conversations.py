@@ -17,6 +17,7 @@ import pytest
 from a2a.helpers import new_text_message
 from a2a.server.routes.common import StarletteUser
 from a2a.types import Task, TaskState, TaskStatus
+from library_ioa.plugins.a2a.carrier import A2A_CARRIER
 from library_ioa.plugins.a2a.exposure import A2AExposure
 from library_ioa.plugins.a2a.server.app import build_app
 from library_ioa.plugins.a2a.server.executor import MasLabAgentExecutor
@@ -297,12 +298,12 @@ async def test_serve_namespaces_the_conversation_and_the_principal_and_both_bind
 
     badge = {BADGE_HEADER: sign_badge(KEY, "alice", {"group": "infra"})}
     served = layer.serve(agent)
-    await served(Envelope(payload="", headers=badge, meta={"protocol": "a2a", "context_id": "c1"}))
+    await served(Envelope(payload="", headers=badge, meta={"carrier": A2A_CARRIER, "context_id": "c1"}))
     meta = got[0].meta
     assert meta["context_id"] == seen[0][1] == meta["principal"]["session"]
     assert meta["context_id"] == conversation_id(meta["owner"], "c1")  # derived from the verified owner
     assert "bind_owner" not in meta
-    await served(Envelope(payload="", headers=badge, meta={"protocol": "a2a"}))
+    await served(Envelope(payload="", headers=badge, meta={"carrier": A2A_CARRIER}))
     assert "session" not in got[1].meta["principal"] and not got[1].meta.get("context_id")
 
 

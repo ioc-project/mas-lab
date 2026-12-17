@@ -9,6 +9,7 @@ from typing import Any, ClassVar
 
 from library_ioa.plugins.http_layer import HttpCallTransport
 from library_ioa.plugins.mcp.client import MCPClient
+from library_ioa.plugins.mcp.layer import MCP_CARRIER
 from mas.library.standard.lib.identity.contract import Evidence, IdentityError, IdentityScheme
 from mas.library.standard.lib.identity.principal import bind
 from mas.library.standard.plugins.identity.layer import IdentityLayer
@@ -40,6 +41,7 @@ class _PerActor(OneIdentity, IdentityScheme):
 
 def _client(server: FakeMcp) -> tuple[MCPClient, HttpCallTransport]:
     transport = HttpCallTransport(url=server.url + "/mcp")
+    transport.carrier = MCP_CARRIER
     IdentityLayer.wrap(
         transport,
         {"identity": "id1", "scheme": "per_actor", "params": {}, "schemes": {"per_actor": _PerActor}},

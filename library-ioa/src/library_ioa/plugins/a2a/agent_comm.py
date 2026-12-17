@@ -6,10 +6,11 @@ from typing import Any, ClassVar
 
 from mas.library.standard.lib.comm.capabilities import capability_set
 from mas.library.standard.lib.comm.headers import merge_headers
-from mas.library.standard.lib.stack import Unauthenticated
+from mas.library.standard.lib.stack import Carrier, Unauthenticated
 from mas.library.standard.lib.stack.layer import LinkIdentity
 from mas.runtime.boundary.agentcomm.protocol import AgentCommContract, AgentCommError, SendContext, current_session
 
+from library_ioa.plugins.a2a.carrier import A2A_CARRIER
 from library_ioa.plugins.a2a.client import A2AClient, peer_error
 from library_ioa.utils.http_headers import sendable
 
@@ -49,6 +50,7 @@ class A2AAgentComm(LinkIdentity, AgentCommContract):
     # says: the link puts no sender on the wire for the receiver to read.
     CARRIES_SENDER: ClassVar[bool] = False
     plugin_id = "a2a"
+    CARRIER: ClassVar[Carrier | None] = A2A_CARRIER
 
     def __init__(
         self,

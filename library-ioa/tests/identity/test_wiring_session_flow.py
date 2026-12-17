@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from library_ioa.plugins.http_layer import HttpCallTransport
 from library_ioa.plugins.mcp.client import MCPClient
+from library_ioa.plugins.mcp.layer import MCP_CARRIER
 from mas.library.standard.lib.identity.principal import bind
 from mas.library.standard.plugins.identity.layer import IdentityLayer
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError
@@ -32,6 +33,7 @@ async def test_a_refusal_during_a_tool_call_reaches_the_tool_result_with_its_cod
 
 def _held_client(server: FakeMcp, scheme: str) -> tuple[MCPClient, HttpCallTransport]:
     transport = HttpCallTransport(url=server.url + "/mcp")
+    transport.carrier = MCP_CARRIER
     IdentityLayer.wrap(transport, {"identity": "id1", "scheme": scheme, "params": {}}, call_kinds=("tool",))
     client = MCPClient(
         url=server.url + "/mcp", http_client=lambda: transport.aclient, session_hooks=transport.session_hooks()
@@ -130,6 +132,7 @@ async def test_a_refusal_on_a_session_setup_request_reaches_the_call_that_opened
     refusal was left behind)."""
     with FakeMcp() as server:
         transport = HttpCallTransport(url=server.url + "/mcp")
+        transport.carrier = MCP_CARRIER
         IdentityLayer.wrap(
             transport,
             {"identity": "id1", "scheme": "wiring_fail_on", "params": {"on": "notifications/initialized"}},
@@ -218,6 +221,7 @@ async def test_refusals_nobody_asked_for_expire() -> None:
 
 def _failing_client(server: FakeMcp, on: str, *, hooks: bool = True) -> tuple[MCPClient, HttpCallTransport]:
     transport = HttpCallTransport(url=server.url + "/mcp")
+    transport.carrier = MCP_CARRIER
     IdentityLayer.wrap(
         transport, {"identity": "id1", "scheme": "wiring_fail_on", "params": {"on": on}}, call_kinds=("tool",)
     )

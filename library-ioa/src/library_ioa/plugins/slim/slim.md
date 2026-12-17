@@ -44,7 +44,7 @@ starts it before the first agent and closes it after the last; a link
 never owns it, and a link built without that service is refused. The
 layer params are `url`, `identity`, `secret`, `dev`, `timeout_s`,
 `reply_timeout_s`, `auth_mode` (`shared_secret`, the default, or `scheme`)
-and `max_message_size`, plus `scheme`, `scheme_params` and `authorize` (a policy, see [Authorization](../../../../../docs/references/authorization.md)) for `auth_mode: scheme`; any other key is refused, and so is a secret under 32
+and `max_message_size`, plus `scheme` and `scheme_params` for `auth_mode: scheme`; any other key is refused, and so is a secret under 32
 bytes, a timeout that is not a positive number, or a size that is not a
 positive integer, when the service is built.
 
@@ -66,8 +66,8 @@ one app; the link creates the app with `Service.create_app_with_custom_identity_
 later; with an older one the start says so). A scheme that cannot be built or gives no identity stops the start with its code and reason. `secret` is not allowed in this mode. The link knows nothing about the scheme.
 
 The `agentbridge` scheme (a `did-key` plus the conventions of the AGNTCY agentbridge) provides the identity of that project: each agent is its own Ed25519 key, the
-token is a self-issued DID-JWT bound to the app's session signing key, and the link admits the keys the row's
-`authorize` policy lists (and the agent's own). A valid key outside the list is refused.
+token is a self-issued DID-JWT bound to the app's session signing key, and the link admits the keys the
+policy of the `identity` layer above the link lists (and the agent's own): the link asks the stack (`Layer.admission`), so the policy that checks messages checks connections too (see [Authorization](../../../../../docs/references/authorization.md)). With no identity layer and policy above the link, a scheme that admits any key refuses to start the app. A valid key outside the list is refused.
 
 ```yaml
 endpoints:
@@ -79,7 +79,6 @@ endpoints:
     scheme: agentbridge
     scheme_params:
       key: {secret: agent-key}                  # Ed25519 private key, PKCS#8 PEM
-    authorize: team                             # an Authorization policy id; the same list checks messages
 ```
 
 Every agent of one stack shares the stack's key, so they share one did.

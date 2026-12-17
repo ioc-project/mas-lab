@@ -10,7 +10,7 @@ import json
 import logging
 import threading
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, ClassVar
 
 from mas.library.standard.lib.comm.capabilities import capability_set
@@ -25,7 +25,7 @@ from mas.library.standard.lib.comm.payload import (
     send_result,
 )
 from mas.library.standard.lib.comm.send_context import align_send
-from mas.library.standard.lib.stack.layer import ChainMember
+from mas.library.standard.lib.stack.layer import ChainMember, Layer, admission_of
 from mas.runtime.boundary.agentcomm.protocol import (
     AgentCommContract,
     AgentCommError,
@@ -137,6 +137,7 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         self.timeout_s = actor.timeout_s
         self.reply_timeout_s = actor.reply_timeout_s
         self._slim_service = service
+        self._above: tuple[Layer, ...] = ()
         self._instance_id = ""
         self._run_turn = run_turn
         self._sticky: dict[str, str] = {}
@@ -183,6 +184,10 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
 
     def bind(self, lower: object) -> None:
         del lower
+
+    def bind_above(self, above: Sequence[Layer]) -> None:
+        """The layers above this link: the ones asked who may connect."""
+        self._above = tuple(above)
 
     @property
     def actor(self) -> Any:
@@ -285,7 +290,9 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         # A frame's source_name is the app name without the instance, so each
         # agent needs its own app name for replies to route back to it.
         org, ns, third = slim_app_triple(self.name)
-        app = await self._call(self._slim_service.create_app(sb, service, sb.Name(org, ns, third)))
+        app = await self._call(
+            self._slim_service.create_app(sb, service, sb.Name(org, ns, third), admission_of(self._above))
+        )
         self._instance_id = str(app.id())
         actor.register_instance(self.local_agent_id, self._instance_id)
         actor.register_instance(self.agent_id, self._instance_id)

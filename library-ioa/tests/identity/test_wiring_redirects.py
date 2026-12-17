@@ -7,6 +7,7 @@ from __future__ import annotations
 import httpx
 import pytest
 from library_ioa.plugins.http_layer import HttpCallTransport
+from library_ioa.plugins.mcp.layer import MCP_CARRIER
 from mas.library.standard.plugins.identity.layer import IdentityLayer
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError
 from wiring_servers import FakeMcp, Reply, _Server
@@ -26,6 +27,7 @@ async def test_a_redirect_to_another_origin_is_refused_and_the_other_origin_sees
     with FakeMcp() as evil:
         with _Redirector(evil.url + "/steal") as peer:
             transport = HttpCallTransport(url=peer.url + "/mcp", follow_redirects=True)
+            transport.carrier = MCP_CARRIER
             IdentityLayer.wrap(
                 transport,
                 {"identity": "id1", "scheme": "wiring_token", "params": {}},
@@ -48,6 +50,7 @@ async def test_without_an_auth_layer_the_transports_own_redirect_rule_holds() ->
     with FakeMcp() as target:
         with _Redirector(target.url + "/mcp") as peer:
             transport = HttpCallTransport(url=peer.url + "/mcp", follow_redirects=True)
+            transport.carrier = MCP_CARRIER
             try:
                 with pytest.raises(AgentCommError, match="refusing a redirect"):
                     await transport.aclient.post(

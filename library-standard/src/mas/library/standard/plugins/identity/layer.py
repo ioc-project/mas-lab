@@ -8,13 +8,17 @@ layers never import this module: they know a layer, a session hook and a peer ch
 Where it sits
 =============
 
-* **Send stack** (``agent_comm``, A2A over HTTP or slimrpc): above the protocol layer. ``asend`` asks the caller and
+* **Send stack** (``agent_comm``): above the protocol link. ``asend`` asks the caller and
   forwards the envelope with the evidence's headers and metadata, and answers a peer's challenge once.
   ``serve(handler)`` verifies a caller before the handler runs.
-* **Call stack** (``tool`` MCP, ``llm``): below the protocol layer. ``wrap(inner, ...)`` installs an ``httpx.Auth``
-  on the HTTP call transport, so each request is presented for, and a 401 is answered once. For MCP it also offers
-  the MCP layer above a session hook: ``begin`` (the scheme's ``advertise`` sections) and ``established`` (the scheme's
-  ``handshake`` on the session).
+* **Call stack** (``tool``, ``llm``): below the protocol layer. ``wrap(inner, ...)`` installs an ``httpx.Auth``
+  on the HTTP call transport, so each request is presented for, and a 401 is answered once. When the transport's
+  protocol carries evidence in a request field it also offers the protocol layer above a session hook: ``begin`` (the
+  scheme's ``advertise`` sections) and ``established`` (the scheme's ``handshake`` on the session).
+
+The layer knows no protocol. What a protocol carries (its name, sections, text, carry keys, header) is a ``Carrier``
+that the link or protocol layer declares (``CARRIER``), read below a send stack, from ``transport.carrier`` on a call
+stack and from the envelope's ``carrier`` meta on the serving side.
 
 Layer parameters (the host inlines them from the identity record): ``identity`` (the record id), ``scheme``,
 ``params`` (the scheme's parameters; a secret parameter is a ``SecretRef``), ``audience`` (``{protocol, target}``,
@@ -52,7 +56,7 @@ import threading
 import time
 import uuid
 import weakref
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, ClassVar
 from urllib.parse import urlsplit
 
@@ -81,9 +85,11 @@ from mas.library.standard.lib.identity.refusal import denial
 from mas.library.standard.lib.identity.registry import lookup_scheme
 from mas.library.standard.lib.identity.rules import validate
 from mas.library.standard.lib.stack import (
+    NO_CARRIER,
     SESSION_HOOK_META,
     SESSION_TOKEN,
     AuthorizableTransport,
+    Carrier,
     Envelope,
     Handler,
     Layer,
@@ -97,15 +103,6 @@ from mas.library.standard.plugins.identity.http_auth import IdentityAuth
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError
 
 HEADERS_KEY = "mas.headers"
-EXTENSIONS_HEADER = "a2a-extensions"
-
-# What the protocol adapters carry. The contract names none of them: a protocol declares its own.
-_MCP_SECTIONS: dict[str, str] = {"mcp.capabilities.experimental": "map", "mcp.capabilities.extensions": "map"}
-_A2A_SECTIONS: dict[str, str] = {"a2a.extensions": "list"}
-_SHAPES = {**_MCP_SECTIONS, **_A2A_SECTIONS}
-_TEXT_PROTOCOLS = frozenset({"a2a"})
-_CARRY_KEYS = frozenset({"a2a.metadata_key", "a2a.data_key", "http.auth_scheme"})
-_PROTOCOL_BY_KIND = {"tool": "mcp", "llm": "llm"}
 
 MAX_ID = 256
 _CODE = re.compile(r"[a-z][a-z0-9_]{0,31}")  # what a policy may say about a decision: a word, never a value
@@ -159,7 +156,7 @@ class _Hook(SessionHook):
     ``begin`` advertises what the scheme declares; ``established`` runs the scheme's handshake on the session and
     returns the metadata for its later calls; ``scope`` keys a session to the acting principal. A hook made for one send
     takes the principal then (``captured``); one made for a transport takes it on every call. ``required`` says the peer
-    asked for the handshake (an auth-required task), so a scheme that cannot is a denial; a held MCP session just has
+    asked for the handshake (an auth-required task), so a scheme that cannot is a denial; a held session just has
     nothing to settle. ``facts`` records what the peer declared, per scope, for the next request's ``peer``;
     ``known`` is what the send already knew of the peer (an agent card's extension URIs).
     """
@@ -178,9 +175,11 @@ class _Hook(SessionHook):
         facts: _Facts | None = None,
         known: Mapping[str, Any] | None = None,
         owner: IdentityLayer | None = None,
+        sections: Mapping[str, str] | None = None,
     ) -> None:
         # a hook the transport holds keeps its layer alive, so the layer is there to hear a revocation
         self._owner = owner
+        self._sections = dict(sections or {})
         self._caller = caller
         self._audience = audience
         self._task = task
@@ -213,7 +212,7 @@ class _Hook(SessionHook):
         return req
 
     async def begin(self, sections: frozenset[str], task: str) -> Mapping[str, Any]:
-        wanted = {name: _SHAPES[name] for name in sections if name in _SHAPES}
+        wanted = {name: self._sections[name] for name in sections if name in self._sections}
         try:
             evidence = await self._caller.present(self._present_request(task), sections=wanted)
         except asyncio.CancelledError:
@@ -453,6 +452,25 @@ class IdentityLayer(Layer):
         """Only a scheme that can verify changes what the layers above receive."""
         return CAP_VERIFY in self._capabilities
 
+    def admission(self) -> Callable[[str], bool] | None:
+        """Whether a verified peer may connect, from the policy; ``None`` when the layer has no policy.
+
+        A policy that lists its subjects admits those; one that does not admits every caller the scheme verified (the
+        per-message check decides). A policy that fails to answer admits nobody.
+        """
+        policy = self._authorizer
+        if policy is None:
+            return None
+
+        def admit(subject: str) -> bool:
+            try:
+                allowed = policy.subjects()
+            except Exception:
+                return False
+            return allowed is None or subject in allowed
+
+        return admit
+
     # --- call stacks (below the protocol layer) ---------------------------------------------------
 
     @classmethod
@@ -468,11 +486,12 @@ class IdentityLayer(Layer):
 
     def attach(self, transport: AuthorizableTransport, *, call_kinds: tuple[str, ...] | None = None) -> None:
         kind = next(iter(call_kinds or ()), "tool")
-        protocol = _PROTOCOL_BY_KIND.get(kind, "http")
+        carrier = transport.carrier
+        protocol = carrier.protocol or kind
         hook: _Hook | None = None
         facts = _Facts()
         self._facts_stores.append(facts)
-        if protocol == "mcp":
+        if carrier.meta_carried:
             parts = urlsplit(transport.url)
             origin = self._audience["target"] if self._audience else f"{parts.scheme}://{parts.netloc}"
             hook = _Hook(
@@ -485,6 +504,7 @@ class IdentityLayer(Layer):
                 handshakes=CAP_HANDSHAKE in self._capabilities,
                 facts=facts,
                 owner=self,
+                sections=carrier.sections,
             )
         known = (lambda: facts.get(hook.scope()) or {}) if hook is not None else None
         auth = IdentityAuth(
@@ -493,8 +513,8 @@ class IdentityLayer(Layer):
             audience=self._audience,
             actor=self.agent_id,
             use=self._use,
-            meta_carried=protocol == "mcp",
-            sections=_MCP_SECTIONS if protocol == "mcp" else {},
+            meta_carried=carrier.meta_carried,
+            sections=carrier.sections,
             known_peer=known,
             begun=hook.take_begun if hook is not None else None,
             refused=hook.refused if hook is not None else None,
@@ -512,7 +532,7 @@ class IdentityLayer(Layer):
             return Audience(protocol=self._audience["protocol"], target=self._audience["target"])
         lower = self._require()
         target = str(envelope.meta.get("url") or lower.endpoint or envelope.meta.get("target") or "")
-        return Audience(protocol="a2a", target=target)
+        return Audience(protocol=lower.carrier.protocol, target=target)
 
     def _principal(self) -> Principal:
         principal = current_principal()
@@ -577,9 +597,10 @@ class IdentityLayer(Layer):
                 req["peer"] = peer
             elif known:
                 req["peer"] = known
-            evidence = await self._caller.present(req, sections=_A2A_SECTIONS, text_protocols=_TEXT_PROTOCOLS)
+            carrier = lower.carrier
+            evidence = await self._caller.present(req, sections=carrier.sections, text_protocols=_text(carrier))
             headers = dict(evidence.get("headers", {}))
-            _extensions_header(headers, evidence)
+            _extensions_header(headers, evidence, carrier)
             if "payload" in evidence:
                 text = evidence["payload"]  # the message text, wrapped in the scheme's own envelope
             payload: Any = text if text is not None else envelope.payload
@@ -589,7 +610,7 @@ class IdentityLayer(Layer):
                 signed = PresentRequest(**req)
                 signed["phase"] = "sign"
                 signed["request"] = _message_view(audience, payload if isinstance(payload, str) else None, headers, raw)
-                signature = await self._caller.present(signed, text_protocols=_TEXT_PROTOCOLS)
+                signature = await self._caller.present(signed, text_protocols=_text(carrier))
                 headers.update(signature.get("headers", {}))
                 if "payload" in signature:
                     payload = signature["payload"]
@@ -626,6 +647,7 @@ class IdentityLayer(Layer):
             required=True,
             known=known,
             owner=self,
+            sections=lower.carrier.sections,
         )
         self._hooks.add(hook)
         extra: dict[str, Any] = {SESSION_HOOK_META: hook}
@@ -672,7 +694,9 @@ class IdentityLayer(Layer):
         return verified
 
     async def _verify(self, envelope: Envelope) -> tuple[Principal, str | None, str, list[str]]:
-        protocol = str(envelope.meta.get("protocol") or "a2a")
+        # the serving protocol names what it carries on the envelope; a layer bound to a link may also ask below
+        carrier = envelope.meta.get("carrier") or (self._lower.carrier if self._lower is not None else NO_CARRIER)
+        protocol = carrier.protocol
         target = self._audience["target"] if self._audience else str(self._lower_endpoint())
         audience = (
             Audience(protocol=self._audience["protocol"], target=self._audience["target"])
@@ -689,12 +713,12 @@ class IdentityLayer(Layer):
         task_id = envelope.meta.get("task_id")
         if isinstance(task_id, str) and task_id:
             inbound["task_id"] = task_id[:MAX_ID]
-        if isinstance(envelope.payload, str) and protocol in _TEXT_PROTOCOLS:
+        if isinstance(envelope.payload, str) and carrier.text:
             inbound["payload"] = envelope.payload
         if envelope.meta.get("metadata"):
             inbound["meta"] = dict(envelope.meta["metadata"])
         try:
-            verified = await self._caller.verify(inbound, carry_keys=_CARRY_KEYS)
+            verified = await self._caller.verify(inbound, carry_keys=carrier.carry_keys)
         except ChallengeRequired as asked:
             observe.emit(
                 "identity.challenge",
@@ -796,7 +820,7 @@ def _task_name(envelope: Envelope, known: Mapping[str, Any]) -> str:
 def _message_view(
     audience: Audience, text: str | None, headers: Mapping[str, str], raw: bytes | None = None
 ) -> RequestView:
-    """The request a scheme sees on an A2A send: the outgoing message, its digest and its text."""
+    """The request a scheme sees on a send: the outgoing message, its digest and its text."""
     body = raw if raw is not None else (text or "").encode()
     view = RequestView(method="SendMessage", url=audience["target"], headers=dict(headers), request_id=uuid.uuid4().hex)
     view["body_sha256"] = hashlib.sha256(body).hexdigest()
@@ -805,8 +829,14 @@ def _message_view(
     return view
 
 
-def _extensions_header(headers: dict[str, str], evidence: Evidence) -> None:
-    """Declare the extension URIs the scheme advertised in the ``A2A-Extensions`` header."""
-    uris = evidence.get("advertise", {}).get("a2a.extensions", [])
+def _text(carrier: Carrier) -> frozenset[str]:
+    return frozenset({carrier.protocol}) if carrier.text else frozenset()
+
+
+def _extensions_header(headers: dict[str, str], evidence: Evidence, carrier: Carrier) -> None:
+    """Declare the extension URIs the scheme advertised in the header the protocol names for them."""
+    if not carrier.extensions_header:
+        return
+    uris = evidence.get("advertise", {}).get(carrier.extensions_section, [])
     if uris:
-        headers[EXTENSIONS_HEADER] = ", ".join(str(u) for u in uris)
+        headers[carrier.extensions_header] = ", ".join(str(u) for u in uris)

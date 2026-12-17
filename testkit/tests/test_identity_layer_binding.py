@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""The identity layer binding checks (IS-52 to IS-54) catch a broken layer, and the sound schemes pass them."""
+"""The identity layer binding checks (IS-52 to IS-54, IS-57) catch a broken layer, and the sound schemes pass them."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ CHECKS = {
     "IS-52": "test_an_identity_layer_presents_once_per_send",
     "IS-53": "test_an_identity_layer_with_nothing_to_present_is_invisible",
     "IS-54": "test_an_identity_layer_sends_nothing_after_revocation",
+    "IS-57": "test_an_identity_layer_admits_only_what_its_policy_lists",
 }
 
 
@@ -37,6 +38,13 @@ class SendsAnyway(IdentityLayer):
             return await super().asend(envelope)
         except Exception:  # noqa: BLE001
             return await self._require().asend(envelope)
+
+
+class AdmitsAnyone(IdentityLayer):
+    """Admits every subject, whatever its policy lists."""
+
+    def admission(self):
+        return None if super().admission() is None else (lambda subject: True)
 
 
 class NoHeaders(Lean):
@@ -80,8 +88,9 @@ def test_the_off_check_runs_on_an_off_identity() -> None:
         (Lean, Twice, "IS-52", "asked to present"),
         (NoHeaders, AddsHeader, "IS-53", "added headers"),
         (Sound, SendsAnyway, "IS-54", "went through|left after"),
+        (Sound, AdmitsAnyone, "IS-57", "admitted a subject"),
     ],
-    ids=["twice", "adds-header", "sends-anyway"],
+    ids=["twice", "adds-header", "sends-anyway", "admits-anyone"],
 )
 def test_a_broken_layer_turns_its_check_red(scheme, layer, check, why) -> None:
     with pytest.raises(AssertionError, match=why):

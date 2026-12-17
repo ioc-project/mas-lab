@@ -43,6 +43,7 @@ from google.protobuf.json_format import MessageToDict, ParseDict, ParseError
 from mas.library.standard.lib.stack import Envelope, Handler, PeerChallenge
 from starlette.authentication import SimpleUser
 
+from library_ioa.plugins.a2a.carrier import A2A_CARRIER
 from library_ioa.plugins.a2a.data_parts import DATA_PARTS_KEY, DataPartError, inbound_metadata
 from library_ioa.plugins.a2a.server.owner import VerifiedOwner, VerifiedOwnerContextBuilder
 from library_ioa.utils.http_challenge import challenge_headers
@@ -710,7 +711,7 @@ def build_app(
                 payload=ids.text,
                 headers={key.lower(): value for key, value in request.headers.items()},
                 meta={
-                    "protocol": "a2a",
+                    "carrier": A2A_CARRIER,
                     "context_id": ids.context_id,
                     "message_id": ids.message_id,
                     # a follow-up on a task names it; a first message has none yet (the SDK assigns it after this gate)

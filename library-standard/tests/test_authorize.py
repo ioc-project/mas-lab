@@ -17,7 +17,7 @@ from mas.library.standard.lib import authorize
 from mas.library.standard.lib.authorize import AuthorizeError, Authorizer, Context, Decision
 from mas.library.standard.lib.identity import holders, observe
 from mas.library.standard.lib.identity.contract import IdentityError, Verified
-from mas.library.standard.lib.stack import Envelope, PeerChallenge
+from mas.library.standard.lib.stack import Envelope, Layer, PeerChallenge
 from mas.library.standard.plugins.identity.layer import IdentityLayer, reset_shared
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError
 from mas.testkit.mocks.scripted import MockScripted
@@ -465,3 +465,58 @@ def test_a_scheme_is_found_by_name_or_given_by_the_caller() -> None:
     assert lookup_scheme("mine", {"mine": Mine}) is Mine
     assert lookup_scheme("no-such-scheme-anywhere") is None
     assert lookup_scheme("none") is not None
+
+
+# --- who may connect, and what a protocol carries ------------------------------------------------------------
+
+
+def test_admission_follows_the_policy_of_the_layer() -> None:
+    from mas.library.standard.lib.stack import admission_of
+
+    listed, _, _ = serving(authorize=policy(allow=[ALICE]))
+    admit = listed.admission()
+    assert admit is not None and admit(ALICE) is True and admit(BOB) is False
+    anyone, _, _ = serving(authorize=policy("any-authenticated"))
+    assert anyone.admission()(BOB) is True  # type: ignore[misc]
+    none, _, _ = serving()
+    assert none.admission() is None
+    assert admission_of([none]) is None and admission_of([]) is None
+    both = admission_of([none, listed])
+    assert both is not None and both(ALICE) is True and both(BOB) is False
+
+
+def test_a_policy_that_cannot_list_its_subjects_admits_nobody() -> None:
+    layer, _, _ = serving(authorize=policy(allow=[ALICE]))
+
+    def boom() -> None:
+        raise RuntimeError("down")
+
+    layer._authorizer.subjects = boom  # type: ignore[union-attr, method-assign]
+    assert layer.admission()(ALICE) is False  # type: ignore[misc]
+
+
+def test_a_layer_carries_what_it_declares_else_what_is_below_it() -> None:
+    from mas.library.standard.lib.stack import NO_CARRIER, Carrier
+    from mas.library.standard.lib.stack.legacy import LinkLayer
+    from mas.library.standard.plugins.identity.layer import _extensions_header
+    from mas.testkit.mocks.layer import MockLower
+
+    text = Carrier(protocol="p", text=True)
+
+    class Declares(MockLower):
+        CARRIER = text
+
+    class Plain(Layer):
+        needs_lower = True
+
+    class Link:
+        CARRIER = text
+
+    assert MockLower().carrier is NO_CARRIER and Plain().carrier is NO_CARRIER
+    above, below = Plain(), Declares()
+    above.bind(below)
+    assert above.carrier is text and above.admission() is None
+    assert LinkLayer(Link()).carrier is text and LinkLayer(object()).carrier is NO_CARRIER
+    headers: dict[str, str] = {}
+    _extensions_header(headers, {"advertise": {"x": ["u"]}}, NO_CARRIER)  # type: ignore[typeddict-item]
+    assert headers == {}

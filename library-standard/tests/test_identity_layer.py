@@ -28,8 +28,10 @@ from mas.library.standard.lib.identity.contract import (
     Verified,
 )
 from mas.library.standard.lib.stack import (
+    NO_CARRIER,
     SESSION_HOOK_META,
     AuthorizableTransport,
+    Carrier,
     Envelope,
     Layer,
     PeerChallenge,
@@ -38,7 +40,6 @@ from mas.library.standard.lib.stack import (
 )
 from mas.library.standard.lib.stack.owner import conversation_id
 from mas.library.standard.plugins.identity.layer import (
-    EXTENSIONS_HEADER,
     HEADERS_KEY,
     IdentityLayer,
     lookup_scheme,
@@ -100,10 +101,23 @@ def scripted_of(layer: IdentityLayer) -> MockScripted:
     return layer.caller.scheme  # type: ignore[return-value]
 
 
+EXTENSIONS_HEADER = "a2a-extensions"
+# what a protocol declares for the layer (here a text protocol with one list section and one header for it)
+TEXT_CARRIER = Carrier(
+    protocol="a2a",
+    text=True,
+    sections={"a2a.extensions": "list"},
+    carry_keys=frozenset({"a2a.metadata_key", "a2a.data_key", "http.auth_scheme"}),
+    extensions_header=EXTENSIONS_HEADER,
+    extensions_section="a2a.extensions",
+)
+
+
 class Lower(Layer):
     """The bottom of a send stack: records what it is sent, answers from a script."""
 
     needs_lower = False
+    CARRIER = TEXT_CARRIER
 
     def __init__(self, *replies: Any, endpoint: str = "https://peer.example", wire_headers: bool = True) -> None:
         super().__init__()
@@ -237,6 +251,12 @@ def test_a_layer_that_is_collected_leaves_no_listener_on_a_wallet_that_outlives_
 
 
 class FakeTransport(AuthorizableTransport):
+    carrier = Carrier(
+        protocol="mcp",
+        sections={"mcp.capabilities.experimental": "map", "mcp.capabilities.extensions": "map"},
+        meta_carried=True,
+    )
+
     def __init__(self, url: str, names: tuple[str, ...] = ()) -> None:
         self.url = url
         self._names = names
@@ -267,6 +287,7 @@ def test_a_tool_transport_gets_the_auth_the_guard_and_a_session_hook() -> None:
 def test_an_llm_transport_gets_the_auth_alone() -> None:
     layer = make()
     transport = FakeTransport("http://llm.test/v1")
+    transport.carrier = NO_CARRIER  # an LLM call has no protocol layer of its own above
     layer.attach(transport, call_kinds=("llm",))
     assert transport.auth is not None and transport.hooks == []
 
@@ -287,13 +308,15 @@ def test_wrap_installs_the_layer_on_an_http_transport_and_refuses_any_other() ->
 def test_the_hook_of_a_held_session_keeps_what_it_began_with_for_the_request_that_opens_it() -> None:
     layer = make(
         agent_id="desk",
-        evidence=[{"headers": {"authorization": "Bearer b"}, "advertise": {"a2a.extensions": ["urn:x"]}}],
+        evidence=[
+            {"headers": {"authorization": "Bearer b"}, "advertise": {"mcp.capabilities.extensions": {"urn:x": {}}}}
+        ],
     )
     transport = FakeTransport("http://a.test/mcp")
     layer.attach(transport, call_kinds=("tool",))
     (hook,) = transport.hooks
-    advertised = asyncio.run(hook.begin(frozenset({"a2a.extensions", "unknown.section"}), "initialize"))
-    assert advertised == {"a2a.extensions": ["urn:x"]}
+    advertised = asyncio.run(hook.begin(frozenset({"mcp.capabilities.extensions", "unknown.section"}), "initialize"))
+    assert advertised == {"mcp.capabilities.extensions": {"urn:x": {}}}
     kept = hook.take_begun("initialize")
     assert kept is not None and kept["headers"] == {"authorization": "Bearer b"}
     assert hook.take_begun("initialize") is None  # once
@@ -577,7 +600,7 @@ def test_a_verified_caller_reaches_the_handler_as_a_principal_and_an_owned_conve
     envelope = Envelope(
         payload="WRAPPED",
         meta={
-            "protocol": "a2a",
+            "carrier": TEXT_CARRIER,
             "context_id": "client-ctx",
             "message_id": "m",
             "task_id": "t",
@@ -605,7 +628,7 @@ def test_a_verified_caller_reaches_the_handler_as_a_principal_and_an_owned_conve
 def test_a_scheme_that_unwraps_the_text_gives_the_handler_the_text_and_the_transport_the_same() -> None:
     layer = verifying(Verified(subject="alice", claims={}, source="token", payload="plain text"))
     replaced: list[str] = []
-    out = serve(layer, Envelope(payload="WRAPPED", meta={"protocol": "a2a", "replace_text": replaced.append}))
+    out = serve(layer, Envelope(payload="WRAPPED", meta={"carrier": TEXT_CARRIER, "replace_text": replaced.append}))
     assert out.payload == "plain text" and replaced == ["plain text"]
 
 
@@ -615,7 +638,7 @@ def test_the_row_audience_is_what_a_verifier_binds_to_else_the_endpoint_below() 
     assert scripted_of(row).inbounds[0]["audience"] == {"protocol": "a2a", "target": "https://row.example"}
     bare = verifying(GOOD, holder_scope="bare")
     bare.bind(Lower(endpoint="https://below.example"))
-    serve(bare, Envelope(payload="x", meta={"protocol": "mcp"}))
+    serve(bare, Envelope(payload="x", meta={"carrier": FakeTransport.carrier}))
     assert scripted_of(bare).inbounds[0]["audience"] == {"protocol": "mcp", "target": "https://below.example"}
     assert "payload" not in scripted_of(bare).inbounds[0]  # mcp is not a text protocol
 
@@ -628,7 +651,7 @@ def test_a_request_with_no_credential_is_answered_with_the_challenge_the_scheme_
     )
     layer = verifying(asked, agent_id="desk")
     with pytest.raises(PeerChallenge) as err:
-        serve(layer, Envelope(payload="x"))
+        serve(layer, Envelope(payload="x", meta={"carrier": TEXT_CARRIER}))
     assert err.value.challenge == {"nonce": "n-1", "audience": "t", "private/x": "y"}
     assert err.value.carry == {"a2a.metadata_key": "ch"} and err.value.wire == "W"
     (event,) = [e for e in events if e["kind"] == "identity.challenge"]
@@ -655,7 +678,7 @@ def test_any_other_failure_to_verify_is_a_closed_refusal_and_the_handler_never_r
 def test_a_verifier_that_reports_a_non_string_issuer_is_refused() -> None:
     layer = verifying(Verified(subject="a", claims={"iss": 3}, source="token"))
     with pytest.raises(PeerChallenge) as err:
-        serve(layer, Envelope(payload="x"))
+        serve(layer, Envelope(payload="x", meta={"carrier": TEXT_CARRIER}))
     assert err.value.code == "refused:bad_issuer"
     with pytest.raises(PeerChallenge, match="bad_issuer"):
         owner_key("rec", {"subject": "a", "claims": {"iss": 3}})

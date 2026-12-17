@@ -15,6 +15,7 @@ from mas.runtime.spec.endpoint_usage import usage_connects
 from library_ioa.plugins.mcp.client import MCPClient
 from library_ioa.plugins.mcp.client.wrapper import MCPClientWrapper, run_sync
 from library_ioa.plugins.mcp.contract import as_mas_tool_result, as_mas_tool_spec
+from library_ioa.plugins.mcp.layer import MCP_CARRIER
 from library_ioa.plugins.mcp.spec import MCPProviderSpec, http_params
 from library_ioa.utils import mcp_error_text, translate_mcp_error
 
@@ -31,9 +32,11 @@ def _http_inner(binding: MCPProviderSpec) -> Any:
         return None
     params = http_params(binding.url, binding.headers, binding.timeout)
     try:
-        return apply_layer(None, {"layer": "http", "for": ["tool"], "params": params})
+        transport = apply_layer(None, {"layer": "http", "for": ["tool"], "params": params})
     except LayerLoadError:
         return None
+    transport.carrier = MCP_CARRIER  # what the layers between this transport and the MCP layer may put on it
+    return transport
 
 
 def _protocol_steps(spec: dict[str, Any]) -> list[dict[str, Any]]:

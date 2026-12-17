@@ -9,6 +9,7 @@ from collections.abc import Callable
 from typing import Any, Protocol, TypeVar
 
 import httpx
+from mas.library.standard.lib.stack.carrier import NO_CARRIER, Carrier
 from mas.library.standard.lib.stack.session import SessionHook
 from mas.runtime.layers.base import LayerBase
 from mas.runtime.layers.lifecycle import Lifecycle, acall_tick, call_start, call_stop
@@ -66,8 +67,11 @@ class AuthorizableTransport(LayerLifecycle):
     ``use_auth`` installs an ``httpx.Auth`` that every request of the transport's clients passes through: it
     can add headers, and it sees the response, so it can answer a 401 once. ``add_session_hook`` hands a
     :class:`~mas.library.standard.lib.stack.session.SessionHook` to the protocol layer that sits above.
-    Both must be called before the first request.
+    Both must be called before the first request. ``carrier`` is what the protocol above says it carries; the
+    protocol layer sets it before it installs the layers that read it.
     """
+
+    carrier: Carrier = NO_CARRIER
 
     @abstractmethod
     def use_auth(self, auth: httpx.Auth, *, guard: Callable[[httpx.Request], None] | None = None) -> None:

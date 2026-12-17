@@ -9,13 +9,14 @@ one into a ``Layer`` and every other module of the stack reads layers by their d
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from mas.library.standard.lib.comm.capabilities import read_capabilities
 from mas.library.standard.lib.comm.payload import intents_honoured_by
 from mas.library.standard.lib.comm.send_async import asend_via
 from mas.library.standard.lib.stack.agent_comm import call_kwargs, to_envelope
+from mas.library.standard.lib.stack.carrier import NO_CARRIER, Carrier
 from mas.library.standard.lib.stack.envelope import Envelope
 from mas.library.standard.lib.stack.errors import StackError
 from mas.library.standard.lib.stack.layer import Handler, Layer, LinkIdentity
@@ -84,6 +85,11 @@ class LinkLayer(Layer):
         return str(_probe(self.link, "agent_id", "") or "")
 
     @property
+    def carrier(self) -> Carrier:  # type: ignore[override]
+        declared = _probe(self.link, "CARRIER")
+        return declared if isinstance(declared, Carrier) else NO_CARRIER
+
+    @property
     def session(self) -> str:
         """The MAS session the wrapped link was built for, if it has one."""
         return str(_probe(self.link, "session", None) or _probe(self.link, "session_id", "") or "")
@@ -93,6 +99,12 @@ class LinkLayer(Layer):
         fn = _method(self.link, "bind")
         if fn is not None:
             fn(lower)
+
+    def bind_above(self, above: Sequence[Layer]) -> None:
+        super().bind_above(above)
+        fn = _method(self.link, "bind_above")
+        if fn is not None:
+            fn(above)
 
     def capabilities(self) -> dict[str, bool] | None:  # type: ignore[override]
         return read_capabilities(self.link)

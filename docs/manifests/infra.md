@@ -224,7 +224,7 @@ value. See [Identity](../references/identity.md) and [Tutorial 16](../tutorials/
 ### Authorization
 
 An `Authorization` document holds **policies**: an `id`, a `provider` (an installed `authorizer` plugin) and its
-`params`. A layer row (a SLIM or `identity` row of a chain, or an `identity` step) names one with `authorize: <id>`;
+`params`. The `identity` layer (a row of a chain or an `identity` step) names one with `authorize: <id>`;
 the bind step refuses an id no row declares and lists the ids it knows. See
 [Authorization](../references/authorization.md).
 
