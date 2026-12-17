@@ -50,7 +50,7 @@ target's name (`peer: {desk: agntcy/agentbridge/abc-a2a}`). A target that is not
 always `<identity>/<agent id>`; a peer whose name is not built from the agent id has a bare name that only this param can reach. Each name must have three parts.
 
 An identity layer above this one may ask for extra message metadata: a scheme returns it in `Evidence.meta`
-under `a2a/message-metadata` (a map of text to text), and this layer adds it to the message metadata. It refuses a map that is not
+under `message-metadata` (a map of text to text), and this layer adds it to the message metadata. It refuses a map that is not
 text to text, or that names a key this layer already sets (the correlation id, the caller call id, the trace headers). This layer knows no field
 by name; the [`agentbridge`](../identity/agentbridge.md) scheme uses it for the destination did a sealed message
 needs.

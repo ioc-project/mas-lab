@@ -26,6 +26,7 @@ from google.protobuf.json_format import MessageToDict
 from mas.library.standard.lib.comm.headers import HOP_HEADERS, bound_headers, validate_headers
 from mas.library.standard.lib.comm.names import parse_name
 from mas.library.standard.lib.comm.payload import normalize_send_intent
+from mas.library.standard.lib.identity.contract import MESSAGE_METADATA_META
 from mas.library.standard.lib.stack import (
     SESSION_HOOK_META,
     Envelope,
@@ -49,8 +50,6 @@ from library_ioa.plugins.slim.agent_comm import SlimAgentComm
 logger = logging.getLogger(__name__)
 
 BINDING = "slimrpc"
-#: ``Evidence.meta`` key of the extra message metadata an identity scheme above this layer asks for.
-MESSAGE_METADATA_KEY = "a2a/message-metadata"
 PROTOCOL_VERSION = "1.0"
 _START_TIMEOUT_S = 10.0
 _CARD_KEYS = ("description", "version", "skills", "card", "manifest")
@@ -479,7 +478,7 @@ class A2ALayer(Layer):
         }
         hook = meta.get(SESSION_HOOK_META)
         text = str(envelope.payload)
-        metadata.update(_scheme_metadata(metadata.pop(MESSAGE_METADATA_KEY, None), metadata))
+        metadata.update(_scheme_metadata(metadata.pop(MESSAGE_METADATA_META, None), metadata))
 
         async def call() -> str:
             from slima2a.client_transport import ClientConfig, MultiAgentClientFactory, slimrpc_channel_factory

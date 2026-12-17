@@ -66,6 +66,39 @@ Credential material lives in one place, `Evidence`, which goes to the wire and n
 challenges, grants and listed identities are value-free: `IdentityError` is a code and a short slug, and `str(error)` is
 those and nothing else.
 
+### Issuing
+
+A scheme that declares the `issue` capability (`Issuer.issue() -> {identity id: subject}`) can tell a host, before a
+run, which subject each of its identities will show: a `did:key` derived from the key, a registered agent id. It is
+async, idempotent, and value-free. `did-key` and `agentbridge` implement it by deriving the did from the key (nothing
+is registered). `mas-ctl` calls it at bind for the policy provider `issued` ([Authorization](authorization.md)). A
+scheme that registers an identity with an outside system does that inside `issue`.
+
+### One key for each agent of a group
+
+An `Identity` record that several agents use gives all of them one key. To give each agent its own, write the secret
+parameter as `per_agent_secret`:
+
+```yaml
+# infra
+identities:
+  - {id: worker, scheme: did-key, params: {key: {per_agent_secret: agent-key}}}
+# config.yaml
+secrets:
+  generate: [{name: agent-key, type: ed25519-seed}]
+```
+
+For agent `worker-17` the record binds to `{secret: agent-key-worker-17}` (the base name, `-`, the lowercase agent id),
+and `mas-ctl` makes each of those files that is missing, with the generator of the `generate` entry named `agent-key`,
+before the run starts. A group of `count: 1000` needs the one line above: no key by hand, no record or name per agent,
+and the time and the size are linear in the number of agents. The runtime sees only the plain `{secret: ...}`.
+
+Decisions: the marker is its own key (`per_agent_secret`), not a flag beside `secret:`, because a mapping with a `secret`
+key is a slot the runtime's manifest check owns. It works for a top-level param of the record. Two agent ids that differ
+only in case would share a name, so the bind refuses them. A base name with no `generate` entry is not made: put the
+files in the store yourself. A step that belongs to no agent (the shared LLM pipeline) cannot use such a record. The
+`generate` entry also writes a `agent-key` file that nothing reads.
+
 ## What goes where
 
 | Piece | Home |

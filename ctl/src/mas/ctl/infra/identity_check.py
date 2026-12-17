@@ -71,7 +71,7 @@ def _uses(resolved: ResolvedInfra, agent: str) -> list[Use]:
 
 
 def _record_problems(use: Use) -> list[str]:
-    from mas.library.standard.plugins.identity.layer import lookup_scheme
+    from mas.library.standard.lib.identity.registry import lookup_scheme
 
     params = use.step.get("params") if isinstance(use.step.get("params"), dict) else {}
     record, scheme = use.record, str(params.get("scheme") or "")
@@ -129,9 +129,9 @@ def check(
             "records": declared,
             "agents": {},
         }
+    from mas.library.standard.lib.identity.registry import lookup_scheme
     from mas.library.standard.lib.identity.requirements import GateConfigError, parse_requirements
     from mas.library.standard.plugins.identity.gate import EVENT_MODES
-    from mas.library.standard.plugins.identity.layer import lookup_scheme
 
     problems: list[str] = list(policy_issues)
     warnings: list[str] = []
@@ -212,8 +212,8 @@ def listing(resolved: ResolvedInfra, agent_ids: list[str]) -> dict[str, Any]:
                 held.append(record)
     secret_names: dict[str, list[str]] = {}
     if resolved.identities:
+        from mas.library.standard.lib.identity.registry import lookup_scheme
         from mas.library.standard.lib.identity.rules import secret_params
-        from mas.library.standard.plugins.identity.layer import lookup_scheme
 
         for record, row in resolved.identities.items():
             cls = lookup_scheme(str(row.get("scheme") or ""))
@@ -249,7 +249,7 @@ def describe(resolved: ResolvedInfra, record: str) -> dict[str, Any]:
     if row is None:
         raise LookupError(f"record {record!r} is not an Identity row (known: {sorted(resolved.identities or {})})")
     from mas.library.standard.lib.identity.caller import Caller
-    from mas.library.standard.plugins.identity.layer import lookup_scheme
+    from mas.library.standard.lib.identity.registry import lookup_scheme
 
     cls = lookup_scheme(str(row.get("scheme") or ""))
     if cls is None:

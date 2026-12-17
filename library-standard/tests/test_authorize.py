@@ -421,3 +421,47 @@ def test_a_commit_that_refuses_stops_the_call_with_its_code() -> None:
     with pytest.raises(PeerChallenge, match="refused:bad_seal"):
         call(layer, handler)
     assert spent == [ALICE] and ran == []
+
+
+# --- authorize by name: issued subjects, built-in team sources, scheme lookup -----------------------------------------
+
+
+def test_issued_allows_the_subjects_the_host_issued_and_shares_one_set() -> None:
+    shared = authorize.SharedSubjects([ALICE, BOB])
+    spec = policy("issued", subjects=shared)
+    assert decide(spec, ALICE) == Decision(True, "allowed")
+    assert decide(spec, CAROL) == Decision(False, "not_listed")
+    assert shared.members() is shared.members()
+    assert authorize.build(spec).subjects() == frozenset({ALICE, BOB})
+    assert authorize.build(policy("issued", subjects=[ALICE])).subjects() == frozenset({ALICE})
+
+
+def test_issued_without_issued_subjects_is_an_error_naming_the_host() -> None:
+    with pytest.raises(AuthorizeError, match="no identities were issued"):
+        authorize.build(policy("issued"))
+
+
+def test_team_reads_a_registered_team_source_with_its_params() -> None:
+    spec = policy("team", team="crew", source="inline", source_params={"teams": {"crew": [ALICE]}})
+    assert decide(spec, ALICE).allow is True
+    assert decide(spec, BOB).allow is False
+    bad = policy("team", team="crew", source="inline", source_params={"teams": 3})
+    with pytest.raises(AuthorizeError, match="team source 'inline'"):
+        authorize.build(bad)
+    assert authorize.lookup_team_source("no-such-source") is None
+    from mas.library.standard.plugins.authorize.sources import InlineTeams
+
+    assert authorize.lookup_team_source("inline") is InlineTeams
+    assert InlineTeams.from_spec({"teams": {"t": ["a"]}}).members("t") == ["a"]
+    assert InlineTeams({}).members("none") == []
+
+
+def test_a_scheme_is_found_by_name_or_given_by_the_caller() -> None:
+    from mas.library.standard.lib.identity.registry import lookup_scheme
+
+    class Mine:
+        pass
+
+    assert lookup_scheme("mine", {"mine": Mine}) is Mine
+    assert lookup_scheme("no-such-scheme-anywhere") is None
+    assert lookup_scheme("none") is not None

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from mas.ctl.secrets.generate import GenerateEntry, generator_for, parse_generate
+from mas.ctl.secrets.per_agent import Generation, set_generation
 from mas.ctl.secrets.write import generate_file_secret
 from mas.ctl.validate.validator import validate_data
 from mas.runtime.secrets import SecretError, SecretRefError, SecretResolver
@@ -59,6 +60,7 @@ def build_resolver(
     kind = (store or "file").strip() or "file"
     entries = generate_entries(workspace) if generate is None else tuple(generate)
     if kind == "env":
+        set_generation(None)
         if entries:
             raise SecretRefError("secrets.generate needs the file store; the env store cannot be written")
         from mas.library.standard.plugins.secrets.env_store import EnvSecretStore
@@ -79,6 +81,7 @@ def build_resolver(
             generate_file_secret(path, entry.name, entry.type, entry.params)
         except (PermissionError, SecretError) as exc:
             raise SecretRefError(f"secrets.generate cannot write {entry.name!r}: {exc}") from None
+    set_generation(Generation(path, entries))
     return SecretResolver(FileSecretStore(path, allow_loose_permissions=allow_loose_permissions))
 
 

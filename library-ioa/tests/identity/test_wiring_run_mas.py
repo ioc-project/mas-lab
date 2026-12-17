@@ -424,14 +424,16 @@ class _Delegating:
 
 @pytest.fixture
 def _delegating(monkeypatch: pytest.MonkeyPatch) -> type[_Delegating]:
+    from mas.library.standard.lib.identity import registry
     from mas.library.standard.plugins.identity import layer as layer_module
 
-    real = layer_module.lookup_scheme
-    monkeypatch.setattr(
-        layer_module,
-        "lookup_scheme",
-        lambda name, extra=None: _Delegating if name == "wiring_delegating" else real(name, extra),
-    )
+    real = registry.lookup_scheme
+
+    def lookup(name, extra=None):
+        return _Delegating if name == "wiring_delegating" else real(name, extra)
+
+    monkeypatch.setattr(layer_module, "lookup_scheme", lookup)
+    monkeypatch.setattr(registry, "lookup_scheme", lookup)
     _Delegating.DELEGATIONS.clear()
     return _Delegating
 

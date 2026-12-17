@@ -67,6 +67,7 @@ practical examples.
 | `AllOf`            | `mas.library.standard.plugins.authorize.providers` | `library-standard` |
 | `AnyAuthenticated` | `mas.library.standard.plugins.authorize.providers` | `library-standard` |
 | `AnyOf`            | `mas.library.standard.plugins.authorize.providers` | `library-standard` |
+| `Issued`           | `mas.library.standard.plugins.authorize.providers` | `library-standard` |
 | `Static`           | `mas.library.standard.plugins.authorize.providers` | `library-standard` |
 | `Team`             | `mas.library.standard.plugins.authorize.providers` | `library-standard` |
 
@@ -378,6 +379,12 @@ practical examples.
 | `SubagentsPlugin`            | `mas.library.standard.plugins.system_tools.spawn_subagent`      | `library-standard` |
 | `TimerPlugin`                | `mas.library.standard.plugins.system_tools.timer`               | `library-standard` |
 
+### Team_Source
+
+| Class         | Full module path                                 | Library            |
+| ------------- | ------------------------------------------------ | ------------------ |
+| `InlineTeams` | `mas.library.standard.plugins.authorize.sources` | `library-standard` |
+
 ### Tool_Provider
 
 | Class               | Full module path                           | Library            |
@@ -523,8 +530,10 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `Inbox`                                 | receive_api          | `library-standard`  |
 | `InboxPlugin`                           | system_plugin        | `library-standard`  |
 | `InformUserPlugin`                      | system_plugin        | `library-standard`  |
+| `InlineTeams`                           | team_source          | `library-standard`  |
 | `InMemoryCheckpointStore`               | checkpoint_store     | `library-standard`  |
 | `IntrospectionPlugin`                   | design_pattern       | `library-standard`  |
+| `Issued`                                | authorizer           | `library-standard`  |
 | `JsonCheckpointStore`                   | checkpoint_store     | `library-standard`  |
 | `LangChainSkillPlugin`                  | skill_impl           | `library-skills`    |
 | `ListClickhouseSessionsStep`            | step                 | `library-telemetry` |

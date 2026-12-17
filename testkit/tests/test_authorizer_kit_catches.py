@@ -8,8 +8,8 @@ import os
 import random
 
 import pytest
-from mas.library.standard.lib.authorize import Authorizer, Decision
-from mas.library.standard.plugins.authorize.providers import AllOf, AnyAuthenticated, AnyOf, Static, Team
+from mas.library.standard.lib.authorize import AuthorizeError, Authorizer, Decision
+from mas.library.standard.plugins.authorize.providers import AllOf, AnyAuthenticated, AnyOf, Issued, Static, Team
 from mas.testkit.contracts.authorizer import (
     INVARIANTS,
     AuthorizerConformance,
@@ -137,6 +137,35 @@ class SubjectsRaises(Sourced):
         return self.allow
 
 
+class Handed(Good):
+    """Admits what the host issued: needs ``subjects`` to build."""
+
+    NEEDS_ISSUED = True
+    PARAMS_SCHEMA = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {"subjects": {"type": "array", "items": {"type": "string"}}},
+        "examples": [{"subjects": ["kit-member"]}],
+    }
+
+    @classmethod
+    def from_spec(cls, params, ctx):
+        if "subjects" not in params:
+            raise AuthorizeError("no subjects")
+        return cls(params["subjects"])
+
+
+class BuildsBare(Handed):
+    @classmethod
+    def from_spec(cls, params, ctx):
+        return cls(params.get("subjects", []))
+
+
+class BuildsBareAndAllows(BuildsBare):
+    async def decide(self, subject, claims):
+        return Decision(True, "allowed")
+
+
 class Mutates(Good):
     async def decide(self, subject, claims):
         claims["seen"] = True if isinstance(claims, dict) else None
@@ -196,6 +225,8 @@ def verdict(cls: type, inv_id: str) -> str:
 
 MUTANTS = [
     (BadSchema, "AZ-01"),
+    (BuildsBare, "AZ-11"),
+    (BuildsBareAndAllows, "AZ-11"),
     (WrongName, "AZ-01"),
     (WrongExample, "AZ-02"),
     (CannotBuild, "AZ-02"),
@@ -219,11 +250,15 @@ MUTANTS = [
 
 
 def test_good_is_correct() -> None:
-    assert {i: verdict(Sourced, i) for i in INVARIANTS} == dict.fromkeys(INVARIANTS, "ok")
+    assert {i: verdict(Sourced, i) for i in INVARIANTS} == {**dict.fromkeys(INVARIANTS, "ok"), "AZ-11": "skip"}
 
 
 def test_a_provider_with_no_dependency_has_nothing_to_fail_closed_on() -> None:
-    assert {i: verdict(Good, i) for i in INVARIANTS} == dict.fromkeys(INVARIANTS, "ok")
+    assert {i: verdict(Good, i) for i in INVARIANTS} == {**dict.fromkeys(INVARIANTS, "ok"), "AZ-11": "skip"}
+
+
+def test_a_provider_that_needs_issued_subjects_passes() -> None:
+    assert {i: verdict(Handed, i) for i in INVARIANTS} == dict.fromkeys(INVARIANTS, "ok")
 
 
 @pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])
@@ -249,6 +284,10 @@ class TestAnyAuthenticatedConformance(AuthorizerConformance):
 
 class TestTeamConformance(AuthorizerConformance):
     plugin_class = Team
+
+
+class TestIssuedConformance(AuthorizerConformance):
+    plugin_class = Issued
 
 
 class TestAllConformance(AuthorizerConformance):

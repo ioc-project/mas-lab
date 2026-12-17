@@ -51,17 +51,7 @@ GENERIC_IMPORTS: dict[tuple[str, str], str] = {}
 
 # rule 2: (importing plugin, imported plugin): reason
 EDGES = {
-    (f"{IOA}/plugins/a2a", f"{IOA}/plugins/http_layer"): "the shared bounded HTTP send helper lives in http_layer",
     (f"{IOA}/plugins/a2a", f"{IOA}/plugins/slim"): "the slimrpc binding of A2A rides the SLIM link",
-    (f"{IOA}/plugins/mcp", f"{IOA}/plugins/http_layer"): "the shared bounded HTTP send helper lives in http_layer",
-    (
-        f"{IOA}/plugins/slim",
-        f"{IOA}/plugins/identity",
-    ): "SlimIdentity, a protocol a scheme implements, lives in identity",
-    (
-        f"{IOA}/plugins/slim",
-        f"{STD}/plugins/identity",
-    ): "lookup_scheme: the scheme registry lives in the identity layer",
     (f"{STD}/plugins/delegation", f"{STD}/plugins/system_tools"): "the delegator reads the send tool's schema",
     (f"{STD}/plugins/layers", f"{STD}/plugins/llm"): "the structured layer reuses the LLM provider call",
     (f"{STD}/plugins/system_tools", f"{STD}/plugins/hitl"): "the wrappers ask the HITL responder",

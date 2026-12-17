@@ -1,0 +1,15 @@
+spec:
+  kinds:
+    team_source:
+      category: team_source
+      resource: who is in a team, read by the team authorization provider at every decision
+      contract: mas.library.standard.lib.authorize:TeamSource
+      machine: function
+      slots: []
+      checks: team_source
+      kit: {module: team_source, subject: TeamSourceSubject, kernel: ["pkg:mas.library.standard.lib.authorize"]}
+      properties:
+        - {id: declared_params, class: structure, tier: sanity, severity: medium, composes: true, invariants: [TS-01, TS-02], statement: "It declares its parameters as a valid JSON Schema for an object, its examples fit, and a parameter nothing reads is refused."}
+        - {id: answers_lists, class: safety, tier: contract, severity: high, composes: true, invariants: [TS-03, TS-04, TS-06], statement: "members() answers a list of non-empty strings of its own, and an unknown team has none."}
+        - {id: stable, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [TS-05], statement: "The same question gets the same answer, from the same source and from a second one."}
+        - {id: pure, class: isolation, tier: contract, severity: medium, composes: true, invariants: [TS-07], statement: "It reads no environment variable and writes no file."}

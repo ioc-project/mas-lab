@@ -23,6 +23,7 @@ from typing import Any, Literal
 import yaml
 from mas.ctl.compile_refs import rebase_file_refs, settle_overlay_tool_refs, tag_overlay_tool_refs
 from mas.ctl.compile_settings import governance_items, kernel_settings, render_settings
+from mas.ctl.infra import by_name
 from mas.ctl.infra.identities import agency_row_id, declared_entry_id
 from mas.ctl.manifest.agency_groups import AgencyGroupError, expand_agency_groups, group_members
 from mas.ctl.manifest.mas_agent_merge import apply_loaded_agent_patch
@@ -81,6 +82,8 @@ class CompiledManifest:
     agent_dirs: dict[str, Path] = field(default_factory=dict)
     # per agent: the run-time settings the file does not carry, under the spec that owns each (compile_settings)
     settings: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
+    # the rows a Flavour's bind.identity / bind.authorize (by name) expands to, in words (infra.by_name)
+    identity_lines: list[str] = field(default_factory=list)
     document: dict[str, Any] | None = None
     # advice that never fails the compile: a layer works without something it recommends (see chain_advice)
     advice: list[str] = field(default_factory=list)
@@ -401,6 +404,12 @@ def compile_manifest(
     except ControlError as exc:
         raise CompileError(str(exc)) from exc
     agents = {aid: _sanitize_doc(adoc) for aid, adoc in agents.items()}
+    try:
+        identity_lines = by_name.explain_lines(
+            by_name.plan((flavour_spec or {}).get("bind"), list(agent_ids), groups), list(agent_ids)
+        )
+    except by_name.ByNameError as exc:
+        raise CompileError(str(exc)) from exc
 
     from mas.ctl.infra.bind import chain_advice
 
@@ -414,6 +423,7 @@ def compile_manifest(
         agent_relpaths=relpaths,
         agent_dirs=agent_dirs,
         settings=settings,
+        identity_lines=identity_lines,
         advice=chain_advice(infra),
     )
 
@@ -681,6 +691,7 @@ def render_header(compiled: CompiledManifest) -> str:
         overlay_list = ", ".join(str(p) for p in compiled.overlay_paths)
         lines.append(f"# Overlays: {overlay_list}")
     lines.extend(f"# advice: {line}" for line in compiled.advice)
+    lines.extend(compiled.identity_lines)
     lines.extend(render_settings(compiled.settings))
     return "\n".join(lines) + "\n"
 

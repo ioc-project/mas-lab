@@ -13,15 +13,15 @@ from mas._dist import extra_hint
 from mas.library.standard.lib import authorize as policies
 from mas.library.standard.lib.comm.names import parse_name
 from mas.library.standard.lib.identity.contract import IdentityError
-from mas.library.standard.plugins.identity.layer import lookup_scheme
+from mas.library.standard.lib.identity.registry import lookup_scheme
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError
 from mas.runtime.secrets import SecretRef, current_resolver
 from mas.runtime.secrets.ref import is_ref, parse_secret_ref
 
-from library_ioa.plugins.identity.slim_identity import SlimIdentity
 from library_ioa.plugins.slim.actor import ConnectionActor
 from library_ioa.plugins.slim.bindings import load_slim_bindings
 from library_ioa.plugins.slim.endpoint import require_secret, use_insecure_client_config
+from library_ioa.utils.slim_identity import SlimIdentity
 
 PARAMS = frozenset(
     {

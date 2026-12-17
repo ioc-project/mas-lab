@@ -253,7 +253,7 @@ async def test_a_signing_scheme_is_still_refused_a_cross_origin_redirect() -> No
 
 def test_a_challenge_value_that_could_split_the_header_is_left_out_of_it() -> None:
     """Kills: a CR/LF or non-ASCII challenge value that reaches the WWW-Authenticate header (response splitting)."""
-    from library_ioa.plugins.http_layer.challenge import www_authenticate
+    from library_ioa.utils.http_challenge import www_authenticate
 
     value = www_authenticate({"nonce": "abc", "realm": "x\r\nSet-Cookie: a=b", "audience": "café"}, "Challenge")
     assert value == 'Challenge nonce="abc"' and "\r" not in value and "\n" not in value

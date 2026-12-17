@@ -179,8 +179,8 @@ def test_check_sees_the_changing_tools_and_the_guard_that_covers_them() -> None:
 def test_describe_shows_facts_only_and_never_a_schemes_own_words(monkeypatch: pytest.MonkeyPatch) -> None:
     """Kills: a describe command that prints the attestation or the text of a scheme that fails to build."""
     from mas.ctl.infra import identity_check
+    from mas.library.standard.lib.identity import registry as layer_module
     from mas.library.standard.lib.identity.contract import CAP_DESCRIBE, IdentityInfo, PublicView
-    from mas.library.standard.plugins.identity import layer as layer_module
 
     class Described:
         scheme = "described"

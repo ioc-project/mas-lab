@@ -42,6 +42,7 @@ def _session(manifest, infra_refs, overrides, controls, flavour, middleware_refs
     from mas.ctl.infra.bind import bind_flavour, bind_session
     from mas.ctl.infra.resolve import InfraResolveError
     from mas.ctl.infra.show import document_agent_ids
+    from mas.ctl.manifest.agency_groups import group_members
     from mas.ctl.session.flavour import flavour_argument, resolve_session_flavour
     from mas.ctl.session.infra_resolve import resolve_session_infra
     from mas.ctl.workspace.config import UserConfig, WorkspaceConfig
@@ -71,7 +72,7 @@ def _session(manifest, infra_refs, overrides, controls, flavour, middleware_refs
         )
         ids = document_agent_ids(document) if document else []
         infra = (
-            bind_session(infra, flavour_spec, agent_ids=ids)
+            bind_session(infra, flavour_spec, agent_ids=ids, groups=group_members(document))
             if document
             else bind_flavour(infra, flavour_spec, agent_ids=None)
         )

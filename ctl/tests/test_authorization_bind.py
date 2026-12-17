@@ -63,6 +63,22 @@ def test_a_session_that_names_no_policy_is_returned_untouched() -> None:
     assert inline_authorizations(None) is None
 
 
+def test_a_policy_on_a_scheme_that_cannot_verify_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mas.library.standard.lib.identity import registry as identity_layer
+
+    class SendsOnly:
+        capabilities = frozenset({"present"})
+
+    monkeypatch.setattr(identity_layer, "lookup_scheme", lambda name: SendsOnly)
+    resolved = ResolvedInfra(
+        agent_llm_pipelines={"desk": [step("team", scheme="sends-only")]}, authorizations=dict(ROWS)
+    )
+    with pytest.raises(
+        AuthorizationBindError, match=r"policy 'team' needs a scheme that can verify, and 'sends-only' cannot"
+    ):
+        inline_authorizations(resolved)
+
+
 def test_a_layer_gets_the_table_and_the_id_it_names_and_the_rows_are_not_shared() -> None:
     bound = inline_authorizations(
         ResolvedInfra(agent_llm_pipelines={"desk": [step("staff")]}, authorizations=dict(ROWS))

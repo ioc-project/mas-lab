@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from mas.ctl.compose.models import ResolvedInfra
+from mas.ctl.infra.per_agent_secret import PerAgentError, bind_params, has_per_agent
 
 LAYER = "identity"
 
@@ -135,6 +136,7 @@ def inline_identities(resolved: ResolvedInfra | None) -> ResolvedInfra | None:
         return resolved
     rows = dict(resolved.identities or {})
     scope = resolved.identity_scope or uuid.uuid4().hex
+    made: dict[str, tuple[str, str]] = dict(resolved.per_agent_secrets or {})
 
     def fill(where: str, agent: str, step: dict[str, Any], chain: bool) -> dict[str, Any]:
         if not _is_identity_step(step, chain=chain):
@@ -155,18 +157,31 @@ def inline_identities(resolved: ResolvedInfra | None) -> ResolvedInfra | None:
             raise IdentityBindError(
                 f"{where}: the identity layer names record {record!r}, which no Identity row declares (known: {known})"
             )
+        row_params = copy.deepcopy(dict(row.get("params") or {}))
+        if has_per_agent(row_params):
+            if not agent:
+                if where.startswith("stack "):  # a shared stack row: each agent's copy is filled where it is bound
+                    return step
+                raise IdentityBindError(
+                    f"{where}: record {record!r} has per-agent secrets but this step belongs to no agent"
+                )
+            try:
+                row_params = bind_params(row_params, agent, made)
+            except PerAgentError as exc:
+                raise IdentityBindError(f"{where}: {exc}") from None
         filled = {
             **params,
             "identity": record,
             "scheme": str(row.get("scheme") or ""),
-            "params": copy.deepcopy(dict(row.get("params") or {})),
+            "params": row_params,
             "holder_scope": scope,
         }
         if agent:
             filled["agent_id"] = agent
         return {**step, "params": filled}
 
-    return dataclasses.replace(walk_steps(resolved, fill, definitions=True), identity_scope=scope)
+    bound = walk_steps(resolved, fill, definitions=True)
+    return dataclasses.replace(bound, identity_scope=scope, per_agent_secrets=made)
 
 
 def _in_stacks(resolved: ResolvedInfra) -> bool:

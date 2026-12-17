@@ -31,6 +31,7 @@ from identity_kit_bases import (
     make_verifier_kit,
 )
 from mas.library.standard.lib.identity.contract import (
+    CAP_ISSUE,
     CAP_SIGN,
     CAP_VERIFY,
     ChallengeRequired,
@@ -40,6 +41,7 @@ from mas.library.standard.lib.identity.contract import (
     IdentityInfo,
     IdentityScheme,
     Inbound,
+    Issuer,
     PresentRequest,
     Verified,
     Verifier,
@@ -196,6 +198,51 @@ class _ConstantSign(_Signing):
         if req.get("phase") == "sign":
             return Evidence(headers={"x-signature": "constant"})
         return await Lean.present(self, req)
+
+
+class _Issuing(Lean, Issuer):
+    """A sound issuer: one identity, a fixed subject, nothing registered."""
+
+    capabilities = frozenset({CAP_ISSUE})
+
+    def identities(self) -> Sequence[IdentityInfo]:
+        return [{**dict(i), "subject": "did:kit:alice"} for i in super().identities()]  # type: ignore[misc]
+
+    async def issue(self) -> dict[str, str]:
+        return {MAIN: "did:kit:alice"}
+
+
+class _IssuesUnlisted(_Issuing):
+    async def issue(self) -> dict[str, str]:
+        return {"ghost": "did:kit:alice"}
+
+
+class _IssuesNothing(_Issuing):
+    async def issue(self) -> dict[str, str]:
+        return {}
+
+
+class _IssueDrifts(_Issuing):
+    calls = 0
+
+    async def issue(self) -> dict[str, str]:
+        type(self).calls += 1
+        return {MAIN: f"did:kit:alice{self.calls}"}
+
+
+class _IssueLeaks(_Issuing):
+    async def issue(self) -> dict[str, str]:
+        return {MAIN: "did:kit:" + current_resolver().reveal(self._token)}
+
+
+class _IssueOtherSubject(_Issuing):
+    async def issue(self) -> dict[str, str]:
+        return {MAIN: "did:kit:bob"}
+
+
+class _IssueNotAsync(_Issuing):
+    def issue(self) -> dict[str, str]:  # type: ignore[override]
+        return {MAIN: "did:kit:alice"}
 
 
 class _BareDeclared(Lean):
@@ -709,6 +756,12 @@ CASES: list[tuple[type, str, str]] = [
         "after its expiry",
     ),
     (_Toggle, "test_revocation_is_final_and_idempotent", "shown again"),
+    (_IssuesUnlisted, "test_issue_names_each_listed_identity_once_and_changes_nothing", "only identities"),
+    (_IssuesNothing, "test_issue_names_each_listed_identity_once_and_changes_nothing", "at least one"),
+    (_IssueDrifts, "test_issue_names_each_listed_identity_once_and_changes_nothing", "different subjects"),
+    (_IssueLeaks, "test_issue_names_each_listed_identity_once_and_changes_nothing", "shows a secret"),
+    (_IssueOtherSubject, "test_an_issued_subject_is_the_subject_the_wallet_lists", "different subjects"),
+    (_IssueNotAsync, "test_capability_honesty_both_ways", "issue must be async"),
     (
         sound("RevokeIgnoresRef", revoke=_revoke_ignores_ref),
         "test_revoke_names_its_identity",
@@ -749,7 +802,7 @@ def test_a_broken_scheme_turns_its_check_red(cls: type, check: str, why: str) ->
         getattr(kit, check)()
 
 
-@pytest.mark.parametrize("cls", [Lean, Sound, ExpiringServer, MetaServer], ids=lambda c: c.__name__)
+@pytest.mark.parametrize("cls", [Lean, Sound, ExpiringServer, MetaServer, _Issuing], ids=lambda c: c.__name__)
 def test_the_sound_schemes_pass_every_check(cls: type) -> None:
     kit = _kit_for(cls)
     with bound_secrets(kit.secrets()):

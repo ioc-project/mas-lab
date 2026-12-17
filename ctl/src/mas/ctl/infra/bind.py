@@ -29,8 +29,10 @@ from copy import deepcopy
 from typing import Any
 
 from mas.ctl.compose.models import ResolvedInfra
-from mas.ctl.infra.authorization import AuthorizationBindError, inline_authorizations
+from mas.ctl.infra import by_name
+from mas.ctl.infra.authorization import AuthorizationBindError, inline_authorizations, uses_issued
 from mas.ctl.infra.identity import IdentityBindError, inline_identities
+from mas.ctl.infra.issue import IssueError, issue_subjects
 from mas.runtime.secrets import SecretRefError, prepare_manifest
 from mas.runtime.secrets.ref import iter_secret_refs
 
@@ -97,7 +99,7 @@ def bound_chains(flavour_spec: dict[str, Any] | None) -> tuple[list[str], list[s
         return [], list(DEFAULT_USAGE), {}
     if not isinstance(bind, dict):
         raise BindError("Flavour bind must be a map")
-    unknown = sorted(set(bind) - {"agent_comm", "agents", "usage", "events", "llm", "tools", "sandbox"})
+    unknown = sorted(set(bind) - {"agent_comm", "agents", "usage", "events", "llm", "tools", "sandbox", *by_name.KEYS})
     if unknown:
         raise BindError(f"Flavour bind: unknown keys {unknown}")
     default = _row_names(bind["agent_comm"], "bind.agent_comm") if bind.get("agent_comm") is not None else []
@@ -478,7 +480,11 @@ def _sandbox_row(raw: Any, sandboxes: dict[str, dict[str, Any]], where: str) -> 
 
 
 def bind_flavour(
-    resolved: ResolvedInfra, flavour_spec: dict[str, Any] | None, *, agent_ids: list[str] | None = None
+    resolved: ResolvedInfra,
+    flavour_spec: dict[str, Any] | None,
+    *,
+    agent_ids: list[str] | None = None,
+    groups: Mapping[str, Sequence[str]] | None = None,
 ) -> ResolvedInfra:
     """``resolved`` with the Flavour's chains taken out of its Application rows and given to its agents.
 
@@ -492,7 +498,8 @@ def bind_flavour(
     resolves to an ``agent_comm`` link, else a ``layer``
     (``resolve_layer_class``); a one-row agent chain whose row resolves to a direct link
     (``is_direct_link``: the A2A SDK client at a url) becomes that agent's
-    released agent-keyed row.
+    released agent-keyed row. ``bind.identity`` and ``bind.authorize`` name an identity solution and who may call whom
+    by agent or group name (``groups``); ``mas.ctl.infra.by_name`` expands them into plain rows.
     """
     try:  # a Flavour is read without the manifest checks: its params overrides are checked (and hydrated) here
         flavour_spec = prepare_manifest(flavour_spec or {}, source="Flavour")
@@ -623,11 +630,25 @@ def bind_flavour(
         updates["tool_pipeline"] = _replace_stack_prefix(list(resolved.tool_pipeline or []), previous_tools, tool_steps)
         updates["tool_server_registry"] = servers
     bound = dataclasses.replace(resolved, **updates)
-    check_chain_order(bound)
     try:
+        named = by_name.plan(bind_map, known, groups)
+        if named is not None:
+            by_name.check_scheme(named.scheme)
+            bound = by_name.apply(bound, named)
+        check_chain_order(bound)  # after the by-name step: it puts the identity layer on each chain
         bound = inline_identities(bound) or bound
+        from mas.ctl.secrets.per_agent import ensure, with_generator
+
+        ensure(
+            bound.per_agent_secrets,
+            with_generator(by_name.KEY_BASE, by_name.key_generator(named.scheme)) if named else None,
+        )
+        if uses_issued(bound):
+            bound = dataclasses.replace(bound, issued=issue_subjects(bound))
+        if named is not None:
+            bound = by_name.fill_policies(bound, named, issue_subjects(bound, record=by_name.RECORD))
         return inline_authorizations(bound) or bound
-    except (IdentityBindError, AuthorizationBindError) as exc:
+    except (IdentityBindError, AuthorizationBindError, IssueError, by_name.ByNameError) as exc:
         raise BindError(str(exc)) from None
 
 
@@ -710,4 +731,4 @@ def bind_session(
     spec = flavour_spec_of(flavour)
     if groups:
         spec = _flavour_with_group_bind(spec, groups)
-    return bind_flavour(resolved or ResolvedInfra(), spec, agent_ids=agent_ids)
+    return bind_flavour(resolved or ResolvedInfra(), spec, agent_ids=agent_ids, groups=groups)

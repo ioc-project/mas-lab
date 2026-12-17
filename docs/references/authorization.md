@@ -66,16 +66,37 @@ Schemes with their own admission (a badge issuer, `none`) keep their behaviour w
 | --- | --- | --- |
 | `static` | `allow` (subjects), `humans` (human ids) | A subject in `allow`, or a caller whose verified `human` claim is in `humans`. Needs at least one key; `allow: []` allows nobody. |
 | `any-authenticated` | none | Every caller whose credential verified. |
-| `team` | `team`, `source`, `match` (`subject` or `human`) | A member of an external team. `source` names a service the host gives; it is read at every decision. No source reachable: denied. |
+| `team` | `team`, `source`, `source_params`, `match` (`subject` or `human`) | A member of an external team. `source` names a `team_source` plugin (built from `source_params`) or a service the host gives; it is read at every decision. No source reachable: denied. |
+| `issued` | none (`mas-ctl` sets `subjects` at bind) | A caller whose subject an identity scheme of this MAS issued (see below). Nothing issued: nobody. |
 | `all` | `policies` (ids) | A caller every listed policy allows. |
 | `any` | `policies` (ids) | A caller one listed policy allows. |
 
-`team` reads a service by name from the host (a library host or a test gives it). `mas-ctl` has no real team source,
-so a `team` row in a plain `mas-ctl` run fails closed. Combining rows may not name themselves, directly or through
+`team` reads a `team_source` plugin by name, or a service the host gives. A team source is a plugin with
+`members(team) -> list of ids` and its own `PARAMS_SCHEMA`; `inline` (teams written in `source_params`) is built in, a
+directory or a chat tool is a plugin of its own, checked with `mas-ctl verify --plugin NAME --kind team_source`. A
+`team` row whose source is neither fails closed. Combining rows may not name themselves, directly or through
 each other.
 
 To add a provider, write an `authorizer` plugin: `from_spec(params, ctx)`, `decide(subject, claims)` returning a
 decision, and `subjects()`.
+
+### `issued`
+
+`issued` admits exactly the identities `mas-ctl` asked the schemes to issue for the agents it bound, so a group of
+`count: 1000` needs one policy row and no list:
+
+```yaml
+policies:
+  - {id: mine, provider: issued}
+```
+
+At bind, `mas-ctl` builds each identity layer step whose scheme declares the `issue` capability (see
+[Identity](identity.md)), reads the subject it will show, and gives the policy the subjects of all agents as one shared
+list. It does this only when a policy asks for it. A subject nobody issued, or a policy bound by a host that issues
+nothing, is denied; a host that does not issue (a bare library build) refuses to build the row. The list is bound data,
+never in a manifest. Each verifier holds the whole set, so across processes the total is one set per agent process.
+
+To write none of these rows yourself, name the solution and who may call whom in the Flavour: [Identity by name](identity-by-name.md).
 
 ## Commands
 
@@ -86,7 +107,7 @@ policy problems.
 ## Not covered
 
 - A provider for an external policy decision point.
-- A real team source in `mas-ctl`.
+- A team source that reads a directory (it needs the Directory plugin, not in this tree).
 - A warning from `mas-ctl identity check` for a did-key row without `authorize` (the start refuses it).
 
 ## Checking a provider

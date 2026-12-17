@@ -243,6 +243,49 @@ properties:
               stack:
                 type: string
                 minLength: 1
+          identity:
+            description: >
+              The identity solution every agent uses, by name (an installed
+              ``identity_scheme`` plugin that can issue, such as ``did-key`` or
+              ``agentbridge``). ctl gives each agent its own generated key, puts
+              an identity layer on top of each agent's chain and writes the
+              Identity row; nothing is listed by hand. A string is the name;
+              the object form adds scheme params other than the key.
+            oneOf:
+              - type: string
+                minLength: 1
+              - type: object
+                additionalProperties: false
+                required: [scheme]
+                properties:
+                  scheme:
+                    type: string
+                    minLength: 1
+                  params:
+                    type: object
+                    propertyNames:
+                      not: {const: key}
+          authorize:
+            description: >
+              Who may call whom, by agent or group name. Each key is the agent
+              or group that is called; ``allow`` lists the agents or groups
+              that may call it. ctl resolves each allowed name to the subject
+              of that agent's generated key and writes one policy per entry, so
+              a group of any size is one policy. Needs ``identity``. An agent
+              no entry names is not served (the scheme refuses without a policy).
+            type: object
+            minProperties: 1
+            additionalProperties:
+              type: object
+              additionalProperties: false
+              required: [allow]
+              properties:
+                allow:
+                  type: array
+                  uniqueItems: true
+                  items:
+                    type: string
+                    minLength: 1
       agent_comm:
         type: object
         deprecated: true

@@ -8,7 +8,16 @@ import asyncio
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any, ClassVar, Self
 
-from mas.library.standard.lib.authorize import ALLOWED, AuthorizeError, Authorizer, Context, Decision
+from mas.library.standard.lib.authorize import (
+    ALLOWED,
+    AuthorizeError,
+    Authorizer,
+    Context,
+    Decision,
+    SharedSubjects,
+    lookup_team_source,
+)
+from mas.library.standard.lib.identity.rules import validate
 
 NOT_LISTED = "not_listed"
 NO_HUMAN = "no_human"
@@ -39,7 +48,7 @@ class Static(Authorizer):
     }
 
     def __init__(self, allow: Iterable[str] | None, humans: Iterable[str] | None) -> None:
-        self._allow = frozenset(allow or ())
+        self._allow = allow.members() if isinstance(allow, SharedSubjects) else frozenset(allow or ())
         self._humans = frozenset(humans or ())
         self._lists_humans = humans is not None
 
@@ -76,7 +85,8 @@ class AnyAuthenticated(Authorizer):
 class Team(Authorizer):
     """The members of a team kept somewhere else (a directory, a chat tool, a spreadsheet).
 
-    ``source`` names a handle the host provides: a plain function ``team name -> the member ids``. It is read at every
+    ``source`` names a handle the host provides, or an installed ``team_source`` plugin (built from ``source_params``):
+    a plain function ``team name -> the member ids``. It is read at every
     decision, so a change of the team shows at once. ``match`` says what the member ids are: ``subject`` (the default)
     or the verified ``human`` claim. A source that fails or answers anything but a list of strings denies
     (``unavailable``); it is never read as an empty team that allows by accident.
@@ -90,6 +100,7 @@ class Team(Authorizer):
         "properties": {
             "team": {"type": "string", "minLength": 1},
             "source": {"type": "string", "minLength": 1},
+            "source_params": {"type": "object"},
             "match": {"enum": ["subject", "human"]},
         },
     }
@@ -101,7 +112,15 @@ class Team(Authorizer):
 
     @classmethod
     def from_spec(cls, params: Mapping[str, Any], ctx: Context) -> Self:
-        return cls(params["team"], ctx.service(params["source"]), params.get("match", "subject"))
+        name = params["source"]
+        plugin = lookup_team_source(name) if name not in ctx.services else None
+        if plugin is None:
+            source = ctx.service(name)
+        else:
+            if problems := validate(dict(params.get("source_params") or {}), plugin.PARAMS_SCHEMA):
+                raise AuthorizeError(f"team source {name!r}: params {problems[0]}")
+            source = plugin.from_spec(dict(params.get("source_params") or {})).members
+        return cls(params["team"], source, params.get("match", "subject"))
 
     def _members(self) -> frozenset[str]:
         members = self._source(self._team)
@@ -126,6 +145,40 @@ class Team(Authorizer):
             return self._members()
         except Exception:  # the connection check fails closed while the source is down
             return frozenset()
+
+
+class Issued(Authorizer):
+    """Exactly the identities the host issued for this MAS: no list in the manifest, no group to name.
+
+    ``mas-ctl`` asks each identity scheme of the bound agents that can ``issue`` for the subject it will show, and puts
+    them in ``subjects`` when it binds. A caller passes when its subject is one of them. With none issued, nobody
+    passes; built without ``subjects`` (not bound by a host that issues) it refuses to build.
+    """
+
+    provider: ClassVar[str] = "issued"
+    NEEDS_ISSUED: ClassVar[bool] = True
+    PARAMS_SCHEMA: ClassVar[Mapping[str, Any]] = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {"subjects": {**_NAMES, "description": "Set by the host at bind; not written in a manifest."}},
+        "examples": [{"subjects": ["kit-member"]}],
+    }
+
+    def __init__(self, subjects: frozenset[str]) -> None:
+        self._subjects = subjects
+
+    @classmethod
+    def from_spec(cls, params: Mapping[str, Any], ctx: Context) -> Self:
+        if "subjects" not in params:
+            raise AuthorizeError("issued: no identities were issued; bind it through a host that issues (mas-ctl)")
+        found = params["subjects"]
+        return cls(found.members() if isinstance(found, SharedSubjects) else frozenset(found))
+
+    async def decide(self, subject: str, claims: Mapping[str, Any]) -> Decision:
+        return Decision(True, ALLOWED) if subject in self._subjects else Decision(False, NOT_LISTED)
+
+    def subjects(self) -> frozenset[str] | None:
+        return self._subjects
 
 
 class _Combine(Authorizer):

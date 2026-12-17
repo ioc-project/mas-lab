@@ -196,7 +196,10 @@ properties:
         description: >
           Identity kind: named identity records, each a scheme (an installed
           ``identity_scheme`` plugin) with its parameters. A secret parameter
-          is a SecretRef (``{secret: NAME}``), never a value.
+          is a SecretRef (``{secret: NAME}``), never a value. A parameter written
+          ``{per_agent_secret: NAME}`` is one secret for each agent that uses
+          the record (``NAME-<agent id, lowercase>``); ``mas-ctl`` makes the missing
+          ones from the workspace ``secrets.generate`` entry named NAME.
         items:
           type: object
           additionalProperties: false
@@ -204,7 +207,11 @@ properties:
           properties:
             id: {type: string, minLength: 1}
             scheme: {type: string, minLength: 1}
-            params: {type: object, additionalProperties: true}
+            params:
+              type: object
+              additionalProperties:
+                if: {type: object, required: [per_agent_secret]}
+                then: {$ref: "./fragments/per-agent-secret-ref.schema.yaml"}
 
       policies:
         type: array

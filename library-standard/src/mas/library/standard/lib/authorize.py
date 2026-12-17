@@ -41,6 +41,17 @@ class Decision(NamedTuple):
     code: str
 
 
+class SharedSubjects(list):
+    """A list of subjects a host shares between many policies; its set is built once, however many policies read it."""
+
+    _set: frozenset[str] | None = None
+
+    def members(self) -> frozenset[str]:
+        if self._set is None:
+            self._set = frozenset(self)
+        return self._set
+
+
 @dataclass(frozen=True)
 class Context:
     """What a provider is built with: the other policies of its table, and the handles the host provides."""
@@ -59,6 +70,9 @@ class Authorizer(ABC):
 
     provider: ClassVar[str]
     PARAMS_SCHEMA: ClassVar[Mapping[str, Any]]
+    #: True for a provider that admits the subjects the host issued: the host puts them in ``params["subjects"]`` when
+    #: it binds, and the provider refuses to build without them.
+    NEEDS_ISSUED: ClassVar[bool] = False
 
     @classmethod
     @abstractmethod
@@ -76,6 +90,43 @@ class Authorizer(ABC):
 
     def subjects(self) -> frozenset[str] | None:
         """Every subject this policy can allow, when that is a finite list; ``None`` when it is not."""
+        return None
+
+
+TEAM_SOURCE_TYPE = "team_source"
+
+
+class TeamSource(ABC):
+    """Where a team is kept: a directory, a chat tool, a file. The ``team`` provider reads it at every decision.
+
+    ``members(team)`` answers the ids of the team's members (an unknown team has none: an empty list). It is a plain
+    synchronous call (the provider runs it in a thread), idempotent, and reads no environment variable. A failure it
+    raises is read as "unavailable" and denies; its text is never shown. ``PARAMS_SCHEMA`` is the JSON Schema of the
+    ``source_params`` of the ``team`` row.
+    """
+
+    PARAMS_SCHEMA: ClassVar[Mapping[str, Any]]
+
+    @classmethod
+    @abstractmethod
+    def from_spec(cls, params: Mapping[str, Any]) -> Self:
+        """Build from params that already fit ``PARAMS_SCHEMA``."""
+
+    @abstractmethod
+    def members(self, team: str) -> list[str]:
+        """The member ids of ``team``; ``[]`` when there is no such team."""
+
+
+def lookup_team_source(name: str) -> type[TeamSource] | None:
+    """The ``team_source`` plugin class named ``name`` (a URN or shortcut), or ``None``."""
+    from mas.runtime.registry import PluginUnavailable, get_registry
+
+    info = get_registry().resolve_by_type(TEAM_SOURCE_TYPE, name)
+    if info is None:
+        return None
+    try:
+        return info.load_class()
+    except (PluginUnavailable, ImportError):
         return None
 
 

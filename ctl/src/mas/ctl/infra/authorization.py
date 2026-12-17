@@ -55,6 +55,33 @@ def policy_uses(resolved: ResolvedInfra) -> dict[str, list[dict[str, str]]]:
     return found
 
 
+def _needs_issued(row: dict[str, Any]) -> bool:
+    from mas.library.standard.lib.authorize import lookup
+
+    cls = lookup(str(row.get("provider") or ""))
+    return bool(cls is not None and getattr(cls, "NEEDS_ISSUED", False))
+
+
+def uses_issued(resolved: ResolvedInfra) -> bool:
+    """Does a policy of ``resolved`` admit what the schemes issued? Then the bind asks them to issue."""
+    return any(_needs_issued(row) for row in (resolved.authorizations or {}).values())
+
+
+def _require_verifier(where: str, policy: str, scheme: Any) -> None:
+    """A policy decides on what a scheme verified: a scheme that cannot ``verify`` would leave it never asked."""
+    if not scheme:
+        return
+    from mas.library.standard.lib.identity.contract import CAP_VERIFY
+    from mas.library.standard.lib.identity.registry import lookup_scheme
+
+    cls = lookup_scheme(str(scheme))
+    if cls is not None and CAP_VERIFY not in cls.capabilities:
+        raise AuthorizationBindError(
+            f"{where}: policy {policy!r} needs a scheme that can verify, and {scheme!r} cannot; "
+            "use a scheme with the verify capability or drop authorize"
+        )
+
+
 def inline_authorizations(resolved: ResolvedInfra | None) -> ResolvedInfra | None:
     """``resolved`` with each ``authorize: <id>`` replaced by ``{policy: <id>, policies: <the table>}``.
 
@@ -63,7 +90,20 @@ def inline_authorizations(resolved: ResolvedInfra | None) -> ResolvedInfra | Non
     """
     if resolved is None or not uses_authorization(resolved):
         return resolved
+    from mas.library.standard.lib.authorize import SharedSubjects
+
     table = dict(resolved.authorizations or {})
+    shared: dict[int, Any] = {}
+    for pid, row in list(table.items()):
+        if _needs_issued(row):
+            subjects = SharedSubjects(sorted({s for per in (resolved.issued or {}).values() for s in per.values()}))
+            table[pid] = {**row, "params": {**(row.get("params") or {}), "subjects": subjects}}
+            shared[id(subjects)] = subjects  # copied by reference into every layer: one list, one set
+
+    for row in table.values():  # a list a host shares between policies (by name) is copied by reference, not per layer
+        for value in (row.get("params") or {}).values():
+            if isinstance(value, SharedSubjects):
+                shared[id(value)] = value
 
     def fill(where: str, agent: str, step: dict[str, Any], chain: bool) -> dict[str, Any]:
         named = _named(step)
@@ -77,10 +117,14 @@ def inline_authorizations(resolved: ResolvedInfra | None) -> ResolvedInfra | Non
             raise AuthorizationBindError(
                 f"{where}: authorize names policy {policy!r}, which no Authorization row declares (known: {known})"
             )
+        _require_verifier(where, policy, step["params"].get("scheme"))
         rows = {pid: {k: v for k, v in row.items() if k != "id"} for pid, row in table.items()}
         return {
             **step,
-            "params": {**step["params"], "authorize": {"policy": policy, "policies": copy.deepcopy(rows)}},
+            "params": {
+                **step["params"],
+                "authorize": {"policy": policy, "policies": copy.deepcopy(rows, dict(shared))},
+            },
         }
 
     return walk_steps(resolved, fill, definitions=True)

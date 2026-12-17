@@ -131,7 +131,7 @@ properties a spec can be guaranteed (checked by an invariant) and gaps (named, w
 | `analyzer` | 10 (AN-01 to AN-10) | 9 | 0 | the report on a merged results tree, produced after the runs by any process that has the t |
 | `artifact` | 13 (AR-01 to AR-13) | 12 | 0 | a thing a run leaves behind, with its place, its format and its live stream |
 | `assembler` | 14 (AS-01 to AS-14) | 12 | 0 | the prompt an agent sends to its model, assembled from the history, the memory and the ski |
-| `authorizer` | 10 (AZ-01 to AZ-10) | 7 | 0 | who may talk to an agent once the identity scheme has verified who they are |
+| `authorizer` | 11 (AZ-01 to AZ-11) | 8 | 0 | who may talk to an agent once the identity scheme has verified who they are |
 | `call_layer` | 12 (CL-01 to CL-12) | 11 | 0 | the next call of the pipeline (model call, tool call), wrapped |
 | `checkpoint_store` | 11 (CS-01 to CS-11) | 8 | 0 | the snapshots a session can be restored or backtracked to |
 | `codec` | 14 (CO-01 to CO-14) | 13 | 0 | the artifacts (events, traces) a pipeline writes to and reads from a store |
@@ -147,7 +147,7 @@ properties a spec can be guaranteed (checked by an invariant) and gaps (named, w
 | `governance` | 20 (GV-01 to GV-20) | 16 | 0 | what is allowed, judged at every call and every engine return |
 | `hitl_contract` | 11 (HC-01 to HC-11) | 9 | 0 | the question a tool asks a human and the answer that resumes the agent |
 | `hitl_responder` | 9 (HR-01 to HR-09) | 8 | 0 | the answer to a question the kernel asked a human |
-| `identity_scheme` | 54 (IS-01 to IS-54) | 9 | 0 | the identity an agent presents, verifies and delegates (wallet, verifier, evidence) |
+| `identity_scheme` | 56 (IS-01 to IS-56) | 10 | 0 | the identity an agent presents, verifies and delegates (wallet, verifier, evidence) |
 | `llm_provider` | 15 (LP-01 to LP-15) | 11 | 0 | the model a turn asks, an answer to a conversation in the shape the engine reads |
 | `machine_conformance` | 14 (MC-01 to MC-15) | 13 | 0 | the Mealy machines of MAS Lab (the scheduler phases, a parallel batch, the activation slot, the timer inbox, the host flow) |
 | `memory` | 16 (ME-01 to ME-16) | 13 | 0 | what an agent remembers between turns and sessions (episodic, semantic, procedural) |
@@ -171,6 +171,7 @@ properties a spec can be guaranteed (checked by an invariant) and gaps (named, w
 | `system_plugin` | 13 (SP-01 to SP-13) | 10 | 0 | the tools the kernel runs for the agent (timer, inbox, human question, sub-agents) |
 | `timer` | 15 (TM-01 to TM-15) | 14 | 0 | the timers an agent arms to hear from itself later (a message to itself when one is due) |
 | `tool_provider` | 17 (TP-01 to TP-17) | 13 | 0 | the tools an agent may call, advertised to the model and run by name |
+| `team_source` | 7 (TS-01 to TS-07) | 4 | 0 | who is in a team, read by the `team` authorization provider at every decision |
 | `topology` | 11 (TO-01 to TO-11) | 10 | 0 | which agents of a system may reach which, expanded from a named shape at deploy time |
 | `transport_classifier` | 9 (TC-01 to TC-09) | 9 | 0 | the native transport events made from the SDK spans of a protocol |
 | `turn_end` | 13 (TE-01 to TE-13) | 11 | 0 | the call a turn with no termination makes, and the bound of a request |

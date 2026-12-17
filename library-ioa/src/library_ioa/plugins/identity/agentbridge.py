@@ -29,6 +29,7 @@ from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from mas.library.standard.lib.identity.contract import (
+    MESSAGE_METADATA_META,
     Evidence,
     IdentityError,
     Inbound,
@@ -45,7 +46,7 @@ from library_ioa.plugins.identity.did_key import (
     public_key_of,
     unb64,
 )
-from library_ioa.plugins.identity.slim_identity import SlimIdentity
+from library_ioa.utils.slim_identity import SlimIdentity
 
 PROOF_MAGIC = b"POLIS-DID-PROOF/1"  # the signed-message envelope of the agentbridge, put in front of a task
 PROOF_MAX = 1 << 20
@@ -249,8 +250,6 @@ def open_seal(data: bytes, self_did: str, now: float, seen: SeenNonces) -> tuple
     return did, body, human
 
 
-#: ``Evidence.meta`` key under which the scheme asks the A2A layer for extra message metadata (a map).
-MESSAGE_METADATA_META = "a2a/message-metadata"
 #: The message metadata agentbridge reads to learn which did a sealed message is for.
 DST_DID_FIELD = "a2a-dst-did"
 

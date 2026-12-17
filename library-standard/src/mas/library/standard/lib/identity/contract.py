@@ -27,14 +27,20 @@ CONTRACT_VERSION = "identity-contract/0 (provisional)"
 # --- capabilities -------------------------------------------------------------------------------
 
 CAP_SIGN = "sign"
+#: ``Evidence.meta`` key under which a scheme asks the protocol layer below for extra message metadata (a map of text
+#: to text). A layer that carries message metadata reads it; the two sides share this name, not each other's modules.
+MESSAGE_METADATA_META = "mas/message-metadata"
 CAP_VERIFY = "verify"
 CAP_DESCRIBE = "describe"
 CAP_REVOKE = "revoke"
 CAP_DELEGATE = "delegate"
 CAP_HANDSHAKE = "handshake"
+CAP_ISSUE = "issue"
 
 #: Every capability name a scheme may declare. ``identities``, ``select`` and ``present`` are implicit.
-CAPABILITIES: frozenset[str] = frozenset({CAP_SIGN, CAP_VERIFY, CAP_DESCRIBE, CAP_REVOKE, CAP_DELEGATE, CAP_HANDSHAKE})
+CAPABILITIES: frozenset[str] = frozenset(
+    {CAP_SIGN, CAP_VERIFY, CAP_DESCRIBE, CAP_REVOKE, CAP_DELEGATE, CAP_HANDSHAKE, CAP_ISSUE}
+)
 
 # --- limits and closed vocabularies -------------------------------------------------------------
 
@@ -551,6 +557,20 @@ class Revoker(Protocol):
     async def revoke(self, ref: str) -> None: ...
 
 
+class Issuer(Protocol):
+    """Capability ``issue``: make the wallet's identities exist where a verifier will look, and name each one.
+
+    Returns ``{identity id: subject}``: for every identity the wallet lists, the ``subject`` a verifier will see for it
+    (a ``did:key`` derived from the key, a registered agent id). A host calls it before a run, to tell a policy who
+    belongs to a MAS, with no list of names in a manifest. It may register the identity with an external system, so it
+    is idempotent (a second call changes nothing and names the same subjects), and it is value-free: no secret, key or
+    token is in what it returns, raises or logs.
+    """
+
+    @abstractmethod
+    async def issue(self) -> Mapping[str, str]: ...
+
+
 class Handshaker(Protocol):
     """Capability ``handshake``: an interactive exchange inside the session (challenge, same-task reply, step-up).
 
@@ -581,4 +601,5 @@ CAPABILITY_INTERFACES: Mapping[str, type] = {
     CAP_REVOKE: Revoker,
     CAP_HANDSHAKE: Handshaker,
     CAP_DELEGATE: Delegator,
+    CAP_ISSUE: Issuer,
 }
