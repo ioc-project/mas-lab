@@ -210,6 +210,22 @@ def default_model_catalog() -> ModelCatalog:
     return load_model_catalog()
 
 
+def canonical_model_id(*names: str | None) -> str:
+    """The catalog id of a model: its identity, whatever alias or infra name reached it.
+
+    Three names exist for one model: the alias a spec asks for, the canonical id of this catalog, and the
+    name the infra calls its endpoint with (``azure/...``, ``bedrock/...``). The first name the catalog knows
+    gives the id; give the requested name first, then the infra name. A model the catalog does not know keeps
+    the first non-empty name.
+    """
+    catalog = default_model_catalog()
+    for name in names:
+        info = catalog.get(name)
+        if info is not None:
+            return info.name
+    return next((str(n).strip() for n in names if n and str(n).strip()), "")
+
+
 def resolve_model_recursive(model_name: str | None, infra_spec: dict | None = None) -> str | None:
     """Recursively resolve a model name through infra manifest mappings.
 
@@ -217,7 +233,7 @@ def resolve_model_recursive(model_name: str | None, infra_spec: dict | None = No
       default -> haiku -> bedrock/anthropic.claude-haiku-4-5-20251001-v1:0
 
     After the chain, a spec whose ``models.allowed`` is ``"*"`` resolves a name that is not a discovered id to the
-    one model its endpoint (``spec.api_base``) discovered, by the rule of ``canonical_model_name``.
+    one model its endpoint (``spec.api_base``) discovered, by the rule of ``infra_model_name``.
 
     Args:
         model_name: The requested model (e.g., "default", "haiku", "gpt-mini")

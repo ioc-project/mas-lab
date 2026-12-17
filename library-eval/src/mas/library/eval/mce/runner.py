@@ -386,13 +386,13 @@ def resolve_infra(
     if proxy is None:
         return ("", None, model or "gpt-4o")
     from mas.runtime.agent_defaults import resolve_default_model
-    from mas.runtime.registry.llm_provider_registry import canonical_model_name, leaf_for_model
+    from mas.runtime.registry.llm_provider_registry import infra_model_name, leaf_for_model
 
     leaf = proxy
     if leaves:
         leaf = leaf_for_model(model or "", leaves, default=proxy)
     if model:
-        resolved_model = canonical_model_name(model, leaf)
+        resolved_model = infra_model_name(model, leaf)
     else:
         resolved_model = (
             resolve_default_model(ws) or leaf.get("default_model") or proxy.get("default_model") or "gpt-4o"

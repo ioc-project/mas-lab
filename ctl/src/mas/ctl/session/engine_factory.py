@@ -168,14 +168,14 @@ def resolve_model_name(
     leaves = (infra.llm_proxies if infra is not None else None) or {}
     if leaves:
         from mas.runtime.registry.llm_provider_registry import (
-            canonical_model_name,
             discover_wildcard_leaves,
+            infra_model_name,
             leaf_for_model,
         )
 
         discover_wildcard_leaves(leaves)
         leaf = leaf_for_model(raw, leaves, default=llm_proxy)
-        return canonical_model_name(raw, leaf)
+        return infra_model_name(raw, leaf)
     return str(mappings.get(raw, raw))
 
 

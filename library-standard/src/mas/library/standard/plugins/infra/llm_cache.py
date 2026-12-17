@@ -221,15 +221,8 @@ class LlmCacheMiddleware(LayerLifecycle):
     def _lookup(self, preview: str) -> tuple[str, Any | None]:
         from mas.runtime.engine.llm_cache import cache_route_from_engine, lookup_preview_cache
 
-        leaf, model, api_base, leaf_count = cache_route_from_engine(self.inner)
-        return lookup_preview_cache(
-            self._cache,
-            preview,
-            leaf=leaf,
-            model=model,
-            api_base=api_base,
-            leaf_count=leaf_count,
-        )
+        model, leaf_count = cache_route_from_engine(self.inner)
+        return lookup_preview_cache(self._cache, preview, model=model, leaf_count=leaf_count)
 
     def _cache_key(self, preview: str) -> str:
         key, _entry = self._lookup(preview)

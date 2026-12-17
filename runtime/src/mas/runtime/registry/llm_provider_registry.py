@@ -181,8 +181,12 @@ def instantiate_llm_provider(
     return adapt_llm_provider(cls(), name=kind)
 
 
-def canonical_model_name(model: str, leaf: dict[str, Any] | None) -> str:
-    """Follow ``models.mappings`` aliases on one LLMProxy leaf (cycle is an error).
+def infra_model_name(model: str, leaf: dict[str, Any] | None) -> str:
+    """The model name the endpoint of one LLMProxy leaf is called with.
+
+    Follows ``models.mappings`` aliases on the leaf (cycle is an error). This is a name of the infra (for
+    example ``bedrock/global.anthropic.claude-haiku-4-5-...``), not the model's identity: see
+    :func:`mas.runtime.engine.llm_model_catalog.canonical_model_id` for that.
 
     A leaf with ``models.allowed: "*"`` then resolves a name no mapping covers to the model its endpoint
     discovered (:func:`resolve_discovered_model`); a discovered id, or a name no id matches, is returned as is.
@@ -261,7 +265,7 @@ def advertised_models(leaf: dict[str, Any] | None) -> tuple[set[str], bool]:
             names.add(token)
         dest = str(dst or "").strip()
         if dest:
-            names.add(canonical_model_name(dest, leaf))
+            names.add(infra_model_name(dest, leaf))
     return names, False
 
 
@@ -296,7 +300,7 @@ def leaf_for_model(
         if is_star:
             stars.append(leaf)
             continue
-        canon = canonical_model_name(key, leaf) if key else ""
+        canon = infra_model_name(key, leaf) if key else ""
         if key and (key in names or canon in names):
             ident = id(leaf)
             if ident not in seen:
@@ -408,7 +412,7 @@ def iter_model_provider_specs(
         )
         if model and model not in slot["models"]:
             slot["models"].append(model)
-        canon = canonical_model_name(model, leaf_dict) if model else ""
+        canon = infra_model_name(model, leaf_dict) if model else ""
         if canon and canon not in slot["models"]:
             slot["models"].append(canon)
         if slot["reasoning"] is None and entry.get("reasoning") is not None:
