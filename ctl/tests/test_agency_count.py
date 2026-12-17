@@ -679,6 +679,84 @@ def test_large_count_expands_fast() -> None:
     assert out["spec"]["agency"]["groups"]["worker"] == [f"worker-{i}" for i in range(1, 1001)]
 
 
+def _compiled_star(folder: Path, count: int):
+    return compile_manifest(_write_mas(folder, _grouped_mas(count)))
+
+
+def test_a_star_of_thousands_compiles_in_linear_time_and_size(folder: Path) -> None:
+    import json
+    import time
+
+    start = time.perf_counter()
+    big = _compiled_star(folder, 5000)
+    assert time.perf_counter() - start < 5.0
+    assert len(big.agent_ids) == 5001
+
+    def size(compiled) -> int:
+        return len(json.dumps([compiled.mas, compiled.agents], default=str))
+
+    # twice the workers is twice the document, not four times (every agent used to list the whole team)
+    ratio = size(_compiled_star(folder, 2000)) / size(_compiled_star(folder, 1000))
+    assert 1.8 < ratio < 2.3, ratio
+
+
+def _load_every_agent(folder: Path, count: int) -> tuple[float, int]:
+    """Seconds a run takes to bind a star and build every agent, and how many times the MAS was indexed."""
+    import time
+
+    from mas.ctl.compose.runner import ComposeRequest, compose_run
+    from mas.ctl.executor.mas_session import load_agent_manifest_from_bind
+    from mas.ctl.manifest import mas_agent_merge
+
+    manifest = _write_mas(folder, _grouped_mas(count))
+    indexed: list[int] = []
+    real = mas_agent_merge.index_mas
+
+    def counting(mas):
+        indexed.append(1)
+        return real(mas)
+
+    mas_agent_merge.index_mas = counting
+    try:
+        start = time.perf_counter()
+        result = compose_run(
+            ComposeRequest(
+                manifest=manifest,
+                overlay_paths=[],
+                validate=False,
+                infra_refs=["standard:openai"],
+                workspace_root=folder,
+            )
+        )
+        loaded = [
+            load_agent_manifest_from_bind(result.bind, agent.agent_id, resolved_infra=result.resolved_infra)
+            for agent in result.bind.agents
+        ]
+        elapsed = time.perf_counter() - start
+    finally:
+        mas_agent_merge.index_mas = real
+    assert len(loaded) == count + 1 and all(loaded)
+    return elapsed, len(indexed)
+
+
+def test_a_run_reads_the_mas_once_for_all_its_agents(folder: Path) -> None:
+    small, small_indexed = _load_every_agent(folder, 1000)
+    big, big_indexed = _load_every_agent(folder, 5000)
+    assert small_indexed == big_indexed == 1  # not once per agent
+    assert big < 30.0
+    # five times the agents is at most five times the time; scanning the MAS per agent made it twenty-five
+    assert big / small < 5, (small, big)
+
+
+def test_the_hub_holds_its_group_and_a_worker_holds_only_what_it_reaches(folder: Path) -> None:
+    compiled = _compiled_star(folder, 4)
+    hub = compiled.agents["moderator"]["spec"]["communication"]
+    assert hub["groups"]["worker"] == ["worker-1", "worker-2", "worker-3", "worker-4"]
+    for aid in ("worker-1", "worker-4"):
+        spec = compiled.agents[aid]["spec"]
+        assert "groups" not in spec["communication"] and "agency" not in spec
+
+
 def test_group_node_next_to_an_explicit_member_node_is_a_collision() -> None:
     doc = _mas(
         [

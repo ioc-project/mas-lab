@@ -419,15 +419,10 @@ def test_write_compiled_agent_file_and_mas_tree(tmp_path: Path) -> None:
     assert (mas_dir / "agents/schedule-agent/agent.yaml").is_file()
     mas_doc = yaml.safe_load((mas_dir / "mas.yaml").read_text(encoding="utf-8"))
     assert mas_doc["spec"]["agency"]["agents"][0]["ref"] == "agents/moderator/agent.yaml"
-    # a MAS file gets no models of its own; an agent file carries the roster a run gives it, and validates
+    # a MAS file gets no models of its own; an agent file holds its own peers, not the team
     assert "models" not in mas_doc["spec"]
     agent_doc = yaml.safe_load((mas_dir / "agents/schedule-agent/agent.yaml").read_text(encoding="utf-8"))
-    assert [row["id"] for row in agent_doc["spec"]["agency"]["agents"]] == [
-        "moderator",
-        "schedule_agent",
-        "itinerary_agent",
-        "concierge_agent",
-    ]
+    assert "agency" not in agent_doc["spec"]
     assert validate_data(agent_doc, kind="agent").ok
 
 
@@ -745,7 +740,7 @@ def test_a_compiled_agent_is_the_agent_a_run_builds() -> None:
     assert set(run) == set(compiled.agent_ids)
     for agent_id in compiled.agent_ids:
         assert _strip_filled_later(compiled.agents[agent_id]) == _strip_filled_later(run[agent_id]), agent_id
-        assert compiled.agents[agent_id]["spec"]["agency"]["agents"], agent_id
+        assert "agency" not in compiled.agents[agent_id]["spec"], agent_id
         for key in _FILLED_LATER:  # where the run has already resolved a limit, it is the value compile wrote
             for mine, theirs in zip(
                 compiled.agents[agent_id]["spec"]["models"], run[agent_id]["spec"]["models"], strict=True
@@ -773,7 +768,6 @@ def test_an_agent_without_a_model_gets_the_one_its_mas_names(tmp_path: Path) -> 
     assert rows["plain"]["context_window"]  # limits are resolved for the inherited model
     run = _run_agents(mas, [], tmp_path)
     for agent_id in compiled.agent_ids:
-        assert _strip_filled_later(compiled.agents[agent_id])["spec"]["agency"] == run[agent_id]["spec"]["agency"]
         assert compiled.agents[agent_id]["spec"]["communication"] == run[agent_id]["spec"]["communication"]
 
 
@@ -808,4 +802,15 @@ def test_a_compiled_row_that_validates_may_carry_the_record():
     agent["spec"]["description"] = "d"
     doc = fill_agent_defaults(agent)
     assert doc["spec"]["models"][0]["model_data"]["decided_by"] == "model data"
+    assert validate_data(doc, kind="agent").ok
+
+
+def test_an_old_compiled_agent_with_agency_still_validates() -> None:
+    """Older mas-ctl wrote the roster into each compiled agent; the schema still accepts it (deprecated, ignored)."""
+    doc = {
+        "apiVersion": "mas/v1",
+        "kind": "Agent",
+        "metadata": {"name": "old"},
+        "spec": {"description": "old", "agency": {"agents": [{"id": "old"}, {"id": "other"}]}},
+    }
     assert validate_data(doc, kind="agent").ok

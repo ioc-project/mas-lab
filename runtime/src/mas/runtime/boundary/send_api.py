@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from mas.runtime.boundary.delegation.policy import (
+    communication_peers,
     delegation_style,
     reachable_peers,
     unavailable_peers,
@@ -27,6 +28,8 @@ SEND_API_TYPE = "send_api"
 SENDER = "@sender"  # the address the message that started this turn came from (the user's mailbox when none)
 ONLY = "@only"  # the one address of a point-to-point view
 DEFAULT_SEND_API = "delegate_to"
+#: ``spec.communication.roster_inline_max`` when the spec does not set it (the default in the Agent schema).
+DEFAULT_ROSTER_INLINE_MAX = 32
 
 
 class SendApiError(ValueError):
@@ -114,17 +117,37 @@ class SendApi(Protocol):
         ...
 
 
+def roster_is_inline(spec: Mapping[str, Any] | None) -> bool:
+    """True when the addresses an agent declares (its peers and its groups) are few enough to list to the model.
+
+    The limit is ``spec.communication.roster_inline_max`` (:data:`DEFAULT_ROSTER_INLINE_MAX` when absent)."""
+    spec = spec or {}
+    communication = spec.get("communication")
+    communication = communication if isinstance(communication, Mapping) else {}
+    groups = communication.get("groups")
+    declared = len(communication_peers({"spec": spec}) or ()) + (len(groups) if isinstance(groups, Mapping) else 0)
+    return declared <= communication.get("roster_inline_max", DEFAULT_ROSTER_INLINE_MAX)
+
+
 def parse_send_api(spec: Mapping[str, Any] | None) -> list[tuple[str, dict[str, Any]]]:
     """``(kind, params)`` per send API of ``spec.communication.send_api``: a name or ``{type, ...params}`` each.
 
     With no ``send_api`` the agent gets the ``delegate_to`` send API, unless ``behavior.delegation_style`` is
-    ``none``, which offers the model no tool. Raises :class:`SendApiError` for anything else.
+    ``none``, which offers the model no tool. An agent with more addresses than :func:`roster_is_inline` allows gets
+    ``delegate_to`` unlisted (a pattern still calls its tools) and ``send``, instead of one tool per peer.
+    Raises :class:`SendApiError` for anything else.
     """
     spec = spec or {}
     communication = spec.get("communication")
     raw = communication.get("send_api") if isinstance(communication, Mapping) else None
     if raw is None:
-        return [] if delegation_style({"spec": spec}) == "none" else [(DEFAULT_SEND_API, {})]
+        if delegation_style({"spec": spec}) == "none":
+            return []
+        return (
+            [(DEFAULT_SEND_API, {})]
+            if roster_is_inline(spec)
+            else [(DEFAULT_SEND_API, {"listed": False}), ("send", {})]
+        )
     if not isinstance(raw, Sequence) or isinstance(raw, str):
         raise SendApiError("communication.send_api is a list of send API names or {type, ...params}")
     out: list[tuple[str, dict[str, Any]]] = []
@@ -145,7 +168,14 @@ def build_send_api(spec: Mapping[str, Any] | None) -> list[SendApi]:
     from mas.runtime.registry import PluginUnavailable, get_registry
 
     built: list[SendApi] = []
-    for kind, params in parse_send_api(spec):
+    inline = roster_is_inline(spec)
+    lookup: dict[str, Any] | None = None  # the ``roster`` entry a ``send`` that resolved to ``tool`` needs
+    rows = parse_send_api(spec)
+    for kind, params in rows:
+        if kind == "send" and params.get("roster", "auto") == "auto":
+            params = {**params, "roster": "inline" if inline else "tool"}
+            if not inline:
+                lookup = {k: v for k, v in params.items() if k in ("peers", "groups")}
         info = get_registry().resolve_by_type(SEND_API_TYPE, kind)
         if info is None:
             raise SendApiError(f"{kind!r} is not an installed send_api plugin")
@@ -153,6 +183,11 @@ def build_send_api(spec: Mapping[str, Any] | None) -> list[SendApi]:
             built.append(info.load_class()(params))
         except PluginUnavailable as exc:
             raise SendApiError(f"api {kind!r} is not available: {exc}") from exc
+    if lookup is not None and not any(kind == "roster" for kind, _ in rows):
+        info = get_registry().resolve_by_type(SEND_API_TYPE, "roster")
+        if info is None:
+            raise SendApiError("'roster' is not an installed send_api plugin")
+        built.append(info.load_class()(lookup))
     names = [n for api in built if (n := getattr(api, "tool_name", ""))]
     if len(names) != len(set(names)):
         raise SendApiError(f"two send APIs offer the same tool name (set `name`): {sorted(names)}")

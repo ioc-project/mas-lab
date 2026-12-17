@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from mas.runtime.boundary.send_api import SendApiError, build_send_api, parse_send_api
+from mas.runtime.boundary.send_api import SendApiError, build_send_api, parse_send_api, roster_is_inline
 from mas.runtime.registry import PluginUnavailable
 
 
@@ -59,3 +59,57 @@ def test_the_installed_class_is_built_with_the_row_parameters(monkeypatch: pytes
         build_send_api(_spec(["nope"]))
     with pytest.raises(SendApiError, match="not available"):
         build_send_api(_spec(["gone"]))
+
+
+def _fake_registry(monkeypatch: pytest.MonkeyPatch, kinds: tuple[str, ...]) -> list[tuple[str, Any]]:
+    built: list[tuple[str, Any]] = []
+
+    def make(kind: str) -> type:
+        class Api:
+            def __init__(self, params: Any) -> None:
+                built.append((kind, dict(params)))
+
+        return Api
+
+    registry = SimpleNamespace(
+        resolve_by_type=lambda _type, kind: SimpleNamespace(load_class=lambda: make(kind)) if kind in kinds else None
+    )
+    monkeypatch.setattr("mas.runtime.registry.get_registry", lambda: registry)
+    return built
+
+
+def _peers(n: int, **communication: Any) -> dict[str, Any]:
+    return {"communication": {"peers": [{"id": f"p{i}"} for i in range(n)], **communication}}
+
+
+def test_a_small_roster_is_listed_and_a_large_one_is_looked_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    built = _fake_registry(monkeypatch, ("delegate_to", "send", "roster"))
+    build_send_api(_peers(3))
+    assert built == [("delegate_to", {})]
+    built.clear()
+    build_send_api(_peers(40))
+    assert built == [("delegate_to", {"listed": False}), ("send", {"roster": "tool"}), ("roster", {})]
+    built.clear()
+    build_send_api(_peers(40, roster_inline_max=100))
+    assert built == [("delegate_to", {})]
+    assert roster_is_inline(None) is True and roster_is_inline(_peers(33)) is False
+
+
+def test_a_send_with_roster_auto_resolves_to_inline_or_tool_and_adds_the_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    built = _fake_registry(monkeypatch, ("send", "roster"))
+    build_send_api(_peers(2, send_api=["send"]))
+    assert built == [("send", {"roster": "inline"})]
+    built.clear()
+    build_send_api(_peers(40, send_api=[{"type": "send", "peers": ["p1"]}]))
+    assert built == [("send", {"peers": ["p1"], "roster": "tool"}), ("roster", {"peers": ["p1"]})]
+    built.clear()
+    build_send_api(_peers(40, send_api=["send", "roster"]))
+    assert [kind for kind, _ in built] == ["send", "roster"]
+
+
+def test_a_roster_lookup_that_is_not_installed_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    _fake_registry(monkeypatch, ("send",))
+    with pytest.raises(SendApiError, match="'roster' is not an installed"):
+        build_send_api(_peers(40, send_api=["send"]))

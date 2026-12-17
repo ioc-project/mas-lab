@@ -205,3 +205,87 @@ def test_a_group_a_count_or_shape_made_is_offered_only_when_asked() -> None:
     assert Send({"peers": ["b"], "groups": []}).select(view).addresses == ("b",)
     with pytest.raises(SendApiError, match="groups"):
         Send({"groups": "some"})
+
+
+def _hub(workers: int, **communication) -> dict:
+    peers = [{"id": f"worker-{i}"} for i in range(1, workers + 1)]
+    groups = {"worker": [f"worker-{i}" for i in range(1, workers + 1)]}
+    return {
+        "spec": {"communication": {"peers": peers, "groups": groups, "generated_groups": ["worker"], **communication}}
+    }
+
+
+def _offered(manifest: dict) -> tuple[list[dict], list]:
+    from mas.runtime.boundary.send_api import neighbors
+
+    apis = build_send_api(manifest["spec"])
+    view = neighbors(manifest)
+    return [tool for api in apis for tool in api.tools(view, manifest)], apis
+
+
+def test_the_schema_default_is_the_value_the_code_uses() -> None:
+    from pathlib import Path
+
+    import yaml
+    from mas.runtime.boundary.send_api import DEFAULT_ROSTER_INLINE_MAX
+
+    schema = Path(__file__).resolve().parents[2] / "docs/schemas/runtime/agent.schema.yaml"
+    communication = yaml.safe_load(schema.read_text(encoding="utf-8"))["properties"]["spec"]["properties"][
+        "communication"
+    ]
+    assert communication["properties"]["roster_inline_max"]["default"] == DEFAULT_ROSTER_INLINE_MAX
+
+
+def test_a_small_agent_keeps_one_delegate_tool_per_peer_and_an_inline_roster() -> None:
+    tools, apis = _offered(_hub(3))
+    assert [t["name"] for t in tools] == ["delegate_to_worker-1", "delegate_to_worker-2", "delegate_to_worker-3"]
+    [send] = build_send_api(
+        {**_hub(3)["spec"], "communication": {**_hub(3)["spec"]["communication"], "send_api": ["send"]}}
+    )
+    [tool] = send.tools(_view_of(_hub(3)), None)
+    assert "worker-1" in tool["description"] and "enum" in tool["parameters"]["properties"]["to"]
+
+
+def _view_of(manifest: dict) -> AddressView:
+    from mas.runtime.boundary.send_api import neighbors
+
+    return neighbors(manifest)
+
+
+@pytest.mark.parametrize("workers", [1000, 5000])
+def test_a_big_hub_offers_send_and_a_lookup_not_a_tool_or_a_name_per_worker(workers: int) -> None:
+    import json
+
+    manifest = _hub(workers)
+    tools, apis = _offered(manifest)
+    assert [t["name"] for t in tools] == ["send", "list_addresses"]
+    assert len(json.dumps(tools)) < 5000  # the size of the model's tool list does not grow with the workers
+    assert "worker-1;" not in tools[0]["description"] and "list_addresses" in tools[0]["description"]
+    # a pattern still calls the delegate tool of any peer
+    assert any(api.owns(f"delegate_to_worker-{workers}") for api in apis)
+    roster = next(api for api in apis if api.kind == "roster")
+    answer = roster.answer("list_addresses", {"match": "worker-99*"}, _view_of(manifest))
+    assert answer is not None and "worker-99" in answer and "worker-1\n" not in answer
+
+
+def test_the_threshold_is_in_the_spec_and_an_entry_can_decide_for_itself() -> None:
+    assert [t["name"] for t in _offered(_hub(40))[0]] == ["send", "list_addresses"]
+    assert len(_offered(_hub(40, roster_inline_max=100))[0]) == 40  # the spec raised the limit: a tool per peer
+    big = _hub(40)
+    big["spec"]["communication"]["send_api"] = [{"type": "send", "roster": "inline"}]
+    [tool] = _offered(big)[0]
+    assert "worker-40" in tool["description"]
+    big["spec"]["communication"]["send_api"] = [
+        {"type": "send"},
+        "roster",
+    ]  # auto, with a roster listed: not added twice
+    assert [t["name"] for t in _offered(big)[0]] == ["send", "list_addresses"]
+    big["spec"]["communication"]["send_api"] = ["delegate_to"]  # asked for by name: one tool per peer as before
+    assert len(_offered(big)[0]) == 40
+
+
+def test_delegate_to_listed_is_true_or_false() -> None:
+    assert DelegateTo({"listed": False}).listed is False
+    assert DelegateTo({}).listed is True
+    with pytest.raises(SendApiError, match="listed is true or false"):
+        DelegateTo({"listed": "no"})

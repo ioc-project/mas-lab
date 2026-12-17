@@ -38,16 +38,22 @@ def test_the_hub_can_address_the_groups_whose_members_are_all_its_peers() -> Non
     assert "address" not in communication  # no policy declared: `all` applies
 
 
-def test_a_leaf_that_reaches_nobody_lists_only_the_groups_it_belongs_to() -> None:
+def test_a_leaf_that_reaches_nobody_holds_no_group() -> None:
+    # a send to a group reaches the members that are the agent's peers: a leaf with none has nothing to list
     communication = _compile(agent="worker-1")
-    workers = ["worker-1", "worker-2", "worker-3"]
-    assert communication["peers"] == [] and communication["groups"] == {"worker": workers, "leaves": workers}
+    assert communication["peers"] == [] and "groups" not in communication
+
+
+def test_an_agent_in_a_group_lists_the_members_it_reaches_not_the_whole_group() -> None:
+    declared = {"communication": {"peers": [{"id": "worker-2"}]}}
+    communication = _compile(agent="worker-1", spec=declared)
+    assert communication["groups"] == {"worker": ["worker-2"], "leaves": ["worker-2"]}
 
 
 def test_a_group_the_agent_is_outside_of_and_cannot_reach_whole_is_left_out() -> None:
     mas = _mas()
     mas["spec"]["agency"]["groups"] = {"team": ["worker-1", "worker-2"]}
-    assert "team" not in _compile(agent="worker-3", mas=mas)["groups"]
+    assert "team" not in _compile(agent="worker-3", mas=mas).get("groups", {})
     assert "team" in _compile(agent="boss", mas=mas)["groups"]
 
 

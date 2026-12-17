@@ -6,9 +6,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from mas.ctl.deployment.runtime_id import DEFAULT_RUNTIME_ID
+
+if TYPE_CHECKING:
+    from mas.ctl.manifest.mas_agent_merge import MasIndex
 
 # Literal must match DEFAULT_RUNTIME_ID (component-registry.yaml).
 KernelBackendId = Literal["mas-runtime-py"]
@@ -29,6 +32,18 @@ class ComposedApplication:
     # Per-agent overlay patches to merge onto loaded Agent YAML. Not stored
     # on the MAS document; Form A rows stay {id, ref}.
     agent_patches: dict[str, dict[str, Any]] = field(default_factory=dict)
+    _index: tuple[dict[str, Any], MasIndex] | None = field(default=None, init=False, repr=False, compare=False)
+
+    def index(self) -> MasIndex:
+        """What compiling an agent reads off ``config``, built on the first call and kept for the agents of the run.
+
+        Built from ``config`` as it is now: a config that changes is replaced, not edited in place."""
+        cached = self._index
+        if cached is None or cached[0] is not self.config:
+            from mas.ctl.manifest.mas_agent_merge import index_mas
+
+            cached = self._index = (self.config, index_mas(self.config))
+        return cached[1]
 
 
 @dataclass

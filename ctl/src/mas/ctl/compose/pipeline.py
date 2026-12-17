@@ -16,7 +16,7 @@ from mas.ctl.compose.models import (
     ResolvedInfra,
     RuntimeId,
 )
-from mas.ctl.compose.pattern_registry import pattern_for_agent
+from mas.ctl.compose.pattern_registry import pattern_for_agent, rows_by_id
 from mas.ctl.infra.identities import agency_row_id
 
 
@@ -95,6 +95,8 @@ def compose_effective_bind(
 ) -> EffectiveBindManifest:
     """Step 5: final bind manifest for kernel adapters."""
     agents = []
+    rows = rows_by_id(composed.config)
+    index = composed.index()
     for placement in plan.agents:
         agents.append(
             AgentBindSlice(
@@ -104,8 +106,10 @@ def compose_effective_bind(
                     placement.agent_id,
                     mas_base_dir=mas_base_dir,
                     agent_patches=composed.agent_patches,
+                    rows=rows,
+                    index=index,
                 ),
-                manifest_path=placement.manifest_path or _manifest_path_for_agent(composed.config, placement.agent_id),
+                manifest_path=placement.manifest_path or _manifest_path(rows, placement.agent_id),
                 bind_address=placement.bind_address or f"inproc://{placement.agent_id}",
                 framework_adapter=placement.framework_adapter,
                 llm_ref="infra:llm-proxy",
@@ -150,11 +154,6 @@ def _agents_from_mas(config: dict[str, Any]) -> list[dict[str, str]]:
     return out
 
 
-def _manifest_path_for_agent(config: dict[str, Any], agent_id: str) -> str:
-    spec = config.get("spec", config)
-    for entry in spec.get("agents") or (spec.get("agency") or {}).get("agents") or []:
-        if not isinstance(entry, dict):
-            continue
-        if agency_row_id(entry) == agent_id:
-            return entry.get("manifest") or entry.get("ref") or ""
-    return ""
+def _manifest_path(rows: dict[str, dict[str, Any]], agent_id: str) -> str:
+    entry = rows.get(agent_id) or {}
+    return entry.get("manifest") or entry.get("ref") or ""

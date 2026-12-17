@@ -324,21 +324,28 @@ def declared_group_ids(spec: dict[str, Any]) -> set[str]:
     return {gid for gid in ids if gid}
 
 
+def count_copy_ids(mas_config: dict[str, Any] | None) -> set[str]:
+    """The ids of the agents ``count`` made: expansion marks each copy row with ``group``."""
+    agency = _agency((mas_config or {}).get("spec") or {})
+    rows = agency["agents"] if agency else []
+    return {agency_row_id(r) for r in rows if isinstance(r, dict) and r.get("group")}
+
+
+def name_after_id(agent_manifest: dict[str, Any], agent_id: str) -> dict[str, Any]:
+    """*agent_manifest* named after its concrete id (copies made by ``count`` share one definition, hence one name)."""
+    out = copy.deepcopy(agent_manifest)
+    out.setdefault("metadata", {})["name"] = agent_id
+    return out
+
+
 def name_group_member(
     agent_manifest: dict[str, Any], *, agent_id: str, mas_config: dict[str, Any] | None
 ) -> dict[str, Any]:
     """Name a loaded Agent after its concrete id when its row is a copy made by ``count``.
 
-    Copies share one definition, hence one name. Expansion marks a copy row with ``group``.
     Members of an explicit group keep their own names.
     """
-    agency = _agency((mas_config or {}).get("spec") or {})
-    rows = agency["agents"] if agency else []
-    if not any(isinstance(r, dict) and r.get("group") and agency_row_id(r) == agent_id for r in rows):
-        return agent_manifest
-    out = copy.deepcopy(agent_manifest)
-    out.setdefault("metadata", {})["name"] = agent_id
-    return out
+    return name_after_id(agent_manifest, agent_id) if agent_id in count_copy_ids(mas_config) else agent_manifest
 
 
 def agency_group_findings(mas: dict[str, Any]) -> list[str]:

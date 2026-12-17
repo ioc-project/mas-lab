@@ -79,3 +79,20 @@ def test_checkpoint_storage_aliases_legacy_mode() -> None:
 def test_checkpoint_policy_rejects_malformed_values(raw: dict) -> None:
     with pytest.raises(CheckpointSpecError):
         parse_agent_spec({"checkpoint": raw})
+
+
+def test_old_compiled_agent_with_agency_loads_warns_once_and_ignores_it(caplog: pytest.LogCaptureFixture) -> None:
+    """Older mas-ctl wrote ``spec.agency`` into a compiled agent: it loads, warns once, and changes nothing."""
+    import logging
+
+    from mas.runtime.deprecation import reset_deprecation_warnings
+
+    reset_deprecation_warnings()
+    old = {"agency": {"agents": [{"id": "boss"}, {"id": "worker"}]}}
+    with caplog.at_level(logging.WARNING, logger="mas.runtime"):
+        with_agency = parse_agent_spec(old)
+        parse_agent_spec(old)
+    warned = [r.getMessage() for r in caplog.records if "spec.agency" in r.getMessage()]
+    assert len(warned) == 1 and "ignored" in warned[0]
+    assert with_agency == parse_agent_spec({})
+    reset_deprecation_warnings()

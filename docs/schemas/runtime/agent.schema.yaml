@@ -117,22 +117,9 @@ properties:
 
       agency:
         type: object
-        additionalProperties: false
         description: >
-          The agents of the MAS this agent runs in, by id. mas-ctl copies it from the MAS ``spec.agency`` when a
-          run starts, and ``mas-ctl compile`` writes it, so a compiled agent shows everything a run gives it. You
-          do not write it by hand; an agent that runs alone has none.
-        properties:
-          agents:
-            type: array
-            items:
-              type: object
-              additionalProperties: false
-              required: [id]
-              properties:
-                id:
-                  type: string
-        default: null
+          Ignored (a run warns once). Older mas-ctl versions wrote the ids of every agent of the MAS here; nothing
+          read it. An agent holds only its own peers and groups (``communication``). Remove it.
 
       communication:
         type: object
@@ -213,11 +200,23 @@ properties:
                       type: object
                     seed:
                       type: integer
+          roster_inline_max:
+            type: integer
+            minimum: 0
+            default: 32
+            description: >
+              The most addresses (declared peers plus groups) an agent lists to the model by name. Up to this many,
+              the default `delegate_to` offers one tool per peer and `send` with `roster: auto` writes the addresses
+              in its tool description. Above it the model does not get them all: with no `send_api` the agent gets
+              `send` and `list_addresses` (the `roster` send API) instead of a tool per peer, and a `send` with
+              `roster: auto` points to `list_addresses`, which answers with the addresses that match a pattern.
+              A `delegate_to_<id>` call a design pattern makes still works. Set it higher to list more, or `roster:
+              inline` / `tool` on a `send` entry to decide for that entry.
           send_api:
             type: array
             description: >
               What the model gets of the communication layer: send_api plugins (delegate_to, send, send_to, roster),
-              each a name or {type, ...params} (params: `peers`, `groups`, `intents`, `name`, `roster`, `mode`; `reply` takes `to`).
+              each a name or {type, ...params} (params: `peers`, `groups`, `intents`, `name`, `roster` (`auto`, the default, `inline`, `tool` or `none`), `mode`, `listed` for delegate_to; `reply` takes `to`).
               Default: delegate_to (one delegate_to_<id> tool per peer; none when behavior.delegation_style is
               none), or `send` in a MAS with `topology`. In a MAS this list replaces the MAS `spec.send_api` rows
               that apply to the agent; "$add" keeps them, at its position.
