@@ -29,6 +29,7 @@ from copy import deepcopy
 from typing import Any
 
 from mas.ctl.compose.models import ResolvedInfra
+from mas.ctl.infra.authorization import AuthorizationBindError, inline_authorizations
 from mas.ctl.infra.identity import IdentityBindError, inline_identities
 from mas.runtime.secrets import SecretRefError, prepare_manifest
 from mas.runtime.secrets.ref import iter_secret_refs
@@ -623,8 +624,9 @@ def bind_flavour(
         updates["tool_server_registry"] = servers
     bound = dataclasses.replace(resolved, **updates)
     try:
-        return inline_identities(bound) or bound
-    except IdentityBindError as exc:
+        bound = inline_identities(bound) or bound
+        return inline_authorizations(bound) or bound
+    except (IdentityBindError, AuthorizationBindError) as exc:
         raise BindError(str(exc)) from None
 
 

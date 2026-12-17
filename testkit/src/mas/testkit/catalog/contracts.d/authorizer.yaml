@@ -1,0 +1,18 @@
+spec:
+  kinds:
+    authorizer:
+      category: authorizer
+      resource: who may talk to an agent once the identity scheme has verified who they are
+      contract: mas.library.standard.lib.authorize:Authorizer
+      machine: function
+      slots: []
+      checks: authorizer
+      kit: {module: authorizer, subject: AuthorizerSubject, kernel: ["pkg:mas.library.standard.lib.authorize"]}
+      properties:
+        - {id: declared_params, class: structure, tier: sanity, severity: medium, composes: true, invariants: [AZ-01, AZ-02], statement: "It declares its parameters as a valid JSON Schema for an object and the name it is registered under; the examples it lists are accepted and it builds from them."}
+        - {id: params_refused, class: security, tier: sanity, severity: medium, composes: true, invariants: [AZ-03], statement: "A parameter nothing reads is refused by the schema, so a misspelled one never widens or narrows a policy unseen."}
+        - {id: value_free_decision, class: security, tier: contract, severity: medium, composes: true, invariants: [AZ-04], statement: "A decision is an allow flag and a short closed code; no subject or claim value is in the code."}
+        - {id: deny_by_default, class: security, tier: contract, severity: high, composes: true, invariants: [AZ-05], statement: "A caller outside the finite list the policy declares (subjects) is denied, whatever claims it brings, including malformed ones."}
+        - {id: fail_closed, class: security, tier: contract, severity: high, composes: true, invariants: [AZ-06], statement: "A team source or a named policy that fails or answers garbage never makes the policy allow, and asking for its subjects does not raise."}
+        - {id: pure, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [AZ-07, AZ-08, AZ-10], statement: "A decision is a function of the caller and the policy: the claims are left as they were, the same caller gets the same answer from any instance, and nothing is read from the environment or written to a file."}
+        - {id: refs_declared, class: structure, tier: contract, severity: medium, composes: true, invariants: [AZ-09], statement: "refs() names exactly the policies the provider asks for when built, so the table check and the build agree."}

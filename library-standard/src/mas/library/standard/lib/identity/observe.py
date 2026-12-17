@@ -17,6 +17,8 @@ Kinds
 * ``identity.challenge``: a challenge was ``issued`` by a verifier or ``answered`` by a holder;
 * ``identity.revoke``: an identity of a record was revoked (by the host's order, or because the wallet said so);
 * ``identity.gate``: the identity gate decided a call (``ok`` allowed, ``denied`` blocked, ``hold`` waits for a human);
+* ``identity.authorize``: an authorization policy decided a verified caller (``ok`` or ``denied``, with its ``policy``
+  id and a closed ``code``);
 * ``identity.startup``: a record could not start because a secret it names cannot be read (``denied``,
   ``refused:missing_secret``): one event per record, before the session exits.
 
@@ -29,7 +31,8 @@ The set is closed (:data:`FIELDS`): an emitter cannot add one, and an unknown na
 
 * on every event: ``kind``, ``source`` (``identity``), ``ts`` (UTC epoch milliseconds) and ``event_id``;
 * who and where: ``actor`` (the acting agent), ``record``, ``identity`` (the wallet's identity id), ``scheme``,
-  ``protocol``, ``host`` (host and port, nothing else of a URL), ``operation`` (the method or ``tools/call:<tool>``),
+  ``policy`` (the id of an authorization policy), ``protocol``, ``host`` (host and port, nothing else of a URL),
+  ``operation`` (the method or ``tools/call:<tool>``),
   ``call`` (the kernel's correlation id of the tool call in flight, when there is one);
 * how it went: ``phase``, ``direction``, ``outcome``, ``code`` (a value-free code), ``latency_ms``, ``grant`` (the
   summary the contract defines: scopes, audience, valid_until, depth; never a token).
@@ -59,6 +62,7 @@ KINDS = (
     "identity.challenge",
     "identity.revoke",
     "identity.gate",
+    "identity.authorize",
     "identity.startup",
 )
 OUTCOMES = frozenset({"ok", "denied", "challenged", "hold"})
@@ -71,6 +75,7 @@ FIELDS = frozenset(
         "record",
         "identity",
         "scheme",
+        "policy",
         "protocol",
         "host",
         "operation",
@@ -91,7 +96,7 @@ _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/@#-]{0,127}")
 _CODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
 _HOST = re.compile(r"(?:[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:.]{2,45}\])(?::[0-9]{1,5})?")
 _PROTOCOL = re.compile(r"[a-z0-9][a-z0-9_.+-]{0,31}")
-_ID_FIELDS = ("actor", "record", "identity", "scheme", "call")
+_ID_FIELDS = ("actor", "record", "identity", "scheme", "policy", "call")
 _MAX_SUMMARY_SCOPES = min(MAX_GRANT_SCOPES, 16)
 _MAX_SUMMARY_SCOPE = 64
 

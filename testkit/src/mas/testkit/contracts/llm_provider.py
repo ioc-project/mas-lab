@@ -918,7 +918,9 @@ def _timeout_value(s: LlmProviderSubject) -> None:
     server = _Silent()
     try:
         waited: dict[float, float] = {}
-        for timeout in (0.3, 0.9):
+        warmed = False
+        # an unmeasured first call pays the one-time set-up, so a busy runner cannot skew the two timings
+        for timeout in (0.3, 0.3, 0.9):
             provider = s.provider(None, api_base=f"http://127.0.0.1:{server.port}/v1", timeout=timeout)
             started = time.monotonic()
             try:
@@ -935,6 +937,9 @@ def _timeout_value(s: LlmProviderSubject) -> None:
                 raise AssertionError(f"timeout={timeout}: raised {type(exc).__name__}, not ClassifiedFailure") from exc
             else:
                 raise AssertionError(f"timeout={timeout}: a vendor that never answers gave an answer")
+            if timeout == 0.3 and not warmed:
+                warmed = True
+                continue
             waited[timeout] = time.monotonic() - started
             # the upper bound is wide: a busy runner makes the first call of a worker slow to set up
             assert timeout * 0.7 <= waited[timeout] <= timeout + 8.0, (

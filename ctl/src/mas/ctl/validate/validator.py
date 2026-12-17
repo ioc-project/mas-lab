@@ -472,6 +472,11 @@ def validate_data(
         if collect_a2a_grpc_issues is not None:
             for path, msg in collect_a2a_grpc_issues(data):
                 result.issues.append(ValidationIssue("error", msg, path=path))
+        if data.get("kind") == "Authorization":
+            from mas.ctl.infra.authorization import document_problems
+
+            for path, msg in document_problems(data):
+                result.issues.append(ValidationIssue("error", msg, path=path))
 
     if any(i.level == "error" for i in result.issues):
         result.ok = False

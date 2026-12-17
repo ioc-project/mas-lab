@@ -59,9 +59,9 @@ def test_installed_session_keys_go_into_the_next_token() -> None:
     assert _part(provider.get_token(), 1)["pubkey"] == base64.b64encode(b"p" * 65).decode()
 
 
-def test_a_member_token_is_accepted_and_binds_its_session_key() -> None:
+def test_an_admitted_token_is_accepted_and_binds_its_session_key() -> None:
     provider = DidProvider(KEY)
-    verifier = DidVerifier(frozenset({DID}))
+    verifier = DidVerifier({DID}.__contains__)
     token = provider.get_token()
     verifier.verify(token)
     assert verifier.get_subject(token) == DID
@@ -83,14 +83,25 @@ def _refusals() -> dict[str, str]:
         "over-long ttl": _token(KEY, ttl=1000),
         "missing pubkey": _token(KEY, pubkey=None),
         "empty pubkey": _token(KEY, pubkey=""),
-        "not a member": _token(STRANGER),
-        "member kid, other key": f"{head}.{forged_kid[1]}.{forged_kid[2]}",
+        "not admitted": _token(STRANGER),
+        "admitted kid, other key": f"{head}.{forged_kid[1]}.{forged_kid[2]}",
         "not a jwt": "nonsense",
     }
 
 
 @pytest.mark.parametrize("case", list(_refusals()))
 def test_the_verifier_refuses(case: str) -> None:
-    verifier = DidVerifier(frozenset({DID}))
+    verifier = DidVerifier({DID}.__contains__)
     with pytest.raises(sb.IdentityCallbackError.Failed):
         verifier.verify(_refusals()[case])
+
+
+def test_the_verifier_asks_the_check_it_is_given_and_never_a_list_of_its_own() -> None:
+    """The set of who may connect is the policy's: change what the check says and the same token goes or stays."""
+    allowed = {DID}
+    verifier = DidVerifier(allowed.__contains__)
+    token = _token(KEY)
+    verifier.verify(token)
+    allowed.clear()
+    with pytest.raises(sb.IdentityCallbackError.Failed, match="not_admitted"):
+        verifier.verify(token)

@@ -38,8 +38,7 @@ def _pem(key: Ed25519PrivateKey) -> str:
 
 
 ME, OTHER, STRANGER = (Ed25519PrivateKey.generate() for _ in range(3))
-MEMBERS = [did_of(ME), did_of(OTHER)]
-PARAMS: dict[str, Any] = {"key": SecretRef(name="me"), "members": MEMBERS, "audience": AUD}
+PARAMS: dict[str, Any] = {"key": SecretRef(name="me"), "audience": AUD}
 
 
 def _scheme(key: Ed25519PrivateKey = ME, **extra: Any) -> DidKey:
@@ -84,7 +83,7 @@ class TestDidKeyConformance(SchemeConformance):
 
     def message_inbound(self, scheme: IdentityScheme) -> Inbound:
         with bound_secrets({"o": _pem(OTHER)}):
-            sender = DidKey.from_spec({**HOUR, "key": SecretRef(name="o"), "members": [did_of(ME)]})
+            sender = DidKey.from_spec({**HOUR, "key": SecretRef(name="o")})
             text = sender.seal(b"hello", did_of(ME), MOCK_NOW).decode()
         return Inbound(direction="request", payload=text, audience={"protocol": "a2a", "target": AUD})
 
@@ -113,17 +112,18 @@ def test_the_token_has_the_claims_of_a_did_jwt() -> None:
     }  # fmt: skip
 
 
-def test_a_member_verifies_and_is_named_by_its_did() -> None:
-    assert _verify(_show(OTHER))["subject"] == did_of(OTHER)
+def test_any_valid_key_verifies_and_is_named_by_its_did() -> None:
+    """The scheme proves who signed and nothing else: which did may call is for an authorization policy."""
+    for key in (OTHER, STRANGER):
+        verified = _verify(_show(key))
+        assert verified["subject"] == did_of(key) and verified["claims"] == {"did": did_of(key)}
 
 
-def test_a_valid_key_that_is_not_a_member_is_refused() -> None:
-    with pytest.raises(IdentityError) as refused:
-        _verify(_show(STRANGER))
-    assert refused.value.reason == "bad_token"
+def test_the_scheme_says_it_admits_any_holder_so_the_host_asks_for_a_policy() -> None:
+    assert DidKey.ADMITS_ANY_HOLDER is True
 
 
-def test_a_member_did_signed_by_another_key_is_refused() -> None:
+def test_a_did_signed_by_another_key_is_refused() -> None:
     forged = _show(STRANGER)["headers"]["authorization"].split()[1].split(".")
     head = base64.urlsafe_b64encode(json.dumps({"alg": "EdDSA", "kid": did_of(ME)}).encode()).rstrip(b"=").decode()
     with pytest.raises(IdentityError):
@@ -145,9 +145,11 @@ def test_a_token_for_another_audience_or_past_its_expiry_is_refused() -> None:
     assert expired.value.code == "expired"
 
 
-def test_a_member_that_is_not_a_did_key_is_refused_at_build_time() -> None:
-    with pytest.raises(IdentityError):
-        DidKey.from_spec({**PARAMS, "members": ["did:web:example.com"]})
+def test_the_members_param_is_gone_and_is_refused_not_ignored() -> None:
+    """A spec that still lists members must not run as if it did: nobody is admitted by a list the scheme drops."""
+    with pytest.raises(IdentityError) as refused:
+        DidKey.from_spec({**PARAMS, "members": [did_of(ME)]})
+    assert str(refused.value) == "invalid:params"
 
 
 # A message sealed and signed by the AGNTCY agentbridge (`seal_and_sign`) with the key of bytes 0..31.
@@ -268,7 +270,7 @@ def test_a_slim_app_token_is_no_bearer() -> None:
 
 
 def test_the_audience_is_never_empty() -> None:
-    no_audience = {"key": SecretRef(name="k"), "members": MEMBERS}
+    no_audience = {"key": SecretRef(name="k")}
     with bound_secrets({"k": _pem(ME)}):
         holder = DidKey.from_spec(no_audience)
         with pytest.raises(IdentityError) as unsatisfiable:
@@ -294,11 +296,24 @@ SMALL_ORDER = [
 
 
 @pytest.mark.parametrize("raw", SMALL_ORDER)
-def test_a_did_of_a_small_order_point_is_no_member(raw: bytes) -> None:
+def test_a_token_of_a_small_order_did_is_refused_whatever_its_signature(raw: bytes) -> None:
+    """The member list used to keep these dids out; now the verifier refuses them itself."""
     with pytest.raises(ValueError):
         public_key_of(_did_of_bytes(raw))
-    with pytest.raises(IdentityError):
-        DidKey.from_spec({**PARAMS, "members": [_did_of_bytes(raw)]})
+    did = _did_of_bytes(raw)
+    now = int(MOCK_NOW)
+    claims = {"iss": did, "sub": did, "aud": AUD, "iat": now, "nbf": now, "exp": now + 300}
+    text = ".".join(b64(json.dumps(p).encode()) for p in ({"alg": "EdDSA", "typ": "JWT", "kid": did}, claims))
+    for signature in (bytes([1]) + bytes(63), bytes(64)):  # the signatures a small-order key "verifies" for any text
+        token = f"{text}.{b64(signature)}"
+        inbound = Inbound(
+            direction="request",
+            headers={"authorization": f"Bearer {token}"},
+            now=MOCK_NOW,
+            audience={"protocol": "x", "target": AUD},
+        )
+        with pytest.raises(IdentityError):
+            _verify(inbound)
 
 
 def test_a_key_that_is_an_encrypted_pem_is_an_invalid_key_not_a_crash() -> None:

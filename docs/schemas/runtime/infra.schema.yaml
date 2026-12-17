@@ -61,6 +61,7 @@ properties:
       - Stack
       - Identity
       - Sandbox
+      - Authorization
 
   metadata:
     type: object
@@ -203,6 +204,21 @@ properties:
           properties:
             id: {type: string, minLength: 1}
             scheme: {type: string, minLength: 1}
+            params: {type: object, additionalProperties: true}
+
+      policies:
+        type: array
+        description: >
+          Authorization kind: named policies, each a provider (an installed ``authorizer`` plugin) with its
+          parameters. A layer names one with ``authorize: <id>``; a combining provider (``all``, ``any``) names others
+          by id.
+        items:
+          type: object
+          additionalProperties: false
+          required: [id, provider]
+          properties:
+            id: {type: string, minLength: 1}
+            provider: {type: string, minLength: 1}
             params: {type: object, additionalProperties: true}
 
       layers:

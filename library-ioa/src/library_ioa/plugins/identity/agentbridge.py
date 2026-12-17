@@ -9,7 +9,8 @@ Everything here is that project's convention, not a standard:
 - the ``a2a-dst-did`` message metadata;
 - the SLIM app token with ``aud`` ``polis-slim-did-jwt/v1``.
 
-The key, the members and the plain DID-JWT are the generic ``did-key`` scheme, which this one extends.
+The key and the plain DID-JWT are the generic ``did-key`` scheme, which this one extends. Like it, this scheme only
+proves who signed; who may call is an authorization policy.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ import re
 import threading
 import uuid
 from collections import OrderedDict
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from typing import Any, ClassVar, NamedTuple
 
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
@@ -73,7 +74,7 @@ def load_human_key(text: str, passphrase: str = "") -> Ed25519PrivateKey:
 
 
 def human_did(text: str, passphrase: str = "") -> str:
-    """The ``did:key`` of an OpenSSH Ed25519 private key: what a listener lists to admit this human's agents."""
+    """The ``did:key`` of an OpenSSH Ed25519 private key: what a policy lists (``humans``) to admit its agents."""
     return did_of(load_human_key(text, passphrase))
 
 
@@ -161,16 +162,24 @@ class SeenNonces:
     def __len__(self) -> int:
         return len(self._times)
 
+    def check(self, did: str, jti: str, now: float) -> None:
+        """``ValueError`` when the nonce was seen or the cache is full. Writes nothing."""
+        with self._lock:
+            self._check(did, jti, now)
+
     def spend(self, did: str, jti: str, now: float) -> None:
         """Remember the nonce. ``ValueError`` when it was seen, or the cache is full."""
         with self._lock:
-            while self._times and now - next(iter(self._times.values())) > 2 * FRESH:
-                self._times.popitem(last=False)
-            if (did, jti) in self._times:
-                raise ValueError("replay")
-            if len(self._times) >= self._limit:
-                raise ValueError("too many seals in the window")
+            self._check(did, jti, now)
             self._times[(did, jti)] = now
+
+    def _check(self, did: str, jti: str, now: float) -> None:
+        while self._times and now - next(iter(self._times.values())) > 2 * FRESH:
+            self._times.popitem(last=False)
+        if (did, jti) in self._times:
+            raise ValueError("replay")
+        if len(self._times) >= self._limit:
+            raise ValueError("too many seals in the window")
 
 
 def seal(key: Ed25519PrivateKey, audience: str, body: bytes, now: float, jti: str = "", binding: bytes = b"") -> bytes:
@@ -194,25 +203,17 @@ def seal(key: Ed25519PrivateKey, audience: str, body: bytes, now: float, jti: st
     return PROOF_MAGIC + b"\n" + did.encode() + b"\n" + b64(sig).encode() + b"\n" + payload
 
 
-def open_seal(
-    data: bytes,
-    members: Collection[str],
-    self_did: str,
-    now: float,
-    seen: SeenNonces,
-    humans: Collection[str] = (),
-) -> tuple[str, bytes, str]:
-    """``(sender did, body, human did)`` of an envelope from a member: signature, age, target and one-time nonce
-    (spent in ``seen``). The envelope must name ``self_did`` as its audience (an empty ``self_did`` skips that
-    check). A binding in front of the body must verify and name the sender; its human is returned (empty when there
-    is none). When ``humans`` is set, a binding from one of them is required. ``ValueError`` for anything else."""
+def read_seal(data: bytes, self_did: str, now: float, seen: SeenNonces) -> tuple[str, bytes, str, str]:
+    """``(sender did, body, human did, nonce)`` of an envelope: signature, age, target, and a nonce not in ``seen``.
+    Nothing is written to ``seen``: the caller spends the nonce (``seen.spend``) once it accepted the sender. Any key
+    can seal; whether the sender may call is for a policy. The envelope must name ``self_did``
+    as its audience (an empty ``self_did`` skips that check). A binding in front of the body must verify and name
+    the sender; its human is returned (empty when there is none). ``ValueError`` for anything else."""
     head = data.split(b"\n", 3)
     if len(head) != 4 or head[0] != PROOF_MAGIC or len(head[3]) > PROOF_MAX:
         raise ValueError("not a DID proof")
     try:
         did = head[1].decode()
-        if did not in members:
-            raise ValueError("sender is not a member")
         try:
             public_key_of(did).verify(unb64(head[2].decode()), PROOF_MAGIC + b"\0" + head[1] + b"\0" + head[3])
         except (InvalidSignature, binascii.Error):
@@ -237,8 +238,13 @@ def open_seal(
         if bound.agent != did:
             raise ValueError("binding is for another agent")
         human = bound.human
-    if humans and human not in humans:
-        raise ValueError("human is not admitted" if human else "agent binding required")
+    seen.check(did, jti, now)
+    return did, body, human, jti
+
+
+def open_seal(data: bytes, self_did: str, now: float, seen: SeenNonces) -> tuple[str, bytes, str]:
+    """:func:`read_seal`, then the nonce is spent in ``seen``: ``(sender did, body, human did)``."""
+    did, body, human, jti = read_seal(data, self_did, now, seen)
     seen.spend(did, jti, now)
     return did, body, human
 
@@ -252,13 +258,12 @@ DST_DID_FIELD = "a2a-dst-did"
 class AgentBridge(DidKey, SlimIdentity):
     """``did-key`` plus the agentbridge conventions: an envelope on every message, an optional human binding.
 
-    ``require_seal`` (default: on when ``seal_to`` or ``humans`` is set) refuses a message that is not a sealed
+    ``require_seal`` (default: on when ``seal_to`` is set) refuses a message that is not a sealed
     envelope. Without it a plain bearer token is accepted too, and a bearer is not bound to the message body.
     """
 
     scheme: ClassVar[str] = "agentbridge"
     RETURNS_PAYLOAD: ClassVar[bool] = True
-    DID_LISTS: ClassVar[tuple[str, ...]] = ("members", "humans")
     PARAMS_SCHEMA: ClassVar[Mapping[str, Any]] = {
         **DidKey.PARAMS_SCHEMA,
         "properties": {
@@ -266,7 +271,6 @@ class AgentBridge(DidKey, SlimIdentity):
             "binding": {"x-secret": True},
             "human_key": {"x-secret": True},
             "human_key_passphrase": {"x-secret": True},
-            "humans": {"type": "array", "items": {"type": "string", "maxLength": 128}, "maxItems": 256},
             "seal_to": {"type": "string", "minLength": 1, "maxLength": 128},
             "require_seal": {"type": "boolean"},
         },
@@ -275,21 +279,18 @@ class AgentBridge(DidKey, SlimIdentity):
     def __init__(
         self,
         key: Any,
-        members: Sequence[str],
         audience: str,
         ttl: float,
         binding: Any = None,
         human_key: Any = None,
         passphrase: Any = None,
-        humans: Sequence[str] = (),
         seal_to: str = "",
         require_seal: bool | None = None,
     ) -> None:
-        super().__init__(key, members, audience, ttl)
+        super().__init__(key, audience, ttl)
         self._binding_ref, self._human_ref, self._passphrase_ref = binding, human_key, passphrase
-        self._humans = frozenset(humans)
         self._seal_to = seal_to
-        self._require_seal = bool(seal_to or humans) if require_seal is None else require_seal
+        self._require_seal = bool(seal_to) if require_seal is None else require_seal
         self._seen = SeenNonces()
 
     @classmethod
@@ -298,13 +299,12 @@ class AgentBridge(DidKey, SlimIdentity):
             "binding": params.get("binding"),
             "human_key": params.get("human_key"),
             "passphrase": params.get("human_key_passphrase"),
-            "humans": list(params.get("humans", [])),
             "seal_to": str(params.get("seal_to", "")),
             "require_seal": params.get("require_seal"),
         }
 
     def __repr__(self) -> str:
-        return f"AgentBridge(members={len(self._members)})"
+        return "AgentBridge()"
 
     async def present(self, req: PresentRequest) -> Evidence:
         if self._seal_to and req.get("phase") != "sign":
@@ -323,13 +323,23 @@ class AgentBridge(DidKey, SlimIdentity):
     async def verify(self, inbound: Inbound) -> Verified:
         text = inbound.get("payload")
         if isinstance(text, str) and len(text) <= PROOF_MAX and looks_like_proof(text.encode()):
+            now = inbound_now(inbound)
             try:
-                did, body, human = self.open_seal(text.encode(), inbound_now(inbound))
+                did, body, human, jti = read_seal(text.encode(), did_of(self._private()), now, self._seen)
             except ValueError:
                 raise IdentityError("refused", "bad_seal") from None
-            # a binding names a human only for a verifier that lists the humans it trusts
-            claims = {"did": did, "human": human} if human and self._humans else {"did": did}
-            return Verified(subject=did, claims=claims, source="signature", payload=body.decode(errors="replace"))
+
+            def commit() -> None:  # the host calls it once the policy accepted the sender: a refused key stores nothing
+                try:
+                    self._seen.spend(did, jti, now)
+                except ValueError:
+                    raise IdentityError("refused", "bad_seal") from None
+
+            # a verified binding names a human; whether that human is trusted is for a policy (``humans``)
+            claims = {"did": did, "human": human} if human else {"did": did}
+            return Verified(
+                subject=did, claims=claims, source="signature", payload=body.decode(errors="replace"), commit=commit
+            )
         if self._require_seal:
             raise IdentityError("refused", "seal_required")
         return await super().verify(inbound)
@@ -359,17 +369,20 @@ class AgentBridge(DidKey, SlimIdentity):
         return seal(key, audience, body, now, binding=self._binding(key, now))
 
     def open_seal(self, data: bytes, now: float) -> tuple[str, bytes, str]:
-        """``(sender did, body, human did)`` of a sealed message from a member, refused when forged, stale,
-        addressed to another agent, seen before, or (with ``humans``) not bound to a listed human. The human is
-        empty when the message has no binding, and it is only a claim of the sender unless ``humans`` lists the
-        humans trusted."""
+        """``(sender did, body, human did)`` of a sealed message, refused when forged, stale, addressed to another
+        agent or seen before. The human is empty when the message has no binding; a binding says that the holder of
+        that human key vouches for the sender, and a policy decides whether that human is trusted."""
         key = self._private()
-        return open_seal(data, self._members, did_of(key), now, self._seen, self._humans)
+        return open_seal(data, did_of(key), now, self._seen)
 
-    def slim_identity(self) -> tuple[Any, Any]:
+    def slim_identity(self, admit: Callable[[str], bool] | None = None) -> tuple[Any, Any]:
         """A fresh ``(IdentityProvider, IdentityVerifier)`` of slim-bindings for one SLIM app: it proves this key's
-        did to its peers and admits the members and itself (MLS verifies the app's own token too)."""
+        did to its peers and admits the dids ``admit`` accepts, and itself (MLS verifies the app's own token too).
+        Without ``admit`` there is nobody to admit and the scheme refuses (``refused:no_policy``)."""
+        if admit is None:
+            raise IdentityError("refused", "no_policy")
         key = self._private()
+        own = did_of(key)
         from library_ioa.plugins.identity.agentbridge_slim import DidProvider, DidVerifier
 
-        return DidProvider(key), DidVerifier(self._members | {did_of(key)})
+        return DidProvider(key), DidVerifier(lambda did: did == own or admit(did))

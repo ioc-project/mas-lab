@@ -116,15 +116,24 @@ def check(
     names a record the agent holds, and a scheme that has ``describe`` when it reads facts. ``require_gate`` makes a
     holder with no identity gate a problem; without it, a warning.
     """
+    from mas.ctl.infra.authorization import policy_problems
+
+    policy_issues = policy_problems(resolved.authorizations) if resolved.authorizations else []
     if not any(True for _ in iter_uses(resolved)):
         declared = sorted(resolved.identities or {})
         warnings = [f"record {rid!r} is declared but no identity layer uses it" for rid in declared]
-        return {"ok": True, "problems": [], "warnings": warnings, "records": declared, "agents": {}}
+        return {
+            "ok": not policy_issues,
+            "problems": policy_issues,
+            "warnings": warnings,
+            "records": declared,
+            "agents": {},
+        }
     from mas.library.standard.lib.identity.requirements import GateConfigError, parse_requirements
     from mas.library.standard.plugins.identity.gate import EVENT_MODES
     from mas.library.standard.plugins.identity.layer import lookup_scheme
 
-    problems: list[str] = []
+    problems: list[str] = list(policy_issues)
     warnings: list[str] = []
     out_agents: dict[str, Any] = {}
     checked: set[str] = set()
@@ -211,7 +220,14 @@ def listing(resolved: ResolvedInfra, agent_ids: list[str]) -> dict[str, Any]:
             secret_names[record] = (
                 sorted(secret_params(cls.PARAMS_SCHEMA) & set(row.get("params") or {})) if cls else []
             )
+    from mas.ctl.infra.authorization import policy_uses
+
+    policy_users = policy_uses(resolved)
     return {
+        "policies": [
+            {"id": pid, "provider": row.get("provider", ""), "used_by": policy_users.get(pid, [])}
+            for pid, row in (resolved.authorizations or {}).items()
+        ],
         "agents": {agent: sorted(records) for agent, records in sorted(by_agent.items())},
         "identities": [
             {

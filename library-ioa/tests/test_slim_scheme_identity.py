@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""SLIM ``auth_mode: scheme`` with ``did-key``, on a real local node: members talk, a stranger is refused."""
+"""SLIM ``auth_mode: scheme`` with ``agentbridge``: who may connect is the policy's, on a real local node too."""
 
 from __future__ import annotations
 
@@ -43,14 +43,31 @@ def _service(**params: object) -> SlimService:
     return SlimService(**{"url": URL, "identity": "acme/lab/x", "auth_mode": "scheme", **params})  # type: ignore[arg-type]
 
 
-def _did_key(name: str, members: Sequence[str] = ()) -> dict[str, object]:
-    return {"scheme": "agentbridge", "scheme_params": {"key": SecretRef(name=name), "members": list(members)}}
+def _policy(provider: str = "static", **params: object) -> dict[str, object]:
+    """The ``authorize`` the host gives a layer for ``authorize: p`` (see the ``Authorization`` infra kind)."""
+    return {"policy": "p", "policies": {"p": {"provider": provider, "params": params}}}
+
+
+def _did_key(name: str, allow: Sequence[str] = (), authorize: dict[str, object] | None = None) -> dict[str, object]:
+    return {
+        "scheme": "agentbridge",
+        "scheme_params": {"key": SecretRef(name=name)},
+        "authorize": authorize if authorize is not None else _policy(allow=list(allow)),
+    }
 
 
 def test_the_scheme_gives_the_identity_and_there_is_no_shared_secret_with_it() -> None:
     assert _service(**_did_key("k", [DID["b"]])).scheme is not None
     with pytest.raises(AgentCommError, match="not secret"):
         _service(secret="s" * 40, **_did_key("k"))
+    with pytest.raises(AgentCommError, match="authorize needs auth_mode scheme"):
+        SlimService(url=URL, identity="acme/lab/x", secret="s" * 40, authorize=_policy(allow=[]))
+    with pytest.raises(AgentCommError, match="authorize policy table cannot be built") as err:
+        _service(**{**_did_key("k"), "authorize": {"policy": "p", "policies": {}}})
+    assert "policy 'p' is not declared" in str(err.value.__cause__)
+    with pytest.raises(AgentCommError, match="cannot be built") as err:
+        _service(**{**_did_key("k"), "authorize": _policy("nope")})
+    assert "not an installed authorizer" in str(err.value.__cause__)
     with pytest.raises(AgentCommError, match="unknown identity scheme"):
         _service(scheme="nope")
     with pytest.raises(AgentCommError, match="cannot be built"):
@@ -91,7 +108,7 @@ def _old_bindings(monkeypatch: pytest.MonkeyPatch, **names: object) -> None:
 
 
 class _Scheme(SlimIdentity):
-    def slim_identity(self) -> tuple[str, str]:
+    def slim_identity(self, admit: object = None) -> tuple[str, str]:
         return "provider", "verifier"
 
 
@@ -123,10 +140,63 @@ def test_a_scheme_whose_package_is_missing_is_not_called_unknown(monkeypatch: py
 
 def test_a_scheme_that_cannot_be_built_or_sign_says_its_code_and_reason() -> None:
     with pytest.raises(AgentCommError, match="invalid:params") as built:
-        _service(**{**_did_key("k"), "scheme_params": {"key": SecretRef(name="k"), "members": "not a list"}})
+        _service(**{**_did_key("k"), "scheme_params": {"key": SecretRef(name="k"), "ttl": "not a number"}})
     assert isinstance(built.value.__cause__, IdentityError)
-    with pytest.raises(AgentCommError, match="invalid:member"):
-        _service(**{**_did_key("k"), "scheme_params": {"key": SecretRef(name="k"), "members": ["did:web:x"]}})
+    with pytest.raises(AgentCommError, match="invalid:params"):  # the list of members moved to the policy
+        _service(**{**_did_key("k"), "scheme_params": {"key": SecretRef(name="k"), "members": [DID["b"]]}})
+
+
+def test_the_link_admits_what_its_policy_lists_and_everyone_when_it_cannot_list() -> None:
+    admit = _service(**_did_key("k", [DID["b"]])).admit()
+    assert admit is not None and admit(DID["b"]) and not admit(DID["c"])
+    humans = _service(**_did_key("k", authorize=_policy(humans=[DID["d"]]))).admit()
+    assert humans is not None and humans(DID["c"])  # not a list of subjects: the message-level check decides
+    assert SlimService(url=URL, identity="acme/lab/x", secret="s" * 40).admit() is None
+
+
+def test_the_connect_set_follows_a_team_source_and_fails_closed_when_it_fails() -> None:
+    team = {"people": [DID["b"]]}
+
+    def source(name: str) -> list[str]:
+        if name == "down":
+            raise OSError(DID["b"])
+        return team[name]
+
+    policy = _policy("team", team="people", source="chat")
+    admit = _service(**_did_key("k", authorize=policy), services={"chat": source}).admit()
+    assert admit is not None and admit(DID["b"]) and not admit(DID["c"])
+    team["people"].append(DID["c"])
+    assert admit(DID["c"])  # read at every check, not once at the start
+    down = _policy("team", team="down", source="chat")
+    gone = _service(**_did_key("k", authorize=down), services={"chat": source}).admit()
+    assert gone is not None and not gone(DID["b"])
+
+
+def test_a_start_without_a_policy_is_refused_by_a_scheme_that_admits_any_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    _old_bindings(monkeypatch, IdentityProvider=object)
+    with bound_secrets({"k": _pem(KEYS["a"])}):
+        service = _service(scheme="agentbridge", scheme_params={"key": SecretRef(name="k")})
+        with pytest.raises(AgentCommError, match="gives no identity .refused:no_policy"):
+            service.start()
+    assert _SHARED_LOOP._refs == 0
+
+
+def test_the_verifier_of_an_app_admits_the_connect_set_and_the_apps_own_did() -> None:
+    sb = pytest.importorskip("slim_bindings")
+    if not hasattr(sb, "IdentityProvider"):
+        pytest.skip("the did-key SLIM identity needs slim-bindings 3.5 or later (custom identity provider)")
+    from library_ioa.plugins.identity.agentbridge_slim import DidProvider
+
+    with bound_secrets({"k": _pem(KEYS["a"])}):
+        service = _service(**_did_key("k", [DID["b"]]))
+        _, verifier = service.scheme.slim_identity(service.admit())
+    for name, admitted in (("a", True), ("b", True), ("c", False)):
+        token = DidProvider(KEYS[name]).get_token()
+        if admitted:
+            verifier.verify(token)
+        else:
+            with pytest.raises(sb.IdentityCallbackError.Failed, match="not_admitted"):
+                verifier.verify(token)
 
 
 def test_a_start_that_cannot_sign_says_why_and_keeps_the_cause(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -172,7 +242,7 @@ async def test_the_secret_of_an_app_is_revealed_off_the_loop() -> None:
     service.reveal_secret = lambda: where.append(threading.get_ident()) or "s" * 40  # type: ignore[method-assign]
     await service.create_app(None, _Node(), "n")
     scheme = _service(**_did_key("k"))
-    scheme.scheme = SimpleNamespace(slim_identity=lambda: where.append(threading.get_ident()) or ("p", "v"))
+    scheme.scheme = SimpleNamespace(slim_identity=lambda admit: where.append(threading.get_ident()) or ("p", "v"))
     await scheme.create_app(SimpleNamespace(Direction=SimpleNamespace(BIDIRECTIONAL=1)), _Node(), "n")
     assert len(where) == 2 and loop_thread not in where
 

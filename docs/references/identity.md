@@ -251,7 +251,7 @@ message text a scheme may wrap, the challenge `carry` keys); the contract names 
 
 The layer and the caller publish plain MAS Lab events, one small closed vocabulary, never a value: `identity.present`,
 `identity.handshake`, `identity.verify`, `identity.challenge` (`issued` or `answered`), `identity.revoke`, `identity.gate`
-(the gate's decision: `ok`, `denied` or `hold`) and `identity.startup` (a record whose secret is not set). A refusal
+(the gate's decision: `ok`, `denied` or `hold`) and `identity.authorize` (the policy's decision after a verify, see [Authorization](authorization.md)) and `identity.startup` (a record whose secret is not set). A refusal
 is an event of the kind that was refused with `outcome: denied` and a `code`. Fields: `actor`, `record`, `identity`,
 `scheme`, `protocol`, `host` (host and port only), `operation`, `call` (the kernel's correlation id of the tool call in
 flight), `phase`, `direction`, `outcome`, `code`, `latency_ms` and a grant summary. No subject, session, nonce, header,
@@ -360,7 +360,7 @@ it at run time would need new plumbing in the layer.
 - Multi-round exchanges over plain HTTP: a handshake needs a `Channel`, which MCP and A2A sessions give.
 - Revocation the issuer pushes without the wallet being asked anything: a wallet that learns of it reports `revoked` from its
   next call, or the host calls `Caller.notify_revoked`.
-- A policy language. `describe` returns opaque facts; a policy reads them with a vocabulary of its own.
+- A policy language. `describe` returns opaque facts; a policy reads them with a vocabulary of its own. Who may call is a separate `Authorization` row: see [Authorization](authorization.md). A scheme that keeps one-time state (a seen-nonce cache) returns `Verified.commit`; the layer calls it once, after the policy allowed the caller, so a refused caller writes nothing. A scheme that admits any holder of a valid key sets `Verifier.ADMITS_ANY_HOLDER`, and the identity layer refuses to serve it without a policy.
 
 ## Examples
 
