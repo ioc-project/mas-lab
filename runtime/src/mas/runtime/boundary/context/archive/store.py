@@ -26,6 +26,8 @@ from mas.runtime.boundary.context.archive.coverage import (
     view_id,
 )
 from mas.runtime.boundary.context.archive.persist import (
+    ON_OVERFLOW,
+    ArchiveFull,
     load_chunk_payload,
     persist_chunk,
     persist_store,
@@ -49,6 +51,11 @@ class ConversationChunkStore:
     summary_chunk_id: str = ""
     persist_dir: str = ""
     memory_watermark_bytes: int = ARCHIVE_MEMORY_WATERMARK_BYTES
+    max_bytes: int | None = None
+    on_overflow: str = "trim"
+    # What the cap decided, for the observer to drain: one event per chunk it refused to write.
+    limit_events: list[dict[str, Any]] = field(default_factory=list, repr=False)
+    _refused: set[str] = field(default_factory=set, repr=False)
 
     def covering_ids(self) -> list[str]:
         ids = list(self.order)
@@ -68,7 +75,17 @@ class ConversationChunkStore:
         *,
         persist_dir: str | None = None,
         memory_watermark_bytes: int | None = None,
+        max_bytes: int | None = None,
+        on_overflow: str | None = None,
     ) -> None:
+        if on_overflow is not None:
+            if on_overflow not in ON_OVERFLOW:
+                raise ValueError(f"mas_ctl.archive.on_overflow must be one of {ON_OVERFLOW}, not {on_overflow!r}")
+            self.on_overflow = on_overflow
+        if max_bytes is not None:
+            if isinstance(max_bytes, bool) or int(max_bytes) < 1:
+                raise ValueError(f"mas_ctl.archive.max_bytes must be an integer >= 1, not {max_bytes!r}")
+            self.max_bytes = int(max_bytes)
         if persist_dir:
             self.persist_dir = str(persist_dir)
             self.persist_all()
@@ -79,12 +96,12 @@ class ConversationChunkStore:
     def persist_all(self) -> None:
         if not self.persist_dir:
             return
-        persist_store(self, Path(self.persist_dir))
+        persist_store(self, Path(self.persist_dir), max_bytes=self.max_bytes, on_refuse=self._refuse)
 
     def _persist(self, chunk: Chunk) -> None:
         if not self.persist_dir:
             return
-        persist_chunk(chunk, Path(self.persist_dir))
+        persist_chunk(chunk, Path(self.persist_dir), max_bytes=self.max_bytes, on_refuse=self._refuse)
 
     def maybe_spill(self) -> None:
         if not self.persist_dir:
@@ -93,7 +110,35 @@ class ConversationChunkStore:
             self,
             Path(self.persist_dir),
             watermark=self.memory_watermark_bytes,
+            max_bytes=self.max_bytes,
+            on_refuse=self._refuse,
         )
+
+    def _refuse(self, chunk_id: str, bytes_on_disk: int, chunk_bytes: int) -> None:
+        """The cap refused a chunk: raise in ``error`` mode, else record one event for it."""
+        if self.on_overflow == "error":
+            raise ArchiveFull(
+                f"archive cap mas_ctl.archive.max_bytes={self.max_bytes}: chunk {chunk_id} ({chunk_bytes} bytes) "
+                f"would take the {bytes_on_disk} bytes on disk past it"
+            )
+        if chunk_id in self._refused:
+            return
+        self._refused.add(chunk_id)
+        self.limit_events.append(
+            {
+                "limit": "archive_max_bytes",
+                "limit_value": self.max_bytes,
+                "bytes_on_disk": bytes_on_disk,
+                "chunk_bytes": chunk_bytes,
+                "chunk_id": chunk_id,
+                "action": "kept_in_memory",
+            }
+        )
+
+    def pop_limit_events(self) -> list[dict[str, Any]]:
+        """The limit decisions since the last call (each is emitted once)."""
+        events, self.limit_events = self.limit_events, []
+        return events
 
     def _messages_of(self, chunk: MessageChunk) -> list[dict[str, Any]]:
         if chunk.messages:
@@ -228,6 +273,8 @@ class ConversationChunkStore:
             "chunks": chunks,
             "persist_dir": self.persist_dir,
             "memory_watermark_bytes": self.memory_watermark_bytes,
+            "max_bytes": self.max_bytes,
+            "on_overflow": self.on_overflow,
             "view_id": self.view_id,
         }
 
@@ -251,6 +298,8 @@ class ConversationChunkStore:
             order=[str(x) for x in data.get("order") or []],
             persist_dir=str(data.get("persist_dir") or ""),
             memory_watermark_bytes=int(data.get("memory_watermark_bytes") or ARCHIVE_MEMORY_WATERMARK_BYTES),
+            max_bytes=int(data["max_bytes"]) if data.get("max_bytes") else None,
+            on_overflow=str(data.get("on_overflow") or "trim"),
         )
         for cid, raw in (data.get("chunks") or {}).items():
             store.chunks[str(cid)] = chunk_from_dict(raw)

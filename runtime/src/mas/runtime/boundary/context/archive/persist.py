@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -51,15 +52,40 @@ def _hot_message_ids(store: Any) -> set[str]:
     if callable(ids):
         return set(ids())
     covering = list(getattr(store, "order", ()))
-    return {
-        cid
-        for cid in covering
-        if isinstance(store.chunks.get(cid), MessageChunk)
-    }
+    return {cid for cid in covering if isinstance(store.chunks.get(cid), MessageChunk)}
 
 
-def persist_chunk(chunk: Any, directory: Path) -> bool:
-    """Write one chunk document. Returns False when the directory cannot be used."""
+def directory_bytes(directory: Path) -> int:
+    """Bytes the chunk documents of ``directory`` take on disk (0 when it does not exist)."""
+    try:
+        return sum(p.stat().st_size for p in directory.glob("*.json") if p.is_file())
+    except OSError:
+        return 0
+
+
+_CAP_WARNED: set[str] = set()
+
+ON_OVERFLOW = ("trim", "error")
+
+
+class ArchiveFull(Exception):
+    """A chunk would take the archive past ``mas_ctl.archive.max_bytes`` and ``on_overflow`` is ``error``."""
+
+
+def persist_chunk(
+    chunk: Any,
+    directory: Path,
+    *,
+    max_bytes: int | None = None,
+    on_refuse: Callable[[str, int, int], None] | None = None,
+) -> bool:
+    """Write one chunk document. Returns False when the directory cannot be used.
+
+    ``max_bytes`` caps the archive directory (``mas_ctl.archive.max_bytes``); ``None`` is no cap. A chunk
+    that would take the directory past it is not written (False), so the caller keeps it in RAM; chunks
+    already on disk stay, and the first refusal in a directory logs one warning. Every refusal calls
+    ``on_refuse(chunk_id, bytes_on_disk, chunk_bytes)`` (it may raise :class:`ArchiveFull`).
+    """
     try:
         directory.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
@@ -70,22 +96,41 @@ def persist_chunk(chunk: Any, directory: Path) -> bool:
         return False
     if isinstance(chunk, MessageChunk) and not chunk.messages and chunk.spilled and path.exists():
         return True
+    text = json.dumps(chunk.to_dict(), ensure_ascii=False, default=str)
+    if max_bytes is not None:
+        old = path.stat().st_size if path.exists() else 0
+        on_disk = directory_bytes(directory) - old
+        size = len(text.encode("utf-8"))
+        if on_disk + size > max_bytes:
+            if on_refuse is not None:
+                on_refuse(str(chunk.chunk_id), on_disk, size)
+            if str(directory) not in _CAP_WARNED:
+                _CAP_WARNED.add(str(directory))
+                _log.warning(
+                    "archive %s reached mas_ctl.archive.max_bytes=%s: later chunks are kept in memory only",
+                    directory,
+                    max_bytes,
+                )
+            return False
     try:
-        path.write_text(
-            json.dumps(chunk.to_dict(), ensure_ascii=False, default=str),
-            encoding="utf-8",
-        )
+        path.write_text(text, encoding="utf-8")
     except OSError as exc:
         _log.warning("archive persist skipped for %s: %s", chunk.chunk_id, exc)
         return False
     return True
 
 
-def persist_store(store: Any, directory: Path) -> int:
+def persist_store(
+    store: Any,
+    directory: Path,
+    *,
+    max_bytes: int | None = None,
+    on_refuse: Callable[[str, int, int], None] | None = None,
+) -> int:
     """Write every in-memory chunk. Returns the number of successful writes."""
     written = 0
     for chunk in store.chunks.values():
-        if persist_chunk(chunk, directory):
+        if persist_chunk(chunk, directory, max_bytes=max_bytes, on_refuse=on_refuse):
             written += 1
     return written
 
@@ -95,6 +140,8 @@ def spill_cold_payloads(
     directory: Path,
     *,
     watermark: int = DEFAULT_MEMORY_WATERMARK_BYTES,
+    max_bytes: int | None = None,
+    on_refuse: Callable[[str, int, int], None] | None = None,
 ) -> int:
     """Drop folded message payloads from RAM until under ``watermark``.
 
@@ -123,7 +170,7 @@ def spill_cold_payloads(
         if not chunk.messages:
             continue
         nbytes = chunk_payload_bytes(chunk)
-        if not persist_chunk(chunk, directory):
+        if not persist_chunk(chunk, directory, max_bytes=max_bytes, on_refuse=on_refuse):
             continue
         chunk.messages = []
         chunk.spilled = True

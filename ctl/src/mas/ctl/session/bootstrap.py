@@ -572,6 +572,18 @@ def _bind_archive_artefact(ctx: AutoCtxAssembler, options: InstantiationOptions)
         if isinstance(archive_cfg, dict) and archive_cfg.get("memory_watermark_bytes") is not None:
             watermark = int(archive_cfg["memory_watermark_bytes"])
     ctx.archive_dir = resolve_archive_dir(options)
+    if ws is not None:
+        archive_cfg = ws.mas_ctl.get("archive")
+        cap = archive_cfg.get("max_bytes") if isinstance(archive_cfg, dict) else None
+        if cap is not None:
+            ctx.archive_max_bytes = cap
+        on_overflow = archive_cfg.get("on_overflow") if isinstance(archive_cfg, dict) else None
+        if on_overflow is not None:
+            if on_overflow not in ("trim", "error"):
+                raise ValueError(
+                    f"config.yaml mas_ctl.archive.on_overflow must be 'trim' or 'error', not {on_overflow!r}"
+                )
+            ctx.archive_on_overflow = on_overflow
     if watermark is not None:
         ctx.archive_watermark_bytes = watermark
     if policy_needs_deep_fallback(ctx):

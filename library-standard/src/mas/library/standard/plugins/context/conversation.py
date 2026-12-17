@@ -27,6 +27,7 @@ from typing import Any, Callable
 
 from mas.library.standard.lib.context.payload import split_user_turns
 from mas.library.standard.lib.context.pinned_history import split_pinned_prefix
+from mas.library.standard.plugins.context.summarizer import DropSummarizer, SummaryLimitError, SummaryUnavailable
 from mas.runtime.aio import settle
 from mas.runtime.contracts.context_manager_contract import ContextManagerContract
 from mas.runtime.spec.defaults import DEFAULT_HYSTERESIS_RATIO, DEFAULT_KEEP_TURNS
@@ -145,11 +146,37 @@ class SummarizingConversation(ContextManagerContract):
         self._summarize_fn = summarize_fn
         self._summarizer: Any | None = None
         self.last_compaction_metadata: dict[str, Any] | None = None
+        self._limit_events: list[dict[str, Any]] = []
         self._cached_summary: str | None = None
         self._cached_n_compressed: int = 0
         self._cached_prefix_fp: str | None = None
         self._cached_prefix_ids: tuple[int, int, int] | None = None
         self._cached_skills: list[dict[str, Any]] = []
+
+    def pop_limit_events(self) -> list[dict[str, Any]]:
+        """The decisions that dropped or kept turns since the last call: the manager's own and the summarizer's."""
+        events, self._limit_events = self._limit_events, []
+        pop = getattr(self._summarizer, "pop_limit_events", None)
+        return events + (list(pop()) if callable(pop) else [])
+
+    def _note_unsummarized(
+        self, action: str, reason: str, *, dropped: int, kept: int, model: Any, cause: BaseException | None = None
+    ) -> None:
+        """Record that older turns were not summarized; stop instead when the summarizer says ``on_overflow: error``."""
+        if getattr(self._summarizer, "on_overflow", "trim") == "error":
+            raise SummaryUnavailable(
+                f"no summary: {reason} (model {model or 'unknown'}); on_overflow is error"
+            ) from cause
+        self._limit_events.append(
+            {
+                "limit": "summary_unavailable",
+                "action": action,
+                "reason": reason,
+                "model": model,
+                "dropped_exchanges": dropped,
+                "kept_exchanges": kept,
+            }
+        )
 
     def bind_summarizer(self, summarizer: Any) -> None:
         """Attach a summarizer plugin, a ``summarize`` callable, or ``None`` (drop)."""
@@ -350,6 +377,9 @@ class SummarizingConversation(ContextManagerContract):
                 "threshold": high,
                 "model": model,
             }
+            self._note_unsummarized(
+                "drop", "no summarizer is bound", dropped=n_compressed, kept=len(verbatim), model=model
+            )
             _log.info(
                 "SummarizingConversation: dropped %d older turn(s) (no summarizer), "
                 "keeping last %d (estimated_tokens=%d threshold=%d)",
@@ -362,7 +392,17 @@ class SummarizingConversation(ContextManagerContract):
 
         try:
             summary_text = await settle(self._summarize_fn(to_compress_msgs))
+        except SummaryLimitError:
+            raise  # on_overflow: error asks for a stop, not a fallback
         except Exception as exc:
+            self._note_unsummarized(
+                "kept_verbatim",
+                f"the summary call failed: {exc}",
+                dropped=0,
+                kept=len(verbatim),
+                model=model,
+                cause=exc,
+            )
             _log.warning(
                 "SummarizingConversation: summarize_fn failed (%s); keeping last %d turn(s) verbatim",
                 exc,
@@ -381,6 +421,15 @@ class SummarizingConversation(ContextManagerContract):
                 "threshold": high,
                 "model": model,
             }
+            self._note_unsummarized(
+                "drop",
+                "the drop summarizer is configured, so older turns are not summarized"
+                if isinstance(self._summarizer, DropSummarizer)
+                else "the summarizer returned no text",
+                dropped=n_compressed,
+                kept=len(verbatim),
+                model=model,
+            )
             _log.info(
                 "SummarizingConversation: summarizer returned no text; dropped %d older turn(s), "
                 "keeping last %d (estimated_tokens=%d threshold=%d model=%s)",

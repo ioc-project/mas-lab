@@ -186,6 +186,79 @@ def _sys_stats(_s: object) -> None:
         resource_usage.usage = real
 
 
+def _store(directory: Path, max_bytes: int | None, *, on_overflow: str | None = None) -> Any:
+    from mas.runtime.boundary.context.archive.store import ConversationChunkStore
+
+    store = ConversationChunkStore()
+    store.configure(persist_dir=str(directory), max_bytes=max_bytes, on_overflow=on_overflow)
+    return store
+
+
+def _turns(store: Any, n: int) -> list[str]:
+    return [store.append_turn([{"role": "user", "content": f"turn {i} " + "x" * 200}]) for i in range(n)]
+
+
+def _disk(directory: Path) -> int:
+    return sum(p.stat().st_size for p in directory.glob("*.json"))
+
+
+@invariant(
+    "KL-07",
+    "The on-disk conversation archive stops at mas_ctl.archive.max_bytes: the folder never holds more than the cap, "
+    "the chunks written before it stay, a chunk that does not fit is kept in memory and still readable, each one "
+    "refused leaves one event (limit, cap, sizes), and the run goes on; with on_overflow=error it raises instead.",
+)
+def _archive_cap(_s: object) -> None:
+    cap, n = 3000, 40
+    with tempfile.TemporaryDirectory(prefix="mas-kit-archive-") as tmp:
+        directory = Path(tmp) / "archive"
+        store = _store(directory, cap)
+        ids = _turns(store, n)
+        assert _disk(directory) <= cap, f"the archive holds {_disk(directory)} bytes under a cap of {cap}"
+        written = {p.stem for p in directory.glob("*.json")}
+        assert 0 < len(written) < n, f"{len(written)} of {n} chunks were written under the cap"
+        assert written == set(ids[: len(written)]), "the chunks kept on disk are not the first ones"
+        for cid in ids:
+            assert store._messages_of(store.chunks[cid]), "a chunk past the cap was lost instead of kept in memory"
+        assert not any(store.chunks[cid].spilled for cid in ids if cid not in written), (
+            "a chunk that is not on disk was dropped from memory"
+        )
+        refused = [cid for cid in ids if cid not in written]
+        events = store.pop_limit_events()
+        assert {e.get("chunk_id") for e in events} == set(refused), (
+            f"{len(refused)} chunks were refused by the cap and {len(events)} events say so"
+        )
+        for event in events:
+            assert event.get("limit") == "archive_max_bytes" and event.get("limit_value") == cap, event
+            assert event.get("action") == "kept_in_memory", event
+        assert not store.pop_limit_events(), "an archive limit event was reported twice"
+        strict = _store(Path(tmp) / "strict", cap, on_overflow="error")
+        try:
+            _turns(strict, n)
+        except Exception as exc:
+            assert str(cap) in str(exc), f"the archive error does not name the cap: {exc}"
+        else:
+            raise AssertionError("on_overflow=error kept a refused chunk in memory instead of raising")
+
+
+@invariant(
+    "KL-08",
+    "With no archive cap, every chunk is written; a cap that is not a whole number of bytes of at least 1, or an "
+    "on_overflow that is neither trim nor error, is refused.",
+)
+def _archive_no_cap(_s: object) -> None:
+    with tempfile.TemporaryDirectory(prefix="mas-kit-archive-") as tmp:
+        directory = Path(tmp) / "archive"
+        store = _store(directory, None)
+        ids = _turns(store, 40)
+        assert {p.stem for p in directory.glob("*.json")} == set(ids), "an archive with no cap lost chunks"
+        for bad in (0, -1, True):
+            with pytest.raises(ValueError):
+                _store(Path(tmp) / "bad", bad)
+        with pytest.raises(ValueError):
+            _store(Path(tmp) / "bad-mode", 1000, on_overflow="ignore")
+
+
 def run_invariants(subject: object = None, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
     return run_all(INVARIANTS, subject, only)
 

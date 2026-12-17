@@ -34,7 +34,10 @@ def configure_archive_store(store: Any, ctx: Any, manifest: dict | None = None) 
         return
     path = getattr(ctx, "archive_dir", None) or ""
     watermark = getattr(ctx, "archive_watermark_bytes", None)
+    max_bytes = getattr(ctx, "archive_max_bytes", None)
     configure(
         persist_dir=str(path) if path else None,
         memory_watermark_bytes=int(watermark) if watermark is not None else None,
+        max_bytes=max_bytes,
+        on_overflow=getattr(ctx, "archive_on_overflow", None),
     )

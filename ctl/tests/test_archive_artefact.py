@@ -70,3 +70,35 @@ def test_explicit_archive_dir_honors_enabled_false(tmp_path: Path) -> None:
     )
     options = InstantiationOptions(workspace=ws, app_root=tmp_path)
     assert resolve_archive_dir(options) == ""
+
+
+def test_archive_max_bytes_reaches_the_context(tmp_path: Path) -> None:
+    from mas.ctl.session.bootstrap import _bind_archive_artefact
+    from mas.runtime.driver.mocks import AutoCtxAssembler
+
+    ws = WorkspaceConfig({"mas_ctl": {"archive": {"enabled": True, "max_bytes": 5000}}})
+    options = InstantiationOptions(workspace=ws, events_file=str(tmp_path / "traces" / "events.jsonl"))
+    ctx = AutoCtxAssembler()
+    _bind_archive_artefact(ctx, options)
+    assert ctx.archive_max_bytes == 5000
+    ctx = AutoCtxAssembler()
+    _bind_archive_artefact(ctx, InstantiationOptions(workspace=WorkspaceConfig({})))
+    assert ctx.archive_max_bytes is None
+
+
+def test_archive_on_overflow_reaches_the_context(tmp_path: Path) -> None:
+    import pytest
+    from mas.ctl.session.bootstrap import _bind_archive_artefact
+    from mas.runtime.driver.mocks import AutoCtxAssembler
+
+    events = str(tmp_path / "traces" / "events.jsonl")
+    ws = WorkspaceConfig({"mas_ctl": {"archive": {"enabled": True, "max_bytes": 5000, "on_overflow": "error"}}})
+    ctx = AutoCtxAssembler()
+    _bind_archive_artefact(ctx, InstantiationOptions(workspace=ws, events_file=events))
+    assert ctx.archive_on_overflow == "error"
+    ctx = AutoCtxAssembler()
+    _bind_archive_artefact(ctx, InstantiationOptions(workspace=WorkspaceConfig({})))
+    assert ctx.archive_on_overflow == "trim"
+    bad = WorkspaceConfig({"mas_ctl": {"archive": {"enabled": True, "on_overflow": "ignore"}}})
+    with pytest.raises(ValueError, match="on_overflow"):
+        _bind_archive_artefact(AutoCtxAssembler(), InstantiationOptions(workspace=bad, events_file=events))

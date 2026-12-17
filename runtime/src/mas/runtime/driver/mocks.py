@@ -37,6 +37,8 @@ class AutoCtxAssembler(PluginState):
     working_memory: WorkingMemoryStore = field(default_factory=WorkingMemoryStore)
     archive_dir: str = ""
     archive_watermark_bytes: int | None = None
+    archive_max_bytes: int | None = None
+    archive_on_overflow: str = "trim"
     checkpoint_portability: str = "self_contained"
     manifest: dict[str, Any] | None = None
     pattern_plugin_id: str = "react@v1"

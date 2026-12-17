@@ -160,7 +160,79 @@ def verdict(cls: type, inv_id: str) -> str:
     return row[2]
 
 
+from mas.library.standard.plugins.context.summarizer import LlmSummarizer  # noqa: E402
+
+
+class BudgetIgnored(LlmSummarizer):
+    def __init__(self, model=None, instructions=None, max_input_tokens=None):
+        super().__init__(model, instructions, None if max_input_tokens is None else max_input_tokens)
+        self.max_input_tokens = None
+
+
+class KeepsOldest(LlmSummarizer):
+    """Cuts from the wrong end: the newest messages are the ones left out."""
+
+    async def summarize(self, messages):
+        if self.max_input_tokens is not None:
+            messages = messages[: max(1, self.max_input_tokens // 150)]
+        return await super().summarize(messages)
+
+
+class BudgetAnyValue(LlmSummarizer):
+    def __init__(self, model=None, instructions=None, max_input_tokens=None):
+        super().__init__(model, instructions)
+        self.max_input_tokens = max_input_tokens
+
+
+class NoRoomStillCalls(LlmSummarizer):
+    async def summarize(self, messages):
+        if self.max_input_tokens is not None and self.max_input_tokens < 20:
+            self.max_input_tokens = 1000
+        return await super().summarize(messages)
+
+
+class SilentTrim(LlmSummarizer):
+    """Trims, and says nothing."""
+
+    def pop_limit_events(self):
+        super().pop_limit_events()
+        return []
+
+
+class NoErrorMode(LlmSummarizer):
+    """Takes on_overflow and trims whatever it says."""
+
+    def __init__(self, model=None, instructions=None, max_input_tokens=None, on_overflow="trim"):
+        super().__init__(model, instructions, max_input_tokens, "trim")
+
+
+class SilentNoEngine(LlmSummarizer):
+    """Drops the history for want of an engine, and says nothing."""
+
+    def _unavailable(self, reason):
+        return None
+
+
+class NoEngineKeepsGoing(LlmSummarizer):
+    """Takes on_overflow=error and still drops the history when there is no engine."""
+
+    def _unavailable(self, reason):
+        self.on_overflow = "trim"
+        try:
+            return super()._unavailable(reason)
+        finally:
+            self.on_overflow = "error"
+
+
 MUTANTS = [
+    (SilentNoEngine, "SM-12"),
+    (NoEngineKeepsGoing, "SM-12"),
+    (SilentTrim, "SM-12"),
+    (NoErrorMode, "SM-12"),
+    (BudgetIgnored, "SM-12"),
+    (KeepsOldest, "SM-12"),
+    (BudgetAnyValue, "SM-12"),
+    (NoRoomStillCalls, "SM-12"),
     (Blank, "SM-01"),
     (Nested, "SM-01"),
     (Mutates, "SM-02"),
@@ -180,7 +252,10 @@ MUTANTS = [
 
 
 def test_good_is_correct() -> None:
-    assert {i: verdict(Good, i) for i in INVARIANTS} == dict.fromkeys(INVARIANTS, "ok")
+    got = {i: verdict(Good, i) for i in INVARIANTS}
+    assert got.pop("SM-12") == "skip"  # Good takes no token budget: nothing to check
+    assert got == dict.fromkeys(got, "ok")
+    assert verdict(LlmSummarizer, "SM-12") == "ok"
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")

@@ -11,6 +11,7 @@ from collections.abc import Callable
 
 import pytest
 from mas.runtime import resource_usage, trace_io
+from mas.runtime.boundary.context.archive import persist, store
 from mas.runtime.engine import tool_dispatch
 from mas.testkit.contracts.kernel_limits import INVARIANTS, KernelLimitsConformance, run_invariants
 
@@ -101,6 +102,57 @@ def _ignores_cap_for_zstd(real_flush):
     return flush
 
 
+def _archive_cap_ignored(real):
+    def persist_chunk(chunk, directory, *, max_bytes=None, **kw):
+        return real(chunk, directory, max_bytes=None, **kw)
+
+    return persist_chunk
+
+
+def _archive_default_cap(real):
+    def persist_chunk(chunk, directory, *, max_bytes=None, **kw):
+        return real(chunk, directory, max_bytes=max_bytes or 1500, **kw)
+
+    return persist_chunk
+
+
+def _archive_drops_what_does_not_fit(real):
+    """A chunk refused by the cap is dropped from memory as well: its text is lost."""
+
+    def persist_chunk(chunk, directory, *, max_bytes=None, **kw):
+        ok = real(chunk, directory, max_bytes=max_bytes, **kw)
+        if not ok and getattr(chunk, "messages", None):
+            chunk.messages = []
+        return ok
+
+    return persist_chunk
+
+
+def _refuses_silently(self, chunk_id, bytes_on_disk, chunk_bytes):
+    """A refused chunk leaves no event and never raises."""
+
+
+def _refuses_and_never_raises(self, chunk_id, bytes_on_disk, chunk_bytes):
+    """A refused chunk leaves its event, but on_overflow=error is not honoured."""
+    if chunk_id not in self._refused:
+        self._refused.add(chunk_id)
+        self.limit_events.append(
+            {
+                "limit": "archive_max_bytes",
+                "limit_value": self.max_bytes,
+                "bytes_on_disk": bytes_on_disk,
+                "chunk_bytes": chunk_bytes,
+                "chunk_id": chunk_id,
+                "action": "kept_in_memory",
+            }
+        )
+
+
+def _patch_persist(m: pytest.MonkeyPatch, fn: Callable) -> None:
+    m.setattr(persist, "persist_chunk", fn)
+    m.setattr(store, "persist_chunk", fn)
+
+
 MUTANTS: list[tuple[str, str, Callable[[pytest.MonkeyPatch], None]]] = [
     ("tool timeout removed", "KL-01", lambda m: m.setattr(tool_dispatch, "_tool_timeout", _no_timeout)),
     ("engine.timeout ignored", "KL-02", lambda m: m.setattr(tool_dispatch, "_tool_timeout", _own_only)),
@@ -130,6 +182,31 @@ MUTANTS: list[tuple[str, str, Callable[[pytest.MonkeyPatch], None]]] = [
         "a default cap when none is set",
         "KL-05",
         lambda m: m.setattr(trace_io.TraceWriter, "__init__", _default_cap(trace_io.TraceWriter.__init__)),
+    ),
+    (
+        "archive cap ignored",
+        "KL-07",
+        lambda m: _patch_persist(m, _archive_cap_ignored(persist.persist_chunk)),
+    ),
+    (
+        "a chunk past the archive cap is lost",
+        "KL-07",
+        lambda m: _patch_persist(m, _archive_drops_what_does_not_fit(persist.persist_chunk)),
+    ),
+    (
+        "a default archive cap when none is set",
+        "KL-08",
+        lambda m: _patch_persist(m, _archive_default_cap(persist.persist_chunk)),
+    ),
+    (
+        "a chunk refused by the archive cap leaves no event",
+        "KL-07",
+        lambda m: m.setattr(store.ConversationChunkStore, "_refuse", _refuses_silently),
+    ),
+    (
+        "on_overflow=error does not raise",
+        "KL-07",
+        lambda m: m.setattr(store.ConversationChunkStore, "_refuse", _refuses_and_never_raises),
     ),
     ("an empty resource record", "KL-06", lambda m: m.setattr(resource_usage, "sys_stats_record", _made_up_record)),
     (
