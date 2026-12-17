@@ -158,3 +158,16 @@ def test_every_shipped_step_declares_the_infra_it_uses() -> None:
     assert seen > 50
     assert undeclared == []
     assert wrong == []
+
+
+def test_every_lab_local_step_declares_the_infra_it_uses() -> None:
+    """Steps that a lab names by class path say ``uses`` on the class, and reach no client they leave out."""
+    root = Path(__file__).resolve().parents[4]
+    sources = sorted(root.glob("labs/*/*/steps/*.py"))
+    assert sources, "no lab-local steps found"
+    for source in sources:
+        text = source.read_text(encoding="utf-8")
+        if ' type = "' not in text:
+            continue
+        assert "uses = frozenset(" in text, f"{source.relative_to(root)} does not declare `uses`"
+        assert not reached(text), f"{source.relative_to(root)} reaches {sorted(reached(text))} but declares none"

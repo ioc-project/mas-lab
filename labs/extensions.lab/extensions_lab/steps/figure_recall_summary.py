@@ -26,6 +26,7 @@ output        str   Output PNG path.
                     Default: "results/fig_recall_summary.png"
 dpi           int   PNG DPI. Default: 150
 """
+
 from __future__ import annotations
 
 import csv
@@ -33,11 +34,11 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List
 
+from mas.lab.benchmark.pipeline import PipelineStep, StepOutput, register_step_type
 from mas.lab.benchmark.pipeline.artifact_paths import (
     resolve_step_artifact_path,
     resolve_step_input_path,
 )
-from mas.lab.benchmark.pipeline import PipelineStep, StepOutput, register_step_type
 
 if TYPE_CHECKING:
     from mas.lab.benchmark.pipeline.executor import ExecutionContext
@@ -47,15 +48,15 @@ logger = logging.getLogger(__name__)
 SCENARIOS = ["with-letta-factrecall", "vector-baseline", "vector-multistep", "vector-bigk"]
 COLORS = {
     "with-letta-factrecall": "#805ad5",
-    "vector-baseline":  "#2b6cb0",
+    "vector-baseline": "#2b6cb0",
     "vector-multistep": "#dd6b20",
-    "vector-bigk":      "#38a169",
+    "vector-bigk": "#38a169",
 }
 LABELS = {
     "with-letta-factrecall": "Letta-core\n(inject, k=\u221e)",
-    "vector-baseline":  "RAG-direct\n(k=6)",
+    "vector-baseline": "RAG-direct\n(k=6)",
     "vector-multistep": "RAG-decomposed\n(k=6, multi-query)",
-    "vector-bigk":      "RAG-wide\n(k=20)",
+    "vector-bigk": "RAG-wide\n(k=20)",
 }
 GROUPS = ["k1", "k2", "k3"]
 
@@ -71,20 +72,29 @@ class FigureRecallSummaryStep(PipelineStep):
 
     type = "figure_recall_summary"
 
+    uses = frozenset()
+
     async def execute(self, ctx: "ExecutionContext") -> StepOutput:
         import matplotlib
+
         matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
         import matplotlib.patches as mpatches
+        import matplotlib.pyplot as plt
         import numpy as np
 
         cfg = self.config
-        output_dir = ctx.output_dir
 
         summary_csv = resolve_step_input_path(ctx, self.name, cfg, "summary_csv", "results/fact_recall_summary.csv")
         output_path = resolve_step_artifact_path(
-            ctx, None, self.name, "fig_recall_summary.png", cfg,
-            key="output", default_subdir="results", name_keys=(), mkdir=True,
+            ctx,
+            None,
+            self.name,
+            "fig_recall_summary.png",
+            cfg,
+            key="output",
+            default_subdir="results",
+            name_keys=(),
+            mkdir=True,
         )
         dpi = int(cfg.get("dpi", 150))
 
@@ -95,16 +105,16 @@ class FigureRecallSummaryStep(PipelineStep):
         # ── index: (scenario, group) → {precision_mean, recall_mean, precision_std, recall_std}
         index: Dict[tuple, Dict[str, float]] = {}
         for r in rows:
-            scen  = r["scenario"]
-            grp   = r["group"]
+            scen = r["scenario"]
+            grp = r["group"]
             if grp not in GROUPS:
                 continue
             index[(scen, grp)] = {
                 "precision": float(r.get("precision_mean") or 0),
-                "recall":    float(r.get("recall_mean")    or 0),
+                "recall": float(r.get("recall_mean") or 0),
                 "precision_std": float(r.get("precision_std") or 0),
-                "recall_std":    float(r.get("recall_std")    or 0),
-                "n_runs":    int(r.get("n_runs") or 1),
+                "recall_std": float(r.get("recall_std") or 0),
+                "n_runs": int(r.get("n_runs") or 1),
             }
 
         # ── layout ───────────────────────────────────────────────────────
@@ -112,34 +122,52 @@ class FigureRecallSummaryStep(PipelineStep):
         fig.subplots_adjust(wspace=0.08)
 
         n_scenarios = len(SCENARIOS)
-        width       = 0.18
-        x           = np.arange(len(GROUPS))  # one cluster per group
+        width = 0.18
+        x = np.arange(len(GROUPS))  # one cluster per group
 
-        for panel_idx, (ax, metric, title) in enumerate([
-            (axR, "recall",    "(A) Recall  (|retrieved ∩ GT| / |GT|)"),
-            (axP, "precision", "(B) Precision  (|retrieved ∩ GT| / |retrieved|)"),
-        ]):
+        for panel_idx, (ax, metric, title) in enumerate(
+            [
+                (axR, "recall", "(A) Recall  (|retrieved ∩ GT| / |GT|)"),
+                (axP, "precision", "(B) Precision  (|retrieved ∩ GT| / |retrieved|)"),
+            ]
+        ):
             for i, scen in enumerate(SCENARIOS):
                 vals = [index.get((scen, g), {}).get(metric, 0) for g in GROUPS]
                 errs = [index.get((scen, g), {}).get(f"{metric}_std", 0) for g in GROUPS]
                 n_runs = [index.get((scen, g), {}).get("n_runs", 1) for g in GROUPS]
                 offset = (i - (n_scenarios - 1) / 2) * width
-                bars = ax.bar(
-                    x + offset, vals, width,
-                    color=COLORS[scen], label=LABELS[scen],
-                    zorder=3, alpha=0.90, edgecolor="white", linewidth=0.7,
+                ax.bar(
+                    x + offset,
+                    vals,
+                    width,
+                    color=COLORS[scen],
+                    label=LABELS[scen],
+                    zorder=3,
+                    alpha=0.90,
+                    edgecolor="white",
+                    linewidth=0.7,
                 )
                 # error bars only when n_runs > 1 (std is meaningful)
-                for xi, (v, e, n) in enumerate(zip(vals, errs, n_runs)):
+                for xi, (v, e, n) in enumerate(zip(vals, errs, n_runs, strict=False)):
                     if n > 1 and e > 0:
                         ax.errorbar(
-                            x[xi] + offset, v, yerr=e,
-                            fmt="none", ecolor="black", elinewidth=1.2, capsize=3,
+                            x[xi] + offset,
+                            v,
+                            yerr=e,
+                            fmt="none",
+                            ecolor="black",
+                            elinewidth=1.2,
+                            capsize=3,
                         )
                     # value annotation
                     ax.text(
-                        x[xi] + offset, v + 0.03, f"{v:.2f}",
-                        ha="center", va="bottom", fontsize=7.5, fontweight="bold",
+                        x[xi] + offset,
+                        v + 0.03,
+                        f"{v:.2f}",
+                        ha="center",
+                        va="bottom",
+                        fontsize=7.5,
+                        fontweight="bold",
                         color="black",
                     )
 
@@ -158,10 +186,7 @@ class FigureRecallSummaryStep(PipelineStep):
         axR.set_ylabel("Score (n=1 run)", fontsize=9)
 
         # shared legend below both panels
-        handles = [
-            mpatches.Patch(facecolor=COLORS[s], label=LABELS[s])
-            for s in SCENARIOS
-        ]
+        handles = [mpatches.Patch(facecolor=COLORS[s], label=LABELS[s]) for s in SCENARIOS]
         fig.legend(
             handles=handles,
             loc="lower center",

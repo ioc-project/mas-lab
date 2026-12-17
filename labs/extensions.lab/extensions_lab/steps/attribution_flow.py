@@ -152,6 +152,8 @@ class AttributionFlowStep(PipelineStep):
 
     type = "attribution_flow"
 
+    uses = frozenset()
+
     async def execute(self, ctx: "ExecutionContext") -> StepOutput:
         import pandas as pd
 

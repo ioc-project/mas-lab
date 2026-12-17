@@ -32,20 +32,20 @@ Uses matplotlib only (no plotly dependency).  Renders nodes as vertical
 rectangles per stage with widths summed, and link ribbons as filled
 quadrilaterals between consecutive stages.
 """
+
 from __future__ import annotations
 
 import logging
-from pathlib import Path
-from typing import TYPE_CHECKING, Iterable, List
+from typing import TYPE_CHECKING, List
 
-from mas.lab.benchmark.pipeline.artifact_paths import (
-    resolve_step_artifact_path,
-    resolve_step_input_path,
-)
 from mas.lab.benchmark.pipeline import (
     PipelineStep,
     StepOutput,
     register_step_type,
+)
+from mas.lab.benchmark.pipeline.artifact_paths import (
+    resolve_step_artifact_path,
+    resolve_step_input_path,
 )
 
 if TYPE_CHECKING:
@@ -74,11 +74,10 @@ def _resolve_df(ctx, config):
     raise ValueError("sankey_flow: provide either 'data: @step' or 'csv: path'")
 
 
-def _draw_sankey(ax, df, stages: List[str], value_col: str | None,
-                 cmap_name: str = "tab10", node_pad: float = 0.02):
-    import numpy as np
+def _draw_sankey(ax, df, stages: List[str], value_col: str | None, cmap_name: str = "tab10", node_pad: float = 0.02):
     import matplotlib.cm as cm
     import matplotlib.patches as patches
+    import numpy as np
     from matplotlib.path import Path as MPath
 
     # Aggregate flows for each adjacent pair
@@ -115,7 +114,7 @@ def _draw_sankey(ax, df, stages: List[str], value_col: str | None,
         pad_total = node_pad * (len(cats) - 1)
         scale = 1.0 - pad_total
         y = 0.0
-        for c, h in zip(cats, norm):
+        for c, h in zip(cats, norm, strict=False):
             h_scaled = h * scale
             layout[(si, c)] = (y, y + h_scaled)
             y += h_scaled + node_pad
@@ -127,13 +126,18 @@ def _draw_sankey(ax, df, stages: List[str], value_col: str | None,
         if c not in color_map:
             color_map[c] = cmap(palette_idx % cmap.N)
             palette_idx += 1
-        ax.add_patch(patches.Rectangle(
-            (stage_x[si] - node_width / 2, y0), node_width, max(y1 - y0, 1e-6),
-            facecolor=color_map[c], edgecolor="black", linewidth=0.5,
-        ))
+        ax.add_patch(
+            patches.Rectangle(
+                (stage_x[si] - node_width / 2, y0),
+                node_width,
+                max(y1 - y0, 1e-6),
+                facecolor=color_map[c],
+                edgecolor="black",
+                linewidth=0.5,
+            )
+        )
         # label
-        ax.text(stage_x[si] + node_width / 2 + 0.005, (y0 + y1) / 2, c,
-                ha="left", va="center", fontsize=8)
+        ax.text(stage_x[si] + node_width / 2 + 0.005, (y0 + y1) / 2, c, ha="left", va="center", fontsize=8)
 
     # Draw links between consecutive stages
     for si in range(n_stages - 1):
@@ -148,7 +152,7 @@ def _draw_sankey(ax, df, stages: List[str], value_col: str | None,
             w = float(len(grp)) if weights is None else float(grp[value_col].astype(float).sum())
             if w <= 0:
                 continue
-            h_frac = (w / total)
+            w / total
             # Scale to scaled-stage height: account for padding scale
             la_y0, la_y1 = layout[(si, str(a))]
             ra_y0, ra_y1 = layout[(si + 1, str(b))]
@@ -168,28 +172,39 @@ def _draw_sankey(ax, df, stages: List[str], value_col: str | None,
             # Cubic bezier ribbon (top + bottom curves)
             verts = [
                 (x0, y_l1),
-                (xm, y_l1), (xm, y_r1), (x1, y_r1),  # top curve
+                (xm, y_l1),
+                (xm, y_r1),
+                (x1, y_r1),  # top curve
                 (x1, y_r0),
-                (xm, y_r0), (xm, y_l0), (x0, y_l0),  # bottom curve
+                (xm, y_r0),
+                (xm, y_l0),
+                (x0, y_l0),  # bottom curve
                 (x0, y_l1),
             ]
             codes = [
                 MPath.MOVETO,
-                MPath.CURVE4, MPath.CURVE4, MPath.CURVE4,
+                MPath.CURVE4,
+                MPath.CURVE4,
+                MPath.CURVE4,
                 MPath.LINETO,
-                MPath.CURVE4, MPath.CURVE4, MPath.CURVE4,
+                MPath.CURVE4,
+                MPath.CURVE4,
+                MPath.CURVE4,
                 MPath.CLOSEPOLY,
             ]
             path = MPath(verts, codes)
-            ax.add_patch(patches.PathPatch(
-                path, facecolor=color_map[str(a)], alpha=0.35,
-                edgecolor="none",
-            ))
+            ax.add_patch(
+                patches.PathPatch(
+                    path,
+                    facecolor=color_map[str(a)],
+                    alpha=0.35,
+                    edgecolor="none",
+                )
+            )
 
     # Stage titles
     for si, name in enumerate(stages):
-        ax.text(stage_x[si], 1.04, name, ha="center", va="bottom",
-                fontsize=10, fontweight="bold")
+        ax.text(stage_x[si], 1.04, name, ha="center", va="bottom", fontsize=10, fontweight="bold")
 
     ax.set_xlim(0, 1)
     ax.set_ylim(-0.02, 1.08)
@@ -201,8 +216,11 @@ class SankeyFlowStep(PipelineStep):
 
     type = "sankey_flow"
 
+    uses = frozenset()
+
     async def execute(self, ctx: "ExecutionContext") -> StepOutput:
         import matplotlib
+
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
 
@@ -221,19 +239,15 @@ class SankeyFlowStep(PipelineStep):
         title = cfg.get("title", "Sankey flow")
 
         fig, ax = plt.subplots(figsize=cfg.get("figsize", (12, 7)))
-        _draw_sankey(ax, df, stages, value_col,
-                     cmap_name=cfg.get("cmap", "tab10"))
+        _draw_sankey(ax, df, stages, value_col, cmap_name=cfg.get("cmap", "tab10"))
         fig.suptitle(title, fontsize=12)
         fig.tight_layout()
 
-        output_path = resolve_step_artifact_path(
-            ctx, None, self.name, "sankey.png", cfg, name_keys=(), mkdir=True
-        )
+        output_path = resolve_step_artifact_path(ctx, None, self.name, "sankey.png", cfg, name_keys=(), mkdir=True)
         fig.savefig(output_path, dpi=cfg.get("dpi", 150), bbox_inches="tight")
         plt.close(fig)
 
-        logger.info("SankeyFlowStep '%s': %d rows, stages=%s → %s",
-                    self.name, len(df), stages, output_path)
+        logger.info("SankeyFlowStep '%s': %d rows, stages=%s → %s", self.name, len(df), stages, output_path)
         return StepOutput(
             data={"df": df},
             files=[output_path],
