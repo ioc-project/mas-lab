@@ -228,7 +228,7 @@ sections:
 
           ```bash
           cd docs/tutorials/03-experiments-and-analysis
-          mas-lab benchmark run experiment.yaml --dry-run
+          mas-lab benchmark run --allow-non-reproducible experiment.yaml --dry-run
           ```
 
           **Benchmarks**

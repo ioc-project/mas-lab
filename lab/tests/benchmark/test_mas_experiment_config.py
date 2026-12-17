@@ -494,7 +494,7 @@ def test_reproduce_command_dry_run(rel_path: str):
     assert _MAS_LAB.is_file(), "mas-lab CLI not in venv"
 
     result = subprocess.run(
-        [str(_MAS_LAB), "benchmark", "run", str(exp_yaml), "--dry-run"],
+        [str(_MAS_LAB), "benchmark", "run", str(exp_yaml), "--dry-run", "--allow-non-reproducible"],
         capture_output=True,
         text=True,
         cwd=str(_REPO_ROOT),
