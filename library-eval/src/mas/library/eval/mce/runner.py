@@ -31,12 +31,13 @@ stub (unfinished TODO prompt) and is not wired into this runner.
 from __future__ import annotations
 
 import logging
+import threading
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Sequence
 from urllib.parse import urlparse
 
 from mas.library.eval.errors import JudgeCallFailed, judge_error_text
@@ -179,6 +180,8 @@ class _JudgeService:
     base_url: str
     api_key: SecretRef
     output_kwargs: Dict[str, Any] = field(default_factory=dict)
+    policy: Any = None
+    """The judge's own ``SchedulerPolicy``: limits in buckets no agent call shares, never installed process-wide."""
 
 
 _service: Optional[_JudgeService] = None
@@ -191,6 +194,8 @@ def install_openai_llm_service(
     *,
     api_key: object = None,
     model_source: Optional[str] = None,
+    infra_refs: Optional[Sequence[str]] = None,
+    anchor: Optional[Path] = None,
 ) -> str:
     """Configure the judge (public MCE ``Jury``) on the openai SDK.
 
@@ -210,32 +215,30 @@ def install_openai_llm_service(
          spec said ``any``)
       3. Hard-coded fallback: ``gpt-4o``
 
+    The judge calls the model through *infra_refs* when the step names some (relative ones against *anchor*),
+    else through the workspace infra the agents use. Its limiter is its own: the scheduler policy of the infra
+    it resolved, under a bucket no agent call shares, held on the service and never installed process-wide.
+
     Returns the effective model id. Logs at INFO so the judge is visible
     next to summarizer model logs.
     """
     global _service, _jury
     from mas.library.standard.lib.openai_client import openai_key_ref, reveal_openai_key
 
-    infra_api_base, infra_api_key, effective_model = resolve_infra(model=model_override)
+    own = {"infra_refs": infra_refs, "anchor": anchor} if infra_refs else {}
+    infra_api_base, infra_api_key, effective_model = resolve_infra(model=model_override, **own)
     base_url = str(infra_api_base or "")
     key_ref = openai_key_ref(api_key if api_key is not None else infra_api_key, base_url)
     service = _JudgeService(
         model=str(effective_model),
         base_url=base_url,
         api_key=key_ref,
-        output_kwargs=output_token_kwargs(effective_model, generation=_resolve_infra_generation()),
+        output_kwargs=output_token_kwargs(effective_model, generation=_resolve_infra_generation(**own)),
+        policy=_judge_policy(str(effective_model), own),
     )
     reveal_openai_key(key_ref, base_url)
     if _jury is not None and service == _service:
         return service.model
-
-    try:
-        from mas.library.standard.lib.llm_scheduler import install_policy_from_pipeline
-
-        proxy, _ws, leaves = _resolve_infra_proxy()
-        install_policy_from_pipeline(_pipeline_for_routed_model(effective_model, proxy, leaves))
-    except Exception as exc:
-        logger.warning("llm_scheduler policy not installed: %s", exc)
 
     from metrics_computation_engine.llm_judge.jury import Jury
     from metrics_computation_engine.llm_judge.llm import LLMClient
@@ -253,6 +256,26 @@ def install_openai_llm_service(
         service.base_url or None,
     )
     return service.model
+
+
+JUDGE_OWNER = "pipeline"
+"""The scheduler bucket owner of every judge call, apart from the agents' ``default``."""
+
+
+def _judge_policy(model: str, own: dict[str, Any]) -> Any:
+    """The judge's scheduler policy: the infra's own limits under the ``pipeline`` owner, or no limit at all.
+
+    A judge never takes the policy the agents run under (nor replaces it): with none of its own, it is not limited.
+    """
+    from mas.library.standard.lib.llm_scheduler import SchedulerPolicy, policy_from_pipeline
+
+    try:
+        proxy, _ws, leaves = _resolve_infra_proxy(**own)
+        policy = policy_from_pipeline(_pipeline_for_routed_model(model, proxy, leaves))
+    except Exception as exc:
+        logger.warning("judge scheduler policy not read, the judge is not limited: %s", exc)
+        policy = None
+    return policy.for_owner(JUDGE_OWNER) if policy is not None else SchedulerPolicy(max_in_flight=0)
 
 
 def _jury_query(self: Any, messages: list, **kwargs: Any) -> Any:
@@ -349,7 +372,9 @@ def _pipeline_for_routed_model(
     return steps or list((proxy or {}).get("pipeline") or [])
 
 
-def resolve_infra(*, model: Optional[str] = None) -> tuple[str, object, str]:
+def resolve_infra(
+    *, model: Optional[str] = None, infra_refs: Optional[Sequence[str]] = None, anchor: Optional[Path] = None
+) -> tuple[str, object, str]:
     """Resolve LLM proxy config from workspace infra refs.
 
     The judge model name selects the LLMProxy leaf (same routing as the agent).
@@ -357,7 +382,7 @@ def resolve_infra(*, model: Optional[str] = None) -> tuple[str, object, str]:
     :func:`mas.library.standard.lib.openai_client.openai_key_ref`, which allows the
     default secret only for the default endpoint.
     """
-    proxy, ws, leaves = _resolve_infra_proxy()
+    proxy, ws, leaves = _resolve_infra_proxy(**({"infra_refs": infra_refs, "anchor": anchor} if infra_refs else {}))
     if proxy is None:
         return ("", None, model or "gpt-4o")
     from mas.runtime.agent_defaults import resolve_default_model
@@ -379,13 +404,17 @@ def resolve_infra(*, model: Optional[str] = None) -> tuple[str, object, str]:
     )
 
 
-def _resolve_infra_generation() -> dict[str, Any]:
+def _resolve_infra_generation(
+    *, infra_refs: Optional[Sequence[str]] = None, anchor: Optional[Path] = None
+) -> dict[str, Any]:
     """Infra ``spec.models.generation`` (output-token policy), empty when unresolved."""
-    proxy, _ws, _leaves = _resolve_infra_proxy()
+    proxy, _ws, _leaves = _resolve_infra_proxy(**({"infra_refs": infra_refs, "anchor": anchor} if infra_refs else {}))
     return dict((proxy or {}).get("generation") or {})
 
 
-def _resolve_infra_proxy() -> tuple[dict[str, Any] | None, Any, dict[str, dict[str, Any]]]:
+def _resolve_infra_proxy(
+    *, infra_refs: Optional[Sequence[str]] = None, anchor: Optional[Path] = None
+) -> tuple[dict[str, Any] | None, Any, dict[str, dict[str, Any]]]:
     try:
         from mas.ctl.infra.resolve import resolve_infra_refs
         from mas.lab.workspace import WorkspaceConfig
@@ -393,6 +422,9 @@ def _resolve_infra_proxy() -> tuple[dict[str, Any] | None, Any, dict[str, dict[s
         return None, None, {}
 
     ws = WorkspaceConfig.load()
+    if infra_refs:  # the step's own infra, apart from the agents'
+        resolved = resolve_infra_refs(list(infra_refs), anchor=anchor, workspace=ws, catalog=True)
+        return resolved.llm_proxy, ws, dict(resolved.llm_proxies or {})
     if not ws.found:
         return None, ws, {}
 
@@ -483,8 +515,30 @@ def paced_live_call(fn, *, model: str):
             provider = urlparse(base_url).hostname or ""
         except Exception:
             provider = base_url
-    with llm_slot(model=model, provider=provider):
+    _count_call(model)
+    with llm_slot(model=model, provider=provider, policy=_service.policy if _service is not None else None):
         return fn()
+
+
+_CALLS: dict[str, int] = {}
+_CALLS_LOCK = threading.Lock()
+
+
+def _count_call(model: str) -> None:
+    with _CALLS_LOCK:
+        _CALLS[model] = _CALLS.get(model, 0) + 1
+
+
+def calls_since(before: dict[str, int]) -> dict[str, int]:
+    """Judge calls made after the *before* snapshot of :func:`judge_calls`, by model."""
+    now = judge_calls()
+    return {m: n - before.get(m, 0) for m, n in now.items() if n - before.get(m, 0)}
+
+
+def judge_calls() -> dict[str, int]:
+    """Model calls the judge has made in this process, by model. A step reads it before and after to report its own."""
+    with _CALLS_LOCK:
+        return dict(_CALLS)
 
 
 # ---------------------------------------------------------------------------

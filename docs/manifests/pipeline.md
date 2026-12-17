@@ -224,6 +224,12 @@ They are written to files or infra sinks when a step sets `outputs` paths.
   warning naming it, and the size question before a large run says it cannot tell whether that step calls a model.
   A capability that does not exist is refused. A test reads the source of every shipped step and fails when it reaches
   a client its `uses` does not name.
+- **Infra of a judge (`infra_refs`):** `eval_mce` and `propose_prompts` take `infra_refs`, infra files (relative to
+  the experiment) they call their model through, so the judge can use its own endpoint, key and model list. Without
+  it they use the workspace infra the agents use. In both cases the judge has its own limiter: the `llm_scheduler`
+  limits of the infra it resolved, kept in buckets of their own (owner `pipeline`) that no agent call shares, and
+  never installed for the whole process. A judge whose infra sets no limits is not limited, and it never takes the
+  agents' limits. `eval_mce` and `propose_prompts` record `model_calls` (calls by model) in their step metadata, and a batch ends with one line per step, for example `eval_mce: gpt-4o 1200`, with a total, apart from the agents' own calls.
 - **Defaults:** `max_active: 8`, parallel on, `streams.transport: inproc`.
   Set `bench_emulation.pipeline.max_active` on the experiment, or `pipeline.max_active` on a standalone YAML.
   `engine` and `shadow` on old YAML are ignored.

@@ -17,7 +17,7 @@ import threading
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Iterator, Mapping
 
@@ -165,6 +165,11 @@ class SchedulerPolicy:
             return max(1.0, self.burst)
         return max(self.requests_per_minute, float(self.max_in_flight or self.requests_per_minute), 1.0)
 
+    def for_owner(self, owner: str) -> "SchedulerPolicy":
+        """The same limits in buckets of their own: ``user`` joins the keys, so *owner* shares no slot with another."""
+        keys = self.keys if "user" in self.keys else (*self.keys, "user")
+        return replace(self, keys=keys, user=owner)
+
     def bucket_key(self, *, model: str = "", provider: str = "", user: str = "") -> str:
         parts: list[str] = []
         for dim in self.keys:
@@ -188,13 +193,19 @@ def install_policy(policy: SchedulerPolicy | dict[str, Any] | None) -> Scheduler
     return resolved
 
 
-def install_policy_from_pipeline(pipeline: list[dict[str, Any]] | None) -> SchedulerPolicy | None:
+def policy_from_pipeline(pipeline: list[dict[str, Any]] | None) -> SchedulerPolicy | None:
+    """The policy a pipeline's scheduler middleware names, or ``None``. Installs nothing."""
     from mas.runtime.engine.infra_pipeline import is_scheduler_middleware
 
     for step in pipeline or []:
         if isinstance(step, dict) and is_scheduler_middleware(step):
-            return install_policy(dict(step.get("params") or {}))
-    return current_policy()
+            return SchedulerPolicy.from_params(dict(step.get("params") or {}))
+    return None
+
+
+def install_policy_from_pipeline(pipeline: list[dict[str, Any]] | None) -> SchedulerPolicy | None:
+    policy = policy_from_pipeline(pipeline)
+    return install_policy(policy) if policy is not None else current_policy()
 
 
 def current_policy() -> SchedulerPolicy | None:

@@ -396,3 +396,18 @@ def test_a_zero_slot_wait_is_refused_not_read_as_another_value() -> None:
     # kills: timeout_s 0 silently becoming 0.05 s
     with pytest.raises(ValueError, match="timeout_s"):
         SchedulerPolicy.from_params({"timeout_s": 0})
+
+
+def test_policy_from_pipeline_installs_nothing_and_an_owner_gets_its_own_buckets(tmp_path: Path) -> None:
+    from mas.library.standard.lib.llm_scheduler import current_policy, policy_from_pipeline, reset_policy
+
+    reset_policy()
+    policy = policy_from_pipeline(
+        [{"middleware": "llm_scheduler", "params": {"max_in_flight": 3, "state_path": str(tmp_path / "s.json")}}]
+    )
+    assert policy is not None and policy.max_in_flight == 3
+    assert current_policy() is None
+    assert policy_from_pipeline([]) is None
+    own = policy.for_owner("pipeline")
+    assert own.max_in_flight == 3 and own.keys == ("provider", "model", "user")
+    assert policy.bucket_key(model="m", provider="p") != own.bucket_key(model="m", provider="p")
