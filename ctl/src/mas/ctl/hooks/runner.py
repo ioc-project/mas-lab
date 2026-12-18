@@ -16,6 +16,7 @@ from __future__ import annotations
 import atexit
 import contextvars
 import dataclasses
+import fnmatch
 import logging
 import os
 import queue
@@ -28,11 +29,17 @@ from typing import Any
 
 from mas.ctl.compose.models import ResolvedInfra
 from mas.ctl.hooks import (
+    AGENT_ATTRIBUTES,
     AGENT_CLOSED,
+    AGENT_FAILED,
     AGENT_OPENED,
+    CARD_PREFIX,
     CLOSES,
+    FAILURES,
     LIFECYCLE_HOOK_TYPE,
+    RUN_ATTRIBUTES,
     RUN_ENDED,
+    RUN_FAILED,
     RUN_STARTED,
     Binding,
     HookContext,
@@ -108,6 +115,46 @@ def row_events(row: Mapping[str, Any], cls: type) -> frozenset[str]:
     supported = frozenset(getattr(cls, "events", ()))
     asked = row.get("events")
     return supported & frozenset(asked) if asked else supported
+
+
+def attribute(run: RunBinding, binding: Binding | None, key: str) -> str | None:
+    """The value of one attribute of an event as text, or None when the event does not carry it.
+
+    ``run.<name>`` is the run's; ``card.<path>`` is a path into the agent card (``card.capabilities.streaming``); the
+    others are the agent's (``agent_id``, ``a2a_url``, ``mcp_url``, ``address``, ``did``). A flag is ``true`` or
+    ``false``; a list or a mapping is not an attribute.
+    """
+    if key in RUN_ATTRIBUTES:
+        value: Any = getattr(run, key.removeprefix("run."), None)
+    elif binding is None:
+        return None
+    elif key in AGENT_ATTRIBUTES:
+        value = getattr(binding, key, None)
+    elif key.startswith(CARD_PREFIX):
+        value = binding.card
+        for part in key.removeprefix(CARD_PREFIX).split("."):
+            value = value.get(part) if isinstance(value, Mapping) else None
+    else:
+        return None
+    if value is None or isinstance(value, (Mapping, list, tuple)):
+        return None
+    return str(value).lower() if isinstance(value, bool) else str(value)
+
+
+def selects(row: Mapping[str, Any], run: RunBinding, binding: Binding | None) -> bool:
+    """Does the row's ``where`` take this event? Every key must match (and), any pattern of a key will do (or).
+
+    A pattern is a glob (``*``, ``?``). An attribute the event does not carry, or that is empty, matches nothing.
+    No ``where`` takes every event.
+    """
+    for key, patterns in (row.get("where") or {}).items():
+        value = attribute(run, binding, key)
+        if not value:
+            return False
+        wanted = [patterns] if isinstance(patterns, str) else patterns
+        if not any(fnmatch.fnmatchcase(value, str(pattern)) for pattern in wanted):
+            return False
+    return True
 
 
 def is_blocking(row: Mapping[str, Any], cls: type) -> bool:
@@ -197,6 +244,19 @@ class LifecycleSession:
     def run_ended(self) -> None:
         self._fire(RUN_ENDED, None)
 
+    def agent_failed(self, agent_id: str) -> None:
+        """``agent.failed``: ``agent_id`` could not be served, or stopped being served with an error."""
+        binding = self._bindings.get(agent_id)
+        if binding is None:
+            binding = Binding(
+                agent_id=agent_id, name=self._run.name, version=self._run.version, description=self._run.description
+            )
+        self._fire(AGENT_FAILED, binding)
+
+    def run_failed(self) -> None:
+        """``run.failed``: the run ended with an error (told before ``run.ended``)."""
+        self._fire(RUN_FAILED, None)
+
     def close_open(self) -> None:
         """Send the closing event for every opening one that ran and was not closed (a signal, an early exit)."""
         closing_of = {opening: closing for closing, opening in CLOSES.items()}
@@ -234,6 +294,8 @@ class LifecycleSession:
                 rows = list(reversed(self._attempted.pop(key, [])))
             else:
                 rows = [row for row in self.rows if row.get("enabled", True)]
+        if not closing:
+            rows = [row for row in rows if selects(row, self.run, binding)]
         for row in rows:
             self._call(row, event, binding, closing=closing, key=key)
 
@@ -265,7 +327,7 @@ class LifecycleSession:
             else:
                 self._enqueue(hook_id, (hook, event, ctx, timeout))
         except HookError as exc:
-            if policy == "fail" and not closing:
+            if policy == "fail" and not closing and event not in FAILURES:
                 raise
             self._log.warning("%s; continuing", exc)
 

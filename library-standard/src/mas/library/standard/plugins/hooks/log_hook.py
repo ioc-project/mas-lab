@@ -21,7 +21,9 @@ class LogHook:
         "additionalProperties": False,
         "properties": {"level": {"type": "string", "enum": list(_LEVELS), "default": "info"}},
     }
-    events: ClassVar[frozenset[str]] = frozenset({"agent.opened", "agent.closed", "run.started", "run.ended"})
+    events: ClassVar[frozenset[str]] = frozenset(
+        {"agent.opened", "agent.closed", "agent.failed", "run.started", "run.ended", "run.failed"}
+    )
 
     def check(self, run: Any, params: Mapping[str, Any]) -> list[str]:
         return []

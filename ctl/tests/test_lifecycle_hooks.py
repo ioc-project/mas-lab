@@ -17,9 +17,11 @@ import yaml
 from mas.ctl.compose.models import ResolvedInfra
 from mas.ctl.hooks import (
     AGENT_CLOSED,
+    AGENT_FAILED,
     AGENT_OPENED,
     EVENTS,
     RUN_ENDED,
+    RUN_FAILED,
     RUN_STARTED,
     HookError,
     lifecycle_session,
@@ -635,12 +637,20 @@ def test_run_mas_fires_run_started_and_run_ended(tmp_path: Path) -> None:
     ]
 
 
+def test_a_successful_run_never_says_it_failed(tmp_path: Path) -> None:
+    root = _project(tmp_path, _row("one"))
+    assert _run_mas(root) == 0
+    assert RUN_FAILED not in [e for _, e, _ in CALLS]
+
+
 def test_run_mas_stops_when_a_fail_hook_cannot_start_the_run(tmp_path: Path) -> None:
     root = _project(tmp_path, _row("one"), _row("bad", on_error="fail", params={"raise_on": RUN_STARTED}))
     assert _run_mas(root) == 1
     assert [(i, e) for i, e, _ in CALLS] == [
         ("one", RUN_STARTED),
         ("bad", RUN_STARTED),
+        ("one", RUN_FAILED),
+        ("bad", RUN_FAILED),
         ("bad", RUN_ENDED),
         ("one", RUN_ENDED),
     ]
@@ -783,3 +793,143 @@ def test_validate_command_reports_an_unfit_mas(tmp_path: Path) -> None:
     fine.mkdir()
     ok = run(_project(fine, _row("dir")))
     assert "MAS field" not in ok.output
+
+
+# -- which agents a row fires for, and the failure events -------------------------------------------------------
+
+
+def test_a_row_fires_only_for_the_agents_it_names_by_id_or_glob_and_closes_only_those() -> None:
+    s = _session(
+        _row("only-a", where={"agent_id": ["a"]}),
+        _row("glob", where={"agent_id": "w-*"}),
+        _row("all"),
+        agents=("a", "b", "w-1", "w-2"),
+    )
+    for agent in ("a", "b", "w-1"):
+        s.opened(agent)
+    s.run_started()  # a run event ignores the filter
+    s.close_open()
+    opened = {(h, a) for h, e, a in CALLS if e == AGENT_OPENED}
+    assert opened == {
+        ("only-a", "a"), ("all", "a"), ("all", "b"), ("glob", "w-1"), ("all", "w-1"),
+    }  # fmt: skip
+    assert {(h, a) for h, e, a in CALLS if e == AGENT_CLOSED} == opened
+    # a run event carries no agent attribute, so a row that filters on one does not fire for it
+    assert {h for h, e, _ in CALLS if e == RUN_STARTED} == {"all"}
+
+
+def test_where_tests_any_attribute_of_the_event() -> None:
+    from mas.ctl.hooks import Binding, RunBinding
+    from mas.ctl.hooks.runner import attribute, selects
+
+    card = {"name": "chair", "capabilities": {"streaming": True}, "skills": [{"id": "s"}]}
+    binding = Binding(agent_id="x1", a2a_url="http://h:1/a", did="did:key:z6Mk1", card=card)
+    run = RunBinding(name="desk", version="2", entry_agent="x1")
+    ok = lambda where, b=binding: selects({"where": where}, run, b)  # noqa: E731
+    assert ok({}) and selects({}, run, None)
+    assert ok({"agent_id": "x?"}) and ok({"agent_id": ["other", "x1"]}) and not ok({"agent_id": ["other", "x2*"]})
+    assert ok({"did": "did:key:*", "run.name": "desk"}) and not ok({"did": "did:key:*", "run.name": "other"})  # and
+    assert ok({"card.name": "chair", "card.capabilities.streaming": "true"})
+    assert not ok({"card.skills": "*"}) and not ok({"card.nothing.here": "*"})  # lists and absent paths: no match
+    assert not ok({"mcp_url": "*"}) and not ok({"address": "*"})  # an attribute the agent has not: no match
+    assert selects({"where": {"run.entry_agent": "x1"}}, run, None)  # a run event carries the run attributes
+    assert not selects({"where": {"did": "*"}}, run, None)  # and no agent ones
+    assert attribute(run, binding, "unknown") is None
+
+
+def test_failure_events_are_told_once_and_a_hook_failing_on_them_stops_nothing() -> None:
+    s = _session(
+        _row("one"),
+        _row("bad", on_error="fail", params={"raise_on": AGENT_FAILED}),
+        _row("only-b", where={"agent_id": ["b"]}),
+    )
+    s.agent_failed("a")
+    s.agent_failed("a")
+    s.run_failed()
+    assert [(h, e, a) for h, e, a in CALLS] == [
+        ("one", AGENT_FAILED, "a"),
+        ("bad", AGENT_FAILED, "a"),
+        ("one", RUN_FAILED, ""),
+        ("bad", RUN_FAILED, ""),
+    ]
+
+
+def test_validate_refuses_an_agent_filter_on_a_row_that_listens_to_no_agent_event() -> None:
+    run_only = {"id": "a", "plugin": "run-only", "where": {"agent_id": "x"}}
+    result = validate_data(_infra_doc(run_only), kind="infra", strict=True, resolve_refs=False)
+    assert not result.ok and any("listens to no agent.* event" in i.message for i in result.issues)
+    fine = {"id": "a", "plugin": "fake", "where": {"agent_id": ["x"]}, "events": [AGENT_OPENED]}
+    on_run = {"id": "a", "plugin": "run-only", "where": {"run.name": "desk"}}
+    assert validate_data(
+        _infra_doc(on_run), kind="infra", strict=True, resolve_refs=False
+    ).ok  # a run attribute is fine
+    assert validate_data(_infra_doc(fine), kind="infra", strict=True, resolve_refs=False).ok
+    for bad in ({}, {"agent_id": []}, {"nonsense": "x"}, {"agent_id": 3}):
+        row = {"id": "a", "plugin": "fake", "where": bad}
+        assert not validate_data(_infra_doc(row), kind="infra", strict=True, resolve_refs=False).ok, bad
+
+
+def test_validate_reports_an_agent_name_that_no_agent_of_the_mas_matches(tmp_path: Path) -> None:
+    from click.testing import CliRunner
+    from mas.ctl.cli.commands.validate import validate_cmd
+    from mas.ctl.infra.resolve import resolve_infra_refs
+
+    root = _project(tmp_path, _row("dir", where={"agent_id": ["solo", "ghost-*"]}))
+    with patch(
+        "mas.ctl.infra.resolve.resolve_infra_refs",
+        lambda _refs, **_kw: resolve_infra_refs([str(root / "hooks.yaml")]),
+    ):
+        result = CliRunner().invoke(validate_cmd, [str(root / "mas.yaml"), "--no-resolve-refs"])
+    assert result.exit_code == 1 and "where.agent_id: 'ghost-*' matches no agent of this MAS" in result.output
+    assert "'solo' matches no agent" not in result.output
+
+
+def test_a_blocking_exposure_that_dies_says_agent_failed_but_a_ctrl_c_does_not() -> None:
+    endpoint = {"protocol": "a2a", "usage": "deploy", "url": "http://127.0.0.1:9005"}
+    for error, failed in (
+        (OSError("port in use"), True),
+        (SystemExit(1), True),  # uvicorn exits 1 when it cannot bind
+        (SystemExit(0), False),
+        (KeyboardInterrupt(), False),
+    ):
+        CALLS.clear()
+        exposure = MagicMock()
+        exposure.serve_blocking.side_effect = error
+        session = _session(_row("one"), agents=("qa-agent",))
+        with patch("mas.runtime.registry.get_registry", return_value=_registry_creating(exposure)):
+            with pytest.raises(type(error)):
+                expose_agent(
+                    SimpleNamespace(driver=SimpleNamespace()),
+                    {"metadata": {"name": "qa-agent"}},
+                    endpoint,
+                    blocking=True,
+                    lifecycle=session,
+                )
+        events = [e for _, e, _ in CALLS]
+        assert (AGENT_FAILED in events) is failed
+        assert events[-1] == AGENT_CLOSED  # a close still follows the open
+
+
+def test_a_background_listener_that_never_comes_up_says_agent_failed() -> None:
+    exposure, handle = _bg_exposure()
+    endpoint = {"protocol": "a2a", "usage": "deploy", "url": "http://127.0.0.1:9001"}
+    session = _session(_row("one"), agents=("solo",))
+    with patch("mas.runtime.registry.get_registry", return_value=_registry_creating(exposure)):
+        with patch("mas.ctl.session.exposure._wait_listening", side_effect=RuntimeError("no listener")):
+            with pytest.raises(RuntimeError):
+                start_hosted_exposures(
+                    {"solo": SimpleNamespace(driver=SimpleNamespace())},
+                    {"solo": endpoint},
+                    hosted_agent_ids=["solo"],
+                    lifecycle=session,
+                )
+    assert CALLS == [("one", AGENT_FAILED, "solo")]
+    handle.close.assert_called_once()
+
+
+def test_the_reference_documents_every_event_and_attribute() -> None:
+    from mas.ctl.hooks import AGENT_ATTRIBUTES, EVENTS, RUN_ATTRIBUTES
+
+    text = (Path(__file__).resolve().parents[2] / "docs" / "references" / "lifecycle-hooks.md").read_text()
+    missing = [name for name in (*EVENTS, *AGENT_ATTRIBUTES, *RUN_ATTRIBUTES, "card.<path>") if f"`{name}`" not in text]
+    assert not missing, f"docs/references/lifecycle-hooks.md does not document: {missing}"

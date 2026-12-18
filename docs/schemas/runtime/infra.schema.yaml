@@ -234,7 +234,7 @@ properties:
         description: >
           LifecycleHook kind: the ``lifecycle_hook`` plugins mas-ctl calls, in order, when an exposure or a run opens
           or closes (a close runs in reverse order). ``params`` is the plugin's own; a secret parameter is a SecretRef
-          (``{secret: NAME}``), never a value. ``events`` narrows the events the plugin supports. ``on_error: fail``
+          (``{secret: NAME}``), never a value. ``events`` narrows the events the plugin supports. ``where`` narrows the events a row fires for by their attributes (see docs/references/lifecycle-hooks.md). ``on_error: fail``
           stops a run that cannot open the hook; ``log`` (default) reports and continues. A non-blocking hook is
           queued and never stops anything, so ``on_error: fail`` needs a blocking one.
         items:
@@ -252,7 +252,26 @@ properties:
               type: array
               minItems: 1
               uniqueItems: true
-              items: {type: string, enum: [agent.opened, agent.closed, run.started, run.ended]}
+              items:
+                type: string
+                enum: [agent.opened, agent.closed, agent.failed, run.started, run.ended, run.failed]
+            where:
+              type: object
+              minProperties: 1
+              description: >
+                Fire only for events whose attributes match. Every key must match (and); a key takes one glob or a
+                list of globs (or). ``*`` and ``?`` match. Keys: ``agent_id``, ``a2a_url``, ``mcp_url``, ``address``,
+                ``did`` and ``card.<path>`` (agent.* events), ``run.name``, ``run.version``, ``run.description``,
+                ``run.entry_agent`` (every event). An attribute the event does not carry matches nothing.
+              propertyNames:
+                pattern: '^(agent_id|a2a_url|mcp_url|address|did|run\.(name|version|description|entry_agent)|card\..+)$'
+              additionalProperties:
+                oneOf:
+                  - {type: string, minLength: 1}
+                  - type: array
+                    minItems: 1
+                    uniqueItems: true
+                    items: {type: string, minLength: 1}
             params: {type: object, additionalProperties: true}
 
       layers:

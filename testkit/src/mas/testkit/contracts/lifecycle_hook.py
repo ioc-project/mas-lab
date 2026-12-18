@@ -35,7 +35,7 @@ from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
-EVENTS = ("agent.opened", "agent.closed", "run.started", "run.ended")
+EVENTS = ("agent.opened", "agent.closed", "agent.failed", "run.started", "run.ended", "run.failed")
 CANARY = "kit-secret-5e1d90b7c3"
 
 
@@ -168,7 +168,10 @@ def _declares(s: LifecycleHookSubject) -> None:
         assert jsonschema.Draft7Validator(schema).is_valid(params), f"its own example {params} is refused"
 
 
-@invariant("LH-02", "events is a non-empty subset of agent.opened, agent.closed, run.started and run.ended.")
+@invariant(
+    "LH-02",
+    "events is a non-empty subset of agent.opened, agent.closed, agent.failed, run.started, run.ended and run.failed.",
+)
 def _events(s: LifecycleHookSubject) -> None:
     events = getattr(s.make(), "events", None)
     assert events, "it declares no event"

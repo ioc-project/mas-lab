@@ -440,6 +440,10 @@ def expose_agent(
                 )
             exposure.serve_blocking(manifest, handler)
             return None
+        except BaseException as exc:
+            if lifecycle is not None and _is_failure(exc):
+                lifecycle.agent_failed(agent_id)
+            raise
         finally:
             host = getattr(handler, "host", None)
             if host is not None:
@@ -456,6 +460,8 @@ def expose_agent(
         )
     except Exception:
         close_exposures([handle])
+        if lifecycle is not None:
+            lifecycle.agent_failed(agent_id)
         raise
     url = str(endpoint.get("url") or "").strip() or f"http://{handle.host}:{handle.port}"
     logger.info("agent %r: A2A interrogation listening on %s", (manifest.get("metadata") or {}).get("name") or "", url)
@@ -467,6 +473,13 @@ def expose_agent(
             exposed.close()
             raise
     return exposed
+
+
+def _is_failure(exc: BaseException) -> bool:
+    """An error, or an exit with a code (uvicorn exits 1 when it cannot bind); Ctrl-C and a plain exit are a stop."""
+    if isinstance(exc, SystemExit):
+        return exc.code not in (0, None)
+    return isinstance(exc, Exception)
 
 
 def _served_card(exposure: Any, manifest: dict[str, Any]) -> dict[str, Any] | None:

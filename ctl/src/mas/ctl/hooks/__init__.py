@@ -25,9 +25,19 @@ AGENT_OPENED = "agent.opened"
 AGENT_CLOSED = "agent.closed"
 RUN_STARTED = "run.started"
 RUN_ENDED = "run.ended"
-EVENTS = (AGENT_OPENED, AGENT_CLOSED, RUN_STARTED, RUN_ENDED)
+AGENT_FAILED = "agent.failed"
+RUN_FAILED = "run.failed"
+EVENTS = (AGENT_OPENED, AGENT_CLOSED, AGENT_FAILED, RUN_STARTED, RUN_ENDED, RUN_FAILED)
+# Told once, after the fact: nothing undoes them, and a hook that fails on one never stops what already failed.
+FAILURES = frozenset({AGENT_FAILED, RUN_FAILED})
 # The event that undoes each opening event.
 CLOSES = {AGENT_CLOSED: AGENT_OPENED, RUN_ENDED: RUN_STARTED}
+
+# What a row's ``where`` can test. An ``agent.*`` event carries the agent attributes (and ``card.<path>``, a path into
+# the agent card) and the run attributes; a ``run.*`` event carries the run attributes only.
+AGENT_ATTRIBUTES = ("agent_id", "a2a_url", "mcp_url", "address", "did")
+RUN_ATTRIBUTES = ("run.name", "run.version", "run.description", "run.entry_agent")
+CARD_PREFIX = "card."
 
 
 class HookError(RuntimeError):
