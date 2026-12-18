@@ -686,6 +686,7 @@ The `ContextManagerPlugin` receives these as constructor kwargs. All fields are 
 | `summarizer` | string \| object | Sub-plugin: `llm` or `drop`; object form can set model and instructions. |
 | `working_memory_messages` | `integer` ≥ 0 | **Deprecated, ignored.** Old count cap; overlays that set `200` still parse. |
 | `trimmer` | object | Assembly-time token trimming; accepts `max_tokens`/`token_budget`, `reserve_tokens`, `safety_margin_ratio`, and `on_trim` (`warn`, the default, drops the oldest messages and logs it; `error` fails the model call instead; whatever the value, a request whose newest messages alone are larger than the window fails the call). |
+| `compaction` | object | When the tool rounds of the live turn are folded and what happens when the provider refuses a prompt as too long. `in_turn`: `summarize` (default; one summary replaces the older rounds) or `trim` (the token trim drops the oldest rounds). `threshold_ratio` (default `0.8`): fraction of the input budget at which `in_turn` starts. `keep_rounds` (default `2`): newest rounds always kept verbatim. `on_provider_overflow`: `retry` (default; assemble to a smaller budget and send once more) or `fail`. See [context assembly](context-assembly.md#compaction-of-the-live-turn). |
 | `working_memory_ref` | `string` | Registry ref for the working-memory context source plugin. |
 The [context-manager parameter schemas](../schemas/runtime/fragments/context-manager-params.schema.yaml) define the nested `trimmer` and `summarizer` keys.
 

@@ -272,3 +272,32 @@ def test_the_provider_token_count_corrects_the_estimate_per_model():
     LiveLlmEngine._calibrate_token_estimate(engine, {"prompt_tokens": 10**6}, messages, None)
     assert ctx.token_scales["m"] == 4.0  # clamped
     assert list(ctx.token_scales) == ["m"]
+
+
+def test_a_provider_overflow_error_raises_the_token_scale_for_the_next_assembly():
+    from types import SimpleNamespace
+
+    from mas.runtime.engine.llm_live import LiveLlmEngine
+
+    ctx = SimpleNamespace(token_scales={})
+    engine = SimpleNamespace(ctx=ctx, model="m")
+    messages = [{"role": "user", "content": "x" * 400}]
+    error = RuntimeError("maximum context length is 1000 tokens, your prompt contains at least 900 tokens")
+    LiveLlmEngine._learn_from_overflow(engine, error, messages, None)
+    assert 8.0 > ctx.token_scales["m"] >= 4.0  # 900 real over ~100 estimated, clamped to 4.0
+    ctx.token_scales["m"] = 1.0
+    LiveLlmEngine._learn_from_overflow(engine, RuntimeError("prompt is too long"), messages, None)
+    assert ctx.token_scales["m"] == 1.1  # no count in the error: 10% more headroom
+
+
+def test_on_provider_overflow_fail_turns_the_retry_off():
+    from types import SimpleNamespace
+
+    from mas.runtime.engine.llm_live import LiveLlmEngine
+
+    def mode(manifest):
+        return LiveLlmEngine._retries_on_overflow(SimpleNamespace(manifest=manifest))
+
+    assert mode({}) is True and mode(None) is True
+    assert mode({"spec": {"context_manager": {"params": {"compaction": {"on_provider_overflow": "retry"}}}}}) is True
+    assert mode({"spec": {"context_manager": {"params": {"compaction": {"on_provider_overflow": "fail"}}}}}) is False

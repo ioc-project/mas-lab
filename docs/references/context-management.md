@@ -242,6 +242,22 @@ LLM cache hits.
 
 The `llm` summarizer takes `max_input_tokens` (`summarizer: {type: llm, params: {max_input_tokens: 8000}}`, an integer >= 1). Unset, the cap is worked out from the summary model: its context window from the catalog, less the room for its answer and the safety margin; a model the catalog does not know gets no cap and the whole history is sent. An explicit value wins. It caps the estimated size of the summary call, the instruction included, so a long history cannot exceed the summary model's context. Over the cap, the oldest messages are left out and the newest kept, with a line saying how many were left out; a newest message that alone does not fit is cut to its end; a cap with no room for the history after the instruction answers no summary, so the older turns are dropped and a warning is logged. Each trim, drop, or model with no known window leaves a `limit_applied` record in the trace (`limit: summary_input_tokens`, the limit, its source `explicit` or `derived`, the estimated tokens and how many messages were left out); a model with no known window says so once. `on_overflow: trim` (the default) trims as above; `on_overflow: error` raises `SummaryInputOverflow` ("summary call is about 310000 tokens, over its input limit of 111000 (derived, model gpt-4o-mini, window 128000)") and the context manager lets it stop the run. The testkit checks it (SM-12).
 
+### Live-turn compaction and provider overflow
+
+History is folded by the context manager (above). The tool rounds of the **live turn** are folded by
+`compaction` (defaults `in_turn: summarize`, `threshold_ratio: 0.8`, `keep_rounds: 2`): once the request reaches
+80% of the input budget (window, minus completion reserve and safety margin), every round but the newest two is
+replaced by one summary from the same summarizer, reused by the next calls of the turn. This costs summarizer
+calls inside a long tool loop; `in_turn: trim` keeps only the token trim, which drops the oldest rounds.
+Without a summarizer (`drop`) nothing is summarized.
+
+The estimate is characters divided by four; after each call the engine corrects it per model with the provider's
+own token count. When a provider still refuses a prompt as too long, `compaction.on_provider_overflow: retry`
+(default) raises that model's scale (the provider's count over the estimate when the error states it, and at
+least 10% more), assembles the request again and sends it once; a second refusal fails with
+`CONTEXT_LENGTH_EXCEEDED`. `fail` fails at once. Each compaction leaves a `context_compaction` event
+([traces](traces.md)).
+
 A positive `summary_threshold` sets an earlier absolute estimated-history
 trigger. It is capped by the resolved safety-bounded budget. `trimmer.max_tokens`,
 `trimmer.reserve_tokens`, and `trimmer.safety_margin_ratio` override the
@@ -264,6 +280,11 @@ spec:
         reserve_tokens: 12000
         safety_margin_ratio: 0.1
         on_trim: warn
+      compaction:
+        in_turn: summarize
+        threshold_ratio: 0.8
+        keep_rounds: 2
+        on_provider_overflow: retry
 ```
 
 For a deployment whose provider has an authoritative window different from the

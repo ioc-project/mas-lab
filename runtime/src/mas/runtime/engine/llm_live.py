@@ -52,7 +52,12 @@ from mas.runtime.engine.tools import openai_tools
 from mas.runtime.layers.lifecycle import Lifecycle, acall_tick
 from mas.runtime.layers.probe import PeerProber, ToolProber
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
-from mas.runtime.reliability.classify import classify_llm_failure, classify_llm_http_error
+from mas.runtime.reliability.classify import (
+    classify_llm_failure,
+    classify_llm_http_error,
+    context_overflow_input_tokens,
+    is_context_overflow,
+)
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn
 
@@ -717,11 +722,25 @@ class LiveLlmEngine(Lifecycle):
         stream = self._reasoning_for(io.correlation_id)
         token = _REASONING_STREAM.set(stream)
         try:
-            message, retries = await self._acomplete_with_truncation_policy(
-                messages,
-                tools=tools,
-                temperature=self.temperature,
-            )
+            try:
+                message, retries = await self._acomplete_with_truncation_policy(
+                    messages,
+                    tools=tools,
+                    temperature=self.temperature,
+                )
+            except Exception as exc:
+                if self.ctx is None or not self._retries_on_overflow() or not is_context_overflow(exc):
+                    raise
+                # The provider counted more tokens than the estimate: learn the ratio, assemble again (the
+                # context manager trims or summarizes to the smaller budget) and retry once.
+                self._learn_from_overflow(exc, messages, tool_defs)
+                messages = await self._abuild_messages(tools=tool_defs)
+                tools = llm_request_tools(messages, tools=tool_defs or None)
+                message, retries = await self._acomplete_with_truncation_policy(
+                    messages,
+                    tools=tools,
+                    temperature=self.temperature,
+                )
             self._report_final_reasoning(stream, message)
         except asyncio.CancelledError:
             raise
@@ -758,6 +777,47 @@ class LiveLlmEngine(Lifecycle):
         if sent_max_tokens is None and not retries:
             return ret
         return ret.model_copy(update={"max_tokens": sent_max_tokens, "truncation_retries": retries})
+
+    def _retries_on_overflow(self) -> bool:
+        """``spec.context_manager.params.compaction.on_provider_overflow`` (default ``retry``)."""
+        cm = ((self.manifest or {}).get("spec") or {}).get("context_manager")
+        params = cm.get("params") if isinstance(cm, dict) else None
+        compaction = params.get("compaction") if isinstance(params, dict) else None
+        mode = compaction.get("on_provider_overflow") if isinstance(compaction, dict) else None
+        return mode != "fail"
+
+    def _learn_from_overflow(
+        self, exc: BaseException, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None
+    ) -> None:
+        """After a provider overflow error, raise this model's token scale so the next assembly fits.
+
+        The scale becomes the provider's count over the estimate when the error states the count, and at
+        least 10% above the previous scale either way (the count can sit one token over the window).
+        """
+        ctx = self.ctx
+        previous = ctx.token_scales.get(self.model, 1.0)
+        scale = previous
+        reported = context_overflow_input_tokens(exc)
+        estimated = estimate_prompt_tokens(messages) + estimate_tool_tokens(tools)
+        if reported and estimated > 0:
+            scale = max(scale, reported / estimated)
+        ctx.token_scales[self.model] = min(4.0, scale * 1.1)
+        notes = getattr(ctx, "compaction_notes", None)
+        if isinstance(notes, list):
+            notes.append(
+                {
+                    "reason": "overflow",
+                    "scope": "request",
+                    "model": self.model,
+                    "token_scale": round(ctx.token_scales[self.model], 3),
+                    "reported_input_tokens": reported,
+                }
+            )
+        logger.warning(
+            "LLM prompt exceeded the context window (model=%s); assembling again with token scale %.2f",
+            self.model,
+            ctx.token_scales[self.model],
+        )
 
     def _calibrate_token_estimate(
         self,

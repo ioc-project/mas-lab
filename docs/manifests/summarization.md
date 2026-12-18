@@ -152,6 +152,10 @@ tool schemas, safety margin, and hysteresis.
 | `trimmer.max_tokens` / `trimmer.reserve_tokens` | auto window / completion budget | Assembly-time payload cap (tool-group-aware) |
 | `trimmer.safety_margin_ratio` | `0.1` | Portion kept unused for estimate/provider overhead |
 | `trimmer.on_trim` | `warn` | When the request still does not fit after summarizing: `warn` drops the oldest messages and logs it, `error` fails the model call |
+| `compaction.in_turn` | `summarize` | Older tool rounds of the live turn: one summary (`summarize`) or left to the token trim (`trim`) |
+| `compaction.threshold_ratio` | `0.8` | Share of the input budget at which `in_turn` starts |
+| `compaction.keep_rounds` | `2` | Newest tool rounds of the turn always kept verbatim |
+| `compaction.on_provider_overflow` | `retry` | A prompt the provider refuses as too long: `retry` assembles to a smaller budget and sends once more; `fail` fails at once |
 | `keep_turns` | `10` | Recent user turns never summarized |
 | `hysteresis_ratio` | `0.1` | Reuse the summary until near the hard budget |
 

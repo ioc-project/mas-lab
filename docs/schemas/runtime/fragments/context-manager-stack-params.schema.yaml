@@ -15,5 +15,6 @@ properties:
   working_memory_messages: {}
   max_in_turn_messages: {}
   trimmer: {}
+  compaction: {}
   working_memory_ref: {}
   max_messages: {}

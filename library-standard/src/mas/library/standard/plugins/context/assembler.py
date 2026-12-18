@@ -89,9 +89,11 @@ from mas.library.standard.lib.context.committed_history import (
 )
 from mas.library.standard.lib.context.history_budget import (
     assembly_trimmer_params,
+    compaction_params,
     context_manager_history_budget_hint,
     explicit_trimmer,
 )
+from mas.library.standard.lib.context.in_turn import compact_in_turn
 from mas.library.standard.lib.context.payload import sanitize_provider_messages
 from mas.library.standard.lib.context.pinned_history import drop_prefix_duplicates
 from mas.library.standard.lib.context.working_memory import (
@@ -285,6 +287,7 @@ class ContextAssemblerPlugin(BasePlugin):
         super().__init__()
         self._token_budget = token_budget
         self._trim_reported = 0  # most messages the token budget has dropped and the log has said so
+        self._in_turn_warned = False  # the log has said once that live-turn rounds were summarized
         self._always_reassemble = always_reassemble
         # When True: the assembled segment metadata is stored in
         # hook_data["_context_segments"] for the ObservabilityPlugin to emit
@@ -342,6 +345,20 @@ class ContextAssemblerPlugin(BasePlugin):
             else:
                 logger.warning("limit applied (no recorder to emit it): %s", record)
 
+    def _emit_compaction(self, **fields: Any) -> None:
+        """Record one compaction (history, live turn or a provider overflow) as a ``context_compaction`` event."""
+        record = {
+            "kind": "context_compaction",
+            "agent_id": getattr(self, "agent_id", "unknown"),
+            "timestamp": time.time(),
+            **fields,
+        }
+        recorder = getattr(getattr(self, "agent", None), "recorder", None)
+        if recorder is not None:
+            recorder.emit(record)
+        else:
+            logger.info("context compaction (no recorder to emit it): %s", record)
+
     async def assemble_messages(
         self,
         ctx: Any,
@@ -360,6 +377,9 @@ class ContextAssemblerPlugin(BasePlugin):
         """
         _ = correlation_id
         manifest = manifest if manifest is not None else self._manifest
+        notes = getattr(ctx, "compaction_notes", None)
+        while isinstance(notes, list) and notes:
+            self._emit_compaction(**notes.pop(0))
 
         messages: List[Dict[str, Any]] = []
         system_parts: List[str] = []
@@ -412,6 +432,7 @@ class ContextAssemblerPlugin(BasePlugin):
         # the shorter history: the count is kept on the session and reported with what the token budget drops.
         view_dropped = int(getattr(ctx, "history_rows_dropped", 0) or 0)
         if managed != past:
+            self._emit_compaction(reason="threshold", scope="history", rows_before=len(past), rows_after=len(managed))
             view_dropped += max(0, len(past) - len(managed))
             apply_request_view(ctx, managed, manifest=manifest)
             try:
@@ -437,12 +458,32 @@ class ContextAssemblerPlugin(BasePlugin):
             context_window_override=context_window,
             completion_tokens_override=completion_tokens,
         )
+        # The estimate is characters / 4. The engine keeps, per model, how far it was from the provider's
+        # own count (ratio real / estimated); the window and the reserve are real tokens, so they are divided
+        # by it to get estimate units. The tool schemas are measured by the estimate already: not scaled.
+        scale = float((getattr(ctx, "token_scales", None) or {}).get(resolved_model or "", 1.0))
+        compaction = compaction_params(manifest)
+        if trimmer is not None and wm_messages and compaction["in_turn"] == "summarize":
+            wm_messages, report = await compact_in_turn(
+                ctx,
+                wm_messages,
+                cm=cm,
+                params=compaction,
+                budget_tokens=int((trimmer[0] - trimmer[1]) / scale),
+                other_tokens=estimate_tokens(messages) + estimate_tool_tokens(tools),
+            )
+            if report is not None:
+                self._emit_compaction(**report)
+                if report.get("summarized") and not self._in_turn_warned:
+                    self._in_turn_warned = True
+                    logger.warning(
+                        "context compaction: the older tool rounds of this turn were replaced by a summary "
+                        "(request over %d%% of the input budget). Set compaction.in_turn: trim to keep the rounds "
+                        "and let the token trim drop the oldest instead.",
+                        round(compaction["threshold_ratio"] * 100),
+                    )
         if trimmer is not None:
             max_tokens, reserve = trimmer
-            # The estimate is characters / 4. The engine keeps, per model, how far it was from the provider's
-            # own count (ratio real / estimated); the window and the reserve are real tokens, so they are divided
-            # by it to get estimate units. The tool schemas are measured by the estimate already: not scaled.
-            scale = float((getattr(ctx, "token_scales", None) or {}).get(resolved_model or "", 1.0))
             trim_report: dict[str, Any] = {}
             messages = trim_messages_to_budget(
                 messages,
@@ -496,7 +537,9 @@ class ContextAssemblerPlugin(BasePlugin):
         """Fold the covering set after a turn commit; next request is re-assembled."""
         resolved = manifest if manifest is not None else self._manifest
         try:
-            await compact_request_view(ctx, manifest=resolved)
+            folded = await compact_request_view(ctx, manifest=resolved)
+            if folded:
+                self._emit_compaction(reason="threshold", scope="history", **folded)
         finally:
             # The turn commit just before this wrote a chunk, and the pass may have refused one or dropped turns:
             # emit those now, not at the next assembly. ``finally`` so an ``on_overflow: error`` stop keeps them.

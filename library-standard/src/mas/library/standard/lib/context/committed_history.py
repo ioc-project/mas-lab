@@ -73,20 +73,21 @@ def apply_request_view(
         ctx.turn_history = history[-n_managed_turns:]
 
 
-async def compact_committed_history(ctx: Any, *, manifest: dict | None = None) -> None:
+async def compact_committed_history(ctx: Any, *, manifest: dict | None = None) -> dict[str, int] | None:
     """Fold the covering prefix when the next request would not fit.
 
     Leaves stay stored. Under-budget ``managed == past`` is a no-op, so a run
-    that never hit the window keeps the same committed bytes as before.
+    that never hit the window keeps the same committed bytes as before. Returns the row counts when it folded.
     """
     resolved = manifest if manifest is not None else getattr(ctx, "manifest", None)
     past = request_history(ctx, manifest=resolved)
     if not past:
-        return
+        return None
 
     cm = cached_context_manager(ctx, resolved)
     budget = context_manager_history_budget_hint(resolved, fixed_context_tokens=0)
     managed = await settle(cm.manage_history(past, budget))
     if managed == past:
-        return
+        return None
     apply_request_view(ctx, managed, manifest=resolved)
+    return {"rows_before": len(past), "rows_after": len(managed)}

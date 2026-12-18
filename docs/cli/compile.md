@@ -273,7 +273,7 @@ The model is not baked in. When neither the agent nor its MAS names a model, it 
 - `spec.models[0]`: the MAS's model when the agent names none, else `model: any`. At run time `--model`, the experiment, the infra and local `config.yaml` can still set it, in that order, for a row that says `any`. A row that names a model also gets `context_window`, `max_tokens`, `temperature` (`0.7` unless the catalog says otherwise) and `on_truncation`, and `model_data`: the prompt-cache facts of the model, the data version and the cache markers a run places (see [Model data](../manifests/llm-model-catalog.md#the-facts-a-run-decided-on)).
 - A MAS gets no defaults of its own: its `spec.models` stays as written (omitted means `any`). Each agent gets the defaults above.
 - A limit that is unset is omitted (`max_steps`, `max_spawns`, a timeout): nothing in a compiled file hides a limit. See [limits](../references/hardening.md#the-levers).
-- `spec.context_manager`: `summarising`, `keep_turns` 10, `hysteresis_ratio` 0.1, `summarizer: llm`, safety margin 0.1.
+- `spec.context_manager`: `summarising`, `keep_turns` 10, `hysteresis_ratio` 0.1, `summarizer: llm`, safety margin 0.1, `compaction` (`in_turn: summarize`, `threshold_ratio: 0.8`, `keep_rounds: 2`, `on_provider_overflow: retry`).
 - `spec.assembler`: package default `assembler`. Compile fills `emit_segments: true` and `always_reassemble: false`.
 
 ### Which spec owns which setting
