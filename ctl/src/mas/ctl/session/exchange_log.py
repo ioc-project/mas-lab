@@ -183,7 +183,46 @@ def _format_summary(agent_id: str, ex: ExchangeRecord, opts: TraceFormatOptions)
     preview = _summary_preview(ex)
     if preview:
         parts.append(_tone(preview, "user", opts.color))
-    return " ".join(parts)
+    line = " ".join(parts)
+    usage = usage_line(ex)
+    return f"{line}\n  {usage}" if usage else line
+
+
+def _cached_tokens(usage: dict[str, Any]) -> int:
+    """Prompt tokens served from the provider's cache (0 when it reports none), under the names providers use."""
+    details = usage.get("prompt_tokens_details")
+    details = details if isinstance(details, dict) else {}
+    raw = (
+        details.get("cached_tokens")
+        or details.get("cache_read_input_tokens")
+        or usage.get("cache_read_input_tokens")
+        or usage.get("cached_tokens")
+        or 0
+    )
+    try:
+        return max(0, int(raw))
+    except (TypeError, ValueError):
+        return 0
+
+
+def usage_line(ex: ExchangeRecord) -> str:
+    """``usage: prompt=P (cached=C uncached=U) completion=C reasoning=R`` of an LLM response.
+
+    The prompt is always split into cached and uncached tokens (cached is 0 when the provider reports none);
+    completion and reasoning are left out when not reported."""
+    if ex.kind != "llm_response" or not ex.usage:
+        return ""
+    parts = []
+    prompt = ex.usage.get("prompt_tokens")
+    if prompt is not None:
+        cached = min(int(prompt), _cached_tokens(ex.usage))
+        parts.append(f"prompt={prompt} (cached={cached} uncached={int(prompt) - cached})")
+    parts += [
+        f"{name}={ex.usage[key]}"
+        for name, key in (("completion", "completion_tokens"), ("reasoning", "reasoning_tokens"))
+        if ex.usage.get(key) is not None
+    ]
+    return f"usage: {' '.join(parts)}" if parts else ""
 
 
 def _format_dump(agent_id: str, ex: ExchangeRecord, opts: TraceFormatOptions) -> str:
@@ -199,6 +238,8 @@ def _format_dump(agent_id: str, ex: ExchangeRecord, opts: TraceFormatOptions) ->
     meta = _metadata_line(ex)
     if meta:
         lines.append(f"  {meta}")
+    if usage := usage_line(ex):
+        lines.append(f"  {usage}")
     if opts.engine_io and ex.engine_raw.strip():
         lines.append("  engine:")
         for line in ex.engine_raw.strip().splitlines():

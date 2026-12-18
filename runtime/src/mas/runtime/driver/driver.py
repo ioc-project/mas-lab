@@ -114,6 +114,7 @@ class ExchangeRecord:
     caller_agent_id: str | None = None
     cache_status: str | None = None
     cache_layer: str = ""
+    usage: dict[str, Any] | None = None  # provider token usage of an llm_response
 
 
 def _engine_chain(engine: Any):
@@ -964,6 +965,7 @@ class KernelDriver(Lifecycle):
                     engine_raw=engine_raw,
                     cache_status=ret.cache_status,
                     cache_layer=ret.cache_layer or "",
+                    usage=dict(ret.usage) if ret.usage else None,
                 ),
             )
         elif io.op == "TOOL_CALL" and ret.text:

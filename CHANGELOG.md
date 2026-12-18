@@ -1314,6 +1314,11 @@ reconciling the release notes with the code and docs currently on that branch.
 - The readiness poll of a service starts at 10 ms and backs off to 0.5 s (fixtures polled every 10 ms; `service_start` every 50 ms up to 1 s).
 - A process service of a pipeline writes its output to `fixture.log` (it was discarded), and a leftover one of an earlier run is reaped when the next batch starts, as fixtures are; `docker compose` services start with `--wait` and stop with a timeout.
 - A `kind: service` fixture finds its infra bundle in the workspace's `infra/` folder when the experiment has none, as `service_start` does.
+- The `gauss` admission now counts the model calls of a lab run. The observability plugin worker started in an empty context, so the records it published never reached the run's event stream and the call meter read zero; it now gets the run's stream. A 128-run experiment no longer stays at `start` runs in flight.
+- An LLMProxy infra file with `proxy.api_key` and no `proxy.api_base` is kept, so `OPENAI_BASE_URL` (then `OPENAI_API_BASE`) fills its address as `docs/manifests/infra.md` says. Before, the file was dropped as a whole.
+- A MAS overlay that patches `agents.<id>.models` (or another key an agent patch does not take) now says which key is refused, lists the allowed keys and points to an Agent overlay with `target.name`.
+- `--override 'experiment.models.main=...'` on `mas-lab benchmark run` now says that a path naming the experiment file is written `experiment:experiment.<path>`, with the corrected flag.
+- `mas-ctl chat --trace` and `--trace full` print `usage: prompt=P (cached=C uncached=U) completion=C reasoning=R` under each model response: the prompt is always split into cached and uncached tokens (cached is 0 when the provider reports none); completion and reasoning are left out when not reported.
 
 ## [0.2.0] - 2026-09-30 (release candidate)
 

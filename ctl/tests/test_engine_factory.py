@@ -746,6 +746,21 @@ def test_build_engine_warns_when_openai_base_url_is_ignored(monkeypatch, tmp_pat
     assert sel.engine.llm_provider.api_base == "https://example.invalid/v1"
 
 
+def test_a_file_with_a_key_and_no_api_base_follows_openai_base_url(monkeypatch, tmp_path):
+    """The documented fallback: the file keeps its key, the address comes from the environment."""
+    path = tmp_path / "llm.yaml"
+    path.write_text(
+        "apiVersion: infra/v1\nkind: LLMProxy\nmetadata:\n  name: llm\n"
+        "spec:\n  protocol: openai\n  proxy:\n    api_key: {secret: openai}\n"
+        "  models:\n    mappings:\n      default: gpt-4o\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://example.invalid/v1")
+    sel = _build_from(monkeypatch, tmp_path, str(path))
+    assert sel.engine.api_base == "https://example.invalid/v1"
+    assert sel.engine.llm_provider.api_base == "https://example.invalid/v1"
+
+
 def test_standard_openai_uses_the_url_in_the_file(monkeypatch, tmp_path, caplog):
     monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:9/v1")
     with caplog.at_level("WARNING"):

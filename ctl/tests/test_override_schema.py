@@ -283,3 +283,15 @@ def test_overlay_patch_rejects_unknown_observability_plugin() -> None:
                 },
             },
         )
+
+
+def test_an_experiment_path_without_the_file_prefix_shows_the_working_spelling() -> None:
+    from mas.ctl.overrides.schema import assert_path_declared
+
+    schema = load_schema("experiment")
+    with pytest.raises(ValueError, match="not in the schema") as err:
+        assert_path_declared(schema, _path("experiment.models.main=azure/gpt-5.4"))
+    text = str(err.value)
+    assert "experiment:experiment.<path>" in text
+    assert "--override 'experiment:experiment.models.main=VALUE'" in text
+    assert_path_declared(schema, _path("experiment:experiment.models.main=azure/gpt-5.4"))  # the working one

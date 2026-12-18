@@ -374,3 +374,49 @@ def test_cache_hit_note_only_with_verbose():
     plugin.configure(trace=False, verbose=1, agent_id="agent", fmt=TraceFormatOptions())
     plugin.on_exchange(ExchangeRecord(kind="llm_response", text="hi", cache_status="miss"))
     assert miss.getvalue() == ""
+
+
+def _llm_response(usage):
+    return ExchangeRecord(
+        kind="llm_response", text="hello", model="m", op="LLM_CALL", response_kind="MODEL_TEXT", usage=usage
+    )
+
+
+def test_the_llm_response_shows_its_token_usage_in_summary_and_full():
+    ex = _llm_response({"prompt_tokens": 12, "completion_tokens": 30, "reasoning_tokens": 25, "total_tokens": 42})
+    line = "usage: prompt=12 (cached=0 uncached=12) completion=30 reasoning=25"
+    assert line in format_exchange("a", ex, fmt=TraceFormatOptions(summary_only=True)).splitlines()[-1]
+    assert f"  {line}" in format_exchange("a", ex, fmt=TraceFormatOptions()).splitlines()
+
+
+def test_a_usage_part_the_provider_did_not_report_is_left_out():
+    out = format_exchange("a", _llm_response({"prompt_tokens": 12, "completion_tokens": 3}), fmt=TraceFormatOptions())
+    assert "usage: prompt=12 (cached=0 uncached=12) completion=3" in out and "reasoning" not in out
+    assert "usage:" not in format_exchange("a", _llm_response(None), fmt=TraceFormatOptions())
+
+
+def test_the_prompt_is_split_into_cached_and_uncached_tokens_under_every_provider_name():
+    def line(usage):
+        return format_exchange("a", _llm_response(usage), fmt=TraceFormatOptions(summary_only=True))
+
+    assert "prompt=100 (cached=60 uncached=40)" in line(
+        {"prompt_tokens": 100, "prompt_tokens_details": {"cached_tokens": 60}}
+    )
+    assert "prompt=100 (cached=70 uncached=30)" in line({"prompt_tokens": 100, "cache_read_input_tokens": 70})
+    assert "prompt=100 (cached=100 uncached=0)" in line({"prompt_tokens": 100, "cached_tokens": 500})  # capped
+    assert "prompt=100 (cached=0 uncached=100)" in line({"prompt_tokens": 100, "cached_tokens": "x"})
+
+
+def test_an_anthropic_usage_after_the_provider_normalizes_it_splits_right():
+    # What the anthropic LLM plugin hands over: prompt_tokens already counts input + cache write + cache read.
+    usage = {
+        "input_tokens": 10,
+        "cache_read_input_tokens": 60,
+        "cache_creation_input_tokens": 5,
+        "cached_tokens": 60,
+        "cache_write_tokens": 5,
+        "prompt_tokens": 75,
+        "completion_tokens": 3,
+    }
+    out = format_exchange("a", _llm_response(usage), fmt=TraceFormatOptions(summary_only=True))
+    assert "prompt=75 (cached=60 uncached=15) completion=3" in out

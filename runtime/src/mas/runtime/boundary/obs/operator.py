@@ -835,14 +835,21 @@ class ObservabilityOperator:
             self._plugin_queue = queue.Queue()
         if self._plugin_worker is not None and self._plugin_worker.is_alive():
             return
+        from mas.runtime.boundary.obs.event_stream import get_event_stream
+
+        # the worker starts in an empty context: hand it the run's event stream, or what plugins publish is lost
         self._plugin_worker = new_thread(
             target=self._plugin_worker_loop,
+            args=(get_event_stream(),),
             name="obs-plugin-worker",
             daemon=True,
         )
         self._plugin_worker.start()
 
-    def _plugin_worker_loop(self) -> None:
+    def _plugin_worker_loop(self, stream) -> None:
+        from mas.runtime.boundary.obs.event_stream import set_event_stream
+
+        set_event_stream(stream)
         assert self._plugin_queue is not None
         while True:
             transition = self._plugin_queue.get()
