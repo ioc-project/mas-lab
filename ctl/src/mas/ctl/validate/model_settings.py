@@ -98,3 +98,70 @@ def model_setting_findings(spec: Mapping[str, Any]) -> list[str]:
                 f"models[{label}].temperature: {msg}" for msg in _check_temperature(spec, row, row["temperature"])
             )
     return findings
+
+
+def _unknown_hint(name: str) -> str:
+    return (
+        f"model {name!r} is not in the model catalog, so its context window, pricing and settings are unknown "
+        "(give context_window on the row, or let an infra declare it under models.served)"
+    )
+
+
+def unknown_model_findings(spec: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """``(path, message)`` for each named model of an agent's ``spec.models[]`` that the model catalog does not know.
+
+    ``any``, ``scripted`` (a lab stand-in) and an omitted name are skipped.
+    A name an infra serves under ``models.served`` is unknown here (the agent is read alone): a warning.
+    """
+    from mas.ctl.session.engine_factory import _requires_concrete_model
+    from mas.runtime.engine.llm_model_catalog import default_model_catalog
+
+    if not _requires_concrete_model({"spec": spec}):
+        return []  # a pattern that never calls an LLM (scripted) names a pseudo-model
+    catalog = default_model_catalog()
+    rows = spec.get("models")
+    out: list[tuple[str, str]] = []
+    for index, row in enumerate(rows if isinstance(rows, list) else ()):
+        name = str(row.get("model") or "").strip() if isinstance(row, dict) else ""
+        if name and name not in ("any", "scripted") and catalog.get(name) is None:
+            label = str(row.get("id") or index)
+            out.append((f"spec.models[{label}].model", _unknown_hint(name)))
+    return out
+
+
+def served_model_findings(models: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """``(path, message)`` for the ``models`` block of an LLMProxy infra.
+
+    A ``served`` row whose real model the catalog does not know; a ``mappings`` line (an alias for a provider
+    id) that no row covers and whose names the catalog does not know either, so the real model behind it
+    is undeclared.
+    """
+    from mas.runtime.engine.llm_model_catalog import default_model_catalog
+
+    catalog = default_model_catalog()
+    out: list[tuple[str, str]] = []
+    declared: set[str] = set()
+    for index, row in enumerate(models.get("served") or []):
+        if not isinstance(row, dict):
+            continue
+        model = str(row.get("model") or "").strip()
+        declared.update((model, str(row.get("alias") or model).strip()))
+        if model and catalog.get(model) is None:
+            out.append((f"spec.models.served[{index}].model", _unknown_hint(model)))
+    mappings = models.get("mappings") or {}
+    for src, dst in mappings.items() if isinstance(mappings, dict) else ():
+        end, seen = str(dst or ""), set()
+        while end in mappings and end not in seen:  # a chain ends at the provider id
+            seen.add(end)
+            end = str(mappings[end] or "")
+        names = {str(src), str(dst or ""), end}
+        if declared & names or any(catalog.get(n) is not None for n in names if n):
+            continue
+        out.append(
+            (
+                f"spec.models.mappings.{src}",
+                f"the real model behind {str(src)!r} is not declared and the model catalog does not know it: add a "
+                f"models.served row ({{model: <real model>, alias: {end or src}}})",
+            )
+        )
+    return out

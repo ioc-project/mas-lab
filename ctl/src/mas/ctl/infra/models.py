@@ -90,6 +90,7 @@ class ModelsSpec:
     default_llm: str | None = None
     default_embed: str | None = None
     mappings: dict[str, str] = field(default_factory=dict)
+    served: list[dict[str, Any]] = field(default_factory=list)
     generation: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -98,6 +99,31 @@ class ModelsSpec:
 
     def resolve(self, model: str) -> str:
         return self.mappings.get(model, model)
+
+
+def _models_spec(models_raw: dict[str, Any], defaults: dict[str, Any], *, where: str) -> ModelsSpec:
+    """The ``models`` block: ``served`` rows checked, each giving ``mappings`` its ``model: alias`` line."""
+    from mas.runtime.registry.llm_provider_registry import parse_served
+
+    served = parse_served(models_raw.get("served"), where=f"{where}: models.served")
+    mappings = dict(models_raw.get("mappings") or {})
+    for row in served:
+        if row["alias"] == row["model"]:
+            continue
+        if mappings.get(row["model"], row["alias"]) != row["alias"]:
+            raise ValueError(
+                f"{where}: {row['model']!r} is in models.served (alias {row['alias']!r}) and in models.mappings "
+                f"({mappings[row['model']]!r}): keep one"
+            )
+        mappings[row["model"]] = row["alias"]
+    return ModelsSpec(
+        allowed=normalize_allowed(models_raw.get("allowed") or models_raw.get("available") or []),
+        default_llm=defaults.get("llm"),
+        default_embed=defaults.get("embed") or defaults.get("embedding"),
+        mappings=mappings,
+        served=served,
+        generation=dict(models_raw.get("generation") or {}),
+    )
 
 
 @dataclass
@@ -184,13 +210,7 @@ class InfraManifest:
                 timeout=float(proxy_raw["timeout"]) if proxy_raw.get("timeout") is not None else None,
                 extras=proxy_protocol_fields(proxy_raw if isinstance(proxy_raw, dict) else {}),
             ),
-            models=ModelsSpec(
-                allowed=normalize_allowed(models_raw.get("allowed") or models_raw.get("available") or []),
-                default_llm=defaults.get("llm"),
-                default_embed=defaults.get("embed") or defaults.get("embedding"),
-                mappings=dict(models_raw.get("mappings") or {}),
-                generation=dict(models_raw.get("generation") or {}),
-            ),
+            models=_models_spec(models_raw, defaults, where=str(name or kind or "infra")),
             model_access=dict(spec.get("model_access") or {}),
             protocol=str(spec.get("protocol") or "").strip(),
             tool_servers=[dict(item) for item in (spec.get("tool_servers") or []) if isinstance(item, dict)],
@@ -229,6 +249,8 @@ class InfraManifest:
             "mappings": dict(self.models.mappings),
             "generation": dict(self.models.generation),
         }
+        if self.models.served:
+            models["served"] = [dict(row) for row in self.models.served]
         if defaults:
             models["defaults"] = defaults
         spec: dict[str, Any] = {
@@ -283,6 +305,7 @@ class InfraManifest:
             "api_base": self.proxy.api_base,
             "default_model": self.models.default_llm,
             "mappings": dict(self.models.mappings),
+            "served": [dict(row) for row in self.models.served],
             "allowed": list(self.models.allowed),
             "model_access": dict(self.model_access),
             "pipeline": list(self.pipeline),

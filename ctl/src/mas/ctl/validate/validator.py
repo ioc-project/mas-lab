@@ -323,6 +323,10 @@ def validate_data(
             spec
         ):  # the check the engine runs at startup and the session runs on a change
             result.issues.append(ValidationIssue("warning", msg, path="spec.models"))
+        from mas.ctl.validate.model_settings import unknown_model_findings
+
+        for path, msg in unknown_model_findings(spec):
+            result.issues.append(ValidationIssue("warning", msg, path=path))
 
     if resolved_kind in {"agent", "overlay"}:
         from mas.ctl.validate.deprecations import collect_system_tool_kind_deprecation
@@ -353,6 +357,11 @@ def validate_data(
         for path, row in endpoint_rows(data):
             if (issue := row_issue(row)) is not None:
                 result.issues.append(ValidationIssue("error", f"{path}: {issue}", path=path))
+        if data.get("kind") in {"LLMProxy", "LLMLocal"}:
+            from mas.ctl.validate.model_settings import served_model_findings
+
+            for path, msg in served_model_findings((data.get("spec") or {}).get("models") or {}):
+                result.issues.append(ValidationIssue("warning", msg, path=path))
         if data.get("kind") == "Authorization":
             from mas.ctl.infra.authorization import document_problems
 

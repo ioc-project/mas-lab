@@ -339,6 +339,7 @@ spec:
 | Key | Meaning |
 |-----|---------|
 | `models.mappings` | Logical name → provider model id. The resolver follows chains (`default → mini → gpt-4o-mini`); a cycle is an error |
+| `models.served` | The models this endpoint serves: rows of `model` (the real model), `alias` (the name the endpoint is called with), `hints` and an optional `context_window`. See [Served models](#served-models) |
 | `models.allowed` | Model ids this leaf serves (`available` on `LLMLocal`). `"*"` (or `["*"]`) discovers them from the endpoint, see [Discovering models](#discovering-models). With one leaf the list is informational. With several leaves it is the claim list the router uses |
 | `models.defaults.llm` / `.embed` | Default chat and embedding model ids. `defaults.llm` fills Agent/MAS `model: any` after the experiment pin and before workspace `config.yaml` |
 | `models.generation` | Output-token, context-window, and pricing policy; see [LLM output-token policy](#llm-output-token-policy) |
@@ -357,6 +358,63 @@ Other `spec` fields:
 Retry is a `retry` layer on the infra pipeline, not a field on `spec.proxy`
 (`api_base`, `api_key`, `timeout`). Default steps load when the pipeline
 omits retry. Prefer listing the layer. See [reliability.md](../references/reliability.md).
+
+### Served models
+
+A gateway often serves a model under a name of its own (`gemma-worker`) that says nothing about the model. Declare
+both in `models.served`: the **real model** and the **alias** the endpoint is called with.
+
+```yaml
+spec:
+  proxy: {api_base: https://gateway.example.com/v1, api_key: {secret: GATEWAY_KEY}}
+  models:
+    served:
+      - model: gemma4               # the real model: a model catalog id or alias
+        context_window: 131072      # what this deployment serves, if less than the catalog says
+        alias: gemma-worker         # what the endpoint is called with (default: the model)
+        hints: [gemma, cheap]       # labels an agent can ask for
+      - model: gpt-4o
+        hints: [smart]
+```
+
+| Field | Meaning |
+|-------|---------|
+| `model` | Required. The real model, by its [catalog id](llm-model-catalog.md#naming) or an alias of it. An agent writes this name; routing claims it. The [model catalog](llm-model-catalog.md) data (context window, pricing, settings) is read for it |
+| `alias` | The name sent to the endpoint. Defaults to `model`. The alias resolves to the real model's catalog entry too, so a call made by the alias gets the same window, pricing and settings |
+| `context_window` | Optional. The input window this deployment serves the model with, when it is smaller than the catalog's (a vLLM started with `--max-model-len`). It applies to calls made by the alias; the real model's own entry is unchanged. `models.generation.context_window` is the same override for every model of the endpoint |
+| `hints` | Labels for `spec.models[].hint` |
+
+A leaf with `models.allowed: "*"` on a LiteLLM gateway needs no row for a model the catalog knows: the discovery also
+reads the gateway's `model/info` (next to `models`, same key) and teaches the catalog which model stands behind each
+name (`gemma-worker` is `hosted_vllm/google/gemma-4-26B-A4B-it`, so it is `google/gemma-4-26B-A4B-it`). It is best
+effort and silent: an endpoint without `model/info`, or a model the catalog does not know, keeps the warning above.
+A row still wins, and is where `context_window` goes: the gateway does not report the window it was started with.
+
+A row gives `models.mappings` the line `model: alias`; a row and a mapping that disagree for one model is an error.
+`models.allowed` still limits which names the leaf claims; a served `model` and its `alias` are claimed too.
+
+`mas-ctl validate` warns for a served `model` the model catalog does not know (`gemma` is not a catalog name; `gemma4`
+is), for a `mappings` line that no row covers and whose names the catalog does not know, and for an agent
+`spec.models[].model` the catalog does not know (the agent check cannot see an infra that serves the alias, so it is a
+warning).
+
+**`models.mappings` alone still works** (an alias name is mapped to a provider id, as before). The real model behind
+the alias is then unknown, so a mapping whose names the catalog does not know leaves one warning: add a `served`
+row. A served `model` the catalog does not know leaves one warning too; set `models.generation` to give its limits.
+
+**Model hint.** An agent that does not care which model, but wants a kind, writes a hint:
+
+```yaml
+spec:
+  models:
+    - id: main
+      model: any
+      hint: cheap      # the first served row whose hints hold "cheap", or whose model name contains it
+```
+
+The hint is used only when `model` is `any` or omitted, after an explicit model and before the MAS, experiment and
+infra defaults. Rows matching on `hints` win over rows matching on the model name. Several different models at the
+same level, or no match, is an error that lists the choices. A hint is never sent to the endpoint.
 
 ### Discovering models
 

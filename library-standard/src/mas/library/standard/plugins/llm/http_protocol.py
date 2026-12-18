@@ -347,12 +347,16 @@ class HttpLlmProtocol(LayerLifecycle):
     def model_listing(cls, api_base: str, params: dict[str, Any]) -> ModelListing:
         """The request that lists the models of this protocol's endpoint (``models.allowed: "*"``).
 
-        The default is the OpenAI-compatible list, ``GET {api_base}/models`` with a bearer key.
+        The default is the OpenAI-compatible list, ``GET {api_base}/models`` with a bearer key, and the LiteLLM
+        ``{api_base}/model/info`` that a gateway answers with the model behind each name.
         A protocol whose endpoint lists its models another way overrides this; one that cannot raises
         ``ModelListingUnsupported``.
         *params* are the flat fields of the leaf (``proxy`` merged in).
         """
-        return ModelListing(url=f"{api_base.rstrip('/')}/models", key_header=("Authorization", "Bearer "))
+        base = api_base.rstrip("/")
+        return ModelListing(
+            url=f"{base}/models", key_header=("Authorization", "Bearer "), aliases_url=f"{base}/model/info"
+        )
 
     def _key_headers(self) -> dict[str, str]:
         """The auth header for this request, the key revealed here (none while an optional key is not set).

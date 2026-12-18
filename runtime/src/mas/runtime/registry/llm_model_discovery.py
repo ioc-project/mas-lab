@@ -100,6 +100,7 @@ class ModelListing:
     key_header: tuple[str, str] | None = None  # (header name, value prefix) the API key travels in
     query: Mapping[str, str] = field(default_factory=dict)
     parse: Callable[[Any], list[str]] = parse_model_ids
+    aliases_url: str = ""  # where a gateway says which model stands behind each name it lists (LiteLLM model/info)
 
 
 class ModelListingUnsupported(Exception):
@@ -137,6 +138,40 @@ def discover_models(
         ids = ()
     _DISCOVERED[cache_key] = ids
     return list(ids)
+
+
+def parse_gateway_aliases(payload: Any) -> dict[str, str]:
+    """``{alias: real model}`` from a LiteLLM ``/model/info`` reply (``model_name`` and ``litellm_params.model``)."""
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    out: dict[str, str] = {}
+    for item in rows if isinstance(rows, list) else []:
+        item = item if isinstance(item, dict) else {}
+        params = item.get("litellm_params") if isinstance(item.get("litellm_params"), dict) else {}
+        alias, real = str(item.get("model_name") or "").strip(), str(params.get("model") or "").strip()
+        if alias and real:
+            out[alias] = real
+    return out
+
+
+def discover_gateway_aliases(
+    listing: ModelListing, *, key: str = "", timeout: float = DEFAULT_DISCOVERY_TIMEOUT
+) -> dict[str, str]:
+    """The real model behind each name a LiteLLM-style gateway serves, from the ``aliases_url`` of its listing.
+
+    Best effort and quiet: an endpoint that is not such a gateway (no ``model/info``, another reply) gives ``{}``.
+    """
+    url = listing.aliases_url
+    if not url:
+        return {}
+    headers = dict(listing.headers)
+    if key and listing.key_header:
+        headers[listing.key_header[0]] = listing.key_header[1] + key
+    try:
+        with httpx.Client(timeout=timeout, follow_redirects=False, **httpx_client_kwargs_for(url)) as client:
+            resp = client.get(url, headers=headers)
+        return parse_gateway_aliases(resp.json()) if resp.status_code == 200 else {}
+    except (httpx.HTTPError, ValueError):
+        return {}
 
 
 def _stem(ident: str) -> str:

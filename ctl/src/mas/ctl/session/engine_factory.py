@@ -150,8 +150,18 @@ def resolve_model_name(
             if llm.get("model"):
                 warn_llm_spec_fallback("model")
                 declared = concrete_model(llm.get("model"))
+        hinted = None
+        if not declared and entry and entry.get("hint"):
+            from mas.runtime.registry.llm_provider_registry import model_for_hint
+
+            hint_leaves = (infra.llm_proxies if infra is not None else None) or {"default": llm_proxy}
+            try:
+                hinted = model_for_hint(str(entry["hint"]), hint_leaves)
+            except ValueError as exc:
+                raise UnresolvedModelError(str(exc)) from None
         raw, _source = first_concrete(
             (declared, "spec.models"),
+            (hinted, "spec.models[].hint"),
             (parent_default, "mas.spec.models"),
             (experiment_default, "experiment.model"),
             (infra_default, "infra.models.defaults.llm"),

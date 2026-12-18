@@ -9,7 +9,7 @@ tables (LiteLLM, OpenRouter, …) are listed as sources, not vendored.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -101,7 +101,28 @@ class ModelCatalog:
                 return self.models.get(mapped)
             if candidate in self.models:
                 return self.models[candidate]
+        lowered = name.lower()  # a repo id is written with its own case (`google/gemma-4-26B-A4B-it`), served in any
+        for known, info in self.models.items():
+            if lowered == known.lower() or lowered in (alias.lower() for alias in info.aliases):
+                return info
         return None
+
+    def add_alias(self, alias: str, model: str, *, context_window: int | None = None) -> bool:
+        """Make ``alias`` (a name an infra serves a model by) resolve to ``model``'s catalog entry.
+
+        With ``context_window`` the alias gets its own copy of the entry with that window: the window this
+        deployment serves the model with, which can be smaller than the catalog's. False when ``model`` is not in
+        the catalog. A name the catalog already knows keeps its own entry.
+        """
+        info = self.get(model)
+        name = str(alias or "").strip()
+        if info is None or not name or name in self.models:
+            return info is not None
+        if context_window:
+            self.models[name] = replace(info, name=name, aliases=(), context_window=int(context_window))
+        else:
+            self._alias_index[name] = info.name
+        return True
 
     def accepts_modality(self, model: str | None, modality: str, direction: str = "input") -> bool:
         """Whether a model accepts ``modality`` on ``direction`` (input or output).

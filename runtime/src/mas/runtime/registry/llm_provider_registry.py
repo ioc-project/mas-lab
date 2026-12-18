@@ -20,6 +20,7 @@ from mas.runtime.contracts.tool_semantics import existing_attr
 from mas.runtime.layers.lifecycle import Lifecycle
 from mas.runtime.registry.llm_model_discovery import (
     ModelListingUnsupported,
+    discover_gateway_aliases,
     discover_models,
     discovered_models,
     is_wildcard_allowed,
@@ -207,13 +208,145 @@ def infra_model_name(model: str, leaf: dict[str, Any] | None) -> str:
     return current
 
 
+def parse_served(raw: Any, *, where: str = "models.served") -> list[dict[str, Any]]:
+    """The `models.served` rows of one leaf, checked: `{model, alias, hints[, context_window]}`, alias filled in."""
+    if raw in (None, []):
+        return []
+    if not isinstance(raw, list):
+        raise ValueError(f"{where}: expected a list of {{model, alias, hints}} rows")
+    rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for i, item in enumerate(raw):
+        if not isinstance(item, dict) or not str(item.get("model") or "").strip():
+            raise ValueError(f"{where}[{i}]: a row needs `model`, the real model name")
+        model = str(item["model"]).strip()
+        alias = str(item.get("alias") or model).strip()
+        hints = item.get("hints") or []
+        hints = [hints] if isinstance(hints, str) else hints
+        if model in seen:
+            raise ValueError(f"{where}: model {model!r} is declared twice")
+        seen.add(model)
+        row: dict[str, Any] = {
+            "model": model,
+            "alias": alias,
+            "hints": [str(h).strip() for h in hints if str(h).strip()],
+        }
+        if item.get("context_window") is not None:
+            try:
+                window = int(item["context_window"])
+            except (TypeError, ValueError):
+                window = 0
+            if window < 1:
+                raise ValueError(f"{where}[{i}]: context_window must be an integer >= 1")
+            row["context_window"] = window
+        rows.append(row)
+    return rows
+
+
+def served_rows(leaf: dict[str, Any] | None) -> list[dict[str, Any]]:
+    return [row for row in ((leaf or {}).get("served") or []) if isinstance(row, dict)]
+
+
+def register_served_models(leaves: dict[str, dict[str, Any]] | None) -> None:
+    """Teach the model catalog the aliases the infra serves models by, and say what stays unknown.
+
+    ``alias`` of a ``models.served`` row resolves to the catalog entry of its real ``model``, so the context
+    window, pricing and settings of the real model apply to a call made by the alias. A mapping whose target
+    the catalog does not know, and no row covers, gets one warning: the model behind it is not declared.
+    """
+    from mas.runtime.engine.llm_model_catalog import default_model_catalog
+
+    catalog = default_model_catalog()
+    for leaf_name, leaf in (leaves or {}).items():
+        declared = set()
+        for row in served_rows(leaf):
+            declared.update((row["model"], row["alias"]))
+            if not catalog.add_alias(row["alias"], row["model"], context_window=row.get("context_window")):
+                _warn_once(
+                    f"served-unknown:{row['model']}",
+                    "LLMProxy %r: served model %r is not in the model catalog; its context window, pricing and "
+                    "settings are unknown (set models.generation to give them)",
+                    leaf_name,
+                    row["model"],
+                )
+        for src, dst in dict((leaf or {}).get("mappings") or {}).items():
+            names = (str(src), str(dst or ""))
+            if declared.intersection(names) or any(catalog.get(n) is not None for n in names if n):
+                continue
+            _warn_once(
+                f"mapping-unknown:{src}",
+                "LLMProxy %r: the real model behind %r is not declared. Add a models.served row "
+                "({model: <real model>, alias: %s}) so the catalog data of the real model applies",
+                leaf_name,
+                str(src),
+                str(dst or src),
+            )
+
+
+def register_gateway_aliases(aliases: dict[str, str]) -> None:
+    """Make each name a gateway reports resolve to the catalog entry of the model behind it.
+
+    The real model is a gateway's own spelling (``hosted_vllm/google/gemma-4-26B-A4B-it``): the catalog is asked
+    for it, then for it without its first segment, the provider. A name the catalog already knows, or whose
+    model it does not know, is left as it is (``mas-ctl validate`` and the first call say so).
+    """
+    from mas.runtime.engine.llm_model_catalog import default_model_catalog
+
+    catalog = default_model_catalog()
+    for alias, real in aliases.items():
+        if catalog.get(alias) is not None:
+            continue
+        for candidate in (real, real.split("/", 1)[-1]):
+            if catalog.add_alias(alias, candidate):
+                break
+
+
+_WARNED: set[str] = set()
+
+
+def _warn_once(key: str, message: str, *args: Any) -> None:
+    if key not in _WARNED:
+        _WARNED.add(key)
+        logger.warning(message, *args)
+
+
+def model_for_hint(hint: str, leaves: dict[str, dict[str, Any]] | None) -> str | None:
+    """The real model of the ``models.served`` row a hint picks, across the leaves; None when no row is declared.
+
+    A row matches when its ``hints`` hold the hint (case-insensitive), else when its real model name contains
+    it. Rows that match on hints win over rows that match on the name. Several rows at the same level are an
+    error that lists them; no match is an error that lists the hints on offer.
+    """
+    wanted = str(hint or "").strip().lower()
+    rows = [row for leaf in (leaves or {}).values() for row in served_rows(leaf)]
+    if not wanted or not rows:
+        return None
+    for level in (
+        [r for r in rows if wanted in (h.lower() for h in r["hints"])],
+        [r for r in rows if wanted in r["model"].lower()],
+    ):
+        models = sorted({r["model"] for r in level})
+        if len(models) == 1:
+            return models[0]
+        if models:
+            raise ValueError(
+                f"model hint {hint!r} matches several served models: {', '.join(models)}. Be more specific"
+            )
+    offered = sorted({h for r in rows for h in r["hints"]} | {r["model"] for r in rows})
+    raise ValueError(f"model hint {hint!r} matches no served model. Hints and models on offer: {', '.join(offered)}")
+
+
 def discover_wildcard_leaves(leaves: dict[str, dict[str, Any]] | None) -> None:
     """Ask the endpoint of every leaf with ``models.allowed: "*"`` which models it serves, once per endpoint.
 
     The key is the leaf's SecretRef resolved like the protocol plugin resolves it, and it travels only where
     :func:`provider_key_ref` allows. Any failure logs one warning and records no models for that endpoint, so
     the run continues with the explicit mappings. A leaf with no ``api_base`` is not discovered.
+
+    It also registers the ``models.served`` aliases with the model catalog (:func:`register_served_models`),
+    so every place that sets up the leaves does it once.
     """
+    register_served_models(leaves)
     from mas.runtime.secrets import current_resolver
     from mas.runtime.secrets.errors import SecretError
     from mas.runtime.secrets.transport import check_plain_http
@@ -246,6 +379,7 @@ def discover_wildcard_leaves(leaves: dict[str, dict[str, Any]] | None) -> None:
             mark_discovery_failed(base)
             continue
         discover_models(base, listing, key=key)
+        register_gateway_aliases(discover_gateway_aliases(listing, key=key))
 
 
 def advertised_models(leaf: dict[str, Any] | None) -> tuple[set[str], bool]:
@@ -258,6 +392,8 @@ def advertised_models(leaf: dict[str, Any] | None) -> tuple[set[str], bool]:
     if not allowed:
         return set(), True
     names = set(discovered_models(leaf_api_base(leaf))) if is_wildcard_allowed(allowed) else set(allowed)
+    for row in served_rows(leaf):
+        names.update((row["model"], row["alias"]))
     mappings = dict((leaf or {}).get("mappings") or {})
     for src, dst in mappings.items():
         token = str(src).strip()

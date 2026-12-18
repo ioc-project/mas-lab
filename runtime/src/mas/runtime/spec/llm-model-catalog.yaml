@@ -67,6 +67,11 @@ spec:
         so a later refresh can re-import context sizes if that extract is
         located outside this tree.
 
+  # Naming: the id of a model is its own name, never the provider that serves it. An open-weight model is its
+  # Hugging Face repo id as written there (`google/gemma-4-26B-A4B-it`); a vendor-hosted model is the vendor's
+  # name (`gpt-4o`, `claude-haiku-4-5`). `azure/gpt-4o`, `bedrock/...` and a gateway's own name are aliases or
+  # infra names. What changes with the provider (window, output limit, price) is set on the infra, not here:
+  # `models.generation` for an endpoint, `models.served` for one model on it. Lookup ignores case.
   models:
     gpt-4o:
       aliases: [openai/gpt-4o, azure/gpt-4o]
@@ -510,8 +515,8 @@ spec:
         prompt_cache_breakpoints: {supported: true}
         prompt_cache_retention: {supported: true, enum: [in_memory, 5m, 24h, 1h]}
 
-    gemma-4-26b-a4b-it-node1-a100-0:
-      aliases: [gemma-4-26b, gemma4, onprem/gemma4]
+    google/gemma-4-26B-A4B-it:
+      aliases: [gemma-4-26b-a4b-it-node1-a100-0, gemma-4-26b-a4b-it, gemma-4-26b, gemma4, onprem/gemma4]
       context_window: 262144
       max_output_tokens: 32768
       # Image support depends on the served build and is enabled only after it is tested there.
@@ -532,8 +537,8 @@ spec:
         reasoning.exclude: {supported: false}
         reasoning.max_completion_tokens: {supported: false}
 
-    llama3.2:
-      aliases: [llama3.2:latest]
+    meta-llama/Llama-3.2-3B-Instruct:
+      aliases: [llama3.2, llama3.2:latest, llama-3.2-3b-instruct]
       context_window: 131072
       max_output_tokens: 8192
       apis: [chat_completions, ollama]
@@ -542,8 +547,8 @@ spec:
         reasoning.effort: {enum: [none, low, medium, high]}
         reasoning.max_completion_tokens: {supported: false}
 
-    gpt-oss:
-      aliases: [openai/gpt-oss, gpt-oss-120b]
+    openai/gpt-oss-120b:
+      aliases: [gpt-oss-120b, gpt-oss, openai/gpt-oss]
       context_window: 131072
       max_output_tokens: 131072
       modalities:
