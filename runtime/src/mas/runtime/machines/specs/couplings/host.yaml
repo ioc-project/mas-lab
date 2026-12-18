@@ -1,0 +1,15 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The machines of an agent's host. How they plug into each other is written in each machine's own file (its links to
+# the machines it needs, who feeds its other inputs, the plugin kinds that bring it): the coupling is assembled from
+# them, so a plugin's machine adds itself without a line here. What stays is what is about the API vocabulary.
+schema: coupling/v1
+name: host
+doc: "The inbox host: the timer, the host flow, the activation slot and the design pattern scheduler."
+machines: [timer_inbox, host_flow, activation, dp_scheduler, dp_batch, dp_batch_retry, children, wallet]
+variant_of:
+  children.spawn_deep: children.spawn
+no_input:
+  wallet.verify: "checks what an inbound caller shows; the wallet is not touched (IS-* kit)"
+  wallet.handshake: "answers a handshake; the wallet is not touched (IS-* kit)"
+  wallet.issue: "lists the subjects the wallet can present; the wallet is not touched (IS-55, IS-56)"

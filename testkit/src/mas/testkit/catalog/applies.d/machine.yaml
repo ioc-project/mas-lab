@@ -1,6 +1,8 @@
 features:
   siblings: "several real objects for its table (siblings: the design patterns that follow the scheduler table)"
   timed: "events the real clock brings (a timed hook on its driver)"
+  native: "runs its table through the engine (native: True on its driver), so each step is observed"
 requires:
   MC-10: siblings
   MC-11: timed
+  MC-16: native

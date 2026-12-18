@@ -13,6 +13,21 @@ os.environ.pop("MAS_LIBRARY_PATHS", None)
 os.environ.pop("MAS_WORKSPACE_ROOT", None)
 
 
+def pytest_addoption(parser):
+    parser.addoption(
+        "--verify-machines",
+        action="store_true",
+        help="put every kernel step of the run to the spec of its design pattern (the shadow run)",
+    )
+
+
+def pytest_configure(config):
+    if config.getoption("--verify-machines", default=False):
+        from mas.runtime.kernel import shadow
+
+        shadow.set_shadow(True)
+
+
 @pytest.fixture(autouse=True)
 def _clear_library_discovery_caches():
     """Reset the lru_cache-memoized library/catalog discovery helpers.

@@ -34,13 +34,13 @@ def test_the_real_code_conforms_to_its_table(name: str) -> None:
         outside
         == {
             "activation": {"MC-10", "MC-11"},
-            "children": {"MC-10", "MC-11"},
-            "dp_batch": {"MC-10", "MC-11"},
-            "dp_batch_retry": {"MC-10", "MC-11"},
-            "dp_scheduler": {"MC-11"},
-            "host_flow": {"MC-10", "MC-11"},
+            "children": {"MC-10", "MC-11", "MC-16"},
+            "dp_batch": {"MC-10", "MC-11", "MC-16"},
+            "dp_batch_retry": {"MC-10", "MC-11", "MC-16"},
+            "dp_scheduler": {"MC-11", "MC-16"},
+            "host_flow": {"MC-10", "MC-11", "MC-16"},
             "timer_inbox": {"MC-10"},
-            "wallet": {"MC-10", "MC-11"},
+            "wallet": {"MC-10", "MC-11", "MC-16"},
         }[name]
     )
     assert len(rows) + len(outside) == len(INVARIANTS)
@@ -58,7 +58,7 @@ def test_every_table_is_total_and_reaches_what_it_says(name: str) -> None:
             "children": 10,
             "dp_batch": 16,
             "dp_batch_retry": 11,
-            "dp_scheduler": 15,
+            "dp_scheduler": 21,
             "host_flow": 8,
             "timer_inbox": 4,
             "wallet": 9,
@@ -302,6 +302,30 @@ def test_a_machine_with_one_real_object_and_no_timed_hook_is_outside_those_check
     assert [verdict(subject, i) for i in ("MC-10", "MC-11")] == ["outside", "outside"]
 
 
+def test_a_step_taken_without_its_event_is_a_failure() -> None:
+    from mas.runtime.machines import spec as engine
+
+    class Hidden(real_activation.Activation):
+        """Takes the same steps but keeps them from the listener: a step nobody can see."""
+
+        def on(self, event, limit=None):
+            old = engine.set_observer(None)
+            try:
+                return super().on(event, limit)
+            finally:
+                engine.set_observer(old)
+
+    assert verdict(_subject(type("D", (Slot,), {"cls": Hidden})), "MC-16") == "fail"
+    assert verdict(_subject(Slot), "MC-16") == "ok"
+
+
+def test_a_machine_whose_real_object_does_not_run_the_engine_is_outside_the_observed_check() -> None:
+    class Hand(Slot):
+        native = False
+
+    assert verdict(_subject(Hand), "MC-16") == "outside"
+
+
 def test_a_driver_that_declares_a_timed_hook_is_held_to_it() -> None:
     class Late(Slot):
         def timed(self):
@@ -362,7 +386,7 @@ def test_a_source_file_the_certificate_does_not_hash_is_caught() -> None:
 
 
 def test_every_invariant_has_a_mutant() -> None:
-    covered = {*MUTANTS, "MC-04", "MC-08", "MC-09", "MC-10", "MC-11", "MC-13", "MC-14", "MC-15"}
+    covered = {*MUTANTS, "MC-04", "MC-08", "MC-09", "MC-10", "MC-11", "MC-13", "MC-14", "MC-15", "MC-16"}
     assert covered == set(INVARIANTS)
 
 
@@ -617,7 +641,7 @@ def test_a_batch_driver_that_starts_the_queue_only_after_every_call_is_back_is_c
         else:
             rules.append(r)
     rules = tuple(rules)
-    wrong = Machine(**{**table.__dict__, "rules": rules})
+    wrong = replace(table, rules=rules)
     cls, name = load_target("dp_batch")
     subject = subject_for(cls, name, {"depth": 6})
     assert verdict(MachineSubject(wrong, name, subject.make, 6), "MC-01") == "fail"
@@ -676,3 +700,15 @@ def test_a_retry_that_drops_or_repeats_a_call_of_the_batch_is_caught(monkeypatch
             )
             == "fail"
         )
+
+
+def test_the_specs_are_part_of_what_a_certificate_hashes() -> None:
+    """The specs are the machines: a change to one must make every certificate that ran against it stale."""
+    from pathlib import Path
+
+    import mas.runtime
+    from mas.testkit import certify
+
+    hashed = {p.name for p in certify.tree_of("machines", Path(mas.runtime.__file__).parent)}
+    assert {f"{n}.yaml" for n in machines.NAMES} <= hashed
+    assert "host.yaml" in hashed  # the coupling too

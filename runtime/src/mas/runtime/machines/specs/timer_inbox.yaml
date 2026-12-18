@@ -1,0 +1,45 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The timers of an agent's inbox: arm, replace, cancel and fire, for two timer ids.
+#
+# An id is ``off`` or ``armed``. Arming an armed id replaces it, so its old due time never fires. Cancelling drops it.
+# When an armed timer is due it puts one message and is gone; a due notice for a timer that was replaced or cancelled
+# (a stale one) puts nothing. The delay and the clock are not in the table: it says what happens when a timer is due,
+# not when. Two ids stand for any number: they are independent, and each behaves as the other.
+schema: machine/v1
+name: timer_inbox
+doc: "The timers of an agent's inbox: arm, replace, cancel and fire, for two timer ids."
+needs: []
+external:
+  "the agent's tools and the clock": [arm_a, cancel_a, fire_a, stale_a, arm_b, cancel_b, fire_b, stale_b]
+brought_by: [receive_api]
+vars:
+  a: {domain: ["off", "armed"], init: "off"}
+  b: {domain: ["off", "armed"], init: "off"}
+observe: ["a", "b"]
+inputs:
+  arm_a: {doc: "the agent arms the timer", spec: ["timer-events#several-timers-per-agent-and-session"]}
+  cancel_a: {doc: "the agent cancels it", spec: ["timer-events#several-timers-per-agent-and-session"]}
+  fire_a: {doc: "the timer that was armed last comes due", spec: ["timer-events#a-timer-is-a-message"]}
+  stale_a: {doc: "a due notice for a timer that was replaced or cancelled arrives", spec: ["timer-events#a-timer-is-a-message"]}
+  arm_b: {doc: "the agent arms the timer", spec: ["timer-events#several-timers-per-agent-and-session"]}
+  cancel_b: {doc: "the agent cancels it", spec: ["timer-events#several-timers-per-agent-and-session"]}
+  fire_b: {doc: "the timer that was armed last comes due", spec: ["timer-events#a-timer-is-a-message"]}
+  stale_b: {doc: "a due notice for a timer that was replaced or cancelled arrives", spec: ["timer-events#a-timer-is-a-message"]}
+rules:
+  - {input: "arm_a", guard: "a == 'off'", set: {a: "'armed'"}, out: "'armed'"}
+  - {input: "arm_a", guard: "a == 'armed'", out: "'replaced'"}
+  - {input: "cancel_a", guard: "a == 'armed'", set: {a: "'off'"}, out: "'cancelled'"}
+  - {input: "cancel_a", guard: "a == 'off'", out: "'unknown'"}
+  - {input: "fire_a", guard: "a == 'armed'", set: {a: "'off'"}, out: "'message'"}
+  - {input: "fire_a", guard: "a == 'off'", out: "'ignored'"}
+  - {input: "stale_a", out: "'ignored'"}
+  - {input: "arm_b", guard: "b == 'off'", set: {b: "'armed'"}, out: "'armed'"}
+  - {input: "arm_b", guard: "b == 'armed'", out: "'replaced'"}
+  - {input: "cancel_b", guard: "b == 'armed'", set: {b: "'off'"}, out: "'cancelled'"}
+  - {input: "cancel_b", guard: "b == 'off'", out: "'unknown'"}
+  - {input: "fire_b", guard: "b == 'armed'", set: {b: "'off'"}, out: "'message'"}
+  - {input: "fire_b", guard: "b == 'off'", out: "'ignored'"}
+  - {input: "stale_b", out: "'ignored'"}
+properties:
+  a_turn_can_end: {kind: "reaches", expr: "a == 'off' and b == 'off'", doc: "from every state every timer can be gone"}

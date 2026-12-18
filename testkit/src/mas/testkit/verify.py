@@ -429,23 +429,83 @@ def composition(agent: dict) -> dict:
 def machines(agent: dict, *, run: bool) -> dict:
     """The Mealy machines the plugins of this agent bring, each with its certificate, and how they plug together.
 
-    ``state`` is the worst state of a machine (``violated`` fails the spec); ``links`` are the declared synchronisations
-    among the machines that are present, and ``problems`` what the declared ports get wrong against the tables."""
-    from mas.testkit import machines as tables
-    from mas.testkit.machines import ports
+    ``state`` is the worst state of a machine (``violated`` fails the spec); ``links`` are the wires of the coupling
+    (``mas.runtime.machines.specs.couplings.host``) among the machines that are present, and ``problems`` what the
+    coupling, a machine or a ``machine.yaml`` a plugin ships gets wrong against the rules of a machine spec."""
+    from mas.runtime.machines.coupling import load_coupling
 
-    names = ports.machines_for({p["kind"] for p in agent["plugins"]})
+    shipped = shipped_machines(agent)
+    coupling = load_coupling("host").assemble({m.name: m for m, _who in shipped})
+    names = coupling.machines_for({p["kind"] for p in agent["plugins"]})
+    own = {m.name for m, _who in shipped}
     parts = [
         check_plugin({"slot": "machine", "kind": "machine_conformance", "name": n, "params": {}, "ref": None}, run=run)
         for n in names
+        if n not in own
     ]
-    present = {n: tables.get(n) for n in names}
-    bad = [*ports.problems(present), *ports.api_problems(present)] if names else []
+    present = {n: t for n, t in coupling.tables().items() if n in {*names, *own}}
+    bad = [*coupling.problems(present), *coupling.api_problems(present)] if present else []
+    bad += shipped_machine_problems(agent)
     return {
         "parts": [{"name": p["name"], "state": p["state"], **({"why": p["why"]} if "why" in p else {})} for p in parts],
-        "links": ports.links_among(names),
+        "links": coupling.links_among([*names, *own]),
         "problems": bad,
     }
+
+
+def shipped_machines(agent: dict) -> list[tuple[Any, str]]:
+    """The machines the plugins of this agent ship (a ``module.machine.yaml`` next to the module, or a package's
+    ``machine.yaml``) that read and pass the rules of a spec, with the plugin that ships each. One that does not is
+    reported by :func:`shipped_machine_problems`."""
+    import importlib.util
+
+    from mas.runtime.machines.coupling import plugin_machine_file
+    from mas.runtime.machines.spec import load_file
+
+    out: list[tuple[Any, str]] = []
+    for plugin in agent["plugins"]:
+        ref = plugin.get("ref") or ""
+        module = str(ref).split(":", 1)[0]
+        try:
+            found = importlib.util.find_spec(module) if module else None
+        except (ImportError, ValueError):
+            found = None
+        path = plugin_machine_file(found.origin) if found and found.origin else None
+        if path is None:
+            continue
+        try:
+            out.append((load_file(path), f"{plugin['kind']} {plugin['name'] or ref}"))
+        except ValueError:
+            continue
+    return out
+
+
+def shipped_machine_problems(agent: dict) -> list[str]:
+    """What a plugin's own ``machine.yaml`` gets wrong: a machine that breaks a rule of the spec fails the plugin.
+
+    A plugin ``module.py`` ships ``module.machine.yaml`` next to it (or a package ``machine.yaml``)."""
+    import importlib.util
+
+    from mas.runtime.machines.coupling import plugin_machine_file
+    from mas.runtime.machines.spec import check_properties, load_file
+
+    out: list[str] = []
+    for plugin in agent["plugins"]:
+        ref = plugin.get("ref") or ""
+        module = str(ref).split(":", 1)[0]
+        try:
+            found = importlib.util.find_spec(module) if module else None
+        except (ImportError, ValueError):
+            found = None
+        path = plugin_machine_file(found.origin) if found and found.origin else None
+        if path is None:
+            continue
+        try:
+            machine = load_file(path)
+            out += [f"{plugin['kind']} {plugin['name'] or ref}: {p}" for p in check_properties(machine)]
+        except ValueError as exc:
+            out.append(f"{plugin['kind']} {plugin['name'] or ref}: {exc}")
+    return out
 
 
 def required(agent: dict, wanted: list[str]) -> list[dict]:

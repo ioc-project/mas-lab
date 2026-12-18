@@ -1,0 +1,58 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The inbox host of an agent: a timer, the messages waiting and the slot, as one machine.
+#
+# It is the product of the timer inbox, the activation slot and the queue between them, with the synchronisations the
+# design states: a due timer *is* a message the agent sends itself; a message to an idle slot is the ``start`` event
+# (the slot becomes active and the turn runs); a message to an active slot waits in the queue; when the turn ends the
+# slot takes everything that waits as one batch and starts the next turn, or goes idle when nothing waits.
+#
+# The three tables it composes are checked on their own (``timer_inbox``, ``activation``, ``dp_scheduler``); this one
+# checks that the real host runs them together as the table of the product says, which none of them can: that a fired
+# timer starts a turn at an idle slot and queues behind a running one, that a stale or cancelled timer puts nothing,
+# that no message is lost or taken twice, and that the slot is never idle while a message waits.
+#
+# One timer id and a queue of at most two stand for any number; each message that waits counts once.
+schema: machine/v1
+name: host_flow
+doc: "The inbox host of an agent: a timer, the messages waiting and the slot, as one machine."
+needs: [timer_inbox, activation, dp_scheduler]
+external:
+  "the agent's tools and the clock": [arm, cancel, fire, stale]
+links:
+  - {from: "timer_inbox.message", to: "host_flow.msg"}
+  - {from: "host_flow.begin", to: "activation.start"}
+  - {from: "dp_scheduler.answer", to: "host_flow.end"}
+brought_by: [receive_api]
+check_bound: 2
+vars:
+  timer: {domain: ["off", "armed"], init: "off"}
+  queued: {domain: "nat", init: 0}
+  slot: {domain: ["idle", "active"], init: "idle"}
+observe: ["timer", "queued", "slot"]
+inputs:
+  arm: {doc: "the agent arms its timer (an armed one is replaced)", spec: ["timer-events#several-timers-per-agent-and-session"]}
+  cancel: {doc: "the agent cancels the timer", spec: ["timer-events#several-timers-per-agent-and-session"]}
+  fire: {where: "not (slot == 'active' and queued == bound)", doc: "the timer armed last comes due: it puts a message from the agent to itself", spec: ["timer-events#a-timer-is-a-message"]}
+  stale: {doc: "a due notice for a timer that was replaced or cancelled arrives", spec: ["timer-events#a-timer-is-a-message"]}
+  msg: {where: "not (slot == 'active' and queued == bound)", doc: "a message arrives that is queued (an inform)", spec: ["timer-events#on-the-activation-machine"]}
+  end: {where: "slot == 'active'", doc: "the turn that runs ends", spec: ["timer-events#on-the-activation-machine"]}
+rules:
+  - {input: "arm", guard: "timer == 'off'", set: {timer: "'armed'"}, out: "'armed'"}
+  - {input: "arm", guard: "timer == 'armed'", out: "'replaced'"}
+  - {input: "cancel", guard: "timer == 'armed'", set: {timer: "'off'"}, out: "'cancelled'"}
+  - {input: "cancel", guard: "timer == 'off'", out: "'unknown'"}
+  - {input: "fire", guard: "timer == 'armed' and slot == 'idle'", set: {timer: "'off'", slot: "'active'"}, out: "'begin'"}
+  - {input: "fire", guard: "timer == 'armed' and slot == 'active'", set: {timer: "'off'", queued: "queued + 1"}, out: "'queued'"}
+  - {input: "fire", guard: "timer == 'off'", out: "'ignored'"}
+  - {input: "stale", out: "'ignored'"}
+  - {input: "msg", guard: "slot == 'idle'", set: {slot: "'active'"}, out: "'begin'"}
+  - {input: "msg", guard: "slot == 'active'", set: {queued: "queued + 1"}, out: "'queued'"}
+  - {input: "end", guard: "queued > 0", set: {queued: "0"}, out: "'batch'"}
+  - {input: "end", guard: "queued == 0", set: {slot: "'idle'"}, out: "'drain'"}
+properties:
+  a_turn_can_end: {kind: "reaches", expr: "slot == 'idle'", doc: "from every state the slot can become idle"}
+  no_message_waits_at_an_idle_slot: {kind: "invariant", expr: "not (queued > 0 and slot == 'idle')", doc: "a message that waits always has a turn that will take it"}
+  a_message_begins_a_turn_or_waits: {kind: "transition", expr: "(slot == 'idle' and next_slot == 'active' and next_queued == queued) or (slot == 'active' and next_queued == queued + 1)", when: "(input == 'msg' or input == 'fire') and out != 'none' and out != 'ignored' and out != 'unknown'", doc: "a message either begins a turn at an idle slot or is queued behind a running one, counted once"}
+  the_end_of_a_turn_takes_the_whole_queue: {kind: "transition", expr: "next_queued == 0 and out == 'batch'", when: "input == 'end' and slot == 'active' and queued > 0", doc: "when a turn ends the slot takes everything that waits as one batch"}
+  no_message_is_dropped: {kind: "transition", expr: "next_queued >= queued", when: "input != 'end'", doc: "only the end of a turn takes the queue"}

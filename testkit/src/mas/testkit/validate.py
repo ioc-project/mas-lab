@@ -171,6 +171,10 @@ def main(argv: list[str] | None = None) -> int:
     ver.add_argument("--json", action="store_true", dest="as_json")
     ver.add_argument("--trace", action="store_true", help="name the command that shows each failing trace")
     ver.add_argument("--details", action="store_true", help="show each violated invariant's message")
+    cm = sub.add_parser(
+        "check-machine", help="check a machine.yaml (a plugin's own, or one of the kit) against the rules"
+    )
+    cm.add_argument("file", help="a machine/v1 file")
     exp = sub.add_parser("export-machine", help="write the table of a Mealy machine as JSON or a graph")
     exp.add_argument("name", help="a machine of the kit (activation, dp_scheduler, timer_inbox)")
     exp.add_argument("--format", choices=("json", "dot"), default="json")
@@ -190,6 +194,8 @@ def main(argv: list[str] | None = None) -> int:
     digest.add_argument("--spec")
     digest.add_argument("--reply")
     args = parser.parse_args(argv)
+    if args.kind == "check-machine":
+        return _check_machine(args)
     if args.kind == "export-machine":
         return _export_machine(args)
     if args.kind == "check-graph":
@@ -289,6 +295,23 @@ def _machine(name: str):
         return machines.get(name)
     except KeyError as exc:
         raise SystemExit(f"error: {exc.args[0]}") from None
+
+
+def _check_machine(args: argparse.Namespace) -> int:
+    """A machine spec read, checked for well-formedness, totality and determinism, and held to its own properties."""
+    from mas.runtime.machines.spec import check_properties, load_file
+
+    try:
+        machine = load_file(args.file)
+        bad = check_properties(machine)
+    except (OSError, ValueError) as exc:
+        print(f"{args.file}: refused: {exc}")
+        return 1
+    for line in bad:
+        print(f"  {line}")
+    verdict = f"breaks {len(bad)} properties" if bad else "a well formed, total machine that keeps its properties"
+    print(f"{machine.name}: {verdict}")
+    return 1 if bad else 0
 
 
 def _export_machine(args: argparse.Namespace) -> int:
