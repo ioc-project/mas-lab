@@ -28,6 +28,7 @@ _KIND_ENVELOPE: dict[str, tuple[str, str, str]] = {
     "rag_query_start": ("execution", "context", "RAG_QUERY"),
     "rag_query_end": ("execution", "context", "RAG_QUERY"),
     "context_assembled": ("context", "context", "CONTEXT_ASSEMBLE"),
+    "context_compaction": ("context", "context", "CONTEXT_EVICT"),
     "client_response": ("execution", "orchestrator", "AGENT_END"),
     "context_part_contributed": ("context", "context", "SLICE_EMIT"),
     "state_update_start": ("context", "context", "CONTEXT_EVICT"),

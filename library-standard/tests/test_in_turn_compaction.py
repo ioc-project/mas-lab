@@ -172,7 +172,7 @@ def test_without_a_recorder_a_compaction_is_logged_not_lost(caplog) -> None:
     from mas.library.standard.plugins.context.assembler import ContextAssemblerPlugin
 
     with caplog.at_level(logging.INFO):
-        ContextAssemblerPlugin()._emit_compaction(reason="threshold", scope="turn")
+        ContextAssemblerPlugin()._emit_compaction(SimpleNamespace(), reason="threshold", scope="turn")
     assert any("context compaction" in r.getMessage() for r in caplog.records)
 
 
@@ -205,3 +205,14 @@ async def test_summarize_rows_answers_none_without_a_summary() -> None:
     assert await SummarizingConversation(summarize_fn=empty).summarize_rows([]) is None
     assert await SummarizingConversation(summarize_fn=boom).summarize_rows([]) is None
     assert await SummarizingConversation().summarize_rows([]) is None
+
+
+def test_without_an_agent_recorder_the_event_goes_to_the_session_observability() -> None:
+    from mas.library.standard.plugins.context.assembler import ContextAssemblerPlugin
+
+    seen: list[tuple[str, dict[str, Any]]] = []
+    observability = SimpleNamespace(record_session=lambda kind, **fields: seen.append((kind, fields)))
+    ContextAssemblerPlugin()._emit_compaction(
+        SimpleNamespace(observability=observability), reason="overflow", scope="request"
+    )
+    assert seen == [("context_compaction", {"reason": "overflow", "scope": "request"})]
