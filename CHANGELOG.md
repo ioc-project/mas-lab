@@ -1319,6 +1319,7 @@ reconciling the release notes with the code and docs currently on that branch.
 - A MAS overlay that patches `agents.<id>.models` (or another key an agent patch does not take) now says which key is refused, lists the allowed keys and points to an Agent overlay with `target.name`.
 - `--override 'experiment.models.main=...'` on `mas-lab benchmark run` now says that a path naming the experiment file is written `experiment:experiment.<path>`, with the corrected flag.
 - `mas-ctl chat --trace` and `--trace full` print `usage: prompt=P (cached=C uncached=U) completion=C reasoning=R` under each model response: the prompt is always split into cached and uncached tokens (cached is 0 when the provider reports none); completion and reasoning are left out when not reported.
+- `identity-service-badge` (`library-ioa`), a `lifecycle_hook`: on `agent.opened` it issues an AGNTCY Identity Service badge for the agent's card (with its did), using the app key the `identity-service-app` generator stored; it makes no app and keeps no secret.
 
 ## [0.2.0] - 2026-09-30 (release candidate)
 

@@ -26,6 +26,7 @@ types:
   - transport_classifier
   - identity_scheme
   - secret_generator
+  - lifecycle_hook
 
 plugins:
   - type: tool_provider
@@ -175,6 +176,14 @@ plugins:
     description: Makes an agent an app of the AGNTCY Identity Service and stores the app's API key (needs an interpreter with the SDK).
     shortcuts:
       - identity-service-app
+  - type: lifecycle_hook
+    name: identity-service-badge
+    urn: mas.lifecycle_hook.identity-service-badge
+    module: library_ioa.plugins.identity_service.badge
+    class: IdentityServiceBadgeHook
+    description: Issues an AGNTCY Identity Service badge for an exposed agent's card on agent.opened (needs an interpreter with the SDK).
+    shortcuts:
+      - identity-service-badge
   - type: identity_scheme
     name: did-key
     urn: mas.identity_scheme.did_key
