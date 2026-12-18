@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-import random
+import itertools
 from collections.abc import Sequence
 from typing import Any
 
@@ -90,9 +90,13 @@ class WaitsWhenStopping(Good):
 
 
 class Chance(Good):
+    """Not pure, and not by luck: it refuses every second call it would have retried."""
+
+    calls = itertools.count()
+
     def decide(self, history):
         d = super().decide(history)
-        return RetryDecision(d.retry and random.random() < 0.9, d.delay_s, d.reason)
+        return RetryDecision(d.retry and next(self.calls) % 2 == 0, d.delay_s, d.reason)
 
 
 class Counts(Good):

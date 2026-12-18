@@ -229,10 +229,11 @@ practical examples.
 
 ### Lifecycle_Hook
 
-| Class         | Full module path                              | Library            |
-| ------------- | --------------------------------------------- | ------------------ |
-| `CommandHook` | `mas.library.standard.plugins.hooks.command`  | `library-standard` |
-| `LogHook`     | `mas.library.standard.plugins.hooks.log_hook` | `library-standard` |
+| Class                      | Full module path                              | Library            |
+| -------------------------- | --------------------------------------------- | ------------------ |
+| `CommandHook`              | `mas.library.standard.plugins.hooks.command`  | `library-standard` |
+| `IdentityServiceBadgeHook` | `library_ioa.plugins.identity_service.badge`  | `library-ioa`      |
+| `LogHook`                  | `mas.library.standard.plugins.hooks.log_hook` | `library-standard` |
 
 ### Llm_Provider
 
@@ -539,6 +540,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `IdentityLayer`                         | layer                | `library-standard`  |
 | `IdentityPlugin`                        | system_plugin        | `library-standard`  |
 | `IdentityServiceAppGenerator`           | secret_generator     | `library-ioa`       |
+| `IdentityServiceBadgeHook`              | lifecycle_hook       | `library-ioa`       |
 | `Inbox`                                 | receive_api          | `library-standard`  |
 | `InboxPlugin`                           | system_plugin        | `library-standard`  |
 | `InformUserPlugin`                      | system_plugin        | `library-standard`  |

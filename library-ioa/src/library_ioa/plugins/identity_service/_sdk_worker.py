@@ -37,6 +37,9 @@ def main() -> None:
             CreateAppRequest(app=App(name=name, type=APP_TYPE_AGENT_A2A, description=args["description"] or name))
         )
         out = str(app.api_key)
+    elif op == "issue_badge":
+        sdk.issue_badge(args["card_url"])
+        out = True
     else:
         raise SystemExit(f"unknown op {op!r}")
     json.dump(out, sys.stdout)
