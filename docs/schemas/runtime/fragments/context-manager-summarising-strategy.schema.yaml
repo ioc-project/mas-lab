@@ -76,3 +76,17 @@ properties:
                   constant (preserve facts, decisions, identifiers; plain
                   prose). Does not change when summarization fires — that
                   is the history token budget. See docs/manifests/summarization.md.
+              max_input_tokens:
+                type: integer
+                minimum: 1
+                description: >
+                  Cap on the estimated size of one summary call, the instruction included. Over it, the oldest
+                  messages are left out and a `limit_applied` event says so. Unset, the cap is worked out from the
+                  summary model's window when the catalog knows it. See docs/references/context-management.md.
+              on_overflow:
+                type: string
+                enum: [trim, error]
+                default: trim
+                description: >
+                  What a summary call over its cap (or one that could not be made) does: `trim` carries on and
+                  records a `limit_applied` event; `error` stops the run with an error naming the limit.
