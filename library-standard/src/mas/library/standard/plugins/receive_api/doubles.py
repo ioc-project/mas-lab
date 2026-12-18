@@ -24,7 +24,7 @@ class Forging(ReceiveBase):
 
 class NeverActivates(ReceiveBase):
     plugin_id = "never-activates"
-    wakes_on_enqueue = True
+    USES = frozenset({"inbox.enqueue", "inbox.wake", "inbox.refuse"})
 
     def activate(self, view: InboxView, agent: AgentView) -> bool:
         del view, agent

@@ -8,6 +8,7 @@ from collections.abc import Callable, Sequence
 from typing import Any, ClassVar
 
 from mas.library.standard.lib.comm.capabilities import capability_set
+from mas.library.standard.lib.comm.delegation_api import LINK_USES
 from mas.library.standard.lib.comm.headers import bound_headers, merge_headers
 from mas.library.standard.lib.comm.send_context import align_send
 from mas.library.standard.plugins.agentcomm.layer import BoundLayer
@@ -19,6 +20,7 @@ class MockUnicastLink(BoundLayer):
     """Decorator/test layer that advertises unicast and not group."""
 
     CAPABILITIES: ClassVar[dict[str, bool]] = capability_set(unicast=True)
+    USES: ClassVar[frozenset[str]] = LINK_USES
 
     def __init__(self, agent_id: str = "", **params: Any) -> None:
         super().__init__(**params)
@@ -32,6 +34,7 @@ class MockLink:
     """In-process unicast mesh for the shared checks. Not a product plugin."""
 
     CAPABILITIES: ClassVar[dict[str, bool]] = capability_set(unicast=True)
+    USES: ClassVar[frozenset[str]] = LINK_USES
 
     def __init__(self, agent_id: str, peers: dict[str, MockLink] | None = None) -> None:
         self.agent_id = agent_id

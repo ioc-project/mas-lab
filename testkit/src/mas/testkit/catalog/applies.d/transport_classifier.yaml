@@ -1,0 +1,10 @@
+features:
+  sdk_scope: "an SDK scope of its own (scope_names(): without one its events come from the hooks)"
+  mapped_names: "span names it maps (mapped_span_names())"
+  aliases: "alias events (aliases())"
+  hooked_spans: "spans of calls the hooks already report (hooked_spans)"
+requires:
+  TC-03: sdk_scope
+  TC-07: aliases
+  TC-08: mapped_names
+  TC-09: hooked_spans

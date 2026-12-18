@@ -52,6 +52,7 @@ spec:
         - {id: lifecycle_answers_calls, class: safety, tier: composition, severity: medium, composes: true, invariants: [DP-33], statement: "After an abort every tool call on the ledger has a result row, and after a pause every call that was running has one (a call held for a human stays open through a pause, and an abort answers it): the call is answered with an ERROR row that says its outcome is unknown, and a second abort, or a pause then an abort, answers nothing twice. Checked for a call running, a batch running and a call held, under every pattern that calls a tool."}
         - {id: unknown_answer_ignored, class: safety, tier: composition, severity: medium, composes: true, invariants: [DP-34], statement: "A human's answer for a request nobody asked about (an invented id, or one already answered) changes no state and makes the kernel do nothing, running or paused, and the request that is open is still answered as if the stray answer had not come. Whether the human is told is not checked."}
         - {id: stricter_answer_wins, class: safety, tier: composition, severity: medium, composes: true, invariants: [DP-35], statement: "While the kernel is paused, a held call answered more than once keeps the stricter answer (block over skip over approval) whatever the order, an answer that is equal or milder never replaces the first, and the resume does what the kept answer says."}
+        - {id: asks_only_declared, class: security, tier: composition, severity: high, composes: true, invariants: [DP-36], statement: "A model call, a tool call or a steer the pattern did not declare (USES: model.call, tools.call, steer.interrupt, steer.redirect) is refused by the kernel with a typed, value-free error and one api_refused event, the step is undone and no state moves. Checked over the kernel with the pattern's own declaration and with none, and again with the per-call checks on."}
 
     system_plugin:
       category: system_plugin
@@ -90,6 +91,7 @@ spec:
         - {id: refusal_changes_nothing, class: safety, tier: invariant, severity: medium, composes: true, invariants: [RC-12], statement: A declined or dropped message leaves no trace; the others end as they would without it.}
         - {id: nothing_starves, class: liveness, tier: composition, severity: high, composes: false, invariants: [RC-13], statement: "With an agent that is idle and a host that serves it, no queued message waits for ever; a pull-based API (tool) or one served by the next call starts no turn on mail by design and is exempt."}
         - {id: paused_holds_and_keeps, class: safety, tier: composition, severity: high, composes: true, invariants: [RC-14], statement: "While the run is paused no turn starts and no message is lost; once it resumes every message put meanwhile ends in exactly one place and a queue that grew meanwhile is served in full."}
+        - {id: apis_gated, class: security, tier: composition, severity: high, composes: true, invariants: [RC-15], statement: "An inbox API the plugin did not declare (inbox.enqueue, inbox.refuse) is refused by the host with a typed, value-free error and one api_refused event, and the message is served by the host instead: never lost, never declined or dropped by the plugin. Checked over the real inbox host, with the plugin's own declaration and with none, and again with the per-call checks on."}
 
     governance:
       category: governance
@@ -162,7 +164,7 @@ spec:
         - {id: valid_selection, class: safety, tier: sanity, severity: medium, composes: true, invariants: [CP-01, CP-05], statement: "It picks a non-empty subset of the group in the group's order, and refuses an empty group."}
         - {id: pure, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [CP-02, CP-03, CP-04], statement: The selection is a function of its arguments; the pattern keeps no hidden state and changes nothing it is given.}
         - {id: params_refused, class: structure, tier: sanity, severity: low, composes: true, invariants: [CP-06], statement: A parameter it does not read is refused.}
-        - {id: fair, class: liveness, tier: invariant, severity: medium, composes: true, invariants: [CP-07], statement: "A pattern that rotates reaches every member over enough sends; one that is fixed gives the same selection at every send (declared with a fairness attribute, else told from what it does)."}
+        - {id: fair, class: liveness, tier: invariant, severity: medium, composes: true, invariants: [CP-07], statement: "A pattern that rotates reaches every member over enough sends; one that is fixed gives the same selection at every send (declared with the fairness attribute)."}
 
     checkpoint_store:
       category: checkpoint_store
@@ -180,6 +182,7 @@ spec:
         - {id: adds_no_secret, class: security, tier: contract, severity: high, composes: true, invariants: [CS-09], statement: The store adds nothing of its own to a snapshot; the process environment never reaches a checkpoint.}
         - {id: no_secret_in_snapshot, class: security, tier: composition, severity: high, composes: true, invariants: [CS-11], statement: "A checkpoint a real session writes holds no secret value: one revealed during the run, or in the process environment, is in nothing the store keeps (what it returns, or its files), and the references in the manifest come back as references."}
         - {id: resume_equals_uninterrupted, class: mealy, tier: composition, severity: high, composes: true, invariants: [CS-10], statement: "A run saved through the store by a real session, restored into a new kernel and continued, ends as the run that was never interrupted (same calls, replies and final kernel state), for a save after each of the first turns; a disk store is read back through a new store over the same place."}
+        - {id: apis_gated, class: security, tier: composition, severity: high, composes: true, invariants: [CS-12], statement: "A state API the store did not declare (state.save, state.restore) is refused by the host with a typed, value-free error and one api_refused event, and the store is not reached: a read-only store takes no save. Checked over the real store and the host path, with the store's own declaration and with none, and again with the per-call checks on."}
 
   # Spec-level properties: about the spec as a whole, which no plugin certificate can give.
   spec_properties:

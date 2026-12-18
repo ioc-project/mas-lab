@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from kit_rows import one_row
 from mas.library.skills.plugins.plugin_skills_native import NativeSkillPlugin
 from mas.runtime.registry import get_registry
 from mas.testkit.contracts import skill_world as w
@@ -163,10 +164,23 @@ class DropsStdin(Good):
         return super().run_script(skill_name, script_name, args, timeout, env_extra, "")
 
 
+class NoStdinKnob(Good):
+    """A plugin whose run_script takes no stdin (the abstract contract has none): the script gets an end of input."""
+
+    def run_script(self, skill_name, script_name, args=None, timeout=30, env_extra=None):
+        return super().run_script(skill_name, script_name, args, timeout, env_extra, "")
+
+
+class NoStdinKnobFeedsText(Good):
+    """The same, but the script is handed text nobody gave: it does not read an end of input."""
+
+    def run_script(self, skill_name, script_name, args=None, timeout=30, env_extra=None):
+        return super().run_script(skill_name, script_name, args, timeout, env_extra, "stray")
+
+
 def verdict(cls: type, inv_id: str) -> str:
     subject = SkillImplSubject(lambda root: cls(base_dir=root), cls.__name__)
-    (row,) = run_invariants(subject, [inv_id])
-    return row[2]
+    return one_row(run_invariants(subject, [inv_id]))[2]
 
 
 MUTANTS = [
@@ -186,13 +200,14 @@ MUTANTS = [
     (BadTools, "KI-14"),
     (Floods, "KI-15"),
     (DropsStdin, "KI-16"),
+    (NoStdinKnobFeedsText, "KI-17"),
 ]
 # a mutant that breaks one rule can also break the rule next to it
 COLLATERAL: dict[str, set[str]] = {
     "DropsOne": {"KI-03", "KI-12"},
     "NoResources": set(),
     "UnknownIsEmpty": {"KI-11"},
-    "Inverted": {"KI-08", "KI-09", "KI-10", "KI-11", "KI-16"},
+    "Inverted": {"KI-08", "KI-09", "KI-10", "KI-11", "KI-16", "KI-17"},
     "RunsAnywhere": {"KI-15"},  # the shipped plugin keeps all the output
     "Opinionated": {"KI-14"},
     "SharedDir": {"KI-09"},
@@ -213,6 +228,12 @@ def test_mutant_turns_only_its_invariant_red(cls: type, inv_id: str) -> None:
 
 def test_every_invariant_has_a_mutant() -> None:
     assert {i for _, i in MUTANTS} == set(INVARIANTS)
+
+
+def test_a_plugin_that_declares_no_stdin_is_not_held_to_the_text_but_still_to_the_end_of_input() -> None:
+    assert verdict(NoStdinKnob, "KI-16") == "outside"  # not in its contract: no row
+    assert verdict(NoStdinKnob, "KI-17") == "ok"
+    assert verdict(NoStdinKnobFeedsText, "KI-17") in ("fail", "error")
 
 
 class TestGoodConformance(SkillImplConformance):

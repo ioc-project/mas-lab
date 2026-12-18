@@ -133,6 +133,8 @@ class SummarizingConversation(ContextManagerContract):
     Turn commit writes the bounded view back to the stored log.
     """
 
+    counts_tokens = True  # it fits the token budget it is given
+
     def __init__(
         self,
         summary_threshold: int = 0,

@@ -122,6 +122,9 @@ class _DeterministicBase(DesignPatternPlugin):
     plugin_id = "deterministic_base@v1"
     mode: str = "single"
     STEER_MODES = frozenset({"after"})
+    #: It sends calls to its participants (a participant that runs its own loop asks the model), and takes a steer
+    #: that starts a turn, not one in the middle of a turn.
+    USES = frozenset({"model.call", "tools.call", "steer.interrupt"})
     State: ClassVar[type[_TurnState]] = _TurnState
     PARAMS: ClassVar[dict[str, Any]] = {}
     # Params a parent state machine passes as written (prompt templates with this pattern's own placeholders).

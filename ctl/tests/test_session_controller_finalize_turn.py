@@ -14,6 +14,16 @@ from mas.runtime.session import BacktrackCapReached
 from mas.runtime.spec.checkpoint import CheckpointPolicy
 
 
+class _Store:
+    USES = frozenset({"state.save", "state.restore"})
+
+    def __init__(self, saved: list) -> None:
+        self.saved = saved
+
+    def save(self, snap: dict) -> None:
+        self.saved.append(snap)
+
+
 def _controller_with_ctx(ctx: AutoCtxAssembler, **config_kwargs) -> SessionController:
     instance = SimpleNamespace(driver=SimpleNamespace(ctx=ctx))
     return SessionController(
@@ -82,7 +92,7 @@ async def test_finalize_turn_skips_checkpoint_while_awaiting_hitl():
     saved: list[dict] = []
     controller = _controller_with_ctx(ctx, save_checkpoint_each_turn=True)
     controller.instance.record_checkpoint = lambda label="": {"label": label}
-    controller.checkpoint_store = SimpleNamespace(save=lambda snap: saved.append(snap))
+    controller.checkpoint_store = _Store(saved)
 
     await controller._finalize_turn(TurnResult(trace=None, responses=[], awaiting_hitl=True))
 
@@ -109,7 +119,7 @@ async def test_finalize_turn_completed_turn_still_commits_and_checkpoints():
     saved: list[dict] = []
     controller = _controller_with_ctx(ctx, save_checkpoint_each_turn=True)
     controller.instance.record_checkpoint = lambda label="": {"label": label}
-    controller.checkpoint_store = SimpleNamespace(save=lambda snap: saved.append(snap))
+    controller.checkpoint_store = _Store(saved)
 
     result = TurnResult(
         trace=None,

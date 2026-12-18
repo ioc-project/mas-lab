@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from mas.runtime import hostenv
+from mas.runtime.boundary.host_doors import api_for
 from mas.runtime.boundary.obs.binding import ObservabilityBinding
 from mas.runtime.boundary.obs.observability_plugin import ObservabilityPlugin
 from mas.runtime.boundary.obs.operator import ObservabilityOperator
@@ -47,8 +48,9 @@ def _load_observability_plugin(
 
     plugin_cls = variant.load_class()
     builder = getattr(plugin_cls, "from_binding", None)
+    apis = api_for("observability", plugin_cls, name, context={"agent_id": agent_id})
     if callable(builder):
-        return builder(binding, base_dir=base_dir, agent_id=agent_id)
+        return builder(binding, base_dir=base_dir, agent_id=agent_id, apis=apis)
     return plugin_cls()
 
 

@@ -16,7 +16,7 @@ def _verdicts(only: list[str] | None = None) -> dict[str, str]:
 
 
 def test_the_real_host_runs_the_three_machines_as_the_product_says() -> None:
-    assert {v for v in _verdicts().values()} <= {"ok", "skip"}
+    assert {v for v in _verdicts().values()} == {"ok"}
 
 
 def test_the_product_table_is_total_and_has_eight_states() -> None:

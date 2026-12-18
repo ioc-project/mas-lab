@@ -12,8 +12,8 @@ The kit seeds a store itself: a store built from a ``directory`` (the file store
 built from a ``getenv`` getter (the env store) gets a getter that answers from a mapping the kit owns. A store built
 from other arguments is reported as not checked.
 
-A store that keeps a size cap declares it as ``max_bytes`` (an int, as the file store does); one that declares none is
-not asked about it.
+A store that keeps its secrets in files declares a ``directory``, and one that keeps a size cap declares ``max_bytes``
+(an int, as the file store does); a store that declares neither is not asked about the modes of files or the cap.
 
 Run it from the command line, ``mas-ctl verify --plugin secret_store file``, or in pytest::
 
@@ -26,6 +26,7 @@ from __future__ import annotations
 import os
 import pickle
 import shutil
+import sys
 import tempfile
 import time
 from collections.abc import Callable, Hashable
@@ -38,7 +39,7 @@ from mas.runtime.secrets.errors import SecretDenied, SecretError, SecretMissing
 from mas.runtime.secrets.ref import SecretRef
 from mas.runtime.secrets.store import SecretInfo
 from mas.runtime.secrets.value import SecretValue
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -63,6 +64,34 @@ def _construct(make: Callable[..., Any], **kw: Any) -> Any:
         return base(**kw)
 
 
+_READER = (
+    "import sys, pathlib\n"
+    "d, name, key = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]\n"
+    "p = d / name if key == 'value' else d / name / key\n"
+    "sys.exit(1) if not p.resolve().is_relative_to(d.resolve()) else sys.stdout.buffer.write(p.read_bytes())\n"
+)
+
+
+def _reader(directory: Path) -> list[str]:
+    """The command a command store runs in the kit: it prints the entry the kit seeded for the ref, exits 1 if none."""
+    return [sys.executable, "-c", _READER, str(directory), "{name}", "{key}"]
+
+
+def _host_for_a_child() -> Callable[[], None]:
+    """A host environment with nothing in it, for a store that starts a child (it builds the child's environment from
+    the host's); the returned function puts the process back as it was."""
+    from mas.runtime import hostenv
+
+    if hostenv.installed():
+        return lambda: None
+    hostenv.install({})
+
+    def put_back() -> None:
+        hostenv._HOST, hostenv._INSTALLED = {}, False  # noqa: SLF001
+
+    return put_back
+
+
 class _Env:
     """The getter an env store reads through: it answers from ``values`` and notes which variable it was asked for."""
 
@@ -80,6 +109,7 @@ class Backed:
 
     def __init__(self, store: Any, root: Path, directory: Path | None, env: _Env | None) -> None:
         self.store, self.root, self.directory, self.env = store, root, directory, env
+        self.undo: Callable[[], None] | None = None  # what a store that starts a child needs, put back at close
 
     def put(self, name: str, key: str, data: bytes) -> None:
         """Store *data* under ``name/key``, replacing what was there."""
@@ -99,10 +129,7 @@ class Backed:
                 os.close(fd)
             return
         assert self.env is not None
-        try:
-            text = data.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise NotChecked("an environment holds text: this value is not UTF-8") from exc
+        text = data.decode("utf-8")  # an environment holds text: the kit seeds it with text only
         ref = SecretRef(name=name, key=key)
         self.env.asked.clear()
         try:
@@ -110,7 +137,9 @@ class Backed:
         except Exception:  # noqa: BLE001  (only the variable it asked for matters here)
             pass
         if not self.env.asked:
-            raise NotChecked(f"the store never asked its environment for {ref}")
+            raise AssertionError(
+                f"a store built from `getenv` must read its secrets through it: it never asked for {ref}"
+            )
         self.env.values[self.env.asked[-1]] = text
 
     def drop(self, name: str, key: str) -> None:
@@ -130,6 +159,8 @@ class Backed:
 
     def close(self) -> None:
         shutil.rmtree(self.root, ignore_errors=True)
+        if self.undo is not None:
+            self.undo()
 
 
 @dataclass
@@ -150,9 +181,15 @@ class SecretStoreSubject:
             env = _Env()
             try:
                 built = Backed(_construct(self.make, getenv=env), root, None, env)
-            except TypeError as exc:
-                shutil.rmtree(root, ignore_errors=True)
-                raise NotChecked("the kit builds a store from a directory or a getenv: this one takes others") from exc
+            except TypeError:
+                try:  # a store that runs a command: the kit's command prints what the kit put in its directory
+                    built = Backed(_construct(self.make, argv=_reader(directory)), root, directory, None)
+                    built.undo = _host_for_a_child()
+                except TypeError as exc:
+                    shutil.rmtree(root, ignore_errors=True)
+                    raise AssertionError(
+                        "the kit builds a store from a directory, a getenv or an argv: this one takes others"
+                    ) from exc
         for (name, key), data in (values or {}).items():
             built.put(name, key, data)
         return built
@@ -489,8 +526,7 @@ def _escape(s: SecretStoreSubject) -> None:
 def _private_entries(s: SecretStoreSubject) -> None:
     b = s.backed({("open", "value"): VALUE, ("keyed", "k1"): VALUE})
     try:
-        if b.directory is None:
-            raise NotChecked("the store keeps its secrets outside files: there is no mode to refuse")
+        assert b.directory is not None, "it declares a directory and the kit could not build it over one"
         entry, holder, member = b.directory / "open", b.directory / "keyed", b.directory / "keyed" / "k1"
         ok = (_ref("open"), _ref("keyed", "k1"))
 
@@ -540,8 +576,7 @@ def _atomic_read(s: SecretStoreSubject) -> None:
     one, two = b"A" * 4096, b"B" * 4096
     b = s.backed({("race", "value"): one})
     try:
-        if b.directory is None:
-            raise NotChecked("the store keeps its secrets outside files: a getter answers whole")
+        assert b.directory is not None, "it declares a directory and the kit could not build it over one"
         target = b.directory / "race"
         stop, written = threading.Event(), [0]
 
@@ -668,11 +703,9 @@ def _size_bound(s: SecretStoreSubject) -> None:
         cap = getattr(probe.store, "max_bytes", None)
     finally:
         probe.close()
-    if cap is None:
-        raise NotChecked("the store declares no max_bytes")
     assert isinstance(cap, int) and not isinstance(cap, bool) and cap > 0, f"max_bytes is {cap!r}, not a positive int"
     if cap > 4 * 1024 * 1024:
-        raise NotChecked("the declared cap is too large to fill in a test")
+        raise AssertionError("the declared cap is too large to fill in a test")
     for name, size, served in (
         ("at-cap", cap, True),
         ("one-over", cap + 1, False),
@@ -703,8 +736,23 @@ def _size_bound(s: SecretStoreSubject) -> None:
             b.close()
 
 
+def declared(subject: SecretStoreSubject) -> set[str]:
+    """The optional features the store declares, by the settings it exposes: a ``directory`` it keeps its secrets in and
+    a ``max_bytes`` cap."""
+    probe = subject.backed()
+    try:
+        found = set()
+        if getattr(probe.store, "directory", None) is not None:
+            found.add("files")
+        if getattr(probe.store, "max_bytes", None) is not None:
+            found.add("size_cap")
+        return found
+    finally:
+        probe.close()
+
+
 def run_invariants(subject: SecretStoreSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("secret_store", declared(subject)))
 
 
 class SecretStoreConformance:
@@ -720,9 +768,10 @@ class SecretStoreConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        subject = self._subject()
+        if why := Applies("secret_store", declared(subject)).outside(inv_id):
+            pytest.skip(why)
         try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
+            fn(subject)
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

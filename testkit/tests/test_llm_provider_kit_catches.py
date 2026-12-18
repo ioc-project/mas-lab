@@ -12,6 +12,7 @@ from typing import Any
 
 import httpx
 import pytest
+from kit_rows import OUTSIDE, one_row
 from mas.runtime.registry import get_registry
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 from mas.runtime.reliability.classify import classify_llm_failure
@@ -23,6 +24,7 @@ from mas.testkit.contracts.llm_provider import (
     FakeTransport,
     LlmProviderConformance,
     LlmProviderSubject,
+    declared,
     run_invariants,
 )
 
@@ -281,7 +283,7 @@ class IgnoresTimeout(GoodProvider):
 
 
 def verdict(cls: type, inv_id: str) -> str:
-    (row,) = run_invariants(LlmProviderSubject(lambda: None, "openai", _build(cls)), [inv_id])
+    row = one_row(run_invariants(LlmProviderSubject(lambda: None, "openai", _build(cls)), [inv_id]))
     return row[2]
 
 
@@ -332,6 +334,13 @@ def test_mutant_is_caught(cls: type, inv_id: str) -> None:
     assert verdict(cls, inv_id) in ("fail", "error")
     red = {i for i in INVARIANTS if i != inv_id and verdict(cls, i) in ("fail", "error")}
     assert red <= COLLATERAL.get(cls, set()), f"the mutant turns {sorted(red)} red too"
+
+
+def test_only_the_cache_declares_no_timeout_of_its_own() -> None:
+    assert {n: declared(LlmProviderSubject(lambda: None, n)) for n in _registered() if n != "cache"} == {
+        n: {"timeout"} for n in _registered() if n != "cache"
+    }
+    assert one_row(run_invariants(LlmProviderSubject(lambda: None, "cache"), ["LP-15"]))[2] == OUTSIDE
 
 
 def test_every_invariant_has_a_mutant() -> None:

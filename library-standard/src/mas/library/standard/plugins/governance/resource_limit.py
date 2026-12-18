@@ -73,6 +73,9 @@ class ResourceLimitPlugin:
     """
 
     plugin_id = "resource_limit@v1"
+    # The settings that limit a quantity measured by the operating system (memory, CPU time): the testkit puts the
+    # quantity over each and checks the plugin refuses.
+    MEASURED_LIMITS = ("max_rss_mb", "max_cpu_s")
 
     def __init__(
         self,

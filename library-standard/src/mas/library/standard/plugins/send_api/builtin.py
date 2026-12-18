@@ -59,6 +59,8 @@ class DelegateTo(SendBase):
     own and answers, as a call does. The model chooses neither the intent nor a context."""
 
     kind: ClassVar[str] = "delegate_to"
+    # a task: its caller waits for the answer; a group name is an address too
+    USES: ClassVar[frozenset[str]] = frozenset({"delegation.send_wait", "delegation.group"})
     allowed: ClassVar[frozenset[str]] = frozenset({"listed"})
 
     def __post_init__(self) -> None:
@@ -125,6 +127,8 @@ class Send(SendBase):
     _end_declared: bool | None = None
 
     kind: ClassVar[str] = "send"
+    # the model chooses the intent: a call that waits (task, ask) or a message nobody waits for (inform, publish)
+    USES: ClassVar[frozenset[str]] = frozenset({"delegation.send", "delegation.send_wait", "delegation.group"})
     allowed: ClassVar[frozenset[str]] = frozenset({"intents", "name", "roster", "mode"})
 
     def __post_init__(self) -> None:
@@ -221,6 +225,7 @@ class SendTo(SendBase):
     is fixed per entry."""
 
     kind: ClassVar[str] = "send_to"
+    USES: ClassVar[frozenset[str]] = frozenset({"delegation.send", "delegation.send_wait", "delegation.group"})
     allowed: ClassVar[frozenset[str]] = frozenset({"intent"})
 
     def __post_init__(self) -> None:
@@ -263,6 +268,7 @@ class Roster(SendBase):
     ``*`` pattern) narrows the list. Reads the live view, so subagents appear as they are created."""
 
     kind: ClassVar[str] = "roster"
+    USES: ClassVar[frozenset[str]] = frozenset({"delegation.answer"})  # it answers from the view, and sends nothing
 
     def tools(self, view: AddressView, manifest: Mapping[str, Any] | None) -> list[dict[str, Any]]:
         return [
@@ -299,6 +305,7 @@ class Reply(SendBase):
     """
 
     kind: ClassVar[str] = "reply"
+    USES: ClassVar[frozenset[str]] = frozenset({"delegation.send"})  # a reply is a message nobody waits for
     allowed: ClassVar[frozenset[str]] = frozenset({"to"})
     standalone: ClassVar[bool] = True
 

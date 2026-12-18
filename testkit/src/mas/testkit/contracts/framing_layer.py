@@ -29,7 +29,7 @@ import jsonschema
 import pytest
 from mas.library.standard.lib.stack import Envelope, Layer, StackError
 from mas.runtime.boundary.receive_api import split_fields
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import make_registry, run_all
 from mas.testkit.contracts.layer import check_layer
 from mas.testkit.mocks.layer import MockLower
 
@@ -55,7 +55,9 @@ class FramingLayerSubject:
         if examples := schema.get("examples"):
             return [dict(e) for e in examples]
         if not jsonschema.Draft7Validator(schema).is_valid({}):
-            raise NotChecked("its PARAMS_SCHEMA requires parameters and lists no example of them")
+            raise AssertionError(
+                "its PARAMS_SCHEMA requires parameters and lists no example of them: add `examples` to it"
+            )
         return [{}]
 
     def down(self, params: dict[str, Any], text: Any, meta: Mapping[str, Any] | None = None) -> tuple[Layer, Any]:
@@ -269,7 +271,5 @@ class FramingLayerConformance:
         statement, fn = INVARIANTS[inv_id]
         try:
             fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

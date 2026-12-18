@@ -122,10 +122,10 @@ def test_every_invariant_has_a_mutant() -> None:
     assert {i for _, i in MUTANTS} == set(INVARIANTS)
 
 
-def test_the_compose_provider_is_checked_for_prepare_and_not_checked_for_the_rest() -> None:
+def test_the_compose_provider_is_held_to_prepare_only() -> None:
+    """The kit starts a process and builds no compose project: what starts one is outside its contract."""
     rows = {r[0]: r[2] for r in run_invariants(ServiceProviderSubject(ComposeProvider, "compose"))}
-    assert rows["SP-01"] == "ok" and rows["SP-02"] == "ok"
-    assert {rows[i] for i in INVARIANTS if i not in ("SP-01", "SP-02")} == {"skip"}
+    assert rows == {"SP-01": "ok", "SP-02": "ok"}
 
 
 def test_a_registered_name_resolves_through_the_kit() -> None:

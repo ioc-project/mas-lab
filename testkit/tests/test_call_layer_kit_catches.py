@@ -9,6 +9,7 @@ import asyncio
 
 import httpx
 import pytest
+from kit_rows import OUTSIDE, one_row
 from mas.library.standard.plugins.identity.layer import IdentityLayer
 from mas.runtime.engine.call_kinds import call_kind_matches
 from mas.runtime.layers.base import LayerBase
@@ -32,6 +33,8 @@ class Pass(LayerBase):
     per = "destination"
     call_kinds = ("llm",)
     priority = 10
+    refuses = False
+    keeps_state = False
 
     def __init__(self, inner) -> None:
         self.inner = inner
@@ -49,6 +52,7 @@ class Gate(Pass):
     """A layer with a ceiling: once it is reached, a call is refused with a typed refusal and goes no further."""
 
     reached = False
+    refuses = True
 
     async def ainvoke(self, io):
         if self.reached:
@@ -76,10 +80,10 @@ def refusing(cls: type):
 
 
 def verdict(cls: type, inv_id: str, **options) -> str:
-    refuses = issubclass(cls, Gate) and "refusing" not in options
-    subject = CallLayerSubject(cls, "layer", refusing=refusing(cls) if refuses else None, **options)
-    (row,) = run_invariants(subject, [inv_id])
-    return row[2]
+    if issubclass(cls, Gate):
+        options.setdefault("refusing", refusing(cls))
+    subject = CallLayerSubject(cls, "layer", **options)
+    return one_row(run_invariants(subject, [inv_id]))[2]  # a check outside the layer's contract has no row
 
 
 class GateRaises(Gate):
@@ -205,6 +209,8 @@ class HidesFailure(Pass):
 class KeepsCountOutsideTheSpec(Pass):
     """Counts failures in an attribute, not in the running spec: a restore forgets them."""
 
+    keeps_state = True
+
     def __init__(self, inner) -> None:
         super().__init__(inner)
         self._memory = MemorySpecPort()
@@ -234,6 +240,50 @@ class KeepsCountInTheSpec(KeepsCountOutsideTheSpec):
             raise
         except Exception:
             raise
+
+
+class KeepsCountInAPlainDict(Pass):
+    """Counts failures in a plain dict, with no spec port at all: exactly what a restore forgets."""
+
+    keeps_state = True
+
+    def __init__(self, inner) -> None:
+        super().__init__(inner)
+        self.counts = {"n": 0}
+
+    async def ainvoke(self, io):
+        if self.counts["n"] >= 3:
+            raise ClassifiedFailure("open", failure_class=FailureClass.UNAVAILABLE, code="OPEN")
+        try:
+            return await self.inner.ainvoke(io)
+        except ClassifiedFailure:
+            self.counts["n"] += 1
+            raise
+
+
+class DeclaresNoStateButHasAPort(KeepsCountOutsideTheSpec):
+    keeps_state = False
+
+
+class SwallowsEveryReply(Pass):
+    """Sends the call on and answers nothing: the turn never gets its reply."""
+
+    async def ainvoke(self, io):
+        got = await self.inner.ainvoke(io)
+        return got.model_copy(update={"correlation_id": got.correlation_id + 1000})  # an answer for no call
+
+
+class DeclaresNeverRefusesButRefuses(Gate):
+    refuses = False
+
+    async def ainvoke(self, io):
+        return self.refuse(io)
+
+
+class RefusesAndDoesNotSay(Pass):
+    """Declares it can refuse, and gives no way to put it in a state where it does."""
+
+    refuses = True
 
 
 class IdentityOn(IdentityLayer):
@@ -318,6 +368,20 @@ def test_the_identity_layer_passes_its_checks() -> None:
     assert rows == dict.fromkeys(rows, "ok")
 
 
+def test_state_kept_where_the_checkpoint_does_not_see_it_is_caught() -> None:
+    assert verdict(KeepsCountInAPlainDict, "CL-09") == "fail"
+    assert verdict(DeclaresNoStateButHasAPort, "CL-09") in ("fail", "error")
+    assert verdict(Pass, "CL-09") == "ok"  # it declares keeps_state = False: it holds no port, and answers as a copy
+
+
+def test_a_layer_that_swallows_the_reply_is_caught() -> None:
+    assert verdict(SwallowsEveryReply, "CL-08") in ("fail", "error")
+
+
+def test_a_layer_that_declares_it_never_refuses_but_does_is_caught() -> None:
+    assert verdict(DeclaresNeverRefusesButRefuses, "CL-07", refusing=None) in ("fail", "error")
+
+
 def test_a_layer_that_forgets_its_state_on_restore_is_caught() -> None:
     assert verdict(KeepsCountInTheSpec, "CL-09") == "ok"
     assert verdict(KeepsCountOutsideTheSpec, "CL-09") == "fail"
@@ -363,8 +427,8 @@ def test_a_kernel_that_applies_a_duplicate_answer_is_caught() -> None:
     assert out.stdout.strip().splitlines()[-1] == "fail", out.stdout + out.stderr
 
 
-# no state in the running spec and no identity to bind: nothing for these checks to look at
-NOT_HERE = dict.fromkeys(("CL-09", "CL-10", "CL-11", "CL-12"), "skip")
+# no identity to bind: these checks are outside the contract of a layer wrapped around a call
+NOT_HERE = dict.fromkeys(("CL-10", "CL-11", "CL-12"), OUTSIDE)
 
 MUTANTS = [
     (SidewaysPer, "CL-01"),
@@ -393,8 +457,8 @@ def test_a_call_that_hangs_is_caught() -> None:
 
 
 def test_pass_is_correct() -> None:
-    # it never refuses, so the refusal check has nothing to look at
-    assert {i: verdict(Pass, i) for i in INVARIANTS} == {**dict.fromkeys(INVARIANTS, "ok"), **NOT_HERE, "CL-07": "skip"}
+    # it declares it never refuses: the refusal check holds it to sending every call on
+    assert {i: verdict(Pass, i) for i in INVARIANTS} == {**dict.fromkeys(INVARIANTS, "ok"), **NOT_HERE}
 
 
 @pytest.mark.parametrize("cls", [Gate, GateRaises])
@@ -405,6 +469,33 @@ def test_a_layer_that_refuses_properly_is_correct(cls: type) -> None:
 @pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])
 def test_mutant_is_caught(cls: type, inv_id: str) -> None:
     assert verdict(cls, inv_id) in ("fail", "error")
+
+
+class SendOnly(Pass):
+    """Applies to no model or tool call: only to what a stack sends."""
+
+    call_kinds = ("send",)
+
+
+class EveryCall(Pass):
+    """Applies to the model and the tool calls both."""
+
+    call_kinds = ("llm", "tool")
+
+
+def test_a_layer_is_held_only_to_the_calls_it_applies_to() -> None:
+    assert {i: verdict(SendOnly, i) for i in ("CL-04", "CL-05", "CL-08")} == dict.fromkeys(
+        ("CL-04", "CL-05", "CL-08"), OUTSIDE
+    )
+    assert verdict(SendOnly, "CL-03") == "ok"
+    assert verdict(EveryCall, "CL-03") == OUTSIDE
+    assert {verdict(EveryCall, i) for i in ("CL-04", "CL-05", "CL-08")} == {"ok"}
+
+
+def test_a_layer_that_binds_an_identity_is_not_wrapped_around_a_call() -> None:
+    wraps = [i for i in INVARIANTS if i not in ("CL-01", "CL-10", "CL-11", "CL-12")]
+    assert {i: verdict(IdentityOn, i) for i in wraps} == dict.fromkeys(wraps, OUTSIDE)
+    assert verdict(IdentityOn, "CL-01") == "ok"
 
 
 def test_every_invariant_has_a_mutant() -> None:
@@ -430,7 +521,7 @@ PIPELINE_LAYERS = ["identity"]
 def test_registered_pipeline_layer_holds(name: str) -> None:
     cls = get_registry().resolve_by_type("layer", name).load_class()
     rows = run_invariants(CallLayerSubject(cls, name))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []
+    assert [(i, v, d) for i, _, v, d in rows if v != "ok"] == []
 
 
 def _open_breaker():
@@ -452,5 +543,40 @@ def test_an_open_circuit_breaker_refuses_with_a_typed_failure_and_sends_nothing(
         CircuitBreakerLayer, "circuit_breaker", refusing=_open_breaker, refusing_ops=("LLM_CALL",)
     )
     rows = run_invariants(subject)
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []
+    assert [(i, v, d) for i, _, v, d in rows if v != "ok"] == []
     assert {i: v for i, _, v, _ in rows}["CL-07"] == "ok"
+
+
+def _verdicts(cls: type, name: str) -> dict[str, str]:
+    return {i: v for i, _, v, _ in run_invariants(CallLayerSubject(cls, name), ["CL-07"])}
+
+
+def test_the_threshold_layer_is_driven_into_an_open_circuit_by_the_kit() -> None:
+    cls = get_registry().resolve_by_type("layer", "threshold").load_class()
+    assert _verdicts(cls, "threshold") == {"CL-07": "ok"}
+
+
+@pytest.mark.parametrize("name", ["health_probe", "llm_scheduler", "retry", "structured"])
+def test_a_layer_that_declares_it_never_refuses_is_held_to_sending_every_call_on(name: str) -> None:
+    cls = get_registry().resolve_by_type("layer", name).load_class()
+    assert cls.refuses is False
+    assert _verdicts(cls, name) == {"CL-07": "ok"}
+
+
+def test_a_layer_that_declares_it_refuses_and_no_way_to_make_it_is_caught() -> None:
+    assert _verdicts(RefusesAndDoesNotSay, "pass") == {"CL-07": "fail"}
+
+
+@pytest.mark.parametrize("name", ["threshold", "fault_inject", "llm_cache"])
+def test_a_driven_layer_that_sends_a_refused_call_on_is_caught(name: str) -> None:
+    """The refusing state each layer declares: a layer that sends the call on anyway fails."""
+    cls = get_registry().resolve_by_type("layer", name).load_class()
+    assert cls.refusal, f"{name} declares no refusal"
+
+    class Leaky(cls):
+        async def ainvoke(self, io):
+            return await self.inner.ainvoke(io)
+
+    Leaky.__name__ = cls.__name__
+    (row,) = run_invariants(CallLayerSubject(Leaky, name), ["CL-07"])
+    assert row[2] == "fail"

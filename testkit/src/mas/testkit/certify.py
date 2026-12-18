@@ -34,6 +34,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from mas.testkit.contracts import base as contract_base
+
 SCHEMA = "mas-lab/certificate/1"
 
 
@@ -249,14 +251,14 @@ def _testkit_root() -> Path:
 def _shared(path: Path, root: Path) -> bool:
     """Whether a file of the kit changes the verdict of every plugin: anything under the kit's source except the
     modules of ``contracts/``, ``mocks/`` and ``machines/`` (a package's ``__init__`` is shared), and except the
-    ``contracts.d`` entry of a kind, which belongs to that kind alone."""
+    ``contracts.d`` and ``applies.d`` entries of a kind, which belong to that kind alone."""
     try:
         rel = path.relative_to(root)
     except ValueError:
         return False
     if "__pycache__" in rel.parts:
         return False
-    if len(rel.parts) == 3 and rel.parts[:2] == ("catalog", "contracts.d"):
+    if len(rel.parts) == 3 and rel.parts[:2] in (("catalog", "contracts.d"), ("catalog", "applies.d")):
         return False
     return not (
         len(rel.parts) == 2 and rel.parts[0] in _KIND_SPECIFIC and rel.suffix == ".py" and rel.stem != "__init__"
@@ -315,9 +317,9 @@ def _kit_inputs(k: Kind) -> list[Path]:
     transitively. Another kind's contract and catalogue entry are not in it."""
     root = _testkit_root()
     shared = [p for p in root.rglob("*") if p.is_file() and "__pycache__" not in p.parts and _shared(p, root)]
-    own = root / "catalog" / "contracts.d" / f"{k.name}.yaml"
+    own = [root / "catalog" / d / f"{k.name}.yaml" for d in ("contracts.d", "applies.d")]
     closure = kit_closure([root / part for part in k.checks])
-    return sorted({*(p.resolve() for p in shared), *([own.resolve()] if own.is_file() else []), *closure})
+    return sorted({*(p.resolve() for p in shared), *(p.resolve() for p in own if p.is_file()), *closure})
 
 
 def inputs(k: Kind, cls: type) -> set[Path]:
@@ -339,8 +341,8 @@ def affected(changed: set[Path], kind_name: str, k: Kind, cls: type) -> bool:
     root = _testkit_root()
     if changed & inputs(k, cls):
         return True
-    own = root / "catalog" / "contracts.d" / f"{kind_name}.yaml"
-    return any(path == own or _shared(path, root) for path in changed)
+    own = {root / "catalog" / d / f"{kind_name}.yaml" for d in ("contracts.d", "applies.d")}
+    return any(path in own or _shared(path, root) for path in changed)
 
 
 def fingerprint(k: Kind, cls: type, params: dict) -> dict[str, str]:
@@ -432,13 +434,13 @@ def _summary(rows: list[tuple[str, str, str, str]]) -> dict[str, int]:
     return out
 
 
-def _property_summary(kind_name: str, rows: list[tuple[str, str, str, str]]) -> dict[str, Any]:
+def _property_summary(kind_name: str, rows: list[tuple[str, str, str, str]], outside: dict[str, str]) -> dict[str, Any]:
     """The catalogue's properties of the kind by severity and tier, against these verdicts (empty: no catalogue)."""
     from mas.testkit import catalog, rating
 
     if kind_name not in catalog.kinds():
         return {}
-    props = catalog.evaluate(kind_name, {i: (v, d) for i, _, v, d in rows})
+    props = catalog.evaluate(kind_name, {i: (v, d) for i, _, v, d in rows}, outside)
     return rating.summary(props)
 
 
@@ -451,17 +453,19 @@ def issue(kind_name: str, target: str, params: dict | None = None, *, custom: bo
     custom = ":" in target if custom is None else custom
     cls, name = k.load(target)
     rows = k.run(cls, name, params)
+    outside = dict(sorted(contract_base.OUTSIDE_CONTRACT.items()))
     cert: dict[str, Any] = {
         "schema": SCHEMA,
         "subject": _subject(k, cls, name, target, params, custom),
         "issued": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "fingerprint": fingerprint(k, cls, params),
         "versions": {"runtime": _version("mas-lab-runtime"), "testkit": _version("mas-lab-testkit")},
-        "holds": all(v in ("ok", "skip") for _, _, v, _ in rows),
+        "holds": all(v == "ok" for _, _, v, _ in rows),
         "summary": _summary(rows),
         "invariants": [{"id": i, "statement": st, "verdict": v, "detail": d} for i, st, v, d in rows],
+        "outside_contract": outside,
     }
-    cert["properties"] = _property_summary(kind_name, rows)
+    cert["properties"] = _property_summary(kind_name, rows, outside)
     cert["id"] = _identity(cert)
     path = _path(kind_name, name, params, custom)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -517,16 +521,6 @@ def lookup(
     return result
 
 
-def _grade(kind_name: str, cert: dict[str, Any]) -> str | None:
-    """The rating grade of a certificate's plugin under the catalogue as it is now (``None``: no catalogue)."""
-    from mas.testkit import catalog, rating
-
-    if kind_name not in catalog.kinds():
-        return None
-    verdicts = {i["id"]: (i["verdict"], i["detail"]) for i in cert["invariants"]}
-    return rating.rate(catalog.evaluate(kind_name, verdicts))["grade"]
-
-
 def listing() -> list[dict[str, Any]]:
     """Every certificate in the store with its state: what ``mas-ctl plugin certificates`` shows."""
     out = []
@@ -555,7 +549,6 @@ def listing() -> list[dict[str, Any]]:
                 "params": subject["params"],
                 "issued": cert.get("issued"),
                 "holds": cert.get("holds"),
-                "grade": _grade(subject["kind"], cert) if state == "valid" else None,
                 "state": state,
                 "changed": changed,
             }
@@ -621,7 +614,7 @@ def _issue_parallel(
     from concurrent.futures import TimeoutError as FutureTimeout
     from concurrent.futures.process import BrokenProcessPool
 
-    merged: dict[str, list] = {"certified": [], "failed": [], "uncertifiable": [], "skipped": []}
+    merged: dict[str, list] = {"certified": [], "failed": [], "unchecked": [], "uncertifiable": [], "skipped": []}
     pool = ProcessPoolExecutor(max_workers=jobs, mp_context=multiprocessing.get_context("spawn"), max_tasks_per_child=1)
     timed_out = False
     try:
@@ -665,12 +658,14 @@ def issue_all(
     With ``changed`` (paths, from the folder the command runs in) only the plugins those files can affect are
     certified (see :func:`affected`); the rest are listed as ``skipped``.
 
-    Returns ``{"certified": [...], "failed": [...], "uncertifiable": [...], "skipped": [...]}``. ``failed`` is every
-    violated invariant: there is no list of failures to tolerate. ``uncertifiable`` is a plugin the kit could not
-    build, a kind that has no registered plugin, or a kind whose process did not finish. With ``out`` the certificates
-    go there. With ``jobs`` above one, the kinds are certified in that many processes at once, each kind in a process
-    of its own: the plugins of a kind share nothing with those of another, so the report is the same. A kind that is
-    not one of :func:`kinds` is an error (``ValueError``)."""
+    Returns ``{"certified", "failed", "unchecked", "uncertifiable", "skipped"}``. ``failed`` is every violated
+    invariant: there is no list of failures to tolerate. ``unchecked`` is an invariant of the plugin's contract that
+    did not run (an invariant about a feature the plugin lacks is not in its contract and is never listed).
+    ``uncertifiable`` is a plugin the kit could not build, a kind that has no registered plugin, or a kind whose
+    process did not finish. A plugin is compliant when the first three are empty for it. With ``out`` the
+    certificates go there. With ``jobs`` above one, the kinds are certified in that many processes at once, each kind
+    in a process of its own: the plugins of a kind share nothing with those of another, so the report is the same. A
+    kind that is not one of :func:`kinds` is an error (``ValueError``)."""
     if jobs < 1:
         raise ValueError(f"jobs must be at least 1, not {jobs}")
     names = list(only_kinds or kinds())
@@ -684,6 +679,7 @@ def issue_all(
     report: dict[str, list] = {
         "certified": [],
         "failed": [],
+        "unchecked": [],
         "uncertifiable": [],
         "skipped": [],
     }
@@ -706,11 +702,11 @@ def issue_all(
                         {"kind": kind_name, "plugin": name, "why": str(exc) or type(exc).__name__}
                     )
                     continue
-                bad = [i for i in cert["invariants"] if i["verdict"] in ("fail", "error")]
-                for inv in bad:
-                    row = {"kind": kind_name, "plugin": name, "invariant": inv["id"], "detail": inv["detail"]}
-                    report["failed"].append(row)
-                if not bad:
+                for inv in cert["invariants"]:
+                    if inv["verdict"] != "ok":
+                        row = {"kind": kind_name, "plugin": name, "invariant": inv["id"], "detail": inv["detail"]}
+                        report["unchecked" if inv["verdict"] == "skip" else "failed"].append(row)
+                if cert["holds"]:
                     report["certified"].append({"kind": kind_name, "plugin": name, "id": cert["id"]})
     finally:
         if out is not None:

@@ -6,12 +6,15 @@ from __future__ import annotations
 
 import copy
 import itertools
+import json
 import threading
 import time
 from typing import Any
 
 import pytest
+from mas.runtime.boundary.host_doors import api_for
 from mas.runtime.boundary.obs.observability_plugin import ObservabilityPlugin
+from mas.runtime.schema.observability import ObsEventKind
 from mas.testkit.contracts.observability import (
     INVARIANTS,
     ObservabilityConformance,
@@ -43,6 +46,7 @@ class Good(ObservabilityPlugin):
         self._steps: dict[str, int] = {}
         self._closed = False
 
+    FILTERS_BY_CATEGORY = True
     categories_include: tuple = ()
     categories_exclude: tuple = ()
 
@@ -207,9 +211,12 @@ class Swallows(Good):
 class Exporting(Good):
     """A sink that also sends what it wrote to a collector, as one JSON post per flush."""
 
+    USES = frozenset({"export.emit"})
+
     def __init__(self, emitters=(), endpoint: str = ""):
         super().__init__(emitters)
         self.endpoint = endpoint
+        self._apis = api_for("observability", self, "exporting")
         self._sent: list[dict] = []
 
     def _deliver(self, rec: dict) -> None:
@@ -224,14 +231,13 @@ class Exporting(Good):
             self._sent = []
             return
         import json
-        import urllib.request
 
-        req = urllib.request.Request(
-            f"{self.endpoint}/v1/traces", data=json.dumps(self._body(), default=str).encode(), method="POST"
-        )
+        import requests
+
+        session = self._apis.export.emit(self.endpoint)  # the host's door gives the session the post goes with
         try:
-            urllib.request.urlopen(req, timeout=2).read()  # noqa: S310
-        except OSError:
+            session.post(f"{self.endpoint}/v1/traces", data=json.dumps(self._body(), default=str).encode(), timeout=2)
+        except requests.RequestException:
             pass
         self._sent = []
 
@@ -243,11 +249,9 @@ class ExportsNothing(Exporting):
 
 class ExportRaises(Exporting):
     def flush(self) -> None:
-        import urllib.request
-
         if not self.endpoint:
             return
-        urllib.request.urlopen(f"{self.endpoint}/v1/traces", data=b"{}", timeout=2).read()  # noqa: S310
+        self._apis.export.emit(self.endpoint).post(f"{self.endpoint}/v1/traces", data=b"{}", timeout=2)
 
 
 class ExportLeaks(Exporting):
@@ -283,12 +287,13 @@ class WritesSecret(Good):
 def verdict(cls: type, inv_id: str) -> str:
     exporting = (lambda ep: cls(endpoint=ep)) if issubclass(cls, Exporting) else None
     sub = ObservabilitySubject(cls, cls.__name__, make_exporting=exporting)
-    (row,) = run_invariants(sub, [inv_id])
-    return row[2]
+    rows = run_invariants(sub, [inv_id])
+    return rows[0][2] if rows else "n/a"  # a check outside the contract of the sink leaves no row
 
 
 # A mutant may turn red the invariants that cannot hold when its own one is broken.
 COLLATERAL = {
+    ExportsNothing: {"OB-16"},  # it sends nothing, so nothing reached the collector through the door either
     Reorders: {"OB-07", "OB-12"},
     OneState: {"OB-10"},
     Racy: {"OB-04", "OB-06"},
@@ -321,7 +326,7 @@ MUTANTS = [
 
 
 def test_good_is_correct() -> None:
-    want = dict.fromkeys(INVARIANTS, "ok") | {"OB-15": "skip"}  # Good exports nowhere
+    want = dict.fromkeys(INVARIANTS, "ok") | {"OB-15": "n/a"}  # Good exports nowhere: no row
     assert {i: verdict(Good, i) for i in INVARIANTS} == want
     assert {i: verdict(Exporting, i) for i in INVARIANTS} == dict.fromkeys(INVARIANTS, "ok")
 
@@ -339,40 +344,182 @@ def test_mutant_is_caught(cls: type, inv_id: str) -> None:
 
 
 def test_every_invariant_has_a_mutant() -> None:
-    assert {i for _, i in MUTANTS} == set(INVARIANTS)
+    # OB-16 is about the host's export door: its mutants are in test_api_gate_host_doors_catches
+    assert {i for _, i in MUTANTS} | {"OB-16"} == set(INVARIANTS)
 
 
 class TestGoodConformance(ObservabilityConformance):
     plugin_class = Good
 
 
-def _otel_sink(tmp_path_factory: pytest.TempPathFactory):
-    """The OpenTelemetry sink of library-telemetry, on a spans file and, when asked, a collector."""
-    import opentelemetry.sdk  # noqa: F401  (installed by `task install-dev`; missing is an error)
-    from mas.library.standard.lib.observability.native.transform import TransformContext
-    from mas.library.telemetry.plugins.otel_plugin import create_otel_plugin
-
-    def make(endpoint: str | None = None):
-        return create_otel_plugin(
-            spans_path=tmp_path_factory.mktemp("otel") / "spans.jsonl",
-            context=TransformContext(agent_id="planner", run_id="run-1"),
-            app_name="kit",
-            mas_id="kit",
-            otlp_endpoint=endpoint,
-        )
-
-    return make
+# ---- a sink that exports spans, read through its tracer provider ---------------------------------------------------
 
 
-# The OpenTelemetry sink is not in the registry (it needs the telemetry library); it is held to the same invariants.
+RETURN = ObsEventKind.ENGINE_IO_RETURN.value
+
+
+class SpanSink:
+    """A reference span sink: a span for each call that ends, and one for each record a library publishes."""
+
+    task = True
+
+    def __init__(self, **_: Any) -> None:
+        from types import SimpleNamespace
+
+        from opentelemetry.sdk.trace import TracerProvider
+
+        self._provider = TracerProvider()
+        self._export = SimpleNamespace(provider=self._provider)
+        self._tracer = self._provider.get_tracer("kit")
+        self._open: dict[str, Any] = {}
+        self._lock = threading.Lock()
+        self._closed = False
+
+    def _attrs(self, start: Any) -> dict:
+        out = {"mas.call.id": start.call_id, "mas.agent.id": start.agent_id, "session.id": f"kit_{start.session_id}"}
+        if self.task:
+            out["mas.task.id"] = start.task_id
+        return out
+
+    def on_transition(self, event: Any) -> None:
+        with self._lock:
+            if event.boundary_kind == "engine.io":
+                self._open[event.call_id] = event
+            elif event.boundary_kind == RETURN and event.call_id in self._open:
+                start = self._open.pop(event.call_id)
+                self._tracer.start_span("tool", attributes=self._attrs(start)).end()
+
+    def on_record(self, record: dict) -> None:
+        with self._lock:
+            content = json.dumps(plain(record), sort_keys=True)
+            self._tracer.start_span(
+                "Record", attributes={"mas.boundary": "Record", "mas.record.content": content}
+            ).end()
+
+    def flush(self) -> None:
+        self._provider.force_flush()
+
+    def close(self) -> None:
+        with self._lock:
+            if not self._closed:
+                self._closed = True
+                self._provider.shutdown()
+
+
+class SpanNoTask(SpanSink):
+    task = False
+
+
+class SpanDropsRecordFields(SpanSink):
+    def on_record(self, record: dict) -> None:
+        super().on_record({k: v for k, v in record.items() if k != "subject"})
+
+
+class SpanReordered(SpanSink):
+    """Holds the spans of a call until the next one has come, then writes the newer first."""
+
+    def __init__(self, **kw: Any) -> None:
+        super().__init__(**kw)
+        self._held: list[Any] = []
+
+    def on_transition(self, event: Any) -> None:
+        if event.boundary_kind == RETURN and event.call_id in self._open:
+            self._held.append(event)
+            if len(self._held) % 2 == 0:
+                for e in reversed(self._held[-2:]):
+                    super().on_transition(e)
+            return
+        super().on_transition(event)
+
+    def flush(self) -> None:
+        for e in self._held[len(self._held) - len(self._held) % 2 :]:
+            super().on_transition(e)
+        super().flush()
+
+
+class SpanWritesSecret(SpanSink):
+    def _attrs(self, start: Any) -> dict:
+        out = super()._attrs(start)
+        args = start.attributes.get("tool_arguments")
+        if isinstance(args, dict) and hasattr(args.get("token"), "reveal"):
+            out["mas.tool.input"] = args["token"].reveal().decode()
+        return out
+
+
+def span_subject(cls: type) -> ObservabilitySubject:
+    from mas.testkit.contracts.observability import SpanReader
+
+    return ObservabilitySubject(cls, cls.__name__, read=SpanReader)
+
+
+SPAN_MUTANTS = [
+    (SpanNoTask, "OB-04"),
+    (SpanDropsRecordFields, "OB-08"),
+    (SpanReordered, "OB-03"),
+    (SpanWritesSecret, "OB-13"),
+]
+
+
 @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-def test_otel_sink_holds(
-    inv_id: str,
-    tmp_path_factory: pytest.TempPathFactory,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TIMEOUT", "1")  # the exporter's own deadline: a dead collector is short
-    make = _otel_sink(tmp_path_factory)
-    sub = ObservabilitySubject(make, "otel", make_exporting=make)
-    (row,) = run_invariants(sub, [inv_id])
-    assert row[2] in ("ok", "skip"), f"{inv_id}: {row[3]}"
+def test_a_good_span_sink_holds_what_it_writes_through_spans(inv_id: str) -> None:
+    import opentelemetry.sdk  # noqa: F401  (installed by `task install-dev`; missing is an error)
+
+    rows = run_invariants(span_subject(SpanSink), [inv_id])
+    assert all(r[2] == "ok" for r in rows), rows  # OB-14 and OB-15 do not concern it: no row
+
+
+@pytest.mark.parametrize(("cls", "inv_id"), SPAN_MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in SPAN_MUTANTS])
+def test_a_broken_span_sink_is_caught(cls: type, inv_id: str) -> None:
+    import opentelemetry.sdk  # noqa: F401  (installed by `task install-dev`; missing is an error)
+
+    (row,) = run_invariants(span_subject(cls), [inv_id])
+    assert row[2] in ("fail", "error"), row
+
+
+def test_a_sink_with_no_emitters_and_no_reader_fails() -> None:
+    # kills: reading nothing and reporting it as held, or as not checked
+    (row,) = run_invariants(ObservabilitySubject(SpanSink, "SpanSink"), ["OB-03"])
+    assert row[2] in ("fail", "error"), row
+
+
+class NoFilter(Good):
+    """A sink with no category filter: it does not declare one, so the filter invariant is not in its contract."""
+
+    FILTERS_BY_CATEGORY = False
+
+
+def test_a_sink_that_declares_no_filter_and_no_export_is_not_held_to_them() -> None:
+    # kills: the filter and export invariants run on, or listed as skipped for, a sink that declares neither
+    assert run_invariants(ObservabilitySubject(NoFilter, "NoFilter"), ["OB-14", "OB-15"]) == []
+    assert run_invariants(ObservabilitySubject(Good, "Good"), ["OB-15"]) == []
+
+
+class SaysItFilters(Good):
+    """Declares a category filter and writes every category."""
+
+    def _allowed(self, rec: dict) -> bool:
+        return True
+
+
+def test_a_sink_that_declares_a_filter_and_does_not_filter_is_red() -> None:
+    # kills: a declared filter left unchecked
+    assert verdict(SaysItFilters, "OB-14") in ("fail", "error")
+
+
+class SaysItExports(Good):
+    """Declares an export to a collector and sends nothing."""
+
+    USES = frozenset({"export.emit"})
+
+
+def test_a_sink_that_declares_an_export_and_sends_nothing_is_red() -> None:
+    # kills: a declared export left unchecked
+    sub = ObservabilitySubject(SaysItExports, "SaysItExports", make_exporting=lambda ep: SaysItExports())
+    (row,) = run_invariants(sub, ["OB-15"])
+    assert row[2] in ("fail", "error"), row
+
+
+def test_a_sink_that_declares_an_export_and_gives_the_kit_no_way_to_build_it_is_red() -> None:
+    # kills: an export the kit cannot run being excused
+    (row,) = run_invariants(ObservabilitySubject(SaysItExports, "SaysItExports"), ["OB-15"])
+    assert row[2] in ("fail", "error"), row

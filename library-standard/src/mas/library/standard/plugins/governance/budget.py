@@ -63,6 +63,10 @@ class BudgetPlugin:
     """
 
     plugin_id = "budget@v1"
+    # The settings that cap the number of calls (the testkit makes a plugin of n calls from them), and the settings
+    # that limit a quantity measured outside the plugin (tokens, cost, session time).
+    CALL_CEILING_PARAMS = ("max_llm_calls", "max_tool_calls")
+    MEASURED_LIMITS = ("max_tokens", "max_cost_usd", "max_session_s")
 
     def __init__(
         self,

@@ -1,0 +1,4 @@
+features:
+  parallelism_advice: "the parallelism hint as advice (uses_parallel_scenarios = False, the default): it shapes the order by the hint"
+requires:
+  SC-08: parallelism_advice

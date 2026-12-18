@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import ClassVar
 
 from mas.library.standard.lib.comm.turn_queue import QueueAt
 from mas.runtime.boundary.receive_api import Admit, AgentView, Decision, Envelope, InboxView
@@ -19,7 +20,9 @@ class ReceiveBase:
     """Default hooks. Subclasses set ``plugin_id`` and override ``activate``."""
 
     plugin_id = ""
-    wakes_on_enqueue = False
+    #: The inbox APIs it uses: ``inbox.enqueue`` (it queues a message), ``inbox.wake`` (it starts a turn on a queued
+    #: message) and ``inbox.refuse`` (it can decline or drop a message: admit, busy, a call into a waiting turn).
+    USES: ClassVar[frozenset[str]] = frozenset({"inbox.enqueue", "inbox.refuse"})
     when_busy_default = "queue"
     when_busy_allowed = WHEN_BUSY
 

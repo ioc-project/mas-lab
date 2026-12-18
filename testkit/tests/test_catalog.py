@@ -118,3 +118,33 @@ def test_no_property_has_an_unknown_key_or_a_null_one() -> None:
             bad += [f"{where}: unknown key {key!r}" for key in prop if key not in PROPERTY_KEYS]
             bad += [f"{where}: {key!r} is null" for key, value in prop.items() if value is None]
     assert bad == []
+
+
+def test_an_invariant_outside_the_contract_is_not_a_failed_check_and_a_missing_one_is() -> None:
+    # The certificate holds a row only for the invariants of the plugin's contract, and lists the others apart.
+    verdicts = {i: ("ok", "") for i in catalog.invariants_of("receive_api") if i != "RC-06"}
+    got = {p["id"]: p for p in catalog.evaluate("receive_api", verdicts, outside=["RC-06"])}
+    assert got["render"]["state"] == "not_applicable"
+    # An invariant with no row that nobody declared outside the contract is a check that did not run
+    assert {p["id"]: p for p in catalog.evaluate("receive_api", verdicts)}["render"]["state"] == "not_checked"
+    # A row that is there and skipped is a check that did not run
+    verdicts["RC-06"] = ("skip", "the kit has no hook to give")
+    assert {p["id"]: p for p in catalog.evaluate("receive_api", verdicts)}["render"]["state"] == "not_checked"
+
+
+def test_run_all_leaves_out_what_is_not_applicable_and_reports_what_could_not_run() -> None:
+    from mas.testkit.contracts.base import OUTSIDE_CONTRACT, NotApplicable, NotChecked, make_registry, run_all
+
+    registry, invariant = make_registry()
+
+    @invariant("X-01", "no feature")
+    def _a(_s) -> None:
+        raise NotApplicable("the plugin has no feature")
+
+    @invariant("X-02", "kit limit")
+    def _b(_s) -> None:
+        raise NotChecked("the kit cannot build it")
+
+    rows = {r[0]: r for r in run_all(registry, None)}
+    assert "X-01" not in rows and OUTSIDE_CONTRACT == {"X-01": "the plugin has no feature"}
+    assert rows["X-02"][2] == "skip"

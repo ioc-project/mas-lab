@@ -8,7 +8,8 @@ the evaluation step writes next to the other metrics of the run. The host trusts
 same whenever the same run is scored (a score that moves cannot be compared between experiments), a run that cannot be
 scored gives no number and says why (a made-up zero is read as a result), and scoring a run never changes it or
 reaches a host the experiment did not name. A metric that calls a judge model (``requires_llm``) needs one to run:
-the kit checks what it declares and leaves the rest as not checked.
+the kit has none to give it, so it checks what such a metric declares (EM-01) and holds only a metric that declares
+``requires_llm = False`` to the invariants that score a run.
 
 Run it from the command line, ``mas-ctl verify --plugin eval_metric toy_echo``, or in pytest::
 
@@ -32,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 from mas.testkit.contracts.step import _no_network
 
 INVARIANTS, invariant = make_registry()
@@ -109,10 +110,10 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> EvalMetricSubject:
 
 
 def _scorable(s: EvalMetricSubject) -> Any:
-    """The metric, ready to be scored: it needs no judge model, or the check is not made."""
+    """The metric, ready to be scored: only a metric that declares ``requires_llm = False`` reaches an invariant that
+    scores, so it needs no judge model."""
     m = s.metric()
-    if getattr(m, "requires_llm", True):
-        raise NotChecked(f"{s.name} calls a judge model: the kit has none to give it")
+    assert m.requires_llm is False, f"{s.name} declares requires_llm={m.requires_llm!r} and is scored with no judge"
     return m
 
 
@@ -300,8 +301,13 @@ def _batch_agrees(s: EvalMetricSubject) -> None:
     assert _same(alone, normalize_score(got[m.metric_id])), f"alone {alone!r}, in a family {got[m.metric_id]!r}"
 
 
+def declared(subject: EvalMetricSubject) -> set[str]:
+    """The optional features the metric class declares: ``no_judge`` when it sets ``requires_llm = False``."""
+    return {"no_judge"} if getattr(type(subject.metric()), "requires_llm", True) is False else set()
+
+
 def run_invariants(subject: EvalMetricSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("eval_metric", declared(subject)))
 
 
 class EvalMetricConformance:
@@ -318,9 +324,10 @@ class EvalMetricConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        subject = self._subject()
+        if why := Applies("eval_metric", declared(subject)).outside(inv_id):
+            pytest.skip(why)
         try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
+            fn(subject)
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

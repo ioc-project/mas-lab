@@ -22,7 +22,6 @@ from __future__ import annotations
 import contextlib
 import inspect
 import os
-import shutil
 import signal
 import sys
 import tempfile
@@ -33,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -75,11 +74,6 @@ class ServiceProviderSubject:
         from mas.ctl.service.providers import ComposeProvider
 
         return isinstance(self.make(), ComposeProvider)
-
-    def need_live(self) -> None:
-        if self.is_compose():
-            why = "the kit does not build a compose project" if shutil.which("docker") else "docker is not installed"
-            raise NotChecked(f"a compose service needs docker and a compose file: {why}")
 
     @contextlib.contextmanager
     def run(
@@ -171,7 +165,6 @@ def _no_arguments(s: ServiceProviderSubject) -> None:
 
 @invariant("SP-03", "After start, health becomes true for a service with an HTTP health URL.")
 def _healthy(s: ServiceProviderSubject) -> None:
-    s.need_live()
     with s.run(_server(), health=True) as (provider, spec, handle, env):
         provider.prepare(spec, handle)
         provider.start(spec, handle, env)
@@ -180,7 +173,6 @@ def _healthy(s: ServiceProviderSubject) -> None:
 
 @invariant("SP-04", "status is true while the service runs and false after stop.")
 def _status(s: ServiceProviderSubject) -> None:
-    s.need_live()
     with s.run(_server(), health=True) as (provider, spec, handle, env):
         provider.prepare(spec, handle)
         provider.start(spec, handle, env)
@@ -192,7 +184,6 @@ def _status(s: ServiceProviderSubject) -> None:
 
 @invariant("SP-05", "stop is idempotent: a second stop does not raise, and every stop returns a bool.")
 def _stop_twice(s: ServiceProviderSubject) -> None:
-    s.need_live()
     with s.run(_server(), health=True) as (provider, spec, handle, env):
         provider.prepare(spec, handle)
         provider.start(spec, handle, env)
@@ -205,7 +196,6 @@ def _stop_twice(s: ServiceProviderSubject) -> None:
 
 @invariant("SP-06", "stop ends the whole process group: a child the service spawned is gone too.")
 def _group(s: ServiceProviderSubject) -> None:
-    s.need_live()
     with s.run((sys.executable, "-c", _WITH_CHILD), port=False) as (provider, spec, handle, env):
         provider.prepare(spec, handle)
         provider.start(spec, handle, env)
@@ -227,7 +217,6 @@ def _group(s: ServiceProviderSubject) -> None:
 def _early_exit(s: ServiceProviderSubject) -> None:
     from mas.ctl.service.spec import EarlyExit
 
-    s.need_live()
     with s.run((sys.executable, "-c", "import sys; sys.exit(3)"), health=True) as (provider, spec, handle, env):
         provider.prepare(spec, handle)
         provider.start(spec, handle, env)
@@ -246,7 +235,6 @@ def _early_exit(s: ServiceProviderSubject) -> None:
 def _no_leak(s: ServiceProviderSubject) -> None:
     from mas.ctl.service.spec import ServiceError
 
-    s.need_live()
     secret_env = {"KIT_SECRET": SECRET}
     seen: list[str] = []
     with s.run((sys.executable, "-c", "import sys; print('bye'); sys.exit(1)"), env=secret_env) as (p, spec, h, env):
@@ -274,8 +262,16 @@ def _no_leak(s: ServiceProviderSubject) -> None:
     assert not any(SECRET in text for text in seen), "a secret environment value reached the log or an error text"
 
 
+def declared(s: ServiceProviderSubject) -> set[str]:
+    """``process`` unless the provider is a compose provider: the kit starts a process, it builds no compose project."""
+    try:
+        return set() if s.is_compose() else {"process"}
+    except Exception:  # noqa: BLE001  (a provider the kit cannot build is reported by SP-02, not hidden here)
+        return set()
+
+
 def run_invariants(subject: ServiceProviderSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("service_provider", declared(subject)))
 
 
 class ServiceProviderConformance:
@@ -294,9 +290,9 @@ class ServiceProviderConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        if why := Applies("service_provider", declared(self._subject())).outside(inv_id):
+            pytest.skip(why)
         try:
             fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

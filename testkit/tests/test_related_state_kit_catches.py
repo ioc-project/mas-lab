@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from kit_rows import one_row
 from mas.library.standard.plugins.related_state.copy_dir import CopyDirRelatedState
 from mas.runtime import hostenv
 from mas.runtime.boundary.related_state import RelatedStateRef
@@ -275,7 +276,7 @@ def verdict(cls: type, inv_id: str) -> str:
         t = Path(tempfile.mkdtemp(prefix="mas-kit-rs-"))
         return cls(t / "ws", t / "cache")
 
-    (row,) = run_invariants(RelatedStateSubject(make, cls.__name__), [inv_id])
+    row = one_row(run_invariants(RelatedStateSubject(make, cls.__name__), [inv_id]))
     return row[2]
 
 
@@ -316,7 +317,7 @@ def test_a_plugin_that_declares_nothing_is_not_asked_about_ignored_files() -> No
     class Silent(Good):
         ignored = None
 
-    assert verdict(Silent, "RL-11") == "skip"
+    assert verdict(Silent, "RL-11") == "outside"
 
 
 def test_every_invariant_has_a_mutant() -> None:

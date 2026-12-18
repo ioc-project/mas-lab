@@ -1,0 +1,4 @@
+features:
+  timeout: "an http_timeout setting of its own (a provider that wraps another, like the cache, has none)"
+requires:
+  LP-15: timeout

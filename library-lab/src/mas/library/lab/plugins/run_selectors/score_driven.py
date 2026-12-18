@@ -11,6 +11,7 @@ from mas.library.lab.plugins.run_selectors._util import of_scenarios, ranked_sce
 class ScoreDrivenSelector(NoParams):
     plugin_id = "score_driven"
     pool = "all"
+    RANKS_BY_SCORE = True  # it ranks scenarios by their scores and refuses one with no score
     PARAM_NAMES = frozenset()
     BUDGETS = (({}, lambda n: n - n // 2),)
     """The scenarios scoring at or above the median, out of n with distinct scores: read by the conformance kit."""

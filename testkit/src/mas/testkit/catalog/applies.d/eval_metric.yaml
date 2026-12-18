@@ -1,0 +1,12 @@
+features:
+  no_judge: "requires_llm = False (a metric that scores a run with no judge model: the kit has none to give one that calls it)"
+requires:
+  EM-02: no_judge
+  EM-03: no_judge
+  EM-04: no_judge
+  EM-05: no_judge
+  EM-06: no_judge
+  EM-07: no_judge
+  EM-08: no_judge
+  EM-09: no_judge
+  EM-10: no_judge

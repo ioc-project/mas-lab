@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import pytest
+from kit_rows import OUTSIDE, one_row
 from mas.lab.benchmark.execution.roles import reject_unknown_keys
 from mas.runtime.registry import get_registry
 from mas.testkit.contracts import admission as contract
@@ -30,6 +31,7 @@ class Good:
 
     plugin_id = "good"
     PARAMS = frozenset({"limit"})
+    EXPOSES_IN_FLIGHT = True
 
     def __init__(self) -> None:
         self.ceiling = 1
@@ -259,9 +261,30 @@ class SharesState(Good):
         self._st = SharesState.shared
 
 
+class NoSettingsNoCount(Good):
+    """Declares neither a setting nor an in_flight count (and has neither)."""
+
+    PARAMS = frozenset()
+    EXPOSES_IN_FLIGHT = False
+
+    def validate_params(self, params: dict[str, Any]) -> None:
+        reject_unknown_keys(params or {}, set(), plugin_id=self.plugin_id)
+
+    def room(self) -> int:
+        return self.ceiling - self._st["n"]
+
+
+class DeclaresInFlightWithoutIt(NoSettingsNoCount):
+    EXPOSES_IN_FLIGHT = True
+
+    def __getattribute__(self, name: str) -> Any:
+        if name == "in_flight":
+            raise AttributeError(name)
+        return super().__getattribute__(name)
+
+
 def verdict(cls: type, inv_id: str) -> str:
-    (row,) = run_invariants(AdmissionSubject(cls, cls.__name__), [inv_id])
-    return row[2]
+    return one_row(run_invariants(AdmissionSubject(cls, cls.__name__), [inv_id]))[2]
 
 
 MUTANTS = [
@@ -281,6 +304,7 @@ MUTANTS = [
     (ZeroStalls, "AD-10"),
     (Clogs, "AD-11"),
     (SharesState, "AD-12"),
+    (DeclaresInFlightWithoutIt, "AD-09"),
 ]
 
 
@@ -313,6 +337,12 @@ def test_mutant_is_caught(cls: type, inv_id: str, monkeypatch: pytest.MonkeyPatc
 def test_the_slow_mutants_exceed_the_limits_of_the_kit() -> None:
     # NeverWakes never admits the waiting run, at any limit; Clogs decides 1500 times for 0.02 s each under its lock
     assert contract.SCALE_S < 1500 * 0.02, "the limit of a large plan no longer catches a plugin that clogs"
+
+
+def test_a_plugin_without_settings_or_count_is_outside_their_invariants() -> None:
+    assert {i: verdict(NoSettingsNoCount, i) for i in ("AD-02", "AD-09")} == {"AD-02": OUTSIDE, "AD-09": OUTSIDE}
+    others = [i for i in INVARIANTS if i not in ("AD-02", "AD-09")]
+    assert {i: verdict(NoSettingsNoCount, i) for i in others} == dict.fromkeys(others, "ok")
 
 
 def test_every_invariant_has_a_mutant() -> None:

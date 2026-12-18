@@ -34,6 +34,17 @@ class LayerBase(Lifecycle):
     paces_llm_calls: ClassVar[bool] = False
     #: The layer reacts to the inner call raising (retry, circuit breaker); not for the shared ``per: all`` copy.
     observes_failures: ClassVar[bool] = False
+    #: The layer may answer a call without sending it on (a breaker that is open, a ceiling reached). ``False``
+    #: declares that every call it handles reaches the next call; the conformance kit then checks that, and does not
+    #: look for a refusal.
+    refuses: ClassVar[bool] = True
+    #: For a layer that refuses: how to put it in a state where it refuses the next call, as the conformance kit
+    #: drives it. ``params`` are what ``wrap`` is given, ``failures`` the failing calls to make first (a breaker opens
+    #: after them; default 0) and ``ops`` the operations it then refuses (``LLM_CALL``, ``TOOL_CALL``).
+    refusal: ClassVar[dict[str, Any] | None] = None
+    #: The layer keeps state between calls. ``False`` declares it keeps none (the kit checks it holds no spec port);
+    #: otherwise the kit checks what it keeps survives a checkpoint restore.
+    keeps_state: ClassVar[bool] = True
 
     @classmethod
     def wrap(

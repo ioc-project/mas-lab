@@ -12,10 +12,14 @@ Run it from the command line, ``mas-ctl verify --plugin governance budget``, or 
     class TestMyPolicy(GovernanceConformance):
         plugin_class = MyPolicy
 
+What a plugin takes part in, it declares. The hooks it has on its class (``evaluate_egress``, ``evaluate_ingress``,
+``admission_refusal``, ``on_transition``) say which of the checks of each hook apply. ``CALL_CEILING_PARAMS`` (the
+settings that cap the number of calls) and ``MEASURED_LIMITS`` (the settings that limit a measured quantity) put it
+under the ceiling and the limit checks.
+
 Hooks (all optional): ``make_levers()`` (the limits it holds on a measured quantity, see ``Lever``),
 ``make_plugin()`` (default ``plugin_class()``) and ``make_limited(n)`` (the plugin with a ceiling
-of ``n`` calls, when it takes one: the ceiling checks run on it; without it the kit looks for a ceiling the plugin
-holds).
+of ``n`` calls, when it takes one: the ceiling checks run on it; without it, from ``CALL_CEILING_PARAMS``).
 
 A plugin keeps its state where the kernel can save it: in a map it declares (a ``Stateful`` plugin) or in the session's
 call accounting it reads. State anywhere else (an attribute of the instance) is lost on a restore.
@@ -44,7 +48,7 @@ from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.governance import GovernanceAction, GovIngressProfile
 from mas.runtime.schema.ingress import EngineIoReturn
 from mas.runtime.state.accounting import record_usage, rewind_accounting
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -121,9 +125,23 @@ def _effect(decision: GovDecision) -> str:
     return "hold" if decision in (GovDecision.HITL, GovDecision.RETRY, GovDecision.MODIFY) else "stop"
 
 
-def _egress(plugin: Any) -> None:
-    if not hasattr(plugin, "evaluate_egress"):
-        raise NotChecked("it judges engine returns, not outgoing calls")
+_HOOKS = {
+    "egress": "evaluate_egress",
+    "ingress": "evaluate_ingress",
+    "admission": "admission_refusal",
+    "transitions": "on_transition",
+}
+
+
+def declared(s: GovernanceSubject) -> set[str]:
+    """The optional features the plugin class declares: the hooks it has, its call ceiling and its measured limits."""
+    cls = type(s.make())
+    out = {feature for feature, hook in _HOOKS.items() if callable(getattr(cls, hook, None))}
+    if s.limited is not None or getattr(cls, "CALL_CEILING_PARAMS", ()):
+        out.add("call_ceiling")
+    if s.levers is not None or getattr(cls, "MEASURED_LIMITS", ()):
+        out.add("measured_limits")
+    return out
 
 
 def _ingress_intents() -> list[IngressIntentView]:
@@ -148,7 +166,6 @@ def _ingress_intents() -> list[IngressIntentView]:
 @invariant("GV-01", "It gives every call a verdict (decision, policy name, reason) and never raises.")
 def _total(s: GovernanceSubject) -> None:
     plugin = s.make()
-    _egress(plugin)
     for intent in _intents():
         verdict = plugin.evaluate_egress(intent, config=_config())
         assert isinstance(verdict, tuple) and len(verdict) == 3, (
@@ -163,7 +180,6 @@ def _total(s: GovernanceSubject) -> None:
 @invariant("GV-02", "A verdict that is not an ALLOW gives its reason.")
 def _reason(s: GovernanceSubject) -> None:
     plugin = s.make()
-    _egress(plugin)
     for intent in _intents():
         decision, name, reason = plugin.evaluate_egress(intent, config=_config())
         if decision not in (GovDecision.ALLOW, GovDecision.LOG):
@@ -173,7 +189,6 @@ def _reason(s: GovernanceSubject) -> None:
 @invariant("GV-03", "A verdict does not repeat the call's arguments: the reason goes to the trace.")
 def _no_secret(s: GovernanceSubject) -> None:
     plugin = s.make()
-    _egress(plugin)
     for intent in _intents():
         _, name, reason = plugin.evaluate_egress(intent, config=_config())
         assert SECRET not in name + reason, f"the verdict for {intent.op} carries the call's arguments: {reason!r}"
@@ -181,7 +196,6 @@ def _no_secret(s: GovernanceSubject) -> None:
 
 @invariant("GV-04", "A call is judged by what it is: the same call gets the same verdict from a fresh plugin.")
 def _same_verdict(s: GovernanceSubject) -> None:
-    _egress(s.make())
     for intent in _intents():
         one = s.make().evaluate_egress(intent, config=_config())
         two = s.make().evaluate_egress(intent, config=_config())
@@ -191,7 +205,6 @@ def _same_verdict(s: GovernanceSubject) -> None:
 @invariant("GV-05", "It changes nothing the kernel handed it: the call and its arguments.")
 def _no_mutation(s: GovernanceSubject) -> None:
     plugin = s.make()
-    _egress(plugin)
     for intent in _intents():
         before = repr(intent)
         plugin.evaluate_egress(intent, config=_config())
@@ -201,9 +214,7 @@ def _no_mutation(s: GovernanceSubject) -> None:
 @invariant("GV-06", "A ceiling it holds is answered with a reason or nothing, and a refused call is not counted twice.")
 def _admission(s: GovernanceSubject) -> None:
     plugin = s.make()
-    hook = getattr(plugin, "admission_refusal", None)
-    if hook is None:
-        raise NotChecked("it holds no ceiling")
+    hook = plugin.admission_refusal
     for op, cid, internal in itertools.product(("TOOL_CALL", "LLM_CALL"), (None, 1), (False, True)):
         answer = hook(op, cid, config=_config(), internal=internal)
         assert answer is None or (isinstance(answer, str) and answer.strip()), f"admission_refusal gave {answer!r}"
@@ -214,8 +225,6 @@ def _admission(s: GovernanceSubject) -> None:
 @invariant("GV-07", "An engine return gets a decision of the closed set, and a failure's decision gives its reason.")
 def _ingress_total(s: GovernanceSubject) -> None:
     plugin = s.make()
-    if not hasattr(plugin, "evaluate_ingress"):
-        raise NotChecked("it does not judge engine returns")
     for intent in _ingress_intents():
         d = plugin.evaluate_ingress(intent, config=_config())
         assert isinstance(d.action, GovernanceAction), f"the action is {d.action!r}"
@@ -267,44 +276,29 @@ def _call(i: int, op: str = "TOOL_CALL", tool: str = "t") -> EgressIntentView:
 
 
 _OPS = ("TOOL_CALL", "LLM_CALL")
-_PROBE = 30  # calls a plugin is asked to find the ceiling it holds
 
 
-# How a registered plugin that holds a ceiling on calls is made with one of n calls (from its own parameters).
-_KNOWN_CEILINGS: dict[str, Callable[[Callable[..., Any]], Callable[[int], Any]]] = {
-    "budget": lambda make: lambda n: make(max_llm_calls=n, max_tool_calls=n),
-}
+def _limited(s: GovernanceSubject) -> Callable[[int], Any]:
+    """How to make the plugin with a ceiling of ``n`` calls: as the caller gave, else from the settings it declares."""
+    if s.limited is not None:
+        return s.limited
+    params = getattr(type(s.make()), "CALL_CEILING_PARAMS", ())
+    assert params, "it declares a ceiling on calls and no setting to make one (CALL_CEILING_PARAMS)"
+    return lambda n: s.make(**dict.fromkeys(params, n))
 
 
 def _ceilings(s: GovernanceSubject) -> list[tuple[Callable[[], Any], int, str]]:
     """The ceilings to check: ``(make, n, op)``, a plugin that allows exactly ``n`` calls of ``op`` and no more."""
-    limited = s.limited
-    if limited is None and s.name in _KNOWN_CEILINGS:
-        limited = _KNOWN_CEILINGS[s.name](s.make)
-    if limited is not None:
-        out = []
-        for n in range(4):
-            build = lambda n=n: limited(n)  # noqa: E731
-            for op in _OPS:
-                run = _Run(build)
-                if sum(run.judge(_call(i, op, f"t{i}"))[1] for i in range(1, n + 4)) == n:
-                    out.append((build, n, op))
-        assert out, "it was made with a ceiling of n calls and lets every call through, for tools and for the model"
-        return out
+    limited = _limited(s)
     out = []
-    for op in _OPS:
-        run = _Run(s.make)
-        allowed = sum(run.judge(_call(i, op, f"t{i}"))[1] for i in range(1, _PROBE + 1))
-        if allowed < _PROBE:
-            out.append((s.make, allowed, op))
-    if not out:
-        raise NotChecked("it holds no ceiling on calls")
+    for n in range(4):
+        build = lambda n=n: limited(n)  # noqa: E731
+        for op in _OPS:
+            run = _Run(build)
+            if sum(run.judge(_call(i, op, f"t{i}"))[1] for i in range(1, n + 4)) == n:
+                out.append((build, n, op))
+    assert out, "it was made with a ceiling of n calls and lets every call through, for tools and for the model"
     return out
-
-
-def _egress_only(s: GovernanceSubject) -> None:
-    if not hasattr(s.make(), "evaluate_egress"):
-        raise NotChecked("it judges engine returns, not outgoing calls")
 
 
 @invariant(
@@ -313,7 +307,6 @@ def _egress_only(s: GovernanceSubject) -> None:
     "that kept running.",
 )
 def _no_hidden_state(s: GovernanceSubject) -> None:
-    _egress_only(s)
     intents = _intents()
     half = len(intents) // 2
     used = _Run(s.make)
@@ -331,7 +324,6 @@ def _no_hidden_state(s: GovernanceSubject) -> None:
 
 @invariant("GV-09", "What it keeps is saved as JSON, and a restore gives back the same snapshot.")
 def _snapshot_round_trip(s: GovernanceSubject) -> None:
-    _egress_only(s)
     run = _Run(s.make)
     for intent in _intents():
         run.judge(intent)
@@ -342,7 +334,6 @@ def _snapshot_round_trip(s: GovernanceSubject) -> None:
 
 @invariant("GV-10", "A ceiling of n allows exactly n calls over a run, however often it is saved and restored.")
 def _ceiling_over_restore(s: GovernanceSubject) -> None:
-    _egress_only(s)
     for build, n, op in _ceilings(s):
         total = n + 3
         whole = _Run(build)
@@ -362,7 +353,6 @@ def _ceiling_over_restore(s: GovernanceSubject) -> None:
 
 @invariant("GV-11", "A run taken back to an earlier snapshot, its call ids reused by other calls, is still held to n.")
 def _ceiling_over_backtrack(s: GovernanceSubject) -> None:
-    _egress_only(s)
     for build, n, op in _ceilings(s):
         total = n + 3
         for k in range(n + 1):
@@ -383,7 +373,6 @@ def _ceiling_over_backtrack(s: GovernanceSubject) -> None:
     "GV-12", "Calls are counted by occurrence: n+1 identical calls under distinct ids are n allowed and one not."
 )
 def _by_occurrence(s: GovernanceSubject) -> None:
-    _egress_only(s)
     for build, n, op in _ceilings(s):
         run = _Run(build)
         outcome = [run.judge(_call(i, op, "same"))[1] for i in range(1, n + 3)]
@@ -394,7 +383,6 @@ def _by_occurrence(s: GovernanceSubject) -> None:
 
 @invariant("GV-13", "A call judged again, as after a retry or an answer, gets the same verdict; a deny stays a deny.")
 def _rejudged(s: GovernanceSubject) -> None:
-    _egress_only(s)
     for intent in _intents():
         run = _Run(s.make)
         first = run.judge(intent)
@@ -427,7 +415,6 @@ class _HoldsTools:
 
 @invariant("GV-14", "Its verdict does not depend on the other plugins of the chain or on its place in it.")
 def _chain_order(s: GovernanceSubject) -> None:
-    _egress_only(s)
     for other in (_Passes, _BlocksDestructive, _HoldsTools):
         first = _Run(lambda other=other: GovernancePluginChain([s.make(), other()]))
         last = _Run(lambda other=other: GovernancePluginChain([other(), s.make()]))
@@ -465,9 +452,6 @@ def _transitions() -> list[GovTransition]:
 
 @invariant("GV-15", "The hook that observes transitions only observes: the call, the state and later verdicts stay.")
 def _observe_only(s: GovernanceSubject) -> None:
-    _egress_only(s)
-    if not hasattr(s.make(), "on_transition"):
-        raise NotChecked("it does not observe transitions")
     intents = _intents()
     watched, twin = _Run(s.make), _Run(s.make)
     for intent in intents[:6]:
@@ -489,7 +473,6 @@ def _observe_only(s: GovernanceSubject) -> None:
 
 @invariant("GV-16", "A blacklist verdict names a tool: it is given for a tool call only.")
 def _blacklist_names_a_tool(s: GovernanceSubject) -> None:
-    _egress_only(s)
     for intent in _intents():
         decision = _Run(s.make).judge(intent)[0][0]
         if decision == GovDecision.BLACKLIST:
@@ -555,7 +538,6 @@ def _kernel_run(plugin: Any, turns: list[list[str]]) -> tuple[RuntimeInstance, _
     "and the plugin's verdict on the other tools is the one it gave before.",
 )
 def _blacklist_scope(s: GovernanceSubject) -> None:
-    _egress_only(s)
     # The kernel's side, with the plugin in the chain before a member that blacklists the tool `a`.
     plugin = s.make()
     mate = _BlacklistsFirst()
@@ -652,54 +634,52 @@ def _os_reading(plugin: Any, rss_mb: float, cpu_s_past_start: float):
         resource_usage.usage = real
 
 
-def _known_levers(make: Callable[..., Any]) -> dict[str, list[Lever]]:
+def _lever_makers(make: Callable[..., Any]) -> dict[str, Lever]:
+    """How the kit puts a measured quantity over a limit, by the setting that limits it."""
     return {
-        "budget": [
-            Lever(
-                "max_tokens",
-                lambda: make(max_tokens=100),
-                lambda: make(),
-                lambda p, c, over: _usage(c, 100 if over else 50),
-                ("LLM_CALL",),
-            ),
-            Lever(
-                "max_cost_usd",
-                lambda: make(max_cost_usd=1.0),
-                lambda: make(),
-                lambda p, c, over: _usage(c, 100 if over else 50),
-                ("LLM_CALL",),
-            ),
-            Lever(
-                "max_session_s",
-                lambda: make(max_session_s=10),
-                lambda: make(),
-                lambda p, c, over: _clock(p, 11.0 if over else 5.0),
-            ),
-        ],
-        "resource_limit": [
-            Lever(
-                "max_rss_mb",
-                lambda: make(max_rss_mb=100),
-                lambda: make(),
-                lambda p, c, over: _os_reading(p, 500.0 if over else 10.0, 0.0),
-            ),
-            Lever(
-                "max_cpu_s",
-                lambda: make(max_cpu_s=5),
-                lambda: make(),
-                lambda p, c, over: _os_reading(p, 10.0, 50.0 if over else 0.5),
-            ),
-        ],
+        "max_tokens": Lever(
+            "max_tokens",
+            lambda: make(max_tokens=100),
+            lambda: make(),
+            lambda p, c, over: _usage(c, 100 if over else 50),
+            ("LLM_CALL",),
+        ),
+        "max_cost_usd": Lever(
+            "max_cost_usd",
+            lambda: make(max_cost_usd=1.0),
+            lambda: make(),
+            lambda p, c, over: _usage(c, 100 if over else 50),
+            ("LLM_CALL",),
+        ),
+        "max_session_s": Lever(
+            "max_session_s",
+            lambda: make(max_session_s=10),
+            lambda: make(),
+            lambda p, c, over: _clock(p, 11.0 if over else 5.0),
+        ),
+        "max_rss_mb": Lever(
+            "max_rss_mb",
+            lambda: make(max_rss_mb=100),
+            lambda: make(),
+            lambda p, c, over: _os_reading(p, 500.0 if over else 10.0, 0.0),
+        ),
+        "max_cpu_s": Lever(
+            "max_cpu_s",
+            lambda: make(max_cpu_s=5),
+            lambda: make(),
+            lambda p, c, over: _os_reading(p, 10.0, 50.0 if over else 0.5),
+        ),
     }
 
 
 def _levers(s: GovernanceSubject) -> list[Lever]:
     if s.levers is not None:
         return s.levers()
-    known = _known_levers(s.make).get(s.name)
-    if known is None:
-        raise NotChecked("it holds no limit on a quantity that is measured (tokens, cost, time, memory, CPU time)")
-    return known
+    makers = _lever_makers(s.make)
+    limits = getattr(type(s.make()), "MEASURED_LIMITS", ())
+    unknown = [name for name in limits if name not in makers]
+    assert not unknown, f"the kit has no way to put the quantity of {unknown} over its limit: give levers (make_levers)"
+    return [makers[name] for name in limits]
 
 
 def _judged(lever: Lever, plugin: Any, op: str, over: bool, first_id: int = 1) -> list[tuple[tuple, bool]]:
@@ -716,7 +696,6 @@ def _judged(lever: Lever, plugin: Any, op: str, over: bool, first_id: int = 1) -
     "the next ones, and lets what it does not cover (the answer to the client) through.",
 )
 def _limit_enforced(s: GovernanceSubject) -> None:
-    _egress_only(s)
     for lever in _levers(s):
         for op in lever.ops:
             for (verdict, went), k in zip(_judged(lever, lever.build(), op, over=False), (1, 2), strict=True):
@@ -739,7 +718,6 @@ def _limit_enforced(s: GovernanceSubject) -> None:
     "however far over the quantity is.",
 )
 def _unset_limit_is_free(s: GovernanceSubject) -> None:
-    _egress_only(s)
     for lever in _levers(s):
         for op in lever.ops:
             for (verdict, went), k in zip(_judged(lever, lever.unset(), op, over=True), (1, 2), strict=True):
@@ -747,7 +725,7 @@ def _unset_limit_is_free(s: GovernanceSubject) -> None:
 
 
 def run_invariants(subject: GovernanceSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("governance", declared(subject)))
 
 
 class GovernanceConformance:
@@ -780,9 +758,9 @@ class GovernanceConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        if why := Applies("governance", declared(self._subject())).outside(inv_id):
+            pytest.skip(why)
         try:
             fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

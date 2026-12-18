@@ -30,7 +30,7 @@ from typing import Any
 
 import httpx
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -429,8 +429,7 @@ class LlmProviderSubject:
         from mas.runtime.registry import get_registry
 
         info = get_registry().resolve_by_type("llm_provider", self.name)
-        if info is None:
-            raise NotChecked(f"no llm_provider plugin named {self.name!r}")
+        assert info is not None, f"no llm_provider plugin named {self.name!r}"
         cls = info.load_class()
         row = {
             "api_base": "http://127.0.0.1:9/v1",
@@ -452,6 +451,17 @@ class LlmProviderSubject:
         if transport is None:
             return cls.from_infra_spec(row)
         return cls.wrap(transport, row, call_kinds=("llm",))
+
+
+def declared(s: LlmProviderSubject) -> set[str]:
+    """The optional features the provider class declares: an ``http_timeout`` setting in its constructor."""
+    import inspect
+
+    from mas.runtime.registry import get_registry
+
+    info = get_registry().resolve_by_type("llm_provider", s.name)
+    assert info is not None, f"no llm_provider plugin named {s.name!r}"
+    return {"timeout"} if "http_timeout" in inspect.signature(info.load_class().__init__).parameters else set()
 
 
 def _ok(subject: LlmProviderSubject, status: int = 200, body: dict | None = None) -> FakeTransport:
@@ -737,8 +747,7 @@ def _streaming(s: LlmProviderSubject) -> None:
     from mas.runtime.reliability.classes import ClassifiedFailure
 
     wire = _family(s)
-    if wire.stream is None:
-        raise NotChecked("the kit has no stream of this vendor's wire")
+    assert wire.stream is not None, f"the kit has no stream of the wire of {s.name!r}"
     for text in TEXTS:
         body = wire.stream([], _chunks(text), None)
         out, seen = _streamed(s, lambda r, b=body: _sse_response(b, r))
@@ -803,8 +812,7 @@ def _streamed_whole(s: LlmProviderSubject, text: str) -> tuple[dict, FakeTranspo
 )
 def _reasoning(s: LlmProviderSubject) -> None:
     wire = _family(s)
-    if wire.think is None:
-        raise NotChecked("the kit has no reasoning of this vendor's wire")
+    assert wire.think is not None, f"the kit has no reasoning of the wire of {s.name!r}"
     thought, answer = "THOUGHT-7f2 first I weigh the options", "the final ANSWER-9c1"
     shapes = [("whole", lambda r: httpx.Response(200, json=wire.think(thought, answer), request=r), {})]
     if wire.stream is not None:
@@ -913,8 +921,6 @@ def _timeout_value(s: LlmProviderSubject) -> None:
 
     from mas.runtime.reliability.classes import ClassifiedFailure
 
-    if s.name == "cache":
-        raise NotChecked("the cache wraps a provider: it has no timeout of its own")
     server = _Silent()
     try:
         waited: dict[float, float] = {}
@@ -951,7 +957,7 @@ def _timeout_value(s: LlmProviderSubject) -> None:
 
 
 def run_invariants(subject: LlmProviderSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("llm_provider", declared(subject)))
 
 
 class LlmProviderConformance:
@@ -966,9 +972,9 @@ class LlmProviderConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        if why := Applies("llm_provider", declared(self._subject())).outside(inv_id):
+            pytest.skip(why)
         try:
             fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

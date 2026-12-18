@@ -30,6 +30,7 @@ def _parse_thoughts(text: str) -> list[dict[str, Any]]:
 
 class TreeOfThoughtsPlugin(CotPlugin):
     plugin_id = "tree_of_thoughts@v1"
+    TRACE_MODEL = None  # it adds passes of its own to the cot schedule
 
     def protocol_lines(self, q: QProduct | None) -> list[str]:
         phase = (q.dp_data.get("tot_phase") if q else None) or "GENERATE"

@@ -19,6 +19,7 @@ MAX_DELAY_S = 24 * 3600.0
 
 class NativeRetrier:
     plugin_id = "native"
+    PARAMS = frozenset({"max_attempts", "backoff_s"})  # the settings it takes: the testkit holds each to its contract
 
     def __init__(self) -> None:
         self.max_attempts = DEFAULT_MAX_ATTEMPTS
@@ -26,7 +27,7 @@ class NativeRetrier:
 
     def validate_params(self, params: dict[str, Any]) -> None:
         params = params or {}
-        reject_unknown_keys(params, {"max_attempts", "backoff_s"}, plugin_id=self.plugin_id)
+        reject_unknown_keys(params, set(self.PARAMS), plugin_id=self.plugin_id)
         attempts = params.get("max_attempts", DEFAULT_MAX_ATTEMPTS)
         if isinstance(attempts, bool) or not isinstance(attempts, int) or attempts < 1:
             raise ValueError("retry.max_attempts must be an integer >= 1 (total tries, the first included)")

@@ -27,11 +27,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
-from mas.library.standard.lib.comm.capabilities import CAPABILITY_FLAGS
+from mas.library.standard.lib.comm.capabilities import CAPABILITY_FLAGS, read_capabilities
+from mas.library.standard.lib.comm.delegation_api import link_uses
 from mas.library.standard.lib.comm.headers import bound_headers, get_headers
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext, inbound_send
 from mas.runtime.boundary.control.contract import SessionPaused
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, probe_undeclared, run_all
 
 OnRequestSetter = Callable[[int, Callable[..., str]], None]
 
@@ -231,38 +232,54 @@ class Remote:
 RemoteBuilder = Callable[[Callable[[str], str], float], Remote]
 
 
-def _a2a_remote(handler: Callable[[str], str], timeout: float) -> Remote:
-    """The a2a link and the A2A server of the lab on a free loopback port: no network beyond this machine."""
+def _serve_a2a(name: str, handler: Callable[[str], str]) -> tuple[int, Any]:
+    """An A2A server of the lab, named ``name``, on a free loopback port: its port and its handle."""
     import socket
     import time
 
     try:
-        from library_ioa.plugins.a2a.agent_comm import A2AAgentComm
         from library_ioa.plugins.a2a.exposure import A2AExposure
         from library_ioa.plugins.webserver import UvicornWebServer
     except ImportError as exc:  # pragma: no cover  (the a2a package is not installed)
-        raise NotChecked(f"the a2a link is not installed: {exc}") from exc
+        raise RuntimeError(f"the a2a link is not installed: {exc}") from exc
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = int(probe.getsockname()[1])
+
+    def inbound(proceed: Any) -> Any:
+        async def chain(envelope: Any) -> Any:
+            # the headers the caller sent over the wire are the ambient headers of the peer's turn
+            with bound_headers(dict(envelope.headers)):
+                return await proceed(envelope)
+
+        return chain
+
     exposure = A2AExposure(
         endpoint={"protocol": "a2a", "usage": "use-and-deploy", "url": f"http://127.0.0.1:{port}"},
         webserver=UvicornWebServer(),
+        inbound=inbound,
     )
     handle = exposure.serve_background(
-        {"metadata": {"name": "worker"}, "spec": {"description": "a fake peer"}},
+        {"metadata": {"name": name}, "spec": {"description": "a fake peer"}},
         lambda prompt, **_kw: {"artifacts": [{"text": handler(prompt)}], "text": ""},
     )
     deadline = time.monotonic() + 5
     while True:
         try:
             socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
-            break
+            return port, handle
         except OSError:
             if time.monotonic() > deadline:
                 handle.close()
                 raise AssertionError(f"the fake a2a peer never listened on {port}") from None
             time.sleep(0.05)
+
+
+def _a2a_remote(handler: Callable[[str], str], timeout: float) -> Remote:
+    """The a2a link and the A2A server of the lab on a free loopback port: no network beyond this machine."""
+    from library_ioa.plugins.a2a.agent_comm import A2AAgentComm
+
+    port, handle = _serve_a2a("worker", handler)
     link = A2AAgentComm(f"http://127.0.0.1:{port}", timeout=timeout)
 
     def close() -> None:
@@ -272,7 +289,126 @@ def _a2a_remote(handler: Callable[[str], str], timeout: float) -> Remote:
     return Remote(link, "worker", handle.close, close)
 
 
+class _A2AEndpoint:
+    """One endpoint of the a2a mesh: it speaks for ``agent_id`` and reaches each peer by that peer's own A2A url.
+
+    An a2a link reaches one agent at its url; the endpoint holds one such link per peer and picks it by the
+    target name. Everything else (identity, headers, intents, ids) is the a2a link's own.
+    """
+
+    def __init__(self, agent_id: str, urls: dict[str, str], host: _A2AMeshHost) -> None:
+        self.agent_id = agent_id
+        self._urls = urls
+        self._host = host
+        self._links: dict[str, Any] = {}
+        self._stopped = False
+
+    def uses(self) -> frozenset[str]:
+        """What an a2a link declares of the delegation APIs, and nothing more."""
+        from library_ioa.plugins.a2a.agent_comm import A2AAgentComm
+
+        return frozenset(A2AAgentComm.USES)
+
+    def capabilities(self) -> dict[str, bool]:
+        """What an a2a link declares, and nothing more."""
+        from library_ioa.plugins.a2a.agent_comm import A2AAgentComm
+
+        return dict(A2AAgentComm.CAPABILITIES)
+
+    def start(self) -> None:
+        self._stopped = False
+
+    def _link(self, target: str) -> Any:
+        from library_ioa.plugins.a2a.agent_comm import A2AAgentComm
+
+        if target not in self._urls:
+            raise AgentCommError(f"no agent {target!r}")
+        if target not in self._links:
+            link = A2AAgentComm(self._urls[target])
+            link.agent_id = self.agent_id
+            self._links[target] = link
+        return self._links[target]
+
+    async def asend(self, target_agent_id: str, task: str, **kwargs: Any) -> str:
+        return await self._link(str(target_agent_id)).asend(str(target_agent_id), task, **kwargs)
+
+    def stop(self) -> None:
+        if self._stopped:
+            return
+        self._stopped = True
+        for link in self._links.values():
+            link.stop()
+        self._links.clear()
+        self._host.release(self)
+
+
+class _A2AMeshHost:
+    """The three A2A servers of a mesh, the thread that runs the peers for them, and who still uses them."""
+
+    def __init__(self, peers: Peers) -> None:
+        import threading
+
+        self._loop = asyncio.new_event_loop()
+        self._thread = threading.Thread(target=self._loop.run_forever, name="a2a-mesh-peers", daemon=True)
+        self._thread.start()
+        original_release = peers.release
+        # the silent peers wait on the peers' loop: they are let go from there
+        peers.release = lambda: self._loop.call_soon_threadsafe(original_release)  # type: ignore[method-assign]
+        self._handles: list[Any] = []
+        self.urls: dict[str, str] = {}
+        self.endpoints: list[_A2AEndpoint] = []
+        try:
+            for name in NAMES:
+                port, handle = _serve_a2a(name, lambda task, name=name: self._serve(peers, name, task))
+                self._handles.append(handle)
+                self.urls[name] = f"http://127.0.0.1:{port}"
+        except BaseException:
+            self._close()
+            raise
+        self.endpoints = [_A2AEndpoint(name, self.urls, self) for name in NAMES]
+
+    def _serve(self, peers: Peers, name: str, task: str) -> str:
+        arrived = dict(get_headers())  # what came over the wire, bound by the server for this turn
+
+        async def serve() -> str:
+            with bound_headers(arrived):
+                return await peers.serve(name, task)
+
+        return asyncio.run_coroutine_threadsafe(serve(), self._loop).result()
+
+    def release(self, endpoint: _A2AEndpoint) -> None:
+        if all(e._stopped for e in self.endpoints):
+            self._close()
+
+    def _close(self) -> None:
+        for handle in self._handles:
+            try:
+                handle.close()
+            except Exception:  # noqa: BLE001  (a server that is already down)
+                pass
+        self._handles.clear()
+        if self._loop.is_running():
+            self._loop.call_soon_threadsafe(self._loop.stop)
+            self._thread.join(timeout=5)
+        if not self._loop.is_running():
+            self._loop.close()
+
+
+def _a2a_mesh(peers: Peers) -> list[Any]:
+    """Three A2A servers on loopback, one per agent, and an a2a link from each agent to each of the others."""
+    return list(_A2AMeshHost(peers).endpoints)
+
+
+MESHES["a2a"] = _a2a_mesh
+
 REMOTES: dict[str, RemoteBuilder] = {"a2a": _a2a_remote}
+
+
+def _declares_in_process(links: Sequence[Any]) -> bool:
+    """Whether every link DECLARES (``IN_PROCESS = True``) that it carries a message inside this process: no socket, no
+    peer on another host, so what a remote peer is asked (AC-16, AC-17) is not in its contract. A stack declares what
+    its bottom link declares: a stack over a2a is not in-process."""
+    return bool(links) and all(getattr(link, "IN_PROCESS", False) is True for link in links)
 
 
 @dataclass
@@ -282,11 +418,17 @@ class AgentCommSubject:
     mesh: Mesh | None = None
     remote: RemoteBuilder | None = None
 
+    @property
+    def has_mesh(self) -> bool:
+        return (self.mesh or MESHES.get(self.name)) is not None
+
     def build(self) -> tuple[Peers, list[Any]]:
         """A fresh mesh of three endpoints over fresh peers."""
         mesh = self.mesh or MESHES.get(self.name)
-        if mesh is None:
-            raise NotChecked(f"no way to build a mesh of {self.name!r}: give AgentCommSubject a mesh")
+        assert mesh is not None, (
+            f"the subject {self.name!r} gives no way to build a mesh of three links over the kit's peers: "
+            "give AgentCommSubject a mesh (Peers in, three links out) or register one in MESHES"
+        )
         peers = Peers()
         links = list(mesh(peers))
         assert len(links) >= 3, "a mesh has three endpoints"
@@ -381,8 +523,6 @@ def _sender_is_the_link(s: AgentCommSubject) -> None:
             before = len(peers.log)
             await a.asend("b", "who", context=context)
             seen = peers.log[before]["sender"]
-            if seen is None:
-                raise NotChecked("the receiver is told no sender")
             assert seen == str(a.agent_id), f"context {context!r}: the receiver saw sender {seen!r}, not {a.agent_id!r}"
 
     _with_mesh(s, body)
@@ -437,10 +577,7 @@ def _headers(s: AgentCommSubject) -> None:
         before = len(peers.log)
         assert await a.asend("b", "h1", headers=explicit) == "ack:b:h1"
         got = peers.log[before]["headers"]
-        if got.get("x-check") != "explicit":
-            if not got:
-                raise NotChecked("the receiver sees no ambient headers")
-            raise AssertionError(f"explicit headers did not arrive: {got}")
+        assert got.get("x-check") == "explicit", f"explicit headers did not arrive: {got}"
         hop = "00-" + "a" * 32 + "-" + "b" * 16 + "-01"
         with bound_headers({"x-ambient": "ambient", "x-check": "ambient", "traceparent": hop}):
             await a.asend("b", "h2", headers=explicit)
@@ -493,7 +630,8 @@ def _intents(s: AgentCommSubject) -> None:
 def _capabilities_and_lifecycle(s: AgentCommSubject) -> None:
     peers, links = s.build()
     for link in links:
-        caps = link.capabilities()
+        caps = read_capabilities(link)
+        assert caps is not None, "it declares no capabilities: no capabilities() and no CAPABILITIES"
         missing = [f for f in CAPABILITY_FLAGS if f not in caps]
         assert not missing, f"capabilities() omitted {missing}"
         bad = [f for f in CAPABILITY_FLAGS if type(caps[f]) is not bool]
@@ -541,8 +679,8 @@ def _message_id_once(s: AgentCommSubject) -> None:
         a = links[0]
         for i, mid in enumerate(("m-1", "id-é", "x" * 64)):
             ctx = SendContext(message_id=mid)
-            first = await a.asend("b", f"first-{i}", context=ctx)
-            again = await a.asend("b", f"second-{i}", context=ctx)
+            first = await a.asend("b", f"first-{i}", context=ctx, context_id=f"conversation-{i}")
+            again = await a.asend("b", f"second-{i}", context=ctx, context_id=f"conversation-{i}")
             assert again == first, f"id {mid[:10]!r}: the resend was answered {again!r}, the first was {first!r}"
             delivered = [m["task"] for m in peers.received("b") if m["task"].endswith(f"-{i}")]
             assert delivered == [f"first-{i}"], f"id {mid[:10]!r} was delivered {delivered}"
@@ -592,10 +730,7 @@ def _silent_peer(s: AgentCommSubject) -> None:
 
 
 def _group_links(s: AgentCommSubject) -> tuple[Peers, list[Any]]:
-    peers, links = s.build()
-    if not all(link.capabilities().get("group") for link in links):
-        raise NotChecked("the link does not declare group")
-    return peers, links
+    return s.build()
 
 
 @invariant(
@@ -674,9 +809,19 @@ def _paused_sends_nothing(s: AgentCommSubject) -> None:
     close: Callable[[], None]
     received: list[str] = []
     guard = threading.Lock()
-    try:
+    if s.has_mesh:
         peers, links = s.build()
-    except NotChecked:
+        for link in links:
+            getattr(link, "start", lambda: None)()
+        a, target = links[0], "b"
+
+        def count() -> int:
+            return len(peers.log)
+
+        def close() -> None:
+            _stop(links)
+
+    else:
         # a link with no mesh is exercised against its fake remote peer
         def note(task: str) -> str:
             with guard:
@@ -689,17 +834,6 @@ def _paused_sends_nothing(s: AgentCommSubject) -> None:
         def count() -> int:
             with guard:
                 return len(received)
-
-    else:
-        for link in links:
-            getattr(link, "start", lambda: None)()
-        a, target = links[0], "b"
-
-        def count() -> int:
-            return len(peers.log)
-
-        def close() -> None:
-            _stop(links)
 
     class SendingEngine(Engine):
         async def ainvoke(self, io: Any) -> Any:
@@ -734,8 +868,10 @@ def _paused_sends_nothing(s: AgentCommSubject) -> None:
 
 def _remote(s: AgentCommSubject, handler: Callable[[str], str], timeout: float) -> Remote:
     build = s.remote or REMOTES.get(s.name)
-    if build is None:
-        raise NotChecked(f"{s.name!r} has no fake remote peer: give AgentCommSubject a remote")
+    assert build is not None, (
+        f"the subject {s.name!r} gives no fake remote peer for the link to talk to: give AgentCommSubject a remote "
+        "(a handler and a timeout in, a Remote out) or register one in REMOTES"
+    )
     return build(handler, timeout)
 
 
@@ -842,8 +978,140 @@ def _remote_silent_peer(s: AgentCommSubject) -> None:
         remote.close()
 
 
+def _links_of(s: AgentCommSubject) -> tuple[Peers | None, list[Any]]:
+    """The links the subject builds (over fresh peers), or the link of its remote peer."""
+    if s.has_mesh:
+        peers, links = s.build()
+        return peers, links
+    build = s.remote or REMOTES.get(s.name)
+    assert build is not None, f"the subject {s.name!r} gives no link to look at"
+    remote = build(lambda task: task, 1.0)
+    try:
+        return None, [remote.link]
+    finally:
+        remote.close()
+
+
+class _Bare:
+    """A link that records what reaches it, with the sender it was handed, and declares what it is told to."""
+
+    HONOURED_SEND_INTENTS = frozenset({"task", "ask", "inform", "publish"})
+
+    def __init__(self, uses: frozenset[str]) -> None:
+        self._uses = uses
+        self.got: list[tuple[str, str, str]] = []
+
+    def uses(self) -> frozenset[str]:
+        return self._uses
+
+    async def asend(self, target: str, message: str, *, context: SendContext | None = None, **_kw: Any) -> str:
+        self.got.append((target, message, context.sender if context else ""))
+        return "ok"
+
+
+@invariant(
+    "AC-18",
+    "A delegation API the link did not declare (send, send_wait, sender, headers) is refused by the send tool with a "
+    "typed error and one trace event, and the message is not sent with the part left out: a message that carries "
+    "headers needs the link to declare it, and a send needs no more than the link declares.",
+)
+def _undeclared_delegation_refused(s: AgentCommSubject) -> None:
+    from unittest import mock
+
+    from mas.library.standard.plugins.system_tools.send import SendTool
+    from mas.runtime.boundary import apis
+
+    peers, links = _links_of(s)
+    try:
+        link = links[0]
+        target = _short(links[1]) if len(links) > 1 else "b"
+        sent = peers.log if peers is not None else []
+        for declared_set in (link_uses(link), frozenset()):
+            bad = probe_undeclared(
+                "agent_comm",
+                type(link).__name__,
+                declared_set,
+                SendTool.link_doors(),
+                args={
+                    "delegation.send": ((link, target, "gate"), {}),
+                    "delegation.send_wait": ((link, target, "gate"), {}),
+                    "delegation.headers": (({"x-gate": "1"},), {}),
+                    "delegation.sender": (("a",), {}),
+                    "delegation.answer": (("text",), {}),
+                },
+                probe=lambda: len(sent),
+            )
+            assert not bad, "; ".join(bad)
+    finally:
+        _stop(links)
+
+    # the send tool, over a link that declares only what each round lists: what the message needs must be declared
+    base = frozenset({"delegation.send", "delegation.send_wait"})
+    cases = (
+        (base, {"headers": {"x-gate": "1"}}, "delegation.headers"),
+        (frozenset({"delegation.send"}), {"intent": "task"}, "delegation.send_wait"),
+        (frozenset({"delegation.send_wait"}), {"intent": "inform"}, "delegation.send"),
+    )
+    for declares, extra, refused in cases:
+        events: list[dict[str, Any]] = []
+        wire = _Bare(declares)
+        with mock.patch.object(apis, "_emit", events.append):
+            host = SendTool(comm=wire, allowed_peers=("a", "b"))
+            text = asyncio.run(host.asend("a", "gate", **extra))
+        assert f"may not use '{refused}'" in str(text), f"{refused} was not declared and the host sent: {text!r}"
+        assert [e.get("api") for e in events] == [refused], f"the host traced {[e.get('api') for e in events]}"
+        assert not wire.got, f"{refused} was not declared and the message reached the link"
+    # one that declares it is sent whole; one that does not declare the sender is handed none (nothing carries it)
+    for declares, handed in ((base | {"delegation.sender", "delegation.headers"}, "a"), (base, "")):
+        wire = _Bare(declares)
+        host = SendTool(comm=wire, allowed_peers=("a", "b"))
+
+        class _Ctx:
+            agent_id = "a"
+            manifest = None
+            routes: dict = {}
+            comm = None
+            peer_descriptions: dict = {}
+
+        got = asyncio.run(host.asend("b", "gate", intent="task", ctx=_Ctx()))
+        assert got == "ok" and [g[2] for g in wire.got] == [handed], (
+            f"sent {wire.got}: the sender handed was not {handed!r}"
+        )
+
+
+def declared(subject: AgentCommSubject) -> set[str]:
+    """The optional features the link declares, read from what its class says (``USES`` and capabilities), not tried.
+
+    ``sender`` and ``headers`` hold when the link declares ``delegation.sender`` / ``delegation.headers``; ``group`` is
+    the capability flag; ``remote`` holds unless the link says ``IN_PROCESS = True``. A subject with no mesh is read
+    from the link of its remote peer."""
+    if subject.has_mesh:
+        links = subject.build()[1]
+    else:
+        build = subject.remote or REMOTES.get(subject.name)
+        if build is None:
+            return {
+                "remote"
+            }  # nothing declares it in-process: the remote-peer checks apply, and report what is missing
+        remote = build(lambda task: task, 1.0)
+        try:
+            links = [remote.link]
+        finally:
+            remote.close()
+    found: set[str] = set()
+    if all("delegation.sender" in link_uses(link) for link in links):
+        found.add("sender")
+    if all("delegation.headers" in link_uses(link) for link in links):
+        found.add("headers")
+    if all((read_capabilities(link) or {}).get("group") for link in links):
+        found.add("group")
+    if not _declares_in_process(links):
+        found.add("remote")
+    return found
+
+
 def run_invariants(subject: AgentCommSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("agent_comm", declared(subject)))
 
 
 class AgentCommConformance:
@@ -860,10 +1128,8 @@ class AgentCommConformance:
 
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc
+        rows = run_invariants(self._subject(), [inv_id])
+        if not rows:
+            pytest.skip("not in this plugin's contract")
+        _, statement, verdict, detail = rows[0]
+        assert verdict == "ok", f"{inv_id}: {statement}\n{detail}"

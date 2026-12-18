@@ -105,64 +105,52 @@ _JSON_PREFIX = "__json__:"
 # ---------------------------------------------------------------------------
 
 
-def _plain_text(v: Any) -> str:
-    if isinstance(v, (bytes, bytearray)):
-        return bytes(v).decode("utf-8", errors="replace")
-    iso = getattr(v, "isoformat", None)
-    return iso() if callable(iso) else str(v)
-
-
-def _json_default(v: Any) -> Any:
-    """What ``json.dumps`` does with a value it cannot encode: a set is a sorted list, else text."""
-    if isinstance(v, (set, frozenset)):
-        return sorted(v, key=repr)
-    return _plain_text(v)
-
-
 def _neo4j_props(d: Dict[str, Any]) -> Dict[str, Any]:
     """Return Neo4j-safe properties.
 
     * Scalar values stored as-is.
-    * Dicts, lists, tuples and sets are JSON-serialized with the ``__json__:`` prefix so the dump
-      step can round-trip them (a tuple or set comes back as a list; a member JSON cannot encode is
-      stored as its text).
-    * Any other value (datetime, Decimal, bytes, Path, ...) is stored as its text (``isoformat`` for
-      a date).
+    * Dicts, lists and tuples are JSON-serialized with the ``__json__:`` prefix so the dump step can
+      round-trip them (a tuple comes back as a list).
     * None is left out: Neo4j has no null property.
-    * A container that cannot be made JSON at all (for example a dict with tuple keys) is an error,
-      never a property left out of the node.
+    * Any other value (an object, a set, bytes, a date, ...) is an error, never a property left
+      out of the node or stored as text the reader cannot tell from a string: the node is refused.
     """
     out: Dict[str, Any] = {}
     for k, v in d.items():
         if v is None:
             continue
-        if isinstance(v, _SCALAR):
+        if isinstance(v, str) and v.startswith(_JSON_PREFIX):
+            out[k] = _JSON_PREFIX + json.dumps(
+                v, ensure_ascii=False
+            )  # a text that looks like the prefix, kept as it is
+        elif isinstance(v, _SCALAR):
             out[k] = v
-        elif isinstance(v, (dict, list, tuple, set, frozenset)):
+        elif isinstance(v, (dict, list, tuple)):
             try:
-                out[k] = _JSON_PREFIX + json.dumps(v, ensure_ascii=False, default=_json_default)
+                out[k] = _JSON_PREFIX + json.dumps(v, ensure_ascii=False)
             except (TypeError, ValueError) as exc:
                 raise ValueError(f"property {k!r} is not JSON and cannot be stored: {exc}") from exc
         else:
-            out[k] = _plain_text(v)
+            raise ValueError(
+                f"property {k!r} is a {type(v).__name__}, not JSON, and cannot be stored"
+            )
     return out
 
 
 def _deserialize_neo4j_props(props: Dict[str, Any]) -> Dict[str, Any]:
-    """Inverse of ``_neo4j_props`` — restore dict/list values from ``__json__:`` strings.
+    """Inverse of ``_neo4j_props`` — restore the JSON values from ``__json__:`` strings.
 
-    A string that only looks like the prefix (its rest is not JSON, or is JSON but neither an object
-    nor a list) is a plain text value and comes back as it is: one such value must not break a dump.
+    A stored string that starts with the prefix but whose rest is not JSON was damaged: that is an
+    error, never a shorter or different node. A text that really starts with the prefix is written
+    as JSON text (see ``_neo4j_props``), so it comes back as it was.
     """
     out: Dict[str, Any] = {}
     for k, v in props.items():
         if isinstance(v, str) and v.startswith(_JSON_PREFIX):
             try:
-                parsed = json.loads(v[len(_JSON_PREFIX) :])
-            except (ValueError, TypeError):
-                out[k] = v
-                continue
-            out[k] = parsed if isinstance(parsed, (dict, list)) else v
+                out[k] = json.loads(v[len(_JSON_PREFIX) :])
+            except (ValueError, TypeError) as exc:
+                raise ValueError(f"property {k!r} is damaged: {v[:40]!r} is not JSON") from exc
         else:
             out[k] = v
     return out

@@ -1,0 +1,6 @@
+features:
+  category_filter: "a category filter (FILTERS_BY_CATEGORY: the categories_include and categories_exclude settings)"
+  exports: "an export to a collector (EXPORTS_TO_COLLECTOR: it sends what it saw to an OTLP collector)"
+requires:
+  OB-14: category_filter
+  OB-15: exports

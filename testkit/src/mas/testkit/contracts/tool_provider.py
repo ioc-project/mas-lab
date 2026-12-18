@@ -37,7 +37,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -182,10 +182,8 @@ def _listing_isolated(s: ToolProviderSubject) -> None:
 @invariant("TP-09", "The sync and the async door give the same answer to the same call.")
 def _doors_agree(s: ToolProviderSubject) -> None:
     p = s.provider()
-    if not (callable(getattr(p, "call_tool", None)) and callable(getattr(p, "acall_tool", None))):
-        raise NotChecked("the provider has only one door")
     if not s.calls:
-        raise NotChecked("the subject names no call that succeeds")
+        raise AssertionError("the subject must give `calls`: a tool name and arguments that succeed")
     for tool, arguments in s.calls.items():
         a = _run(p.acall_tool(tool, copy.deepcopy(arguments), ctx=None, user=""))
         b = p.call_tool(tool, copy.deepcopy(arguments))
@@ -206,9 +204,8 @@ def _flags(s: ToolProviderSubject) -> None:
 @invariant("TP-11", "A provider claimed for named tools lists no other, and refuses to run one.")
 def _claim(s: ToolProviderSubject) -> None:
     p = s.provider()
-    claim = getattr(p, "tools_claim", "*")
-    if not isinstance(claim, tuple):
-        raise NotChecked("the provider is not claimed for named tools")
+    claim = p.tools_claim
+    assert isinstance(claim, tuple), f"it declares a claim for named tools and its tools_claim is {claim!r}"
     outside = set(_served(p)) - set(claim)
     assert not outside, f"it lists {sorted(outside)}, which its claim {claim} does not name"
     refused, said = _refused(p, "__outside_the_claim__", {})
@@ -219,7 +216,7 @@ def _claim(s: ToolProviderSubject) -> None:
 def _concurrent(s: ToolProviderSubject) -> None:
     p = s.provider()
     if not s.calls:
-        raise NotChecked("the subject names no call that succeeds")
+        raise AssertionError("the subject must give `calls`: a tool name and arguments that succeed")
     tool, arguments = next(iter(s.calls.items()))
     variants = [
         {**arguments, **({k: f"{v}-{i}" for k, v in arguments.items() if isinstance(v, str)})} for i in range(6)
@@ -229,8 +226,7 @@ def _concurrent(s: ToolProviderSubject) -> None:
     async def together() -> list[Any]:
         return list(await asyncio.gather(*(p.acall_tool(tool, copy.deepcopy(v), ctx=None, user="") for v in variants)))
 
-    if not callable(getattr(p, "acall_tool", None)):
-        raise NotChecked("the provider has no async door")
+    assert callable(getattr(p, "acall_tool", None)), "it declares an async door and has no acall_tool"
     assert _run(together()) == alone, "concurrent calls got answers that differ from the same calls made alone"
 
 
@@ -241,7 +237,7 @@ DEADLINE_SECONDS = 0.3
 @invariant("TP-13", "A call to a tool that hangs is cancelled at the caller's deadline: the provider does not hold on.")
 def _call_ends(s: ToolProviderSubject) -> None:
     if s.hang is None:
-        raise NotChecked("the subject has no tool that hangs")
+        raise AssertionError("the subject has no tool that hangs")
     p, tool, arguments = s.hang()
 
     async def under_deadline() -> tuple[float, str]:
@@ -254,8 +250,7 @@ def _call_ends(s: ToolProviderSubject) -> None:
             return time.monotonic() - started, f"ended with {type(exc).__name__}"
         return time.monotonic() - started, "answered"
 
-    if not callable(getattr(p, "acall_tool", None)):
-        raise NotChecked("the provider has no async door")
+    assert callable(getattr(p, "acall_tool", None)), "it declares an async door and has no acall_tool"
     spent, how = _run(under_deadline())
     assert spent < HANG_SECONDS * 0.6, (
         f"a call to the tool {tool!r}, that hangs {HANG_SECONDS:.0f} s, held the caller {spent:.1f} s ({how}) "
@@ -271,8 +266,7 @@ def _tree(root: Path) -> dict[str, bytes]:
 def _flags_true(s: ToolProviderSubject) -> None:
     p = s.provider()
     flagged = [spec["name"] for spec in _specs(p) if spec.get("read_only") is True and spec["name"] in s.calls]
-    if not flagged:
-        raise NotChecked("no tool of the subject states read_only and has a call that succeeds")
+    assert flagged, "it states read_only on a tool and the subject names no call that succeeds on it"
     with tempfile.TemporaryDirectory(prefix="mas-kit-readonly-") as tmp:
         root = Path(tmp).resolve()
         (root / "decoy.txt").write_text("decoy", encoding="utf-8")
@@ -304,7 +298,7 @@ def _call_as(p: Any, tool: str, arguments: dict[str, Any], user: str) -> Any:
 )
 def _per_user_isolation(s: ToolProviderSubject) -> None:
     if not s.calls:
-        raise NotChecked("the subject names no call that succeeds")
+        raise AssertionError("the subject must give `calls`: a tool name and arguments that succeed")
     tool, base = next(iter(s.calls.items()))
 
     def args_for(user: str) -> dict[str, Any]:
@@ -333,8 +327,7 @@ def _per_user_isolation(s: ToolProviderSubject) -> None:
 @invariant("TP-16", "close may be called twice, also on a provider never used, and releases what the provider holds.")
 def _close_releases(s: ToolProviderSubject) -> None:
     fresh = s.provider()
-    if not callable(getattr(fresh, "close", None)):
-        raise NotChecked("the provider has no close")
+    assert callable(getattr(fresh, "close", None)), "it declares a close method and has none"
     fresh.close()
     fresh.close()
     p = s.provider()
@@ -360,7 +353,7 @@ def _result_shape(s: ToolProviderSubject) -> None:
     from mas.runtime.engine.tool_dispatch import format_tool_result
 
     if not s.calls:
-        raise NotChecked("no call is given that succeeds")
+        raise AssertionError("the subject must give `calls`: a tool name and arguments that succeed")
     p = s.provider()
     answers = [(f"{tool} with {args}", _call(p, tool, copy.deepcopy(args))) for tool, args in s.calls.items()]
     for name in ("no_such_tool", "ÉÜ-tool"):
@@ -505,7 +498,7 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> ToolProviderSubjec
 
     def make() -> Any:
         if plugin_name not in makers:
-            raise NotChecked(f"{plugin_name} is not built by the kit: it has no stub tool or server")
+            raise AssertionError(f"{plugin_name} is not built by the kit: it has no stub tool or server")
         return makers[plugin_name]()
 
     hang = {"local": stub_local_hang, "mcp": lambda: (stub_mcp(), "stall", {})}.get(plugin_name)
@@ -513,8 +506,26 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> ToolProviderSubjec
     return ToolProviderSubject(make, plugin_name, STUB_CALLS, hang, held)
 
 
+def declared(subject: ToolProviderSubject) -> set[str]:
+    """The optional features the provider declares: the doors and the close its class has, the claim it was given."""
+    p = subject.provider()
+    has = lambda name: callable(getattr(type(p), name, None))  # noqa: E731
+    found = set()
+    if has("call_tool") and has("acall_tool"):
+        found.add("both_doors")
+    if has("acall_tool"):
+        found.add("async_door")
+    if has("close"):
+        found.add("close")
+    if isinstance(getattr(p, "tools_claim", "*"), tuple):
+        found.add("claim")
+    if any(spec.get("read_only") is True for spec in _specs(p)):
+        found.add("read_only_tool")
+    return found
+
+
 def run_invariants(subject: ToolProviderSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("tool_provider", declared(subject)))
 
 
 class ToolProviderConformance:
@@ -542,9 +553,10 @@ class ToolProviderConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        subject = self._subject()
+        if why := Applies("tool_provider", declared(subject)).outside(inv_id):
+            pytest.skip(why)
         try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
+            fn(subject)
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

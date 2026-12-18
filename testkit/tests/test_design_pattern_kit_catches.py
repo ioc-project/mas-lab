@@ -13,6 +13,7 @@ import uuid
 
 import mas.testkit.contracts.design_pattern as kit
 import pytest
+from kit_rows import one_row
 from mas.library.standard.plugins.design_patterns.moderated_rounds import ModeratedRoundsPlugin
 from mas.library.standard.plugins.design_patterns.react import ReactPlugin
 from mas.library.standard.plugins.design_patterns.single_pass import SinglePassPlugin as SinglePass
@@ -32,6 +33,7 @@ from mas.runtime.schema.ingress import (
 from mas.testkit.contracts import dp_model
 from mas.testkit.contracts.design_pattern import (
     INVARIANTS,
+    REGISTERED_FIRST_REPLY,
     DesignPatternConformance,
     run_invariants,
 )
@@ -47,7 +49,8 @@ SPEC = {"communication": {"peers": ["b", "c"]}}
 
 def verdict(cls: type, inv_id: str, **kw) -> tuple[str, str]:
     target = f"{cls.__module__}:{cls.__qualname__}"
-    (row,) = run_invariants(Subject(cls, "react", SPEC, target=target, **kw), [inv_id])
+    rows = run_invariants(Subject(cls, "react", SPEC, target=target, **kw), [inv_id])
+    row = one_row(rows)  # "outside" when the pattern does not declare the feature the check needs
     return row[2], row[3]
 
 
@@ -122,6 +125,7 @@ class ReadsUuid(ReactPlugin):
 class ArmsTimer(ReactPlugin):
     """React whose tool call is a timer: it arms ``deadline`` for 30 s."""
 
+    ARMS_TIMERS = True
     timer = ("timer_set", {"id": "deadline", "after_s": 30})
 
     def handle_event(self, q, run, event, *, config):
@@ -129,6 +133,18 @@ class ArmsTimer(ReactPlugin):
         if q.pending_tool_name == "t":
             q.pending_tool_name, q.pending_tool_args = self.timer[0], dict(self.timer[1])
         return out
+
+
+class ArmsTimerItDeniesArming(ArmsTimer):
+    """Declares it arms no timer, and a regression arms one."""
+
+    ARMS_TIMERS = False
+
+
+class DeclaresTimersAndArmsNone(ReactPlugin):
+    """Declares it arms timers, and a regression stops arming them."""
+
+    ARMS_TIMERS = True
 
 
 class ArmsBadTimer(ArmsTimer):
@@ -522,12 +538,13 @@ def test_each_kernel_mutant_turns_its_invariant_red(
 
 def test_a_pattern_that_calls_no_tool_is_not_checked_for_what_the_kernel_keeps() -> None:
     for inv_id in ("DP-33", "DP-34", "DP-35"):
-        assert verdict(SinglePass, inv_id)[0] == "skip"
+        assert verdict(SinglePass, inv_id)[0] == "outside"
 
 
 def test_every_invariant_has_a_mutant() -> None:
     covered = {i for i, _, _ in MUTANTS} | {i for i, _, _, _ in HOOKED} | {i for i, _, _ in KERNEL_MUTANTS}
-    assert covered | {"DP-14", "DP-23"} == set(INVARIANTS)
+    # DP-36 (a pattern asks only for what it declared) is mutation-tested in test_api_gate_model_tools_steer_catches.py
+    assert covered | {"DP-14", "DP-23", "DP-36"} == set(INVARIANTS)
 
 
 def test_the_wrong_reference_schedule_turns_the_schedule_check_red() -> None:
@@ -535,14 +552,21 @@ def test_the_wrong_reference_schedule_turns_the_schedule_check_red() -> None:
     got, detail = verdict(ReactPlugin, "DP-23", model="single_pass")
     assert got == "fail"
     assert "single_pass asked" in detail
-    assert verdict(ReactPlugin, "DP-23")[0] == "skip"
+    assert verdict(ReactPlugin, "DP-23")[0] == "ok"  # it declares the react schedule itself (TRACE_MODEL)
+    assert verdict(NoSchedule, "DP-23")[0] == "outside"
 
 
 def test_a_pattern_that_arms_a_timer_passes_the_timer_checks() -> None:
     assert verdict(ArmsTimer, "DP-25")[0] == "ok"
     assert verdict(ArmsTimer, "DP-26")[0] == "ok"
-    assert verdict(ReactPlugin, "DP-25")[0] == "skip"
-    assert verdict(ReactPlugin, "DP-26")[0] == "skip"
+    assert verdict(ReactPlugin, "DP-25")[0] == "ok"  # it declares no timer (the default), and asks for none
+    assert verdict(ReactPlugin, "DP-26")[0] == "outside"
+
+
+def test_a_pattern_whose_timer_arming_does_not_match_its_declaration_is_caught() -> None:
+    assert verdict(ArmsTimerItDeniesArming, "DP-25")[0] == "fail"
+    for inv_id in ("DP-25", "DP-26", "DP-29"):
+        assert verdict(DeclaresTimersAndArmsNone, inv_id)[0] in ("fail", "error"), inv_id
 
 
 def test_a_pattern_whose_run_spans_turns_may_ask_differently_in_turn_two() -> None:
@@ -551,6 +575,34 @@ def test_a_pattern_whose_run_spans_turns_may_ask_differently_in_turn_two() -> No
 
     assert verdict(RemembersTurnOne, "DP-11")[0] == "fail"
     assert verdict(Spans, "DP-11")[0] == "ok"
+
+
+class NoSchedule(ReactPlugin):
+    """Follows no reference schedule."""
+
+    TRACE_MODEL = None
+
+
+class NoSteerMode(ReactPlugin):
+    """Declares no steer mode."""
+
+    STEER_MODES = frozenset()
+
+
+class DeclaresToolCallsAndSendsNone(SinglePass):
+    """Declares it asks for tool calls, and makes one model call and answers."""
+
+    SENDS_TOOL_CALLS = True
+
+
+def test_a_pattern_that_declares_no_steer_mode_is_outside_the_steer_check() -> None:
+    assert verdict(NoSteerMode, "DP-28")[0] == "outside"
+    assert verdict(ReactPlugin, "DP-28")[0] == "ok"
+
+
+@pytest.mark.parametrize("inv_id", ["DP-33", "DP-34", "DP-35"])
+def test_a_pattern_that_declares_tool_calls_and_sends_none_fails(inv_id: str) -> None:
+    assert verdict(DeclaresToolCallsAndSendsNone, inv_id)[0] == "fail"
 
 
 class NeedsJson(ReactPlugin):
@@ -586,8 +638,8 @@ def test_a_pattern_that_remembers_its_timer_and_bounds_its_rounds_passes_everyth
         assert [r for r in report if r[2] not in ("ok", "skip") and r[0] not in KERNEL_DEFECTS | {"DP-09"}] == [], cls
     assert verdict(TimerAware, "DP-29")[0] == "ok"
     assert verdict(BoundedReact, "DP-30", max_rounds=3)[0] == "ok"
-    assert verdict(ReactPlugin, "DP-29")[0] == "skip"
-    assert verdict(ReactPlugin, "DP-30")[0] == "skip"
+    assert verdict(ReactPlugin, "DP-29")[0] == "outside"
+    assert verdict(ReactPlugin, "DP-30")[0] == "outside"
 
 
 # The kernel breaks none of the invariants any more.
@@ -595,7 +647,7 @@ KERNEL_DEFECTS: set[str] = set()
 
 
 def test_the_unmutated_pattern_passes_everything() -> None:
-    assert [r for r in run_invariants(Subject(ReactPlugin, "react", SPEC)) if r[2] not in ("ok", "skip")] == []
+    assert [r for r in run_invariants(Subject(ReactPlugin, "react", SPEC)) if r[2] != "ok"] == []
 
 
 class TestReactConformance(DesignPatternConformance):
@@ -675,8 +727,11 @@ _ALL = _composed()  # certify-all runs every registered pattern with its own spe
 def test_a_composed_state_machine_passes(name: str, cls: type, spec: dict) -> None:
     name = name.split(":")[0]
     target = f"{cls.__module__}:{cls.__qualname__}"
-    report = run_invariants(Subject(cls, name, spec, target=target, model=name if name in MODELS else None))
-    assert [(i, d) for i, _, v, d in report if v not in ("ok", "skip")] == []
+    first = REGISTERED_FIRST_REPLY.get(name)
+    report = run_invariants(
+        Subject(cls, name, spec, target=target, model=name if name in MODELS else None, first_reply=first)
+    )
+    assert [(i, d) for i, _, v, d in report if v != "ok"] == []
 
 
 def test_the_trace_option_writes_every_scenario_as_json(tmp_path) -> None:

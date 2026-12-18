@@ -82,6 +82,8 @@ class CallContext:
     user: str = ""
     correlation_id: int = 0
     caller_call_id: str = ""
+    #: the APIs of the plugin (``mas.runtime.boundary.apis``): the host sets it on each call; a plugin reads only it
+    apis: Any = None
 
 
 class SystemPluginBase:
@@ -92,6 +94,8 @@ class SystemPluginBase:
     """
 
     name: ClassVar[str] = ""
+    #: the APIs the plugin uses (``group`` or ``group.api``, see ``mas.runtime.boundary.apis``); none unless declared
+    USES: ClassVar[frozenset[str]] = frozenset()
 
     def tools(self, ctx: Any | None = None) -> Sequence[ToolDefinition]:
         raise NotImplementedError(f"{type(self).__name__} must implement tools")

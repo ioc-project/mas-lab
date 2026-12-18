@@ -79,7 +79,7 @@ def check_plugin(entry: dict, *, run: bool) -> dict:
         return out
     assert cert is not None
     verdicts = {i["id"]: (i["verdict"], i["detail"]) for i in cert["invariants"]}
-    props = catalog.evaluate(entry["kind"], verdicts)
+    props = catalog.evaluate(entry["kind"], verdicts, cert.get("outside_contract", []))
     failed = [p for p in props if p["state"] == "violated"]
     out.update(
         state="violated" if failed else "certified",
@@ -439,7 +439,8 @@ def machines(agent: dict, *, run: bool) -> dict:
         check_plugin({"slot": "machine", "kind": "machine_conformance", "name": n, "params": {}, "ref": None}, run=run)
         for n in names
     ]
-    bad = ports.problems({n: tables.get(n) for n in names}) if names else []
+    present = {n: tables.get(n) for n in names}
+    bad = [*ports.problems(present), *ports.api_problems(present)] if names else []
     return {
         "parts": [{"name": p["name"], "state": p["state"], **({"why": p["why"]} if "why" in p else {})} for p in parts],
         "links": ports.links_among(names),

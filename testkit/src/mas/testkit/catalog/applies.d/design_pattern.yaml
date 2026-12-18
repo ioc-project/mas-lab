@@ -1,0 +1,17 @@
+features:
+  reference_schedule: "a reference schedule (TRACE_MODEL: react, single_pass or cot) for what it asks after a model reply"
+  arms_timers: "ARMS_TIMERS = True (it arms timers with timer_set and timer_cancel)"
+  steer_modes: "any steer mode (STEER_MODES names none of after, preempt and replace)"
+  round_bound: "a round bound of its own (ROUND_BOUND: the most model calls one turn may make)"
+  sends_tool_calls: "SENDS_TOOL_CALLS = True (it asks for tool calls, which a human may hold and an abort may interrupt)"
+  protocol: "a multi-party protocol (protocol_conformance)"
+requires:
+  DP-23: reference_schedule
+  DP-26: arms_timers
+  DP-28: steer_modes
+  DP-29: arms_timers
+  DP-30: round_bound
+  DP-32: protocol
+  DP-33: sends_tool_calls
+  DP-34: sends_tool_calls
+  DP-35: sends_tool_calls

@@ -8,6 +8,7 @@ import hashlib
 import re
 
 import pytest
+from kit_rows import one_row
 from mas.library.standard.plugins.secrets.file_store import FileSecretStore
 from mas.runtime.registry import get_registry
 from mas.runtime.secrets.errors import SecretDenied, SecretMissing
@@ -211,7 +212,7 @@ class NoGuard(FileSecretStore):
 
 
 def verdict(cls: type, inv_id: str) -> str:
-    (row,) = run_invariants(SecretStoreSubject(cls, cls.__name__), [inv_id])
+    row = one_row(run_invariants(SecretStoreSubject(cls, cls.__name__), [inv_id]))
     return row[2]
 
 
@@ -247,6 +248,14 @@ def test_mutant_is_caught(cls: type, inv_id: str) -> None:
 
 def test_every_invariant_has_a_mutant() -> None:
     assert {i for _, i in MUTANTS} == set(INVARIANTS)
+
+
+def test_a_store_that_declares_no_directory_and_no_cap_is_not_held_to_modes_rewrites_or_cap() -> None:
+    from mas.library.standard.plugins.secrets.env_store import EnvSecretStore
+
+    verdicts = {i: verdict(EnvSecretStore, i) for i in INVARIANTS}
+    assert {i for i, v in verdicts.items() if v == "outside"} == {"SS-10", "SS-11", "SS-13"}
+    assert {v for v in verdicts.values() if v != "outside"} == {"ok"}
 
 
 class TestGoodConformance(SecretStoreConformance):

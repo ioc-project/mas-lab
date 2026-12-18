@@ -1,0 +1,4 @@
+features:
+  limits: "the max_timers and max_after_s settings (a ceiling on the timers armed at once and on the longest delay)"
+requires:
+  TM-11: limits

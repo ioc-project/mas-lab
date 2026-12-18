@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -65,7 +65,7 @@ class A2AClient:
         try:
             from fastapi.testclient import TestClient
         except ImportError as exc:
-            raise NotChecked("fastapi is not installed: the application cannot be called in process") from exc
+            raise RuntimeError("fastapi is not installed: the application cannot be called in process") from exc
         self._cm = TestClient(app)
         self.http = self._cm.__enter__()
 
@@ -367,9 +367,7 @@ def _concurrent(s: AgentExposeSubject) -> None:
 )
 def _bad_endpoint(s: AgentExposeSubject) -> None:
     probe = s.make()
-    bad = list(getattr(probe, "bad_settings", ()) or ())
-    if not bad:
-        raise NotChecked("the exposure declares no setting it refuses")
+    bad = list(probe.bad_settings)
     cls = type(probe)
     opened: list[str] = []
     real_bind, real_listen = socket.socket.bind, socket.socket.listen
@@ -409,13 +407,10 @@ def _bad_endpoint(s: AgentExposeSubject) -> None:
     "of its detail, an unreadable request is refused without running the agent, and the next call is served.",
 )
 def _other_wires(s: AgentExposeSubject) -> None:
-    wires = [w for w in (getattr(s.make(), "wires", ()) or ()) if w != "jsonrpc"]
-    if not wires:
-        raise NotChecked("the exposure declares no wire besides JSON-RPC")
-    known = [w for w in wires if w in s.wire_clients]
-    if not known:
-        raise NotChecked(f"the kit has no client for the wires {wires}")
-    for wire in known:
+    wires = _other_wire_names(s.make())
+    unknown = [w for w in wires if w not in s.wire_clients]
+    assert not unknown, f"the exposure declares the wires {unknown} and the kit has no client to speak them"
+    for wire in wires:
         factory = s.wire_clients[wire]
         handler = Handler()
         client = factory(s.app(handler))
@@ -462,8 +457,24 @@ def _other_wires(s: AgentExposeSubject) -> None:
             client.close()
 
 
+def _other_wire_names(plugin: Any) -> list[str]:
+    return [w for w in (getattr(plugin, "wires", ()) or ()) if w != "jsonrpc"]
+
+
+def declared(subject: AgentExposeSubject) -> set[str]:
+    """``bad_settings`` when the exposure lists settings it refuses, ``wires`` when it lists a wire besides JSON-RPC:
+    what its class declares (``bad_settings``, ``wires``)."""
+    plugin = subject.make()
+    found: set[str] = set()
+    if getattr(plugin, "bad_settings", ()):
+        found.add("bad_settings")
+    if _other_wire_names(plugin):
+        found.add("wires")
+    return found
+
+
 def run_invariants(subject: AgentExposeSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("agent_expose", declared(subject)))
 
 
 class AgentExposeConformance:
@@ -481,10 +492,8 @@ class AgentExposeConformance:
 
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc
+        rows = run_invariants(self._subject(), [inv_id])
+        if not rows:
+            pytest.skip("not in this plugin's contract")
+        _, statement, verdict, detail = rows[0]
+        assert verdict == "ok", f"{inv_id}: {statement}\n{detail}"

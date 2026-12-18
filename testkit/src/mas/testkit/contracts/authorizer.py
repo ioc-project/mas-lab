@@ -33,7 +33,7 @@ from unittest import mock
 import jsonschema
 import pytest
 from mas.library.standard.lib.authorize import AuthorizeError, Authorizer, Context, Decision
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -125,7 +125,10 @@ class AuthorizerSubject:
             return [dict(self.params)]
         if listed := self.schema().get("examples") or SAMPLES.get(self.name.replace("_", "-")):
             return [dict(e) for e in listed]
-        raise NotChecked("it lists no example of its params and the kit has no sample of it")
+        raise AssertionError(
+            "it lists no example of its params and the kit has no sample of it: "
+            "add `examples` to its PARAMS_SCHEMA or a Sample"
+        )
 
     def build(
         self,
@@ -319,8 +322,6 @@ def _no_world(s: AuthorizerSubject) -> None:
     "A provider that admits what the host issued refuses to build without it, and allows nobody it did not list.",
 )
 def _needs_issued(s: AuthorizerSubject) -> None:
-    if not getattr(s.cls(), "NEEDS_ISSUED", False):
-        raise NotChecked("it does not admit issued subjects")
     for params in s.examples():
         bare = {k: v for k, v in params.items() if k != "subjects"}
         try:
@@ -331,13 +332,18 @@ def _needs_issued(s: AuthorizerSubject) -> None:
         raise AssertionError("it builds without the subjects the host issued")
 
 
+def declared(subject: AuthorizerSubject) -> set[str]:
+    """What the provider class declares: whether it admits what the host issued (``NEEDS_ISSUED``)."""
+    return {"admits_issued"} if getattr(subject.cls(), "NEEDS_ISSUED", False) else set()
+
+
 def subject_for(cls: type, plugin_name: str, params: dict) -> AuthorizerSubject:
     """The subject of a registered provider: ``params`` when given, else its examples."""
     return AuthorizerSubject(lambda: cls, plugin_name, params or None)
 
 
 def run_invariants(subject: AuthorizerSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("authorizer", declared(subject)))
 
 
 class AuthorizerConformance:
@@ -354,9 +360,9 @@ class AuthorizerConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        if why := Applies("authorizer", declared(self._subject())).outside(inv_id):
+            pytest.skip(why)
         try:
             fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

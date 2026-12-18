@@ -7,8 +7,10 @@ make (or none), ``stop(done, elapsed_s)`` says whether a request has reached its
 ``check(agent, reach, spec)`` refuses, in one line, a setting that cannot run for an agent. The receive loop owns the
 facts (one termination per turn, ids, counters, checkpoint); the plugin only chooses, and it must be pure.
 
-The kit asks it over many contexts, and over the plugin as made and as made with bounds when it takes them
-(``max_turns``, ``max_s``, ``max_delegations``, ``max_depth``).
+The kit asks it over many contexts, and over the plugin as made and as made with the bounds it declares. A plugin
+declares the settings it takes in its class attribute ``SETTINGS``: ``max_turns`` or ``max_s`` (request bounds),
+``end`` with ``error`` (the call a turn with no termination makes), ``max_delegations`` with ``max_depth`` (delegation
+bounds). It is held to the invariants of the settings it declares.
 
 Run it from the command line, ``mas-ctl verify --plugin turn_end default``, or in pytest::
 
@@ -27,7 +29,7 @@ from typing import Any
 import pytest
 from mas.runtime.boundary.send_api import AddressView
 from mas.runtime.boundary.turn_end import ERROR, NO_SEND, EndCall, Stop, TurnContext, TurnEndError
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -55,18 +57,21 @@ class TurnEndSubject:
                 raise
             return base(**kw)
 
+    def settings(self) -> frozenset[str]:
+        """The settings the plugin class declares (``SETTINGS``)."""
+        return frozenset(getattr(type(self.plugin()), "SETTINGS", ()))
+
     def variants(self) -> list[Any]:
-        """The plugin as made, and made with bounds when it takes them."""
+        """The plugin as made, and made with the bounds it declares."""
+        settings = self.settings()
         out = [self.plugin()]
         for kw in (
             {"max_turns": 3},
             {"max_s": 5.0},
             {"max_turns": 2, "max_s": 30.0, "max_delegations": 2, "max_depth": 3},
         ):
-            try:
+            if set(kw) <= settings:
                 out.append(self.plugin(**kw))
-            except TypeError:
-                continue
         return out
 
 
@@ -164,28 +169,18 @@ def _first_turn(s: TurnEndSubject) -> None:
     "TE-06", "The bound it is given is the bound it enforces: stop at max_turns turns or max_s seconds, not before."
 )
 def _bound_exact(s: TurnEndSubject) -> None:
-    checked = False
-    for n in (1, 2, 5):
-        try:
-            p = s.plugin(max_turns=n)
-        except TypeError:
-            break
-        checked = True
+    settings = s.settings()
+    for n in (1, 2, 5) if "max_turns" in settings else ():
+        p = s.plugin(max_turns=n)
         assert p.stop(n - 1, 0.0) is None, f"max_turns={n}: stopped after {n - 1} turns"
         assert p.stop(n, 0.0) is not None, f"max_turns={n}: not stopped after {n} turns"
         assert p.stop(n + 7, 0.0) is not None, f"max_turns={n}: not stopped after {n + 7} turns"
         assert p.stop(0, 1e9) is None, f"max_turns={n}: stopped by time, which it was not given"
-    for t in (0.5, 5.0, 60.0):
-        try:
-            p = s.plugin(max_s=t)
-        except TypeError:
-            break
-        checked = True
+    for t in (0.5, 5.0, 60.0) if "max_s" in settings else ():
+        p = s.plugin(max_s=t)
         assert p.stop(0, t - 0.001) is None, f"max_s={t}: stopped before {t} s"
         assert p.stop(0, t) is not None, f"max_s={t}: not stopped at {t} s"
         assert p.stop(10**6, 0.0) is None, f"max_s={t}: stopped by turns, which it was not given"
-    if not checked:
-        raise NotChecked("the plugin takes no max_turns or max_s")
 
 
 def _one_line(exc: Exception) -> bool:
@@ -233,6 +228,7 @@ def _no_mutation(s: TurnEndSubject) -> None:
     "A setting it cannot run is refused at construction: an unknown parameter, a bad bound, a malformed call.",
 )
 def _refuses(s: TurnEndSubject) -> None:
+    settings = s.settings()
     try:
         s.plugin(__nope__=1)
     except (TurnEndError, TypeError):
@@ -255,15 +251,10 @@ def _refuses(s: TurnEndSubject) -> None:
         "end": {"call": "reply"},
         "error": {"call": "reply"},
     }
-    known = 0
     for param, values in bad.items():
-        try:
-            s.plugin(**{param: good[param]})
-        except TypeError:
+        if param not in settings:
             continue
-        except TurnEndError:
-            pass
-        known += 1
+        s.plugin(**{param: good[param]})
         for value in values:
             try:
                 s.plugin(**{param: value})
@@ -274,8 +265,6 @@ def _refuses(s: TurnEndSubject) -> None:
             if isinstance(value, float) and math.isnan(value):
                 raise AssertionError(f"{param}=nan was accepted: a bound that never fires")
             raise AssertionError(f"{param}={value!r} was accepted")
-    if not known:
-        raise NotChecked("the plugin takes none of the parameters the kit knows")
 
 
 _SEND_SPEC: Mapping[str, Any] = {"communication": {"send_api": [{"type": "send"}, {"type": "delegate_to"}]}}
@@ -288,13 +277,11 @@ _REACH_AB: Mapping[str, AddressView] = {
 
 
 def _configured(s: TurnEndSubject, **kw: Any) -> Any:
-    """The plugin made with *kw*, or ``None`` when it takes none of them; a refusal at construction is returned too."""
+    """The plugin made with *kw* (settings it declares); a refusal at construction is returned too."""
     try:
         return s.plugin(**kw)
     except TurnEndError as exc:
         return exc
-    except TypeError:
-        return None
 
 
 def _resolved(call: EndCall, who: str) -> None:
@@ -316,7 +303,7 @@ def _resolved(call: EndCall, who: str) -> None:
     "that ends); a call that does not end it, or is no tool, is refused by check.",
 )
 def _end_ends_the_turn(s: TurnEndSubject) -> None:
-    seen = 0
+    seen = 0  # the calls it named
     configs: list[dict[str, Any]] = [
         {},
         {"end": {"call": "reply"}, "error": {"call": "reply"}},
@@ -324,7 +311,7 @@ def _end_ends_the_turn(s: TurnEndSubject) -> None:
     ]
     for kw in configs:
         p = _configured(s, **kw)
-        if p is None or isinstance(p, Exception):
+        if isinstance(p, Exception):
             continue
         for ctx in CONTEXTS[:: max(1, len(CONTEXTS) // 12)]:
             call = p.end(ctx)
@@ -336,16 +323,12 @@ def _end_ends_the_turn(s: TurnEndSubject) -> None:
                 p.check("a", copy.deepcopy(_REACH_AB), copy.deepcopy(_SEND_SPEC))
             except TurnEndError as exc:
                 raise AssertionError(f"check refuses a call that ends the turn ({kw['end']}): {exc}") from None
-    refused = 0
     for bad in (
         {"call": "send", "with": {"to": "b"}},  # a send that does not end the turn
         {"call": "send", "with": {"to": "b", "end": False}},
         {"call": "no_such_tool"},
     ):
         p = _configured(s, end=bad)
-        if p is None:
-            continue
-        refused += 1
         if isinstance(p, TurnEndError):
             continue
         try:
@@ -353,8 +336,7 @@ def _end_ends_the_turn(s: TurnEndSubject) -> None:
         except TurnEndError:
             continue
         raise AssertionError(f"the call {bad} does not end the turn, and check let it through")
-    if not seen and not refused:
-        raise NotChecked("the plugin names no call and takes no end setting")
+    assert seen, "it declares the end and error settings and names no call for any turn that ended"
 
 
 @invariant(
@@ -364,8 +346,8 @@ def _end_ends_the_turn(s: TurnEndSubject) -> None:
 )
 def _no_round_without_bound(s: TurnEndSubject) -> None:
     base = _configured(s, end=_ENDS_BY_SEND)
-    if base is None or isinstance(base, Exception):
-        raise NotChecked("the plugin takes no end setting to build a ring with")
+    assert not isinstance(base, Exception), f"the plugin refuses an end call that ends the turn: {base}"
+    settings = s.settings()
     rings: list[Mapping[str, AddressView]] = [
         {"a": AddressView(peers=("b",)), "b": AddressView(peers=("a",))},
         {"a": AddressView(peers=("b",)), "b": AddressView(peers=("c",)), "c": AddressView(peers=("a",))},
@@ -389,9 +371,9 @@ def _no_round_without_bound(s: TurnEndSubject) -> None:
         else:
             raise AssertionError(f"an answer that goes round {len(reach)} agents with no bound was let through")
         for bound in ({"max_turns": 3}, {"max_s": 30.0}):
-            p = _configured(s, end=_ENDS_BY_SEND, **bound)
-            if p is None:
+            if not set(bound) <= settings:
                 continue
+            p = _configured(s, end=_ENDS_BY_SEND, **bound)
             if isinstance(p, TurnEndError):
                 raise AssertionError(f"the plugin refuses {bound} with an end call")
             try:
@@ -404,7 +386,7 @@ def _no_round_without_bound(s: TurnEndSubject) -> None:
         except TurnEndError as exc:
             raise AssertionError(f"an answer that never comes back to the agent was refused: {exc}") from None
     answers_user = _configured(s, end={"call": "reply"})
-    if answers_user is not None and not isinstance(answers_user, Exception):
+    if not isinstance(answers_user, Exception):
         for reach in rings:
             try:
                 answers_user.check("a", copy.deepcopy(reach), copy.deepcopy(_SEND_SPEC))
@@ -463,9 +445,10 @@ def _one_termination(s: TurnEndSubject) -> None:
     from mas.library.standard.lib.comm.turn_end import END_HEADER, check_end, note_end
     from mas.runtime.boundary.agentcomm.protocol import AgentCommError
 
-    chosen = _configured(s, end=_ENDS_BY_SEND, error=_ENDS_BY_SEND)
-    if isinstance(chosen, Exception) or chosen is None:
-        chosen = s.plugin()
+    chosen = s.plugin()
+    if "end_call" in declared(s):
+        chosen = _configured(s, end=_ENDS_BY_SEND, error=_ENDS_BY_SEND)
+        assert not isinstance(chosen, Exception), f"the plugin refuses an end call that ends the turn: {chosen}"
     ends = chosen.end(TurnContext(NO_SEND, "b", ""))
     fails = chosen.end(TurnContext(ERROR, "b", "boom"))
 
@@ -555,9 +538,6 @@ def _delegation_bounds(s: TurnEndSubject) -> None:
             for _ in range(n):
                 open_.enter_context(sender_waits(h.host, "a", "s", "task"))
 
-    probe = _configured(s, max_delegations=1, max_depth=1)
-    if probe is None or isinstance(probe, Exception):
-        raise NotChecked("the plugin takes no delegation bound")
     for limit in (0, 1, 2, 3):
         h = _Host(s.plugin(max_delegations=limit))
         try:
@@ -594,8 +574,21 @@ def _delegation_bounds(s: TurnEndSubject) -> None:
         h.close()
 
 
+def declared(subject: TurnEndSubject) -> set[str]:
+    """The optional features the plugin class declares, from the settings it names in ``SETTINGS``."""
+    settings = subject.settings()
+    out = set()
+    if settings & {"max_turns", "max_s"}:
+        out.add("request_bounds")
+    if {"end", "error"} <= settings:
+        out.add("end_call")
+    if {"max_delegations", "max_depth"} <= settings:
+        out.add("delegation_bounds")
+    return out
+
+
 def run_invariants(subject: TurnEndSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("turn_end", declared(subject)))
 
 
 class TurnEndConformance:
@@ -611,9 +604,10 @@ class TurnEndConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        subject = self._subject()
+        if why := Applies("turn_end", declared(subject)).outside(inv_id):
+            pytest.skip(why)
         try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
+            fn(subject)
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

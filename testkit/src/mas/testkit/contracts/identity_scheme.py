@@ -12,12 +12,23 @@ Run it from the command line, ``mas-ctl verify --plugin identity_scheme none``, 
 from __future__ import annotations
 
 import inspect
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.library.standard.lib.identity.contract import (
+    CAP_DELEGATE,
+    CAP_DESCRIBE,
+    CAP_HANDSHAKE,
+    CAP_ISSUE,
+    CAP_REVOKE,
+    CAP_SIGN,
+    CAP_VERIFY,
+    Inbound,
+)
+from mas.library.standard.lib.identity.verifier_only import VerifierOnly
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 from mas.testkit.contracts.identity import SchemeConformance
 
 INVARIANTS, invariant = make_registry()
@@ -81,6 +92,7 @@ METHODS: dict[str, str] = {
     "IS-55": "test_issue_names_each_listed_identity_once_and_changes_nothing",
     "IS-56": "test_an_issued_subject_is_the_subject_the_wallet_lists",
     "IS-57": "test_an_identity_layer_admits_only_what_its_policy_lists",
+    "IS-58": "test_an_undeclared_operation_is_refused_and_changes_nothing",
 }
 
 
@@ -88,6 +100,13 @@ METHODS: dict[str, str] = {
 class IdentitySchemeSubject:
     make: Callable[..., Any]
     name: str
+    hooks: Mapping[str, Any] = field(default_factory=dict)
+    """The hooks of the kit this scheme needs (``good_params``, ``valid_inbound``, ...), each a function of the case."""
+
+    def case(self) -> SchemeConformance:
+        make = self.make
+        members: dict[str, Any] = {"make_scheme": lambda self: make(), **self.hooks}
+        return type("Case", (SchemeConformance,), members)()
 
 
 def _statement(method: str) -> str:
@@ -98,20 +117,10 @@ def _statement(method: str) -> str:
 def _register(inv_id: str, method: str) -> None:
     @invariant(inv_id, _statement(method))
     def check(s: IdentitySchemeSubject) -> None:
-        class Case(SchemeConformance):
-            def make_scheme(self):
-                return s.make()
-
         try:
-            getattr(Case(), method)()
-        except pytest.skip.Exception as exc:
-            raise NotChecked(str(exc)) from exc
-        except NotImplementedError as exc:
-            raise NotChecked(str(exc)) from exc
-        except AssertionError as exc:
-            if "implement " in str(exc):  # a hook the scheme's subject does not give: not checked, not failed
-                raise NotChecked(str(exc)) from exc
-            raise
+            getattr(s.case(), method)()
+        except (pytest.skip.Exception, NotImplementedError) as exc:  # a check that did not run is not a pass
+            raise AssertionError(f"the check did not run: {exc}") from exc
 
 
 for _id, _method in METHODS.items():
@@ -119,22 +128,122 @@ for _id, _method in METHODS.items():
 
 
 # A registered scheme that cannot be made with no settings: the settings it gets when the caller gives none, and the
-# secrets those settings name (bound while the checks run).
-REGISTERED_PARAMS: dict[str, dict[str, Any]] = {
-    "signed_badge": {"key": {"secret": "kit-badge-key"}, "subject": "kit"},
-    "did_key": {"key": {"secret": "kit-did-key"}, "audience": "kit"},
-    "agentbridge": {"key": {"secret": "kit-did-key"}, "audience": "kit"},
-}
-# An Ed25519 key (PKCS8 PEM) of the bytes 0 to 31, the same for every run.
+# secrets those settings name (the ``secrets`` hook binds them to the kit's canary while the checks run, so a leak is
+# seen).
+_AUDIENCE = "https://tools.example"
+_DID_AUDIENCE = "acme/lab/room"
+# An Ed25519 key (PKCS8 PEM) of the bytes 0 to 31, the same for every run: the canary of the key schemes.
 _ED25519_PEM = (
     "-----BEGIN PRIVATE KEY-----\n"
     "MC4CAQAwBQYDK2VwBCIEIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f\n"
     "-----END PRIVATE KEY-----\n"
 )
-REGISTERED_SECRETS: dict[str, dict[str, str]] = {
-    "signed_badge": {"kit-badge-key": "kit-badge-signing-key-0123456789"},
-    "did_key": {"kit-did-key": _ED25519_PEM},
-    "agentbridge": {"kit-did-key": _ED25519_PEM},
+# The credentials of the kit live an hour: the kit checks a verifier an hour before the expiry of a credential.
+_DID_PARAMS: dict[str, Any] = {"key": {"secret": "kit-did-key"}, "audience": _DID_AUDIENCE, "ttl": 3600}
+REGISTERED_PARAMS: dict[str, dict[str, Any]] = {
+    "signed_badge": {
+        "key": {"secret": "kit-badge-key"},
+        "subject": "kit",
+        "claims": {"group": "kit"},
+        "requirements": ["group"],
+        "audience": _AUDIENCE,
+    },
+    "did_key": _DID_PARAMS,
+    "agentbridge": _DID_PARAMS,
+}
+
+
+def _no_params(self: Any) -> dict[str, Any]:
+    return {}
+
+
+def _anonymous_inbound(self: Any, scheme: Any, audience: str | None = None) -> Inbound:
+    return Inbound(direction="request", headers={}, audience={"protocol": "mcp", "target": audience or _AUDIENCE})
+
+
+def _badge_secrets(self: Any) -> dict[str, str]:
+    return {"kit-badge-key": self.canary}
+
+
+def _badge_params(self: Any) -> dict[str, Any]:
+    from mas.runtime.secrets import SecretRef
+
+    return {**REGISTERED_PARAMS["signed_badge"], "key": SecretRef(name="kit-badge-key")}
+
+
+def _badge_inbound(self: Any, scheme: Any, audience: str | None = None) -> Inbound:
+    import asyncio
+
+    from mas.testkit.mocks.identity import make_request
+
+    shown = asyncio.run(type(scheme).from_spec(self.good_params()).present(make_request()))
+    return Inbound(
+        direction="request", headers=shown["headers"], audience={"protocol": "mcp", "target": audience or _AUDIENCE}
+    )
+
+
+def _did_secrets(self: Any) -> dict[str, str]:
+    return {"kit-did-key": self.canary}
+
+
+def _did_params(self: Any) -> dict[str, Any]:
+    from mas.runtime.secrets import SecretRef
+
+    return {**_DID_PARAMS, "key": SecretRef(name="kit-did-key")}
+
+
+def _did_inbound(self: Any, scheme: Any, audience: str | None = None) -> Inbound:
+    import asyncio
+
+    from mas.testkit.mocks.identity import make_request
+
+    target = audience or _DID_AUDIENCE
+    holder = type(scheme).from_spec({**self.good_params(), "audience": target})
+    shown = asyncio.run(holder.present(make_request()))
+    return Inbound(direction="request", headers=shown["headers"], audience={"protocol": "x", "target": target})
+
+
+def _did_message_inbound(self: Any, scheme: Any) -> Inbound:
+    """A sealed message from another key to this scheme's did: the verified payload must be the text alone."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from library_ioa.plugins.identity.did_key import did_of
+    from mas.runtime.secrets import SecretRef
+    from mas.testkit.mocks.identity import MOCK_NOW, bound_secrets
+
+    me = serialization.load_pem_private_key(self.canary.encode(), password=None)
+    other = Ed25519PrivateKey.from_private_bytes(bytes(range(1, 33)))
+    other_pem = other.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    ).decode()
+    with bound_secrets({"kit-did-other": other_pem}):
+        sender = type(scheme).from_spec({**self.good_params(), "key": SecretRef(name="kit-did-other")})
+        text = sender.seal(b"hello", did_of(me), MOCK_NOW).decode()
+    return Inbound(direction="request", payload=text, audience={"protocol": "a2a", "target": _DID_AUDIENCE})
+
+
+def _did_expiry(self: Any, scheme: Any) -> tuple[Inbound, float]:
+    from mas.testkit.mocks.identity import MOCK_NOW
+
+    return self.valid_inbound(scheme), MOCK_NOW + 3600
+
+
+_DID_HOOKS: dict[str, Any] = {
+    "good_params": _did_params,
+    "valid_inbound": _did_inbound,
+    "message_inbound": _did_message_inbound,
+    "expiry_probe": _did_expiry,
+    "secrets": _did_secrets,
+    "canary": _ED25519_PEM,  # the key itself: the kit looks for it in every output
+}
+
+#: What the kit needs of a registered scheme that it cannot know by itself: its settings and an inbound it accepts.
+#: A value that is not a function (``canary``) replaces the attribute of the same name on the check.
+REGISTERED_HOOKS: dict[str, dict[str, Any]] = {
+    "none": {"good_params": _no_params, "valid_inbound": _anonymous_inbound},
+    "signed_badge": {"good_params": _badge_params, "valid_inbound": _badge_inbound, "secrets": _badge_secrets},
+    "did_key": _DID_HOOKS,
+    "agentbridge": _DID_HOOKS,
 }
 
 
@@ -145,13 +254,49 @@ def subject_for(cls: type, name: str, params: dict) -> IdentitySchemeSubject:
     settings = dict(params or REGISTERED_PARAMS.get(name, {}))
     if isinstance(settings.get("key"), dict):
         settings["key"] = SecretRef(name=settings["key"]["secret"])
+    hooks = REGISTERED_HOOKS.get(name, {})
     if hasattr(cls, "from_spec") and settings:
-        return IdentitySchemeSubject(lambda **kw: cls.from_spec({**settings, **kw}), name)
-    return IdentitySchemeSubject(lambda **kw: cls(**{**params, **kw}), name)
+        return IdentitySchemeSubject(lambda **kw: cls.from_spec({**settings, **kw}), name, hooks)
+    return IdentitySchemeSubject(lambda **kw: cls(**{**params, **kw}), name, hooks)
+
+
+def declared(subject: IdentitySchemeSubject) -> set[str]:
+    """The optional features the scheme class declares: its capabilities and the flags of its verifier (a nonce or an
+    advisory challenge, a payload it returns, anonymous callers it accepts), whether it is a wallet or only verifies,
+    and whether it derives from a parent outside its wallet."""
+    scheme = subject.make()
+    cls = type(scheme)
+    caps = cls.capabilities
+    found = {f for cap, f in ((CAP_VERIFY, "verify"), (CAP_DESCRIBE, "describe"), (CAP_SIGN, "sign")) if cap in caps}
+    found |= {
+        f
+        for cap, f in (
+            (CAP_HANDSHAKE, "handshake"),
+            (CAP_REVOKE, "revoke"),
+            (CAP_DELEGATE, "delegate"),
+            (CAP_ISSUE, "issue"),
+        )
+        if cap in caps
+    }
+    if not isinstance(scheme, VerifierOnly):
+        found.add("wallet")
+        if cls.PRESENTS_NOTHING:
+            found.add("presents_nothing")
+    if CAP_VERIFY in caps:
+        found.add("advisory_challenge" if scheme.ADVISORY_CHALLENGE else "nonce_challenge")
+        if scheme.RETURNS_PAYLOAD:
+            found.add("returns_payload")
+        if not scheme.ANONYMOUS_OK:
+            found.add("checks_credential")
+    if CAP_DELEGATE in caps:
+        found.add("derives_from_parent" if subject.case().needs_parent_evidence() else "delegation_in_wallet")
+        if CAP_REVOKE in caps:
+            found.add("revocable_delegation")
+    return found
 
 
 def run_invariants(subject: IdentitySchemeSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
     from mas.testkit.mocks.identity import bound_secrets
 
-    with bound_secrets(REGISTERED_SECRETS.get(subject.name, {})):
-        return run_all(INVARIANTS, subject, only)
+    with bound_secrets(subject.case().secrets()):
+        return run_all(INVARIANTS, subject, only, Applies("identity_scheme", declared(subject)))

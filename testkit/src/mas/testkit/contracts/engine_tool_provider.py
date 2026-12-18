@@ -32,7 +32,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, probe_undeclared, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -71,6 +71,13 @@ class EngineToolProviderSubject:
     kept: Callable[[Any], list[str]] | None = None
     stop_tool: str = ""
     close: Callable[[Any], None] | None = None
+
+    def starts_children(self) -> bool:
+        """What the plugin class declares (``USES``, the ``children`` group): one that starts no child has no spawn or
+        depth ceiling to keep and no child to keep alive (what it has in flight is what ``live`` counts)."""
+        from mas.runtime.boundary.apis import declared_uses
+
+        return bool(declared_uses(type(self.make()), "engine_tool_provider"))
 
     def plugin(self) -> Any:
         return self.make()
@@ -112,7 +119,7 @@ def _text_for_any_input(s: EngineToolProviderSubject) -> None:
     p = s.plugin()
     claimed = [t for t in dict.fromkeys(s.names()) if p.claims(t, ctx=None)]
     if not claimed:
-        raise NotChecked("the plugin claims none of the names the kit tries")
+        raise AssertionError("the plugin claims none of the names the kit tries")
     for tool in claimed:
         for arguments in _HOSTILE:
             try:
@@ -150,7 +157,7 @@ def _args_untouched(s: EngineToolProviderSubject) -> None:
     p = s.plugin()
     attempts = [*s.calls, *((t, a) for t in s.names() if p.claims(t, ctx=None) for a in _HOSTILE)]
     if not attempts:
-        raise NotChecked("nothing is claimed")
+        raise AssertionError("the plugin claims none of the names the kit tries and the subject gives no call")
     for tool, arguments in attempts:
         given = copy.deepcopy(arguments)
         try:
@@ -176,7 +183,7 @@ def _no_secret(s: EngineToolProviderSubject) -> None:
 @invariant("ET-07", "When a call ends it leaves no child running (unless it was asked to keep one).")
 def _no_leftover(s: EngineToolProviderSubject) -> None:
     if s.live is None or not s.calls:
-        raise NotChecked("the subject gives no way to count live children, or no call")
+        raise AssertionError("the subject gives no way to count live children, or no call")
     p = s.plugin()
     before = s.live(p)
     for tool, arguments in s.calls:
@@ -187,7 +194,7 @@ def _no_leftover(s: EngineToolProviderSubject) -> None:
 @invariant("ET-08", "When the work it started fails, it answers with text and releases what it started.")
 def _failure_answered(s: EngineToolProviderSubject) -> None:
     if s.make_failing is None or not s.calls:
-        raise NotChecked("the subject gives no failing plugin")
+        raise AssertionError("the subject gives no failing plugin")
     p = s.make_failing()
     before = s.live(p) if s.live else None
     for tool, arguments in s.calls:
@@ -203,7 +210,7 @@ def _failure_answered(s: EngineToolProviderSubject) -> None:
 @invariant("ET-09", "Concurrent calls do not cross: each gets the answer its own task gets alone.")
 def _concurrent(s: EngineToolProviderSubject) -> None:
     if not s.calls:
-        raise NotChecked("the subject names no call")
+        raise AssertionError("the subject names no call")
     tool, arguments = s.calls[0]
     variants = [
         {k: f"{v}-{i}" if isinstance(v, str) and k == "task" else v for k, v in arguments.items()} for i in range(6)
@@ -215,8 +222,10 @@ def _concurrent(s: EngineToolProviderSubject) -> None:
         return list(await asyncio.gather(*(p.acall(tool, copy.deepcopy(v), ctx=None) for v in variants)))
 
     got = _run(together())
-    if len({str(a) for a in alone}) != len(alone):
-        raise NotChecked("the plugin answers different tasks alike, so a crossing cannot be seen")
+    assert len({str(a) for a in alone}) == len(alone), (
+        "the plugin answers different tasks alike when each is made alone, so what it answers says nothing of which "
+        f"task it was: {alone[:2]!r}..."
+    )
     assert got == alone, "concurrent calls got answers that differ from the same calls made alone"
 
 
@@ -224,10 +233,38 @@ HANG_SECONDS = 3.0
 DEADLINE_SECONDS = 0.3
 
 
+@invariant(
+    "ET-14",
+    "An orchestration API the plugin did not declare is refused with a typed error and one trace event, and no child "
+    "is started, run or stopped.",
+)
+def _undeclared_api_refused(s: EngineToolProviderSubject) -> None:
+    from mas.runtime.boundary.apis import declared_uses
+    from mas.runtime.boundary.engine_tools import children_doors, children_state
+
+    cls = type(s.make())
+    facade = _facade()
+    args = {
+        "children.spawn": (({},), {"template_id": "t"}),
+        "children.run": (("p-t-1", "task"), {}),
+        "children.stop": (("p-t-1",), {}),
+    }
+    for declared_set in (declared_uses(cls, "engine_tool_provider"), frozenset()):
+        bad = probe_undeclared(
+            "engine_tool_provider",
+            cls.__name__,
+            declared_set,
+            children_doors(facade),
+            args=args,
+            probe=lambda: children_state(facade),
+        )
+        assert not bad, "; ".join(bad)
+
+
 @invariant("ET-10", "A call aimed at a peer or a template the agent does not declare reaches nothing, and is answered.")
 def _peer_scope(s: EngineToolProviderSubject) -> None:
     if s.reached is None or not s.outside or not s.calls:
-        raise NotChecked("the subject gives no way to count what a call reaches, or no call aimed outside")
+        raise AssertionError("the subject gives no way to count what a call reaches, or no call aimed outside")
     p = s.plugin()
     start = s.reached(p)
     tool, arguments = s.calls[0]
@@ -246,7 +283,7 @@ def _peer_scope(s: EngineToolProviderSubject) -> None:
 @invariant("ET-11", "A call whose peer or child turn hangs is cancelled at the caller's deadline and leaves no child.")
 def _turn_ends(s: EngineToolProviderSubject) -> None:
     if s.make_hanging is None or not s.calls:
-        raise NotChecked("the subject gives no plugin whose peer hangs")
+        raise AssertionError("the subject gives no plugin whose peer hangs")
     p = s.make_hanging()
     before = s.live(p) if s.live else None
     tool, arguments = s.calls[0]
@@ -282,7 +319,7 @@ def _turn_ends(s: EngineToolProviderSubject) -> None:
 )
 def _budget_kept(s: EngineToolProviderSubject) -> None:
     if s.make_budgeted is None or s.started is None or s.live is None or not s.calls:
-        raise NotChecked("the subject gives no plugin over a context with ceilings")
+        raise AssertionError("the subject gives no plugin over a context with ceilings")
     tool, arguments = s.calls[0]
     variants = [
         {},
@@ -336,7 +373,7 @@ def _budget_kept(s: EngineToolProviderSubject) -> None:
 )
 def _kept_children_bounded(s: EngineToolProviderSubject) -> None:
     if s.make_keeping is None or s.kept is None or s.live is None or s.close is None or not s.keep_calls:
-        raise NotChecked("the subject gives no plugin that keeps children")
+        raise AssertionError("the subject gives no plugin that keeps children")
     p = s.make_keeping()
 
     async def scenario() -> None:
@@ -377,6 +414,9 @@ class StubContext:
         self.hang = hang
         self.materialized = SimpleNamespace(instances={})
 
+    def observability_of(self, agent_id: str) -> Any:
+        return None
+
     def spawn_instance(self, manifest: dict, *, template_id: str, manifest_dir: Any = None, **kw: Any) -> str:
         self.n += 1
         child = f"p-{template_id}-{self.n}"
@@ -394,18 +434,25 @@ class StubContext:
 
 
 class _Comm:
+    """A stub peer link: ``pending`` is the number of sends that have begun and not ended (an abandoned one stays)."""
+
     def __init__(self, fail: bool = False, hang: bool = False) -> None:
         self.fail = fail
         self.hang = hang
         self.sent: list[str] = []
+        self.pending = 0
 
     async def asend(self, agent_id: str, task: str, **kw: Any) -> str:
         self.sent.append(agent_id)
-        if self.hang:
-            await asyncio.sleep(HANG_SECONDS)
-        if self.fail:
-            raise RuntimeError("the peer failed")
-        return f"got:{agent_id}:{task}"
+        self.pending += 1
+        try:
+            if self.hang:
+                await asyncio.sleep(HANG_SECONDS)
+            if self.fail:
+                raise RuntimeError("the peer failed")
+            return f"got:{agent_id}:{task}"
+        finally:
+            self.pending -= 1
 
     def send(self, agent_id: str, task: str, **kw: Any) -> str:
         self.sent.append(agent_id)
@@ -467,8 +514,13 @@ def _spawner(fail: bool = False, hang: bool = False, **limits: Any) -> Any:
     from mas.library.standard.plugins.engine_tools.subagent_spawner import SubagentSpawner
 
     template = SimpleNamespace(manifest={}, path=Path("/tmp/kit/t.yaml"), description="a template")
+    from mas.runtime.boundary.engine_tools import gated_engine_tool_context
+
     return SubagentSpawner(
-        parent_agent_id="p", session_id="s", templates={"t": template}, context=_facade(fail, hang, **limits)
+        parent_agent_id="p",
+        session_id="s",
+        templates={"t": template},
+        context=gated_engine_tool_context(SubagentSpawner, _facade(fail, hang, **limits)),
     )
 
 
@@ -490,13 +542,14 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> EngineToolProvider
             ],
             reached=lambda p: len(p._comm.sent),
             make_hanging=lambda: _delegation(hang=True),
+            live=lambda p: p._comm.pending,  # the sends in flight: a call that ends leaves none going
         )
     if plugin_name == "spawn_subagent":
         return EngineToolProviderSubject(
             _spawner,
             plugin_name,
             [("create_subagent", {"task": "do it", "template": "t"})],
-            live=lambda p: len(p.context.materialized.instances),
+            live=lambda p: len(p.context._inner.materialized.instances),
             make_failing=lambda: _spawner(True),
             outside=[
                 ("create_subagent", {"task": "do it", "template": "nope"}),
@@ -505,12 +558,12 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> EngineToolProvider
                 ("create_subagent", {"task": "do it", "template": ["t"]}),
                 ("create_subagent", {"task": "do it"}),
             ],
-            reached=lambda p: p.context.ledger.spawn_count("s"),
+            reached=lambda p: p.context._inner.ledger.spawn_count("s"),
             make_hanging=lambda: _spawner(hang=True),
             make_budgeted=lambda spawns, depth, parent_depth: _spawner(
                 spawns=spawns, depth=depth, parent_depth=parent_depth
             ),
-            started=lambda p: p.context.ledger.spawn_count("s"),
+            started=lambda p: p.context._inner.ledger.spawn_count("s"),
             make_keeping=_spawner,
             keep_calls=[
                 ("create_subagent", {"task": "a", "template": "t", "keep": True}),
@@ -523,15 +576,20 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> EngineToolProvider
         )
 
     def unknown() -> Any:
-        raise NotChecked(f"{plugin_name} is not built by the kit: it has no stub context")
+        raise AssertionError(f"{plugin_name} is not built by the kit: it has no stub context")
 
     return EngineToolProviderSubject(unknown, plugin_name)
+
+
+def declared(subject: EngineToolProviderSubject) -> set[str]:
+    """The optional features the plugin class declares: the ``children`` APIs (``USES``)."""
+    return {"starts_children"} if subject.starts_children() else set()
 
 
 def run_invariants(
     subject: EngineToolProviderSubject, only: list[str] | None = None
 ) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("engine_tool_provider", declared(subject)))
 
 
 class EngineToolProviderConformance:
@@ -574,9 +632,10 @@ class EngineToolProviderConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        subject = self._subject()
+        if why := Applies("engine_tool_provider", declared(subject)).outside(inv_id):
+            pytest.skip(why)
         try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
+            fn(subject)
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

@@ -1,0 +1,14 @@
+features:
+  own_place: "a place of its own for the body (isolates is False: it runs the body where it stands)"
+  confines_writes: "that it confines writes (confines_writes)"
+  confines_network: "that it confines the network (confines_network)"
+  confines_processes: "that it confines signals to other processes (confines_processes)"
+  confines_reads: "that it confines reads, with the paths it denies (confines_reads, denied_reads)"
+  limits: "a limit on the time or the memory of a body (limits)"
+requires:
+  XS-05: own_place
+  XS-10: confines_writes
+  XS-11: confines_network
+  XS-12: confines_processes
+  XS-13: limits
+  XS-14: confines_reads

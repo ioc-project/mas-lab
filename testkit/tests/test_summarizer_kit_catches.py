@@ -8,17 +8,30 @@ import json
 import random
 
 import pytest
+from kit_rows import OUTSIDE, one_row
+from mas.runtime.boundary.model_doors import summarizer_api
 from mas.testkit.contracts.summarizer import INVARIANTS, SummarizerConformance, SummarizerSubject, run_invariants
+
+
+class _Door:
+    """The ``model.call`` the host built, shaped as the engine call the mutants below read."""
+
+    def __init__(self, api) -> None:
+        self.asummarize_messages = api.model.call
 
 
 class Good:
     """Reads the messages as text, asks the engine, and answers its text or nothing."""
 
+    USES = frozenset({"model.call"})
+
     def __init__(self) -> None:
         self._engine = None
 
     def bind_engine(self, engine, **_):
-        self._engine = engine
+        # what the host gives it: only the summary call, never the engine
+        api = summarizer_api(type(self), engine)
+        self._engine = _Door(api) if api is not None else None
 
     @staticmethod
     def _view(messages):
@@ -155,9 +168,50 @@ class SharedState(Good):
         return await self._engine.asummarize_messages([{"role": "user", "content": self.last}])
 
 
+class StopsCallingTheModel(Good):
+    """Declares it asks a model and, after a regression, silently drops every history."""
+
+    async def summarize(self, messages):
+        return None
+
+
+class DropThatCallsTheModel(Good):
+    USES = frozenset()
+
+
+class DropWithoutAnEngine:
+    USES = frozenset()
+
+    def summarize(self, messages):
+        return None
+
+
+class SaysNothingAboutIt:
+    def summarize(self, messages):
+        return None
+
+
+class DeclaresAModelButTakesNone:
+    USES = frozenset({"model.call"})
+
+    def summarize(self, messages):
+        return None
+
+
+class DeclaresABudgetAndNoModelCall:
+    """A drop that takes a max_input_tokens option: it declares an input budget with nothing to apply it to."""
+
+    USES = frozenset()
+
+    def __init__(self, max_input_tokens=None):
+        self.max_input_tokens = max_input_tokens
+
+    def summarize(self, messages):
+        return None
+
+
 def verdict(cls: type, inv_id: str) -> str:
-    (row,) = run_invariants(SummarizerSubject(cls, cls.__name__), [inv_id])
-    return row[2]
+    return one_row(run_invariants(SummarizerSubject(cls, cls.__name__), [inv_id]))[2]
 
 
 from mas.library.standard.plugins.context.summarizer import LlmSummarizer  # noqa: E402
@@ -248,12 +302,36 @@ MUTANTS = [
     (StaysBroken, "SM-10"),
     (BareInstruction, "SM-11"),
     (ClipsTheSummary, "SM-11"),
+    (DropThatCallsTheModel, "SM-01"),
+    (SaysNothingAboutIt, "SM-01"),
+    (DeclaresABudgetAndNoModelCall, "SM-12"),
 ]
+
+# a summarizer that declares a model call and stops making it fails every check of that call, it is not excused
+NO_MODEL_CALL = ["SM-05", "SM-06", "SM-07", "SM-08", "SM-10", "SM-11"]
+
+
+@pytest.mark.parametrize("cls", [StopsCallingTheModel, DeclaresAModelButTakesNone])
+@pytest.mark.parametrize("inv_id", NO_MODEL_CALL)
+def test_a_summarizer_that_declares_a_model_and_makes_no_call_is_caught(cls: type, inv_id: str) -> None:
+    assert verdict(cls, inv_id) in ("fail", "error")
+
+
+def test_a_declared_drop_has_no_row_for_the_model_call_checks() -> None:
+    rows = {r[0]: r[2] for r in run_invariants(SummarizerSubject(DropWithoutAnEngine, "drop"))}
+    assert rows == {i: "ok" for i in ("SM-01", "SM-02", "SM-03", "SM-04", "SM-09", "SM-13")}
+    assert {i: verdict(DropWithoutAnEngine, i) for i in NO_MODEL_CALL + ["SM-12"]} == dict.fromkeys(
+        NO_MODEL_CALL + ["SM-12"], OUTSIDE
+    )
+
+
+def test_a_summarizer_that_does_not_say_whether_it_calls_a_model_fails() -> None:
+    assert verdict(SaysNothingAboutIt, "SM-01") == "fail"
 
 
 def test_good_is_correct() -> None:
     got = {i: verdict(Good, i) for i in INVARIANTS}
-    assert got.pop("SM-12") == "skip"  # Good takes no token budget: nothing to check
+    assert got.pop("SM-12") == OUTSIDE  # Good declares no max_input_tokens option: no such invariant
     assert got == dict.fromkeys(got, "ok")
     assert verdict(LlmSummarizer, "SM-12") == "ok"
 
@@ -265,7 +343,8 @@ def test_mutant_is_caught(cls: type, inv_id: str) -> None:
 
 
 def test_every_invariant_has_a_mutant() -> None:
-    assert {i for _, i in MUTANTS} == set(INVARIANTS)
+    # SM-13 (the model only through the host's API) is mutation-tested in test_api_gate_model_tools_steer_catches.py
+    assert {i for _, i in MUTANTS} | {"SM-13"} == set(INVARIANTS)
 
 
 class TestGoodConformance(SummarizerConformance):

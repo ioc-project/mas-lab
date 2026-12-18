@@ -168,6 +168,7 @@ class ActivatedSkillsContextPlugin(ContextContract, Stateful):
     """Emits activated skill bodies as pinned SYSTEM_SKILLS ContextParts."""
 
     plugin_id = "skills-activated"
+    USES = frozenset({"state.save", "state.restore"})  # the pinned skills join a checkpoint
 
     def __init__(self) -> None:
         super().__init__()

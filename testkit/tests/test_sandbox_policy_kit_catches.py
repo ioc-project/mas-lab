@@ -159,9 +159,9 @@ def test_a_format_that_reads_the_wrong_options_fails_sp_01() -> None:
     assert verdict(Wrong, "SB-01") in ("fail", "error")
 
 
-def test_a_format_the_kit_has_no_sample_for_is_not_checked() -> None:
+def test_a_format_the_kit_has_no_sample_for_fails_never_skips() -> None:
     (row,) = run_invariants(SandboxPolicySubject(Good, "unknown_format"), ["SB-01"])
-    assert row[2] == "skip"
+    assert row[2] in ("fail", "error")  # a check that cannot run is a failure, not a skip
 
 
 class TestGoodConformance(SandboxPolicyConformance):

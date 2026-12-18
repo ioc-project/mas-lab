@@ -43,7 +43,8 @@ contract protects, the machine it is (`mealy`, `state`, `function`, `wrap`), the
 **properties**. A property is a sentence ("a restored plugin continues as the one it came from") tied to the kit
 invariants that check it, or, when nothing checks it yet, to a `gap` that says why. `verify` reads a plugin's
 certificate against it and gives each property one state: `guaranteed`, `violated`, `not_checked` (the invariant could
-not run, with the reason) or `gap`. Spec-level properties (every need a plugin states is met, one design pattern) are
+not run, with the reason), `not_applicable` (the plugin's certificate holds none of its invariants: it has no timer, no
+ceiling, no identity) or `gap`. Spec-level properties (every need a plugin states is met, one design pattern) are
 listed the same way. Plugin categories the kit has no kit for are in an `uncovered` ledger with the reason, so the
 distance to full coverage is a list, and a test fails if an invariant is in no property or a category is in neither
 place.
@@ -71,12 +72,13 @@ certificates carry them (a certificate holds counts of its kind's properties by 
 
 ## Rating
 
-`mas-ctl verify -v`, its JSON (`rating` on each plugin and on each agent) and the `grade column of
-`mas-ctl plugin certificates` give a reliability rating computed in `mas.testkit.rating`.
+`mas-ctl verify -v` and its JSON (`rating` on each plugin and on each agent) give a reliability rating computed in
+`mas.testkit.rating`. It rates a spec; a plugin on its own is compliant or it is not (see the certificates below).
 
 - Weights: high 5, medium 3, low 1.
 - **score** = weight of the guaranteed properties over the weight of every property that applies (a gap of kind
-  `not_applicable` is left out). A `violated`, `not_checked` or `gap` property is never passed.
+  `not_applicable` is left out, and so is a property none of whose invariants is in the plugin's contract). A
+  `violated`, `not_checked` or `gap` property is never passed.
 - **coverage** = weight of the properties that were checked (guaranteed or violated) over the same total. It is kept
   apart so a plugin with few checks is seen as such; `checked_score` is the guaranteed share among the checked ones.
 - **grade**: A at 90 or more, B at 75, C at 60, D at 40, E below. A violated `high` property caps the grade at D,
@@ -86,7 +88,7 @@ certificates carry them (a certificate holds counts of its kind's properties by 
 - A spec is rated by its weakest link: per class, the lowest class score among the plugins that carry the class, and the
   plugins under 90 that drag it down; the spec grade is the worst plugin grade.
 
-Default `verify` output stays short: one rating line for a plugin only when its grade is below B.
+Default `verify` output stays short: the rating of the spec, and the plugins that drag it down.
 
 What the rating says: how much of what the catalogue promises, weighted by the cost of breaking it, the checks of the
 plugin hold. What it does not say: it measures the checks that exist, not absolute reliability. A property nobody wrote
@@ -254,6 +256,13 @@ for a kind whose process raised, died or ran over its time limit (that kind is n
 keeps the certificates; a release ships them in the `mas-ctl` package (`mas/ctl/certificates/`), where `verify` and
 `mas-ctl plugin certificates` read them next to the ones kept locally. A shipped certificate is trusted like a local one:
 only while the plugin source, the kernel code it exercises, the kit's checks and the params still hash to what it holds.
+
+A plugin is compliant or it is not: there is no grade for a plugin. Its certificate holds only the invariants of its
+contract, the ones every plugin of its kind must hold plus those of the optional features it declares (a plugin that
+arms no timer has no timer invariant). `certify-all` fails on a violated invariant, on an invariant of the contract
+that did not run (the kit could not build what it needs), and on a plugin the kit cannot build. The run writes a job
+summary (`task certify-all REPORT=file` keeps the JSON it is made from) that lists them; `JOBS=n` certifies n kinds at
+once. Grades are for a spec: `mas-ctl verify` on an agent or MAS.
 
 ### The testkit's own tests
 

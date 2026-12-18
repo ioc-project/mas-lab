@@ -99,6 +99,12 @@ class StackAgentComm(LinkIdentity):
         return merge_capabilities(*sets) if sets else None
 
     @property
+    def IN_PROCESS(self) -> bool:  # noqa: N802  (a declared flag, read like the class attribute of a link)
+        """Whether the bottom link carries the message inside this process: a stack adds no wire of its own."""
+        bottom = self._layers[0]
+        return getattr(bottom.link if isinstance(bottom, LinkLayer) else bottom, "IN_PROCESS", False) is True
+
+    @property
     def _layers(self) -> tuple[Layer, ...]:
         return self._stack.layers
 
@@ -126,6 +132,10 @@ class StackAgentComm(LinkIdentity):
 
     def capabilities(self) -> dict[str, bool]:
         return self._stack.capabilities()
+
+    def uses(self) -> frozenset[str]:
+        """The ``delegation`` APIs of the bottom link: a layer adds no way to carry what the link does not."""
+        return self._layers[0].uses()
 
     def honoured_send_intents(self) -> frozenset[str]:
         """The bottom link's intents, narrowed by every layer above it that declares some."""

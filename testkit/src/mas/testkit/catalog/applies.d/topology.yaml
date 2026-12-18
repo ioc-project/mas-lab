@@ -1,0 +1,6 @@
+features:
+  claims: "any property of its shape (its guarantees attribute is empty)"
+  linear: "that its shape is a line (its guarantees do not list linear)"
+requires:
+  TO-07: claims
+  TO-10: linear

@@ -1,0 +1,11 @@
+features:
+  sender: "that it carries the sender (a link that sets CARRIES_SENDER = False declares it does not)"
+  headers: "that it carries headers (a link that sets CARRIES_HEADERS = False declares it does not)"
+  group: "the group capability"
+  remote: "a peer on another process or host (a link that sets IN_PROCESS = True declares it has none)"
+requires:
+  AC-04: sender
+  AC-07: headers
+  AC-14: group
+  AC-16: remote
+  AC-17: remote

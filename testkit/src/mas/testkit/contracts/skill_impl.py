@@ -32,7 +32,7 @@ from typing import Any
 
 import pytest
 from mas.testkit.contracts import skill_world as w
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -343,24 +343,37 @@ def _output_bounded(s: SkillImplSubject) -> None:
             assert size <= limit, f"a script that printed 16 MiB on {stream} had {size} characters in the answer"
 
 
+def _reads_end_of_input(p: Any, root: Path) -> None:
+    (root / "skills" / "alpha-skill" / "scripts" / "readin.py").write_text(
+        "import sys\ndata = sys.stdin.read()\nprint('stdin=' + data)\n", encoding="utf-8"
+    )
+    p.discover(root)
+    empty = _run(p, "readin.py", timeout=10)
+    assert empty["ok"] is True and empty["stdout"].strip() == "stdin=", (
+        f"a script that reads stdin with none given answered {empty['exit_code']}: {empty['stdout'][:30]!r} "
+        f"{empty['stderr'][:60]!r}"
+    )
+
+
 @invariant("KI-16", "A script reads an end of input when given none, and the text it is given when stdin is taken.")
 def _stdin(s: SkillImplSubject) -> None:
     w.host_environment()
     with w.world() as root:
-        (root / "skills" / "alpha-skill" / "scripts" / "readin.py").write_text(
-            "import sys\ndata = sys.stdin.read()\nprint('stdin=' + data)\n", encoding="utf-8"
-        )
         p = s.plugin(root)
-        p.discover(root)
-        empty = _run(p, "readin.py", timeout=10)
-        assert empty["ok"] is True and "stdin=" in empty["stdout"], (
-            f"a script that reads stdin with none given answered {empty['exit_code']}: {empty['stderr'][:60]!r}"
+        _reads_end_of_input(p, root)
+        assert "stdin" in inspect.signature(p.run_script).parameters, (
+            "it declares a stdin parameter (run_script takes one) and the signature of its own run_script has none"
         )
-        if "stdin" not in inspect.signature(p.run_script).parameters:
-            raise NotChecked("this plugin takes no stdin")
         for text in ("hello", "two\nlines", "ünï-\u2603"):
             got = p.run_script("alpha-skill", "readin.py", [], 10, None, text)
             assert f"stdin={text}" in got["stdout"], f"the text {text!r} given as stdin did not reach the script"
+
+
+@invariant("KI-17", "A script that reads stdin reads an end of input when none is given, whatever the plugin takes.")
+def _end_of_input(s: SkillImplSubject) -> None:
+    w.host_environment()
+    with w.world() as root:
+        _reads_end_of_input(s.plugin(root), root)
 
 
 def subject_for(cls: type, plugin_name: str, params: dict) -> SkillImplSubject:
@@ -368,8 +381,15 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> SkillImplSubject:
     return SkillImplSubject(lambda root: cls(**{**params, "base_dir": root}), plugin_name)
 
 
+def declared(subject: SkillImplSubject) -> set[str]:
+    """The optional features the plugin class declares: a ``stdin`` parameter on its ``run_script``."""
+    with w.world() as root:
+        cls = type(subject.plugin(root))
+    return {"stdin"} if "stdin" in inspect.signature(cls.run_script).parameters else set()
+
+
 def run_invariants(subject: SkillImplSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("skill_impl", declared(subject)))
 
 
 class SkillImplConformance:
@@ -388,9 +408,10 @@ class SkillImplConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        subject = self._subject()
+        if why := Applies("skill_impl", declared(subject)).outside(inv_id):
+            pytest.skip(why)
         try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
+            fn(subject)
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

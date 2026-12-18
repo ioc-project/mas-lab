@@ -20,6 +20,8 @@ from mas.testkit.mocks.scripted import IDENTITY_ID, MockScripted
 
 
 class _Store:
+    USES = frozenset({"state.save", "state.restore"})
+
     def __init__(self) -> None:
         self.payload: dict | None = None
 

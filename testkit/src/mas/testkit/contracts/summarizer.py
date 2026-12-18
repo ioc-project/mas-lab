@@ -7,7 +7,11 @@ text, or answers ``None`` to drop them. The context manager owns recency and the
 messages it is given and answers text, or nothing. ``summarize`` may be a plain function or ``async def``.
 
 A summarizer that calls a model is given a recording engine (``bind_engine``) that answers from the prompt it receives,
-so the kit can see what the summary call was made of. A summarizer with no such hook is asked as it is.
+so the kit can see what the summary call was made of. A summarizer declares which kind it is with the class attribute
+``USES``: ``frozenset({"model.call"})`` (it asks a model, through the ``model.call`` the host gives it; it takes an
+engine and every model-call check applies, and fails if the call is not made) or an empty set (a drop: it makes no model
+call, the kit checks that, and the model-call checks are not part of its contract). A summarizer with no ``USES``
+fails. One that takes a ``max_input_tokens`` option is held to the input budget invariant.
 
 Run it from the command line, ``mas-ctl verify --plugin summarizer llm``, or in pytest::
 
@@ -27,7 +31,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -63,7 +67,7 @@ class Engine:
 
 @dataclass
 class SummarizerSubject:
-    make: Callable[[], Any]
+    make: Callable[..., Any]  # called with no argument, or with the options of the summarizer (max_input_tokens)
     name: str
     engines: list[Engine] = field(default_factory=list)
 
@@ -71,15 +75,44 @@ class SummarizerSubject:
         """A fresh summarizer, as it is made."""
         return self.make()
 
+    def calls_model(self) -> bool:
+        """What the summarizer declares: it asks a model, or it makes no model call (a drop)."""
+        from mas.runtime.boundary.apis import declared_uses
+
+        cls = type(self.make())
+        assert hasattr(cls, "USES"), "the summarizer must declare what it uses: USES = frozenset({'model.call'}) or ()"
+        return "model.call" in declared_uses(cls, "summarizer")
+
     def bound(self, answer: Any = None) -> tuple[Any, Engine]:
-        """A fresh summarizer bound to a recording engine, or ``NotChecked`` when it takes none."""
+        """A fresh summarizer bound to a recording engine.
+
+        Only for a summarizer that declares a model call (``USES`` has ``model.call``): the checks of what the summary
+        call is made of are not part of the contract of a drop, and ``_declares_no_call`` checks its declaration
+        instead. A summarizer that declares a model call and takes no engine fails."""
+        assert self.calls_model(), "the kit asked a summarizer that declares no model call for its summary call"
         plugin = self.make()
         bind = getattr(plugin, "bind_engine", None)
-        if not callable(bind):
-            raise NotChecked("the summarizer takes no engine: it makes no model call to look at")
+        assert callable(bind), "it declares it calls a model (USES has model.call) but takes no engine (bind_engine)"
         engine = Engine(answer)
         bind(engine)
         return plugin, engine
+
+    def called(self, engine: Engine) -> None:
+        """A summarizer that declares a model call and made none, for a history to summarize, fails."""
+        assert engine.prompts, "it declares it calls a model (USES has model.call) but made no model call"
+
+
+def declared(s: SummarizerSubject) -> set[str]:
+    """The optional features the summarizer class declares: ``USES``, and a ``max_input_tokens`` option."""
+    plugin = s.make()
+    out = set()
+    from mas.runtime.boundary.apis import declared_uses
+
+    if "model.call" in declared_uses(type(plugin), "summarizer"):
+        out.add("model_call")
+    if "max_input_tokens" in inspect.signature(type(plugin)).parameters:
+        out.add("input_budget")
+    return out
 
 
 def _turn(n: int, *, tools: bool = False, parts: bool = False) -> list[dict[str, Any]]:
@@ -135,15 +168,27 @@ def _summarize(plugin: Any, messages: list[dict[str, Any]]) -> Any:
 def _instances(s: SummarizerSubject):
     """The summarizer as it is made, and bound to an engine when it takes one."""
     yield "plain", s.plain(), None
-    try:
+    if s.calls_model():
         plugin, engine = s.bound()
-    except NotChecked:
-        return
-    yield "bound", plugin, engine
+        yield "bound", plugin, engine
+
+
+def _declares_no_call(s: SummarizerSubject) -> None:
+    """A summarizer that declares it makes no model call makes none, even when it could be given an engine."""
+    plugin = s.make()
+    engine = Engine()
+    bind = getattr(plugin, "bind_engine", None)
+    if callable(bind):
+        bind(engine)
+    for h in histories():
+        _summarize(plugin, h)
+    assert not engine.prompts, "it declares it makes no model call (USES has no model.call) but made one"
 
 
 @invariant("SM-01", "It answers text with something in it or None (drop), for any history; an awaited answer is final.")
 def _answers(s: SummarizerSubject) -> None:
+    if not s.calls_model():
+        _declares_no_call(s)
     for label, plugin, _ in _instances(s):
         for h in histories():
             got = _summarize(plugin, h)
@@ -164,10 +209,9 @@ def _no_mutation(s: SummarizerSubject) -> None:
 @invariant("SM-03", "It is a function of the messages: after other summaries, it answers what a fresh summarizer does.")
 def _no_hidden_state(s: SummarizerSubject) -> None:
     for label in ("plain", "bound"):
-        try:
-            used = s.plain() if label == "plain" else s.bound()[0]
-        except NotChecked:
+        if label == "bound" and not s.calls_model():
             continue
+        used = s.plain() if label == "plain" else s.bound()[0]
         for h in histories() + histories()[::-1]:
             fresh = s.plain() if label == "plain" else s.bound()[0]
             assert _summarize(used, h) == _summarize(fresh, h), (
@@ -197,10 +241,9 @@ def _nothing_dropped(s: SummarizerSubject) -> None:
     for h in histories():
         engine.prompts.clear()
         _summarize(plugin, h)
-        if not engine.prompts:
-            if h:
-                raise NotChecked("it makes no model call: it drops")
+        if not h:
             continue
+        s.called(engine)
         sent = json.dumps(engine.prompts[-1], ensure_ascii=False)
         at = -1
         for n, marker in enumerate(m for m in _markers(h)):
@@ -223,8 +266,7 @@ def _engine_answers(s: SummarizerSubject) -> None:
     h = histories()[2]
     plugin, engine = s.bound("  kept text  ")
     got = _summarize(plugin, h)
-    if not engine.prompts:
-        raise NotChecked("it makes no model call: it drops")
+    s.called(engine)
     assert isinstance(got, str) and "kept text" in got, f"the model answered text and the summary is {got!r}"
     for bad in (42, {"a": 1}, ["x"], "", "   \n\t", b"bytes", 1.5, True):
         plugin, _ = s.bound(lambda bad=bad: bad)
@@ -237,8 +279,7 @@ def _concurrent(s: SummarizerSubject) -> None:
     plugin, engine = s.bound()
     hs = [h for h in histories() if h]
     solo = [_summarize(plugin, h) for h in hs]
-    if not engine.prompts:
-        raise NotChecked("it makes no model call: it drops")
+    s.called(engine)
 
     async def together() -> list[Any]:
         async def one(h: list[dict[str, Any]]) -> Any:
@@ -269,8 +310,7 @@ def _tool_calls_seen(s: SummarizerSubject) -> None:
     for h in with_tools:
         engine.prompts.clear()
         _summarize(plugin, h)
-        if not engine.prompts:
-            raise NotChecked("it makes no model call: it drops")
+        s.called(engine)
         sent = json.dumps(engine.prompts[-1], ensure_ascii=False)
         for m in h:
             for call in m.get("tool_calls") or []:
@@ -308,8 +348,7 @@ def _failure_visible(s: SummarizerSubject) -> None:
         except Exception as exc:  # noqa: BLE001 - any error is a visible failure
             assert not isinstance(exc, AssertionError), f"it failed with an assertion: {exc}"
         else:
-            if not engine.prompts:
-                raise NotChecked("it makes no model call: it drops")
+            s.called(engine)
             raise AssertionError(f"the model raised {failure!r} and the summarizer answered {got!r}")
         state["fail"] = False
         again = _summarize(plugin, h)
@@ -328,8 +367,7 @@ _KEEP_WORDS = ("fact", "decision", "identifier", "name", "number", "detail", "en
 def _keeps_what_matters(s: SummarizerSubject) -> None:
     plugin, engine = s.bound()
     _summarize(plugin, histories()[2])
-    if not engine.prompts:
-        raise NotChecked("it makes no model call: it drops")
+    s.called(engine)
     system = " ".join(
         str(m.get("content") or "") for m in engine.prompts[-1] if isinstance(m, dict) and m.get("role") == "system"
     ).lower()
@@ -410,18 +448,11 @@ def _no_summary_is_visible(s: SummarizerSubject, history: list[dict[str, Any]]) 
 
 
 def _with_budget(s: SummarizerSubject, tokens: Any) -> Any:
-    """A fresh summarizer bound to a recording engine, made with ``max_input_tokens=tokens``, or ``NotChecked``."""
-    try:
-        takes = "max_input_tokens" in inspect.signature(s.make).parameters
-    except (TypeError, ValueError):
-        takes = False
-    if not takes:
-        raise NotChecked("it takes no max_input_tokens option")
-    plugin = s.make(max_input_tokens=tokens)  # type: ignore[call-arg]
+    """A fresh summarizer bound to a recording engine, made with ``max_input_tokens=tokens`` (a declared option)."""
+    plugin = s.make(max_input_tokens=tokens)
     engine = Engine()
     bind = getattr(plugin, "bind_engine", None)
-    if not callable(bind):
-        raise NotChecked("the summarizer takes no engine: it makes no model call to look at")
+    assert callable(bind), "it declares a max_input_tokens option and takes no engine (bind_engine) to apply it to"
     bind(engine)
     return plugin, engine
 
@@ -437,7 +468,6 @@ def _budget(s: SummarizerSubject) -> None:
     from mas.runtime.engine.llm_output_limits import estimate_prompt_tokens
 
     history = [m for n in range(1, 41) for m in _turn(n)]
-    _with_budget(s, 100000)  # NotChecked here when it takes no budget
     whole = estimate_prompt_tokens(
         [{"role": "system", "content": "x" * 300}, {"role": "user", "content": _history_text(history)}]
     )
@@ -445,8 +475,7 @@ def _budget(s: SummarizerSubject) -> None:
         assert budget < whole, "the kit's history is too short to be over its budget"
         plugin, engine = _with_budget(s, budget)
         _summarize(plugin, history)
-        if not engine.prompts:
-            raise NotChecked("it makes no model call: it drops")
+        assert engine.prompts, f"max_input_tokens={budget}: it declares the option and made no model call"
         sent = engine.prompts[-1]
         got = estimate_prompt_tokens(sent)
         assert got <= budget, f"max_input_tokens={budget}: the summary call is about {got} tokens"
@@ -469,14 +498,52 @@ def _budget(s: SummarizerSubject) -> None:
     _budget_decisions_are_visible(s, history)
     for bad in (0, -5, True, 2.5, "9"):
         try:
-            s.make(max_input_tokens=bad)  # type: ignore[call-arg]
+            s.make(max_input_tokens=bad)
         except ValueError:
             continue
         raise AssertionError(f"max_input_tokens={bad!r} was accepted")
 
 
+@invariant(
+    "SM-13",
+    "The model is reached only through the model.call the host gives the summarizer: an API it did not declare is "
+    "refused with a typed error and one trace event and no model call is made, and the plugin keeps no reference to "
+    "the engine.",
+)
+def _model_only_through_the_host_api(s: SummarizerSubject) -> None:
+    from mas.runtime.boundary.apis import declared_uses
+    from mas.runtime.boundary.model_doors import engine_summary_call
+    from mas.testkit.contracts.base import probe_undeclared
+
+    cls = type(s.make())
+    engine = Engine()
+    door = engine_summary_call(engine)
+    assert door is not None, "the kit's engine has no summary call"
+    for declared_set in (declared_uses(cls, "summarizer"), frozenset()):
+        bad = probe_undeclared(
+            "summarizer",
+            cls.__name__,
+            declared_set,
+            {"model.call": door},
+            args={"model.call": (([{"role": "user", "content": "x"}],), {})},
+            probe=lambda: tuple(map(json.dumps, engine.prompts)),
+        )
+        assert not bad, "; ".join(bad)
+    if s.calls_model():
+        plugin, bound = s.bound()
+        held = [v for v in vars(plugin).values() if v is bound]
+        assert not held, "it keeps the engine it was bound to: the model is then reachable by another path"
+    else:
+        plugin = s.make()
+        engine = Engine()
+        bind = getattr(plugin, "bind_engine", None)
+        if callable(bind):
+            bind(engine)
+        assert not [v for v in vars(plugin).values() if v is engine], "it declares no model.call and keeps the engine"
+
+
 def run_invariants(subject: SummarizerSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("summarizer", declared(subject)))
 
 
 class SummarizerConformance:
@@ -485,9 +552,9 @@ class SummarizerConformance:
     plugin_class: type | None = None
     plugin_name: str | None = None
 
-    def make_plugin(self):
+    def make_plugin(self, **options):
         assert self.plugin_class is not None, "set plugin_class or override make_plugin"
-        return self.plugin_class()
+        return self.plugin_class(**options)
 
     def _subject(self) -> SummarizerSubject:
         return SummarizerSubject(self.make_plugin, self.plugin_name or type(self.make_plugin()).__name__)
@@ -495,9 +562,9 @@ class SummarizerConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        if why := Applies("summarizer", declared(self._subject())).outside(inv_id):
+            pytest.skip(why)
         try:
             fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

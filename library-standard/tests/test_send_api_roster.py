@@ -86,6 +86,9 @@ class _Context:
         self.delivered: list[tuple[str, str, str]] = []
         self.materialized = SimpleNamespace(instances={})
 
+    def observability_of(self, agent_id):
+        return None
+
     def spawn_instance(self, manifest, *, template_id, manifest_dir=None, name=""):
         return f"p-{name}" if name else f"p.{template_id}.1"
 

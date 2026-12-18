@@ -117,6 +117,8 @@ class OtlpOtelCodec(Codec):
 
     artifact_kind: str = "otel_traces"
     store_type: str = "otlp"
+    READS = False  # a push to a collector: nothing to read back
+    OVER_SERVER = True
 
     def encode(self, artifact: Any, **opts: Any) -> None:
         import tempfile
@@ -176,6 +178,8 @@ class ClickHouseOtelCodec(Codec):
 
     artifact_kind: str = "otel_traces"
     store_type: str = "clickhouse"
+    WRITES = False  # a query of a database: nothing to write
+    OVER_SERVER = True
 
     def encode(self, artifact: Any, **_: Any) -> None:
         raise NotImplementedError(
@@ -248,6 +252,7 @@ class _FilesystemJsonlCodec(Codec):
     """
 
     store_type: str = "filesystem"
+    NAME_OPTION = "filename"  # one store, several files
     default_filename: str = ""
 
     def _open(self, path: Path) -> Any:

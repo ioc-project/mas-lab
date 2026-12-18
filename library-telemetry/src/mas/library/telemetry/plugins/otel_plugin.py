@@ -31,6 +31,8 @@ from mas.library.standard.lib.observability.plain import plain_data
 from mas.library.telemetry.conversion.layers import ExportLayers, parse_export_layers
 from mas.library.telemetry.conversion.session import OtelExport, check_otlp_headers, create_otel_export
 from mas.runtime import hostenv
+from mas.runtime.boundary.apis import Api
+from mas.runtime.boundary.host_doors import api_for
 from mas.runtime.boundary.obs.binding import ObservabilityBinding
 from mas.runtime.boundary.obs.observability_plugin import ObservabilityPlugin
 from mas.runtime.boundary.obs.transition import TransitionEvent
@@ -63,10 +65,13 @@ def create_otel_plugin(
     realtime: bool = False,
     extensions: bool | None = None,
     runtime_logs: bool = False,
+    apis: Api | None = None,
 ) -> OtelObservabilityPlugin:
     from mas.library.telemetry.conversion.topology import require_mas_name
 
     mas_name = require_mas_name(app_name, mas_id)
+    # what the OTLP exporters send with comes from the host's ``export.emit`` door: undeclared, it refuses
+    door = (apis if apis is not None else api_for("observability", OtelObservabilityPlugin, "otel")).export.emit
     export = create_otel_export(
         spans_path=spans_path,
         service_name=mas_name,
@@ -78,6 +83,7 @@ def create_otel_plugin(
         realtime=realtime,
         extensions=extensions,
         runtime_logs=runtime_logs,
+        session_for=door,
     )
     plugin = OtelObservabilityPlugin(
         converter=export.converter,
@@ -95,6 +101,7 @@ def create_otel_plugin(
 class OtelObservabilityPlugin(ObservabilityPlugin):
     plugin_id: str = "otel_observability@v1"
     implements = ["observability"]
+    USES = frozenset({"export.emit"})  # an OTLP collector, through otlp_endpoint
     converter: Any | None = None
     native_transform: NativeObservabilityTransform = field(default_factory=NativeObservabilityTransform)
     context: TransformContext = field(default_factory=TransformContext)
@@ -251,6 +258,7 @@ class OtelObservabilityPlugin(ObservabilityPlugin):
         *,
         base_dir: str | Path,
         agent_id: str,
+        apis: Api | None = None,
     ) -> "OtelObservabilityPlugin" | None:
         otel_cfg = plugin_cfg(binding.plugin_configs, OTEL_SINK_NAMES)
         base_path = Path(base_dir)
@@ -292,6 +300,7 @@ class OtelObservabilityPlugin(ObservabilityPlugin):
             realtime=realtime,
             extensions=None if ext_cfg is None else bool(ext_cfg),
             runtime_logs=binding.transport.any_aliases(),
+            apis=apis,
         )
 
 

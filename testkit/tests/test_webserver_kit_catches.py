@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 import uvicorn
+from kit_rows import one_row
 from library_ioa.plugins.webserver import UvicornHandle, UvicornWebServer
 from mas.testkit.contracts.webserver import INVARIANTS, WebserverConformance, WebserverSubject, run_invariants
 
@@ -193,7 +194,7 @@ def _detail(inv_id: str) -> str:
 
 @functools.cache
 def _verdict(plugin: type, inv_id: str) -> str:
-    (row,) = run_invariants(WebserverSubject(plugin, plugin.__name__), [inv_id])
+    row = one_row(run_invariants(WebserverSubject(plugin, plugin.__name__), [inv_id]))
     if plugin is Good and row[2] != "ok":
         DETAILS[inv_id] = row[3]
     return row[2]
@@ -276,6 +277,17 @@ def test_mutant_is_caught(cls: type, inv_id: str) -> None:
     others = verdicts(cls, [i for i in INVARIANTS if i != inv_id])
     red = {i for i, v in others.items() if v in ("fail", "error")}
     assert red <= COLLATERAL.get(cls, set()), f"the mutant turns {sorted(red)} red too"
+
+
+class NoBlocking(Good):
+    """Has no serve_blocking, which the contract asks of every webserver."""
+
+    serve_blocking = None  # type: ignore[assignment]
+
+
+def test_a_webserver_without_serve_blocking_fails_it_is_not_left_out() -> None:
+    row = one_row(run_invariants(WebserverSubject(NoBlocking, "no-blocking"), ["WS-10"]))
+    assert row[2] == "fail", row
 
 
 def test_every_invariant_has_a_mutant() -> None:

@@ -1,0 +1,4 @@
+features:
+  delegates: "that it offers a tool whose send is a delegation (delegates = True): one whose caller waits for the answer"
+requires:
+  SN-11: delegates

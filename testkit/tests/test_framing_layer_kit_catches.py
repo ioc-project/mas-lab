@@ -251,11 +251,11 @@ def test_every_invariant_has_a_mutant() -> None:
     assert {i for _, i in MUTANTS} == set(INVARIANTS)
 
 
-def test_a_layer_that_needs_parameters_and_lists_no_example_is_not_checked() -> None:
+def test_a_layer_that_needs_parameters_and_lists_no_example_fails() -> None:
     class Needs(Good):
         PARAMS_SCHEMA = {k: v for k, v in SCHEMA.items() if k != "examples"} | {"required": ["mark"]}
 
-    assert verdict(Needs, "FL-03") == "skip"
+    assert verdict(Needs, "FL-03") == "fail"
 
 
 class TestGoodConformance(FramingLayerConformance):

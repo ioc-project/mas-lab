@@ -1,0 +1,9 @@
+features:
+  state_map: "a state map (a Stateful plugin: its state joins a checkpoint)"
+  store_path: "a store path (a db_path setting: agents can share one file)"
+requires:
+  ME-11: state_map
+  ME-12: state_map
+  ME-13: store_path
+  ME-16: store_path
+  ME-17: state_map

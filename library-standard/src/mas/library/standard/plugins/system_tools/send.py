@@ -12,9 +12,10 @@ from __future__ import annotations
 import inspect
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, ClassVar, NamedTuple, Protocol
 from weakref import WeakKeyDictionary
 
+from mas.library.standard.lib.comm.delegation_api import WAITING_INTENTS, link_uses, send_api_uses
 from mas.library.standard.lib.comm.group_send import GroupSend
 from mas.library.standard.lib.comm.headers import merge_headers
 from mas.library.standard.lib.comm.payload import intents_honoured_by, services_honoured_by
@@ -45,6 +46,7 @@ from mas.runtime.boundary.agentcomm.protocol import (
     inbound_send,
 )
 from mas.runtime.boundary.agentcomm.routing import AgentCommRoute
+from mas.runtime.boundary.apis import Api, ApiNotDeclared, build_api
 from mas.runtime.boundary.delegation.policy import (
     SEND_INTENTS,
     SEND_TOOL_NAME,
@@ -66,6 +68,22 @@ from mas.runtime.system_plugins import CallContext, InstanceSystemPlugin, Sessio
 
 _Prepare = tuple[AgentCommContract, str, str, str]
 _SEND_OPTIONAL = frozenset({"correlation_id", "caller_call_id", "context_id", "headers", "context"})
+
+
+def _same(value: Any) -> Any:
+    """A door that only lets a value through: the gate is the declaration, the value is the host's."""
+    return value
+
+
+class _LinkDoor(NamedTuple):
+    """The delegation API handed to one link, and the sender it hands the link (none when it did not declare it)."""
+
+    api: Api
+    sender: Callable[[str], str]
+
+
+def _no_sender(_sender: str) -> str:
+    return ""
 
 
 class SendToolContext(Protocol):
@@ -159,6 +177,9 @@ def _accepted_kwargs(fn: Any) -> frozenset[str]:
 class SendTool:
     """Execute ``delegate_to_*``. ``send`` is not advertised to the model."""
 
+    # It hands work to peers that already exist and starts no child of its own: no spawn or depth ceiling to keep.
+    USES: ClassVar[frozenset[str]] = frozenset()
+
     def __init__(
         self,
         *,
@@ -179,6 +200,8 @@ class SendTool:
         self.answers: Callable[..., None] | None = None
         self._accepted: WeakKeyDictionary[Any, dict[str, frozenset[str]]] = WeakKeyDictionary()
         self._groups = GroupSend()
+        self._doors: dict[tuple[int, str], tuple[Any, Any]] = {}  # (id of a plugin, its kind) -> (it, its door)
+        self._patterns: tuple[SendApi, ...] | None = None
 
     def set_routes(self, routes: dict[str, AgentCommRoute]) -> None:
         self._routes = dict(routes)
@@ -309,7 +332,9 @@ class SendTool:
     def _pattern_api(self, tool_name: str) -> SendApi | None:
         """The call a design pattern or a turn end makes (``delegate_to_<id>``, ``send``, ``reply``), offered to the
         model or not."""
-        for api in (DelegateTo(), Send(), Reply()):
+        if self._patterns is None:
+            self._patterns = (DelegateTo(), Send(), Reply())
+        for api in self._patterns:
             if api.owns(tool_name):
                 return api
         return None
@@ -344,6 +369,44 @@ class SendTool:
             raise AgentCommError("send has no communication plugin")
         self._inspect(comm)
         return comm, "local-bus"
+
+    @staticmethod
+    def link_doors() -> dict[str, Callable[..., Any]]:
+        """The host's own function behind each delegation API of a link (what the kit checks the gate against)."""
+        doors: dict[str, Callable[..., Any]] = dict.fromkeys(
+            ("delegation.headers", "delegation.sender", "delegation.answer"), _same
+        )
+        doors["delegation.send"] = doors["delegation.send_wait"] = asend_via
+        return doors
+
+    def _link_door(self, link: Any) -> _LinkDoor:
+        """The delegation API of a link, built once from what it declared. Everything a link carries goes through it."""
+        held = self._doors.get((id(link), "agent_comm"))
+        if held is not None and held[0] is link:
+            return held[1]
+        uses = link_uses(link)
+        api = build_api("agent_comm", type(link).__name__, uses, self.link_doors())
+        door = _LinkDoor(api, api.delegation.sender if "delegation.sender" in uses else _no_sender)
+        self._doors[(id(link), "agent_comm")] = (link, door)
+        return door
+
+    def delegation_doors(self) -> dict[str, Callable[..., Any]]:
+        """The host's own function behind each delegation API of a send API (what the kit checks the gate against)."""
+        return {
+            "delegation.send": self.asend,
+            "delegation.send_wait": self.asend,
+            "delegation.answer": _same,
+            "delegation.group": _same,
+        }
+
+    def _send_door(self, plugin: SendApi) -> Api:
+        """The delegation API of a send API plugin, built once from what it declared."""
+        held = self._doors.get((id(plugin), "send_api"))
+        if held is not None and held[0] is plugin:
+            return held[1]
+        api = build_api("send_api", type(plugin).__name__, send_api_uses(plugin), self.delegation_doors())
+        self._doors[(id(plugin), "send_api")] = (plugin, api)
+        return api
 
     def _inspect(self, communication: Any) -> dict[str, frozenset[str]]:
         try:
@@ -438,9 +501,13 @@ class SendTool:
         context_id: str = "",
         headers: dict[str, str] | None = None,
         message_id: str = "",
+        via: Api | None = None,
         ctx: SendToolContext | None = None,
     ) -> str:
         """Send to a peer, or to a group name: the sender's communication pattern decides who receives it.
+
+        ``via`` is the delegation API of the send API plugin whose call this is (none for a send that is not a
+        plugin's): a send to a group needs the plugin to have declared ``delegation.group``.
 
         ``message_id`` fixes the id of the message, so a send repeated with it is dropped by the receiver."""
         target = str(target_agent_id or "").strip()
@@ -475,6 +542,11 @@ class SendTool:
         if target not in reachable_peers({"spec": spec}) and target not in live:
             members = self._groups.members(spec, target)
             if members is not None:
+                if via is not None:  # a plugin's call that fans out to a group: it must have declared that
+                    try:
+                        via.delegation.group(target)
+                    except ApiNotDeclared as exc:
+                        return f"[send] {exc}"
 
                 def send_one(member: str) -> Any:
                     return self.asend(
@@ -496,6 +568,12 @@ class SendTool:
         if isinstance(prepared, str):
             return prepared
         communication, protocol, payload, kind = prepared
+        link = self._link_door(communication)
+        try:  # what this message carries must be what the link declared it carries: refused, never left out
+            if headers:
+                headers = link.api.delegation.headers(headers)
+        except ApiNotDeclared as exc:
+            return f"[send] {exc}"
         method = "asend" if callable(getattr(communication, "asend", None)) else "send"
         extra = self._send_kwargs(
             communication,
@@ -507,11 +585,14 @@ class SendTool:
             intent=kind,
             service=service,
             mode=mode,
-            sender=view.agent_id,
+            sender=link.sender(view.agent_id),
             message_id=message_id,
         )
+        door = link.api.delegation.send_wait if kind in WAITING_INTENTS else link.api.delegation.send
         try:
-            result = await asend_via(communication, target_agent_id, payload, **extra)
+            result = await door(communication, target_agent_id, payload, **extra)
+        except ApiNotDeclared as exc:
+            return f"[send] {exc}"
         except Declined as exc:
             if isinstance(exc, PeerBusy):  # the text a busy peer always had
                 return f"[send] agent {target_agent_id!r} via {protocol} failed: {exc}"
@@ -550,6 +631,16 @@ class SendTool:
             caller_call_id=caller_call_id,
             context_id=context_id,
         )
+
+    def _owner(self, tool_name: str) -> SendApi:
+        """The send API plugin whose tool this is (an offered one, or the one a pattern's call stands for)."""
+        for api in self._send_api_for(None):
+            if api.owns(tool_name):
+                return api
+        pattern = self._pattern_api(tool_name)
+        if pattern is None:
+            raise UnknownSystemToolError(tool_name)
+        return pattern
 
     def _args_to_send(self, tool_name: str, arguments: dict[str, Any] | None) -> Call | str:
         """The send a tool call stands for. The model does not choose ``context_id``: the session's own ids are used."""
@@ -630,7 +721,10 @@ class SendTool:
                     tool_name, dict(arguments or {}), self._view(manifest, view.agent_id, view.peer_descriptions)
                 )
                 if answered is not None:
-                    return answered
+                    try:
+                        return self._send_door(api).delegation.answer(answered)
+                    except ApiNotDeclared as exc:  # it answered without sending, and did not declare that
+                        return f"[send] {exc}"
                 break
         parsed = self._args_to_send(tool_name, arguments)
         if isinstance(parsed, str):
@@ -648,17 +742,24 @@ class SendTool:
         marks = {**(headers or {}), **({END_HEADER: "1"} if parsed.ends else {})} or None
         sender = _SendCtx.of(ctx).agent_id
         message_id = current_turn_id(sender) if parsed.ends else ""
-        result = await self.asend(
-            parsed.target,
-            parsed.message,
-            intent=parsed.intent,
-            service=parsed.service,
-            correlation_id=correlation_id,
-            caller_call_id=caller_call_id,
-            headers=marks,
-            message_id=message_id,
-            ctx=ctx,
-        )
+        source = self._owner(tool_name)
+        api = self._send_door(source)  # the plugin's call is carried out only through what it declared
+        deliver = api.delegation.send_wait if parsed.intent in WAITING_INTENTS else api.delegation.send
+        try:
+            result = await deliver(
+                parsed.target,
+                parsed.message,
+                intent=parsed.intent,
+                service=parsed.service,
+                correlation_id=correlation_id,
+                caller_call_id=caller_call_id,
+                headers=marks,
+                message_id=message_id,
+                ctx=ctx,
+                via=api,  # a send that fans out to a group is gated at the fan-out
+            )
+        except ApiNotDeclared as exc:
+            return f"[send] {exc}"
         if not str(result).startswith("[send]"):  # the termination is the sender's: recorded whatever the transport
             note_end(sender, parsed.target, parsed.intent, message_id, marks)
         return result

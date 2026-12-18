@@ -50,6 +50,7 @@ class Subject:
     reply: str | None = (
         None  # what the simulated model answers when it is done (a pattern that reads JSON gives its own)
     )
+    first_reply: str | None = None  # what the model says with its first tool call of a turn (a pattern that plans)
     max_rounds: int | None = None  # the most model calls one turn may make, when the pattern declares a round bound
     now: list = field(default_factory=lambda: [1000.0])  # the injected clock: ``now[0]`` seconds, moved by the checks
 
@@ -93,6 +94,7 @@ class Engine(SimulatedEngine):
         self.asked_tool = False
         self.tools_run = 0
         self.reply = "answer"
+        self.first_reply = ""
 
     def reset_turn_state(self) -> None:
         self.asked_tool = False
@@ -146,7 +148,11 @@ class Engine(SimulatedEngine):
             if self.mode == "always_tool" or not self.asked_tool:
                 self.asked_tool = True
                 return EngineIoReturn(
-                    correlation_id=cid, response_kind="MODEL_TEXT", next_step="TOOL_CALL", tool_name="t"
+                    correlation_id=cid,
+                    response_kind="MODEL_TEXT",
+                    next_step="TOOL_CALL",
+                    tool_name="t",
+                    text=self.first_reply,
                 )
             return EngineIoReturn(correlation_id=cid, response_kind="MODEL_TEXT", next_step="STOP", text=self.reply)
         return EngineIoReturn(correlation_id=cid, response_kind="TOOL_RESULT", next_step="LLM_CALL", text="result")
@@ -253,6 +259,8 @@ def instance(subject: Subject, *, engine: Engine | None = None, **cfg) -> Runtim
     object.__setattr__(config, "agent_spec", subject.spec)
     if subject.reply is not None:
         inst.driver.engine.reply = subject.reply
+    if subject.first_reply is not None:
+        inst.driver.engine.first_reply = subject.first_reply
     inst.kernel.plugin = fresh_plugin(subject)
     if (validate := getattr(inst.kernel.plugin, "validate_params", None)) is not None:
         validate(inst.kernel.config)  # what the kernel does when it is configured

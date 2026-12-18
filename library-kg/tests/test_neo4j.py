@@ -716,33 +716,28 @@ class TestCypherIdentifiers:
 
 
 class TestNonScalarProperties:
-    def test_tuple_set_datetime_decimal_bytes_path_are_stored_not_raised(self):
+    def test_a_tuple_is_stored_as_a_list_and_what_is_not_json_is_refused(self):
         import datetime
         import decimal
         import pathlib
 
         from mas.library.kg.neo4j.push import _JSON_PREFIX, _neo4j_props
 
-        got = _neo4j_props(
-            {
-                "t": (1, 2),
-                "s": {"b", "a"},
-                "d": datetime.datetime(2026, 1, 2, 3, 4, 5),
-                "dec": decimal.Decimal("1.5"),
-                "by": b"hi",
-                "p": pathlib.PurePosixPath("/x/y"),
-                "nested": {"when": datetime.date(2026, 1, 2), "v": (1,)},
-            }
-        )
+        got = _neo4j_props({"t": (1, 2), "nested": {"v": (1,)}})
         assert json.loads(got["t"][len(_JSON_PREFIX) :]) == [1, 2]
-        assert json.loads(got["s"][len(_JSON_PREFIX) :]) == ["a", "b"]
-        assert (
-            got["d"] == "2026-01-02T03:04:05"
-            and got["dec"] == "1.5"
-            and got["by"] == "hi"
-            and got["p"] == "/x/y"
-        )
-        assert json.loads(got["nested"][len(_JSON_PREFIX) :]) == {"when": "2026-01-02", "v": [1]}
+        assert json.loads(got["nested"][len(_JSON_PREFIX) :]) == {"v": [1]}
+        for bad in (
+            {"b", "a"},
+            datetime.date(2026, 1, 2),
+            decimal.Decimal("1.5"),
+            b"hi",
+            pathlib.PurePosixPath("/x"),
+            object(),
+        ):
+            with pytest.raises(ValueError, match="cannot be stored"):
+                _neo4j_props({"k": bad})
+        with pytest.raises(ValueError, match="cannot be stored"):
+            _neo4j_props({"k": {"inner": {1, 2}}})
 
     def test_a_container_that_is_not_json_is_an_error_that_says_so(self):
         from mas.library.kg.neo4j.push import _neo4j_props
@@ -762,20 +757,10 @@ class TestNonScalarProperties:
         assert "`w`: " in stmt and "`n`: 3" in stmt
         assert json.dumps(real["w"]) in stmt
 
-    def test_dump_returns_text_that_only_looks_like_the_prefix(self):
-        from mas.library.kg.neo4j.push import _deserialize_neo4j_props
+    def test_a_text_that_starts_with_the_prefix_round_trips_and_a_damaged_value_is_an_error(self):
+        from mas.library.kg.neo4j.push import _deserialize_neo4j_props, _neo4j_props
 
-        got = _deserialize_neo4j_props(
-            {
-                "a": "__json__:not json at all",
-                "b": "__json__:42",
-                "c": '__json__:{"x": 1}',
-                "d": "plain",
-            }
-        )
-        assert got == {
-            "a": "__json__:not json at all",
-            "b": "__json__:42",
-            "c": {"x": 1},
-            "d": "plain",
-        }
+        text = {"a": "__json__:not json at all", "b": "__json__:42", "c": "plain"}
+        assert _deserialize_neo4j_props(_neo4j_props(text)) == text
+        with pytest.raises(ValueError, match="damaged"):
+            _deserialize_neo4j_props({"a": "__json__:{cut"})

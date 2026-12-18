@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from agentskills import parse_skill_frontmatter
+from kit_rows import one_row
 from mas.runtime.contracts.context_contract import ContextPart
 from mas.runtime.registry import get_registry
 from mas.testkit.contracts.skill_catalog import (
@@ -16,6 +17,7 @@ from mas.testkit.contracts.skill_catalog import (
     SkillCatalogConformance,
     SkillCatalogSubject,
     run_invariants,
+    subject_for,
 )
 
 
@@ -114,7 +116,7 @@ class Differs(Good):
 
 def verdict(cls: type, inv_id: str, variants: dict | None = None) -> str:
     other = variants if variants is not None else ({"good": Good} if inv_id == "KC-10" or cls is Good else {})
-    (row,) = run_invariants(SkillCatalogSubject(cls, cls.__name__, other), [inv_id])
+    row = one_row(run_invariants(SkillCatalogSubject(cls, cls.__name__, other), [inv_id]))
     return row[2]
 
 
@@ -126,8 +128,22 @@ def test_a_backend_that_lists_every_skill_on_disk_is_caught() -> None:
     assert verdict(Good, "KC-10", {"greedy": AllOnDisk}) == "fail"
 
 
-def test_no_other_backend_is_not_checked() -> None:
-    assert verdict(Good, "KC-10", {}) == "skip"
+class GivesNoPart(Good):
+    def collect_context(self):
+        return []
+
+
+def test_a_catalog_of_declared_skills_that_gives_no_part_is_caught() -> None:
+    assert verdict(GivesNoPart, "KC-07") in ("fail", "error")
+
+
+def test_a_catalog_that_declares_no_other_backend_is_not_held_to_agreeing_with_one() -> None:
+    assert verdict(Good, "KC-10", {}) == "outside"
+
+
+def test_the_registered_catalog_declares_its_backends() -> None:
+    cls = get_registry().resolve_by_type("skill_catalog", "catalog").load_class()
+    assert one_row(run_invariants(subject_for(cls, "catalog", {}), ["KC-10"]))[2] == "ok"
 
 
 MUTANTS = [

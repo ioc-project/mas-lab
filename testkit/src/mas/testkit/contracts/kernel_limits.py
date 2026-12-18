@@ -30,7 +30,7 @@ import pytest
 from mas.runtime import resource_usage, trace_io
 from mas.runtime.engine.tool_dispatch import _acall_provider
 from mas.runtime.reliability.classes import ClassifiedFailure
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -167,11 +167,12 @@ def _trace_no_cap(_s: object) -> None:
 @invariant(
     "KL-06",
     "The record of a run's end (sys_stats) holds the peak memory and CPU time of the process and of its ended "
-    "children as non-negative numbers, is JSON, and is absent, not wrong, where the operating system gives no numbers.",
+    "children as non-negative numbers, is JSON, and is absent, not wrong, when the numbers cannot be read.",
 )
 def _sys_stats(_s: object) -> None:
-    if not resource_usage.usage():
-        raise NotChecked("the operating system gives no resource numbers here")
+    assert resource_usage.usage(), (
+        "the kernel gives no peak memory or CPU time (it reads them from the POSIX resource module)"
+    )
     record = resource_usage.sys_stats_record(agent_id="kit")
     assert record is not None and record["kind"] == "sys_stats" and record["agent_id"] == "kit", record
     stats = json.loads(json.dumps(record["stats"]))
@@ -271,7 +272,5 @@ class KernelLimitsConformance:
         statement, fn = INVARIANTS[inv_id]
         try:
             fn(None)
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

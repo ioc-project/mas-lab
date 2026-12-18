@@ -1,0 +1,7 @@
+features:
+  examples: "parameters to run it with (its PARAMS_SCHEMA lists examples, or accepts none); LH-01 fails a hook that has neither"
+requires:
+  LH-03: examples
+  LH-04: examples
+  LH-05: examples
+  LH-07: examples

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from kit_rows import OUTSIDE, one_row
 from mas.library.standard.plugins.control.rpc import ControlRpcProtocol, ControlRpcServer, _jsonable, _tokens_match
 from mas.testkit.contracts.control_protocol import (
     INVARIANTS,
@@ -146,7 +147,7 @@ class StreamLeaks(ControlRpcServer):
 
 def verdict(server_cls: type | None, inv_id: str) -> str:
     plugin = Good if server_cls is None else _protocol(server_cls)
-    (row,) = run_invariants(ControlProtocolSubject(plugin, plugin.__name__), [inv_id])
+    row = one_row(run_invariants(ControlProtocolSubject(plugin, plugin.__name__), [inv_id]))
     return row[2]
 
 
@@ -184,6 +185,23 @@ def test_mutant_is_caught(cls: type, inv_id: str) -> None:
     assert verdict(cls, inv_id) in ("fail", "error")
     red = {i for i in INVARIANTS if i != inv_id and verdict(cls, i) in ("fail", "error")}
     assert red <= COLLATERAL.get(cls, set()), f"the mutant turns {sorted(red)} red too"
+
+
+class NoHub(ControlRpcProtocol):
+    """A protocol whose server takes no exchange hub: it declares no exchange stream."""
+
+    def server(self, control, *, path=None, host=None, port=0, token=""):
+        return ControlRpcServer(control, path, host=host, port=port, token=token)
+
+
+def test_a_protocol_that_declares_no_exchange_stream_is_not_asked_about_it() -> None:
+    assert one_row(run_invariants(ControlProtocolSubject(NoHub, "no-hub"), ["CP2-10"]))[2] == OUTSIDE
+    # the others still hold it (a server that declares the hub and ignores it is the mutant _NoSetupCheck, CP2-10)
+    assert verdict_of(NoHub, "CP2-01") == "ok"
+
+
+def verdict_of(plugin: type, inv_id: str) -> str:
+    return one_row(run_invariants(ControlProtocolSubject(plugin, plugin.__name__), [inv_id]))[2]
 
 
 def test_every_invariant_has_a_mutant() -> None:

@@ -18,7 +18,13 @@ from pathlib import Path
 from mas.testkit import certify, verify
 from mas.testkit import report as report_mod
 from mas.testkit.contracts import base
-from mas.testkit.contracts.design_pattern import INVARIANTS, _digest, export_traces, run_invariants
+from mas.testkit.contracts.design_pattern import (
+    INVARIANTS,
+    REGISTERED_FIRST_REPLY,
+    _digest,
+    export_traces,
+    run_invariants,
+)
 from mas.testkit.contracts.design_pattern_world import Subject
 from mas.testkit.contracts.dp_model import MODELS
 
@@ -94,6 +100,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     dp.add_argument("--bad-params", help="JSON list of params the pattern must refuse")
     dp.add_argument("--reply", help="what the simulated model answers when it is done (default: the word answer)")
+    dp.add_argument(
+        "--first-reply",
+        help="what the simulated model says with its first tool call of a turn (a pattern that reads a plan from it)",
+    )
     dp.add_argument("--only", action="append", help="run only this invariant id (repeatable)")
     dp.add_argument("--model", choices=MODELS, help="the reference schedule it follows (react, single_pass, cot)")
     dp.add_argument(
@@ -149,6 +159,7 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="do not fail on a plugin the kit cannot build (no optional libraries here; CI never passes it)",
     )
+    allp.add_argument("--report", metavar="FILE", help="also write the report as JSON to FILE (for a CI job summary)")
     allp.add_argument("--json", action="store_true", dest="as_json")
     sub.add_parser("certificates", help="list the certificates kept, with their state").add_argument(
         "--json", action="store_true", dest="as_json"
@@ -217,21 +228,25 @@ def main(argv: list[str] | None = None) -> int:
         if args.changed:
             text = sys.stdin.read() if args.changed == "-" else Path(args.changed).read_text(encoding="utf-8")
             changed = [Path(line.strip()) for line in text.splitlines() if line.strip()]
-        out = Path(args.out) if args.out else None
-        report = certify.issue_all(args.only_kinds, out=out, changed=changed, jobs=args.jobs)
+        report = certify.issue_all(
+            args.only_kinds, out=Path(args.out) if args.out else None, changed=changed, jobs=args.jobs
+        )
+        if args.report:
+            Path(args.report).write_text(json.dumps(report, indent=2), encoding="utf-8")
         print(json.dumps(report, indent=2) if args.as_json else _print_all(report))
         # With --changed, certifying nothing is right (no changed file can affect a plugin); otherwise it is a miss.
         nothing = not report["certified"] and changed is None
         if nothing:
             print("error: no plugin was certified", file=sys.stderr)
-        return 1 if nothing or report["failed"] or (report["uncertifiable"] and not args.allow_uncertifiable) else 0
+        broken = report["failed"] or report["unchecked"]
+        return 1 if nothing or broken or (report["uncertifiable"] and not args.allow_uncertifiable) else 0
     if args.kind == "certificates":
         rows = certify.listing()
         if args.as_json:
             print(json.dumps(rows, indent=2))
         for r in [] if args.as_json else rows:
             who = f"{r.get('kind', '?')} {r.get('name', '?')} {r.get('version') or '-'}"
-            print(f"{r['state']:8} {r.get('grade') or '-':2} {who} {r.get('id', '')[:19]}")
+            print(f"{r['state']:8} {who} {r.get('id', '')[:19]}")
         return 1 if any(r["state"] == "invalid" for r in rows) else 0
     if args.kind == "certify":
         cert = certify.issue(args.plugin_kind, args.target, json.loads(args.params or "{}"))
@@ -254,7 +269,10 @@ def main(argv: list[str] | None = None) -> int:
     bad = json.loads(args.bad_params) if args.bad_params else None
     target = args.target if ":" in args.target else f"{cls.__module__}:{cls.__qualname__}"
     model = args.model or (args.target if args.target in MODELS else None)
-    subject = Subject(cls, name, _load_spec(args.spec), bad, target=target, model=model, reply=args.reply)
+    first = args.first_reply if args.first_reply is not None else REGISTERED_FIRST_REPLY.get(name)
+    subject = Subject(
+        cls, name, _load_spec(args.spec), bad, target=target, model=model, reply=args.reply, first_reply=first
+    )
     report = run_invariants(subject, args.only)
     if args.trace:
         out = Path(args.trace)
@@ -312,10 +330,11 @@ def _print_all(report: dict) -> str:
         lines.append(f"{len(report['skipped'])} plugins skipped: no changed file can affect them")
     for key, label in (
         ("failed", "FAILED"),
+        ("unchecked", "NOT CHECKED"),
         ("uncertifiable", "not certifiable"),
     ):
         for r in report[key]:
-            what = r.get("invariant") or r.get("why")
+            what = r.get("invariant") or r.get("why") or ""
             lines.append(f"  {label} {r['kind']} {r['plugin']} {what} {r.get('detail', '')[:100]}".rstrip())
     return "\n".join(lines)
 

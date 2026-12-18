@@ -40,6 +40,9 @@ from mas.runtime.schema.ingress import (
 
 class ReactPlugin(DesignPatternPlugin):
     plugin_id = "react@v1"
+    TRACE_MODEL = "react"
+    #: It asks the model and calls tools, and takes a steer at idle or in the middle of a turn.
+    USES = frozenset({"model.call", "tools.call", "steer.interrupt", "steer.redirect"})
     PARAMS: ClassVar[frozenset[str]] = frozenset()  # the params it reads: none
 
     def validate_params(self, config: KernelConfig) -> None:

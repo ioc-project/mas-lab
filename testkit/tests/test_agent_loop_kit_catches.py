@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
+from kit_rows import one_row
 from mas.runtime.boundary.loop import LoopError, LoopReply, LoopTask
 from mas.runtime.registry import get_registry
 from mas.testkit.contracts.agent_loop import (
@@ -218,9 +219,10 @@ def verdict(cls: type, inv_id: str) -> str:
         failing,
         lambda env: env_cls(env=env),
         lambda mode: ((cls if cls in BOUND_MUTANTS else Good)(mode=mode), 0.3),
+        starts_process=True,
     )
     try:
-        (row,) = run_invariants(subject, [inv_id])
+        row = one_row(run_invariants(subject, [inv_id]))
     finally:
         for proc in SPAWNED:
             proc.kill()
@@ -249,7 +251,13 @@ MUTANTS = [
     (HangLeavesProcess, "AL-12"),
 ]
 # a loop that remembers also alters the text and mixes concurrent tasks
-COLLATERAL = {"Remembers": {"AL-03", "AL-06"}, "InheritsEnv": {"AL-03", "AL-06"}}
+# and a loop that starts its processes itself, not through the host's door, is also caught by AL-14
+COLLATERAL = {
+    "Remembers": {"AL-03", "AL-06"},
+    "InheritsEnv": {"AL-03", "AL-06", "AL-14"},
+    "LeavesProcess": {"AL-14"},
+    "LeavesProcessOnFailure": {"AL-14"},
+}
 
 
 def test_good_is_correct() -> None:
@@ -268,7 +276,8 @@ def test_a_loop_that_starts_and_ends_its_processes_holds() -> None:
 
 
 def test_every_invariant_has_a_mutant() -> None:
-    assert {i for _, i in MUTANTS} | {"AL-13"} == set(INVARIANTS)
+    # AL-14 is about the host's process door: its mutants are in test_api_gate_host_doors_catches
+    assert {i for _, i in MUTANTS} | {"AL-13", "AL-14"} == set(INVARIANTS)
 
 
 def _subject_with_host(monkeypatch: pytest.MonkeyPatch | None = None) -> AgentLoopSubject:
@@ -318,6 +327,9 @@ class TestGoodConformance(AgentLoopConformance):
     def make_env(self, env):
         return EnvEcho(env=env)
 
+    def make_hostile(self, mode):
+        return Good(mode=mode), 0.3
+
 
 def _registered() -> list[str]:
     return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "agent_loop")
@@ -345,5 +357,43 @@ def test_registered_loop_holds(variant: str, tmp_path: Path) -> None:
     elif name == "a2a-harness":
         hostile = kit._a2a_hostile
         binding = {"type": name, "params": {"url": "http://127.0.0.1:9"}}
-    rows = run_invariants(AgentLoopSubject(make, name, failing, make_env, hostile, binding))
+    rows = run_invariants(
+        AgentLoopSubject(
+            make,
+            name,
+            failing,
+            make_env,
+            hostile,
+            binding,
+            kit._starts(get_registry().resolve_by_type("agent_loop", name).load_class()),
+        )
+    )
     assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []
+    # every harness that is a process is asked about its environment, and it holds; a2a has none: no row
+    assert {i: v for i, _, v, _ in rows}.get("AL-11") == ("ok" if name == "stdio-harness" else None)
+
+
+def test_a_harness_that_declares_it_starts_no_process_is_not_asked_about_its_environment(tmp_path: Path) -> None:
+    for declared in (False, None):  # it declares no process, or declares nothing: no environment to hold it to
+        rows = run_invariants(AgentLoopSubject(lambda: Good(), "good-loop", starts_process=declared), ["AL-11"])
+        assert one_row(rows)[2] == "outside"
+    # a loop that declares a process and gives the kit no way to see its environment fails, saying what to give
+    rows = run_invariants(AgentLoopSubject(lambda: Good(), "good-loop", starts_process=True), ["AL-11"])
+    assert rows[0][2] == "fail" and "make_env" in rows[0][3]
+
+
+@pytest.mark.parametrize(
+    ("inv_id", "hook"), [("AL-07", "make_failing"), ("AL-08", "make_failing"), ("AL-12", "make_hostile")]
+)
+def test_a_subject_without_the_hook_an_invariant_needs_fails_and_says_which(inv_id: str, hook: str) -> None:
+    rows = run_invariants(AgentLoopSubject(lambda: Good(), "good-loop"), [inv_id])
+    assert rows[0][2] == "fail" and hook in rows[0][3]
+
+
+def test_the_registered_loops_declare_whether_they_start_a_process() -> None:
+    from library_ioa.plugins.a2a.harness import A2AHarnessLoop
+    from mas.library.standard.plugins.loop.stdio_harness import StdioHarnessLoop
+    from mas.runtime.boundary.apis import declared_uses
+
+    assert "process.start" in declared_uses(StdioHarnessLoop, "agent_loop")
+    assert "process.start" not in declared_uses(A2AHarnessLoop, "agent_loop")

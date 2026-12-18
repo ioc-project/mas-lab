@@ -21,6 +21,8 @@ from mas.testkit.contracts.hitl_contract import (
 class Good:
     """Registers the request, waits for a person, ends at the timeout and closes what it opened."""
 
+    USES = frozenset({"hitl.ask"})
+
     def __init__(self) -> None:
         self._registry = HitlResolverRegistry()
 
@@ -212,7 +214,8 @@ def test_mutant_is_caught(cls: type, inv_id: str) -> None:
 
 
 def test_every_invariant_has_a_mutant() -> None:
-    assert {i for _, i in MUTANTS} == set(INVARIANTS)
+    # HC-12 is about the host's hitl doors: its mutants are in test_api_gate_host_doors_catches
+    assert {i for _, i in MUTANTS} | {"HC-12"} == set(INVARIANTS)
 
 
 class TestGoodConformance(HitlContractConformance):

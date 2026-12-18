@@ -12,6 +12,7 @@ The mapper is :func:`mas.lab.lab.config.execution.split_legacy_execution`.
 ``run.n_runs`` is left in place; a nested ``execution.n_runs`` is dropped
 (the dual-read loader still honours it until strict rejection).
 """
+
 from __future__ import annotations
 
 import argparse

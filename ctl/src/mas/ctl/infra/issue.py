@@ -44,6 +44,7 @@ def issue_subjects(resolved: ResolvedInfra, record: str | None = None) -> dict[s
     ]
     if not uses:
         return out
+    from mas.library.standard.lib.identity.caller import Caller
     from mas.library.standard.lib.identity.contract import CAP_ISSUE
     from mas.library.standard.lib.identity.registry import lookup_scheme
 
@@ -55,7 +56,7 @@ def issue_subjects(resolved: ResolvedInfra, record: str | None = None) -> dict[s
         who = f"agent {use.agent!r}, record {use.record!r}"
         try:
             scheme = cls.from_spec(dict(params.get("params") or {}))
-            issued = _run(scheme.issue())
+            issued = _run(Caller(str(use.record), scheme).issue())
         except Exception as exc:  # a scheme's error is a code and a slug; whatever else may hold a value
             code = str(exc) if exc.__class__.__name__ == "IdentityError" else exc.__class__.__name__
             raise IssueError(f"{who}: the scheme {params['scheme']!r} could not issue ({code})") from None

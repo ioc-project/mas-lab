@@ -18,6 +18,8 @@ from mas.runtime.session import ManifestRef, Session, SessionLineage
 
 
 class _Store:
+    USES = frozenset({"state.save", "state.restore"})
+
     def __init__(self) -> None:
         self.payload: dict | None = None
 

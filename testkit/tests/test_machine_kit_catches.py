@@ -9,6 +9,7 @@ import json
 from dataclasses import replace
 
 import pytest
+from kit_rows import one_row
 from mas.library.standard.lib.comm import activation as real_activation
 from mas.testkit import certify, machines
 from mas.testkit.contracts import design_pattern, dp_model, machine
@@ -25,20 +26,24 @@ from mas.testkit.machines.model import Machine, Rule, evaluate
 def test_the_real_code_conforms_to_its_table(name: str) -> None:
     cls, name = load_target(name)
     rows = run_invariants(subject_for(cls, name, {}))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []
-    skipped = {i for i, _, v, _ in rows if v == "skip"}
+    assert [(i, v, d) for i, _, v, d in rows if v != "ok"] == []
+    # a machine with no real object or no real-clock event has no row for MC-10 / MC-11: they are outside its contract
+    outside = set(INVARIANTS) - {i for i, *_ in rows}
+    assert not [i for i, _, v, _ in rows if v == "skip"]
     assert (
-        skipped
+        outside
         == {
             "activation": {"MC-10", "MC-11"},
+            "children": {"MC-10", "MC-11"},
             "dp_batch": {"MC-10", "MC-11"},
             "dp_batch_retry": {"MC-10", "MC-11"},
             "dp_scheduler": {"MC-11"},
             "host_flow": {"MC-10", "MC-11"},
             "timer_inbox": {"MC-10"},
+            "wallet": {"MC-10", "MC-11"},
         }[name]
     )
-    assert len(rows) == len(INVARIANTS)
+    assert len(rows) + len(outside) == len(INVARIANTS)
 
 
 @pytest.mark.parametrize("name", machines.NAMES)
@@ -50,18 +55,29 @@ def test_every_table_is_total_and_reaches_what_it_says(name: str) -> None:
         len(graph.states)
         == {
             "activation": 9,
+            "children": 10,
             "dp_batch": 16,
             "dp_batch_retry": 11,
             "dp_scheduler": 15,
             "host_flow": 8,
             "timer_inbox": 4,
+            "wallet": 9,
         }[name]
     )
 
 
 def test_certify_all_covers_the_machines() -> None:
     # certify-all (a job of the workflow) runs the same checks as test_the_real_code_conforms_to_its_table on these
-    names = ["activation", "dp_batch", "dp_batch_retry", "dp_scheduler", "host_flow", "timer_inbox"]
+    names = [
+        "activation",
+        "children",
+        "dp_batch",
+        "dp_batch_retry",
+        "dp_scheduler",
+        "host_flow",
+        "timer_inbox",
+        "wallet",
+    ]
     assert certify.registered("machine_conformance") == names
     assert list(machines.NAMES) == certify.registered("machine_conformance")
 
@@ -150,12 +166,27 @@ def _subject(driver: type, table: Machine | None = None) -> MachineSubject:
 
 
 def verdict(subject: MachineSubject, inv_id: str) -> str:
-    (row,) = run_invariants(subject, [inv_id])
+    row = one_row(run_invariants(subject, [inv_id]))
     return row[2]
 
 
 def test_the_good_slot_passes() -> None:
-    assert {r[2] for r in run_invariants(_subject(Slot))} <= {"ok", "skip"}
+    cls, _ = load_target("activation")
+    subject = MachineSubject(machines.get("activation"), "activation", Slot, cls=cls)
+    assert {r[2] for r in run_invariants(subject)} == {"ok"}
+
+
+def test_a_subject_that_names_no_class_fails_the_hash_check_and_says_so() -> None:
+    row = one_row(run_invariants(_subject(Slot), ["MC-13"]))
+    assert row[2] == "fail" and "cls" in row[3]
+
+
+def test_the_documents_check_fails_when_the_docs_are_not_next_to_the_code(monkeypatch) -> None:
+    from mas.testkit.machines import spec
+
+    monkeypatch.setattr(spec, "docs_dir", lambda: None)
+    row = one_row(run_invariants(_subject(Slot), ["MC-14"]))
+    assert row[2] == "fail" and "checkout" in row[3]
 
 
 @pytest.mark.parametrize("inv_id", MUTANTS)
@@ -264,6 +295,19 @@ def test_the_walks_are_the_same_every_time_and_reach_the_far_counters() -> None:
 def test_state_the_table_does_not_show_is_caught() -> None:
     assert verdict(_subject(type("D", (Slot,), {"cls": Journal})), "MC-09") == "fail"
     assert verdict(_subject(type("D", (Slot,), {"cls": Tired})), "MC-09") == "fail"
+
+
+def test_a_machine_with_one_real_object_and_no_timed_hook_is_outside_those_checks() -> None:
+    subject = _subject(Slot)
+    assert [verdict(subject, i) for i in ("MC-10", "MC-11")] == ["outside", "outside"]
+
+
+def test_a_driver_that_declares_a_timed_hook_is_held_to_it() -> None:
+    class Late(Slot):
+        def timed(self):
+            return ["the clock brought an event the table does not have"]
+
+    assert verdict(_subject(Late), "MC-11") == "fail"
 
 
 def test_a_pattern_that_breaks_the_table_is_caught_in_the_patterns_check() -> None:

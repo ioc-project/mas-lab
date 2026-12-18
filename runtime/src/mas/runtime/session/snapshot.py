@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from mas.runtime.state.checkpoint_api import save as save_checkpoint
+
 
 def _canonical_hash(payload: dict[str, Any]) -> str:
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
@@ -334,4 +336,4 @@ def persist(
     if snapshot.maps:
         payload["maps"] = dict(snapshot.maps)
     label = snapshot.ref.label or f"turn-{snapshot.ref.turn:04d}"
-    return store.save(payload, label=f"{snapshot.ref.session_id}-{label}")
+    return save_checkpoint(store, payload, label=f"{snapshot.ref.session_id}-{label}")

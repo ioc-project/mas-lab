@@ -22,6 +22,7 @@ import io
 import logging
 import os
 import tempfile
+import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
@@ -30,11 +31,44 @@ from unittest import mock
 import jsonschema
 import pytest
 from mas.runtime.secrets.ref import SecretRef
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
 REF = SecretRef(name="kit-secret")
+
+#: Params the kit gives a registered generator whose schema lists no example: it cannot guess a required one.
+SAMPLES: dict[str, list[dict[str, Any]]] = {"identity-service-app": [{"org_key": {"secret": "kit-org-key"}}]}
+
+
+class _FakeOrg:
+    """An Identity Service org with no app yet: it makes a fresh key for each app it is asked to create."""
+
+    def __init__(self, *_: Any) -> None:
+        pass
+
+    def app_names(self) -> list[str]:
+        return []
+
+    def create_app(self, name: str, _label: str) -> str:
+        return f"{name}-{uuid.uuid4().hex}"
+
+
+@contextlib.contextmanager
+def _identity_service_world() -> Iterator[None]:
+    """The outside a generator that calls a service needs: the org key bound as a secret, the service replaced."""
+    from library_ioa.plugins.identity_service.app_generator import IdentityServiceAppGenerator
+    from mas.testkit.mocks.identity import bound_secrets
+
+    with bound_secrets({"kit-org-key": "kit-org-key-value"}):
+        with mock.patch.object(IdentityServiceAppGenerator, "client_factory", _FakeOrg):
+            yield
+
+
+#: What a registered generator needs around it to run with no network: a context manager per generator name.
+WORLDS: dict[str, Callable[[], contextlib.AbstractContextManager[None]]] = {
+    "identity-service-app": _identity_service_world
+}
 
 
 @dataclass
@@ -47,14 +81,17 @@ class SecretGeneratorSubject:
 
     def examples(self) -> list[dict[str, Any]]:
         schema = self.schema()
-        if examples := schema.get("examples"):
+        if examples := schema.get("examples") or SAMPLES.get(self.name):
             return [dict(e) for e in examples]
         if not jsonschema.Draft7Validator(schema).is_valid({}):
-            raise NotChecked("its PARAMS_SCHEMA requires parameters and lists no example of them")
+            raise AssertionError(
+                "its PARAMS_SCHEMA requires parameters and lists no example of them: add `examples` to it"
+            )
         return [{}]
 
     def call(self, params: dict[str, Any], plugin: Any = None) -> Any:
-        return (plugin or self.make()).generate(REF, dict(params))
+        with WORLDS.get(self.name, contextlib.nullcontext)():
+            return (plugin or self.make()).generate(REF, dict(params))
 
 
 def _valid(schema: dict[str, Any], params: dict[str, Any]) -> bool:
@@ -188,7 +225,5 @@ class SecretGeneratorConformance:
         statement, fn = INVARIANTS[inv_id]
         try:
             fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

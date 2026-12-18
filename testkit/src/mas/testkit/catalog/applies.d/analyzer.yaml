@@ -1,0 +1,4 @@
+features:
+  report_facts: "what its report counts (REPORT_FACTS: where the report states the planned, complete and unfinished runs)"
+requires:
+  AN-10: report_facts

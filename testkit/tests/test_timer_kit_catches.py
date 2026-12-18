@@ -10,6 +10,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from kit_rows import one_row
 from mas.runtime.registry import get_registry
 from mas.runtime.system_plugins.contract import SystemPluginBase, ToolDefinition, UnknownSystemToolError
 from mas.testkit.contracts.timer import INVARIANTS, TimerConformance, TimerSubject, run_invariants
@@ -19,6 +20,7 @@ class Timer(SystemPluginBase):
     """A correct plugin: two tools over the inbox of the agent; it keeps no timer of its own."""
 
     name = "timer"
+    SETTINGS = ("max_timers", "max_after_s")
 
     def __init__(self, **settings):
         self.max_timers = settings.get("max_timers")
@@ -74,8 +76,7 @@ class Timer(SystemPluginBase):
 
 
 def verdict(cls: type, inv_id: str) -> str:
-    (row,) = run_invariants(TimerSubject(cls, "timer"), [inv_id])
-    return row[2]
+    return one_row(run_invariants(TimerSubject(cls, "timer"), [inv_id]))[2]
 
 
 class SuffixesIds(Timer):
@@ -295,6 +296,14 @@ class CancelsFromItsOwnRecord(Timer):
         return known
 
 
+class SameAnswerToAnyCancel(Timer):
+    """Answers a cancel of an armed timer as one of a timer that is not armed."""
+
+    def call(self, tool, args, *, state, context):
+        got = super().call(tool, args, state=state, context=context)
+        return "no such timer" if tool == "timer_cancel" else got
+
+
 MUTANTS = [
     (CancelsFromItsOwnRecord, "TM-15"),
     (KeepsItsOwnTimer, "TM-13"),
@@ -317,9 +326,37 @@ MUTANTS = [
     (IgnoresMaxAfter, "TM-11"),
     (CountsAReplace, "TM-11"),
     (NeverFreesASlot, "TM-11"),
+    (SameAnswerToAnyCancel, "TM-15"),
     (SaysArmedWithoutAWakingInbox, "TM-12"),
     (CrashesWithoutAnInbox, "TM-12"),
 ]
+
+
+class NoLimits(Timer):
+    """Takes no limit and declares none: the limits are not part of its contract."""
+
+    SETTINGS = ()
+
+    def __init__(self):
+        super().__init__()
+
+    def over_limit(self, host, state, ident, after):
+        return False
+
+
+class DeclaresLimitsAndTakesNone(NoLimits):
+    """Declares the two limits and takes no setting."""
+
+    SETTINGS = ("max_timers", "max_after_s")
+
+
+def test_a_plugin_that_declares_no_limits_is_outside_them() -> None:
+    assert verdict(NoLimits, "TM-11") == "outside"
+    assert verdict(NoLimits, "TM-01") == "ok"
+
+
+def test_a_plugin_that_declares_limits_and_takes_none_fails() -> None:
+    assert verdict(DeclaresLimitsAndTakesNone, "TM-11") in ("fail", "error")
 
 
 def test_timer_is_correct() -> None:
@@ -332,7 +369,8 @@ def test_mutant_is_caught(cls: type, inv_id: str) -> None:
 
 
 def test_every_invariant_has_a_mutant() -> None:
-    assert {i for _, i in MUTANTS} == set(INVARIANTS)
+    # TM-16 is about the host's gate, not about the plugin: its mutants are broken gates, in test_api_gate_kit_catches
+    assert {i for _, i in MUTANTS} | {"TM-16"} == set(INVARIANTS)
 
 
 class TestTimerConformance(TimerConformance):

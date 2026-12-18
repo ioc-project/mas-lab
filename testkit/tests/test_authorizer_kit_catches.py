@@ -219,7 +219,10 @@ class NoParams(Good):
 
 
 def verdict(cls: type, inv_id: str) -> str:
-    (row,) = run_invariants(AuthorizerSubject(lambda: cls, "good"), [inv_id])
+    rows = run_invariants(AuthorizerSubject(lambda: cls, "good"), [inv_id])
+    if not rows:
+        return "outside"  # not in the provider's contract: it does not declare what the check needs
+    (row,) = rows
     return row[2]
 
 
@@ -250,11 +253,11 @@ MUTANTS = [
 
 
 def test_good_is_correct() -> None:
-    assert {i: verdict(Sourced, i) for i in INVARIANTS} == {**dict.fromkeys(INVARIANTS, "ok"), "AZ-11": "skip"}
+    assert {i: verdict(Sourced, i) for i in INVARIANTS} == {**dict.fromkeys(INVARIANTS, "ok"), "AZ-11": "outside"}
 
 
 def test_a_provider_with_no_dependency_has_nothing_to_fail_closed_on() -> None:
-    assert {i: verdict(Good, i) for i in INVARIANTS} == {**dict.fromkeys(INVARIANTS, "ok"), "AZ-11": "skip"}
+    assert {i: verdict(Good, i) for i in INVARIANTS} == {**dict.fromkeys(INVARIANTS, "ok"), "AZ-11": "outside"}
 
 
 def test_a_provider_that_needs_issued_subjects_passes() -> None:
@@ -266,8 +269,8 @@ def test_mutant_is_caught(cls: type, inv_id: str) -> None:
     assert verdict(cls, inv_id) in ("fail", "error")
 
 
-def test_a_provider_with_no_example_and_no_sample_is_not_checked() -> None:
-    assert verdict(NoParams, "AZ-04") == "skip"
+def test_a_provider_with_no_example_and_no_sample_fails() -> None:
+    assert verdict(NoParams, "AZ-04") == "fail"
 
 
 def test_every_invariant_has_a_mutant() -> None:

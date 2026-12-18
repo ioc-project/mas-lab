@@ -1,0 +1,6 @@
+features:
+  compaction: "a compact_committed_history method"
+  pre_call_hook: "an on_pre_llm_call hook (only assemble_messages is its way in)"
+requires:
+  AS-11: compaction
+  AS-14: pre_call_hook

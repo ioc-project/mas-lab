@@ -5,6 +5,7 @@
 
 Run from repo root:  task verify:literals
 """
+
 from __future__ import annotations
 
 import re

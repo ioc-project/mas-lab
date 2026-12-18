@@ -10,7 +10,10 @@ from several threads.
 
 What a sink wrote is read through its ``emitters`` (a list of objects with ``emit``, ``flush`` and ``close``): the kit
 replaces them by its own recording ones and calls the plugin's ``__post_init__`` if it has one. A sink that writes
-elsewhere (a span exporter) gets the robustness checks only; the checks that read what was written say they could not.
+elsewhere (a span exporter) says how to read it (``read``); a sink the kit cannot read fails, it is not excused.
+
+What a sink declares is read from its class: ``FILTERS_BY_CATEGORY`` (it takes ``categories_include`` and
+``categories_exclude``) and ``export.emit`` in ``USES`` (it sends what it saw to an OTLP collector).
 
 Run it from the command line, ``mas-ctl verify --plugin observability native``, or in pytest::
 
@@ -28,7 +31,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -40,9 +43,38 @@ AGENTS = ("planner", "worker-é", "a" * 40)
 class ObservabilitySubject:
     make: Callable[[], Any]
     name: str
-    # Optional: builds a fresh sink that exports to the collector at this endpoint (a span or log exporter); a sink
-    # that exports nowhere leaves it None and the export check says it could not run.
+    # Optional: builds a fresh sink that exports to the collector at this endpoint (a span or log exporter); required of
+    # a sink that declares ``export.emit``.
     make_exporting: Callable[[str], Any] | None = None
+    # Optional: a sink that does not write through an ``emitters`` list says how to read what it wrote: given a fresh
+    # sink and the taps to deliver to, it returns the object the checks feed in place of the sink (see ``SpanReader``).
+    read: Callable[[Any, list["Tap"]], Any] | None = None
+    # The sink class, when ``make`` is not the class itself and calling it to find out would be wasteful.
+    plugin: type | None = None
+
+    def plugin_class(self) -> type:
+        if self.plugin is not None:
+            return self.plugin
+        if isinstance(self.make, type):
+            return self.make
+        p = self.make()
+        try:
+            return type(p)
+        finally:
+            close(p)
+
+
+def declared(subject: ObservabilitySubject) -> set[str]:
+    """The optional features the sink class declares (``FILTERS_BY_CATEGORY``, ``export.emit`` in ``USES``)."""
+    cls = subject.plugin_class()
+    features = set()
+    if getattr(cls, "FILTERS_BY_CATEGORY", False):
+        features.add("category_filter")
+    from mas.runtime.boundary.apis import declared_uses
+
+    if "export.emit" in declared_uses(cls, "observability"):
+        features.add("exports")
+    return features
 
 
 class Tap:
@@ -68,13 +100,15 @@ class Tap:
 
 
 def _plugin(s: ObservabilitySubject, *taps: Tap) -> Any:
-    """A fresh plugin that writes to ``taps``; ``NotChecked`` when it has no ``emitters`` to read from."""
+    """A fresh plugin that writes to ``taps``; it fails when it has no ``emitters`` and no reader to read it by."""
     p = s.make()
     if not taps:
         return p
+    if s.read is not None:
+        return s.read(p, list(taps))
     if not isinstance(getattr(p, "emitters", None), list):
         close(p)
-        raise NotChecked("the plugin writes through no `emitters` list the kit can read")
+        raise AssertionError("the plugin writes through no `emitters` list and the kit has no reader for it")
     p.emitters[:] = list(taps)
     post = getattr(p, "__post_init__", None)
     if callable(post):
@@ -213,8 +247,7 @@ def _ordered(s: ObservabilitySubject) -> None:
         order = [7, 2, 9, 1, 8, 3, 6, 4, 5]
         _feed(p, [_event(i) for i in order])
         out = [r["correlation_id"] for r in seen(p, tap) if "correlation_id" in r]
-        if not out:
-            raise NotChecked("the plugin wrote no record that names a correlation id")
+        assert out, "the plugin wrote no record that names a correlation id"
         assert out == order, f"the events went in as {order} and came out as {out}"
     finally:
         close(p)
@@ -234,8 +267,7 @@ def _attribution(s: ObservabilitySubject) -> None:
         for r in seen(p, tap):
             if r.get("call_id"):
                 by_call.setdefault(r["call_id"], []).append(r)
-        if not by_call:
-            raise NotChecked("the plugin wrote no record that names a call id")
+        assert by_call, "the plugin wrote no record that names a call id"
         for e in events:
             got = by_call.get(e.call_id, [])
             assert len(got) == 1, f"event {e.call_id} was written {len(got)} times"
@@ -437,8 +469,7 @@ def _beside_a_raising_sink(s: ObservabilitySubject) -> None:
         for i in order:
             op._dispatch_transition(_event(i))
         out = [r["correlation_id"] for r in seen(p, tap) if "correlation_id" in r]
-        if not out:
-            raise NotChecked("the plugin wrote no record that names a correlation id")
+        assert out, "the plugin wrote no record that names a correlation id"
         assert out == order, f"beside a raising sink it saw {order} as {out}"
         assert op.events == [], "dispatching a transition changed the kernel's event log"
     finally:
@@ -477,8 +508,7 @@ def _no_secret(s: ObservabilitySubject) -> None:
             )
         p.on_record(rec)
         out = seen(p, tap)
-        if not out:
-            raise NotChecked("the plugin wrote nothing")
+        assert out, "the plugin wrote nothing for a transition and a record that hold a secret"
         for r in out:
             text = json.dumps(r, default=str)
             assert not _holds_word(text), f"a secret was written in the clear: {text[:200]!r}"
@@ -513,20 +543,16 @@ def _filtered_run(s: ObservabilitySubject, include: tuple, exclude: tuple) -> li
 
 @invariant(
     "OB-14",
-    "A sink that filters by category (it declares `categories_include` and `categories_exclude`) drops a category it "
+    "A sink that filters by category (it declares FILTERS_BY_CATEGORY) drops a category it "
     "excludes, writes only a category it includes, lets exclude win, and changes nothing else about what it writes.",
 )
 def _category_filter(s: ObservabilitySubject) -> None:
-    probe = s.make()
-    try:
-        if not (hasattr(probe, "categories_include") and hasattr(probe, "categories_exclude")):
-            raise NotChecked("the sink declares no category filter")
-    finally:
-        close(probe)
     base = _filtered_run(s, (), ())
     cats = sorted({_category(r) for r in base if _category(r)})
-    if len(cats) < 2:
-        raise NotChecked("the sink writes records of fewer than two categories")
+    assert len(cats) >= 2, (
+        f"the sink declares a category filter and wrote records of {len(cats)} categor(ies) for a run of three "
+        "agents and four records: there is nothing to filter"
+    )
     for item in cats:
         kept = _filtered_run(s, (), (item,))
         for r in base:
@@ -610,8 +636,7 @@ def _run_exporting(p: Any) -> None:
 def _exporter(s: ObservabilitySubject) -> None:
     import time
 
-    if s.make_exporting is None:
-        raise NotChecked("the sink exports to no collector")
+    assert s.make_exporting is not None, "the sink declares export.emit and the kit cannot build it over one"
     collector = _Collector()
     try:
         p = s.make_exporting(collector.endpoint)
@@ -643,8 +668,211 @@ def _exporter(s: ObservabilitySubject) -> None:
     assert waited < 10, f"a collector that is down held the run for {waited:.0f}s"
 
 
+@invariant(
+    "OB-16",
+    "A sink sends what it saw to a collector only through the host's export.emit door and only when it declared it: "
+    "an API it did not declare refuses with a typed error and one trace event and opens nothing, a sink that did not "
+    "declare it opens no connection, and one that did sends through the door, never around it.",
+)
+def _export_door(s: ObservabilitySubject) -> None:
+    from mas.runtime.boundary import host_doors
+    from mas.runtime.boundary.apis import declared_uses
+    from mas.testkit.contracts.base import probe_undeclared
+    from mas.testkit.contracts.host_door_probes import counted, door_calls, socket_guard
+
+    cls = s.plugin_class()
+    doors, calls = counted(host_doors.DOORS, ("export.emit",))
+    for declared_set in (declared_uses(cls, "observability"), frozenset()):
+        bad = probe_undeclared(
+            "observability",
+            cls.__name__,
+            declared_set,
+            doors,
+            args={"export.emit": (("http://127.0.0.1:9",), {})},
+            probe=lambda: tuple(calls),
+        )
+        assert not bad, "; ".join(bad)
+    if "export.emit" not in declared_uses(cls, "observability"):
+        with socket_guard() as opened:
+            p = s.make()
+            try:
+                _run_exporting(p)
+            finally:
+                close(p)
+        assert not opened, f"the sink did not declare export.emit and still opened a connection to {opened[:2]}"
+        return
+    assert s.make_exporting is not None, "the sink declares export.emit and the kit cannot build it over a collector"
+    collector = _Collector()
+    try:
+        with door_calls("export.emit") as through:
+            p = s.make_exporting(collector.endpoint)
+            try:
+                _run_exporting(p)
+                p.close()
+            finally:
+                close(p)
+        assert collector.bodies, "after flush the collector received nothing"
+        assert through, "what the collector received was sent without the host's export.emit door"
+    finally:
+        collector.stop()
+
+
+class SpanReader:
+    """What the kit feeds in place of a sink that exports spans, so that what it exported can be read.
+
+    A span exists only when its call has ended, and the kernel ends a call with a return: this feeds, after each
+    transition that opens a call, the return that closes it. Every span that is finished goes to the taps as a record
+    of the kit's vocabulary (the call, the agent and the session the span names; the correlation id the kit gave that
+    call) through an in-memory span exporter on the sink's own tracer provider, and a record a library published
+    comes back as it was, from the span that carries it. ``flush`` waits until the provider has exported.
+    """
+
+    def __init__(self, plugin: Any, taps: list[Tap]) -> None:
+        from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+
+        self._plugin, self._taps = plugin, taps
+        self._corr: dict[str, int] = {}
+        self._lock = threading.Lock()
+        self._provider = plugin._export.provider
+        for tap in taps:  # one exporter for each tap, as one emitter each: one that fails does not stop the next
+            self._provider.add_span_processor(SimpleSpanProcessor(_TapExporter(self, tap)))
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._plugin, name)
+
+    def on_transition(self, event: Any) -> None:
+        import dataclasses
+
+        from mas.runtime.schema.observability import ObsEventKind
+
+        if event.call_id:
+            with self._lock:
+                self._corr[event.call_id] = event.correlation_id
+        self._plugin.on_transition(event)
+        op = event.attributes.get("op") if isinstance(event.attributes, dict) else None
+        if event.boundary_kind == ObsEventKind.ENGINE_IO.value and op in ("TOOL_CALL", "LLM_CALL"):
+            self._plugin.on_transition(
+                dataclasses.replace(
+                    event,
+                    boundary_kind=ObsEventKind.ENGINE_IO_RETURN.value,
+                    attributes={"op": op, "text": "done", "tool_name": "lookup"},
+                )
+            )
+
+    def on_record(self, record: dict) -> None:
+        self._plugin.on_record(record)
+
+    def flush(self) -> None:
+        self._plugin.flush()
+
+    def close(self) -> None:
+        self._plugin.close()
+
+    def records(self, span: Any) -> list[dict]:
+        attrs = dict(span.attributes or {})
+        if attrs.get("mas.boundary") == "Record":
+            try:
+                rec = json.loads(attrs.get("mas.record.content", ""))
+            except ValueError:
+                return []
+            return [rec] if isinstance(rec, dict) else []
+        call = attrs.get("mas.call.id")
+        if not call:
+            return []  # the session and the graph spans: they belong to the run, not to a call
+        with self._lock:
+            corr = self._corr.get(str(call))
+        out = {
+            "kind": span.name,
+            "call_id": call,
+            "agent_id": attrs.get("mas.agent.id") or attrs.get("agent_id"),
+            "session_id": _session_of(attrs.get("session.id")),
+            "task_id": attrs.get("mas.task.id"),
+            "tool_name": attrs.get("mas.tool.name"),
+            "input": attrs.get("mas.tool.input"),
+            "output": attrs.get("mas.tool.output"),
+            "status": attrs.get("mas.status"),
+        }
+        if corr is not None:
+            out["correlation_id"] = corr
+        return [out]
+
+
+def _session_of(span_session: Any) -> Any:
+    """The session as the event named it: a span names it ``<application>_<session>``."""
+    text = str(span_session or "")
+    return text.removeprefix("kit_") if text else None
+
+
+class _TapExporter:
+    """A span exporter that hands each finished span to the taps (a tap that raises is the sink's emitter failing)."""
+
+    def __init__(self, reader: SpanReader, tap: Tap) -> None:
+        self._reader, self._tap = reader, tap
+
+    def export(self, spans: Any) -> Any:
+        from opentelemetry.sdk.trace.export import SpanExportResult
+
+        for span in spans:
+            for rec in self._reader.records(span):
+                self._tap.emit(rec)
+        return SpanExportResult.SUCCESS
+
+    def shutdown(self) -> None:
+        return None
+
+    def force_flush(self, timeout_millis: int = 30000) -> bool:
+        return True
+
+
+def _span_sink(cls: type, name: str, params: dict) -> ObservabilitySubject:
+    """The OpenTelemetry sink as it runs: built over a spans file and, when asked, a collector, and read through the
+    spans its tracer provider exports."""
+    import tempfile
+    from pathlib import Path
+
+    from mas.library.standard.lib.observability.native.transform import TransformContext
+    from mas.library.telemetry.plugins.otel_plugin import create_otel_plugin
+
+    def make(endpoint: str | None = None, **kw: Any) -> Any:
+        import os
+
+        # The exporter's own deadline (an OpenTelemetry setting, not the plugin's): a collector that is down is then
+        # given up on after seconds, as a deployment that sets it would have it.
+        old = os.environ.get("OTEL_EXPORTER_OTLP_TIMEOUT")
+        if endpoint:
+            os.environ["OTEL_EXPORTER_OTLP_TIMEOUT"] = "1"
+        try:
+            return _build(endpoint, **kw)
+        finally:
+            if endpoint and old is None:
+                os.environ.pop("OTEL_EXPORTER_OTLP_TIMEOUT", None)
+            elif endpoint:
+                os.environ["OTEL_EXPORTER_OTLP_TIMEOUT"] = old
+
+    def _build(endpoint: str | None = None, **kw: Any) -> Any:
+        return create_otel_plugin(
+            spans_path=Path(tempfile.mkdtemp(prefix="mas-kit-otel-")) / "spans.jsonl",
+            context=TransformContext(agent_id="planner", run_id="run-1"),
+            app_name="kit",
+            mas_id="kit",
+            otlp_endpoint=endpoint,
+            extensions=True,  # a record a library publishes is a span only with extensions on
+            **{**params, **kw},
+        )
+
+    return ObservabilitySubject(make, name, make_exporting=make, read=SpanReader, plugin=cls)
+
+
+def subject_for(cls: type, plugin_name: str, params: dict) -> ObservabilitySubject:
+    """The subject of a registered sink: the OpenTelemetry sink is built the way a run builds it and read through its
+    spans; any other is the class built with ``params``."""
+    if cls.__module__.endswith("otel_plugin"):
+        return _span_sink(cls, plugin_name, params)
+    return ObservabilitySubject(lambda **kw: cls(**{**params, **kw}), plugin_name, plugin=cls)
+
+
 def run_invariants(subject: ObservabilitySubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("observability", declared(subject)))
 
 
 class ObservabilityConformance:
@@ -663,9 +891,11 @@ class ObservabilityConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        subject = self._subject()
+        why = Applies("observability", declared(subject)).outside(inv_id)
+        if why:
+            pytest.skip(why)
         try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
+            fn(subject)
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

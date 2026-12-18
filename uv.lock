@@ -3550,6 +3550,7 @@ name = "mas-lab-testkit"
 version = "0.2.0"
 source = { editable = "testkit" }
 dependencies = [
+    { name = "hypothesis" },
     { name = "mas-lab-library-standard" },
     { name = "mas-lab-runtime" },
     { name = "pytest" },
@@ -3558,6 +3559,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "hypothesis", specifier = ">=6.0" },
     { name = "mas-lab-library-standard", editable = "library-standard" },
     { name = "mas-lab-runtime", editable = "runtime" },
     { name = "pytest", specifier = ">=8.0" },

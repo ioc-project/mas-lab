@@ -29,6 +29,8 @@ class FaultInjectMiddleware(LayerLifecycle):
     call_kinds = ("llm",)
     priority = 20
     stores_llm_responses = False
+    # At a rate of one every model call is failed, and none is sent on.
+    refusal = {"params": {"rate": 1.0, "seed": 1}, "ops": ("LLM_CALL",)}
 
     inner: Any
     middleware_id: str = "fault_inject"

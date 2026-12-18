@@ -26,7 +26,7 @@ from typing import Any
 
 import pytest
 from mas.lab.benchmark.execution.roles import PlannedRun, ScheduleContext
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -185,8 +185,7 @@ def _stateless(s: SchedulerSubject) -> None:
 @invariant("SC-06", "Params it does not take are refused with a ValueError when it is configured, not ignored.")
 def _params(s: SchedulerSubject) -> None:
     p = s.scheduler()
-    if not hasattr(p, "validate_params"):
-        raise NotChecked("no validate_params")
+    assert hasattr(p, "validate_params"), "it has no validate_params, which every scheduler has"
     for bad in ({"__unknown__": 1}, {"order": "reverse", "__x": None}):
         try:
             p.validate_params(bad)
@@ -229,8 +228,6 @@ def _replicate_order(s: SchedulerSubject) -> None:
     "the order is the same for every hint.",
 )
 def _parallelism_is_advice(s: SchedulerSubject) -> None:
-    if getattr(s.scheduler(), "uses_parallel_scenarios", False):
-        raise NotChecked("the scheduler declares that it shapes the order by the parallelism hint")
     scen = ["alpha", "beta", "gamma"]
     runs = _grid(scen, _items(4), 3)
     random.Random(11).shuffle(runs)
@@ -270,8 +267,14 @@ def _terminates(s: SchedulerSubject) -> None:
     assert not why, why
 
 
+def declared(subject: SchedulerSubject) -> set[str]:
+    """The optional features the plugin declares: ``parallelism_advice`` unless ``uses_parallel_scenarios`` is True."""
+    shaped = getattr(subject.scheduler(), "uses_parallel_scenarios", False)
+    return set() if shaped is True else {"parallelism_advice"}
+
+
 def run_invariants(subject: SchedulerSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("scheduler", declared(subject)))
 
 
 class SchedulerConformance:
@@ -287,9 +290,10 @@ class SchedulerConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        subject = self._subject()
+        if why := Applies("scheduler", declared(subject)).outside(inv_id):
+            pytest.skip(why)
         try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
+            fn(subject)
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

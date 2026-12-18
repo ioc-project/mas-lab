@@ -28,7 +28,7 @@ from typing import Any
 import pytest
 from mas.lab.benchmark.execution.roles import AnalysisContext, PlannedRun
 from mas.lab.benchmark.execution.wire import run_run_dir
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -44,8 +44,11 @@ class AnalyzerSubject:
     """Where the report states what it counts, so the numbers can be checked against the tree: ``planned`` (the key of
     the number of planned runs), ``complete`` (of complete runs), ``incomplete`` (of the list of ids of runs that did
     not finish), ``by_scenario`` (``(key, planned_key, complete_key)`` of a table per scenario id). Any may be left
-    out. ``None`` falls back on the analyzer's optional ``REPORT_FACTS`` class attribute; with neither, AN-10 is
-    not checked."""
+    out. ``None`` falls back on the analyzer's optional ``REPORT_FACTS`` class attribute; with neither, the analyzer
+    declares nothing about what its report counts and AN-10 is not in its contract."""
+
+    def report_facts(self) -> dict[str, Any] | None:
+        return self.facts or getattr(self.make(), "REPORT_FACTS", None)
 
     def analyzer(self) -> Any:
         p = self.make()
@@ -291,9 +294,8 @@ def _finished(state: Any) -> bool:
     "The numbers it reports are the tree's: the planned runs, the complete ones, the ids of those that did not finish (missing, failed or damaged) and the table per scenario match what the tree holds.",  # noqa: E501
 )
 def _report_correct(s: AnalyzerSubject) -> None:
-    facts = s.facts or getattr(s.make(), "REPORT_FACTS", None)
-    if not facts:
-        raise NotChecked("it declares nothing about what its report counts (no REPORT_FACTS)")
+    facts = s.report_facts()
+    assert facts, "it declares REPORT_FACTS and they are empty"
     for label, build in _trees():
         with build() as tree:
             report = tree.run(s.analyzer())
@@ -327,8 +329,13 @@ def _report_correct(s: AnalyzerSubject) -> None:
                 assert set(table) == {r.scenario_id for r in runs}, f"{label}: the table names scenarios not planned"
 
 
+def declared(subject: AnalyzerSubject) -> set[str]:
+    """The optional features the analyzer declares: ``REPORT_FACTS``, where its report states what it counts."""
+    return {"report_facts"} if subject.report_facts() is not None else set()
+
+
 def run_invariants(subject: AnalyzerSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("analyzer", declared(subject)))
 
 
 class AnalyzerConformance:
@@ -348,9 +355,11 @@ class AnalyzerConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        subject = self._subject()
+        why = Applies("analyzer", declared(subject)).outside(inv_id)
+        if why:
+            pytest.skip(why)
         try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
+            fn(subject)
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

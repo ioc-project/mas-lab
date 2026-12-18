@@ -4,11 +4,12 @@
 
 from __future__ import annotations
 
-import threading
 from copy import deepcopy
 from typing import Any
 
+from mas.runtime.boundary.apis import Api
 from mas.runtime.boundary.hitl.registry import HitlResolverRegistry, get_hitl_resolver_registry
+from mas.runtime.boundary.host_doors import api_for
 from mas.runtime.contracts.user_communication_contract import HITLContract, UserIOContract
 
 
@@ -19,10 +20,13 @@ def _resolve_registry(registry: HitlResolverRegistry | None) -> HitlResolverRegi
 
 
 class RegistryHitlContract:
-    """Register in HitlResolverRegistry and block until resolve() or timeout."""
+    """Put the question to a person through the host's ``hitl.ask`` door and block until it is resolved or times out."""
 
-    def __init__(self, registry: HitlResolverRegistry | None = None) -> None:
+    USES = frozenset({"hitl.ask"})
+
+    def __init__(self, registry: HitlResolverRegistry | None = None, *, apis: Api | None = None) -> None:
         self._registry = _resolve_registry(registry)
+        self._apis = apis if apis is not None else api_for("hitl_contract", self, "registry")
 
     def request_approval(
         self,
@@ -37,53 +41,28 @@ class RegistryHitlContract:
         context_data: dict[str, Any],
         timeout: float | None = None,
     ) -> dict[str, Any]:
-        from mas.runtime.schema.hitl import HitlQuestionType
-
-        resolution_event = threading.Event()
-        resolution_result: dict[str, str | None] = {"choice": None, "steering": None}
-
-        def callback(choice: str, steering: str) -> dict[str, str]:
-            resolution_result["choice"] = choice
-            resolution_result["steering"] = steering
-            resolution_event.set()
-            return {"status": "resolved", "choice": choice}
-
-        self._registry.register(
+        answer = self._apis.hitl.ask(
+            question=question,
             session_id=session_id,
             agent_id=agent_id,
             correlation_id=correlation_id,
-            question=question,
-            question_type=HitlQuestionType(question_type),
+            question_type=question_type,
             choices=choices,
             context_data=context_data,
-            resolver_callback=callback,
+            timeout=timeout,
+            registry=self._registry,
         )
-
-        did_resolve = resolution_event.wait(timeout=timeout)
-
-        if not did_resolve:
-            try:
-                self._registry.resolve(session_id, agent_id, correlation_id, choice="__timeout__", steering="timeout")
-            except KeyError:
-                pass
-            raise TimeoutError(
-                f"HITL request timed out after {timeout}s "
-                f"(session={session_id}, agent={agent_id}, correlation_id={correlation_id}): {question}"
-            )
-
-        return {
-            "choice": resolution_result["choice"],
-            "steering": resolution_result["steering"] or "",
-            "question": question,
-            "resolved": True,
-        }
+        return {"choice": answer["choice"], "steering": answer["steering"], "question": question, "resolved": True}
 
 
 class AutoResolveHitlContract:
-    """HITLContract for unattended runs: answer immediately."""
+    """HITLContract for unattended runs: answer at once, through the host's ``hitl.answer_by_itself`` door."""
 
-    def __init__(self, decision: str = "approve") -> None:
+    USES = frozenset({"hitl.answer_by_itself"})
+
+    def __init__(self, decision: str = "approve", *, apis: Api | None = None) -> None:
         self.decision = decision
+        self._apis = apis if apis is not None else api_for("hitl_contract", self, "auto_resolve")
 
     def request_approval(
         self,
@@ -98,12 +77,14 @@ class AutoResolveHitlContract:
         context_data: dict[str, Any],
         timeout: float | None = None,
     ) -> dict[str, Any]:
-        return {
-            "choice": self.decision,
-            "steering": "",
-            "question": question,
-            "resolved": True,
-        }
+        answer = self._apis.hitl.answer_by_itself(
+            decision=self.decision,
+            question=question,
+            session_id=session_id,
+            agent_id=agent_id,
+            correlation_id=correlation_id,
+        )
+        return {"choice": answer["choice"], "steering": answer["steering"], "question": question, "resolved": True}
 
 
 class RegistryUserIOContract:

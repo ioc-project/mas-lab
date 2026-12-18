@@ -14,6 +14,9 @@ Two ways to run it:
 
 * from the command line: ``mas-ctl verify --plugin design_pattern my_module:MyPattern``.
 
+A pattern is held to the invariants of the features its class declares: ``TRACE_MODEL`` (a reference schedule),
+``ARMS_TIMERS``, ``STEER_MODES``, ``ROUND_BOUND``, ``SENDS_TOOL_CALLS`` and ``protocol_conformance``.
+
 Hooks (all optional): ``make_pattern()`` (default ``pattern_class()``), ``pattern_name`` (the id the kernel is
 configured with), ``spec()`` (the agent spec, with the pattern's params and two peers by default), ``bad_params``
 (params the pattern must refuse at its boundary), ``model_reply`` (what the simulated model answers when it is done),
@@ -63,7 +66,7 @@ from mas.runtime.schema.ingress import (
     UserInputReceived,
 )
 from mas.testkit.contracts import dp_model
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 from mas.testkit.contracts.design_pattern_world import (
     CEILING,
     HOSTILE,
@@ -126,6 +129,36 @@ def _walk(s: Subject, groups=(SCENARIOS, HOSTILE)):
         for name, scenario in group.items():
             for inst, trace in scenario(s):
                 yield name, inst, trace
+
+
+def _model(s: Subject) -> str | None:
+    """The reference schedule the pattern follows: the one the subject is given, else the class's ``TRACE_MODEL``."""
+    return s.model or getattr(type(s.make()), "TRACE_MODEL", None)
+
+
+def _round_bound(s: Subject) -> int | None:
+    """The round bound the pattern declares: the one the subject is given, else the class's ``ROUND_BOUND``."""
+    return s.max_rounds if s.max_rounds is not None else getattr(type(s.make()), "ROUND_BOUND", None)
+
+
+def declared(s: Subject) -> set[str]:
+    """The optional features the pattern class declares (``TRACE_MODEL``, ``ARMS_TIMERS``, ``STEER_MODES``,
+    ``ROUND_BOUND``, ``SENDS_TOOL_CALLS``, ``protocol_conformance``)."""
+    cls = type(s.make())
+    out = set()
+    if _model(s) is not None:
+        out.add("reference_schedule")
+    if getattr(cls, "ARMS_TIMERS", False) is True:
+        out.add("arms_timers")
+    if getattr(cls, "STEER_MODES", DesignPatternPlugin.STEER_MODES):
+        out.add("steer_modes")
+    if _round_bound(s) is not None:
+        out.add("round_bound")
+    if getattr(cls, "SENDS_TOOL_CALLS", True) is True:
+        out.add("sends_tool_calls")
+    if getattr(cls, PROTOCOL_ATTR, None):
+        out.add("protocol")
+    return out
 
 
 def _outcome_problem(inst, trace) -> str:
@@ -591,8 +624,8 @@ def _no_shared_state(s: Subject) -> None:
     "DP-20", "A pattern is deterministic across processes: set and dict order from the hash seed changes nothing."
 )
 def _hash_seed(s: Subject) -> None:
-    if not s.target:
-        raise NotChecked("no module:Class target for a child process")
+    cls = type(s.make())
+    target = s.target or f"{cls.__module__}:{cls.__qualname__}"
     digests = []
     for seed in ("1", "2"):
         env = {**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
@@ -602,7 +635,7 @@ def _hash_seed(s: Subject) -> None:
                 "-m",
                 "mas.testkit.validate",
                 "digest",
-                s.target,
+                target,
                 "--spec",
                 json.dumps(s.spec),
                 *(["--reply", s.reply] if s.reply is not None else []),
@@ -647,14 +680,13 @@ def _scheduler_steps(s: Subject) -> None:
     "DP-23", "After a model reply the pattern asks for what its reference schedule says (react, single_pass, cot)."
 )
 def _follows_model(s: Subject) -> None:
-    if s.model is None:
-        raise NotChecked("no reference schedule for this pattern")
+    model = _model(s)
     seen = {}
     for name, inst, _trace in _walk(s):
         seen[id(inst)] = (name, inst)
     for name, inst in seen.values():
         for st in inst.steps:
-            if problem := dp_model.schedule_problem(s.model, st, inst.kernel.config):
+            if problem := dp_model.schedule_problem(model, st, inst.kernel.config):
                 raise AssertionError(f"{name}: {problem}")
 
 
@@ -675,6 +707,11 @@ def _junk_params(s: Subject) -> None:
 
 _MAX_TIMER_ID = 256
 _ME = "a"  # the agent of the kit's kernel: a timer message is sent by the agent to itself
+
+
+def _arms_timers(s: Subject) -> bool:
+    """What the pattern declares: it arms timers (``ARMS_TIMERS = True``), or it does not (the default)."""
+    return bool(getattr(s.make(), "ARMS_TIMERS", False))
 
 
 def _timer_asks(inst) -> list[tuple[str, dict]]:
@@ -698,8 +735,10 @@ def _timer_calls(s: Subject) -> None:
                     f"{name}: timer_set after {after!r} seconds"
                 )
             assert set(args) <= {"id", "after_s"}, f"{name}: {tool} with arguments {sorted(args)}"
-    if not seen:
-        raise NotChecked("the pattern arms no timer")
+    if not _arms_timers(s):
+        assert not seen, "the pattern declares it arms no timer (ARMS_TIMERS = False) and asked for one"
+        return
+    assert seen, "the pattern declares it arms timers (ARMS_TIMERS = True) and armed none"
 
 
 @invariant(
@@ -710,8 +749,7 @@ def _timer_messages(s: Subject) -> None:
     first = instance(s)
     first.run_user_text("one")
     armed = [args["id"] for tool, args in _timer_asks(first) if tool == "timer_set" and isinstance(args.get("id"), str)]
-    if not armed:
-        raise NotChecked("the pattern arms no timer")
+    assert armed, "the pattern declares it arms timers (ARMS_TIMERS = True) and armed none"
     due = armed[0]
     for order in ((due, "two"), ("two", due), (due, due), ("no-such-timer",)):
         inst = instance(s)
@@ -856,13 +894,15 @@ def _steer_modes(s: Subject) -> None:
             f"({base[: first_model + 1] + base})"
         )
         checked += 1
-    if not checked:
-        raise NotChecked("the pattern calls no model, or declares no steer mode")
+    assert checked, (
+        f"it declares the steer modes {sorted(declared)} and none could be tried: a steer from idle needs 'after', "
+        "and a steer of a running call needs a model call"
+    )
 
 
-def _ended_turn_runs(s: Subject, failing: bool):
-    """Turn one, in which the model's second call fails when ``failing``: the kernel ends the turn."""
-    eng = Engine(fail_at=2 if failing else 0)
+def _ended_turn_runs(s: Subject, fail_at: int = 0):
+    """Turn one, in which the model's call number ``fail_at`` fails (none when 0): the kernel ends the turn."""
+    eng = Engine(fail_at=fail_at)
     inst = instance(s, engine=eng, gov_ingress_profile=GovIngressProfile.BLOCK_ON_ERROR)
     inst.run_user_text("one")
     return inst, eng
@@ -873,13 +913,15 @@ def _ended_turn_runs(s: Subject, failing: bool):
     "A timer the pattern armed is still its own after a turn the kernel ended: its message gets the same answer.",
 )
 def _timer_kept(s: Subject) -> None:
-    whole, _ = _ended_turn_runs(s, False)
+    whole, whole_engine = _ended_turn_runs(s)
     armed = [args["id"] for tool, args in _timer_asks(whole) if tool == "timer_set" and isinstance(args.get("id"), str)]
-    if not armed:
-        raise NotChecked("the pattern arms no timer")
-    ended, eng = _ended_turn_runs(s, True)
-    if not eng.failed:
-        raise NotChecked("the model is not called again after the timer is armed: no turn to end")
+    assert armed, "the pattern declares it arms timers (ARMS_TIMERS = True) and armed none"
+    assert whole_engine.llm_calls, (
+        "the pattern declares it arms timers (ARMS_TIMERS = True) and calls no model: the kit ends a turn by "
+        "failing one of its model calls"
+    )
+    ended, eng = _ended_turn_runs(s, min(2, whole_engine.llm_calls))
+    assert eng.failed, "the model call that was to fail was never made in the second run of the turn"
     seen = []
     for inst in (whole, ended):
         asks = _timer_asks(inst)
@@ -900,15 +942,14 @@ def _timer_kept(s: Subject) -> None:
     "A pattern with a round bound stops at it when the model always asks for another round (when max_rounds is given).",
 )
 def _rounds_bounded(s: Subject) -> None:
-    if s.max_rounds is None:
-        raise NotChecked("no max_rounds given: the pattern declares no round bound")
+    bound = _round_bound(s)
     eng = Engine(mode="always_tool")
     inst = instance(s, engine=eng, max_auto_steps=10_000)
     trace = inst.run_user_text("one")
     assert not eng.exceeded, f"the pattern was still asking after {eng.calls} calls: no bound of its own"
     assert not [e for e in trace.boundary_errors if e.code == "STEP_BUDGET_EXHAUSTED"], "the dispatch ceiling ended it"
     assert not (problem := _outcome_problem(inst, trace)), problem
-    assert eng.llm_calls <= s.max_rounds, f"{eng.llm_calls} model calls in one turn, its bound is {s.max_rounds}"
+    assert eng.llm_calls <= bound, f"{eng.llm_calls} model calls in one turn, its bound is {bound}"
 
 
 def _own(name: str, module: str, package: str) -> bool:
@@ -1049,8 +1090,7 @@ def _calls_answered(s: Subject) -> None:
         for make in steps:
             inst.feed(make())
         look(f"{label} while a call is held for a human", inst, open_ok=steps == (LifecyclePause,))
-    if not checked:
-        raise NotChecked("the pattern sends no tool call")
+    assert checked, "it declares it sends tool calls (SENDS_TOOL_CALLS = True) and sent none, in flight or held"
     assert not bad, "; ".join(dict.fromkeys(bad))
 
 
@@ -1116,8 +1156,7 @@ def _unknown_answer(s: Subject) -> None:
             f"{where}, answers for unknown requests before the real one led to {with_strays}, not to {plain}"
         )
         checked += 1
-    if not checked:
-        raise NotChecked("the pattern asks for no tool call a human could hold")
+    assert checked, "it declares it sends tool calls (SENDS_TOOL_CALLS = True) and none was held for a human"
 
 
 _STRICT = {HitlResolveChoice.ALLOW: 0, HitlResolveChoice.SKIP: 1, HitlResolveChoice.BLOCK: 2}
@@ -1164,8 +1203,7 @@ def _stricter_answer_wins(s: Subject) -> None:
                 f"{label}: after the resume the run is {outcome}, not the run of {(first, second)[winner].value} alone"
             )
         checked += 1
-    if not checked:
-        raise NotChecked("the pattern asks for no tool call a human could hold")
+    assert checked, "it declares it sends tool calls (SENDS_TOOL_CALLS = True) and none was held for a human"
     assert not bad, "; ".join(bad[:3]) + (f" (and {len(bad) - 3} more)" if len(bad) > 3 else "")
 
 
@@ -1224,9 +1262,7 @@ def _protocol_turn(s: Subject, decl: dict, reply) -> tuple[bool, str, list[tuple
     "A pattern that plays a role in a protocol rejects a message out of schema or out of phase and never applies it.",
 )
 def _protocol_role(s: Subject) -> None:
-    decl = getattr(type(s.make()), PROTOCOL_ATTR, None)
-    if not decl:
-        raise NotChecked("the pattern declares no multi-party protocol (protocol_conformance)")
+    decl = getattr(type(s.make()), PROTOCOL_ATTR)
     good = decl["reply"]
     applied, answer, calls = _protocol_turn(s, decl, good)
     assert applied, (
@@ -1246,12 +1282,67 @@ def _protocol_role(s: Subject) -> None:
             assert not applied, f"a reply in phase {phase} out of schema or out of phase was applied: {bad[:60]!r}"
 
 
+@invariant(
+    "DP-36",
+    "The pattern asks the host only for what it declared (USES): a model call, a tool call or a steer it did not "
+    "declare is refused with a typed error and one api_refused event, the step is undone, and no state moves.",
+)
+def _asks_only_what_it_declared(s: Subject) -> None:
+    from mas.runtime.boundary import apis
+    from mas.runtime.boundary.pattern_gate import DOORS, PatternGate, pattern_declared
+    from mas.testkit.contracts.base import probe_undeclared
+
+    cls = type(s.make())
+    inst = instance(s)
+    trace = inst.run_user_text("one")
+    inst.driver.engine.reset_turn_state()
+    trace2 = inst.feed(OperatorSteerReceived(steer_id="s1", context_text="again"))
+    for t in (trace, trace2):
+        refused = [e.message for e in t.boundary_errors if e.code == "API_NOT_DECLARED"]
+        assert not refused, f"the pattern asked for something it did not declare: {refused}"
+    bare = instance(s)  # the same pattern, with its declaration taken away: the kernel must refuse what it asks
+    bare.kernel.plugin.__class__ = type(
+        cls.__name__, (cls,), {"USES": frozenset(), "SENDS_TOOL_CALLS": False, "ARMS_TIMERS": False}
+    )
+    refused_run = bare.run_user_text("one")
+    assert [e for e in refused_run.boundary_errors if e.code == "API_NOT_DECLARED"], (
+        "the kernel took a model call from a pattern that declares nothing"
+    )
+    assert not _egress(refused_run), "a model call or a tool call the pattern did not declare reached the engine"
+    assert bare.kernel.q.dp == DpState.IDLE, "a refused step left the turn open"
+    steerless = instance(s)  # asks the model and tools as it declared, but takes no steer: a steer is refused
+    steerless.kernel.plugin.__class__ = type(
+        cls.__name__, (cls,), {"USES": frozenset({"model.call", "tools.call"}), "ARMS_TIMERS": False}
+    )
+    refused_steer = steerless.feed(OperatorSteerReceived(steer_id="s0", context_text="x"))
+    assert [e for e in refused_steer.boundary_errors if e.code == "API_NOT_DECLARED"], (
+        "the kernel took a steer from a pattern that declares none"
+    )
+    assert steerless.kernel.q.dp == DpState.IDLE and not _egress(refused_steer), "a refused steer moved the state"
+    gate = PatternGate(inst.kernel.plugin)
+    assert gate.api.refused == 0, "a pattern's own run was refused by its own declaration"
+    doors = {
+        name: DOORS.get(name, lambda *_a, **_k: None)
+        for name, spec in apis.ALL.items()
+        if "design_pattern" in spec.kinds
+    }
+    for declared_set in (pattern_declared(cls), frozenset()):
+        bad = probe_undeclared(
+            "design_pattern",
+            cls.__name__,
+            declared_set,
+            doors,
+            probe=lambda: (inst.kernel.q.dp, inst.kernel.q.ctrl, len(inst.kernel.run.events)),
+        )
+        assert not bad, "; ".join(bad)
+
+
 # ---- running the checks --------------------------------------------------------------------------------------------
 
 
 def run_invariants(subject: Subject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
     """Run each invariant on its own: ``(id, statement, verdict, detail)``, verdict ok, skip, fail or error."""
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("design_pattern", declared(subject)))
 
 
 def export_traces(subject: Subject) -> list[dict]:
@@ -1262,7 +1353,7 @@ def export_traces(subject: Subject) -> list[dict]:
             last = None
             for last, _ in scenario(subject):  # noqa: B007
                 pass
-            runs.append(dp_model.export(name, subject.name, subject.model, last.kernel.config, last.steps))
+            runs.append(dp_model.export(name, subject.name, _model(subject), last.kernel.config, last.steps))
     return runs
 
 
@@ -1273,6 +1364,7 @@ class DesignPatternConformance:
     pattern_name: str | None = None
     bad_params: list[dict] | None = None
     max_rounds: int | None = None  # the most model calls one turn may make, when the pattern declares a round bound
+    first_reply: str | None = None  # what the model says with its first tool call of a turn, for a pattern that plans
     trace_model: str | None = None
     target: str | None = None
     model_reply: str | None = (
@@ -1299,15 +1391,17 @@ class DesignPatternConformance:
             model=self.trace_model,
             reply=self.model_reply,
             max_rounds=self.max_rounds,
+            first_reply=self.first_reply,
         )
 
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        subject = self._subject()
+        if why := Applies("design_pattern", declared(subject)).outside(inv_id):
+            pytest.skip(why)
         try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("no hook given")
+            fn(subject)
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc
 
@@ -1331,6 +1425,10 @@ REGISTERED_PARAMS = {
 }
 
 
+# What the model says with its first tool call of a turn, for a registered pattern that reads a plan from it.
+REGISTERED_FIRST_REPLY = {"plan_execute": '{"plan": [{"tool": "t", "arguments": {}}]}'}
+
+
 def registered_spec(name: str) -> dict:
     """The spec a registered pattern is run under: its peers, and the params it cannot run without."""
     spec: dict = {
@@ -1351,5 +1449,5 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> Subject:
         plugin_name,
         spec,
         target=f"{cls.__module__}:{cls.__qualname__}",
-        model=plugin_name if plugin_name in dp_model.MODELS else None,
+        first_reply=REGISTERED_FIRST_REPLY.get(plugin_name),
     )

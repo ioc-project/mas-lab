@@ -37,7 +37,7 @@ SPAWNS = {
     f"{_CTRL}jobs.py": "run_job's env is child_env(..., lab=True), built by submit",
     f"{_STEPS}environment/shell_action.py": "the CHILD_KEYS of the CLI's child_env base",
     "library-skills/src/sandbox/runner.py": "the sandbox process's own _SAFE_ENV_KEYS allowlist",
-    "library-standard/src/mas/library/standard/plugins/loop/stdio_harness.py": "only the loop's configured env",
+    "runtime/src/mas/runtime/boundary/host_doors.py": "the process.start door: only the env its caller gives",
 }
 YAML_READERS = dict.fromkeys(
     [

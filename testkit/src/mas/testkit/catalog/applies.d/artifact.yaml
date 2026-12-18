@@ -1,0 +1,6 @@
+features:
+  schema: "a schema for its records (the schema field of its description)"
+  stream_file: "a file the lab's own sink writes from its stream (a json, jsonl or csv format, on a stream that is persisted)"
+requires:
+  AR-11: schema
+  AR-13: stream_file

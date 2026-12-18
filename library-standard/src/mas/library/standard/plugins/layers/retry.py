@@ -34,6 +34,8 @@ class RetryLayer(LayerLifecycle):
     call_kinds = ("llm", "tool")
     priority = 80
     observes_failures = True
+    refuses = False
+    keeps_state = False
 
     inner: Any = None
     policy: RetryPolicy = field(default_factory=RetryPolicy.llm_default)

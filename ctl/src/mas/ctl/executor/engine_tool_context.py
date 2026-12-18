@@ -131,6 +131,11 @@ class MaterializedEngineToolContext:
                     driver_ctx.current_spec = spec_log.current_spec(self.session_id)
         return child_id
 
+    def observability_of(self, agent_id: str) -> Any:
+        """The observability of an agent of this run (``None`` when it has none)."""
+        instance = getattr(self.materialized, "instances", {}).get(agent_id)
+        return getattr(getattr(instance, "driver", None), "observability", None)
+
     def can_keep(self) -> bool:
         """Kept subagents are addresses: they need the session's comm bus (a lone chat has none)."""
         return getattr(self.materialized, "bus", None) is not None

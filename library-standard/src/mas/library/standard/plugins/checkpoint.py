@@ -26,6 +26,7 @@ class JsonCheckpointStore:
     """Disk plugin: one JSON file per checkpoint (kernel persist)."""
 
     plugin_id: ClassVar[str] = "disk"
+    USES: ClassVar[frozenset[str]] = frozenset({"state.save", "state.restore"})
     directory: Path
     memory_seeds: list[dict] = field(default_factory=list)
     turn_counter: int = 0
@@ -85,6 +86,7 @@ class InMemoryCheckpointStore:
     """Memory plugin: process-local map for backtrack without files."""
 
     plugin_id: ClassVar[str] = "memory"
+    USES: ClassVar[frozenset[str]] = frozenset({"state.save", "state.restore"})
     snapshots: dict[Path, dict] = field(default_factory=dict)
     counter: int = 0
     memory_seeds: list[dict] = field(default_factory=list)
@@ -126,6 +128,7 @@ class HybridCheckpointStore:
     """Hybrid plugin: memory copy plus disk files (kernel persist + live backtrack)."""
 
     plugin_id: ClassVar[str] = "hybrid"
+    USES: ClassVar[frozenset[str]] = frozenset({"state.save", "state.restore"})
     directory: Path
     memory: InMemoryCheckpointStore = field(default_factory=InMemoryCheckpointStore)
     _alias: dict[Path, Path] = field(default_factory=dict)

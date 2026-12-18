@@ -1,0 +1,8 @@
+features:
+  arrival_order: "a delivery order of arrival (delivery_order = 'arrival', the default): it declares another order"
+  wakes_on_enqueue: "wakes_on_enqueue: it starts no turn on a queued message, mail waits for a call or a pull by design"
+  refuses_messages: "refuses_messages: a message it declines or drops"
+requires:
+  RC-10: arrival_order
+  RC-12: refuses_messages
+  RC-13: wakes_on_enqueue

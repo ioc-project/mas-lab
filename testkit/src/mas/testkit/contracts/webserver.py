@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import make_registry, run_all
 
 _INVARIANTS, _register = make_registry()
 INVARIANTS = _INVARIANTS
@@ -390,12 +390,15 @@ def _blocking(s: WebserverSubject) -> None:
     import sys
 
     cls = type(s.make())
-    if not callable(getattr(cls, "serve_blocking", None)):
-        raise NotChecked("the plugin has no serve_blocking")
-    if cls.__module__ in ("__main__", "builtins") or "<locals>" in cls.__qualname__:
-        raise NotChecked("the class cannot be imported by name in a child process")
+    assert callable(getattr(cls, "serve_blocking", None)), (
+        "the plugin has no serve_blocking, which the contract asks for"
+    )
+    assert cls.__module__ not in ("__main__", "builtins") and "<locals>" not in cls.__qualname__, (
+        f"{cls.__qualname__} cannot be imported by name: a plugin is loaded by its module and name, so the kit starts "
+        "its serve_blocking in a child process the same way"
+    )
     if sys.platform == "win32":
-        raise NotChecked("the child is stopped with POSIX signals")
+        raise RuntimeError("the kit stops the child process with POSIX signals: it cannot run on this platform")
 
     def one(sig: signal.Signals) -> None:
         port = free_port()
@@ -453,6 +456,23 @@ def _other_address() -> str | None:
     return None if ip.startswith("127.") or ip == "0.0.0.0" else ip
 
 
+def _second_address() -> str:
+    """An address of this machine other than ``HOST``: the one of its network when it has one, else the second
+    loopback address (all of 127.0.0.0/8 is loopback on Linux, and a socket on 127.0.0.1 does not answer there)."""
+    other = _other_address()
+    if other is not None:
+        return other
+    for candidate in ("127.0.0.2",):
+        with socket.socket() as wide, socket.socket() as tight:
+            wide.bind(("0.0.0.0", 0))  # noqa: S104
+            wide.listen()
+            tight.bind((HOST, 0))
+            tight.listen()
+            if _reachable(candidate, wide.getsockname()[1]) and not _reachable(candidate, tight.getsockname()[1]):
+                return candidate
+    raise RuntimeError("this machine has no address other than 127.0.0.1 that reaches a socket on all interfaces")
+
+
 def _reachable(ip: str, port: int) -> bool:
     try:
         with socket.create_connection((ip, port), timeout=3):
@@ -470,25 +490,22 @@ def _reachable(ip: str, port: int) -> bool:
 def _interfaces_and_tls(s: WebserverSubject) -> None:
     import ssl
 
-    other = _other_address()
-    checked = False
-    if other is not None:
-        port = free_port()
-        handle = s.make().serve_background(KitApp("wide"), host="0.0.0.0", port=port)  # noqa: S104
-        try:
-            _wait_up(port)
-            assert _get(port)[1] == "wide:x", "a server on all interfaces does not answer on loopback"
-            assert _reachable(other, port), f"a server given 0.0.0.0 does not answer on {other}"
-        finally:
-            _close(handle)
-        port = free_port()
-        handle = s.make().serve_background(KitApp("tight"), host=HOST, port=port)
-        try:
-            _wait_up(port)
-            assert not _reachable(other, port), f"a server given {HOST} answers on {other}: it is open to the network"
-        finally:
-            _close(handle)
-        checked = True
+    other = _second_address()
+    port = free_port()
+    handle = s.make().serve_background(KitApp("wide"), host="0.0.0.0", port=port)  # noqa: S104
+    try:
+        _wait_up(port)
+        assert _get(port)[1] == "wide:x", "a server on all interfaces does not answer on loopback"
+        assert _reachable(other, port), f"a server given 0.0.0.0 does not answer on {other}"
+    finally:
+        _close(handle)
+    port = free_port()
+    handle = s.make().serve_background(KitApp("tight"), host=HOST, port=port)
+    try:
+        _wait_up(port)
+        assert not _reachable(other, port), f"a server given {HOST} answers on {other}: it is open to the network"
+    finally:
+        _close(handle)
     port = free_port()
     handle = s.make().serve_background(KitApp("plain"), host=HOST, port=port)
     try:
@@ -522,8 +539,6 @@ def _interfaces_and_tls(s: WebserverSubject) -> None:
         assert (status, body) == (200, "plain:x"), f"after TLS and junk bytes the server answers {status} {body!r}"
     finally:
         _close(handle)
-    if not checked:
-        raise NotChecked("this machine has no address other than loopback: only the plain http half was checked")
 
 
 def run_invariants(subject: WebserverSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
@@ -548,7 +563,5 @@ class WebserverConformance:
         statement, fn = INVARIANTS[inv_id]
         try:
             fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

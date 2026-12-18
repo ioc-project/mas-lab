@@ -11,6 +11,7 @@ from typing import Any
 # library-ioa and fastapi are installed by `task install-dev`; a missing one is an error, not a skipped file.
 import fastapi  # noqa: F401
 import pytest
+from kit_rows import OUTSIDE, one_row
 from library_ioa.plugins.a2a.exposure import A2AExposure
 from mas.testkit.contracts.agent_expose import (
     INVARIANTS,
@@ -177,7 +178,7 @@ class RestLeaksFailure(Good):
 def verdict(cls: type, inv_id: str) -> str:
     if cls is ReusesApp:
         ReusesApp._app = None
-    (row,) = run_invariants(AgentExposeSubject(cls, cls.__name__), [inv_id])
+    row = one_row(run_invariants(AgentExposeSubject(cls, cls.__name__), [inv_id]))
     return row[2]
 
 
@@ -217,6 +218,26 @@ def test_mutant_is_caught(cls: type, inv_id: str) -> None:
     assert verdict(cls, inv_id) in ("fail", "error")
     red = {i for i in INVARIANTS if i != inv_id and verdict(cls, i) in ("fail", "error")}
     assert red <= COLLATERAL.get(cls, set()), f"the mutant turns {sorted(red)} red too"
+
+
+class DeclaresNothingOptional(Good):
+    """Serves JSON-RPC only and declares no setting it refuses."""
+
+    wires = ("jsonrpc",)
+    bad_settings = ()
+
+
+class DeclaresAWireNobodySpeaks(Good):
+    wires = ("jsonrpc", "carrier-pigeon")
+
+
+def test_an_exposure_that_declares_neither_is_not_asked_about_them() -> None:
+    assert {verdict(DeclaresNothingOptional, i) for i in ("AE-09", "AE-10")} == {OUTSIDE}
+    assert {verdict(DeclaresNothingOptional, i) for i in INVARIANTS if i not in ("AE-09", "AE-10")} == {"ok"}
+
+
+def test_a_declared_wire_the_kit_cannot_speak_fails_it_is_not_skipped() -> None:
+    assert verdict(DeclaresAWireNobodySpeaks, "AE-10") == "fail"
 
 
 def test_every_invariant_has_a_mutant() -> None:

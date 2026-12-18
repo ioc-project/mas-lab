@@ -1,0 +1,4 @@
+features:
+  starts_process: "STARTS_PROCESS = True (it starts a process, whose environment the loop gives)"
+requires:
+  AL-11: starts_process

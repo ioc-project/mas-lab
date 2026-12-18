@@ -28,7 +28,7 @@ from typing import Any
 import pytest
 from mas.lab.benchmark.execution.roles import DesignContext, PlannedRun
 from mas.runtime.registry import get_registry
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -47,7 +47,7 @@ class ScenarioGeneratorSubject:
     """Params that name a scenario or item that does not exist, or are malformed: each must be refused with a ValueError."""  # noqa: E501
     expected: Callable[[DesignContext], set[tuple[str, Any]]] | None = None
     """What the design means: the (scenario id, item id) pairs it asks for, written independently of the generator.
-    ``None`` falls back on the plugin's own optional ``expected_pairs(ctx)``; with neither, SG-09 is not checked."""
+    ``None`` falls back on the plugin's own ``expected_pairs(ctx)``; a generator with neither fails SG-09."""
 
     def params(self, scenarios: list[str], items: list[dict]) -> dict:
         return copy.deepcopy(self.design(scenarios, items)) if self.design else {}
@@ -202,19 +202,16 @@ def _declared(s: ScenarioGeneratorSubject) -> None:
     known = set(get_registry().list_names("scheduler"))
     assert not default or default in known, (
         f"default_scheduler {default!r} is not a registered scheduler ({sorted(known)})"
-    )
-    if not default:
-        raise NotChecked("no default scheduler: the host uses coverage")
+    )  # an empty one is allowed: the host then uses coverage
 
 
 @invariant("SG-09", "The plan holds exactly the (scenario, item) pairs the design asks for: none left out, none added.")
 def _covers_the_design(s: ScenarioGeneratorSubject) -> None:
     g0 = s.make()
     oracle = s.expected or getattr(g0, "expected_pairs", None)
-    if oracle is None:
-        raise NotChecked(
-            "the meaning of its design is not declared: give the subject `expected` or the plugin `expected_pairs(ctx)`"
-        )  # noqa: E501
+    assert oracle is not None, (
+        "the meaning of its design is not declared: give the subject `expected` or the plugin `expected_pairs(ctx)`"
+    )
     for label, ctx in _cases(s):
         want = {(str(a), b) for a, b in oracle(ctx)}
         got = {(r.scenario_id, r.item.get("id")) for r in _gen(s, ctx)}
@@ -290,8 +287,6 @@ class ScenarioGeneratorConformance:
         statement, fn = INVARIANTS[inv_id]
         try:
             fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc
 

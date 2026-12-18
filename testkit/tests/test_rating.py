@@ -96,4 +96,10 @@ def test_a_certificate_carries_the_summary(tmp_path, monkeypatch) -> None:
         catalog.properties("secret_store")
     )
     rows = certify.listing()
-    assert rows and rows[0]["grade"] in list("ABCDE")
+    assert rows and "grade" not in rows[0] and rows[0]["holds"] is True
+
+
+def test_a_property_that_is_not_applicable_to_the_plugin_is_left_out_of_its_score() -> None:
+    r = rating.rate([prop("a", "guaranteed"), prop("b", "not_applicable"), prop("c", "not_checked")])
+    assert r["properties"] == 2 and r["not_applicable"] == 1
+    assert r["score"] == 50.0  # b is not a failed check; c still is

@@ -8,6 +8,10 @@ already report), ``Emit`` (fields of a native ``TransportEvent``) or ``Passthrou
 internal event). Intake runs inside the protocol caller's own span calls: a classifier that raises costs the caller
 that span's event, and one that answers wrongly puts a wrong record in the graph.
 
+What a classifier declares decides what is asked of it: an SDK scope (``scope_names()``), mapped span names
+(``mapped_span_names()``), aliases (``aliases()``) and spans of calls the hooks report (``hooked_spans``). One that
+owns no scope has its events from the hooks and classifies no SDK span.
+
 The kit asks it over spans with any name, scope, kind and attributes, hostile ones included (``None`` values, bytes,
 huge text, nested maps).
 
@@ -28,7 +32,7 @@ from typing import Any
 import pytest
 from mas.runtime.schema.transport import INTERNAL, SIDES, SOURCE_SDK_SPAN, TRANSPORT_KINDS, TransportEvent
 from mas.runtime.transport.classifier import Alias, AliasTable, Drop, Emit, Passthrough, SpanView
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -37,6 +41,21 @@ INVARIANTS, invariant = make_registry()
 class TransportClassifierSubject:
     make: Callable[[], Any]
     name: str
+
+
+def declared(subject: TransportClassifierSubject) -> set[str]:
+    """The optional features the classifier declares: what its scope, mapped names, aliases and hooked spans say."""
+    p = subject.make()
+    features = set()
+    if p.scope_names():
+        features.add("sdk_scope")
+    if p.mapped_span_names():
+        features.add("mapped_names")
+    if p.aliases().events:
+        features.add("aliases")
+    if getattr(p, "hooked_spans", None):
+        features.add("hooked_spans")
+    return features
 
 
 ATTRIBUTES: list[dict[str, Any]] = [
@@ -160,8 +179,7 @@ def _emits_events(s: TransportClassifierSubject) -> None:
             assert event.kind in TRANSPORT_KINDS and event.side in SIDES
             if span.span_id:
                 assert event.correlation_key, f"{when} of {span.name[:40]!r}: the event has no correlation key"
-    if not emitted:
-        raise NotChecked("the classifier emits nothing: its events come from hooks")
+    assert emitted, "it declares an SDK scope and emitted no event for any span of it, at start or at end"
 
 
 @invariant("TC-04", "A span is announced once: it is never emitted at its start and again at its end.")
@@ -224,8 +242,6 @@ def _own_scope(s: TransportClassifierSubject) -> None:
 def _aliases_match_events(s: TransportClassifierSubject) -> None:
     p = s.make()
     table = p.aliases()
-    if not table.events:
-        raise NotChecked("the classifier declares no alias")
     # The hooks build a TransportEvent and take these names out of the attributes they were given, into its own
     # fields: ``attributes``, the only place an alias reads a native value from, never holds them.
     lifted = {"session_id", "agent_id", "call_id", "run_id", "mas_id"}
@@ -249,14 +265,11 @@ class _Intake:
     """The real telemetry intake over one classifier, with a sink that keeps the events it makes."""
 
     def __init__(self, classifier: Any) -> None:
-        try:
-            from threading import Lock
+        from threading import Lock
 
-            from mas.library.telemetry.transport import warnings as warn
-            from mas.library.telemetry.transport.intake import IntakeConfig, _Processor
-            from mas.library.telemetry.transport.registry import ClassifierSet
-        except ImportError as exc:
-            raise NotChecked(f"the telemetry intake is not installed: {exc}") from exc
+        from mas.library.telemetry.transport import warnings as warn
+        from mas.library.telemetry.transport.intake import IntakeConfig, _Processor
+        from mas.library.telemetry.transport.registry import ClassifierSet
         from mas.runtime.transport.config import ProtocolTransportConfig, TransportObservabilityConfig
         from mas.runtime.transport.emit import bind_config, bind_sink
         from mas.runtime.transport.emit import reset as reset_bus
@@ -326,8 +339,7 @@ class _Intake:
 def _mapped_names_seen(s: TransportClassifierSubject) -> None:
     p = s.make()
     scopes, mapped = p.scope_names(), p.mapped_span_names()
-    if not scopes or not mapped:
-        raise NotChecked("the classifier maps no span name of an SDK scope")
+    assert scopes, f"it maps {len(mapped)} span name(s) and owns no SDK scope to see them in"
     for name in mapped:
         for attrs in ATTRIBUTES[:3]:
             span = SpanView(name=name, scope_name=scopes[0], kind="CLIENT", attributes=attrs, span_id="0a0b0c")
@@ -359,9 +371,7 @@ def _mapped_names_seen(s: TransportClassifierSubject) -> None:
 )
 def _hooks_not_doubled(s: TransportClassifierSubject) -> None:
     p = s.make()
-    hooked = getattr(p, "hooked_spans", None)
-    if not hooked:
-        raise NotChecked("the classifier declares no span of a call the hooks report")
+    hooked = p.hooked_spans
     scopes = p.scope_names()
     assert scopes, "it declares hooked spans and owns no scope"
     for entry in hooked:
@@ -393,7 +403,7 @@ def _hooks_not_doubled(s: TransportClassifierSubject) -> None:
 def run_invariants(
     subject: TransportClassifierSubject, only: list[str] | None = None
 ) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("transport_classifier", declared(subject)))
 
 
 class TransportClassifierConformance:
@@ -412,9 +422,11 @@ class TransportClassifierConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        subject = self._subject()
+        why = Applies("transport_classifier", declared(subject)).outside(inv_id)
+        if why:
+            pytest.skip(why)
         try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
+            fn(subject)
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

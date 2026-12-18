@@ -36,7 +36,7 @@ from typing import Any
 
 import pytest
 from mas.runtime.boundary.related_state import RelatedStateRef
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -53,7 +53,7 @@ class RelatedStateSubject:
     def plugin(self) -> Any:
         p = self.make()
         if getattr(p, "root", None) is None:
-            raise NotChecked("the plugin has no root: the kit cannot fill its workspace")
+            raise AssertionError("the plugin has no root: the kit cannot fill its workspace")
         Path(p.root).mkdir(parents=True, exist_ok=True)
         return p
 
@@ -65,7 +65,7 @@ class RelatedStateSubject:
             if pname == "self" or param.kind in (param.VAR_POSITIONAL, param.VAR_KEYWORD):
                 continue
             if not hasattr(p, pname):
-                raise NotChecked(f"cannot build a second plugin over the same place: no attribute {pname!r}")
+                raise AssertionError(f"cannot build a second plugin over the same place: no attribute {pname!r}")
             args[pname] = getattr(p, pname)
         return type(p)(**args)
 
@@ -387,7 +387,7 @@ def _atomic_restore(s: RelatedStateSubject) -> None:
         p.restore(SESSION, ref)
     total, done = counted.calls, _tree(p)  # what an undisturbed restore leaves is "as saved" here
     if total == 0:
-        raise NotChecked("restore makes no file or process call the kit can fail")
+        raise AssertionError("restore makes no file or process call the kit can fail")
     step = max(1, total // 40)
     points = sorted({*range(1, total + 1, step), total})
     for k in points:
@@ -448,8 +448,7 @@ def _ignored_files(s: RelatedStateSubject) -> None:
 
     p = s.plugin()
     declared = getattr(p, "ignored", None)
-    if declared is None:
-        raise NotChecked("the plugin declares no ignored files: it promises nothing about them")
+    assert declared is not None, "it declares ignored files and its ignored is None"
     assert isinstance(declared, (tuple, list)) and all(isinstance(x, str) and x for x in declared), (
         f"ignored is {declared!r}, not a sequence of non-empty globs"
     )
@@ -535,13 +534,18 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> RelatedStateSubjec
         tmp = _fresh_root()
         if plugin_name == "copy_dir":
             return cls(tmp / "ws", tmp / "cache", **params)
-        raise NotChecked(f"{plugin_name} is not built by the kit: it needs a workspace the kit cannot make")
+        raise AssertionError(f"{plugin_name} is not built by the kit: it needs a workspace the kit cannot make")
 
     return RelatedStateSubject(make, plugin_name)
 
 
+def declared(subject: RelatedStateSubject) -> set[str]:
+    """The optional features the plugin declares: ``ignored``, the globs it leaves out of a capture."""
+    return {"ignored"} if getattr(subject.plugin(), "ignored", None) is not None else set()
+
+
 def run_invariants(subject: RelatedStateSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("related_state", declared(subject)))
 
 
 class RelatedStateConformance:
@@ -559,9 +563,10 @@ class RelatedStateConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        subject = self._subject()
+        if why := Applies("related_state", declared(subject)).outside(inv_id):
+            pytest.skip(why)
         try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
+            fn(subject)
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

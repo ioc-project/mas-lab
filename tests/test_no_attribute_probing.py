@@ -101,6 +101,10 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
         1,
         "a registered peer may be any object that runs turns: one without _run_turn is not reachable",
     ),
+    (f"{STD}/plugins/agentcomm/stack.py", "StackAgentComm.IN_PROCESS", "getattr"): (
+        1,
+        "the bottom of the stack is any link: one that declares no IN_PROCESS flag is not in process",
+    ),
     (f"{STD}/plugins/agentcomm/stack.py", "StackAgentComm._stamp", "getattr"): (
         2,
         "the lower link is whatever the stack wraps: it may name its session or not",

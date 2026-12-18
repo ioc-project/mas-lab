@@ -28,7 +28,7 @@ from typing import Any
 
 import pytest
 from mas.lab.benchmark.execution.roles import AttemptResult
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -43,9 +43,14 @@ class ExecutorSubject:
     def executor(self, timeout_s: float | None = None) -> Any:
         p = self.make()
         p.validate_params(dict(self.params))
-        if timeout_s is not None and hasattr(p, "timeout_s"):
+        if timeout_s is not None and "timeout" in declared(self):
             p.timeout_s = timeout_s
         return p
+
+
+def declared(s: ExecutorSubject) -> set[str]:
+    """The optional features the executor class declares: a ``timeout_s`` attribute, the bound the host sets."""
+    return {"timeout"} if hasattr(s.make, "timeout_s") else set()
 
 
 def _attempt(
@@ -215,8 +220,6 @@ def _shrunk_grace(ex: Any) -> tuple[Any, float | None]:
 )
 def _timeout(s: ExecutorSubject) -> None:
     ex = s.executor(timeout_s=0.3)
-    if not hasattr(ex, "timeout_s"):
-        raise NotChecked("the executor has no timeout_s")
     mod, old = _shrunk_grace(ex)
     release = threading.Event()
     guard = 3.0 if old is not None else 9.0  # an executor with its own grace period is given time for it
@@ -405,7 +408,7 @@ def _runner_contract(s: ExecutorSubject) -> None:
 
 
 def run_invariants(subject: ExecutorSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("executor", declared(subject)))
 
 
 class ExecutorConformance:
@@ -422,9 +425,9 @@ class ExecutorConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        if why := Applies("executor", declared(self._subject())).outside(inv_id):
+            pytest.skip(why)
         try:
             fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

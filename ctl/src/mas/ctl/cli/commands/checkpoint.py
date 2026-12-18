@@ -12,6 +12,8 @@ from pathlib import Path
 import click
 from mas.ctl.adapters.checkpoint import JsonCheckpointStore
 from mas.runtime.session import ManifestRef
+from mas.runtime.state.checkpoint_api import restore as restore_checkpoint
+from mas.runtime.state.checkpoint_api import save as save_checkpoint
 
 
 @click.group("checkpoint")
@@ -40,7 +42,7 @@ def fork_cmd(path: Path, output_dir: Path | None, session_id: str | None) -> Non
     """Create a new v2 checkpoint branch without changing the source file."""
     source_store = JsonCheckpointStore(path.parent)
     try:
-        payload = source_store.load_payload(path)
+        payload = restore_checkpoint(source_store, path)
     except (OSError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
     if payload.get("version") != 2:
@@ -67,7 +69,7 @@ def fork_cmd(path: Path, output_dir: Path | None, session_id: str | None) -> Non
     payload["label"] = label
     output_store = JsonCheckpointStore(output_dir or path.parent)
     # Session-id prefix keeps the seed file inside JsonCheckpointStore.retain's glob.
-    fork_path = output_store.save(payload, label=f"{fork_id}-{label}")
+    fork_path = save_checkpoint(output_store, payload, label=f"{fork_id}-{label}")
     click.echo(str(fork_path))
 
 

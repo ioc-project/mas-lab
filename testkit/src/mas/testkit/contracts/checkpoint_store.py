@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, probe_undeclared, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -128,9 +128,7 @@ def _retain_scoped(s: CheckpointStoreSubject) -> None:
 def _shared_place(s: CheckpointStoreSubject) -> None:
     first = s.store()
     path = first.save(_snap(), label="shared")
-    directory = getattr(first, "directory", None)
-    if directory is None:
-        raise NotChecked("the store has no place other than the process")
+    directory = first.directory
     second = s.make(directory=directory)
     assert _body(second.load_payload(path)) == _snap(), "a new store over the same directory cannot read the checkpoint"
 
@@ -202,10 +200,8 @@ def _still(st: Any, path: Path, expected: dict, why: str) -> None:
     "A save that fails leaves the checkpoints already saved readable and complete, and lists no half-written one.",
 )
 def _atomic(s: CheckpointStoreSubject) -> None:
-    ran = False
     st = s.store()
     if hasattr(st, "payload_validator"):
-        ran = True
         st.payload_validator = _poison
         old = st.save(_snap(1), label="atom")
         before = _readable(st)
@@ -220,7 +216,6 @@ def _atomic(s: CheckpointStoreSubject) -> None:
     st = s.store()
     directory = getattr(st, "directory", None)
     if directory is not None:
-        ran = True
         old = st.save(_snap(1), label="atom")
         before = _readable(st)
         for label in ("atom", "fresh"):  # over the saved checkpoint, and as a new one
@@ -233,8 +228,6 @@ def _atomic(s: CheckpointStoreSubject) -> None:
                     raise AssertionError("a write that failed was reported as a save")
             _still(st, old, _snap(1), f"a save of {label!r} whose write failed")
             assert _readable(st) == before, f"a save of {label!r} that failed left a half-written checkpoint listed"
-    if not ran:
-        raise NotChecked("the store takes no validator and writes no files")
 
 
 @invariant("CS-09", "It adds nothing of its own to a snapshot: the process environment never reaches a checkpoint.")
@@ -390,8 +383,69 @@ def _no_secret_in_snapshot(s: CheckpointStoreSubject) -> None:
             os.environ["MAS_KIT_ENV_SECRET"] = previous
 
 
+@invariant(
+    "CS-12",
+    "A state API the store did not declare (state.save, state.restore) is refused by the host with a typed error and "
+    "one trace event, and the store is not reached: nothing is written and nothing is read.",
+)
+def _undeclared_state_api_refused(s: CheckpointStoreSubject) -> None:
+    from unittest import mock
+
+    from mas.runtime.boundary import apis
+    from mas.runtime.boundary.apis import ApiNotDeclared, declared_uses
+    from mas.runtime.state import checkpoint_api
+
+    st = s.store()
+    cls = type(st)
+    path = st.save(_snap(), label="gate")
+    for declared_set in (declared_uses(cls, "checkpoint_store"), frozenset()):
+        bad = probe_undeclared(
+            "checkpoint_store",
+            cls.__name__,
+            declared_set,
+            checkpoint_api.store_doors(st),
+            args={"state.save": ((_snap(2),), {"label": "gate"}), "state.restore": ((path,), {})},
+            probe=lambda: sorted(map(str, st.list_checkpoints())),
+        )
+        assert not bad, "; ".join(bad)
+
+    for declares, refused in (
+        (frozenset({"state.restore"}), "state.save"),
+        (frozenset({"state.save"}), "state.restore"),
+    ):
+        # the same store over the same place, declaring only what is listed
+        other = object.__new__(type("Declares", (cls,), {"USES": declares}))
+        other.__dict__.update(st.__dict__)
+        events: list[dict[str, Any]] = []
+        listed = sorted(map(str, other.list_checkpoints()))
+        with mock.patch.object(apis, "_emit", events.append):
+            try:
+                if refused == "state.save":
+                    checkpoint_api.save(other, _snap(3), label="refused")
+                else:
+                    checkpoint_api.restore(other, path)
+            except ApiNotDeclared as exc:
+                assert exc.api == refused, f"the host refused {exc.api}, not {refused}"
+            else:
+                raise AssertionError(f"{refused} was not declared and the host went through with it")
+        assert [e.get("api") for e in events] == [refused], f"the host traced {[e.get('api') for e in events]}"
+        assert sorted(map(str, other.list_checkpoints())) == listed, f"the refusal of {refused} moved the store"
+
+
+def declared(subject: CheckpointStoreSubject) -> set[str]:
+    """The optional features the store declares, by what it exposes: a ``directory`` it keeps its checkpoints in and a
+    ``payload_validator`` it runs before a save."""
+    st = subject.store()
+    found = set()
+    if getattr(st, "directory", None) is not None:
+        found |= {"directory", "save_can_fail"}
+    if hasattr(st, "payload_validator"):
+        found.add("save_can_fail")
+    return found
+
+
 def run_invariants(subject: CheckpointStoreSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("checkpoint_store", declared(subject)))
 
 
 class CheckpointStoreConformance:
@@ -407,9 +461,10 @@ class CheckpointStoreConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        subject = self._subject()
+        if why := Applies("checkpoint_store", declared(subject)).outside(inv_id):
+            pytest.skip(why)
         try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
+            fn(subject)
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

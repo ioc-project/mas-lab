@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from kit_rows import one_row
 from mas.lab.benchmark.pipeline.artifact import Artifact, ArtifactError
 from mas.lab.lab.config import artifact_types as at
 from mas.testkit.contracts.artifact import INVARIANTS, ArtifactConformance, ArtifactSubject, run_invariants
@@ -224,7 +225,7 @@ def verdict(case: dict[str, Any], inv_id: str) -> str:
     Shared.info = good()
     Drifting.n = 0
     kw = {"uri": strict_uri, "schema_dir": lambda: SCHEMA_DIR, **{k: v for k, v in case.items() if k != "make"}}
-    (row,) = run_invariants(subject(case.get("make", good), **kw), [inv_id])
+    row = one_row(run_invariants(subject(case.get("make", good), **kw), [inv_id]))
     return row[2]
 
 
@@ -284,6 +285,28 @@ def test_mutant_turns_only_its_invariant_red(label: str, case: dict, inv_id: str
     red = {i for i in INVARIANTS if verdict(case, i) in ("fail", "error")}
     assert inv_id in red
     assert red <= {inv_id} | COLLATERAL.get(label, set()), f"{label} also turns {sorted(red)} red"
+
+
+def test_a_type_that_declares_no_schema_and_no_stream_file_is_not_held_to_them() -> None:
+    # kills: AR-11 and AR-13 run on, or listed as skipped for, a type that does not declare what they need
+    rows = {r[0] for r in run_invariants(subject(changed(schema=None), uri=strict_uri))}
+    assert "AR-11" not in rows and "AR-13" in rows
+    rows = {r[0] for r in run_invariants(subject(good, uri=strict_uri, schema_dir=lambda: SCHEMA_DIR))}
+    assert {"AR-11", "AR-13"} <= rows
+    drawn = changed(format="png", path="{run_dir}/plots/good.png")
+    assert "AR-13" not in {r[0] for r in run_invariants(subject(drawn, uri=strict_uri))}
+
+
+def test_a_type_whose_stream_is_never_persisted_is_not_held_to_a_file() -> None:
+    # kills: AR-13 run on a type the spec says is never written
+    import dataclasses
+
+    def never(name: str):
+        art = at_stream(name)
+        art.spec = dataclasses.replace(art.spec, persist="never")
+        return art
+
+    assert "AR-13" not in {r[0] for r in run_invariants(subject(good, uri=strict_uri, stream=never))}
 
 
 def test_every_invariant_has_a_mutant() -> None:

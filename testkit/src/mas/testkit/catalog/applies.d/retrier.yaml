@@ -1,0 +1,6 @@
+features:
+  max_attempts: "a max_attempts setting"
+  numeric_params: "a max_attempts or a backoff_s setting"
+requires:
+  RT-08: max_attempts
+  RT-10: numeric_params

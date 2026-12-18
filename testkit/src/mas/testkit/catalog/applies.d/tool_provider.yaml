@@ -1,0 +1,13 @@
+features:
+  both_doors: "both a sync door (call_tool) and an async door (acall_tool)"
+  async_door: "an async door (acall_tool)"
+  close: "a close method"
+  read_only_tool: "a tool that states read_only"
+  claim: "a claim for named tools (a tools_claim that is a tuple of names)"
+requires:
+  TP-09: both_doors
+  TP-11: claim
+  TP-12: async_door
+  TP-13: async_door
+  TP-14: read_only_tool
+  TP-16: close

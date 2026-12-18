@@ -8,8 +8,8 @@ watching, the update reaches whoever watches the session, and an update is not a
 it, nothing resumes on it).
 
 To see what was delivered the kit finds the registry the plugin hands updates to (its ``_registry``, with
-``get_pending_user_updates_for_session`` and ``has_pending``). A contract with no such registry is only asked, and the
-invariants that read what was delivered are reported as not checked.
+``get_pending_user_updates_for_session`` and ``has_pending``). A contract that gives no such registry fails the
+invariants that read what was delivered: the contract is to deliver somewhere a watcher can read.
 
 Run it from the command line, ``mas-ctl verify --plugin user_io_contract registry``, or in pytest::
 
@@ -28,7 +28,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -39,10 +39,16 @@ class UserIoContractSubject:
     name: str
 
 
-def registry_of(plugin: Any) -> Any | None:
+def registry_of(plugin: Any) -> Any:
+    """The registry the plugin delivers to; a plugin that gives none fails, it is not skipped."""
     reg = getattr(plugin, "_registry", None)
     needed = ("get_pending_user_updates_for_session", "has_pending")
-    return reg if reg is not None and all(callable(getattr(reg, a, None)) for a in needed) else None
+    missing = [a for a in needed if not callable(getattr(reg, a, None))]
+    assert reg is not None and not missing, (
+        "the plugin gives no registry to read what was delivered from: give a `_registry` with "
+        f"{' and '.join(needed)} (missing: {missing or ['_registry']})"
+    )
+    return reg
 
 
 def _session() -> str:
@@ -106,8 +112,6 @@ def _no_mutation(s: UserIoContractSubject) -> None:
 def _delivered_whole(s: UserIoContractSubject) -> None:
     p = s.make()
     reg = registry_of(p)
-    if reg is None:
-        raise NotChecked("the contract has no registry the kit can read what was delivered from")
     for n, message in enumerate(MESSAGES):
         session = _session()
         involved, metadata = ["agent-a", "b", "é"], {"step": n, "nested": {"k": [1, None]}}
@@ -126,8 +130,6 @@ def _delivered_whole(s: UserIoContractSubject) -> None:
 def _sessions(s: UserIoContractSubject) -> None:
     p = s.make()
     reg = registry_of(p)
-    if reg is None:
-        raise NotChecked("the contract has no registry the kit can read what was delivered from")
     one, two = _session(), _session()
     send(p, session_id=one, message="for one")
     send(p, session_id=two, message="for two", agent_id="agent-b")
@@ -141,8 +143,6 @@ def _sessions(s: UserIoContractSubject) -> None:
 def _not_a_question(s: UserIoContractSubject) -> None:
     p = s.make()
     reg = registry_of(p)
-    if reg is None:
-        raise NotChecked("the contract has no registry the kit can look in")
     session = _session()
     send(p, session_id=session)
     assert not reg.has_pending(session), "a progress update left a question pending for the session"
@@ -154,8 +154,6 @@ def _not_a_question(s: UserIoContractSubject) -> None:
 def _copied(s: UserIoContractSubject) -> None:
     p = s.make()
     reg = registry_of(p)
-    if reg is None:
-        raise NotChecked("the contract has no registry the kit can read what was delivered from")
     session = _session()
     involved, metadata = ["a", "b"], {"k": ["v"], "n": 1}
     send(p, session_id=session, involved_agents=involved, metadata=metadata)
@@ -173,8 +171,6 @@ def _copied(s: UserIoContractSubject) -> None:
 def _kept_apart(s: UserIoContractSubject) -> None:
     p = s.make()
     reg = registry_of(p)
-    if reg is None:
-        raise NotChecked("the contract has no registry the kit can read what was delivered from")
     session = _session()
     for cid in (1, 2, 3, 10**9):
         send(p, session_id=session, correlation_id=cid, message=f"update {cid}")
@@ -196,8 +192,6 @@ def _no_secret(s: UserIoContractSubject) -> None:
 
     p = s.make()
     reg = registry_of(p)
-    if reg is None:
-        raise NotChecked("the contract has no registry the kit can read what was delivered from")
     word = "Upd4te-S3cret-5d1f"
     secret = SecretValue(word.encode(), name="kit-token")
     session = _session()
@@ -278,8 +272,6 @@ def _receipt_opaque(s: UserIoContractSubject) -> None:
 def _ordered(s: UserIoContractSubject) -> None:
     p = s.make()
     reg = registry_of(p)
-    if reg is None:
-        raise NotChecked("the contract has no registry the kit can read what was delivered from")
     heard: list[Any] = []
     subscribe = getattr(reg, "subscribe_user_update", None)
     if callable(subscribe):
@@ -318,7 +310,5 @@ class UserIoContractConformance:
         statement, fn = INVARIANTS[inv_id]
         try:
             fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

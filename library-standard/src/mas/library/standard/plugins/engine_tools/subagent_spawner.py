@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from typing import Any
+from typing import Any, ClassVar
 
 from mas.runtime.boundary.engine_tools import EngineToolBudgetExceeded, SubagentContract
 from mas.runtime.engine.tools import CREATE_SUBAGENT_TOOL, SPAWN_SUBAGENT_NAMES, STOP_SUBAGENT_TOOL
@@ -23,6 +23,10 @@ _MAX_NAME = 32  # delegate_to_<id> must stay a valid tool name (64 characters, n
 
 class SubagentSpawner(SubagentContract):
     """Materialize, run, and tear down one pre-authorized template per call."""
+
+    # It starts a child agent per call: a spawn and a depth ceiling to keep, and children it may keep alive. The host
+    # hands it these three calls and no others (see ``gated_engine_tool_context``).
+    USES: ClassVar[frozenset[str]] = frozenset({"children"})
 
     def __init__(
         self,
@@ -55,8 +59,7 @@ class SubagentSpawner(SubagentContract):
         return {group: tuple(members) for group, members in out.items()}
 
     def _observability(self) -> Any:
-        parent = getattr(self.context.materialized, "instances", {}).get(self.parent_agent_id)
-        return getattr(getattr(parent, "driver", None), "observability", None)
+        return self.context.observability_of(self.parent_agent_id)
 
     def _record_spawn_start(
         self,

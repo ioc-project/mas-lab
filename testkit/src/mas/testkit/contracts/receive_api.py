@@ -13,6 +13,10 @@ Run it from the command line, ``mas-ctl verify --plugin receive_api inbox``, or 
         plugin_class = MyReceive
 
 Hooks (all optional): ``make_plugin()`` (default ``plugin_class()``).
+
+A receive API declares, in ``USES``, what it does beyond the common contract: ``inbox.wake`` (it starts
+a turn on a queued message), ``inbox.refuse`` (it declines or drops some) and ``delivery_order`` (default
+``arrival``).
 """
 
 from __future__ import annotations
@@ -28,8 +32,9 @@ import pytest
 from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 from mas.library.standard.lib.comm.receive_host import ReceiveHost
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.boundary.apis import declared_uses
 from mas.runtime.boundary.receive_api import ACTIONS, AgentView, Decision, Envelope, InboxView
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, probe_undeclared, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -223,8 +228,12 @@ SCRIPT = (
 )
 
 
+def _wakes(plugin: Any) -> bool:
+    return "inbox.wake" in declared_uses(type(plugin), "receive_api")
+
+
 def _serve(host: ReceiveHost, plugin: Any) -> bool:
-    if not getattr(plugin, "wakes_on_enqueue", False):
+    if not _wakes(plugin):
         return True
     try:
         host.wait_quiet(SETTLE_S)
@@ -266,7 +275,7 @@ def play(make: Callable[[], Any], *, skip: frozenset[int] = frozenset(), life: s
     host.set_plugin("b", plugin)
     host.bind("b", "s", turn)
     try:
-        if getattr(plugin, "wakes_on_enqueue", False):
+        if _wakes(plugin):
             host.start_worker("b", "s")
         waiting = ExitStack()
         before = 0
@@ -324,9 +333,6 @@ def _accounted(s: ReceiveApiSubject) -> None:
 
 @invariant("RC-10", "Messages are taken in the order they arrived, unless the plugin declares another policy.")
 def _arrival_order(s: ReceiveApiSubject) -> None:
-    policy = getattr(s.make(), "delivery_order", "arrival")
-    if policy != "arrival":
-        raise NotChecked(f"it declares the order {policy!r}")
     seen = [
         i for text in _checked(s).turns for i in sorted(_number(text), key=lambda i, t=text: t.index(MARK.format(i)))
     ]
@@ -345,8 +351,7 @@ def _no_second_turn(s: ReceiveApiSubject) -> None:
 def _refusal_is_clean(s: ReceiveApiSubject) -> None:
     full = _checked(s)
     refused = sorted(i for i, where in full.places.items() if where in (["declined"], ["dropped"]))
-    if not refused:
-        raise NotChecked("it refuses nothing in the scripted stream")
+    assert refused, "it declares it refuses messages (refuses_messages = True) and refused none in the scripted stream"
     first = refused[0]
     without = _checked(s, frozenset({first}))
     for i, where in without.places.items():
@@ -358,8 +363,6 @@ def _refusal_is_clean(s: ReceiveApiSubject) -> None:
 
 @invariant("RC-13", "Once the agent is idle and the host serves it, no queued message is left waiting for ever.")
 def _nothing_starves(s: ReceiveApiSubject) -> None:
-    if not getattr(s.make(), "wakes_on_enqueue", False):
-        raise NotChecked("it starts no turn on a queued message: mail waits for a call or a pull by design")
     run = _checked(s)
     assert run.drained, "the host did not drain the inbox in time"
     assert not run.pending, f"messages {run.pending} stayed queued after the agent was idle"
@@ -375,12 +378,100 @@ def _paused_holds_and_keeps(s: ReceiveApiSubject) -> None:
     assert run.ran_while_held == 0, f"{run.ran_while_held} turn(s) ran while the run was paused"
     for i, where in sorted(run.places.items()):
         assert len(where) == 1, f"message {i} ended {'nowhere (lost)' if not where else f'in {where}'} after the resume"
-    if getattr(s.make(), "wakes_on_enqueue", False):
+    if _wakes(s.make()):
         assert run.drained and not run.pending, f"messages {run.pending} stayed queued after the resume"
 
 
+@invariant(
+    "RC-15",
+    "An inbox API the plugin did not declare (enqueue, refuse) is refused by the host with a typed error and one trace "
+    "event, and the message is served by the host instead: never lost, never declined or dropped by the plugin.",
+)
+def _undeclared_inbox_api_refused(s: ReceiveApiSubject) -> None:
+    from unittest import mock
+
+    from mas.runtime.boundary import apis
+
+    cls = type(s.make())
+    host = ReceiveHost(SessionTurnMailbox(), open_sessions={"s"})
+    try:
+        env = _intent_env(1, "task")
+        counts = host.counts
+        for declared_set in (declared_uses(cls, "receive_api"), frozenset()):
+            bad = probe_undeclared(
+                "receive_api",
+                cls.__name__,
+                declared_set,
+                host.inbox_doors(),
+                args={
+                    "inbox.enqueue": ((env, "tail", 0, "", ""), {}),
+                    "inbox.refuse": ((env, Decision("drop")), {}),
+                },
+                probe=lambda: (
+                    counts.enqueued,
+                    counts.delivered,
+                    counts.dropped,
+                    counts.refused,
+                    host.view("b", "s").depth,
+                ),
+            )
+            assert not bad, "; ".join(bad)
+    finally:
+        host.close()
+
+    class Undeclared(cls):  # type: ignore[valid-type, misc]
+        """The plugin, declaring nothing, and trying each inbox API in turn."""
+
+        USES = frozenset()
+        wakes_on_enqueue = False
+        refuses_messages = False
+        tries = itertools.cycle(("decline", "queue", "drop"))
+
+        def decide(self, env: Envelope, view: InboxView, agent: AgentView) -> Decision:
+            del view, agent
+            return {
+                "decline": Decision("decline", reason="no"),
+                "queue": Decision("queue"),
+                "drop": Decision("drop"),
+            }[next(self.tries)]
+
+    events: list[dict[str, Any]] = []
+    served: list[str] = []
+    host = ReceiveHost(SessionTurnMailbox(), open_sessions={"s"})
+    try:
+        host.set_plugin("b", Undeclared(**REGISTERED_PARAMS.get(s.name, {})))
+        host.bind("b", "s", lambda text: served.append(text) or "answer")
+        with mock.patch.object(apis, "_emit", events.append):
+            for n in (1, 2, 3):
+                try:
+                    host.put(_intent_env(n, "task"))
+                except Exception as exc:  # noqa: BLE001  (the plugin's own decline must not reach the sender)
+                    raise AssertionError(f"message {n} was refused to its sender: {type(exc).__name__}: {exc}") from exc
+    finally:
+        host.close()
+    named = [e.get("api") for e in events if e.get("event") == apis.EVENT]
+    assert named == ["inbox.refuse", "inbox.enqueue", "inbox.refuse"], f"the host traced {named}, not one refusal each"
+    assert len(served) == 3, f"the host served {len(served)} of 3 messages the plugin could not refuse or queue"
+    assert host.counts.refused == 0 and host.counts.dropped == 0, "a refusal the plugin did not declare was honoured"
+
+
+def declared(subject: ReceiveApiSubject) -> set[str]:
+    """The optional features the plugin class declares: ``delivery_order`` (default arrival), ``wakes_on_enqueue`` and
+    ``refuses_messages``."""
+    plugin = subject.make()
+    out = set()
+    if getattr(plugin, "delivery_order", "arrival") == "arrival":
+        out.add("arrival_order")
+    uses = declared_uses(type(plugin), "receive_api")
+    if "inbox.wake" in uses:
+        out.add("wakes_on_enqueue")
+    if "inbox.refuse" in uses:
+        out.add("refuses_messages")
+    return out
+
+
 def run_invariants(subject: ReceiveApiSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("receive_api", declared(subject)))
 
 
 class ReceiveApiConformance:
@@ -399,9 +490,10 @@ class ReceiveApiConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        subject = self._subject()
+        if why := Applies("receive_api", declared(subject)).outside(inv_id):
+            pytest.skip(why)
         try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
+            fn(subject)
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

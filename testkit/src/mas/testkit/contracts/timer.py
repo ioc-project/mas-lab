@@ -18,9 +18,10 @@ Run it from the command line, ``mas-ctl verify --plugin timer timer``, or in pyt
     class TestMyTimer(TimerConformance):
         plugin_class = MyTimer
 
-Hooks (all optional): ``make_plugin(**settings)`` (default ``plugin_class(**settings)``; a plugin with no settings
-skips the limits check), ``world()`` (a fresh ``TimerWorld``, default ``SimulatedInbox``),
-``set_tool`` and ``cancel_tool`` (the tool names, default ``timer_set`` and ``timer_cancel``).
+Hooks (all optional): ``make_plugin(**settings)`` (default ``plugin_class(**settings)``), ``world()`` (a fresh
+``TimerWorld``, default ``SimulatedInbox``), ``set_tool`` and ``cancel_tool`` (the tool names, default ``timer_set`` and
+``timer_cancel``). A plugin class that names ``max_timers`` and ``max_after_s`` in its ``SETTINGS`` is held to the
+limits; one that does not is not.
 """
 
 from __future__ import annotations
@@ -36,8 +37,9 @@ from typing import Any
 from unittest import mock
 
 import pytest
+from mas.runtime.system_plugins.apis import system_plugin_api
 from mas.runtime.system_plugins.contract import CallContext, SessionContext
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, probe_undeclared, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -116,7 +118,7 @@ class _Bound:
         self.state = self.plugin.bind(self.session)
 
     def _call(self, tool: str, args: dict) -> Any:
-        ctx = CallContext(ctx=self.world.ctx)
+        ctx = CallContext(ctx=self.world.ctx, apis=system_plugin_api(self.plugin, {}))
         return asyncio.run(self.plugin.acall(tool, args, state=self.state, context=ctx))
 
     def arm(self, ident: Any, after: Any) -> Any:
@@ -354,11 +356,8 @@ def _no_wall_clock(s: TimerSubject) -> None:
 
 
 def _limited(s: TimerSubject, **settings: Any) -> Any:
-    """A plugin made with limits (``max_timers``, ``max_after_s``), or the check is not applicable."""
-    try:
-        return s.make(**settings)
-    except TypeError:
-        raise NotChecked("the plugin takes no max_timers or max_after_s setting") from None
+    """A plugin made with limits (``max_timers``, ``max_after_s``): it declared them, so it takes them."""
+    return s.make(**settings)
 
 
 @invariant(
@@ -589,8 +588,10 @@ def _cancel_races_fire(s: TimerSubject) -> None:
         not_armed = p.cancel("x")  # and of one that is not armed
     finally:
         world.close()
-    if cancelled == not_armed:
-        raise NotChecked("the plugin answers a cancel of an armed timer as one of a timer that is not armed")
+    assert cancelled != not_armed, (
+        f"a cancel of an armed timer and a cancel of one that is not armed are both answered {cancelled!r}: "
+        "the caller cannot tell whether it cancelled"
+    )
     world = RealInbox()
     try:
         p = _real_bound(s, world)
@@ -622,8 +623,46 @@ def _cancel_races_fire(s: TimerSubject) -> None:
         world.close()
 
 
+@invariant(
+    "TM-16",
+    "A timer API the plugin did not declare is refused with a typed error and one trace event, and no timer is armed, "
+    "cancelled or listed.",
+)
+def _undeclared_api_refused(s: TimerSubject) -> None:
+    from mas.runtime.boundary.apis import declared_uses
+    from mas.runtime.system_plugins.apis import DOORS
+
+    world = s.open()
+    cls = type(s.make())
+    ctx = world.ctx
+    args = {
+        "timers.arm": ((ctx, AGENT, SESSION, "t", 30), {}),
+        "timers.cancel": ((ctx, AGENT, SESSION, "t"), {}),
+        "timers.list": ((ctx, AGENT, SESSION), {}),
+    }
+    try:
+        for declared_set in (declared_uses(cls, "system_plugin"), frozenset()):
+            bad = probe_undeclared(
+                "system_plugin",
+                cls.__name__,
+                declared_set,
+                DOORS,
+                args=args,
+                probe=lambda: (world.checkpoint(), world.delivered()),
+            )
+            assert not bad, "; ".join(bad)
+    finally:
+        world.close()
+
+
+def declared(subject: TimerSubject) -> set[str]:
+    """The optional features the plugin class declares: ``limits`` when its ``SETTINGS`` name both ceilings."""
+    settings = getattr(type(subject.make()), "SETTINGS", ())
+    return {"limits"} if {"max_timers", "max_after_s"} <= set(settings) else set()
+
+
 def run_invariants(subject: TimerSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("timer", declared(subject)))
 
 
 class TimerConformance:
@@ -649,9 +688,10 @@ class TimerConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        subject = self._subject()
+        if why := Applies("timer", declared(subject)).outside(inv_id):
+            pytest.skip(why)
         try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
+            fn(subject)
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

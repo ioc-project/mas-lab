@@ -41,8 +41,6 @@ def test_a_report_groups_by_severity_class_and_tier_with_the_rating() -> None:
     text = report.render(data)
     assert data["ok"] is False and data["rating"]["grade"] in "ABCDE"
     for part in (
-        "grade",
-        "score",
         "by severity:",
         "by class:",
         "by tier:",
@@ -99,7 +97,7 @@ def test_a_passing_plugin_has_no_violation_and_no_hint() -> None:
 def test_a_failure_outside_the_catalogue_is_still_listed() -> None:
     rows = [("ZZ-01", "a statement", "fail", "it broke")]
     text = report.render(report.build("no_such_kind", "p", rows))
-    assert "ZZ-01" in text and "it broke" in text and "unrated" in text
+    assert "ZZ-01" in text and "it broke" in text and "no catalogue entry" in text
 
 
 def test_run_all_keeps_the_trace_of_a_failure_and_clears_it_next_time() -> None:
@@ -138,7 +136,7 @@ def test_the_command_line_default_trace_details_and_json(capsys, tmp_path) -> No
 def test_a_design_pattern_trace_flag_with_a_directory_still_writes_the_runs(capsys, tmp_path) -> None:
     assert main(["design_pattern", "react", "--only", "DP-01", "--trace", str(tmp_path)]) == 0
     assert list(tmp_path.glob("*.json"))
-    assert "grade" in capsys.readouterr().out
+    assert "by severity" in capsys.readouterr().out
 
 
 def test_verify_lists_violations_by_severity_and_points_to_the_trace(monkeypatch) -> None:

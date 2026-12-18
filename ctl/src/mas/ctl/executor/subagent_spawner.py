@@ -11,6 +11,7 @@ from typing import Any, Callable
 from mas.ctl.executor.engine_tool_context import MaterializedEngineToolContext
 from mas.library.standard.plugins.tools.containment import containment_roots, resolve_under_roots
 from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
+from mas.runtime.boundary.engine_tools import gated_engine_tool_context
 from mas.runtime.driver.instance import RuntimeInstance
 from mas.runtime.engine.tools import SPAWN_SUBAGENT_TOOL, spawn_subagent_params
 from mas.runtime.registry import get_registry
@@ -131,11 +132,12 @@ def make_subagent_spawner(
             entry_id=entry_id,
             model_override=model_override,
         )
-    return _resolve_engine_tool_class(SPAWN_SUBAGENT_TOOL)(
+    plugin_cls = _resolve_engine_tool_class(SPAWN_SUBAGENT_TOOL)
+    return plugin_cls(
         parent_agent_id=parent_agent_id,
         session_id=session_id,
         templates=templates,
-        context=context,
+        context=gated_engine_tool_context(plugin_cls, context),
         group=group,
     )
 

@@ -35,7 +35,7 @@ from typing import Any
 
 import pytest
 from mas.library.standard.lib.topology import Channel, Plan, TopologyError
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -247,8 +247,6 @@ def _components(agents: list[str], edges: set[tuple[str, str]]) -> int:
     "TO-07", "The properties it claims hold at every roster size: connected, a tree, symmetric, a bounded degree."
 )
 def _guarantees(s: TopologySubject) -> None:
-    if not s.claims:
-        raise NotChecked("the shape claims no property")
     for claim in s.claims:
         assert claim in ("connected", "tree", "symmetric", "linear") or claim.startswith("degree<="), (
             f"unknown claim {claim!r}"
@@ -343,8 +341,6 @@ def _reconfiguration(s: TopologySubject) -> None:
     "A shape that claims to be linear leaves no agent a choice of whom to hand over to: at most one peer each, at most one agent reaching each, and no way round.",  # noqa: E501
 )
 def _linear(s: TopologySubject) -> None:
-    if "linear" not in s.claims:
-        raise NotChecked("the shape does not claim to be linear")
     for agents in _rosters(s):
         plan = _plan(s, agents)
         where = f"roster of {len(agents)}"
@@ -370,8 +366,9 @@ def _linear(s: TopologySubject) -> None:
 )
 def _claims_declared(s: TopologySubject) -> None:
     plugin = s.make()
-    if not hasattr(plugin, "guarantees"):
-        raise NotChecked("the shape declares no guarantees attribute")
+    assert hasattr(plugin, "guarantees"), (
+        "the shape declares no guarantees attribute (an empty tuple says it claims none)"
+    )
     declared = plugin.guarantees
     assert isinstance(declared, tuple) and all(isinstance(c, str) for c in declared), (
         f"guarantees is {declared!r}, not a tuple of claim names"
@@ -390,8 +387,15 @@ def _claims_declared(s: TopologySubject) -> None:
         assert "degree<=2" in declared or "tree" in declared, "a linear shape is a line: it has at most two peers each"
 
 
+def declared(subject: TopologySubject) -> set[str]:
+    """``claims`` when the shape guarantees any property (its ``guarantees`` attribute, or the claims the subject adds),
+    and ``linear`` when one of them is ``linear``."""
+    claims = subject.claims
+    return ({"claims"} if claims else set()) | ({"linear"} if "linear" in claims else set())
+
+
 def run_invariants(subject: TopologySubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("topology", declared(subject)))
 
 
 class TopologyConformance:
@@ -415,13 +419,11 @@ class TopologyConformance:
 
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc
+        rows = run_invariants(self._subject(), [inv_id])
+        if not rows:
+            pytest.skip("not in this plugin's contract")
+        _, statement, verdict, detail = rows[0]
+        assert verdict == "ok", f"{inv_id}: {statement}\n{detail}"
 
 
 # ---- the registered shapes: how each one's manifest is written (its guarantees are on the plugin) --------------

@@ -15,6 +15,8 @@ from mas.runtime.state.accounting import ACCOUNTING_MAP, Accounting
 
 
 class _Store:
+    USES = frozenset({"state.save", "state.restore"})
+
     def __init__(self) -> None:
         self.payload: dict | None = None
 

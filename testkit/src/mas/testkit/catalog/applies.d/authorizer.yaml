@@ -1,0 +1,4 @@
+features:
+  admits_issued: "that it admits subjects the host issued (NEEDS_ISSUED)"
+requires:
+  AZ-11: admits_issued

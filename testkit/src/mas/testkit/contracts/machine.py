@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from mas.testkit import machines
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 from mas.testkit.machines import export
 from mas.testkit.machines.model import Machine, Move, State
 
@@ -53,11 +53,14 @@ CHECKS = (
     "machines/model.py",
     "machines/export.py",
     "machines/activation.py",
+    "machines/children.py",
     "machines/dp_scheduler.py",
     "machines/dp_batch.py",
     "machines/dp_batch_retry.py",
     "machines/host_flow.py",
     "machines/timer_inbox.py",
+    "machines/wallet.py",
+    "contracts/engine_tool_provider.py",
     "contracts/machine_drivers.py",
 )
 
@@ -398,14 +401,11 @@ def _hidden(s: MachineSubject) -> None:
                         f"(the same visible state) {row}"
                     )
     assert not bad, _first(bad)
-    if not tested and not ex.alt:
-        raise NotChecked("no two paths reach one state")
+    assert tested or ex.alt, "no two paths of the table reach one state, so the object's memory is not looked at"
 
 
 @invariant("MC-10", "Every registered design pattern follows the part of the scheduler table that fits it.")
 def _patterns(s: MachineSubject) -> None:
-    if s.siblings is None:
-        raise NotChecked("the machine has one real object")
     bad = []
     for name, other in s.siblings():
         rows = run_all(INVARIANTS, other, ["MC-01", "MC-02", "MC-03", "MC-05", "MC-06", "MC-07"])
@@ -417,10 +417,7 @@ def _patterns(s: MachineSubject) -> None:
 def _timed(s: MachineSubject) -> None:
     driver = s.make()
     try:
-        hook = getattr(driver, "timed", None)
-        if not callable(hook):
-            raise NotChecked("the machine has no event the real clock brings")
-        bad = hook()
+        bad = driver.timed()
     finally:
         driver.close()
     assert not bad, _first(bad)
@@ -476,8 +473,9 @@ def executed_files(s: MachineSubject, paths: list[tuple[str, ...]]) -> set[str]:
     "so a change to it makes the certificate stale.",
 )
 def _hash_covers(s: MachineSubject) -> None:
-    if s.cls is None:
-        raise NotChecked("the subject does not name the class of the real code")
+    assert s.cls is not None, (
+        "the subject must name cls, the class of the real code, to know what the certificate hashes"
+    )
     ex = s.explored()
     paths = [n.path for n in ex.nodes.values()][:30]
     loose = sorted(executed_files(s, paths) - _hashed(s))
@@ -493,8 +491,10 @@ def _hash_covers(s: MachineSubject) -> None:
 def _table_matches_docs(s: MachineSubject) -> None:
     from mas.testkit.machines import spec
 
-    if spec.docs_dir() is None:
-        raise NotChecked("the design documents are not next to the code")
+    assert spec.docs_dir() is not None, (
+        "this check needs the repository's docs/ next to the code (docs/references/kernel-invariants.md); "
+        "an installed package does not have them: run it from a checkout"
+    )
     others = [machines.get(n) for n in machines.NAMES if n != s.machine.name]
     bad = spec.problems([s.machine, *others])
     assert not bad, _first(bad)
@@ -512,8 +512,22 @@ def _global_properties(s: MachineSubject) -> None:
     assert not bad, _first(bad)
 
 
+def declared(subject: MachineSubject) -> set[str]:
+    """The optional features of the subject: other real objects for its table, and a ``timed`` hook on its driver."""
+    out = set()
+    if subject.siblings is not None:
+        out.add("siblings")
+    driver = subject.make()
+    try:
+        if callable(getattr(type(driver), "timed", None)):
+            out.add("timed")
+    finally:
+        driver.close()
+    return out
+
+
 def run_invariants(subject: MachineSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("machine", declared(subject)))
 
 
 # ---- the machines of MAS Lab ---------------------------------------------------------------------------------------
@@ -527,6 +541,14 @@ def load_target(target: str) -> tuple[type, str]:
         from mas.library.standard.lib.comm.activation import Activation
 
         return Activation, target
+    if target == "children":
+        from mas.ctl.executor.engine_tool_context import MaterializedEngineToolContext
+
+        return MaterializedEngineToolContext, target
+    if target == "wallet":
+        from mas.library.standard.lib.identity.caller import Caller
+
+        return Caller, target
     if target in ("timer_inbox", "host_flow"):
         from mas.library.standard.lib.comm.receive_host import ReceiveHost
 
@@ -573,6 +595,16 @@ def subject_for(cls: type, name: str, params: dict) -> MachineSubject:
 
         make = drivers.ActivationDriver
         scaled = lambda n: (activation.build(n), lambda: drivers.ActivationDriver(n))  # noqa: E731
+    elif name == "children":
+        from mas.testkit.machines import children
+
+        make = drivers.ChildrenDriver
+        scaled = lambda n: (children.build(n), lambda: drivers.ChildrenDriver(n))  # noqa: E731
+    elif name == "wallet":
+        from mas.testkit.machines import wallet
+
+        make = drivers.WalletDriver
+        scaled = lambda n: (wallet.build(n), lambda: drivers.WalletDriver(n))  # noqa: E731
     elif name == "dp_batch":
         from mas.testkit.contracts import design_pattern
 

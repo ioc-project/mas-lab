@@ -340,3 +340,17 @@ def test_command_store_denies_a_slow_or_large_or_absent_command_and_describes_wi
         CommandSecretStore([])
     with pytest.raises(SecretDenied, match="could not run"):
         CommandSecretStore(["/", "{name}"]).get(ref)
+
+
+def test_a_command_store_refuses_a_ref_whose_name_is_not_a_secret_name() -> None:
+    """A ref built past SecretRef's own check must not become a path or a second argument of the command."""
+    from mas.library.standard.plugins.secrets.command_store import CommandSecretStore
+    from mas.runtime.secrets.errors import SecretDenied
+    from mas.runtime.secrets.ref import SecretRef
+
+    store = CommandSecretStore(["echo", "{name}"])
+    bad = SecretRef.__new__(SecretRef)
+    for field, value in (("name", "../outside"), ("key", "value"), ("optional", False), ("prefix", "")):
+        object.__setattr__(bad, field, value)
+    with pytest.raises(SecretDenied):
+        store.get(bad)

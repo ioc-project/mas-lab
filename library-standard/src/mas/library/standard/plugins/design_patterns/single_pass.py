@@ -33,6 +33,9 @@ from mas.runtime.schema.ingress import (
 
 class SinglePassPlugin(DesignPatternPlugin):
     plugin_id = "single_pass@v1"
+    TRACE_MODEL = "single_pass"
+    SENDS_TOOL_CALLS = False  # one model call, then the answer
+    USES = frozenset({"model.call", "steer.interrupt", "steer.redirect"})
     PARAMS: ClassVar[frozenset[str]] = frozenset()  # the params it reads: none
 
     def validate_params(self, config: KernelConfig) -> None:

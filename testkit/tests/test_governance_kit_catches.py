@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import pytest
+from kit_rows import one_row
 from mas.runtime.boundary.gov.ingress_plugin import IngressGovDecision
 from mas.runtime.boundary.gov.plugin import GovernancePluginChain
 from mas.runtime.kernel.coupling import GovDecision
@@ -70,9 +71,14 @@ class SpreadsBlacklist(Gate):
         return super().evaluate_egress(intent, config=config)
 
 
+def verdict_of(cls: type, inv_id: str) -> str:
+    """The verdict of ``inv_id`` on a plugin that declares what it holds on its class."""
+    return one_row(run_invariants(GovernanceSubject(cls, "gate"), [inv_id]))[2]
+
+
 def verdict(cls: type, inv_id: str) -> str:
     limited = (lambda n: cls(n)) if cls in CEILINGS else None  # noqa: E731
-    (row,) = run_invariants(GovernanceSubject(cls, "gate", limited), [inv_id])
+    row = one_row(run_invariants(GovernanceSubject(cls, "gate", limited), [inv_id]))
     return row[2]
 
 
@@ -311,24 +317,56 @@ MUTANTS = [
 @pytest.mark.parametrize("cls", [Gate, Counts])
 def test_correct_plugin_passes(cls: type) -> None:
     got = {i: verdict(cls, i) for i in INVARIANTS}
-    assert got == {**dict.fromkeys(INVARIANTS, "ok"), "GV-06": "skip", "GV-19": "skip", "GV-20": "skip"}
+    assert got == {**dict.fromkeys(INVARIANTS, "ok"), "GV-06": "outside", "GV-19": "outside", "GV-20": "outside"}
 
 
 def test_a_plugin_with_no_ceiling_skips_the_ceiling_checks() -> None:
-    (row,) = run_invariants(GovernanceSubject(Gate, "gate"), ["GV-10"])
-    assert row[2] == "skip"
+    row = one_row(run_invariants(GovernanceSubject(Gate, "gate"), ["GV-10"]))
+    assert row[2] == "outside"
 
 
-def test_a_ceiling_the_plugin_holds_is_found_without_being_told() -> None:
-    class Holds(Gate):
-        def __init__(self):
-            super().__init__(ceiling=4)
+class DeclaresACeiling(Gate):
+    """Names the setting that caps its calls: the kit makes a plugin of n calls from it."""
 
-    assert {i: run_invariants(GovernanceSubject(Holds, "holds"), [i])[0][2] for i in ("GV-10", "GV-11", "GV-12")} == {
-        "GV-10": "ok",
-        "GV-11": "ok",
-        "GV-12": "ok",
+    CALL_CEILING_PARAMS = ("ceiling",)
+
+
+class DeclaresACeilingAndHoldsNone(DeclaresACeiling):
+    def __init__(self, ceiling=None):
+        super().__init__(None)
+
+
+class EgressOnly:
+    """Judges outgoing calls and nothing else: no ceiling, no hook of admission, ingress or transitions."""
+
+    def evaluate_egress(self, intent, *, config):
+        return GovDecision.ALLOW, "egress-only", ""
+
+
+class IngressOnly:
+    """Judges engine returns and no outgoing call."""
+
+    def evaluate_ingress(self, intent, *, config):
+        return IngressGovDecision(GovernanceAction.ALLOW)
+
+
+def test_a_ceiling_the_plugin_declares_is_checked_from_its_settings() -> None:
+    got = {i: verdict_of(DeclaresACeiling, i) for i in ("GV-10", "GV-11", "GV-12")}
+    assert got == {"GV-10": "ok", "GV-11": "ok", "GV-12": "ok"}
+    assert {verdict_of(DeclaresACeilingAndHoldsNone, i) for i in ("GV-10", "GV-11", "GV-12")} <= {"fail", "error"}
+
+
+def test_a_plugin_is_held_only_to_the_hooks_it_has() -> None:
+    always = {"GV-18"}
+    egress = {
+        i for i in INVARIANTS if i not in ("GV-06", "GV-07", "GV-10", "GV-11", "GV-12", "GV-15", "GV-19", "GV-20")
     }
+    got = {i: verdict_of(EgressOnly, i) for i in INVARIANTS}
+    assert {i for i, v in got.items() if v == "ok"} == egress
+    assert {i for i, v in got.items() if v == "outside"} == set(INVARIANTS) - egress
+    got = {i: verdict_of(IngressOnly, i) for i in INVARIANTS}
+    assert {i for i, v in got.items() if v == "ok"} == {"GV-07"} | always
+    assert {i for i, v in got.items() if v == "outside"} == set(INVARIANTS) - {"GV-07"} - always
 
 
 @pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])
@@ -396,4 +434,4 @@ def test_a_registered_plugin_that_takes_a_ceiling_holds_it(name: str) -> None:
     cls = get_registry().resolve_by_type("governance", name).load_class()
     params = REGISTERED_PARAMS.get(name, {})
     rows = run_invariants(GovernanceSubject(lambda **kw: cls(**{**params, **kw}), name, CEILING_OF[name](cls)))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []
+    assert [(i, v, d) for i, _, v, d in rows if v != "ok"] == []

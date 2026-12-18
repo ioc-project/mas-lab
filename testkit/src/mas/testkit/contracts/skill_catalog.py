@@ -25,7 +25,7 @@ from typing import Any
 
 import pytest
 from mas.testkit.contracts import skill_world as w
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -131,8 +131,7 @@ def _no_forged_entry(s: SkillCatalogSubject) -> None:
 def _part_shape(s: SkillCatalogSubject) -> None:
     with w.world() as root:
         parts = list(s.catalog(w.manifest(), root).collect_context())
-        if not parts:
-            raise NotChecked("the catalog gave no part")
+        assert parts, "it declares skills and gives no context part"
         for part in parts:
             assert isinstance(part.content, str) and part.content.strip(), "a part has no text"
             assert str(getattr(part, "source", "")).startswith("skills"), (
@@ -184,8 +183,6 @@ def _records(plugin: Any) -> list[tuple]:
     "The catalog does not depend on the backend that discovers the skills: over every other backend it is the same text, the same registry records (name, description, compatibility, allowed tools), and a missing skill is refused the same way.",  # noqa: E501
 )
 def _backends_agree(s: SkillCatalogSubject) -> None:
-    if not s.variants:
-        raise NotChecked("it has no other backend to compare with")
     with w.world() as root:
         base = s.catalog(w.manifest(), root)
         want_text, want_records = _text(base), _records(base)
@@ -224,8 +221,14 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> SkillCatalogSubjec
     return SkillCatalogSubject(lambda manifest, base_dir: cls(manifest, base_dir, **params), plugin_name, variants)
 
 
+def declared(subject: SkillCatalogSubject) -> set[str]:
+    """The optional features the catalog declares: the choice of backend (its ``impl`` setting, which ``subject_for``
+    turns into one variant per other backend registered)."""
+    return {"backends"} if subject.variants else set()
+
+
 def run_invariants(subject: SkillCatalogSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("skill_catalog", declared(subject)))
 
 
 class SkillCatalogConformance:
@@ -246,9 +249,10 @@ class SkillCatalogConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        subject = self._subject()
+        if why := Applies("skill_catalog", declared(subject)).outside(inv_id):
+            pytest.skip(why)
         try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
+            fn(subject)
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

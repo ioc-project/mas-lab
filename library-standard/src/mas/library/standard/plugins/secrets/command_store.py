@@ -11,17 +11,19 @@ agents/{name}/{key}``, ``op read``, ``pass show``, ``vault kv get -field=value``
 
 from __future__ import annotations
 
+import re
 import subprocess
 from collections.abc import Sequence
 from typing import Hashable
 
 from mas.runtime.secrets import child_env
 from mas.runtime.secrets.errors import SecretDenied, SecretMissing
-from mas.runtime.secrets.ref import SecretRef
+from mas.runtime.secrets.ref import NAME_PATTERN, SecretRef
 from mas.runtime.secrets.store import SecretInfo
 from mas.runtime.secrets.value import SecretValue, clean_secret_bytes
 
 DEFAULT_MAX_BYTES = 65_536
+_NAME_RE = re.compile(NAME_PATTERN)
 
 
 class CommandSecretStore:
@@ -37,6 +39,10 @@ class CommandSecretStore:
         self.max_bytes = int(max_bytes)
 
     def get(self, ref: SecretRef) -> SecretValue:
+        for token in (ref.name, ref.key):
+            # A ref built past SecretRef's own check must not become a path or a second argument.
+            if not isinstance(token, str) or not _NAME_RE.match(token):
+                raise SecretDenied(ref, "is not a valid secret name")
         argv = [part.replace("{name}", ref.name).replace("{key}", ref.key) for part in self.argv]
         try:
             done = subprocess.run(  # noqa: S603

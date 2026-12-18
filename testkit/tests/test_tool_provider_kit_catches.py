@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from kit_rows import one_row
 from mas.testkit.contracts.tool_provider import (
     INVARIANTS,
     ToolProviderConformance,
@@ -229,9 +230,26 @@ class CloseOnce(Good):
         self.opened = False
 
 
+class SyncOnly:
+    """A provider with the sync door only and no close: it declares neither the async door nor a close."""
+
+    tools_claim: Any = "*"
+
+    def has_tools(self) -> bool:
+        return True
+
+    def list_tools(self, *, ctx: Any = None) -> list[dict[str, Any]]:
+        return [dict(SPEC, parameters={"type": "object", "properties": {}}, read_only=True)]
+
+    def call_tool(self, tool_name: str, arguments: dict[str, Any], **kwargs: Any) -> Any:
+        if tool_name != "echo":
+            return {"is_error": True, "content": f"{tool_name[:40]!r} is not served"}
+        return {"echo": arguments.get("text", "")}
+
+
 def verdict(cls: type, inv_id: str) -> str:
     subject = ToolProviderSubject(cls, cls.__name__, CALLS, lambda: (cls(), "stall", {}), lambda p: int(p.opened))
-    (row,) = run_invariants(subject, [inv_id])
+    row = one_row(run_invariants(subject, [inv_id]))
     return row[2]
 
 
@@ -269,9 +287,16 @@ EXTRA_MUTANTS = [
 COLLATERAL = {"Unstable": {"TP-03", "TP-08"}, "ReprAnswer": {"TP-09", "TP-12", "TP-15"}}
 
 
+def test_a_provider_that_declares_no_door_or_close_is_not_held_to_them() -> None:
+    subject = ToolProviderSubject(SyncOnly, "sync", CALLS)
+    verdicts = {i: one_row(run_invariants(subject, [i]))[2] for i in INVARIANTS}
+    assert {i for i, v in verdicts.items() if v == "outside"} == {"TP-09", "TP-11", "TP-12", "TP-13", "TP-16"}
+    assert {v for v in verdicts.values() if v != "outside"} - {"ok", "skip"} == set()
+
+
 def test_good_is_correct() -> None:
     assert {i: verdict(GoodClaimed, i) for i in INVARIANTS} == dict.fromkeys(INVARIANTS, "ok")
-    assert {i: verdict(Good, i) for i in INVARIANTS} == dict.fromkeys(INVARIANTS, "ok") | {"TP-11": "skip"}
+    assert {i: verdict(Good, i) for i in INVARIANTS} == dict.fromkeys(INVARIANTS, "ok") | {"TP-11": "outside"}
 
 
 @pytest.mark.parametrize(
@@ -299,6 +324,13 @@ class TestGoodConformance(ToolProviderConformance):
 
 
 def test_mcp_with_an_explicit_claim_holds() -> None:
-    rows = run_invariants(ToolProviderSubject(lambda: stub_mcp(("echo",)), "mcp", CALLS))
-    assert [(i, v, d) for i, _, v, d in rows if v not in ("ok", "skip")] == []
+    rows = run_invariants(
+        ToolProviderSubject(lambda: stub_mcp(("echo",)), "mcp", CALLS, lambda: (stub_mcp(), "stall", {}))
+    )
+    assert [(i, v, d) for i, _, v, d in rows if v != "ok"] == []
     assert dict((i, v) for i, _, v, _ in rows)["TP-11"] == "ok"
+
+
+def test_a_subject_that_names_no_successful_call_fails_instead_of_being_left_out() -> None:
+    row = one_row(run_invariants(ToolProviderSubject(Good, "good", {}), ["TP-17"]))
+    assert row[2] == "fail" and "calls" in row[3], row

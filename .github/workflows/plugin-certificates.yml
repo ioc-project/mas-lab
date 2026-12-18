@@ -4,6 +4,8 @@
 # Every registered plugin is checked against the invariants of its contract (testkit/) whenever the
 # code it runs on changes. A pull request certifies only the plugins its changed files can affect; a push to
 # main, a release tag and a manual run certify all of them, and the certificates a release ships come from that run.
+# A plugin that breaks an invariant of its contract fails the run, and so does an invariant of its contract that did
+# not run. The job summary lists both. The testkit's own tests run in full on main and on changes to its core.
 name: Plugin certificates
 
 on:
@@ -61,15 +63,19 @@ jobs:
           # to one plugin certifies that plugin, a change to a helper certifies its users, and one it cannot place
           # (a package's pyproject.toml, a new source file) certifies every plugin, as a push to main does.
           python3 scripts/ci_certify_scope.py --base "${{ github.event.pull_request.base.sha }}" >> "$GITHUB_OUTPUT"
-      # Fails on a plugin that breaks an invariant of its contract, and on one the kit cannot build.
+      # Fails on a plugin that breaks an invariant of its contract, leaves one unchecked, or cannot be built by the kit.
       - name: Certify
-        run: task certify-all JOBS=4 OUT=certificates ${{ steps.changed.outputs.scope }}
+        run: task certify-all JOBS=4 OUT=certificates REPORT=certify-report.json ${{ steps.changed.outputs.scope }}
+      - name: Job summary (violations and unchecked invariants)
+        if: always() && hashFiles('certify-report.json') != ''
+        run: python3 scripts/ci_certify_summary.py summary certify-report.json >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: plugin-certificates
           path: certificates/
           if-no-files-found: ignore
+          retention-days: 90
 
   # The kits' own tests run beside the certification, not after it, in as many processes as the runner has cores.
   testkit-tests:

@@ -14,6 +14,8 @@ from mas.runtime.session import ManifestRef, Session, SessionLineage, SessionSta
 
 
 class _Store:
+    USES = frozenset({"state.save", "state.restore"})
+
     def __init__(self) -> None:
         self.payload = None
 
@@ -125,6 +127,8 @@ def test_session_checkpoint_captures_and_backtrack_restores_system_plugins() -> 
     session.checkpoint_history = ["latest.checkpoint.json"]
 
     class _HistoryStore:
+        USES = frozenset({"state.save", "state.restore"})
+
         def load_payload(self, path: Path) -> dict:
             return {
                 "turn": 1,
@@ -211,6 +215,8 @@ def test_backtrack_restores_state_truncates_history_and_steers() -> None:
     )
 
     class _HistoryStore:
+        USES = frozenset({"state.save", "state.restore"})
+
         def load_payload(self, path: Path) -> dict:
             assert path == Path("latest.checkpoint.json")
             return {

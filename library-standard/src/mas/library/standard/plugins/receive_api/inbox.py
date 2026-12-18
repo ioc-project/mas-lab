@@ -10,7 +10,7 @@ from mas.runtime.boundary.receive_api import AgentView, InboxView
 
 class Inbox(ReceiveBase):
     plugin_id = "inbox"
-    wakes_on_enqueue = True
+    USES = frozenset({"inbox.enqueue", "inbox.wake", "inbox.refuse"})
 
     def activate(self, view: InboxView, agent: AgentView) -> bool:
         del agent

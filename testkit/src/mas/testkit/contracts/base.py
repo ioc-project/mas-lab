@@ -16,7 +16,37 @@ Report = list[tuple[str, str, str, str]]
 
 
 class NotChecked(Exception):
-    """An invariant the subject gave no hook for: reported as skipped, never as held."""
+    """An invariant the kit could not run on this subject (no hook, no way to build the scenario): reported as skipped,
+    never as held. It fails ``certify-all``: the kit is to build what it lacks."""
+
+
+class NotApplicable(NotChecked):
+    """An invariant about a feature the plugin does not declare (no timer, no ceiling, no identity). It is not part of
+    this plugin's contract, so ``run_all`` leaves it out: the certificate holds no row for it. A kit that merely cannot
+    build the scenario raises :class:`NotChecked` instead, which is a check that did not run."""
+
+
+class Applies:
+    """What a plugin declares, against what each invariant of its kit needs (``catalog/applies.d/<kit>.yaml``).
+
+    An invariant that needs a feature the plugin does not declare is not part of its contract: ``run_all`` leaves it out
+    and records why. ``declared`` is read from the plugin class (a flag it sets, the settings it takes), never from how
+    it behaves."""
+
+    def __init__(self, checks: str, declared: set[str] | frozenset[str]) -> None:
+        from mas.testkit import catalog
+
+        self.features, self.requires = catalog.applicability(checks)
+        unknown = set(declared) - set(self.features)
+        assert not unknown, f"{checks}: the kit detects {sorted(unknown)}, which its applies.d table does not describe"
+        self.declared = frozenset(declared)
+
+    def outside(self, inv_id: str) -> str | None:
+        """Why ``inv_id`` is not in this plugin's contract, or ``None`` when it is."""
+        need = self.requires.get(inv_id)
+        if need is None or need in self.declared:
+            return None
+        return f"the plugin does not declare {self.features[need]}"
 
 
 def make_registry() -> tuple[Invariants, Callable[[str, str], Callable]]:
@@ -37,6 +67,8 @@ def make_registry() -> tuple[Invariants, Callable[[str, str], Callable]]:
 #: The failing trace of each invariant that failed or errored in the last :func:`run_all`, by id: the frames of the
 #: check and the message that stopped it. A report shows it on request (``--trace``).
 TRACES: dict[str, str] = {}
+#: The invariants the last ``run_all`` left out because they are not in the plugin's contract, with the reason.
+OUTSIDE_CONTRACT: dict[str, str] = {}
 
 
 def _trace(exc: BaseException) -> str:
@@ -44,16 +76,27 @@ def _trace(exc: BaseException) -> str:
     return "".join(frames).rstrip()
 
 
-def run_all(invariants: Invariants, subject: Any, only: list[str] | None = None) -> Report:
-    """Run each invariant on its own: ``(id, statement, verdict, detail)``, verdict ok, skip, fail or error."""
+def run_all(
+    invariants: Invariants, subject: Any, only: list[str] | None = None, applies: Applies | None = None
+) -> Report:
+    """Run each invariant on its own: ``(id, statement, verdict, detail)``, verdict ok, skip, fail or error.
+
+    With ``applies``, an invariant the plugin's declarations leave out of its contract is not run and has no row."""
     TRACES.clear()
+    OUTSIDE_CONTRACT.clear()
     report: Report = []
     for inv_id, (statement, fn) in invariants.items():
         if only and inv_id not in only:
             continue
+        if applies and (why := applies.outside(inv_id)):
+            OUTSIDE_CONTRACT[inv_id] = why
+            continue
         try:
             fn(subject)
             report.append((inv_id, statement, "ok", ""))
+        except NotApplicable as exc:
+            OUTSIDE_CONTRACT[inv_id] = str(exc)  # not in this plugin's contract: no row, and not a skip
+            continue
         except NotChecked as exc:
             report.append((inv_id, statement, "skip", str(exc)))
         except AssertionError as exc:
@@ -63,3 +106,89 @@ def run_all(invariants: Invariants, subject: Any, only: list[str] | None = None)
             TRACES[inv_id] = _trace(exc)
             report.append((inv_id, statement, "error", f"{type(exc).__name__}: {exc}"))
     return report
+
+
+_EVENT_KEYS = frozenset({"event", "kind", "plugin", "api", "reason", "agent_id", "session_id", "record"})
+
+
+def probe_undeclared(
+    kind: str,
+    plugin: str,
+    declared: Any,
+    doors: Any,
+    *,
+    args: Any = None,
+    probe: Callable[[], Any] | None = None,
+    error: Callable[..., Exception] | None = None,
+) -> list[str]:
+    """Every API of ``kind`` the plugin did not declare is refused, and what is behind it does not move.
+
+    ``doors`` maps a full API name to the host's function (the real one, over the real machine); ``args`` maps a name
+    to the ``(args, kwargs)`` of a call; ``probe`` returns a snapshot of the state behind the APIs. The API is built as
+    the host builds it, once, and each undeclared API is called in turn: it must raise ``ApiNotDeclared`` naming the
+    API and carrying no value, leave exactly one ``api_refused`` event (and one count on the API), and leave the
+    snapshot as it was. A declared API must reach its door. The same is asked again with the per-call checks on
+    (``MAS_API_DEBUG``). Returns the problems found, one line each; empty when the gate holds."""
+    import asyncio
+
+    from mas.runtime.boundary.apis import ALL, ApiNotDeclared, build_api
+
+    bad: list[str] = []
+    for debug_on in (False, True):
+        events: list[dict[str, Any]] = []
+        api = build_api(
+            kind,
+            plugin,
+            declared,
+            doors,
+            emit=events.append,
+            probe=probe,
+            debug_on=debug_on,
+            error=error,
+            context={"agent_id": "kit", "session_id": "kit"},
+        )
+        mode = "debug" if debug_on else "normal"
+        for full, spec in ALL.items():
+            if kind not in spec.kinds:
+                continue
+            fn = getattr(getattr(api, spec.group), spec.name)
+            a, kw = (args or {}).get(full, ((), {}))
+            before = probe() if probe else None
+            if full in api.declared:
+                if full not in doors:
+                    continue
+                try:
+                    got = fn(*a, **kw)
+                    if asyncio.iscoroutine(got):
+                        got.close()
+                except ApiNotDeclared as exc:
+                    bad.append(f"{mode}: {full} is declared and was refused ({exc.why})")
+                except Exception:  # noqa: BLE001  (the door itself may fail on the kit's arguments: it was reached)
+                    pass
+                continue
+            n = len(events)
+            try:
+                got = fn(*a, **kw)
+                if asyncio.iscoroutine(got):
+                    got.close()
+            except ApiNotDeclared as exc:
+                if exc.api != full or exc.kind != kind:
+                    bad.append(f"{mode}: {full} was refused as {exc.kind}/{exc.api}")
+                if exc.why != "not_declared":
+                    bad.append(f"{mode}: {full} was refused for {exc.why!r}, not as not_declared")
+            except Exception as exc:  # noqa: BLE001
+                bad.append(f"{mode}: {full} raised {type(exc).__name__}, not ApiNotDeclared")
+            else:
+                bad.append(f"{mode}: {full} is not declared and was not refused")
+                continue
+            new = events[n:]
+            if len(new) != 1 or new[0].get("event") != "api_refused" or new[0].get("api") != full:
+                bad.append(f"{mode}: {full} left {len(new)} events, not one api_refused")
+            if new and not set(new[0]) <= _EVENT_KEYS:
+                bad.append(f"{mode}: the event of {full} carries {sorted(set(new[0]) - _EVENT_KEYS)}: names only")
+            if probe and probe() != before:
+                bad.append(f"{mode}: the refusal of {full} moved the state behind it")
+        refused = sum(1 for v in ALL.values() if kind in v.kinds and v.full not in api.declared)
+        if api.refused != refused:
+            bad.append(f"{mode}: {api.refused} refusals counted, {refused} made")
+    return bad

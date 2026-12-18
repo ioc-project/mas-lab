@@ -20,6 +20,8 @@ class StructuredLayer(LayerLifecycle):
     per = "destination"
     call_kinds = ("llm",)
     priority = 40
+    refuses = False
+    keeps_state = False
 
     def __init__(self, inner: Any = None, *, schema: dict[str, Any] | None = None, name: str = "result") -> None:
         super().__init__()

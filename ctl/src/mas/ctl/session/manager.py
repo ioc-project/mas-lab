@@ -20,6 +20,7 @@ from mas.runtime.session.snapshot import SnapshotTree
 from mas.runtime.session.spec_revision import SpecRevisionLog
 from mas.runtime.spec.checkpoint import parse_checkpoint_policy
 from mas.runtime.spec.gov import parse_gov_spec
+from mas.runtime.state.checkpoint_api import restore as restore_checkpoint
 
 SessionFactory = Callable[[dict[str, Any], str], tuple[Any, Any]]
 
@@ -143,7 +144,7 @@ class SessionManager:
         """Restore a checkpoint into an already materialized session."""
         if self.checkpoint_store is None:
             raise RuntimeError("session manager has no checkpoint store")
-        payload = self.checkpoint_store.load_payload(path)
+        payload = restore_checkpoint(self.checkpoint_store, path)
         content = self._manifest_content(payload, manifest_content)
         if session.manifest_ref is not None:
             if session.manifest_ref.content_hash != ManifestRef.from_content(content).content_hash:
@@ -185,7 +186,7 @@ class SessionManager:
         """Rebuild a session from embedded manifest content or a v1 manifest."""
         if self.checkpoint_store is None or self.session_factory is None:
             raise RuntimeError("resume requires a checkpoint store and session factory")
-        payload = self.checkpoint_store.load_payload(path)
+        payload = restore_checkpoint(self.checkpoint_store, path)
         content = self._manifest_content(payload, manifest_content)
         session_id = str((payload.get("lineage") or {}).get("session_id") or uuid.uuid4())
         lineage_data = payload.get("lineage") or {}
@@ -211,7 +212,7 @@ class SessionManager:
         """Create a new session from a checkpoint while preserving its ancestry."""
         if self.checkpoint_store is None or self.session_factory is None:
             raise RuntimeError("fork requires a checkpoint store and session factory")
-        payload = self.checkpoint_store.load_payload(path)
+        payload = restore_checkpoint(self.checkpoint_store, path)
         content = self._manifest_content(payload, manifest_content)
         source_lineage = payload.get("lineage") or {}
         parent_id = str(source_lineage.get("session_id") or "") or None

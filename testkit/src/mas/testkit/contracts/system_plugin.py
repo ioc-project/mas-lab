@@ -32,10 +32,11 @@ from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn
+from mas.runtime.system_plugins.apis import system_plugin_api
 from mas.runtime.system_plugins.contract import CallContext, SessionContext, UnknownSystemToolError
 from mas.runtime.system_plugins.dispatch import SystemPluginDispatcher
 from mas.runtime.system_plugins.load import BoundSystemPlugins, _Bound
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -68,7 +69,7 @@ def _jsonable(value: Any) -> bool:
 
 def _call(plugin: Any, tool: str, args: dict, state: object) -> Any:
     """The way the kernel calls a plugin: ``acall``."""
-    return asyncio.run(plugin.acall(tool, args, state=state, context=CallContext()))
+    return asyncio.run(plugin.acall(tool, args, state=state, context=CallContext(apis=system_plugin_api(plugin, {}))))
 
 
 def _poke(s: SystemPluginSubject, plugin: Any, state: object) -> None:
@@ -123,9 +124,7 @@ def _round_trip(s: SystemPluginSubject) -> None:
     try:
         restored = plugin.restore(copy.deepcopy(dict(snap)))
     except NotImplementedError:
-        if dict(snap):
-            raise AssertionError("it keeps state in its snapshot and cannot restore it") from None
-        raise NotChecked("it keeps no state") from None
+        raise AssertionError(f"it cannot restore from its own snapshot {dict(snap)}") from None
     assert dict(plugin.snapshot(restored)) == dict(snap), "a restored plugin does not snapshot as the one it came from"
 
 
@@ -183,7 +182,7 @@ def _no_hidden_state(s: SystemPluginSubject) -> None:
             try:
                 restored = fresh.restore(copy.deepcopy(snap))
             except NotImplementedError:
-                raise NotChecked("it keeps no state") from None
+                raise AssertionError(f"it cannot restore from its own snapshot {snap}") from None
             twin = live.restore(copy.deepcopy(snap)) if hasattr(live, "restore") else state
             outcomes = []
             for plugin, st in ((live, twin), (fresh, restored)):
@@ -430,7 +429,12 @@ def _one_door(s: SystemPluginSubject) -> None:
                     if door == "acall":
                         result: Any = _call(plugin, tool.name, copy.deepcopy(args), state)
                     else:
-                        result = plugin.call(tool.name, copy.deepcopy(args), state=state, context=CallContext())
+                        result = plugin.call(
+                            tool.name,
+                            copy.deepcopy(args),
+                            state=state,
+                            context=CallContext(apis=system_plugin_api(plugin, {})),
+                        )
                     if asyncio.iscoroutine(result):  # a plugin whose sync door hands back the coroutine
                         result = asyncio.run(result)
                     outcome: tuple = ("ok", json.dumps(result, sort_keys=True, default=str))
@@ -460,7 +464,11 @@ def _interrupt_atomic(s: SystemPluginSubject) -> None:
     async def run(tool: str, args: dict, cut_after: int | None) -> tuple[Any, Any, object, Any]:
         plugin, state = s.bound()
         before = _state_text(plugin, state)
-        task = asyncio.ensure_future(plugin.acall(tool, copy.deepcopy(args), state=state, context=CallContext()))
+        task = asyncio.ensure_future(
+            plugin.acall(
+                tool, copy.deepcopy(args), state=state, context=CallContext(apis=system_plugin_api(plugin, {}))
+            )
+        )
         for _ in range(cut_after or 0):
             await asyncio.sleep(0)
         if cut_after is not None:
@@ -512,7 +520,5 @@ class SystemPluginConformance:
         statement, fn = INVARIANTS[inv_id]
         try:
             fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

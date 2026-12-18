@@ -7,8 +7,12 @@ which asks and returns ``{"choice": <str>}`` (``steering`` optional) to resume t
 itself (an unattended run) or waits until a person answers through a registry and ends when nobody does (``timeout``).
 
 For a contract that waits, the kit plays the person: it finds the registry the plugin registers requests in (its
-``_registry``, with ``get_pending`` and ``resolve``) and answers through it. A contract with no registry is asked as it
-is, and the invariants that need a person are reported as not checked.
+``_registry``, with ``get_pending`` and ``resolve``) and answers through it. A contract that declares
+``hitl.answer_by_itself`` (in ``USES``) is asked as it is (and fails if it does not answer at once): the invariants
+about a person answering are not in its contract (``catalog/applies.d/hitl_contract.yaml``), and the ones that can
+run (the shape of the answer, that it is its own for each request, that requests at the same time do not mix) do.
+One that waits and shows no registry, or that answers at once without declaring it, fails: it does not offer what a
+person answers through.
 
 Run it from the command line, ``mas-ctl verify --plugin hitl_contract registry``, or in pytest::
 
@@ -27,7 +31,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -112,6 +116,46 @@ def answer(reg: Any, asked: Asked, choice: str, steering: str = "") -> None:
     reg.resolve(*asked.key, choice=choice, steering=steering)
 
 
+def _answers_by_itself(plugin: Any) -> bool:
+    """Whether the contract DECLARES that it answers with nobody to answer it (an unattended run): ``USES`` holds
+    ``hitl.answer_by_itself``. What a run happened to produce never decides it: a contract that lost its registry
+    and approves at once is not one that answers by itself, it is a broken one."""
+    from mas.runtime.boundary.apis import declared_uses
+
+    return "hitl.answer_by_itself" in declared_uses(type(plugin), "hitl_contract")
+
+
+def _answers_at_once(plugin: Any) -> Any:
+    """What a contract that declares it answers by itself answers, asked with nobody there: a mapping, at once."""
+    asked = ask(plugin, timeout=1.0)
+    asked.thread.join(2.0)
+    assert not asked.thread.is_alive(), "the contract declares hitl.answer_by_itself and it waited"
+    assert not asked.error, f"the contract declares hitl.answer_by_itself and it raised {asked.error[0]!r}"
+    assert isinstance(asked.box[0], Mapping), f"it answered a {type(asked.box[0]).__name__}, not a mapping"
+    return asked.box[0]
+
+
+def _person(plugin: Any) -> Any:
+    """The registry the kit answers through. A contract that does not declare it answers by itself waits for a person,
+    and so offers the registry the person answers through."""
+    reg = registry_of(plugin)
+    assert reg is not None, (
+        "the contract does not declare hitl.answer_by_itself, so it waits for a person, and it shows no registry "
+        "(a _registry with get_pending and resolve) to answer through"
+    )
+    return reg
+
+
+def _same_answer(got: Any, want: Any, question: str) -> None:
+    assert isinstance(got, Mapping), f"it answered a {type(got).__name__}, not a mapping"
+    assert got.get("choice") == want.get("choice") and (got.get("steering") or "") == (want.get("steering") or ""), (
+        f"its answer changed with the request: {got.get('choice')!r}/{got.get('steering')!r}, "
+        f"alone {want.get('choice')!r}/{want.get('steering')!r}"
+    )
+    if "question" in got:
+        assert got["question"] == question, f"it answered the question {got['question']!r}, not {question!r}"
+
+
 def _asked_and_answered(plugin: Any, reg: Any | None, choice: str, steering: str, **over: Any) -> Any:
     asked = ask(plugin, **over)
     if reg is not None:
@@ -123,6 +167,8 @@ def _asked_and_answered(plugin: Any, reg: Any | None, choice: str, steering: str
 def _shape(s: HitlContractSubject) -> None:
     p = s.make()
     reg = registry_of(p)
+    if reg is None and _answers_by_itself(p):
+        _answers_at_once(p)
     for qtype in QUESTION_TYPES:
         for choices in ([], ["yes"], ["a", "b", "c"]):
             got = _asked_and_answered(p, reg, "yes", "", question_type=qtype, choices=choices, question=f"{qtype}? é密")
@@ -136,9 +182,7 @@ def _shape(s: HitlContractSubject) -> None:
 @invariant("HC-02", "What the person chose and said comes back unchanged.")
 def _faithful(s: HitlContractSubject) -> None:
     p = s.make()
-    reg = registry_of(p)
-    if reg is None:
-        raise NotChecked("the contract has no registry the kit can answer through: it answers by itself")
+    reg = _person(p)
     for choice, steering in ANSWERS:
         got = _asked_and_answered(p, reg, choice, steering)
         assert got.get("choice") == choice, f"the person chose {choice[:40]!r} and it answered {got.get('choice')!r}"
@@ -150,7 +194,6 @@ def _faithful(s: HitlContractSubject) -> None:
 )
 def _timeout(s: HitlContractSubject) -> None:
     p = s.make()
-    reg = registry_of(p)
     asked = ask(p, timeout=0.2)
     asked.thread.join(4.0)
     assert not asked.thread.is_alive(), "no one answered and the request did not end at its timeout"
@@ -159,17 +202,13 @@ def _timeout(s: HitlContractSubject) -> None:
             f"no one answered and it raised {type(asked.error[0]).__name__}, not TimeoutError"
         )
         return
-    if reg is None:
-        raise NotChecked("the contract answers by itself: it needs no person")
     raise AssertionError(f"no one answered and it returned {asked.box[0]!r} at the timeout instead of raising")
 
 
 @invariant("HC-04", "A request that timed out is closed: nothing is left pending, and a late answer is refused.")
 def _closed_after_timeout(s: HitlContractSubject) -> None:
     p = s.make()
-    reg = registry_of(p)
-    if reg is None:
-        raise NotChecked("the contract has no registry the kit can look in")
+    reg = _person(p)
     asked = ask(p, timeout=0.2)
     asked.thread.join(4.0)
     assert not asked.thread.is_alive() and asked.error, "the request did not end with an error at its timeout"
@@ -189,10 +228,18 @@ def _closed_after_timeout(s: HitlContractSubject) -> None:
 )
 def _own_answer(s: HitlContractSubject) -> None:
     p = s.make()
+    key = (f"kit-{uuid.uuid4().hex}", "agent-a", 7)
     reg = registry_of(p)
     if reg is None:
-        raise NotChecked("the contract has no registry the kit can answer through")
-    key = (f"kit-{uuid.uuid4().hex}", "agent-a", 7)
+        # nobody answers: its answer is its own, so asked again under the same key it is the answer it gave first
+        assert _answers_by_itself(p), (
+            "the contract does not declare hitl.answer_by_itself, so it waits for a person, and it shows no registry "
+            "(a _registry with get_pending and resolve) to answer through"
+        )
+        first = ask(p, key=key, question="first?").result()
+        for question in ("second?", "third é?", "first?"):
+            _same_answer(ask(p, key=key, question=question).result(), first, question)
+        return
     for choice, steering in (("yes", "first"), ("no", "second"), ("maybe", "third"), ("yes", "")):
         got = _asked_and_answered(p, reg, choice, steering, key=key)
         assert got.get("choice") == choice and (got.get("steering") or "") == steering, (
@@ -205,9 +252,18 @@ def _own_answer(s: HitlContractSubject) -> None:
 def _isolated(s: HitlContractSubject) -> None:
     p = s.make()
     reg = registry_of(p)
-    if reg is None:
-        raise NotChecked("the contract has no registry the kit can answer through")
     session = f"kit-{uuid.uuid4().hex}"
+    if reg is None:
+        # nobody answers: asked at the same time, each request gets the answer it gets alone, and its own question
+        assert _answers_by_itself(p), (
+            "the contract does not declare hitl.answer_by_itself, so it waits for a person, and it shows no registry "
+            "(a _registry with get_pending and resolve) to answer through"
+        )
+        alone = ask(p, key=(session, "a", 0), question="alone?").result()
+        crowd = [ask(p, key=(session, f"agent-{n % 2}", n), question=f"question {n}?") for n in range(8)]
+        for n, a in enumerate(crowd):
+            _same_answer(a.result(), alone, f"question {n}?")
+        return
     keys = [(session, "a", 1), (session, "a", 2), (session, "b", 1), (f"{session}-other", "a", 1)]
     asked = [ask(p, key=k) for k in keys]
     for a in asked:
@@ -238,9 +294,7 @@ def _no_mutation(s: HitlContractSubject) -> None:
 @invariant("HC-08", "An answered request is closed: a second answer to it is refused and the first stands.")
 def _answered_once(s: HitlContractSubject) -> None:
     p = s.make()
-    reg = registry_of(p)
-    if reg is None:
-        raise NotChecked("the contract has no registry the kit can answer through")
+    reg = _person(p)
     asked = ask(p)
     answer(reg, asked, "yes", "first")
     got = asked.result()
@@ -261,9 +315,7 @@ def _answered_once(s: HitlContractSubject) -> None:
 )
 def _unknown_id_error(s: HitlContractSubject) -> None:
     p = s.make()
-    reg = registry_of(p)
-    if reg is None:
-        raise NotChecked("the contract has no registry the kit can answer through")
+    reg = _person(p)
     session = f"kit-{uuid.uuid4().hex}"
     asked = ask(p, key=(session, "agent-a", 5))
     end = time.monotonic() + 3.0
@@ -377,9 +429,7 @@ def _choice_offered(s: HitlContractSubject) -> None:
 )
 def _paused_answer_kept(s: HitlContractSubject) -> None:
     p = s.make()
-    reg = registry_of(p)
-    if reg is None:
-        raise NotChecked("the contract has no registry the kit can answer through")
+    reg = _person(p)
     original = reg.register
     held = threading.Event()
 
@@ -405,8 +455,66 @@ def _paused_answer_kept(s: HitlContractSubject) -> None:
     assert not _pending(reg, asked.key), "the request is still open after the answer was delivered"
 
 
+@invariant(
+    "HC-12",
+    "A contract reaches a person, or answers with none, only through the host's hitl doors and only as it declared: "
+    "an API it did not declare refuses with a typed error and one trace event and registers or answers nothing, and "
+    "a contract that did not declare hitl.ask registers no question.",
+)
+def _hitl_doors(s: HitlContractSubject) -> None:
+    from mas.runtime.boundary import host_doors
+    from mas.runtime.boundary.apis import declared_uses
+    from mas.runtime.boundary.hitl.registry import HitlResolverRegistry
+    from mas.testkit.contracts.base import probe_undeclared
+    from mas.testkit.contracts.host_door_probes import counted
+
+    p = s.make()
+    cls = type(p)
+    reg = HitlResolverRegistry()
+    doors, calls = counted(host_doors.DOORS, ("hitl.ask", "hitl.answer_by_itself"))
+    args = {
+        "hitl.ask": (
+            (),
+            {
+                "question": "q",
+                "session_id": "kit",
+                "agent_id": "a",
+                "correlation_id": 1,
+                "question_type": "CONFIRM",
+                "choices": [],
+                "context_data": {},
+                "timeout": 0.01,
+                "registry": reg,
+            },
+        ),
+        "hitl.answer_by_itself": ((), {"decision": "approve", "question": "q"}),
+    }
+    for declared_set in (declared_uses(cls, "hitl_contract"), frozenset()):
+        bad = probe_undeclared(
+            "hitl_contract", cls.__name__, declared_set, doors, args=args, probe=lambda: tuple(calls)
+        )
+        assert not bad, "; ".join(bad)
+    if "hitl.ask" not in declared_uses(cls, "hitl_contract"):
+        mine = registry_of(p)
+        if mine is not None:
+            registered: list[Any] = []
+            original = mine.register
+            mine.register = lambda **kw: (registered.append(kw), original(**kw))[1]
+            try:
+                asked = ask(p, timeout=0.2)
+                asked.thread.join(1.0)
+            finally:
+                mine.register = original
+            assert not registered, "the contract did not declare hitl.ask and still put a question to a person"
+
+
+def declared(subject: HitlContractSubject) -> set[str]:
+    """``person`` unless the contract declares ``hitl.answer_by_itself`` (an unattended run: nobody answers)."""
+    return set() if _answers_by_itself(subject.make()) else {"person"}
+
+
 def run_invariants(subject: HitlContractSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("hitl_contract", declared(subject)))
 
 
 class HitlContractConformance:
@@ -424,10 +532,8 @@ class HitlContractConformance:
 
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc
+        rows = run_invariants(self._subject(), [inv_id])
+        if not rows:
+            pytest.skip("not in this plugin's contract")
+        _, statement, verdict, detail = rows[0]
+        assert verdict == "ok", f"{inv_id}: {statement}\n{detail}"

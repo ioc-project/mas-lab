@@ -226,6 +226,8 @@ def test_checkpoint_does_not_unpause_a_paused_session() -> None:
     session.pause(reason="hold")
 
     class _Store:
+        USES = frozenset({"state.save", "state.restore"})
+
         def save(self, snapshot, *, label=""):
             from pathlib import Path
 

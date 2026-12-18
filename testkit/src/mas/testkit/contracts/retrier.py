@@ -24,7 +24,7 @@ from typing import Any
 
 import pytest
 from mas.lab.benchmark.execution.roles import MAX_SPENT_ATTEMPTS, AttemptRecord, RetryDecision
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -192,12 +192,20 @@ def _terminates(s: RetrierSubject) -> None:
         )
 
 
-def _takes(s: RetrierSubject, name: str, value: Any) -> bool:
-    try:
-        s.make().validate_params({name: value})
-    except ValueError:
-        return False
-    return True
+def _params_of(s: RetrierSubject) -> frozenset[str]:
+    """The settings the retrier class declares (``PARAMS``): read from the class, not found by trying them."""
+    return frozenset(getattr(s.make, "PARAMS", ()))
+
+
+def declared(s: RetrierSubject) -> set[str]:
+    """The optional features the retrier class declares."""
+    params = _params_of(s)
+    out = set()
+    if "max_attempts" in params:
+        out.add("max_attempts")
+    if params & {"max_attempts", "backoff_s"}:
+        out.add("numeric_params")
+    return out
 
 
 @invariant(
@@ -205,8 +213,6 @@ def _takes(s: RetrierSubject, name: str, value: Any) -> bool:
     "An attempt cap it accepts is kept: with max_attempts=k the k-th failure is not retried, the first try counted.",
 )
 def _cap(s: RetrierSubject) -> None:
-    if not _takes(s, "max_attempts", 2):
-        raise NotChecked("it has no max_attempts param")
     for k in (1, 2, 3, 5):
         p = s.retrier({**s.params, "max_attempts": k})
         for n in range(1, k + 3):
@@ -245,11 +251,9 @@ def _numeric_params(s: RetrierSubject) -> None:
         "max_attempts": (0, -1, True, 1.5, "3", None, float("nan"), float("inf")),
         "backoff_s": (-1, -0.001, True, "1", None, float("nan"), float("inf"), -float("inf")),
     }
-    tried = False
-    for name, values in probes.items():
-        if not _takes(s, name, 2 if name == "max_attempts" else 1.0):
-            continue
-        tried = True
+    for name in sorted(_params_of(s) & probes.keys()):
+        values = probes[name]
+        s.make().validate_params({name: 2 if name == "max_attempts" else 1.0})  # declared: a sensible value is taken
         for v in values:
             try:
                 s.make().validate_params({name: v})
@@ -258,8 +262,6 @@ def _numeric_params(s: RetrierSubject) -> None:
             except Exception as exc:
                 raise AssertionError(f"{name}={v!r} raised {type(exc).__name__}, not ValueError") from exc
             raise AssertionError(f"{name}={v!r} was accepted")
-    if not tried:
-        raise NotChecked("it takes no max_attempts or backoff_s")
 
 
 _TRANSIENT_TEXTS = (
@@ -284,11 +286,9 @@ _FINAL_TEXTS = (
     "A transient failure (a reset, a timeout, or a 429 or 5xx) is retried while attempts remain; a failure no retry can repair (401/403, a TLS failure, an authentication error, a malformed spec) is not.",  # noqa: E501
 )
 def _classification(s: RetrierSubject) -> None:
-    roomy = {**s.params, "max_attempts": 5, "backoff_s": 0.0} if _takes(s, "max_attempts", 5) else dict(s.params)
-    try:
-        p = s.retrier(roomy)
-    except ValueError:
-        p = s.retrier()
+    params = _params_of(s)
+    roomy = {**s.params, **{k: v for k, v in (("max_attempts", 5), ("backoff_s", 0.0)) if k in params}}
+    p = s.retrier(roomy)
     first_retried = 0
     for text in _TRANSIENT_TEXTS:
         d = p.decide([AttemptRecord("error", text)])
@@ -302,7 +302,7 @@ def _classification(s: RetrierSubject) -> None:
 
 
 def run_invariants(subject: RetrierSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("retrier", declared(subject)))
 
 
 class RetrierConformance:
@@ -319,9 +319,9 @@ class RetrierConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        if why := Applies("retrier", declared(self._subject())).outside(inv_id):
+            pytest.skip(why)
         try:
             fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

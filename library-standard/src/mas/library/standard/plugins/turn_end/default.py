@@ -40,6 +40,8 @@ class DefaultCall:
     """The configured call for a regular end and for an error, and the bound."""
 
     plugin_id = "turn_end"
+    #: The settings the plugin takes; the kit holds it to the invariants of the ones it names.
+    SETTINGS = frozenset({"end", "error", "max_turns", "max_s", "max_delegations", "max_depth"})
 
     def __init__(
         self,

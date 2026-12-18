@@ -11,6 +11,7 @@ from typing import Any
 from unittest import mock
 
 import pytest
+from kit_rows import one_row
 from mas.library.skills.plugins import sk_shell
 from mas.library.skills.plugins.sk_shell import RunSkillScriptPlugin
 from mas.runtime.registry import get_registry
@@ -183,7 +184,7 @@ class Orphans(Good):
 
 
 def verdict(cls: type, inv_id: str) -> str:
-    (row,) = run_invariants(SkillShellSubject(cls, cls.__name__), [inv_id])
+    row = one_row(run_invariants(SkillShellSubject(cls, cls.__name__), [inv_id]))
     return row[2]
 
 
