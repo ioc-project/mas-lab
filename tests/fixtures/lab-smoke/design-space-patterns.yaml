@@ -5,6 +5,8 @@ experiment:
   description: >
     CI smoke for design-space.lab Exp 1.1 — one run, eval_mce pipeline,
     isolated trace cache (cache disabled).
+  models:
+    main: gpt-4o-mini
   default_flavour: local
   application:
     manifest: ../../../labs/design-space.lab/apps/qa-agent/agents/qa-agent.yaml

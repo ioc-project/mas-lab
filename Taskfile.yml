@@ -377,10 +377,10 @@ tasks:
   reproduce:
     desc: "Reproduce all paper experiments. Uses content-addressed trace cache — re-runs complete in seconds."
     cmds:
-      - mas-lab benchmark run labs/design-space.lab/01-design-patterns/experiment.yaml --no-progress --allow-non-reproducible
-      - mas-lab benchmark run labs/design-space.lab/02-topologies/experiment.yaml --no-progress --allow-non-reproducible
-      - mas-lab benchmark run labs/lifecycle-control.lab/experiment.yaml --no-progress --allow-non-reproducible
-      - mas-lab benchmark run labs/extensions.lab/experiment.yaml --no-progress --allow-non-reproducible
+      - mas-lab benchmark run labs/design-space.lab/01-design-patterns/experiment.yaml --no-progress
+      - mas-lab benchmark run labs/design-space.lab/02-topologies/experiment.yaml --no-progress
+      - mas-lab benchmark run labs/lifecycle-control.lab/experiment.yaml --no-progress
+      - mas-lab benchmark run labs/extensions.lab/experiment.yaml --no-progress
 
   validate:
     desc: "Dry-run paper + tutorial experiments (see tests/fixtures/reproduction/experiments.yaml)"

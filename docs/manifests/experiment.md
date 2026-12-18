@@ -290,6 +290,15 @@ experiment:
 Use overlays to change the graph (tools, pattern). Pin models here.
 See [summarization.md](summarization.md) for the full chain.
 
+### Reproducibility
+
+`mas-lab benchmark run` refuses a lab that leaves something that changes its result to the machine. Two rules:
+
+- **The lab names its model** (`models.main` or `model`). Without it the infra defaults of the user's machine would choose the model.
+- **The lab carries what changes behaviour.** A generation limit (`models.generation`), a runtime engine or a pipeline step such as `fault_inject` or `retry` comes from an infra file in the lab folder (scenario `infra_refs`). A lab that tests resiliency declares its fault injection there; another user then runs the same faults.
+
+The infra of the machine only routes (endpoint, key, `mappings` from a name to a provider id). A cache or a scheduler changes no result and is allowed from anywhere. If the machine's infra adds something the lab does not declare, the error says what. `--allow-non-reproducible` runs the lab anyway, with that warning.
+
 ---
 
 ## Fields you sometimes set

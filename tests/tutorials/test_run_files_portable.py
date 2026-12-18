@@ -139,7 +139,7 @@ def test_a_lab_run_writes_no_host_path(tmp_path, own_controller):
     work = tutorial_copy(T03, tmp_path)
     with FakeOpenAI(lambda _b: text("An answer.")) as fake:
         r = run_cli(
-            ["mas-lab", "benchmark", "run", "experiment.yaml", "--no-progress", "--allow-non-reproducible"],
+            ["mas-lab", "benchmark", "run", "experiment.yaml", "--no-progress"],
             cwd=work,
             timeout=300,
             extra_env={
@@ -221,7 +221,7 @@ def test_an_exported_bundle_holds_no_host_path_and_imports_with_working_trace_pa
     }
     with FakeOpenAI(lambda _b: text("An answer.")) as fake:
         ran = run_cli(
-            ["mas-lab", "benchmark", "run", "experiment.yaml", "--no-progress", "--allow-non-reproducible"],
+            ["mas-lab", "benchmark", "run", "experiment.yaml", "--no-progress"],
             cwd=work,
             timeout=300,
             extra_env={**fake.env(), **env},

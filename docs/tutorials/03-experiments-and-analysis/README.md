@@ -35,8 +35,8 @@ Run this tutorial's benchmark first. The traces do not come from Tutorial 1.
 
 ```bash
 # From the repository root. Dry run is offline: 3 scenarios x 2 items x 1 run = 6 executions
-mas-lab benchmark run --allow-non-reproducible docs/tutorials/03-experiments-and-analysis/experiment.yaml --dry-run
-mas-lab benchmark run --allow-non-reproducible docs/tutorials/03-experiments-and-analysis/experiment.yaml
+mas-lab benchmark run docs/tutorials/03-experiments-and-analysis/experiment.yaml --dry-run
+mas-lab benchmark run docs/tutorials/03-experiments-and-analysis/experiment.yaml
 ```
 
 The dry run prints the experiment name, the scenarios (`cot`, `react`, `reflection`), `Total : 6 executions`, and `✓ Configuration valid`.
@@ -302,8 +302,8 @@ experiment:
 
 ```bash
 T03=docs/tutorials/03-experiments-and-analysis
-mas-lab benchmark run --allow-non-reproducible "$T03/experiment-topology.yaml" --dry-run   # offline: 3 x 1 x 1 = 3 executions
-mas-lab benchmark run --allow-non-reproducible "$T03/experiment-topology.yaml"             # live
+mas-lab benchmark run "$T03/experiment-topology.yaml" --dry-run   # offline: 3 x 1 x 1 = 3 executions
+mas-lab benchmark run "$T03/experiment-topology.yaml"             # live
 mas-lab benchmark show RUN -v
 ```
 
@@ -340,7 +340,7 @@ It plans 1250 executions (`--dry-run` prints the count and a lower bound on mode
 Regenerate statistics and plots from existing results with `mas-lab benchmark analyze RUN`.
 
 ```bash
-mas-lab benchmark run --allow-non-reproducible labs/design-space.lab/02-topologies/experiment.yaml
+mas-lab benchmark run labs/design-space.lab/02-topologies/experiment.yaml
 ```
 
 Read results along three axes:
@@ -381,7 +381,7 @@ It selects the bundle with `default_infra: local-http`; `--infra NAME` overrides
 
 ```bash
 cd docs/tutorials/03-experiments-and-analysis
-mas-lab benchmark run --allow-non-reproducible experiment-services.yaml --infra local-http --dry-run
+mas-lab benchmark run experiment-services.yaml --infra local-http --dry-run
 ```
 
 The dry run prints `Pipeline   : 2 steps (2 experiment)` and `Configuration valid`, and starts nothing.

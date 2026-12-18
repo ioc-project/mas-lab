@@ -3,6 +3,8 @@
 experiment:
   name: golden-lifecycle-control
   description: Golden capture — trip-planner run (lifecycle-control lab fingerprint)
+  models:
+    main: gpt-4o-mini
   default_flavour: local
   application:
     app: trip-planner

@@ -63,7 +63,7 @@ trajectory. Attach pipelines explicitly; a `pipeline.yaml` next to the
 experiment is not picked up:
 
 ```bash
-mas-lab benchmark run --allow-non-reproducible EXPERIMENT.yaml --pipeline run:post:path/to/eval-pipeline.yaml
+mas-lab benchmark run EXPERIMENT.yaml --pipeline run:post:path/to/eval-pipeline.yaml
 ```
 
 `run:post:` means "after each run"; the other levels are `item`, `scenario`
@@ -237,7 +237,7 @@ Then attach it to the Tutorial 3 experiment. The pipeline path resolves from
 the experiment's directory, so use an absolute path or copy the file next to it.
 
 ```bash
-mas-lab benchmark run --allow-non-reproducible docs/tutorials/03-experiments-and-analysis/experiment.yaml \
+mas-lab benchmark run docs/tutorials/03-experiments-and-analysis/experiment.yaml \
   --pipeline "run:post:$PWD/docs/tutorials/10-evaluation-metrics/eval-pipeline.yaml"
 ```
 

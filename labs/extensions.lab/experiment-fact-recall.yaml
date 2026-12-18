@@ -47,6 +47,8 @@ experiment:
     disabled).  Tool spans record which doc_ids were returned; precision/recall/
     F1 are computed purely from spans vs ground-truth expected_facts.
 
+  models:
+    main: gpt-4o
   default_flavour: local
   application:
     app: trip-planner

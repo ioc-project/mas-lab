@@ -229,7 +229,7 @@ jobs:
         run: |
           read -ra extra <<< "$EXP_ARGS"
           uv run --no-sync mas-lab benchmark run "$EXPERIMENT" "${extra[@]}" \
-            --run-plan "plan/${{ matrix.file }}" -o "results" --no-progress --allow-non-reproducible
+            --run-plan "plan/${{ matrix.file }}" -o "results" --no-progress
       - name: Controller log on failure
         if: ${{ failure() || cancelled() }}
         run: |

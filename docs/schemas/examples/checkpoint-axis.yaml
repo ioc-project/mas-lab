@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 experiment:
   name: checkpoint-what-if
+  models:
+    main: gpt-4o-mini
   application:
     manifest: ../../tutorials/01-building-an-agent/agent.yaml
     configs_dir: ../../tutorials/01-building-an-agent/overlays

@@ -89,9 +89,7 @@ def test_a_ring_arm_of_a_benchmark_starts_from_the_dataset_input(tmp_path: Path)
     env = {"MAS_CONTROLLER_SOCKET": str(own / "c.sock"), "MAS_CONTROLLER_DIR": str(own)}
     env |= {"MAS_CONTROLLER_PID": str(own / "c.pid"), "MAS_CONTROLLER_LOG": str(own / "daemon.log")}
     try:
-        done, turns = _run(
-            tmp_path, ("mas-lab", "benchmark", "run", "experiment.yaml", "--allow-non-reproducible"), env
-        )
+        done, turns = _run(tmp_path, ("mas-lab", "benchmark", "run", "experiment.yaml"), env)
     finally:
         run_cli(["mas-lab", "control", "stop"], extra_env=env)
         shutil.rmtree(own, ignore_errors=True)

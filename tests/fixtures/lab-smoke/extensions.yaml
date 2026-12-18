@@ -5,6 +5,8 @@ experiment:
   description: >
     CI smoke for extensions.lab — one run, eval_mce + CI pipeline,
     isolated trace cache (cache disabled).
+  models:
+    main: gpt-4o-mini
   default_flavour: local
   application:
     app: trip-planner
