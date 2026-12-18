@@ -323,11 +323,11 @@ class ContextAssemblerPlugin(BasePlugin):
                     engine = getattr(driver, "engine", None)
                 self._conv_strategy = CMFactory.create(manifest=manifest, engine=engine)
 
-    def _emit_limit_events(self, *sources: Any) -> None:
+    def _emit_limit_events(self, ctx: Any, *sources: Any) -> None:
         """Record every limit decision the context manager and the archive made since the last call.
 
-        Each becomes one ``limit_applied`` event on the agent's recorder; with no recorder the decision is logged,
-        so it is never lost silently.
+        Each becomes one ``limit_applied`` event, sent the way ``_emit_compaction`` sends its own: to the agent's
+        recorder, else to the session's observability, else to the log, so it is never lost silently.
         """
         events: list[dict[str, Any]] = []
         for source in sources:
@@ -336,31 +336,27 @@ class ContextAssemblerPlugin(BasePlugin):
                 events.extend(pop())
         if not events:
             return
-        recorder = getattr(getattr(self, "agent", None), "recorder", None)
-        agent_id = getattr(self, "agent_id", "unknown")
         for evt in events:
-            record = {"kind": "limit_applied", "agent_id": agent_id, "timestamp": time.time(), **evt}
-            if recorder is not None:
-                recorder.emit(record)
-            else:
-                logger.warning("limit applied (no recorder to emit it): %s", record)
+            self._emit_session_event(ctx, "limit_applied", **evt)
 
     def _emit_compaction(self, ctx: Any, **fields: Any) -> None:
-        """Record one compaction (history, live turn or a provider overflow) as a ``context_compaction`` event.
+        """Record one compaction (history, live turn or a provider overflow) as a ``context_compaction`` event."""
+        self._emit_session_event(ctx, "context_compaction", **fields)
 
-        It goes to the agent's recorder when there is one, else to the session's observability (the engine path,
-        where the plugin has no agent), else to the log, so it is never lost silently.
+    def _emit_session_event(self, ctx: Any, kind: str, **fields: Any) -> None:
+        """Record one event of ``kind``: on the agent's recorder when there is one, else on the session's
+        observability (the engine path, where the plugin has no agent), else in the log, so it is never lost silently.
         """
-        agent_id = getattr(self, "agent_id", "unknown")
         recorder = getattr(getattr(self, "agent", None), "recorder", None)
         if recorder is not None:
-            recorder.emit({"kind": "context_compaction", "agent_id": agent_id, "timestamp": time.time(), **fields})
+            agent_id = getattr(self, "agent_id", "unknown")
+            recorder.emit({"kind": kind, "agent_id": agent_id, "timestamp": time.time(), **fields})
             return
         record_session = getattr(getattr(ctx, "observability", None), "record_session", None)
         if callable(record_session):
-            record_session("context_compaction", **fields)
+            record_session(kind, **fields)
             return
-        logger.info("context compaction (no recorder to emit it): %s", fields)
+        logger.warning("%s (no recorder to emit it): %s", kind.replace("_", " "), fields)
 
     async def assemble_messages(
         self,
@@ -444,7 +440,7 @@ class ContextAssemblerPlugin(BasePlugin):
                 ctx.history_rows_dropped = view_dropped
             except (AttributeError, TypeError):
                 pass
-        self._emit_limit_events(cm, getattr(ctx, "conversation_chunks", None))
+        self._emit_limit_events(ctx, cm, getattr(ctx, "conversation_chunks", None))
         pinned_ids = {
             str(part.get("section_id") or "")
             for part in part_usage
@@ -548,7 +544,9 @@ class ContextAssemblerPlugin(BasePlugin):
         finally:
             # The turn commit just before this wrote a chunk, and the pass may have refused one or dropped turns:
             # emit those now, not at the next assembly. ``finally`` so an ``on_overflow: error`` stop keeps them.
-            self._emit_limit_events(cached_context_manager(ctx, resolved), getattr(ctx, "conversation_chunks", None))
+            self._emit_limit_events(
+                ctx, cached_context_manager(ctx, resolved), getattr(ctx, "conversation_chunks", None)
+            )
 
     async def on_pre_llm_call(self, hook_data: Dict[str, Any], **_: Any) -> Dict[str, Any]:
         """Called by PluginRegistry before every LLM call.

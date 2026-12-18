@@ -249,7 +249,7 @@ def test_the_assembler_emits_each_limit_decision_as_an_event(caplog) -> None:
     plugin = ContextAssemblerPlugin.__new__(ContextAssemblerPlugin)
     plugin.agent = SimpleNamespace(recorder=Rec())
     plugin.agent_id = "a1"
-    plugin._emit_limit_events(Source(), store)
+    plugin._emit_limit_events(None, Source(), store)
     sent = plugin.agent.recorder.events
     assert [e["limit"] for e in sent] == ["summary_input_tokens", "archive_max_bytes"]
     assert all(e["kind"] == "limit_applied" and e["agent_id"] == "a1" and e["timestamp"] for e in sent)
@@ -258,8 +258,14 @@ def test_the_assembler_emits_each_limit_decision_as_an_event(caplog) -> None:
     store.limit_events.append({"limit": "archive_max_bytes", "action": "kept_in_memory"})
     plugin.agent = SimpleNamespace(recorder=None)
     with caplog.at_level("WARNING"):
-        plugin._emit_limit_events(store)
+        plugin._emit_limit_events(None, store)
     assert "limit applied" in caplog.text
+    # the engine path has no agent: the decision goes to the session's observability
+    store.limit_events.append({"limit": "archive_max_bytes", "action": "kept_in_memory"})
+    seen: list[tuple] = []
+    ctx = SimpleNamespace(observability=SimpleNamespace(record_session=lambda kind, **f: seen.append((kind, f))))
+    plugin._emit_limit_events(ctx, store)
+    assert seen == [("limit_applied", {"limit": "archive_max_bytes", "action": "kept_in_memory"})]
 
 
 # --- every drop is visible: no engine, an empty answer, a failed call, no summarizer ------------------------------
