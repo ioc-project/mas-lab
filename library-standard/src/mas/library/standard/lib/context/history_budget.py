@@ -128,6 +128,26 @@ def model_completion_tokens(
     return DEFAULT_MODEL_MAX_TOKENS
 
 
+DEFAULT_IN_TURN_COMPACTION = "summarize"
+DEFAULT_COMPACTION_THRESHOLD_RATIO = 0.8
+DEFAULT_COMPACTION_KEEP_ROUNDS = 2
+DEFAULT_ON_PROVIDER_OVERFLOW = "retry"
+
+
+def compaction_params(manifest_or_spec: dict[str, Any] | None) -> dict[str, Any]:
+    """``spec.context_manager.params.compaction`` with the defaults filled in."""
+    cm = _spec(manifest_or_spec).get("context_manager") or {}
+    params = cm.get("params") if isinstance(cm, dict) else {}
+    raw = params.get("compaction") if isinstance(params, dict) else None
+    raw = raw if isinstance(raw, dict) else {}
+    return {
+        "in_turn": raw.get("in_turn", DEFAULT_IN_TURN_COMPACTION),
+        "threshold_ratio": float(raw.get("threshold_ratio", DEFAULT_COMPACTION_THRESHOLD_RATIO)),
+        "keep_rounds": int(raw.get("keep_rounds", DEFAULT_COMPACTION_KEEP_ROUNDS)),
+        "on_provider_overflow": raw.get("on_provider_overflow", DEFAULT_ON_PROVIDER_OVERFLOW),
+    }
+
+
 def explicit_trimmer(manifest_or_spec: dict[str, Any] | None) -> dict[str, Any]:
     cm = _spec(manifest_or_spec).get("context_manager") or {}
     params = cm.get("params") if isinstance(cm, dict) else {}
@@ -351,3 +371,11 @@ def fill_context_manager_defaults(spec: dict[str, Any]) -> None:
     trimmer.setdefault("reserve_tokens", model_completion_tokens({"spec": spec}))
     trimmer.setdefault("safety_margin_ratio", DEFAULT_CONTEXT_SAFETY_MARGIN_RATIO)
     trimmer.setdefault("on_trim", "warn")
+    compaction = params.get("compaction")
+    if not isinstance(compaction, dict):
+        compaction = {}
+        params["compaction"] = compaction
+    compaction.setdefault("in_turn", DEFAULT_IN_TURN_COMPACTION)
+    compaction.setdefault("threshold_ratio", DEFAULT_COMPACTION_THRESHOLD_RATIO)
+    compaction.setdefault("keep_rounds", DEFAULT_COMPACTION_KEEP_ROUNDS)
+    compaction.setdefault("on_provider_overflow", DEFAULT_ON_PROVIDER_OVERFLOW)

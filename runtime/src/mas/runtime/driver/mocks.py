@@ -53,6 +53,10 @@ class AutoCtxAssembler(PluginState):
     context_usage_trimmed: dict[str, Any] = field(default_factory=dict)
     # Per model: provider prompt tokens / estimated prompt tokens of its last call; the trim divides its budget by it.
     token_scales: dict[str, float] = field(default_factory=dict)
+    # Compactions decided outside the assembler (a provider overflow); the next assembly records and clears them.
+    compaction_notes: list[dict[str, Any]] = field(default_factory=list)
+    # The summary of the older tool rounds of the live turn, with the working-memory rows it covers.
+    in_turn_summary: dict[str, Any] | None = None
     _assembly_correlation_id: int = 0
     # PluginCollection holding ContextContract plugins (e.g. SkillCatalogPlugin).
     # collect_results("collect_context") is called by assemble_llm_messages() on

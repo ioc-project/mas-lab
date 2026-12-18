@@ -6,6 +6,7 @@ from __future__ import annotations
 
 CONTEXT_MANAGER_ASSEMBLY_PARAM_KEYS = frozenset(
     {
+    'compaction',
     'trimmer',
     'working_memory_messages',
     'working_memory_ref',

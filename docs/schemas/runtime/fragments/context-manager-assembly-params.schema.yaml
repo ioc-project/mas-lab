@@ -59,6 +59,45 @@ properties:
           so a run never continues on a shortened context. Whatever the value,
           a request whose newest messages alone (for example one huge tool
           result) do not fit the window fails the call.
+  compaction:
+    type: object
+    description: >
+      When the live turn's tool rounds are folded. The tool rounds of one turn (an assistant tool call and its
+      results) are the working memory; history is folded by the context manager as before. Filled with the
+      defaults below at compile time (visible in `mas-ctl compile`).
+    additionalProperties: false
+    properties:
+      in_turn:
+        type: string
+        enum: [summarize, trim]
+        default: summarize
+        description: >
+          What happens to the older tool rounds of the live turn when the request nears the window.
+          summarize - one summary of them replaces them (needs a summarizer on the context manager; without one
+          the rounds are left to the token trim). trim - leave them to the token trim, which drops the oldest
+          rounds when the request does not fit.
+      threshold_ratio:
+        type: number
+        exclusiveMinimum: 0
+        maximum: 1
+        default: 0.8
+        description: >
+          Fraction of the input budget (window minus completion reserve and safety margin) at which in-turn
+          compaction starts.
+      on_provider_overflow:
+        type: string
+        enum: [retry, fail]
+        default: retry
+        description: >
+          What happens when the provider refuses a prompt as too long although the estimate said it fit.
+          retry - raise the model's token scale from the provider's count (at least 10% more), assemble the
+          request again and send it once more; a second refusal fails the call (CONTEXT_LENGTH_EXCEEDED).
+          fail - fail the call at once.
+      keep_rounds:
+        type: integer
+        minimum: 1
+        default: 2
+        description: The newest tool rounds of the turn always kept verbatim.
   working_memory_ref:
     type: string
     description: Registry ref for working_memory context source plugin.

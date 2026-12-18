@@ -214,6 +214,33 @@ spec:
 | `keep_turns` | Last N committed user turns kept verbatim (default 10). Older turns are summarized or dropped. |
 | `hysteresis_ratio` | Reuse the summary until near the safety-bounded hard budget (default `0.1`). |
 
+### Compaction of the live turn
+
+The tool rounds of one turn (an assistant tool call and its results) are the working memory. They are sent in
+full until the request reaches `compaction.threshold_ratio` of the input budget (window, minus the completion
+reserve and the safety margin). Then every round but the newest `keep_rounds` is replaced by one summary from the
+context manager's summarizer. The summary is reused by the next calls of the turn; the summarizer runs again only
+when the rounds after it reach the threshold again.
+
+```yaml
+spec:
+  context_manager:
+    params:
+      compaction:
+        in_turn: summarize      # summarize | trim (leave it to the token trim, which drops the oldest rounds)
+        threshold_ratio: 0.8    # fraction of the input budget at which it starts
+        keep_rounds: 2          # newest tool rounds always kept verbatim
+        on_provider_overflow: retry   # retry | fail: see below
+```
+
+`on_provider_overflow` covers the case the estimate missed: the provider refuses the prompt as too long. `retry`
+raises the model's token scale (the provider's count over the estimate, at least 10% more), assembles again and
+sends once; a second refusal fails with `CONTEXT_LENGTH_EXCEEDED`. `fail` fails at once.
+
+The defaults are the ones shown; `mas-ctl compile` writes them into the compiled spec. Without a summarizer
+(`summarizer: drop`, or no engine) nothing is summarized and the rounds stay with the token trim. Each pass, and
+each failed attempt, leaves a `context_compaction` event.
+
 The runtime passes in-turn working memory as **`pin_tail`**.
 It drops the oldest tool-call groups in history first.
 It trims working memory by group only after history is exhausted.

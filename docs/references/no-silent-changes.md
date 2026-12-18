@@ -18,6 +18,8 @@ The fallback context window (a model the catalog does not list gets 128,000 toke
 
 By default a trim drops the oldest messages and says so. To refuse a shortened context, set `trimmer.on_trim: error` under `spec.context_manager.params`: the model call fails (`ContextTrimmedError`) with the number of messages that would have been dropped. When the newest messages alone (for example one huge tool result) do not fit, nothing can be dropped and the call fails whatever `on_trim` says: the run never sends a cut result or a request the provider will refuse.
 
+Two other things change what the model sees, and both are on by default and leave a `context_compaction` event and a warning: older tool rounds of the live turn are replaced by one summary at 80% of the input budget (`compaction.in_turn: trim` leaves them to the trim above), and a prompt the provider refuses as too long is assembled to a smaller budget and sent once more (`compaction.on_provider_overflow: fail` turns that off). Tests: `library-standard/tests/test_in_turn_compaction.py`, `test_a_provider_overflow_error_raises_the_token_scale_for_the_next_assembly`.
+
 ## Adding a feature that edits context
 
 1. Log a warning the first time it changes anything in a run.

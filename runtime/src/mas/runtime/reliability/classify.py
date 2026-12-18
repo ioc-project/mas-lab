@@ -240,6 +240,31 @@ def is_context_length_exceeded(text_or_exc: str | BaseException | None) -> bool:
     return any(_is_context_length_text(text) for text in texts)
 
 
+_OVERFLOW_INPUT_RE = re.compile(
+    r"(?:at least|contains?|contained|resulted in|has|have)\s+(\d[\d,]*)\s+(?:input\s+|prompt\s+)?tokens",
+    re.IGNORECASE,
+)
+
+
+def is_context_overflow(exc: BaseException | None) -> bool:
+    """True when ``exc`` (or anything in its cause chain) says the prompt does not fit the model window."""
+    if exc is None:
+        return False
+    return any(
+        (isinstance(e, ClassifiedFailure) and e.code == "CONTEXT_LENGTH_EXCEEDED") or is_context_length_exceeded(e)
+        for e in _iter_exception_chain(exc)
+    )
+
+
+def context_overflow_input_tokens(exc: BaseException | None) -> int | None:
+    """The prompt size the provider counted, when its overflow error states one ("at least 122881 input tokens")."""
+    for e in _iter_exception_chain(exc) if exc is not None else []:
+        match = _OVERFLOW_INPUT_RE.search(str(e))
+        if match:
+            return int(match.group(1).replace(",", ""))
+    return None
+
+
 def classify_http_exception(exc: BaseException, *, message: str = "") -> ClassifiedFailure:
     """Classify an httpx/SSL/generic transport error."""
     import httpx

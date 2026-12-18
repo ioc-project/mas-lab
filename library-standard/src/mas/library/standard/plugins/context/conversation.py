@@ -192,6 +192,19 @@ class SummarizingConversation(ContextManagerContract):
         self._summarizer = summarizer
         self._summarize_fn = fn if callable(fn) else None
 
+    async def summarize_rows(self, messages: list[dict[str, Any]]) -> str | None:
+        """One summary of ``messages`` from the bound summarizer; None when there is none or it fails or is empty."""
+        if self._summarize_fn is None:
+            return None
+        try:
+            text = await settle(self._summarize_fn(messages))
+        except SummaryLimitError:
+            raise
+        except Exception as exc:
+            _log.warning("SummarizingConversation: summarize_rows failed (%s)", exc)
+            return None
+        return text if isinstance(text, str) and text.strip() else None
+
     @staticmethod
     def _estimate_tokens(messages: list[dict[str, Any]]) -> int:
         total = 0

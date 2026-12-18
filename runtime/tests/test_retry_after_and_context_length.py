@@ -263,3 +263,34 @@ def test_llm_429_keeps_retry_after_through_operator_message() -> None:
     classified = classify_llm_failure(_status_error(429, headers={"retry-after-ms": "2000"}))
     assert classified.failure_class is FailureClass.TRANSIENT
     assert classified.retry_after_s == 2.0
+
+
+# --- overflow recovery helpers --------------------------------------------------
+
+_LITELLM_OVERFLOW = (
+    "litellm.BadRequestError: ContextWindowExceededError: This model's maximum context length is 131072 tokens. "
+    "However, you requested 8192 output tokens and your prompt contains at least 122881 input tokens"
+)
+
+
+def test_context_overflow_input_tokens_reads_the_provider_count() -> None:
+    from mas.runtime.reliability.classify import context_overflow_input_tokens, is_context_overflow
+
+    exc = RuntimeError(_LITELLM_OVERFLOW)
+    assert is_context_overflow(exc)
+    assert context_overflow_input_tokens(exc) == 122881
+    assert context_overflow_input_tokens(RuntimeError("boom")) is None
+    assert not is_context_overflow(RuntimeError("boom"))
+
+
+def test_context_overflow_found_through_the_cause_chain() -> None:
+    from mas.runtime.reliability.classify import context_overflow_input_tokens, is_context_overflow
+
+    try:
+        try:
+            raise RuntimeError(_LITELLM_OVERFLOW)
+        except RuntimeError as inner:
+            raise ValueError("wrapped") from inner
+    except ValueError as outer:
+        assert is_context_overflow(outer)
+        assert context_overflow_input_tokens(outer) == 122881
