@@ -572,6 +572,9 @@ def registered(kind_name: str) -> list[str]:
     from mas.testkit import catalog
 
     entry = catalog.kinds()[kind_name]
+    module = (entry.get("kit") or {}).get("module")
+    if module and (register := getattr(importlib.import_module(f"mas.testkit.contracts.{module}"), "register", None)):
+        register()  # a kit whose plugins are not in a library (the service providers of ctl) registers them first
     if entry.get("plugins"):  # a kind that covers some plugins of a category (the timer among the system plugins)
         return sorted(entry["plugins"])
     return sorted({e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == entry["category"]})

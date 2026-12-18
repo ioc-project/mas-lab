@@ -190,6 +190,25 @@ How steps land there:
 | `Authorization` | Named policies: who may call, apart from who they are. A chain row names one with `authorize`. See [Authorization](../references/authorization.md) | `policies[]` |
 | `Infrastructure` | Legacy alias of `LLMProxy` | as `LLMProxy` |
 
+### Service bundles
+
+A `ServiceBundle` names the processes and compose stacks a pipeline needs (`service_start` / `service_stop`, or a
+`kind: service` fixture of the environment). Each entry under `services`:
+
+| Key | Meaning |
+| --- | --- |
+| `backend` | `process` (default for a `command`), `docker-compose` (a `compose_file` next to the bundle), or `catalogue`. Any other name is a service provider registered under `type: service` |
+| `command` | The process to run (a list, or a string split like a shell line) |
+| `env` | Variables of the service. A plain value is also exported to the run (`{output_dir}` is filled in); a `{secret: NAME}` reaches the service's own process only |
+| `health_check` | `url` and `timeout`: what `service_start` waits for (`health_timeout` of the step overrides the timeout) |
+| `triggers.observability_backends`, `auto_start` | Start the service with a run whose flavour uses one of these backends |
+| `required` | `true`: a start that fails, or a health wait that times out, raises. The default only logs a warning and the pipeline goes on |
+
+A process service runs in its own process group; its output goes to `fixture.log` under
+`<output>/.environment/fixtures/.services/<name>/`, and its pidfile is `.../.services/<name>.json`. A compose
+service is project `mas-lab-svc-<name>`, brought up with `docker compose up -d --wait`. The engine behind both is
+described in [environment.md](environment.md).
+
 ### Identity
 
 An `Identity` document holds **records**: an `id`, a `scheme` (an installed `identity_scheme` plugin) and its `params`. A

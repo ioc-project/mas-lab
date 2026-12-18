@@ -1,33 +1,15 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-# ruff: noqa: E402
-"""ServiceManager — declarative management of Docker Compose services for mas-lab.
+"""ServiceManager: the ``ServiceBundle`` adapter of the service engine (:mod:`mas.ctl.service`).
 
-Reads ``infra/services.yaml`` (co-located with the experiment) and manages the
-lifecycle of declared services:
+Reads ``infra/services.yaml`` (or any infra bundle) and starts, stops and probes the services it declares.
+The engine does the work: a ``process`` service is a command in its own process group, a ``docker-compose``
+one (engine kind ``compose``) a compose project; any other ``backend`` names a service provider registered
+under ``type: service``. What stays here is the bundle format, the ``{output_dir}`` placeholders, the plain
+env values a service exports to the run, and the ``catalogue`` backend.
 
-  * ``start(name)``   — ``docker compose up -d --wait``, sets env vars
-  * ``stop(name)``    — ``docker compose down``, clears env vars
-  * ``status(name)``  — running/stopped + health check
-
-Auto-start is integrated into ``mas-lab benchmark run``: when the active flavour
-declares ``observability.backend: otel_extended`` and the ``otel-collector`` service
-has that backend in its ``triggers.observability_backends``, the service is started
-before the run loop and stopped after.
-
-Usage as context manager::
-
-    from mas.lab.benchmark.service_manager import ServiceManager
-
-    mgr = ServiceManager.for_benchmark(
-        flavour=_flavour,
-        experiment_dir=experiment_yaml.parent,
-        output_dir=output_dir,
-    )
-    with mgr:
-        # services started, env vars set
-        ...
-    # services stopped, env vars restored
+Auto-start is part of ``mas-lab benchmark run``: a service whose ``triggers.observability_backends`` names the
+flavour's backend starts before the run loop and stops after (:meth:`ServiceManager.for_benchmark`).
 
 Manual CLI usage::
 
@@ -38,29 +20,26 @@ Manual CLI usage::
 
 from __future__ import annotations
 
-import json
 import logging
-import os
-import subprocess
 import threading
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, Optional
-from urllib.error import URLError
+from typing import Any, Mapping
 
-from mas.lab.benchmark.environment.declared_env import compile_env, plain_env
-from mas.runtime import hostenv
-from mas.runtime.secrets import SecretRef, child_env, load_checked_document
-from mas.runtime.secrets.resolver import reveal_mapping
+from mas.ctl.service.engine import ServiceEngine
+from mas.ctl.service.env import compile_env, export_env, exported_env, plain_env, release_env
+from mas.ctl.service.providers import COMPOSE_PROJECT_PREFIX, http_ready
+from mas.ctl.service.spec import EarlyExit, Health, ServiceError, ServiceHandle, ServiceSpec
+from mas.runtime.secrets import SecretRef, load_checked_document
+from mas.runtime.spec.infra_paths import experiment_infra_bundle_path, resolve_infra_bundle
 
 logger = logging.getLogger(__name__)
 
-_COMPOSE_PROJECT_PREFIX = "mas-lab-svc"
-
-# name -> (value, holders, value before the first export); one process may run
-# several benchmarks (controller daemon), so exports are shared and refcounted.
-_EXPORTED: dict[str, tuple[str, int]] = {}
-_EXPORTED_LOCK = threading.Lock()
+# The scope of a bundle's services in the engine's pidfile layout: ``<output>/.environment/fixtures/.services/``.
+_SCOPE = ".services"
+_BACKEND_KINDS = {"docker-compose": "compose"}  # the bundle's backend name -> the engine's provider kind
 _MANAGERS: dict[str, "ServiceManager"] = {}
 _MANAGERS_LOCK = threading.Lock()
 _KEEP_RUNNING: set[tuple[str, str]] = set()
@@ -79,8 +58,6 @@ def shared_manager(
         if mgr is None:
             template = {"output_dir": str(output_dir)} if output_dir is not None else None
             mgr = ServiceManager(services_yaml, template_vars=template)
-            if output_dir is not None:
-                mgr._template_vars.setdefault("output_dir", str(output_dir))
             _MANAGERS[key] = mgr
         if base_env is not None:
             mgr.base_env = base_env  # what a process service may inherit; the CLI supplies it
@@ -88,6 +65,21 @@ def shared_manager(
             # The newest batch owns new pidfiles; a running service keeps the one it wrote.
             mgr._template_vars["output_dir"] = str(output_dir)
         return mgr
+
+
+def resolve_services_yaml(experiment_dir: Path, infra_name: str = "services") -> Path:
+    """``<experiment>/infra/<name>.yaml``, else the workspace root's (shared across labs).
+
+    The experiment's path is returned when neither exists: a missing bundle is a no-op manager that warns.
+    """
+    found = resolve_infra_bundle(experiment_dir, infra_name, search_workspace=True)
+    if found is not None:
+        return found
+    local = experiment_infra_bundle_path(experiment_dir, infra_name)
+    if local is not None:
+        return local
+    name = infra_name if infra_name.endswith(".yaml") else f"{infra_name}.yaml"
+    return experiment_dir / "infra" / name
 
 
 def _bundle_key(services_yaml: Path | str) -> str:
@@ -137,13 +129,13 @@ class ServiceDef:
     compose_file: str = ""  # relative to services.yaml
     command: list[str] = field(default_factory=list)  # backend=process only
     auto_start: bool = True
+    required: bool = False  # a failed start or a health timeout raises instead of a warning
     env: dict[str, str | SecretRef] = field(default_factory=dict)  # a SecretRef reaches this service's child only
     health_check: HealthCheckSpec = field(default_factory=HealthCheckSpec)
     triggers: TriggersSpec = field(default_factory=TriggersSpec)
 
     # runtime-resolved
     compose_file_abs: Path = field(default_factory=Path, init=False, repr=False)
-    _prev_env: dict[str, Optional[str]] = field(default_factory=dict, init=False, repr=False)
 
 
 # ---------------------------------------------------------------------------
@@ -175,11 +167,12 @@ class ServiceManager:
         self._template_vars = template_vars or {}
         self._services: dict[str, ServiceDef] = {}
         self._started: set[str] = set()
-        self._auto_start_names: set[str] = set()  # populated by for_benchmark
+        self._auto_start_names: set[str] = set()  # what ``with manager:`` starts
         self._catalogue: "Any | None" = None  # lazy CatalogueRegistry
-        self._pids: dict[str, int] = {}  # backend=process: service_name → PID
-        self.base_env: Mapping[str, str] | None = None  # None: the process environment, as before
-        self._pid_roots: dict[str, Path] = {}  # where each service's pidfile was written
+        self._handles: dict[str, ServiceHandle] = {}  # engine state of each service started or stopped here
+        self._engines: dict[Path, ServiceEngine] = {}  # one engine per pidfile root, so its exit cleanup sees them all
+        self.base_env: Mapping[str, str] | None = None  # None: the host's child_env(), as before
+        self._ctx: Any = None
 
         if services_yaml.exists():
             self._load(services_yaml)
@@ -191,54 +184,60 @@ class ServiceManager:
     # ------------------------------------------------------------------
 
     def __enter__(self) -> "ServiceManager":
-        for name in self._auto_start_names:
-            self.start(name)
+        self._ctx = self.autostart(self._auto_start_names)
+        self._ctx.__enter__()
         return self
 
-    def __exit__(self, *_exc) -> None:
-        self.stop_all()
+    def __exit__(self, *exc) -> None:
+        ctx, self._ctx = self._ctx, None
+        ctx.__exit__(*exc)
+
+    @contextmanager
+    def autostart(self, names: Iterable[str]) -> Iterator["ServiceManager"]:
+        """Start *names* and, on exit, stop those this call started (not one a keep-running mark keeps)."""
+        names = list(names)
+        fresh = [name for name in names if name not in self._started]
+        for name in names:
+            self.start(name)
+        try:
+            yield self
+        finally:
+            for name in fresh:
+                if name in self._started and not is_keep_running(name, self._services_yaml):
+                    self.stop(name)
 
     # ------------------------------------------------------------------
     # Factory
     # ------------------------------------------------------------------
 
     @classmethod
-    def for_benchmark(
-        cls,
-        flavour,
-        experiment_dir: Path,
-        output_dir: Path,
-    ) -> "ServiceManager":
-        """Create a ServiceManager pre-filtered to auto-start services that
-        match the flavour's observability backend.
+    def for_benchmark(cls, flavour, experiment_dir: Path, output_dir: Path):
+        """The shared manager of the experiment's services bundle, as a context manager that starts the
+        services whose ``triggers.observability_backends`` names the flavour's backend and stops them after.
 
-        When the flavour is None or the services YAML is absent the returned
-        instance is a no-op context manager.
+        When the flavour is None or the services YAML is absent it starts nothing.
         """
-        services_yaml = experiment_dir / "infra" / "services.yaml"
-        mgr = cls(
-            services_yaml=services_yaml,
-            template_vars={"output_dir": str(output_dir)},
-        )
-        # Mark which services should auto-start given the flavour
+        mgr = shared_manager(experiment_dir / "infra" / "services.yaml", output_dir=output_dir)
+        obs_backend = ""
         if flavour is not None:
             try:
                 # FlavourManifest exposes observability directly, not via .spec
                 obs_backend = flavour.observability.backend
             except AttributeError:
                 obs_backend = ""
-            for svc in mgr._services.values():
-                if svc.auto_start and obs_backend in svc.triggers.observability_backends:
-                    mgr._auto_start_names.add(svc.name)
-                    logger.info("Service %r queued for auto-start (flavour backend=%r)", svc.name, obs_backend)
-        return mgr
+        names = []
+        for svc in mgr._services.values():
+            if flavour is not None and svc.auto_start and obs_backend in svc.triggers.observability_backends:
+                names.append(svc.name)
+                logger.info("Service %r queued for auto-start (flavour backend=%r)", svc.name, obs_backend)
+        return mgr.autostart(names)
 
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
 
     def start(self, name: str) -> bool:
-        """Start a named service.  Returns True on success.
+        """Start a named service.  Returns True on success; a failure is a warning unless the service is ``required``.
 
         When no service is declared locally but the name matches a built-in
         catalogue entry, delegates to :class:`CatalogueRegistry` automatically.
@@ -249,14 +248,18 @@ class ServiceManager:
             return self._start_catalogue_fallback(name)
         if svc.backend == "catalogue":
             return self._catalogue_start(svc)
-        if svc.backend == "process":
-            return self._process_start(svc)
-        if self._is_running(svc):
-            logger.info("Service %r already running — skipping start", name)
-            self._apply_env(svc)  # still set env vars
-            self._started.add(name)
-            return True
-        return self._compose_up(svc)
+        spec = self._spec(svc)
+        try:
+            self._engine().start(spec, self._handle(name), inherit=exported_env() if spec.kind == "process" else None)
+        except ServiceError as exc:
+            if svc.required:
+                raise
+            logger.warning("Service %r did not start: %s", name, exc)
+            return False
+        self._apply_env(svc)
+        self._started.add(name)
+        logger.info("Service %r started", name)
+        return True
 
     def stop(self, name: str) -> bool:
         """Stop a named service.  Returns True on success."""
@@ -266,9 +269,29 @@ class ServiceManager:
             return False
         if svc.backend == "catalogue":
             return self._catalogue_stop(svc)
-        if svc.backend == "process":
-            return self._process_stop(svc)
-        return self._compose_down(svc)
+        ok = True
+        try:
+            self._engine().stop(self._spec(svc), self._handle(name), always=True)
+        except ServiceError as exc:
+            logger.warning("Service %r did not stop cleanly: %s", name, exc)
+            ok = False
+        self._restore_env(svc)
+        self._started.discard(name)
+        return ok
+
+    def wait_healthy(self, name: str, timeout_s: float) -> bool | None:
+        """Wait for the service's health URL. ``None`` when it declares none; False on a timeout,
+        which raises for a ``required`` service."""
+        svc = self._services.get(name)
+        if svc is None or not svc.health_check.url:
+            return None
+        try:
+            healthy = self._engine().wait_healthy(self._spec(svc, health=True), self._handle(name), timeout_s=timeout_s)
+        except EarlyExit:
+            healthy = False
+        if not healthy and svc.required:
+            raise ServiceError(f"service {name!r} is not healthy at {svc.health_check.url} after {timeout_s:g}s")
+        return healthy
 
     def start_all(self) -> list[str]:
         """Start all declared services.  Returns list of started names."""
@@ -321,13 +344,54 @@ class ServiceManager:
             result[n] = {
                 "running": running,
                 "healthy": healthy,
-                "container": self._container_name(svc),
+                "container": f"{COMPOSE_PROJECT_PREFIX}-{svc.name}",
             }
         return result
 
     @property
     def service_names(self) -> list[str]:
         return list(self._services.keys())
+
+    # ------------------------------------------------------------------
+    # Internal: the engine
+    # ------------------------------------------------------------------
+
+    def _engine(self) -> ServiceEngine:
+        """The pidfiles of a service live under the newest batch's output directory."""
+        out = Path(self._template_vars.get("output_dir") or self._services_yaml.parent)
+        root = out / ".environment" / "fixtures"
+        if root not in self._engines:
+            self._engines[root] = ServiceEngine(root, base_env=self.base_env, stop_on_exit=True)
+        return self._engines[root]
+
+    def _handle(self, name: str) -> ServiceHandle:
+        return self._handles.setdefault(name, ServiceHandle(name=name, scope=_SCOPE))
+
+    def _spec(self, svc: ServiceDef, *, health: bool = False) -> ServiceSpec:
+        """The engine's view of a service. A health probe is part of it only when asked for: a start does not wait."""
+        return ServiceSpec(
+            name=svc.name,
+            kind=_BACKEND_KINDS.get(svc.backend, svc.backend),
+            command=tuple(svc.command),
+            compose_file=str(svc.compose_file_abs) if svc.compose_file else "",
+            env=self._resolve_env(svc),
+            health=Health(url=svc.health_check.url, timeout_s=svc.health_check.timeout) if health else None,
+            required=svc.required,
+        )
+
+    def _is_running(self, svc: ServiceDef) -> bool:
+        if svc.backend == "catalogue":
+            cat = self._get_catalogue()
+            return bool(cat and cat.status(svc.name).get("running", False))
+        spec = self._spec(svc)
+        return self._engine().running(spec, self._handle(svc.name))
+
+    def _health_check(self, svc: ServiceDef) -> bool:
+        """True if the HTTP health endpoint returns 2xx."""
+        if svc.backend == "catalogue":
+            cat = self._get_catalogue()
+            return cat.status(svc.name).get("healthy", False) if cat else False
+        return http_ready(self._spec(svc, health=True), self._handle(svc.name))
 
     # ------------------------------------------------------------------
     # Internal: load
@@ -368,6 +432,7 @@ class ServiceManager:
                 compose_file=compose_file,
                 command=command_raw,
                 auto_start=spec.get("auto_start", True),
+                required=bool(spec.get("required", False)),
                 env=env_raw,
                 health_check=HealthCheckSpec(
                     url=hc_raw.get("url", ""),
@@ -385,30 +450,6 @@ class ServiceManager:
 
         logger.debug("ServiceManager loaded %d service(s) from %s", len(self._services), path)
 
-    # ------------------------------------------------------------------
-    # Internal: docker compose lifecycle
-    # ------------------------------------------------------------------
-
-    def _compose_project(self, svc: ServiceDef) -> str:
-        return f"{_COMPOSE_PROJECT_PREFIX}-{svc.name}"
-
-    def _container_name(self, svc: ServiceDef) -> str:
-        return f"{_COMPOSE_PROJECT_PREFIX}-{svc.name}"
-
-    def _preflight(self, svc: ServiceDef) -> bool:
-        if not svc.compose_file_abs.exists():
-            logger.warning("Compose file not found for service %r: %s", svc.name, svc.compose_file_abs)
-            return False
-        result = subprocess.run(["docker", "info"], capture_output=True, env=child_env())
-        if result.returncode != 0:
-            logger.warning(
-                "Docker not available (exit %d) — service %r will not start",
-                result.returncode,
-                svc.name,
-            )
-            return False
-        return True
-
     def _resolve_env(self, svc: ServiceDef) -> dict[str, str | SecretRef]:
         """Substitute {template_vars} in plain env values. SecretRefs stay refs."""
         resolved: dict[str, str | SecretRef] = {}
@@ -425,326 +466,16 @@ class ServiceManager:
                 ) from exc
         return resolved
 
-    def _compose_env(self, svc: ServiceDef) -> dict[str, str]:
-        """The env of one ``docker compose`` child of this service: the allowlist, its plain env, its secrets.
-
-        ``up``, ``down`` and ``ps`` all get it: a compose file that interpolates ``${VAR:?}`` fails to
-        parse without the value, and a ``down`` that fails leaves the containers running. The revealed
-        values live in that child's environment only, never in a log line or the command's arguments.
-        """
-        return child_env(reveal_mapping(self._resolve_env(svc)))
-
     def _apply_env(self, svc: ServiceDef) -> None:
         """Export the plain env values to this process (shared by concurrent benchmarks).
 
-        A SecretRef value is never exported: only the service's own child receives it. The whole
-        map is checked before anything is exported, so a refused map changes nothing.
+        A SecretRef value is never exported: only the service's own child receives it.
         """
-        if svc._prev_env:
-            return
-        resolved = plain_env(self._resolve_env(svc))  # compile_env refused credential names and URLs
-        with _EXPORTED_LOCK:
-            for k, v in resolved.items():
-                current = _EXPORTED.get(k)
-                if current is not None and current[0] != v:
-                    raise RuntimeError(
-                        f"service {svc.name!r}: env {k} conflicts with the value "
-                        "exported by a service of another running benchmark"
-                    )
-            hostenv.set_overlay({k: v for k, v in resolved.items() if k not in _EXPORTED})
-            for k, v in resolved.items():
-                if k in _EXPORTED:
-                    value, count = _EXPORTED[k]
-                    _EXPORTED[k] = (value, count + 1)
-                else:
-                    _EXPORTED[k] = (v, 1)
-                svc._prev_env[k] = None
-                logger.debug("service %r exports %s", svc.name, k)
+        export_env((id(self), svc.name), plain_env(self._resolve_env(svc)), label=svc.name)
 
     def _restore_env(self, svc: ServiceDef) -> None:
         """Release this service's exports; the last holder restores the previous value."""
-        with _EXPORTED_LOCK:
-            for k in svc._prev_env:
-                value, count = _EXPORTED[k]
-                if count > 1:
-                    _EXPORTED[k] = (value, count - 1)
-                    continue
-                del _EXPORTED[k]
-                hostenv.clear_overlay([k])
-        svc._prev_env.clear()
-
-    def _compose_up(self, svc: ServiceDef) -> bool:
-        if not self._preflight(svc):
-            return False
-
-        resolved_env = plain_env(self._resolve_env(svc))
-        # Create any host directories referenced by ``_DIR``-suffixed env vars
-        # (used as bind-mount sources in docker compose volume declarations).
-        for _k, _v in resolved_env.items():
-            if _k.endswith("_DIR") and _v:
-                try:
-                    Path(_v).mkdir(parents=True, exist_ok=True)
-                except Exception:
-                    logger.debug("suppressed", exc_info=True)
-        compose_env = self._compose_env(svc)
-        logger.info("Starting service %r …", svc.name)
-        result = subprocess.run(
-            [
-                "docker",
-                "compose",
-                "-p",
-                self._compose_project(svc),
-                "-f",
-                str(svc.compose_file_abs),
-                "up",
-                "-d",
-            ],
-            env=compose_env,
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode != 0:
-            logger.warning(
-                "docker compose up for %r failed (exit %d):\n%s",
-                svc.name,
-                result.returncode,
-                result.stderr[:600],
-            )
-            return False
-
-        self._apply_env(svc)
-        self._started.add(svc.name)
-        logger.info("Service %r started → env vars set", svc.name)
-        return True
-
-    def _compose_down(self, svc: ServiceDef) -> bool:
-        if not svc.compose_file_abs.exists():
-            return True
-        logger.info("Stopping service %r …", svc.name)
-        result = subprocess.run(
-            [
-                "docker",
-                "compose",
-                "-p",
-                self._compose_project(svc),
-                "-f",
-                str(svc.compose_file_abs),
-                "down",
-            ],
-            env=self._compose_env(svc),
-            capture_output=True,
-        )
-        self._restore_env(svc)
-        self._started.discard(svc.name)
-        if result.returncode != 0:
-            logger.warning("docker compose down for %r failed (exit %d)", svc.name, result.returncode)
-            return False
-        logger.info("Service %r stopped", svc.name)
-        return True
-
-    def _is_running(self, svc: ServiceDef) -> bool:
-        """Return True if the service is running."""
-        if svc.backend == "catalogue":
-            cat = self._get_catalogue()
-            if cat is None:
-                return False
-            return cat.status(svc.name).get("running", False)
-        if svc.backend == "process":
-            return self._process_is_running(svc)
-        if not svc.compose_file_abs.exists():
-            return False
-        result = subprocess.run(
-            [
-                "docker",
-                "compose",
-                "-p",
-                self._compose_project(svc),
-                "-f",
-                str(svc.compose_file_abs),
-                "ps",
-                "--services",
-                "--filter",
-                "status=running",
-            ],
-            env=self._compose_env(svc),
-            capture_output=True,
-            text=True,
-        )
-        return bool(result.stdout.strip())
-
-    def _health_check(self, svc: ServiceDef) -> bool:
-        """True if the HTTP health endpoint returns 2xx."""
-        if svc.backend == "catalogue":
-            cat = self._get_catalogue()
-            return cat.status(svc.name).get("healthy", False) if cat else False
-        url = svc.health_check.url
-        if not url:
-            return True
-        try:
-            from mas.runtime.secrets.transport import opener_for
-
-            resp = opener_for(url).open(url, timeout=2)
-            return 200 <= resp.status < 300
-        except (URLError, OSError):
-            return False
-
-    # ------------------------------------------------------------------
-    # Internal: process backend (kubectl port-forward, arbitrary commands)
-    # ------------------------------------------------------------------
-
-    def _process_start(self, svc: ServiceDef) -> bool:
-        """Start *svc* as a background subprocess.
-
-        The command is taken from ``svc.command``.  The child PID is stored in
-        ``self._pids[svc.name]`` so it can be terminated on stop.
-        If the service is already running (PID still alive), env vars are
-        re-applied and the call returns True immediately.
-        """
-        if not svc.command:
-            logger.warning("Service %r: backend=process but no 'command' defined — skipping", svc.name)
-            return False
-
-        if self._process_is_running(svc):
-            logger.info("Service %r already running (pid=%d) — skipping start", svc.name, self._pids.get(svc.name, -1))
-            self._apply_env(svc)
-            self._started.add(svc.name)
-            return True
-
-        with _EXPORTED_LOCK:
-            exported = {k: v[0] for k, v in _EXPORTED.items()}
-        proc_env = child_env({**exported, **reveal_mapping(self._resolve_env(svc))})
-
-        logger.info("Starting process service %r: %s", svc.name, " ".join(svc.command))
-        try:
-            proc = subprocess.Popen(
-                svc.command,
-                env=proc_env,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
-        except FileNotFoundError as exc:
-            logger.warning(
-                "Service %r: command not found (%s) — is %r installed?",
-                svc.name,
-                exc,
-                svc.command[0],
-            )
-            return False
-
-        self._pids[svc.name] = proc.pid
-        self._write_pidfile(svc, proc.pid)
-        self._apply_env(svc)
-        self._started.add(svc.name)
-        logger.info("Service %r started as PID %d", svc.name, proc.pid)
-        return True
-
-    def _pidfile(self, svc: ServiceDef) -> Path:
-        known = self._pid_roots.get(svc.name)
-        if known is None:
-            known = Path(self._template_vars.get("output_dir") or self._services_yaml.parent) / ".services"
-        known.mkdir(parents=True, exist_ok=True)
-        return known / f"{svc.name}.pid"
-
-    def _write_pidfile(self, svc: ServiceDef, pid: int) -> None:
-        try:
-            pgid = os.getpgid(pid)
-        except ProcessLookupError:
-            pgid = pid
-        self._pid_roots[svc.name] = self._pidfile(svc).parent
-        # The command is recorded so a later process can tell this group from a recycled pid.
-        self._pidfile(svc).write_text(f"{pid} {pgid} {json.dumps(list(svc.command))}\n", encoding="utf-8")
-
-    def _read_pidfile(self, svc: ServiceDef) -> tuple[int, int, list[str]] | None:
-        path = self._pidfile(svc)
-        if not path.is_file():
-            return None
-        parts = path.read_text(encoding="utf-8").split(maxsplit=2)
-        try:
-            pid = int(parts[0])
-            pgid = int(parts[1]) if len(parts) > 1 else pid
-            command = json.loads(parts[2]) if len(parts) > 2 else []
-        except (IndexError, ValueError):
-            path.unlink(missing_ok=True)  # a corrupt record is not a reason to signal anything
-            return None
-        return pid, pgid, [str(part) for part in command]
-
-    @staticmethod
-    def _is_our_leftover(pid: int, command: list[str]) -> bool:
-        """A pid from an earlier process is ours only while it still runs the recorded command."""
-        from mas.lab.benchmark.environment.fixtures import _command_of, _pid_alive, _same_command
-
-        return bool(command) and _pid_alive(pid) and _same_command(_command_of(pid), tuple(command))
-
-    def _process_stop(self, svc: ServiceDef) -> bool:
-        """Terminate the background process group for *svc*."""
-        import signal
-        import time
-
-        pid = self._pids.pop(svc.name, None)
-        pgid = pid
-        recorded = self._read_pidfile(svc)
-        if pid is None and recorded is not None:
-            pid, pgid, command = recorded
-            if not self._is_our_leftover(pid, command):
-                logger.warning("Service %r: pid %d is not this service any more — not signalled", svc.name, pid)
-                self._pidfile(svc).unlink(missing_ok=True)
-                pid = None
-        elif recorded is not None:
-            pgid = recorded[1]
-        self._restore_env(svc)
-        self._started.discard(svc.name)
-        if pid is None:
-            logger.debug("Service %r: no PID recorded — nothing to stop", svc.name)
-            return True
-        if (pgid or pid) <= 1 or (pgid or pid) == os.getpgrp():
-            logger.warning("Service %r: refusing to signal process group %s", svc.name, pgid or pid)
-            return False
-        try:
-            os.killpg(pgid or pid, signal.SIGTERM)
-            logger.info("Service %r (PID %d) sent SIGTERM to process group", svc.name, pid)
-        except ProcessLookupError:
-            logger.debug("Service %r PID %d already gone", svc.name, pid)
-        except PermissionError as exc:
-            logger.warning("Service %r: cannot terminate PID %d: %s", svc.name, pid, exc)
-            return False
-        deadline = time.monotonic() + 5.0
-        while time.monotonic() < deadline:
-            try:
-                os.waitpid(pid, os.WNOHANG)
-            except (ChildProcessError, OSError):
-                pass
-            try:
-                os.killpg(pgid or pid, 0)
-            except ProcessLookupError:
-                break
-            except PermissionError:
-                break
-            time.sleep(0.05)
-        else:
-            try:
-                os.killpg(pgid or pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError, OSError):
-                pass
-        pidfile = self._pidfile(svc)
-        if pidfile.exists():
-            pidfile.unlink()
-        self._pid_roots.pop(svc.name, None)
-        return True
-
-    def _process_is_running(self, svc: ServiceDef) -> bool:
-        """Return True if the recorded PID for *svc* is still alive."""
-        pid = self._pids.get(svc.name)
-        if pid is None:
-            return False
-        try:
-            os.kill(pid, 0)  # signal 0 = existence check, no actual signal
-            return True
-        except ProcessLookupError:
-            self._pids.pop(svc.name, None)
-            return False
-        except PermissionError:
-            return True  # process exists but we can't signal it
+        release_env((id(self), svc.name))
 
     # ------------------------------------------------------------------
     # Internal: catalogue delegation

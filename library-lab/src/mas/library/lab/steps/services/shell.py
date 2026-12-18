@@ -9,7 +9,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from mas.lab.benchmark.environment.declared_env import compile_env
+from mas.ctl.service.env import compile_env
 from mas.lab.benchmark.pipeline import ConfigParam, PipelineStep, StepOutput
 from mas.runtime import hostenv
 from mas.runtime.secrets.process import child_env

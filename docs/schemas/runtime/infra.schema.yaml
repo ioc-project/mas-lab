@@ -469,7 +469,9 @@ properties:
               type: string
             backend:
               type: string
-              enum: [process, docker-compose, catalogue]
+              description: >-
+                ``process``, ``docker-compose`` or ``catalogue``, or the name of any other service provider
+                registered under ``type: service``.
             command:
               oneOf:
                 - type: array
@@ -480,6 +482,11 @@ properties:
               type: string
             auto_start:
               type: boolean
+            required:
+              type: boolean
+              default: false
+              description: >-
+                A start that fails, or a health wait that times out, raises instead of logging a warning.
             env:
               type: object
               description: >-

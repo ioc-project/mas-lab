@@ -73,7 +73,7 @@ def test_execute_batch_still_stops_services_when_close_is_interrupted(tmp_path: 
 
     async def fake(loaded, prepared, exit_stack, **_kw):
         exit_stack.enter_context(mgr)
-        started.append(mgr._pids["sleeper"])
+        started.append(mgr._handles["sleeper"].pid)
 
         def boom() -> None:
             raise KeyboardInterrupt()
@@ -94,7 +94,7 @@ def test_execute_batch_stops_services_on_any_exit(tmp_path: Path, monkeypatch, e
 
     async def fake(loaded, prepared, exit_stack, **_kw):
         exit_stack.enter_context(mgr)
-        started.append(mgr._pids["sleeper"])
+        started.append(mgr._handles["sleeper"].pid)
         raise error
 
     monkeypatch.setattr(execute, "_execute_batch", fake)

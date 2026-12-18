@@ -30,6 +30,9 @@ keep_running : bool, default false
     Leave the service running after this level ends. The default is to stop
     it at the end of the level even when ``service_stop`` is omitted.
 
+A start that fails, or a health wait that times out, is a warning and the pipeline goes on, unless the
+service is declared ``required: true`` in its bundle: then the step raises.
+
 Example (experiment-level ``pre:`` hook):
 
 .. code-block:: yaml
@@ -44,63 +47,23 @@ Example (experiment-level ``pre:`` hook):
 """
 
 import logging
-import time
 from pathlib import Path
 from typing import Any, Optional
-from urllib.error import URLError
 
 from mas.lab.benchmark.pipeline import PipelineStep, StepOutput
-from mas.runtime.secrets.transport import opener_for
-from mas.runtime.spec.infra_paths import experiment_infra_bundle_path, resolve_infra_bundle
+from mas.lab.benchmark.service_manager import resolve_services_yaml
 
 logger = logging.getLogger(__name__)
 
 
 def _resolve_infra_yaml(infra_name: str, ctx: Any, base_dir: Optional[Path] = None) -> Path:
-    """Resolve ``infra/<name>.yaml`` relative to the experiment directory.
-
-    Resolution order:
-    1. ``<experiment_dir>/infra/<name>.yaml``   (experiment-local)
-    2. ``<workspace_root>/infra/<name>.yaml``   (shared across labs)
-
-    ``base_dir`` overrides the experiment-dir derived from *ctx* when given.
-    """
-    exp_dir: Path
+    """``infra/<name>.yaml`` of the experiment (``base_dir`` overrides *ctx*'s directory), else the workspace's."""
     if base_dir is not None:
         exp_dir = base_dir
     else:
         config_path: Optional[Path] = getattr(getattr(ctx, "pipeline", None), "config_path", None)
         exp_dir = config_path.parent if config_path else Path(".")
-
-    found = resolve_infra_bundle(exp_dir, infra_name, search_workspace=True)
-    if found is not None:
-        return found
-    # Return the local path even if missing — ServiceManager will log a warning.
-    local = experiment_infra_bundle_path(exp_dir, infra_name)
-    if local is not None:
-        return local
-    name = infra_name if infra_name.endswith(".yaml") else f"{infra_name}.yaml"
-    return exp_dir / "infra" / name
-
-
-def _wait_for_url(url: str, timeout: int) -> bool:
-    """Poll *url* until it returns 2xx or *timeout* seconds elapse.
-
-    Probes quickly at first (a local service is usually up within a few hundred ms) and
-    backs off to one probe per second, so a ready service does not cost a full second.
-    """
-    deadline = time.monotonic() + timeout
-    pause = 0.05
-    while time.monotonic() < deadline:
-        try:
-            resp = opener_for(url).open(url, timeout=2)
-            if 200 <= resp.status < 300:
-                return True
-        except (URLError, OSError):
-            logger.debug("suppressed", exc_info=True)
-        time.sleep(min(pause, max(0.0, deadline - time.monotonic())))
-        pause = min(pause * 2, 1.0)
-    return False
+    return resolve_services_yaml(exp_dir, infra_name)
 
 
 class ServiceStartStep(PipelineStep):
@@ -110,7 +73,7 @@ class ServiceStartStep(PipelineStep):
     infrastructure services are ready when per-run pipeline steps execute.
 
     Delegates lifecycle management to
-    :class:`~mas.lab.benchmark.service_manager.ServiceManager`.
+    :class:`~mas.lab.benchmark.service_manager.ServiceManager`, which runs it on the service engine.
     """
 
     type = "service_start"
@@ -144,22 +107,12 @@ class ServiceStartStep(PipelineStep):
             )
             return StepOutput(metadata={"service": service_name, "started": False, "healthy": False})
 
-        # Optional health-check wait
+        # Optional health-check wait: the engine's readiness poll on the service's health URL.
         healthy: Optional[bool] = None
         if health_timeout > 0:
-            svc = mgr._services.get(service_name)
-            health_url = (svc.health_check.url if svc else "") or ""
-            if health_url:
-                logger.info("service_start: waiting up to %ds for %s …", health_timeout, health_url)
-                healthy = _wait_for_url(health_url, health_timeout)
-                if healthy:
-                    logger.info("service_start: %r is healthy", service_name)
-                else:
-                    logger.warning(
-                        "service_start: health check timed out for %r at %s",
-                        service_name,
-                        health_url,
-                    )
+            healthy = mgr.wait_healthy(service_name, health_timeout)
+            if healthy is False:
+                logger.warning("service_start: health check timed out for %r after %ds", service_name, health_timeout)
 
         return StepOutput(
             metadata={

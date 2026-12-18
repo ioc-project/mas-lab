@@ -333,7 +333,7 @@ plugins:
     class: ServiceStartStep
     attributes:
       worker_safe: true
-      uses: [http]
+      uses: []
   - type: step
     name: service_stop
     module: mas.library.lab.steps.services.service_stop

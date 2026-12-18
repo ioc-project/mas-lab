@@ -103,6 +103,11 @@ LAZY_COMMANDS: dict[str, tuple[str, str, str]] = {
         "trace_group",
         "Trace files: dump one as plain JSONL (to grep it).",
     ),
+    "service": (
+        "service",
+        "service_group",
+        "Services a run started: list them, stop leftovers of a crashed run.",
+    ),
     "secrets": (
         "secrets",
         "secrets_group",

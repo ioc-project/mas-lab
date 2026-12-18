@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from mas.ctl.service.procs import command_digest, decode_cmdline, same_command
 from mas.ctl.session.manager import SessionManager
 from mas.lab.benchmark.environment.attach import refuse_environment_in_workers
 from mas.lab.benchmark.environment.clock import RunClock
@@ -20,10 +21,7 @@ from mas.lab.benchmark.environment.engine import RunEnvironment, _ScopedFixtures
 from mas.lab.benchmark.environment.events import EventLog
 from mas.lab.benchmark.environment.fixtures import (
     FixtureRegistry,
-    _decode_cmdline,
     _fixture_env,
-    _same_command,
-    command_digest,
     reap_stale_fixtures,
 )
 from mas.lab.benchmark.environment.model import (
@@ -96,13 +94,13 @@ def test_reap_ignores_json_inside_a_fixture_data_dir(tmp_path: Path) -> None:
 def test_same_command_does_not_treat_sha256sum_as_sh() -> None:
     rec = ("python3", "fixtures/issuer.py", "--port", "58895")
     live = ["/opt/homebrew/Frameworks/Python.app/Contents/MacOS/Python", "fixtures/issuer.py", "--port", "58895"]
-    assert _same_command(live, rec)
-    assert not _same_command([live[0], "other.py", "fixtures/issuer.py", "--port", "58895"], rec)
-    assert not _same_command(["/usr/bin/sha256sum"], ("sh",))
+    assert same_command(live, rec)
+    assert not same_command([live[0], "other.py", "fixtures/issuer.py", "--port", "58895"], rec)
+    assert not same_command(["/usr/bin/sha256sum"], ("sh",))
 
 
 def test_proc_cmdline_bytes_decode_to_str() -> None:
-    parts = _decode_cmdline(b"python3\0fixtures/issuer.py\0--port\0" + b"58895\0")
+    parts = decode_cmdline(b"python3\0fixtures/issuer.py\0--port\0" + b"58895\0")
     assert parts == ["python3", "fixtures/issuer.py", "--port", "58895"]
     assert all(isinstance(part, str) for part in parts)
 

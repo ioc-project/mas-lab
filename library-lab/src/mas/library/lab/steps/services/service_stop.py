@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 class ServiceStopStep(PipelineStep):
     """Stop a named service from an infra bundle.
 
-    Delegates to :class:`~mas.lab.benchmark.service_manager.ServiceManager`.
+    Delegates to :class:`~mas.lab.benchmark.service_manager.ServiceManager`, which stops it on the service engine.
     """
 
     type = "service_stop"
