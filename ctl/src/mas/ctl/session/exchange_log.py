@@ -205,18 +205,32 @@ def _cached_tokens(usage: dict[str, Any]) -> int:
         return 0
 
 
+def _cache_write_tokens(usage: dict[str, Any]) -> int:
+    """Prompt tokens the provider wrote to its cache on this call (0 when it reports none)."""
+    raw = usage.get("cache_write_tokens") or usage.get("cache_creation_input_tokens") or 0
+    try:
+        return max(0, int(raw))
+    except (TypeError, ValueError):
+        return 0
+
+
 def usage_line(ex: ExchangeRecord) -> str:
-    """``usage: prompt=P (cached=C uncached=U) completion=C reasoning=R`` of an LLM response.
+    """``usage: prompt=P (cached=C uncached=U [written=W]) completion=C reasoning=R`` of an LLM response.
 
     The prompt is always split into cached and uncached tokens (cached is 0 when the provider reports none);
-    completion and reasoning are left out when not reported."""
+    ``written`` (part of uncached) shows only when the provider wrote tokens to its cache; completion and reasoning
+    are left out when not reported."""
     if ex.kind != "llm_response" or not ex.usage:
         return ""
     parts = []
     prompt = ex.usage.get("prompt_tokens")
     if prompt is not None:
         cached = min(int(prompt), _cached_tokens(ex.usage))
-        parts.append(f"prompt={prompt} (cached={cached} uncached={int(prompt) - cached})")
+        split = f"cached={cached} uncached={int(prompt) - cached}"
+        written = _cache_write_tokens(ex.usage)
+        if written:
+            split += f" written={min(int(prompt) - cached, written)}"
+        parts.append(f"prompt={prompt} ({split})")
     parts += [
         f"{name}={ex.usage[key]}"
         for name, key in (("completion", "completion_tokens"), ("reasoning", "reasoning_tokens"))
