@@ -366,6 +366,10 @@ def validate_data(
 
     result.issues.extend(collect_identity_issues(data))
 
+    from mas.ctl.validate.lifecycle_hook import collect_lifecycle_hook_issues
+
+    result.issues.extend(collect_lifecycle_hook_issues(data, resolved_kind))
+
     if resolved_kind == "agent":
         try:
             from mas.ctl.manifest.spec_bindings import validate_agent_spec_bindings

@@ -70,6 +70,10 @@ class ResolvedInfra:
     stacks: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     # The records of the ``Identity`` infra rows, by id: a scheme and its params (a secret one is a SecretRef).
     identities: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # The rows of the ``LifecycleHook`` infra rows, by id, in order: ``{id, plugin, params, events, on_error, enabled}``
+    # (secret params: SecretRefs). ``active_hooks`` is what the Flavour bound (``bind.hooks``, else every enabled row).
+    hooks: dict[str, dict[str, Any]] = field(default_factory=dict)
+    active_hooks: list[dict[str, Any]] = field(default_factory=list)
     # One token per bind that uses identity: the wallets of two runs in one process never read each other's.
     identity_scope: str = ""
     # Per-agent secrets of the bound identity records: derived name -> (agent, base name). Ctl makes the missing ones.

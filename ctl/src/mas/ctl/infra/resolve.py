@@ -92,6 +92,7 @@ _LEAF_KINDS = {
     "Stack",
     "Identity",
     "Authorization",
+    "LifecycleHook",
 }
 _VALID_KINDS = _LEAF_KINDS | {"InfraBundle"}
 
@@ -279,6 +280,7 @@ def resolve_infra_refs(
         identities={rid: dict(row) for rid, row in merged.identities.items()},
         sandboxes={name: dict(row) for name, row in merged.sandboxes.items()},
         authorizations={pid: dict(row) for pid, row in merged.authorizations.items()},
+        hooks={hid: dict(row) for hid, row in merged.hooks.items()},
     )
 
 
@@ -673,6 +675,7 @@ def _merge_many(parts: list[InfraManifest]) -> InfraManifest:
     identities: dict[str, dict[str, Any]] = {}
     sandboxes: dict[str, dict[str, Any]] = {}
     authorizations: dict[str, dict[str, Any]] = {}
+    hooks: dict[str, dict[str, Any]] = {}
     name = parts[-1].name
 
     from mas.runtime.spec.runtime_engine import merge_runtime_engine_layers
@@ -699,7 +702,8 @@ def _merge_many(parts: list[InfraManifest]) -> InfraManifest:
         identities.update(m.identities)
         sandboxes.update(m.sandboxes)
         authorizations.update(m.authorizations)
-        if m.kind in {"Identity", "Sandbox", "Authorization"}:
+        hooks.update(m.hooks)
+        if m.kind in {"Identity", "Sandbox", "Authorization", "LifecycleHook"}:
             continue
         if m.kind == "Stack" or m.stacks:
             stacks.update(m.stacks or {str(m.name): list(m.pipeline)})
@@ -793,6 +797,7 @@ def _merge_many(parts: list[InfraManifest]) -> InfraManifest:
         identities=identities,
         sandboxes=sandboxes,
         authorizations=authorizations,
+        hooks=hooks,
     )
 
 

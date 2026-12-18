@@ -227,6 +227,13 @@ practical examples.
 | `VllmLLMProvider`          | `mas.library.standard.plugins.llm.compatible`         | `library-standard` |
 | `XaiLLMProvider`           | `mas.library.standard.plugins.llm.compatible`         | `library-standard` |
 
+### Lifecycle_Hook
+
+| Class         | Full module path                              | Library            |
+| ------------- | --------------------------------------------- | ------------------ |
+| `CommandHook` | `mas.library.standard.plugins.hooks.command`  | `library-standard` |
+| `LogHook`     | `mas.library.standard.plugins.hooks.log_hook` | `library-standard` |
+
 ### Llm_Provider
 
 | Class                      | Full module path                                 | Library            |
@@ -476,6 +483,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `CerebrasLLMProvider`                   | layer                | `library-standard`  |
 | `CircuitBreakerLayer`                   | layer                | `library-standard`  |
 | `ClickhouseDumpStep`                    | step                 | `library-telemetry` |
+| `CommandHook`                           | lifecycle_hook       | `library-standard`  |
 | `CommandSecretStore`                    | secret_store         | `library-standard`  |
 | `CompareKgStep`                         | step                 | `library-kg`        |
 | `CompareOtelSpansStep`                  | step                 | `library-telemetry` |
@@ -549,6 +557,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `LocalAgentComm`                        | agent_comm           | `library-standard`  |
 | `LocalGroupAgentComm`                   | agent_comm           | `library-standard`  |
 | `LocalToolProvider`                     | tool_provider        | `library-standard`  |
+| `LogHook`                               | lifecycle_hook       | `library-standard`  |
 | `McpLayer`                              | layer                | `library-ioa`       |
 | `MCPToolProvider`                       | tool_provider        | `library-ioa`       |
 | `MCPTransportClassifier`                | transport_classifier | `library-ioa`       |

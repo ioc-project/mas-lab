@@ -23,7 +23,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import TYPE_CHECKING, Any, Iterable, Iterator
 
 from mas.ctl.infra.resolve import application_endpoint_is_deployed
 from mas.ctl.manifest.mas_agent_merge import has_standalone_send_api
@@ -34,6 +34,9 @@ from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 from mas.runtime.boundary.delegation.policy import reachable_peers
 from mas.runtime.boundary.loop import AgentLoop
 from mas.runtime.engine.leaf import leaf_engine
+
+if TYPE_CHECKING:
+    from mas.ctl.hooks.runner import LifecycleSession
 
 logger = logging.getLogger(__name__)
 
@@ -291,12 +294,16 @@ def start_hosted_exposures(
     manifests: dict[str, dict[str, Any]] | None = None,
     conversation_factories: dict[str, Callable[[], Any]] | None = None,
     infra: Any | None = None,
+    lifecycle: LifecycleSession | None = None,
 ) -> list[Any]:
     """Bind background listeners for hosted deploy targets. Close the handles.
 
     ``conversation_factories`` maps an agent id to the function that builds a
     new conversation for it. Without one, the agent's own
     ``instance.conversation_factory`` is used.
+
+    With a ``lifecycle`` session each listener fires ``exposure.opened`` once it listens, and
+    ``exposure.closed`` when its handle is closed.
     """
     provided = dict(manifests or {})
     handles: list[Any] = []
@@ -319,6 +326,8 @@ def start_hosted_exposures(
                     blocking=False,
                     conversation_factory=(conversation_factories or {}).get(agent_id),
                     infra=infra,
+                    lifecycle=lifecycle,
+                    agent_id=agent_id,
                 )
             )
         except Exception:
@@ -333,6 +342,7 @@ def start_materialized_exposures(
     entry_id: str,
     manifests: dict[str, dict[str, Any]] | None = None,
     conversation_factories: dict[str, Callable[[], Any]] | None = None,
+    lifecycle: LifecycleSession | None = None,
 ) -> list[Any]:
     """run-mas adapter: unwrap compose + instances, then bind."""
     from mas.ctl.executor.mas_session import load_agent_manifest_from_bind
@@ -357,6 +367,7 @@ def start_materialized_exposures(
         manifests=provided,
         conversation_factories=conversation_factories,
         infra=getattr(compose, "resolved_infra", None),
+        lifecycle=lifecycle,
     )
 
 
@@ -370,6 +381,8 @@ def expose_agent(
     conversation_factory: Callable[[], Any] | None = None,
     loop: AgentLoop | None = None,
     infra: Any | None = None,
+    lifecycle: LifecycleSession | None = None,
+    agent_id: str = "",
 ) -> Any:
     """Create the ``agent_expose`` plugin and serve this instance.
 
@@ -380,7 +393,14 @@ def expose_agent(
     ``blocking=True`` is ``mas-ctl serve`` (process is the server, never
     returns until the listener stops). ``blocking=False`` is interrogation
     next to chat / TUI / run-mas.
+
+    With a ``lifecycle`` session the exposure of ``agent_id`` (default: the manifest name) fires
+    ``exposure.opened`` and ``exposure.closed``. A listener that blocks cannot report when it
+    listens: its ``exposure.opened`` fires just before it binds, with the card from the plugin's
+    ``card_for`` (it needs no listener), so a hook that fails stops it before it listens.
+    A background listener fires it once it accepts connections.
     """
+    agent_id = agent_id or str((manifest.get("metadata") or {}).get("name") or "")
     from mas.runtime.registry import get_registry
 
     protocol = str(endpoint.get("protocol") or "").strip()
@@ -414,6 +434,10 @@ def expose_agent(
             endpoint.get("url") or "",
         )
         try:
+            if lifecycle is not None:
+                lifecycle.opened(
+                    agent_id, url=str(endpoint.get("url") or "") or None, card=_served_card(exposure, manifest)
+                )
             exposure.serve_blocking(manifest, handler)
             return None
         finally:
@@ -421,6 +445,8 @@ def expose_agent(
             if host is not None:
                 host.close()
             handler.close_conversations()
+            if lifecycle is not None:
+                lifecycle.closed(agent_id)
     handle = exposure.serve_background(manifest, handler)
     try:
         _wait_listening(
@@ -433,7 +459,23 @@ def expose_agent(
         raise
     url = str(endpoint.get("url") or "").strip() or f"http://{handle.host}:{handle.port}"
     logger.info("agent %r: A2A interrogation listening on %s", (manifest.get("metadata") or {}).get("name") or "", url)
-    return _ExposureWithConversations(handle, handler)
+    exposed = _ExposureWithConversations(handle, handler, lifecycle, agent_id)
+    if lifecycle is not None:
+        try:
+            lifecycle.opened(agent_id, url=url, card=_served_card(exposure, manifest))
+        except BaseException:
+            exposed.close()
+            raise
+    return exposed
+
+
+def _served_card(exposure: Any, manifest: dict[str, Any]) -> dict[str, Any] | None:
+    """The agent card an exposure plugin serves for ``manifest`` (``card_for``), known before it listens."""
+    card_for = getattr(exposure, "card_for", None)
+    if not callable(card_for):
+        return None
+    card = card_for(manifest)
+    return card if isinstance(card, dict) else None
 
 
 def _refuse_unenforced_pipeline(endpoint: dict[str, Any]) -> None:
@@ -460,9 +502,13 @@ def _refuse_unenforced_pipeline(endpoint: dict[str, Any]) -> None:
 class _ExposureWithConversations:
     """A listener handle that also ends the conversations its handler opened."""
 
-    def __init__(self, handle: Any, handler: Any) -> None:
+    def __init__(
+        self, handle: Any, handler: Any, lifecycle: LifecycleSession | None = None, agent_id: str = ""
+    ) -> None:
         self.listener = handle
         self.handler = handler
+        self.lifecycle = lifecycle
+        self.agent_id = agent_id
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.listener, name)
@@ -471,7 +517,11 @@ class _ExposureWithConversations:
         try:
             self.listener.close()
         finally:
-            self.handler.close_conversations()
+            try:
+                self.handler.close_conversations()
+            finally:
+                if self.lifecycle is not None:
+                    self.lifecycle.closed(self.agent_id)
 
 
 @contextmanager

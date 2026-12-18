@@ -190,6 +190,21 @@ def _named_side_rows(
     return names
 
 
+def selected_hooks(resolved: ResolvedInfra, bind: dict[str, Any]) -> list[dict[str, Any]]:
+    """The lifecycle hook rows a run uses: the ids of ``bind.hooks`` in that order, else every enabled row.
+
+    A listed id must be a ``LifecycleHook`` row. A listed row that is disabled is skipped (``enabled: false`` wins).
+    """
+    rows = resolved.hooks or {}
+    if bind.get("hooks") is None:
+        return [dict(row) for row in rows.values() if row.get("enabled", True)]
+    names = [str(name).strip() for name in bind["hooks"]]
+    for name in names:
+        if name not in rows:
+            raise BindError(f"Flavour bind.hooks names {name!r}, which is no LifecycleHook row")
+    return [dict(rows[name]) for name in names if rows[name].get("enabled", True)]
+
+
 def flavour_spec_of(flavour: Any) -> dict[str, Any]:
     """The ``spec`` of a Flavour document, or the mapping itself when it already is one."""
     if not isinstance(flavour, dict):
@@ -550,6 +565,7 @@ def bind_flavour(
     updates: dict[str, Any] = {
         "agent_sandbox": agent_sandbox,
         "applications": rows,
+        "active_hooks": selected_hooks(resolved, bind_map),
         "agent_chains": agent_chains,
         "agent_usage": agent_usage,
         "agent_input_chains": agent_input,

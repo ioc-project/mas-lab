@@ -30,6 +30,8 @@ properties:
     $ref: "../infra.schema.yaml#/properties/spec/properties/identities"
   policies:
     $ref: "../infra.schema.yaml#/properties/spec/properties/policies"
+  hooks:
+    $ref: "../infra.schema.yaml#/properties/spec/properties/hooks"
   runtime_engine:
     $ref: "../infra.schema.yaml#/properties/spec/properties/runtime_engine"
   middleware:

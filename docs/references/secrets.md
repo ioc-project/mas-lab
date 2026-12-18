@@ -128,7 +128,7 @@ A refusal names the ref and a reason (`is a symlink`, `is group or world accessi
 
 `--secret-store env` or `secrets.store: env`. `{secret: openai}` reads `MAS_SECRET_OPENAI`; `{secret: {name: mcp-upstream, key: bearer}}` reads `MAS_SECRET_MCP_UPSTREAM__BEARER` (upper case, `-` becomes `_`, `__` before the key). Names with `.`, `_` or `--` are refused. It cannot be written or listed, does not reach lab spawn workers, and production hardening fails it (`secret-store-env`).
 
-`--secret-store command` or `secrets.store: command` reads a secret as the standard output of a command: `argv: [shadictl, get-secret, --key, "ioc-join/agent_keys/{name}/{key}"]` (`{name}` and `{key}` are the ref's; no shell; a failing command is a missing secret and its error text is dropped). It reads a store that has a command line (a keychain tool, `op`, `pass`, `vault`).
+`--secret-store command` or `secrets.store: command` reads a secret as the standard output of a command: `argv: [shadictl, get-secret, --key, "agents/{name}/{key}"]` (`{name}` and `{key}` are the ref's; no shell; a failing command is a missing secret and its error text is dropped). It reads a store that has a command line (a keychain tool, `op`, `pass`, `vault`).
 
 ### Docker
 

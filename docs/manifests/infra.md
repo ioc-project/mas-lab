@@ -188,6 +188,7 @@ How steps land there:
 | `Identity` | Named identity records: a scheme and its params. A layer of the `identity` kind names a record. See [Identity](#identity) | `identities[]` |
 | `Sandbox` | Where an agent's tool bodies run and what they may touch: an `execute_sandbox` plugin, its root and options, or a policy file in a standard format. A Flavour's `bind.sandbox` links agents to it. See [Choose or write a sandbox](sandbox.md) | `plugin`, `root`, `params`, `policy` |
 | `Authorization` | Named policies: who may call, apart from who they are. A chain row names one with `authorize`. See [Authorization](../references/authorization.md) | `policies[]` |
+| `LifecycleHook` | `lifecycle_hook` plugins `mas-ctl` calls when an exposure or a run opens or closes, each with its `params`. See [Lifecycle hooks](../references/lifecycle-hooks.md) | `hooks[]` |
 | `Infrastructure` | Legacy alias of `LLMProxy` | as `LLMProxy` |
 
 ### Service bundles
@@ -257,6 +258,13 @@ spec:
       provider: static
       params: {allow: [did:key:z6Mk...]}
 ```
+### LifecycleHook
+
+A `LifecycleHook` document lists `hooks`: an `id`, a `plugin` (an installed `lifecycle_hook` plugin), `params`,
+`events` (optional: fewer events than the plugin supports), `on_error` (`log`, the default, or `fail`), `timeout_s`
+(default 30, at most 300) and `enabled` (default `true`). A secret param is a `{secret: NAME}` reference. Hooks run in
+the order listed and close in reverse. The Flavour's `bind.hooks` picks rows by id; without it every enabled row runs.
+Nothing runs, and no hook code is loaded, when no row is listed. See [Lifecycle hooks](../references/lifecycle-hooks.md).
 
 ### Not used yet
 

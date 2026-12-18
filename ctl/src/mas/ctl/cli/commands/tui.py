@@ -236,13 +236,21 @@ def tui_cmd(
             controller.turn_guard = chains.turn_lock(served_id)  # a request over the chain waits for your turn
             agent_name = str((agent_data or {}).get("metadata", {}).get("name") or "")
             hosted = {agent_name: instance} if agent_name and agent_data else {}
-            handles = start_hosted_exposures(
-                hosted,
-                resolved_infra.applications,
-                hosted_agent_ids=set(hosted),
-                manifests={agent_name: agent_data} if hosted else None,
-                infra=resolved_infra,
-            )
+            from mas.ctl.hooks import HookError, lifecycle_session
+
+            try:
+                handles = start_hosted_exposures(
+                    hosted,
+                    resolved_infra.applications,
+                    hosted_agent_ids=set(hosted),
+                    manifests={agent_name: agent_data} if hosted else None,
+                    infra=resolved_infra,
+                    lifecycle=lifecycle_session(
+                        resolved_infra, manifests={agent_name: agent_data}, agent_ids=list(hosted)
+                    ),
+                )
+            except HookError as exc:
+                raise click.ClickException(str(exc)) from exc
             try:
                 run_curses_session(controller, infra_lines=infra_lines)
             finally:

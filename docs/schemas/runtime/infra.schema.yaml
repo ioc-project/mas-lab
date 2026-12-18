@@ -62,6 +62,7 @@ properties:
       - Identity
       - Sandbox
       - Authorization
+      - LifecycleHook
 
   metadata:
     type: object
@@ -226,6 +227,32 @@ properties:
           properties:
             id: {type: string, minLength: 1}
             provider: {type: string, minLength: 1}
+            params: {type: object, additionalProperties: true}
+
+      hooks:
+        type: array
+        description: >
+          LifecycleHook kind: the ``lifecycle_hook`` plugins mas-ctl calls, in order, when an exposure or a run opens
+          or closes (a close runs in reverse order). ``params`` is the plugin's own; a secret parameter is a SecretRef
+          (``{secret: NAME}``), never a value. ``events`` narrows the events the plugin supports. ``on_error: fail``
+          stops a run that cannot open the hook; ``log`` (default) reports and continues. A non-blocking hook is
+          queued and never stops anything, so ``on_error: fail`` needs a blocking one.
+        items:
+          type: object
+          additionalProperties: false
+          required: [id, plugin]
+          properties:
+            id: {type: string, minLength: 1}
+            plugin: {type: string, minLength: 1}
+            enabled: {type: boolean, default: true}
+            on_error: {type: string, enum: [log, fail], default: log}
+            blocking: {type: boolean, description: "Wait for the hook (true) or queue it and go on (false). Default: what the plugin says, else true."}
+            timeout_s: {type: number, exclusiveMinimum: 0, maximum: 300, default: 30}
+            events:
+              type: array
+              minItems: 1
+              uniqueItems: true
+              items: {type: string, enum: [exposure.opened, exposure.closed, run.started, run.ended]}
             params: {type: object, additionalProperties: true}
 
       layers:

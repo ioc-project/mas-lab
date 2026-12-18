@@ -6,7 +6,7 @@
 ``[a-z0-9._-]``, so a part can not become two arguments). No shell. The value is never in the argv.
 The child gets the host's child environment (``child_env``), not the whole one.
 Use it to read from a secret manager that has a command line (``shadictl get-secret --key
-ioc-join/agent_keys/{name}/{key}``, ``op read``, ``pass show``, ``vault kv get -field=value``).
+agents/{name}/{key}``, ``op read``, ``pass show``, ``vault kv get -field=value``).
 """
 
 from __future__ import annotations

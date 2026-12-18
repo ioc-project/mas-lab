@@ -101,7 +101,48 @@ def validate_cmd(
             if not result.ok:
                 failed += 1
 
+    if _hooks_unfit(paths):
+        failed += 1
     raise SystemExit(1 if failed else 0)
+
+
+def _hooks_unfit(paths: tuple[str, ...]) -> bool:
+    """Ask each lifecycle hook of the infra whether it fits each MAS file (every enabled row, no Flavour here)."""
+    import dataclasses
+
+    from mas.ctl.infra.resolve import resolve_infra_refs
+    from mas.ctl.workspace.config import WorkspaceConfig
+
+    mases: list[tuple[Path, dict]] = []
+    for raw in paths:
+        path = Path(raw)
+        files = [path] if path.is_file() else sorted([*path.rglob("*.yaml"), *path.rglob("*.yml")])
+        for file in files:
+            try:
+                loaded = safe_yaml_load(file.read_text(encoding="utf-8"))
+            except (OSError, YamlLoadError):
+                continue
+            if isinstance(loaded, dict) and str(loaded.get("kind") or "").lower() == "mas":
+                mases.append((file, loaded))
+    if not mases:
+        return False
+    workspace = WorkspaceConfig.load()
+    try:
+        resolved = resolve_infra_refs(list(workspace.effective_infra_refs), workspace=workspace)
+    except Exception:
+        return False
+    rows = [dict(row) for row in resolved.hooks.values() if row.get("enabled", True)]
+    if not rows:
+        return False
+    from mas.ctl.validate.lifecycle_hook import collect_hook_fit_issues
+
+    resolved = dataclasses.replace(resolved, active_hooks=rows)
+    bad = False
+    for file, mas in mases:
+        for issue in collect_hook_fit_issues(mas, resolved):
+            click.echo(f"  [error] {file}: {issue.message}")
+            bad = True
+    return bad
 
 
 def _load(path: Path) -> Any:
