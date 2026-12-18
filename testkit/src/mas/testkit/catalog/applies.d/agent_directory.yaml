@@ -1,0 +1,7 @@
+features:
+  full_ops: "search, publish and withdraw (capabilities)"
+requires:
+  DR-08: full_ops
+  DR-09: full_ops
+  DR-10: full_ops
+  DR-11: full_ops

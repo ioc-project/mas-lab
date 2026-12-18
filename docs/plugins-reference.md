@@ -41,6 +41,12 @@ practical examples.
 | `StackAgentComm`      | `mas.library.standard.plugins.agentcomm.stack`         | `library-standard` |
 | `TraceContextLayer`   | `mas.library.standard.plugins.agentcomm.trace_context` | `library-standard` |
 
+### Agent_Directory
+
+| Class       | Full module path                           | Library       |
+| ----------- | ------------------------------------------ | ------------- |
+| `AgntcyDir` | `library_ioa.plugins.directory.agntcy_dir` | `library-ioa` |
+
 ### Agent_Expose
 
 | Class                      | Full module path                                 | Library       |
@@ -233,6 +239,7 @@ practical examples.
 | Class                      | Full module path                              | Library            |
 | -------------------------- | --------------------------------------------- | ------------------ |
 | `CommandHook`              | `mas.library.standard.plugins.hooks.command`  | `library-standard` |
+| `DirectoryRegisterHook`    | `library_ioa.plugins.directory.register`      | `library-ioa`      |
 | `IdentityServiceBadgeHook` | `library_ioa.plugins.identity_service.badge`  | `library-ioa`      |
 | `LogHook`                  | `mas.library.standard.plugins.hooks.log_hook` | `library-standard` |
 
@@ -466,6 +473,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `AgentBridge`                           | identity_scheme      | `library-ioa`       |
 | `AgentbridgeStdioExposure`              | agent_expose         | `library-ioa`       |
 | `AgentbridgeTaskLayer`                  | layer                | `library-ioa`       |
+| `AgntcyDir`                             | agent_directory      | `library-ioa`       |
 | `All`                                   | comm_pattern         | `library-standard`  |
 | `AllOf`                                 | authorizer           | `library-standard`  |
 | `AnthropicLLMProvider`                  | llm_provider         | `library-standard`  |
@@ -513,6 +521,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `DeterministicVerifierPlugin`           | design_pattern       | `library-standard`  |
 | `DeterministicVotingPlugin`             | design_pattern       | `library-standard`  |
 | `DidKey`                                | identity_scheme      | `library-ioa`       |
+| `DirectoryRegisterHook`                 | lifecycle_hook       | `library-ioa`       |
 | `DropLayer`                             | layer                | `library-standard`  |
 | `DropSummarizer`                        | summarizer           | `library-standard`  |
 | `Ed25519SeedGenerator`                  | secret_generator     | `library-standard`  |

@@ -27,6 +27,7 @@ types:
   - identity_scheme
   - secret_generator
   - lifecycle_hook
+  - agent_directory
 
 plugins:
   - type: tool_provider
@@ -193,6 +194,22 @@ plugins:
     description: Issues an AGNTCY Identity Service badge for an exposed agent's card on agent.opened (needs an interpreter with the SDK).
     shortcuts:
       - identity-service-badge
+  - type: agent_directory
+    name: agntcy-dir
+    urn: mas.agent_directory.agntcy_dir
+    module: library_ioa.plugins.directory.agntcy_dir
+    class: AgntcyDir
+    description: An AGNTCY Directory, through its agntcy-dir Python client (search, publish, withdraw a record).
+    shortcuts:
+      - agntcy-dir
+  - type: lifecycle_hook
+    name: directory-register
+    urn: mas.lifecycle_hook.directory-register
+    module: library_ioa.plugins.directory.register
+    class: DirectoryRegisterHook
+    description: Lists each served agent in an agent directory on agent.opened and withdraws the record on agent.closed.
+    shortcuts:
+      - directory-register
   - type: identity_scheme
     name: did-key
     urn: mas.identity_scheme.did_key

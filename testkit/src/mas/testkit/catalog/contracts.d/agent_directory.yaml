@@ -1,0 +1,19 @@
+spec:
+  kinds:
+    agent_directory:
+      category: agent_directory
+      resource: a registry mas-ctl lists agent records in (search, publish and withdraw a record)
+      contract: mas.ctl.directory:AgentDirectory
+      machine: function
+      slots: []
+      checks: agent_directory
+      kit: {module: agent_directory, subject: AgentDirectorySubject, kernel: ["pkg:mas.ctl.directory"]}
+      properties:
+        - {id: declared, class: structure, tier: sanity, severity: medium, composes: true, invariants: [DR-01, DR-02], statement: "It declares its kind, its capabilities and its parameters as a valid JSON Schema for an object; its examples fit and a parameter nothing reads is refused."}
+        - {id: quiet_build, class: isolation, tier: contract, severity: high, composes: true, invariants: [DR-03], statement: "Building it reveals no secret, starts no process and writes no file."}
+        - {id: fails_as_directory_error, class: safety, tier: contract, severity: high, composes: true, invariants: [DR-04, DR-05], statement: "A declared operation returns or fails with DirectoryError only; one it does not declare is refused with Unsupported."}
+        - {id: no_leak, class: security, tier: contract, severity: high, composes: true, invariants: [DR-06], statement: "A revealed secret never reaches an error text or the output."}
+        - {id: no_environment, class: security, tier: contract, severity: high, composes: true, invariants: [DR-07], statement: "It never reads the process environment."}
+        - {id: finds_what_it_lists, class: mealy, tier: contract, severity: high, composes: true, invariants: [DR-08, DR-09], statement: "A published record is found with its id, name, version, authors, skills, domains and A2A url and card; a query matches exactly one, none or many records."}
+        - {id: withdraws, class: mealy, tier: contract, severity: high, composes: true, invariants: [DR-10], statement: "A withdrawn record is no longer found and withdrawing it again is not an error."}
+        - {id: refuses_bad_queries, class: safety, tier: contract, severity: medium, composes: true, invariants: [DR-11], statement: "A query with an unknown field or a value that is not a non-empty string is refused with DirectoryError."}

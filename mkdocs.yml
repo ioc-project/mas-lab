@@ -242,6 +242,7 @@ nav:
           - Validate a design pattern: references/design-patterns-validate.md
           - Verify a spec: references/verify.md
           - Lifecycle hooks: references/lifecycle-hooks.md
+          - Agent directory: references/agent-directory.md
           - LLM cache: references/llm-cache.md
           - Contracts: references/contracts.md
           - Snapshots vs checkpoints: references/snapshots.md

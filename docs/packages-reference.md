@@ -317,13 +317,14 @@ uv pip install "mas-lab-library-ioa[all]"  # PyPI, all extras
 
 **Optional extras:**
 
-| Extra      | Packages / features                                       |
-| ---------- | --------------------------------------------------------- |
-| `cli`      | `mcp[cli]`                                                |
-| `all`      | `mcp[cli]`                                                |
-| `slim`     | `slim-bindings>=3.3.6,<4`, `slima2a==0.9.3`               |
-| `did-key`  | `cryptography>=42`, `PyJWT>=2.8`, `slim-bindings>=3.5,<4` |
-| `a2a-grpc` | `a2a-sdk[grpc]>=1.1.5`                                    |
+| Extra       | Packages / features                                       |
+| ----------- | --------------------------------------------------------- |
+| `cli`       | `mcp[cli]`                                                |
+| `all`       | `mcp[cli]`                                                |
+| `slim`      | `slim-bindings>=3.3.6,<4`, `slima2a==0.9.3`               |
+| `did-key`   | `cryptography>=42`, `PyJWT>=2.8`, `slim-bindings>=3.5,<4` |
+| `directory` | `agntcy-dir>=1.9,<2`                                      |
+| `a2a-grpc`  | `a2a-sdk[grpc]>=1.1.5`                                    |
 
 **CLI commands:**
 
