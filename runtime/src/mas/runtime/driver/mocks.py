@@ -55,6 +55,8 @@ class AutoCtxAssembler(PluginState):
     token_scales: dict[str, float] = field(default_factory=dict)
     # Compactions decided outside the assembler (a provider overflow); the next assembly records and clears them.
     compaction_notes: list[dict[str, Any]] = field(default_factory=list)
+    # The model, window and reserve the last assembly resolved; the fold of history at the end of a turn uses them.
+    assembly_model: dict[str, Any] | None = None
     # The summary of the older tool rounds of the live turn, with the working-memory rows it covers.
     in_turn_summary: dict[str, Any] | None = None
     _assembly_correlation_id: int = 0

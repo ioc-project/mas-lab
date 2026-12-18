@@ -58,6 +58,11 @@ async def compact_in_turn(
         return current, None
     rounds = tool_rounds(rows[covered:])
     keep = params["keep_rounds"]
+    # Keep fewer rounds when the newest ones alone are over the threshold: folding what could never fit anyway
+    # leaves a request the provider refuses. One round is always kept (a call and its results cannot be split).
+    limit = params["threshold_ratio"] * budget_tokens - other_tokens
+    while keep > 1 and estimate_tokens([row for rnd in rounds[-keep:] for row in rnd]) > limit:
+        keep -= 1
     if len(rounds) <= keep:
         return current, None
     old = [row for rnd in rounds[:-keep] for row in rnd]
