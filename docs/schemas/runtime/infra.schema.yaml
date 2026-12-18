@@ -252,7 +252,7 @@ properties:
               type: array
               minItems: 1
               uniqueItems: true
-              items: {type: string, enum: [exposure.opened, exposure.closed, run.started, run.ended]}
+              items: {type: string, enum: [agent.opened, agent.closed, run.started, run.ended]}
             params: {type: object, additionalProperties: true}
 
       layers:

@@ -33,10 +33,10 @@ def _writer(tmp: Path) -> list[str]:
 def test_placeholders_are_filled_from_the_event_and_the_binding(tmp_path: Path) -> None:
     b = SimpleNamespace(agent_id="chair", name="committee", address="agntcy/x/chair", did=None, a2a_url="http://h:1")
     CommandHook().on(
-        "exposure.opened",
+        "agent.opened",
         _ctx({"argv": [*_writer(tmp_path), "{event}", "{agent_id}", "{address}", "[{did}]"]}, binding=b),
     )
-    assert (tmp_path / "out").read_text() == "exposure.opened chair agntcy/x/chair []|\n"
+    assert (tmp_path / "out").read_text() == "agent.opened chair agntcy/x/chair []|\n"
 
 
 def test_a_run_event_has_empty_agent_values(tmp_path: Path) -> None:
@@ -74,7 +74,7 @@ def test_check_wants_token_var_with_a_token() -> None:
 
 
 def _row(**params: object) -> dict:
-    row = {"id": "add-agent", "plugin": "command", "events": ["exposure.opened"], "params": params}
+    row = {"id": "add-agent", "plugin": "command", "events": ["agent.opened"], "params": params}
     return {
         "apiVersion": "infra/v1",
         "kind": "LifecycleHook",

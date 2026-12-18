@@ -19,10 +19,10 @@ def _ctx(params: dict, binding: object | None, log: logging.Logger) -> SimpleNam
 def test_it_logs_the_event_and_the_agent(caplog: pytest.LogCaptureFixture) -> None:
     log = logging.getLogger("test.log_hook")
     with caplog.at_level(logging.DEBUG, logger="test.log_hook"):
-        LogHook().on("exposure.opened", _ctx({}, SimpleNamespace(agent_id="a"), log))
+        LogHook().on("agent.opened", _ctx({}, SimpleNamespace(agent_id="a"), log))
         LogHook().on("run.ended", _ctx({"level": "warning"}, None, log))
     assert [(r.levelno, r.getMessage()) for r in caplog.records] == [
-        (logging.INFO, "hook trace: exposure.opened [a]"),
+        (logging.INFO, "hook trace: agent.opened [a]"),
         (logging.WARNING, "hook trace: run.ended"),
     ]
 
