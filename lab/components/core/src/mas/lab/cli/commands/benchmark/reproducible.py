@@ -20,7 +20,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import yaml
+from mas.runtime.spec.yaml_errors import YamlLoadError, safe_yaml_load
 
 _UNNAMED = {"", "any", "default", "none", "null"}
 
@@ -46,8 +46,8 @@ def non_reproducible_reasons(experiment_yaml: Path, *, infra_name: str | None = 
 
 def _unnamed_model_reasons(experiment_yaml: Path) -> list[str]:
     try:
-        data: Any = yaml.safe_load(experiment_yaml.read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError):
+        data: Any = safe_yaml_load(experiment_yaml.read_text(encoding="utf-8"), source=str(experiment_yaml)) or {}
+    except (OSError, YamlLoadError):
         return []
     experiment = data.get("experiment", data) if isinstance(data, dict) else {}
     if not isinstance(experiment, dict):
@@ -66,8 +66,8 @@ def _unnamed_model_reasons(experiment_yaml: Path) -> list[str]:
 
 def _scenarios(experiment_yaml: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     try:
-        data: Any = yaml.safe_load(experiment_yaml.read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError):
+        data: Any = safe_yaml_load(experiment_yaml.read_text(encoding="utf-8"), source=str(experiment_yaml)) or {}
+    except (OSError, YamlLoadError):
         return [], {}
     experiment = data.get("experiment", data) if isinstance(data, dict) else {}
     experiment = experiment if isinstance(experiment, dict) else {}

@@ -36,6 +36,7 @@ SPAWNS = {
     "ctl/src/mas/ctl/service/providers.py": "build_env's CHILD_KEYS of the caller's base env, plus its own env",
     f"{_CTRL}jobs.py": "run_job's env is child_env(..., lab=True), built by submit",
     f"{_STEPS}environment/shell_action.py": "the CHILD_KEYS of the CLI's child_env base",
+    "library-standard/src/mas/library/standard/plugins/hooks/command.py": "env is ctx.host_env, built by ctl",
     "library-skills/src/sandbox/runner.py": "the sandbox process's own _SAFE_ENV_KEYS allowlist",
     "runtime/src/mas/runtime/boundary/host_doors.py": "the process.start door: only the env its caller gives",
 }
@@ -43,6 +44,7 @@ YAML_READERS = dict.fromkeys(
     [
         "runtime/src/mas/runtime/spec/path_parser.py",
         "ctl/src/mas/ctl/validate/providers.py",
+        "ctl/src/mas/ctl/validate/schema_errors.py",
         "ctl/src/mas/ctl/overlay/merge.py",
         "ctl/src/mas/ctl/libraries/bundles.py",
         "ctl/src/mas/ctl/registry/catalog.py",
