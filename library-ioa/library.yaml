@@ -89,6 +89,15 @@ plugins:
     shortcuts:
       - a2a
       - a2a+grpc
+  - type: agent_expose
+    name: agentbridge-stdio
+    urn: mas.agent_expose.agentbridge-stdio
+    module: library_ioa.plugins.agentbridge_stdio.exposure
+    class: AgentbridgeStdioExposure
+    shortcuts:
+      - agentbridge-stdio
+    attributes:
+      addressless: true  # served on the process's own stdin and stdout: its Application row has no url
   - type: agent_loop
     name: a2a-harness
     urn: mas.agent_loop.a2a-harness

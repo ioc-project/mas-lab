@@ -1,0 +1,25 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+$schema: "https://json-schema.org/draft-07/schema#"
+$id: "infra/v1#agentbridge-stdio-params"
+title: InfraAgentbridgeStdioParams
+description: >
+  Settings of an Application row whose `protocol` is `agentbridge-stdio`, next to `protocol` and `usage`.
+  The limits of the line protocol, set in the spec.
+type: object
+properties:
+  max_request_bytes:
+    type: integer
+    minimum: 1024
+    default: 1048576
+    description: >
+      The longest request line read, in bytes. A longer line is dropped up to its newline and answered
+      `request line too long`. The default is 1 MiB, room for a large prompt.
+  max_response_bytes:
+    type: integer
+    minimum: 1024
+    maximum: 65535
+    default: 65535
+    description: >
+      The longest response line written, in bytes. A longer answer is cut and ends with ` [truncated]`. The
+      agentbridge refuses a response line of 64 KiB (65536) bytes or more, so 65535 is both the default and the maximum.

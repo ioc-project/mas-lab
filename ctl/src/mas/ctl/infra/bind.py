@@ -386,9 +386,17 @@ def _planned_chains(
     return raw, direct
 
 
+def _serves_without_address(row: dict[str, Any]) -> bool:
+    """True when the row's protocol is an ``agent_expose`` plugin that declares ``addressless`` (its own pipes)."""
+    from mas.runtime.registry import get_registry
+
+    entries = get_registry().entries_named(str(row.get("protocol") or ""), "agent_expose")
+    return any(entry.attributes.get("addressless") for entry in entries)
+
+
 def _check_agent_keyed_row(agent_id: str, row: dict[str, Any], entries: dict[str, dict[str, Any]]) -> None:
     """Refuse an agent-keyed Application row (the released ``--connect`` / ``--listen`` path) that cannot be used."""
-    if not str(row.get("url") or "").strip():
+    if not str(row.get("url") or "").strip() and not _serves_without_address(row):
         raise BindError(f"Application {agent_id!r}: an agent-keyed row needs url, where the agent is reached")
     if agent_id in entries:
         raise BindError(

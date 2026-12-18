@@ -458,6 +458,14 @@ def test_a_bad_bind_is_refused(bind: dict, rows: dict | None, message: str) -> N
         _bind(bind, rows=rows)
 
 
+def test_an_agent_keyed_row_of_an_addressless_exposure_needs_no_url() -> None:
+    """``agentbridge-stdio`` serves on the process's own pipes: its row has no url; another protocol's row does."""
+    rows = _rows(billing={"protocol": "agentbridge-stdio", "usage": "listen"})
+    _bind({"agent_comm": ["desk-node"]}, rows=rows)
+    with pytest.raises(BindError, match="'billing': an agent-keyed row needs url"):
+        _bind({"agent_comm": ["desk-node"]}, rows=_rows(billing={"protocol": "a2a", "usage": "listen"}))
+
+
 @pytest.mark.parametrize(
     "bind",
     [
