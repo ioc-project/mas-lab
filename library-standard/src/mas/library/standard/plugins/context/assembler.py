@@ -345,19 +345,22 @@ class ContextAssemblerPlugin(BasePlugin):
             else:
                 logger.warning("limit applied (no recorder to emit it): %s", record)
 
-    def _emit_compaction(self, **fields: Any) -> None:
-        """Record one compaction (history, live turn or a provider overflow) as a ``context_compaction`` event."""
-        record = {
-            "kind": "context_compaction",
-            "agent_id": getattr(self, "agent_id", "unknown"),
-            "timestamp": time.time(),
-            **fields,
-        }
+    def _emit_compaction(self, ctx: Any, **fields: Any) -> None:
+        """Record one compaction (history, live turn or a provider overflow) as a ``context_compaction`` event.
+
+        It goes to the agent's recorder when there is one, else to the session's observability (the engine path,
+        where the plugin has no agent), else to the log, so it is never lost silently.
+        """
+        agent_id = getattr(self, "agent_id", "unknown")
         recorder = getattr(getattr(self, "agent", None), "recorder", None)
         if recorder is not None:
-            recorder.emit(record)
-        else:
-            logger.info("context compaction (no recorder to emit it): %s", record)
+            recorder.emit({"kind": "context_compaction", "agent_id": agent_id, "timestamp": time.time(), **fields})
+            return
+        record_session = getattr(getattr(ctx, "observability", None), "record_session", None)
+        if callable(record_session):
+            record_session("context_compaction", **fields)
+            return
+        logger.info("context compaction (no recorder to emit it): %s", fields)
 
     async def assemble_messages(
         self,
@@ -379,7 +382,7 @@ class ContextAssemblerPlugin(BasePlugin):
         manifest = manifest if manifest is not None else self._manifest
         notes = getattr(ctx, "compaction_notes", None)
         while isinstance(notes, list) and notes:
-            self._emit_compaction(**notes.pop(0))
+            self._emit_compaction(ctx, **notes.pop(0))
 
         messages: List[Dict[str, Any]] = []
         system_parts: List[str] = []
@@ -432,7 +435,9 @@ class ContextAssemblerPlugin(BasePlugin):
         # the shorter history: the count is kept on the session and reported with what the token budget drops.
         view_dropped = int(getattr(ctx, "history_rows_dropped", 0) or 0)
         if managed != past:
-            self._emit_compaction(reason="threshold", scope="history", rows_before=len(past), rows_after=len(managed))
+            self._emit_compaction(
+                ctx, reason="threshold", scope="history", rows_before=len(past), rows_after=len(managed)
+            )
             view_dropped += max(0, len(past) - len(managed))
             apply_request_view(ctx, managed, manifest=manifest)
             try:
@@ -473,7 +478,7 @@ class ContextAssemblerPlugin(BasePlugin):
                 other_tokens=estimate_tokens(messages) + estimate_tool_tokens(tools),
             )
             if report is not None:
-                self._emit_compaction(**report)
+                self._emit_compaction(ctx, **report)
                 if report.get("summarized") and not self._in_turn_warned:
                     self._in_turn_warned = True
                     logger.warning(
@@ -539,7 +544,7 @@ class ContextAssemblerPlugin(BasePlugin):
         try:
             folded = await compact_request_view(ctx, manifest=resolved)
             if folded:
-                self._emit_compaction(reason="threshold", scope="history", **folded)
+                self._emit_compaction(ctx, reason="threshold", scope="history", **folded)
         finally:
             # The turn commit just before this wrote a chunk, and the pass may have refused one or dropped turns:
             # emit those now, not at the next assembly. ``finally`` so an ``on_overflow: error`` stop keeps them.

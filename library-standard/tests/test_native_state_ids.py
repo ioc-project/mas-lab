@@ -339,3 +339,19 @@ def test_the_aggregate_waits_for_the_members_when_the_group_end_comes_first() ->
         -1
     ]
     assert next_assembly["state_in"] == join["state_out"]
+
+
+def test_a_context_compaction_reaches_the_native_events() -> None:
+    record = {
+        "_source": "session",
+        "session_kind": "context_compaction",
+        "reason": "threshold",
+        "scope": "turn",
+        "rows_before": 12,
+        "rows_after": 5,
+        "summarized": True,
+    }
+    [event] = NativeObservabilityTransform().transform(record, ctx=_ctx())
+    assert event["kind"] == "context_compaction" and event["agent_id"] == "weather" and event["run_id"] == "run-1"
+    assert (event["reason"], event["scope"], event["rows_before"], event["rows_after"]) == ("threshold", "turn", 12, 5)
+    assert "_source" not in event and "session_kind" not in event

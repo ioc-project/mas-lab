@@ -435,12 +435,19 @@ def _sh_control(record: dict, ctx: TransformContext) -> list[dict]:
     ]
 
 
+def _sh_context_compaction(record: dict, ctx: TransformContext) -> list[dict]:
+    """A compaction of what the model sees (history, live turn, provider overflow), as the assembler reported it."""
+    fields = {k: v for k, v in record.items() if k not in ("_source", "session_kind")}
+    return [{**fields, "kind": "context_compaction", "agent_id": ctx.agent_id, "run_id": ctx.run_id}]
+
+
 _SESSION_KIND_HANDLERS: dict[str, _SessionHandler] = {
     "mas_call_start": _sh_mas_call_start,
     "mas_call_end": _sh_mas_call_end,
     "user_input": _sh_user_input,
     "agent_response": _sh_agent_response,
     "control": _sh_control,
+    "context_compaction": _sh_context_compaction,
 }
 
 
