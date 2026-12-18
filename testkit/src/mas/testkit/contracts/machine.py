@@ -2,8 +2,8 @@
 #  SPDX-License-Identifier: Apache-2.0
 """The machine conformance kit: the real code is checked against the table of its Mealy machine.
 
-A machine table (``mas.testkit.machines``) is the spec: states, inputs, guarded transitions, outputs, and what of the
-real object is visible. This kit drives the real object through every input sequence up to a depth (breadth first, a
+A machine spec (``mas/runtime/machines/specs``) is the table: states, inputs, guarded transitions, outputs, and what of
+the real object is visible. This kit drives the real object through every input sequence up to a depth (breadth first, a
 state reached again by another sequence is not extended again) and checks after each input that the real visible state
 and the real output are the table's, that an input the table forbids is refused and changes nothing, that the table is
 total and every input is fed, that the real object has no memory beyond its visible state, and that the graph the
@@ -35,7 +35,7 @@ from typing import Any
 from mas.testkit import machines
 from mas.testkit.contracts.base import Applies, make_registry, run_all
 from mas.testkit.machines import export
-from mas.testkit.machines.model import Machine, Move, State
+from mas.testkit.machines.model import Machine, Move, State, check_properties
 
 INVARIANTS, invariant = make_registry()
 
@@ -52,6 +52,7 @@ CHECKS = (
     "machines/__init__.py",
     "machines/model.py",
     "machines/export.py",
+    "machines/docs.py",
     "machines/activation.py",
     "machines/children.py",
     "machines/dp_scheduler.py",
@@ -506,9 +507,38 @@ def _table_matches_docs(s: MachineSubject) -> None:
     "paused, no queued message is lost or taken twice, no call is left behind.",
 )
 def _global_properties(s: MachineSubject) -> None:
-    from mas.testkit.machines import global_properties
+    bad = check_properties(s.machine)
+    assert not bad, _first(bad)
 
-    bad = global_properties.problems(s.machine)
+
+@invariant(
+    "MC-16",
+    "Every step the real object takes from its table is observed: an input with no event is a step nobody can see.",
+)
+def _observed(s: MachineSubject) -> None:
+    from mas.runtime.machines import spec as engine
+
+    name = s.machine.name
+    seen: list[str] = []
+
+    def take(machine: Any, inp: str, _before: tuple, _after: tuple, _out: Any, _accepted: bool) -> None:
+        if machine.name == name:
+            seen.append(inp)
+
+    bad = []
+    for node in list(s.explored().nodes.values())[:30]:
+        old = engine.set_observer(take)
+        driver = s.make()
+        try:
+            for inp in node.path:
+                seen.clear()
+                driver.apply(inp)
+                if not seen:
+                    bad.append(f"{inp} after {list(node.path[: node.path.index(inp)])} took a step with no event")
+                    break
+        finally:
+            engine.set_observer(old)
+            driver.close()
     assert not bad, _first(bad)
 
 
@@ -521,6 +551,8 @@ def declared(subject: MachineSubject) -> set[str]:
     try:
         if callable(getattr(type(driver), "timed", None)):
             out.add("timed")
+        if getattr(type(driver), "native", False):
+            out.add("native")  # the real object runs its table through the engine, so every step has an event
     finally:
         driver.close()
     return out

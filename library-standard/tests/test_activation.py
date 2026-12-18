@@ -269,3 +269,17 @@ def test_random_event_sequences_keep_the_invariants() -> None:
             assert slot.open == opened - answered and answered <= opened
             assert (slot.state == IDLE) == (slot.turns == 0 and slot.open == 0)
             assert (output == DRAIN) <= (slot.state == IDLE)
+
+
+def test_a_slot_can_be_read_saved_and_put_back() -> None:
+    slot = Activation()
+    slot.on("start")
+    slot.on("delegate")
+    assert (slot.turns, slot.open, slot.state) == (1, 1, WAITING)
+    saved = slot.encode()
+    other = Activation()
+    other.restore(saved)
+    assert (other.turns, other.open) == (1, 1)
+    third = Activation()
+    third.slot = slot.slot
+    assert third.encode() == saved

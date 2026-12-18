@@ -1,0 +1,79 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# A parallel batch of tool calls with one held for a human: what runs, what waits, what a pause and an answer do.
+#
+# The model asked for three tools in one reply: ``a`` before the held call, ``h`` the held one, ``c`` after it.
+# Governance lets ``a`` go at once, holds ``h`` for a human and queues ``c`` behind it (it is judged only when the
+# calls before it are over). The state is the stage of each call and the lifecycle. A call is ``inflight`` (sent, no
+# return yet), ``held`` (waiting for a human), ``queued`` (not judged yet), ``done`` (its result, or the error row a
+# pause answers it with, is in the ledger) or ``gone`` (the turn ended without it). A human's answer given while paused
+# is kept in the hold (``allowed``, ``skipped``, ``blocked``) and acted on at the resume; the stricter answer wins.
+# When every call is done the kernel asks the model (``turn`` is ``model``); a block ends the turn (``idle``).
+schema: machine/v1
+name: dp_batch
+doc: "A parallel batch of tool calls with one held for a human: what runs, what waits, what a pause and an answer do."
+needs: []
+external:
+  "the tools": [a_result, h_result, c_result]
+  "a human": [allow, skip, block]
+  "the lifecycle": [pause, resume, abort]
+brought_by: [design_pattern]
+vars:
+  a: {domain: ["inflight", "done", "gone"], init: "inflight"}
+  h: {domain: ["held", "allowed", "skipped", "blocked", "inflight", "done", "gone"], init: "held"}
+  c: {domain: ["queued", "inflight", "done", "gone"], init: "queued"}
+  ctrl: {domain: ["running", "paused", "stopped"], init: "running"}
+  turn: {domain: ["open", "model", "idle"], init: "open"}
+derived:
+  rank: "0 if h != 'held' and h != 'allowed' and h != 'skipped' and h != 'blocked' else 1 if h == 'held' else 2 if h == 'allowed' else 3 if h == 'skipped' else 4"
+observe: ["a", "h", "c", "ctrl", "turn"]
+inputs:
+  a_result: {where: "a == 'inflight'", doc: "the call before the held one returns", spec: ["kernel-invariants#14", "kernel-invariants#23"]}
+  h_result: {where: "h == 'inflight'", doc: "the held call, once let go, returns", spec: ["kernel-invariants#14", "kernel-invariants#23"]}
+  c_result: {where: "c == 'inflight'", doc: "the call after the held one returns", spec: ["kernel-invariants#14", "kernel-invariants#23"]}
+  allow: {where: "h == 'held' or h == 'allowed' or h == 'skipped' or h == 'blocked'", doc: "a human lets the held call go", spec: ["kernel-invariants#14", "kernel-invariants#5", "kernel-invariants#36"]}
+  skip: {where: "h == 'held' or h == 'allowed' or h == 'skipped' or h == 'blocked'", doc: "a human skips the held call", spec: ["kernel-invariants#14", "kernel-invariants#5", "kernel-invariants#36"]}
+  block: {where: "h == 'held' or h == 'allowed' or h == 'skipped' or h == 'blocked'", doc: "a human blocks the held call", spec: ["kernel-invariants#14", "kernel-invariants#5", "kernel-invariants#36"]}
+  pause: {doc: "the lifecycle pauses the turn", spec: ["kernel-invariants#4", "kernel-invariants#14", "kernel-invariants#23", "kernel-invariants#27"]}
+  resume: {doc: "the lifecycle resumes it", spec: ["kernel-invariants#5", "kernel-invariants#23"]}
+  abort: {doc: "the lifecycle aborts it", spec: ["kernel-invariants#4", "kernel-invariants#34"]}
+rules:
+  - {input: "a_result", guard: "ctrl == 'running' and turn == 'open' and a == 'inflight' and c == 'queued' and h != 'inflight' and h != 'held' and c != 'inflight' and c != 'held'", set: {a: "'done'", c: "'inflight'"}, out: "'call_tool'"}
+  - {input: "a_result", guard: "ctrl == 'running' and turn == 'open' and a == 'inflight' and h == 'done' and c == 'done'", set: {a: "'done'", turn: "'model'"}, out: "'call_llm'"}
+  - {input: "a_result", guard: "ctrl == 'running' and turn == 'open' and a == 'inflight' and not (c == 'queued' and h != 'inflight' and h != 'held' and c != 'inflight' and c != 'held') and not (h == 'done' and c == 'done')", set: {a: "'done'"}, out: "'noop'"}
+  - {input: "a_result", guard: "not (ctrl == 'running' and turn == 'open' and a == 'inflight')", out: "'none'"}
+  - {input: "h_result", guard: "ctrl == 'running' and turn == 'open' and h == 'inflight' and c == 'queued' and a != 'inflight' and a != 'held' and c != 'inflight' and c != 'held'", set: {h: "'done'", c: "'inflight'"}, out: "'call_tool'"}
+  - {input: "h_result", guard: "ctrl == 'running' and turn == 'open' and h == 'inflight' and a == 'done' and c == 'done'", set: {h: "'done'", turn: "'model'"}, out: "'call_llm'"}
+  - {input: "h_result", guard: "ctrl == 'running' and turn == 'open' and h == 'inflight' and not (c == 'queued' and a != 'inflight' and a != 'held' and c != 'inflight' and c != 'held') and not (a == 'done' and c == 'done')", set: {h: "'done'"}, out: "'noop'"}
+  - {input: "h_result", guard: "not (ctrl == 'running' and turn == 'open' and h == 'inflight')", out: "'none'"}
+  - {input: "c_result", guard: "ctrl == 'running' and turn == 'open' and c == 'inflight' and c == 'queued' and a != 'inflight' and a != 'held' and h != 'inflight' and h != 'held'", set: {c: "'inflight'"}, out: "'call_tool'"}
+  - {input: "c_result", guard: "ctrl == 'running' and turn == 'open' and c == 'inflight' and a == 'done' and h == 'done'", set: {c: "'done'", turn: "'model'"}, out: "'call_llm'"}
+  - {input: "c_result", guard: "ctrl == 'running' and turn == 'open' and c == 'inflight' and not (c == 'queued' and a != 'inflight' and a != 'held' and h != 'inflight' and h != 'held') and not (a == 'done' and h == 'done')", set: {c: "'done'"}, out: "'noop'"}
+  - {input: "c_result", guard: "not (ctrl == 'running' and turn == 'open' and c == 'inflight')", out: "'none'"}
+  - {input: "allow", guard: "ctrl == 'running' and turn == 'open' and h == 'held'", set: {h: "'inflight'"}, out: "'call_tool'"}
+  - {input: "allow", guard: "ctrl == 'paused' and turn == 'open' and rank < 2", set: {h: "'allowed'"}, out: "'none'"}
+  - {input: "allow", guard: "not (ctrl == 'running' and turn == 'open' and h == 'held') and not (ctrl == 'paused' and turn == 'open' and rank < 2)", out: "'none'"}
+  - {input: "skip", guard: "ctrl == 'running' and turn == 'open' and h == 'held' and c == 'queued'", set: {h: "'done'", c: "'inflight'"}, out: "'call_tool'"}
+  - {input: "skip", guard: "ctrl == 'running' and turn == 'open' and h == 'held' and c != 'queued' and a == 'inflight'", set: {h: "'done'"}, out: "'noop'"}
+  - {input: "skip", guard: "ctrl == 'running' and turn == 'open' and h == 'held' and c != 'queued' and a != 'inflight'", set: {h: "'done'", turn: "'model'"}, out: "'call_llm'"}
+  - {input: "skip", guard: "ctrl == 'paused' and turn == 'open' and rank < 3", set: {h: "'skipped'"}, out: "'none'"}
+  - {input: "skip", guard: "not (ctrl == 'running' and turn == 'open' and h == 'held') and not (ctrl == 'paused' and turn == 'open' and rank < 3)", out: "'none'"}
+  - {input: "block", guard: "ctrl == 'running' and turn == 'open' and h == 'held'", set: {a: "'gone'", h: "'gone'", c: "'gone'", turn: "'idle'"}, out: "'answer'"}
+  - {input: "block", guard: "ctrl == 'paused' and turn == 'open' and rank < 4", set: {h: "'blocked'"}, out: "'none'"}
+  - {input: "block", guard: "not (ctrl == 'running' and turn == 'open' and h == 'held') and not (ctrl == 'paused' and turn == 'open' and rank < 4)", out: "'none'"}
+  - {input: "pause", guard: "ctrl == 'running' and turn != 'idle' and h == 'held'", set: {ctrl: "'paused'", a: "'done'"}, out: "'noop'"}
+  - {input: "pause", guard: "ctrl == 'running' and (turn == 'idle' or h != 'held')", set: {ctrl: "'paused'", a: "'gone'", h: "'gone'", c: "'gone'", turn: "'idle'"}, out: "'noop'"}
+  - {input: "pause", guard: "ctrl != 'running'", out: "'none'"}
+  - {input: "resume", guard: "ctrl == 'paused' and h == 'held'", set: {ctrl: "'running'"}, out: "'noop'"}
+  - {input: "resume", guard: "ctrl == 'paused' and h == 'allowed'", set: {ctrl: "'running'", h: "'inflight'"}, out: "'noop+call_tool'"}
+  - {input: "resume", guard: "ctrl == 'paused' and h == 'skipped'", set: {ctrl: "'running'", h: "'done'", c: "'inflight'"}, out: "'noop+call_tool'"}
+  - {input: "resume", guard: "ctrl == 'paused' and h == 'blocked'", set: {ctrl: "'running'", a: "'gone'", h: "'gone'", c: "'gone'", turn: "'idle'"}, out: "'noop+answer'"}
+  - {input: "resume", guard: "ctrl == 'paused' and h == 'gone'", set: {ctrl: "'running'"}, out: "'noop'"}
+  - {input: "resume", guard: "ctrl != 'paused'", out: "'none'"}
+  - {input: "abort", guard: "ctrl != 'stopped'", set: {ctrl: "'stopped'", a: "'gone'", h: "'gone'", c: "'gone'", turn: "'idle'"}, out: "'noop'"}
+  - {input: "abort", guard: "ctrl == 'stopped'", out: "'none'"}
+properties:
+  a_turn_can_end: {kind: "reaches", expr: "turn == 'idle'", doc: "from every state the turn can end"}
+  a_paused_machine_sends_nothing: {kind: "transition", expr: "out == 'none' or out == 'noop'", when: "ctrl == 'paused' and next_ctrl == 'paused'", doc: "a machine that is paused and stays paused sends nothing (an answer, a call, a message)"}
+  no_call_is_left_behind: {kind: "invariant", expr: "not (turn == 'idle' and (a != 'gone' or h != 'gone' or c != 'gone'))", doc: "when the turn is idle no call is left in flight or queued"}
+  no_call_survives_a_pause: {kind: "invariant", expr: "not (ctrl != 'running' and (a == 'inflight' or c == 'inflight'))", doc: "a call in flight never survives a pause or an abort"}

@@ -57,3 +57,19 @@ def test_a_reason_for_a_row_a_table_cites_is_reported() -> None:
 
 def test_every_reason_names_a_row_the_documents_have() -> None:
     assert set(spec.NOT_A_MACHINE_ROW) <= set(spec.rows())
+
+
+def test_the_tables_of_the_documents_are_written_from_the_specs() -> None:
+    from mas.testkit.machines import docs
+
+    assert docs.problems() == []
+
+
+def test_a_table_edited_by_hand_in_a_document_is_found(tmp_path) -> None:
+    from mas.testkit.machines import docs
+
+    for name in docs.FILES:
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text((spec.docs_dir() / name).read_text(encoding="utf-8").replace("`turns + 1`", "`turns + 2`"))
+    assert any("differs from its spec" in p for p in docs.problems(tmp_path))

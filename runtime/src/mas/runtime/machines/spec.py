@@ -1,0 +1,874 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+"""A Mealy machine as a spec that runs: the table is the code.
+
+A machine has **variables** (its state is one value for each), **inputs** and **rules**. A rule says: for this input,
+when the guard holds, the next value of each variable it sets, the output, and whether the input is *accepted* (a
+refused input leaves the state alone and says so). An **observation** names the variables the real object lets us see.
+
+The spec is a YAML file (``docs/schemas/runtime/machine.schema.yaml``, schema ``machine/v1``) read by :func:`load`.
+When a machine is built, each guard, update and output is compiled once into a ready-made closure. Nothing is
+generated as Python text and nothing is ``exec``-ed. A step is then a dictionary lookup by input name, the guard
+checks, and a new state tuple:
+
+>>> from mas.runtime.machines.spec import load
+>>> slot = load("activation")
+>>> state, out = step(slot, slot.initial(), "start")
+>>> (state, out)
+((1, 0), 'begin')
+
+Guards, updates and outputs are small expressions (a safe subset of Python syntax: names, numbers, strings, ``and`` /
+``or`` / ``not``, comparisons, ``in`` a tuple of constants, ``+`` ``-``, ``a if c else b``).
+
+The state is a plain tuple, one value per variable in the order they are declared. The host owns it (under its own
+lock); the spec is immutable and shared, so one spec serves any number of hosts. A variable declared ``nat`` is a
+whole number >= 0 with no upper bound. A bound is used only when a checker walks the graph of states (:meth:`bounded`).
+
+The ids, ledger rows and rollback of the real object stay in the host. The spec decides the control state and the
+output symbols only.
+
+This module imports nothing of the testkit.
+"""
+
+from __future__ import annotations
+
+import ast
+import math
+import operator
+from collections import deque
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any
+
+State = tuple[Any, ...]
+NAT = None  # the domain of a ``nat`` variable: a whole number >= 0, no upper bound
+UNBOUNDED = math.inf  # the value of a parameter nobody limits
+
+Fn = Callable[[State, tuple], Any]
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# expressions
+# ---------------------------------------------------------------------------------------------------------------------
+
+_CMP = {
+    ast.Eq: operator.eq,
+    ast.NotEq: operator.ne,
+    ast.Lt: operator.lt,
+    ast.LtE: operator.le,
+    ast.Gt: operator.gt,
+    ast.GtE: operator.ge,
+}
+_BIN = {ast.Add: operator.add, ast.Sub: operator.sub}
+_ALLOWED = (
+    ast.BoolOp,
+    ast.And,
+    ast.Or,
+    ast.UnaryOp,
+    ast.Not,
+    ast.USub,
+    ast.BinOp,
+    ast.Add,
+    ast.Sub,
+    ast.Compare,
+    ast.Eq,
+    ast.NotEq,
+    ast.Lt,
+    ast.LtE,
+    ast.Gt,
+    ast.GtE,
+    ast.In,
+    ast.NotIn,
+    ast.Tuple,
+    ast.Name,
+    ast.Load,
+    ast.Constant,
+    ast.IfExp,
+)
+_MISSING = object()
+
+
+def parse(expr: str) -> ast.expr:
+    """The syntax tree of an expression, refused when it uses anything outside the subset."""
+    tree = ast.parse(str(expr).strip(), mode="eval").body
+    for node in ast.walk(tree):
+        if not isinstance(node, _ALLOWED):
+            raise ValueError(f"{expr!r}: {type(node).__name__} is not allowed in a machine expression")
+        if isinstance(node, ast.Tuple) and not all(isinstance(e, ast.Constant) for e in node.elts):
+            raise ValueError(f"{expr!r}: a tuple holds constants only")
+    return tree
+
+
+def names_in(expr: str) -> set[str]:
+    return {n.id for n in ast.walk(parse(expr)) if isinstance(n, ast.Name)}
+
+
+@dataclass(frozen=True)
+class Scope:
+    """Where the names of an expression are found: a slot of the state, a derived value, a parameter, a constant."""
+
+    index: Mapping[str, int]
+    derived: Mapping[str, str] = field(default_factory=dict)
+    params: Mapping[str, int] = field(default_factory=dict)
+    constants: Mapping[str, Any] = field(default_factory=dict)
+
+    def known(self) -> set[str]:
+        return set(self.index) | set(self.derived) | set(self.params) | set(self.constants)
+
+
+def _const(fn: Fn) -> Any:
+    return getattr(fn, "const", _MISSING)
+
+
+def _constant(value: Any) -> Fn:
+    def fn(s: State, p: tuple) -> Any:
+        return value
+
+    fn.const = value  # type: ignore[attr-defined]
+    return fn
+
+
+def compile_expr(expr: str, scope: Scope, _cache: dict[str, Fn] | None = None) -> Fn:
+    """The closure ``f(state, params)`` of an expression; built once, then only called."""
+    return _build(parse(expr), scope, {} if _cache is None else _cache)
+
+
+def _build(node: ast.expr, sc: Scope, cache: dict[str, Fn]) -> Fn:
+    if isinstance(node, ast.Constant):
+        return _constant(node.value)
+    if isinstance(node, ast.Tuple):
+        return _constant(tuple(e.value for e in node.elts))  # type: ignore[attr-defined]
+    if isinstance(node, ast.Name):
+        name = node.id
+        if name in sc.index:
+            i = sc.index[name]
+            return lambda s, p: s[i]
+        if name in sc.derived:
+            if name not in cache:
+                cache[name] = _build(parse(sc.derived[name]), Scope(sc.index, {}, sc.params, sc.constants), cache)
+            return cache[name]
+        if name in sc.params:
+            j = sc.params[name]
+            return lambda s, p: p[j]
+        if name in sc.constants:
+            return _constant(sc.constants[name])
+        raise ValueError(f"{name!r} is neither a variable, a derived value nor a parameter")
+    if isinstance(node, ast.BoolOp):
+        parts = [_build(v, sc, cache) for v in node.values]
+        if isinstance(node.op, ast.And):
+            if len(parts) == 2:
+                a, b = parts
+                return lambda s, p: bool(a(s, p) and b(s, p))
+            return lambda s, p: all(f(s, p) for f in parts)
+        if len(parts) == 2:
+            a, b = parts
+            return lambda s, p: bool(a(s, p) or b(s, p))
+        return lambda s, p: any(f(s, p) for f in parts)
+    if isinstance(node, ast.UnaryOp):
+        inner = _build(node.operand, sc, cache)
+        if isinstance(node.op, ast.Not):
+            return lambda s, p: not inner(s, p)
+        return lambda s, p: -inner(s, p)
+    if isinstance(node, ast.BinOp):
+        left, right = _build(node.left, sc, cache), _build(node.right, sc, cache)
+        add = isinstance(node.op, ast.Add)
+        rc = _const(right)
+        if rc is not _MISSING:
+            if add:
+                return lambda s, p: left(s, p) + rc
+            return lambda s, p: left(s, p) - rc
+        fn2 = _BIN[type(node.op)]
+        return lambda s, p: fn2(left(s, p), right(s, p))
+    if isinstance(node, ast.Compare):
+        return _compare(node, sc, cache)
+    if isinstance(node, ast.IfExp):
+        test, a, b = _build(node.test, sc, cache), _build(node.body, sc, cache), _build(node.orelse, sc, cache)
+        return lambda s, p: a(s, p) if test(s, p) else b(s, p)
+    raise ValueError(f"cannot compile {type(node).__name__}")
+
+
+def _compare(node: ast.Compare, sc: Scope, cache: dict[str, Fn]) -> Fn:
+    operands = [_build(node.left, sc, cache), *(_build(c, sc, cache) for c in node.comparators)]
+    if len(node.ops) == 1:
+        op, (a, b) = node.ops[0], operands
+        bc = _const(b)
+        if isinstance(op, ast.In | ast.NotIn):
+            inside = isinstance(op, ast.In)
+            return lambda s, p: (a(s, p) in bc) is inside
+        cmp = _CMP[type(op)]
+        # the common shapes, a variable against a constant, skip one call
+        if isinstance(node.left, ast.Name) and node.left.id in sc.index and bc is not _MISSING:
+            i = sc.index[node.left.id]
+            if isinstance(op, ast.Eq):
+                return lambda s, p: s[i] == bc
+            if isinstance(op, ast.NotEq):
+                return lambda s, p: s[i] != bc
+            return lambda s, p: cmp(s[i], bc)
+        return lambda s, p: cmp(a(s, p), b(s, p))
+    ops = [(type(o), f) for o, f in zip(node.ops, operands[1:], strict=True)]
+    first = operands[0]
+
+    def chain(s: State, p: tuple) -> bool:
+        left = first(s, p)
+        for kind, f in ops:
+            right = f(s, p)
+            if not _CMP[kind](left, right):
+                return False
+            left = right
+        return True
+
+    return chain
+
+
+def evaluate(expr: str, env: Mapping[str, Any]) -> Any:
+    """An expression read once against a mapping of names (for tools; a machine compiles its own)."""
+    names = tuple(env)
+    scope = Scope({n: i for i, n in enumerate(names)})
+    return compile_expr(expr, scope)(tuple(env[n] for n in names), ())
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# the data of a machine
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Var:
+    """A state variable: its name, the values it takes and the one it starts at.
+
+    ``domain`` is a tuple of values, or ``None`` for a ``nat``: a whole number >= 0, with no upper bound.
+    """
+
+    name: str
+    domain: tuple[Any, ...] | None
+    init: Any
+
+    def holds(self, value: Any) -> bool:
+        if self.domain is None:
+            return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+        return value in self.domain
+
+
+@dataclass(frozen=True)
+class Input:
+    """An input the machine takes.
+
+    ``event``: the name the real system gives it (a kernel event class), when several inputs are one kind of event.
+    ``where``: the states a checker feeds it in (an expression; ``bound`` is the checker's bound); elsewhere it is
+    *out of scope*, not forbidden. It plays no part in a step.
+    ``driven``: false when the spec has the input but the kit has no way to feed it to the real object yet.
+    ``spec``: the rows of the written spec this input implements (``kernel-invariants#4``).
+    """
+
+    name: str
+    event: str = ""
+    where: str = "True"
+    driven: bool = True
+    doc: str = ""
+    spec: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Rule:
+    """One transition: for ``input`` where ``guard`` holds, set the variables in ``set`` and say ``out``.
+
+    ``accepted`` false is a refusal: the real object must say so and leave its state as it was.
+    ``via`` is the values of the first variable crossed inside the step, between the before and after values.
+    """
+
+    input: str
+    guard: str = "True"
+    set: Mapping[str, str] = field(default_factory=dict)
+    out: str = "''"
+    accepted: bool = True
+    via: tuple[str, ...] = ()
+    spec: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Property:
+    """A property of the whole machine, checked on its graph of states.
+
+    ``kind`` is one of:
+
+    * ``reaches``: from every reachable state a state where ``expr`` holds is reachable (a turn can end);
+    * ``invariant``: ``expr`` holds in every reachable state;
+    * ``transition``: ``expr`` holds on every accepted step where ``when`` holds. Besides the variables, ``expr`` and
+      ``when`` see ``next_<variable>`` (the value after the step), ``input`` and ``out``.
+    """
+
+    name: str
+    kind: str
+    expr: str
+    when: str = "True"
+    doc: str = ""
+    spec: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Move:
+    """What the spec says one input does in one state."""
+
+    state: State
+    out: str
+    accepted: bool
+    via: tuple[str, ...]
+
+
+@dataclass
+class Graph:
+    """The reachable states of a machine and the edges between them (``edges`` index ``states``)."""
+
+    states: list[State]
+    dist: list[int]
+    edges: list[tuple[int, str, int, str, bool]]  # (from, input, to, output, accepted)
+
+
+class OutsideDomain(ValueError):
+    """A rule sets a variable to a value outside its domain (a counter below zero, a word the variable never takes)."""
+
+
+class Refusal(Exception):
+    """An input no rule of the spec takes in this state (the spec is not total there)."""
+
+
+def _plan_rule(rule: Rule, names: dict[str, int], scope: Scope, cache: dict[str, Fn]) -> tuple:
+    guard = compile_expr(rule.guard, scope, cache)
+    gc = _const(guard)
+    updates = tuple((names[v], compile_expr(e, scope, cache)) for v, e in rule.set.items())
+    out = compile_expr(rule.out, scope, cache)
+    return (None if gc is True else guard, _update(updates) if rule.accepted else None, out, rule.accepted, rule)
+
+
+def _update(updates: tuple[tuple[int, Fn], ...]) -> Fn | None:
+    """One closure that gives the next state tuple (every value is read from the state before the step)."""
+    if not updates:
+        return None
+    if len(updates) == 1:
+        ((i, f),) = updates
+        j = i + 1
+        return lambda s, p: (*s[:i], f(s, p), *s[j:])
+
+    def many(s: State, p: tuple) -> State:
+        nxt = list(s)
+        for i, f in updates:
+            nxt[i] = f(s, p)
+        return tuple(nxt)
+
+    return many
+
+
+@dataclass(frozen=True)
+class Machine:
+    """A Mealy machine: variables, inputs, rules, and which of the variables the real object shows."""
+
+    name: str
+    doc: str
+    vars: tuple[Var, ...]
+    inputs: tuple[Input, ...]
+    rules: tuple[Rule, ...]
+    observe: tuple[str, ...]
+    derived: tuple[tuple[str, str], ...] = ()  # (name, expression): a value read from the variables, also observable
+    params: tuple[str, ...] = ()  # numbers the host gives a step (a limit); in a bounded walk each is the bound
+    properties: tuple[Property, ...] = ()
+    check_bound: int = 2  # the bound a checker walks a ``nat`` machine with when nobody says another
+    bound: int | None = None  # set by :meth:`bounded`
+    schema: str = "machine/v1"
+    needs: tuple[str, ...] | None = None  # the machines it uses (its layer is derived); ``None``: not stated, refused
+    # Who feeds the inputs no link drives: ``(who, (input, ...))``; ``who`` names a plugin API or a host-only source.
+    external: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    # Wires this machine takes part in: ``("machine.output", "machine.input")``, one end being this machine and the
+    # other a machine it needs or that needs it; written in the file of the machine that needs the other.
+    links: tuple[tuple[str, str], ...] = ()
+    brought_by: tuple[str, ...] = ()  # the plugin kinds whose wiring brings this machine into a coupling
+    _plan: dict[str, tuple] = field(init=False, repr=False, compare=False, default_factory=dict)
+    _scope: Scope = field(init=False, repr=False, compare=False, default=None)  # type: ignore[assignment]
+    _defaults: tuple = field(init=False, repr=False, compare=False, default=())
+    _where: dict[str, Fn] = field(init=False, repr=False, compare=False, default_factory=dict)
+    _derived_fns: tuple = field(init=False, repr=False, compare=False, default=())
+
+    def __post_init__(self) -> None:
+        names = {v.name: i for i, v in enumerate(self.vars)}
+        if len(names) != len(self.vars):
+            raise ValueError(f"{self.name}: a variable is declared twice")
+        consts: dict[str, Any] = {"bound": self.bound} if self.bound is not None else {}
+        scope = Scope(names, dict(self.derived), {p: i for i, p in enumerate(self.params)}, consts)
+        cache: dict[str, Fn] = {}
+        plan: dict[str, list[tuple]] = {i.name: [] for i in self.inputs}
+        for r in self.rules:
+            if r.input not in plan:
+                raise ValueError(f"{self.name}: a rule is for the input {r.input}, which is not declared")
+            for v in r.set:
+                if v not in names:
+                    raise ValueError(f"{self.name}: {r.input} sets {v}, which is not a variable")
+            plan[r.input].append(_plan_rule(r, names, scope, cache))
+        known = scope.known() | {"bound"}
+        for n in self.observe:
+            if n not in known:
+                raise ValueError(f"{self.name}: observe: {n} is neither a variable nor a derived value")
+        where = {}
+        for i in self.inputs:
+            if self.bound is None and "bound" in names_in(i.where):
+                where[i.name] = _needs_bound(self.name, i.name)
+            else:
+                where[i.name] = compile_expr(i.where, scope, cache)
+        defaults = tuple(self.bound if self.bound is not None else UNBOUNDED for _ in self.params)
+        derived_fns = tuple((n, compile_expr(n, scope, cache)) for n, _ in self.derived)
+        object.__setattr__(self, "_plan", {k: tuple(v) for k, v in plan.items()})
+        object.__setattr__(self, "_scope", scope)
+        object.__setattr__(self, "_defaults", defaults)
+        object.__setattr__(self, "_where", where)
+        object.__setattr__(self, "_derived_fns", derived_fns)
+
+    # ---- states ----
+    @property
+    def names(self) -> tuple[str, ...]:
+        return tuple(v.name for v in self.vars)
+
+    def initial(self) -> State:
+        return tuple(v.init for v in self.vars)
+
+    def env(self, state: State) -> dict[str, Any]:
+        env = dict(zip(self.names, state, strict=True))
+        for name, fn in self._derived_fns:
+            env[name] = fn(state, self._defaults)
+        return env
+
+    def observed(self, state: State) -> dict[str, Any]:
+        env = self.env(state)
+        return {name: env[name] for name in self.observe}
+
+    def input(self, name: str) -> Input:
+        return next(i for i in self.inputs if i.name == name)
+
+    def cites(self, rule: Rule) -> tuple[str, ...]:
+        """The spec rows a rule answers to: its own, else its input's."""
+        return rule.spec or self.input(rule.input).spec
+
+    # ---- checkpoints, from the variables ----
+    def encode(self, state: State) -> dict[str, Any]:
+        """The state as a plain mapping (variable name -> value), for a checkpoint."""
+        return dict(zip(self.names, state, strict=True))
+
+    def decode(self, data: Mapping[str, Any]) -> State:
+        """The state of a checkpoint; refused when a variable is missing, unknown or outside its domain."""
+        extra = set(data) - set(self.names)
+        if extra:
+            raise ValueError(f"{self.name}: a checkpoint has {sorted(extra)}, which are not variables")
+        out = []
+        for v in self.vars:
+            if v.name not in data:
+                raise ValueError(f"{self.name}: a checkpoint lacks {v.name}")
+            if not v.holds(data[v.name]):
+                raise ValueError(f"{self.name}: {v.name} = {data[v.name]!r} is outside its domain")
+            out.append(data[v.name])
+        return tuple(out)
+
+    # ---- the engine ----
+    def params_for(self, **values: Any) -> tuple:
+        """The parameter tuple of a step: ``None`` (or absent) means no limit."""
+        bad = set(values) - set(self.params)
+        if bad:
+            raise ValueError(f"{self.name}: no parameter {sorted(bad)}")
+        return tuple(UNBOUNDED if values.get(p) is None else values[p] for p in self.params)
+
+    def run(self, state: State, inp: str, params: tuple | None = None) -> tuple[State, str, bool]:
+        """One step: ``(next state, output, accepted)``. The first rule whose guard holds is taken.
+
+        This is the fast path; :meth:`problems` has already checked that exactly one rule holds in every state
+        that can be reached, so the first is the only one.
+        """
+        p = self._defaults if params is None else params
+        for guard, update, out, accepted, _rule in self._plan[inp]:
+            if guard is None or guard(state, p):
+                nxt = state if update is None else update(state, p)
+                said = out(state, p)
+                if _observer is not None:  # one global read when nobody listens; nothing is built
+                    _observer(self, inp, state, nxt, said, accepted)
+                return nxt, said, accepted
+        raise Refusal(f"{self.name}: no rule for {inp} in {self.env(state)}")
+
+    def _take(self, state: State, inp: str) -> tuple[State, str, bool]:
+        """:meth:`run` without the observer: what the checker's walk uses (looking at a state is not taking a step)."""
+        for guard, update, out, accepted, _rule in self._plan[inp]:
+            if guard is None or guard(state, self._defaults):
+                return (
+                    (state if update is None else update(state, self._defaults)),
+                    out(state, self._defaults),
+                    accepted,
+                )
+        raise Refusal(f"{self.name}: no rule for {inp} in {self.env(state)}")
+
+    # ---- transitions, as a checker reads them ----
+    def in_scope(self, state: State, inp: str) -> bool:
+        return bool(self._where[inp](state, self._defaults))
+
+    def enabled(self, state: State, inp: str) -> list[Rule]:
+        p = self._defaults
+        return [rule for guard, _u, _o, _a, rule in self._plan[inp] if guard is None or guard(state, p)]
+
+    def step(self, state: State, inp: str) -> Move:
+        """The one move the spec gives for ``inp`` in ``state``; an error when there are none or several."""
+        rules = self.enabled(state, inp)
+        if len(rules) != 1:
+            raise ValueError(f"{self.name}: {len(rules)} rules for {inp} in {self.env(state)}")
+        nxt, out, accepted = self._take(state, inp)
+        return Move(nxt, str(out), accepted, rules[0].via)
+
+    def bounded(self, n: int | None = None) -> Machine:
+        """The same spec with every ``nat`` counter capped at ``n`` (default ``check_bound``), for a checker's walk.
+
+        A parameter (a limit) is the bound too. The real object has no such cap; it is the walk that does.
+        """
+        n = self.check_bound if n is None else n
+        vars_ = tuple(Var(v.name, tuple(range(n + 1)), v.init) if v.domain is None else v for v in self.vars)
+        return replace(self, vars=vars_, bound=n)
+
+    def all_states(self) -> list[State]:
+        out: list[State] = [()]
+        for v in self.vars:
+            if v.domain is None:
+                raise ValueError(f"{self.name}: {v.name} is a nat; bound the machine to list its states")
+            out = [s + (x,) for s in out for x in v.domain]
+        return out
+
+    def reachable(self, depth: int | None = None, *, driven_only: bool = False) -> Graph:
+        """The states reachable from the initial one in at most ``depth`` steps, and the edges between them."""
+        if any(v.domain is None for v in self.vars):
+            raise ValueError(f"{self.name}: a nat has no end; walk {self.name}.bounded() instead")
+        states = [self.initial()]
+        index = {states[0]: 0}
+        dist = [0]
+        edges: list[tuple[int, str, int, str, bool]] = []
+        todo = deque([0])
+        inputs = [i.name for i in self.inputs if i.driven or not driven_only]
+        while todo:
+            at = todo.popleft()
+            if depth is not None and dist[at] >= depth:
+                continue
+            for inp in inputs:
+                if not self.in_scope(states[at], inp):
+                    continue
+                move = self.step(states[at], inp)
+                for var, value in zip(self.vars, move.state, strict=True):
+                    if not var.holds(value):
+                        raise OutsideDomain(
+                            f"{inp} in {self.env(states[at])}: {var.name} becomes {value!r}, outside its domain"
+                        )
+                if move.state not in index:
+                    index[move.state] = len(states)
+                    states.append(move.state)
+                    dist.append(dist[at] + 1)
+                    todo.append(index[move.state])
+                edges.append((at, inp, index[move.state], move.out, move.accepted))
+        return Graph(states, dist, edges)
+
+    # ---- the spec itself ----
+    def problems(self) -> list[str]:
+        """What is wrong with the spec, whatever the code: empty when it is well formed, total and deterministic."""
+        out: list[str] = []
+        if self.needs is None:
+            out.append("needs is not stated: write the machines it uses, or `needs: []` when it uses none")
+        out += self._wiring_problems()
+        known = self._scope.known() | {"True", "False"}
+        for v in self.vars:
+            if v.domain is not None and v.init not in v.domain:
+                out.append(f"{v.name}: initial value {v.init!r} is not in its domain")
+            if v.domain is None and not v.holds(v.init):
+                out.append(f"{v.name}: a nat starts at a whole number >= 0, not {v.init!r}")
+        for r in self.rules:
+            try:
+                for expr in (r.guard, r.out, *r.set.values()):
+                    for n in names_in(expr) - known:
+                        out.append(f"{r.input}: {n} in {expr!r} is not a variable")
+            except (SyntaxError, ValueError) as exc:
+                out.append(f"{r.input}: {exc}")
+        for prop in self.properties:
+            out += _property_shape(self, prop)
+        if out:
+            return out
+        walk = self.bounded() if any(v.domain is None for v in self.vars) else self
+        try:  # a state no run reaches is not asked for a rule; the walk stops at the first state that lacks one
+            walk.reachable()
+        except OutsideDomain as exc:
+            return [str(exc)]
+        except (ValueError, KeyError, Refusal) as exc:
+            return [f"{exc}: there must be exactly one rule for an input in every state it is fed in"]
+        return out[:20]
+
+    def _wiring_problems(self) -> list[str]:
+        """What is wrong with the wiring the file states: an input of another machine, a link that does not touch
+        this machine, a link to a machine it has no relation to, an input fed by two sources."""
+        out: list[str] = []
+        names = {i.name for i in self.inputs}
+        seen: dict[str, str] = {}
+        for who, inputs in self.external:
+            for n in inputs:
+                if n not in names:
+                    out.append(f"external {who}: {n} is not an input")
+                elif n in seen:
+                    out.append(f"{n}: fed by two sources ({seen[n]}, {who})")
+                seen[n] = who
+        for src, dst in self.links:
+            ends = [src.partition(".")[0], dst.partition(".")[0]]
+            if "." not in src or "." not in dst:
+                out.append(f"link {src} -> {dst}: write machine.output and machine.input")
+            elif self.name not in ends:
+                out.append(f"link {src} -> {dst}: a link is written in the file of one of its two machines")
+            elif ends[0] == ends[1]:
+                out.append(f"link {src} -> {dst}: a machine is not linked to itself")
+            else:
+                other = ends[1] if ends[0] == self.name else ends[0]
+                if self.needs is not None and other not in self.needs:
+                    out.append(
+                        f"link {src} -> {dst}: {self.name} does not need {other}; "
+                        "write the link in the file of the machine that does"
+                    )
+            if dst.partition(".")[0] == self.name and dst.partition(".")[2] not in names:
+                out.append(f"link {src} -> {dst}: {self.name} has no input {dst.partition('.')[2]!r}")
+        return out
+
+    def check(self) -> Machine:
+        """This machine when it has no problem; an error naming them when it has (what a loader calls)."""
+        bad = self.problems()
+        if bad:
+            raise ValueError(f"machine {self.name} breaks a rule: " + "; ".join(bad[:5]))
+        return self
+
+
+def _needs_bound(machine: str, inp: str) -> Fn:
+    def fn(s: State, p: tuple) -> Any:
+        raise ValueError(f"{machine}: the scope of {inp} needs a bound; walk {machine}.bounded()")
+
+    return fn
+
+
+def step(machine: Machine, state: State, inp: str, **params: Any) -> tuple[State, str]:
+    """The pure function of the engine: ``(spec, state, input) -> (state, output)``.
+
+    A refused input gives the state back as it was, and the output the spec says (often ``refuse``).
+    """
+    nxt, out, _ = machine.run(state, inp, machine.params_for(**params) if params else None)
+    return nxt, out
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# properties of the whole machine
+# ---------------------------------------------------------------------------------------------------------------------
+
+PROPERTY_KINDS = ("reaches", "invariant", "transition")
+
+
+def _property_scope(m: Machine) -> Scope:
+    n = len(m.vars)
+    index = {v.name: i for i, v in enumerate(m.vars)}
+    index.update({f"next_{v.name}": n + i for i, v in enumerate(m.vars)})
+    index["input"], index["out"] = 2 * n, 2 * n + 1
+    return Scope(index, dict(m.derived))
+
+
+def _property_shape(m: Machine, prop: Property) -> list[str]:
+    if prop.kind not in PROPERTY_KINDS:
+        return [f"property {prop.name}: kind {prop.kind!r} is not one of {', '.join(PROPERTY_KINDS)}"]
+    known = _property_scope(m).known() | {"True", "False"}
+    out = []
+    try:
+        for expr in (prop.expr, prop.when):
+            out += [f"property {prop.name}: {n} in {expr!r} is not a variable" for n in names_in(expr) - known]
+    except (SyntaxError, ValueError) as exc:
+        out.append(f"property {prop.name}: {exc}")
+    return out
+
+
+def check_properties(machine: Machine, depth: int | None = None) -> list[str]:
+    """Every property of the machine that its graph of states breaks, with a witness; empty when it keeps them all.
+
+    A ``nat`` machine is walked with its ``check_bound``; the properties say nothing about how big a counter is.
+    """
+    m = machine.bounded() if any(v.domain is None for v in machine.vars) else machine
+    graph = m.reachable(depth)
+    scope = _property_scope(m)
+    cache: dict[str, Fn] = {}
+    blank = (None,) * len(m.vars)
+    bad: list[str] = []
+    for prop in m.properties:
+        expr = compile_expr(prop.expr, scope, cache)
+        when = compile_expr(prop.when, scope, cache)
+        if prop.kind == "invariant":
+            for st in graph.states:
+                if not expr(st + blank + (None, None), ()):
+                    bad.append(f"{m.name}: {prop.name} fails in {m.env(st)}")
+                    break
+        elif prop.kind == "reaches":
+            back: dict[int, set[int]] = {}
+            for src, _, dst, _, ok in graph.edges:
+                if ok:
+                    back.setdefault(dst, set()).add(src)
+            good = {i for i, st in enumerate(graph.states) if expr(st + blank + (None, None), ())}
+            todo = list(good)
+            while todo:
+                for src in back.get(todo.pop(), ()):
+                    if src not in good:
+                        good.add(src)
+                        todo.append(src)
+            bad += [
+                f"{m.name}: {prop.name} fails from {m.env(graph.states[i])}"
+                for i in range(len(graph.states))
+                if i not in good
+            ][:3]
+        else:
+            for src, inp, dst, out, ok in graph.edges:
+                if not ok:
+                    continue
+                row = graph.states[src] + graph.states[dst] + (inp, out)
+                if when(row, ()) and not expr(row, ()):
+                    bad.append(f"{m.name}: {prop.name} fails on {inp} in {m.env(graph.states[src])} (says {out!r})")
+                    break
+    return bad
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# reading a spec
+# ---------------------------------------------------------------------------------------------------------------------
+
+_TOP = {
+    "schema",
+    "name",
+    "doc",
+    "needs",
+    "params",
+    "check_bound",
+    "vars",
+    "derived",
+    "observe",
+    "inputs",
+    "rules",
+    "properties",
+    "external",
+    "links",
+    "brought_by",
+}
+
+
+def _strs(value: Any) -> tuple[str, ...]:
+    if value in (None, ""):
+        return ()
+    return (str(value),) if isinstance(value, str) else tuple(str(v) for v in value)
+
+
+def from_dict(data: Mapping[str, Any]) -> Machine:
+    """A machine from the mapping a ``machine/v1`` file holds. The first error is named; nothing is guessed."""
+    if data.get("schema") != "machine/v1":
+        raise ValueError(f"schema must be 'machine/v1', not {data.get('schema')!r}")
+    extra = set(data) - _TOP
+    if extra:
+        raise ValueError(f"unknown keys {sorted(extra)}")
+    name = str(data.get("name", ""))
+    if not name:
+        raise ValueError("a machine has a name")
+    variables = []
+    for vname, body in dict(data.get("vars") or {}).items():
+        dom = body.get("domain")
+        domain = NAT if dom == "nat" else tuple(dom)
+        variables.append(Var(str(vname), domain, body["init"]))
+    inputs = []
+    for iname, body in dict(data.get("inputs") or {}).items():
+        body = body or {}
+        inputs.append(
+            Input(
+                str(iname),
+                str(body.get("event", "")),
+                str(body.get("where", "True")),
+                bool(body.get("driven", True)),
+                str(body.get("doc", "")),
+                _strs(body.get("spec")),
+            )
+        )
+    rules = tuple(
+        Rule(
+            str(r["input"]),
+            str(r.get("guard", "True")),
+            {str(k): str(v) for k, v in dict(r.get("set") or {}).items()},
+            str(r.get("out", "''")),
+            bool(r.get("accepted", True)),
+            _strs(r.get("via")),
+            _strs(r.get("spec")),
+        )
+        for r in data.get("rules") or ()
+    )
+    props = tuple(
+        Property(
+            str(pname),
+            str(b["kind"]),
+            str(b["expr"]),
+            str(b.get("when", "True")),
+            str(b.get("doc", "")),
+            _strs(b.get("spec")),
+        )
+        for pname, b in dict(data.get("properties") or {}).items()
+    )
+    return Machine(
+        name=name,
+        doc=str(data.get("doc", "")).strip(),
+        vars=tuple(variables),
+        inputs=tuple(inputs),
+        rules=rules,
+        observe=_strs(data.get("observe")),
+        derived=tuple((str(k), str(v)) for k, v in dict(data.get("derived") or {}).items()),
+        params=_strs(data.get("params")),
+        properties=props,
+        check_bound=int(data.get("check_bound", 2)),
+        needs=_strs(data["needs"]) if "needs" in data else None,
+        external=tuple((str(who), _strs(names)) for who, names in dict(data.get("external") or {}).items()),
+        links=tuple((str(link["from"]), str(link["to"])) for link in data.get("links") or ()),
+        brought_by=_strs(data.get("brought_by")),
+    )
+
+
+def loads(text: str) -> Machine:
+    from mas.runtime.spec.yaml_errors import safe_yaml_load
+
+    data = safe_yaml_load(text)
+    if not isinstance(data, dict):
+        raise ValueError("a machine file is a YAML mapping")
+    return from_dict(data)
+
+
+def load_file(path: str | Path) -> Machine:
+    """A machine from a ``machine.yaml`` (a plugin ships one), checked: a file that breaks a rule is refused."""
+    path = Path(path)
+    try:
+        return loads(path.read_text(encoding="utf-8")).check()
+    except (ValueError, KeyError, TypeError, SyntaxError) as exc:
+        raise ValueError(f"{path}: {exc}") from exc
+
+
+#: Called after every step taken by :meth:`Machine.run` with ``(machine, input, state before, state after, output,
+#: accepted)``; ``None`` (the default) costs one global read per step. ``mas.runtime.machines.trace`` installs it.
+_observer: Callable[[Any, str, tuple, tuple, Any, bool], None] | None = None
+
+
+def set_observer(fn: Callable[[Any, str, tuple, tuple, Any, bool], None] | None) -> Callable | None:
+    """Listen to every step of every machine (``None``: stop); returns the one that listened before."""
+    global _observer
+    old, _observer = _observer, fn
+    return old
+
+
+SPECS = Path(__file__).with_name("specs")
+NAMES = ("activation", "children", "dp_batch", "dp_batch_retry", "dp_scheduler", "host_flow", "timer_inbox", "wallet")
+_loaded: dict[str, Machine] = {}
+
+
+def load(name: str) -> Machine:
+    """The machine of MAS Lab called ``name`` (one object, shared: the spec is immutable)."""
+    if name not in _loaded:
+        if name not in NAMES:
+            raise KeyError(f"no machine {name!r}; there are {', '.join(NAMES)}")
+        _loaded[name] = load_file(SPECS / f"{name}.yaml")
+    return _loaded[name]
+
+
+def names_of(items: Sequence[Any]) -> list[str]:
+    return [getattr(i, "name", str(i)) for i in items]

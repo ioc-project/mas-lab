@@ -7,20 +7,20 @@ from __future__ import annotations
 from dataclasses import replace
 
 import pytest
+from mas.runtime.machines.spec import check_properties
 from mas.testkit import machines
-from mas.testkit.machines import global_properties as props
 from mas.testkit.machines.model import Rule
 
 
 @pytest.mark.parametrize("name", machines.NAMES)
 def test_every_table_keeps_its_global_properties(name: str) -> None:
-    assert props.problems(machines.get(name)) == []
+    assert check_properties(machines.get(name)) == []
 
 
 def _mutate(name: str, change) -> list[str]:
     table = machines.get(name)
     rules = tuple(change(r) for r in table.rules)
-    return props.problems(replace(table, rules=rules))
+    return check_properties(replace(table, rules=rules))
 
 
 def test_an_end_of_turn_that_leaves_a_message_behind_is_found() -> None:
@@ -29,7 +29,7 @@ def test_an_end_of_turn_that_leaves_a_message_behind_is_found() -> None:
             return replace(r, set={**r.set, "queued": "queued - 1"})
         return r
 
-    assert any("whole queue" in p or "drops" in p for p in _mutate("host_flow", change))
+    assert any("whole_queue" in p or "dropped" in p for p in _mutate("host_flow", change))
 
 
 def test_a_message_that_is_neither_a_turn_nor_queued_is_found() -> None:
@@ -38,7 +38,7 @@ def test_a_message_that_is_neither_a_turn_nor_queued_is_found() -> None:
             return replace(r, set={})
         return r
 
-    assert any("neither a turn nor queued" in p for p in _mutate("host_flow", change))
+    assert any("begins_a_turn_or_waits" in p for p in _mutate("host_flow", change))
 
 
 def test_a_paused_batch_that_answers_is_found() -> None:
@@ -47,7 +47,7 @@ def test_a_paused_batch_that_answers_is_found() -> None:
             return replace(r, out="'answer'")
         return r
 
-    assert any("while paused says 'answer'" in p for p in _mutate("dp_batch", change))
+    assert any("a_paused_machine_sends_nothing" in p and "'answer'" in p for p in _mutate("dp_batch", change))
 
 
 def test_a_call_that_survives_the_end_of_the_turn_is_found() -> None:
@@ -56,7 +56,7 @@ def test_a_call_that_survives_the_end_of_the_turn_is_found() -> None:
             return replace(r, set={k: v for k, v in r.set.items() if k != "c"})
         return r
 
-    assert props.problems(
+    assert check_properties(
         replace(machines.get("dp_batch"), rules=tuple(change(r) for r in machines.get("dp_batch").rules))
     )
 
@@ -68,4 +68,4 @@ def test_a_retried_call_that_is_dropped_or_sent_twice_is_found() -> None:
             table,
             vars=tuple(replace(v, domain=(0, 3, wrong), init=wrong) if v.name == "sent" else v for v in table.vars),
         )
-        assert any("dropped or sent twice" in p for p in props.problems(bad))
+        assert any("sent_once" in p for p in check_properties(bad))

@@ -47,6 +47,10 @@ class KernelConfig:
     # Off: only ``engine.timeout`` bounds a tool call. On (``engine.enforce_tool_timeouts``): the tool's own
     # ``timeout_seconds`` (manifest or ``get_timeout_seconds()``) bounds it too. Those were only advertised before.
     enforce_tool_timeouts: bool = False
+    # engine.machine_events: observe the steps of the machines (``True``: all, or their names); engine.verify_machines:
+    # put each kernel step to the spec of its design pattern. Both off by default; they only watch.
+    machine_events: bool | tuple[str, ...] = False
+    verify_machines: bool = False
     engine_queue_depth: int = DEFAULT_ENGINE_QUEUE_DEPTH
     max_auto_steps: int | None = DEFAULT_MAX_AUTO_STEPS
     policy_engine: GovernancePolicyEngine | None = field(default=None, compare=False)

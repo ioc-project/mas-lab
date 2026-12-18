@@ -34,9 +34,6 @@ DOCS = {
 #: Rows no table cites, with why: a property that is not about the order of events, or that waits for the table to
 #: grow. A row written here that a table later cites is reported, so the list cannot go stale.
 NOT_A_MACHINE_ROW: dict[str, str] = {
-    "kernel-invariants#1": (
-        "the chokepoint: every call is judged; checked by the design pattern and governance kits (DP-10, GV-*)"
-    ),
     "kernel-invariants#3": "an ingress retry targets its call: needs the ids of calls, not a phase; kernel test",
     "kernel-invariants#9": (
         "who writes the state: a code property, checked by test_kernel_invariants (no writer outside the kernel)"
@@ -49,12 +46,10 @@ NOT_A_MACHINE_ROW: dict[str, str] = {
     "kernel-invariants#15": "an egress RETRY is driven: governance retry, a bounded loop inside one step",
     "kernel-invariants#16": "intent hygiene: fields of an intent, not a phase",
     "kernel-invariants#17": "one interruptible task per session: the in-flight store",
-    "kernel-invariants#18": "a step is atomic: rollback of a step that raises (DP-18); the table has no failing step",
     "kernel-invariants#19": "a governance plugin keeps its contract: GV-* kit",
     "kernel-invariants#20": "the chain keeps a deny: governance chain, GV-* kit",
     "kernel-invariants#21": "a call keeps its id: ids are not in the table",
     "kernel-invariants#24": "a result is bound to its call: ids",
-    "kernel-invariants#25": "a failed pattern ends the turn: the table has no failing pattern (PLUGIN_ERROR)",
     "kernel-invariants#26": "a bare approval: names no request; ids",
     "kernel-invariants#28": "the driver and a pause do not race: a threading property of the driver",
     "kernel-invariants#29": "older checkpoints are migrated: serialisation",

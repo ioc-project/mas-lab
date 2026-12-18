@@ -32,8 +32,8 @@ States: **idle**, **active**, **waiting**.
 | active | queue it (`when_busy` decides, as today) | -> idle; recipient is activated; end the loop | -> waiting | n/a | -> idle; error call runs | n/a | -> idle; error call runs, no turn starts |
 | waiting | queue it; a call is declined (`when_waiting`, as today) | refuse (a delegated turn cannot end by a send) | allowed (fan-out), refused only when the optional `max_delegations` limit is reached | all open answers back -> active (or idle when no turn runs); else stay waiting; an answer when none is open is refused | -> idle; error call runs | n/a | n/a (delegations are bounded by the caller's turn) |
 
-The table is the one of `lib/comm/activation.py` (`step`, see "The machine as a Mealy machine" below); where the
-two differ, the code is right. A refused event changes nothing. Outputs (the Mealy side): start turn, queue message, end loop, refuse with a reason, run the `turn_end` call.
+The table is the spec of the activation machine (see "The machine as a Mealy machine" below); where the two differ, the
+spec is right. A refused event changes nothing. Outputs (the Mealy side): start turn, queue message, end loop, refuse with a reason, run the `turn_end` call.
 "Refuse" always returns the existing `[send] ...` text, so models read the same errors.
 A turn that stops for a human (HITL) is **active** with its loop parked: no new state.
 
@@ -230,16 +230,24 @@ The table is a literal dict of (state, event) -> (state, action). Cheap checks t
 
 ## The machine as a Mealy machine
 
-`activation.step(slot, event, limit) -> (slot, output)` is a pure, total function (`lib/comm/activation.py`). The slot is
-`(turns, open)`; the state (`idle`, `active`, `waiting`) is read from it. The outputs tell the host what to do:
+The machine is a spec, `mas/runtime/machines/specs/activation.yaml`, run as it is written by the engine of
+`mas.runtime.machines.spec`; `activation.step(slot, event, limit) -> (slot, output)` (`lib/comm/activation.py`) is a pure,
+total call of it. The slot is `(turns, open)`, two whole numbers with no upper bound; the state (`idle`, `active`,
+`waiting`) is read from it. The outputs tell the host what to do. The table is written from the spec:
 
-| Event | Allowed in | Next slot | Output |
-|---|---|---|---|
-| `start` | any | `turns + 1` | `begin` from idle, else `count` |
-| `finish` | a state with `turns > 0` | `turns - 1` | `drain` when the slot becomes idle, else `count` |
-| `delegate` | any, `open < limit` when a limit is set | `open + 1` | `wait` |
-| `answer` | `waiting` | `open - 1` | `resume` when none is left open, else `wait` |
-| any other | | unchanged | `refuse` |
+<!-- machine-table: activation -->
+The table of `activation`, written from `mas/runtime/machines/specs/activation.yaml` (do not edit it here: change the spec and run `python -m mas.testkit.machines.docs --write`).
+
+| Input | When | Next state | Output | Answers |
+|---|---|---|---|---|
+| `start` | always | `turns` = `turns + 1` | `'begin' if turns == 0 and open == 0 else 'count'` | `activation-state#start` |
+| `finish` | `turns > 0` | `turns` = `turns - 1` | `'drain' if turns == 1 and open == 0 else 'count'` | `activation-state#finish` |
+| `finish` | `turns == 0` | unchanged (refused) | `'refuse'` | `activation-state#finish` |
+| `delegate` | `open < limit` | `open` = `open + 1` | `'wait'` | `activation-state#delegate` |
+| `delegate` | `open >= limit` | unchanged (refused) | `'refuse'` | `activation-state#delegate` |
+| `answer` | `open > 0` | `open` = `open - 1` | `'resume' if open == 1 else 'wait'` | `activation-state#answer` |
+| `answer` | `open == 0` | unchanged (refused) | `'refuse'` | `activation-state#answer` |
+<!-- /machine-table -->
 
 A refusal changes nothing. The tests check totality, the outputs, and (over random event sequences) the invariants:
 counters never negative, answers never exceed delegations, idle exactly when nothing runs or waits. Writing them as a

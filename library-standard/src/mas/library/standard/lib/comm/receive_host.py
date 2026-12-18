@@ -69,6 +69,7 @@ from mas.runtime.boundary.receive_api import (
     split_fields,
 )
 from mas.runtime.boundary.turn_end import ERROR, NO_SEND, TurnContext, TurnEnd, bound_turn_passed
+from mas.runtime.machines import spec as _machines
 from mas.runtime.schema.transport import (
     INTERNAL,
     MESSAGE_COMPLETED,
@@ -104,6 +105,20 @@ def sender_waits(own_host: Any, agent_id: str, session: str, intent: str) -> Any
 
 EVENT_LIMIT = 4096
 REQUEST_LIMIT = 1024  # open requests, and finished turns, kept per inbox
+
+# The timers of an inbox are the machine ``timer_inbox``, run from its spec: one timer id is its ``a`` half (``arm_a``,
+# ``cancel_a``, ``fire_a``, ``stale_a``); the other half rests. The host holds what the spec does not: the due time and
+# the token of each armed timer, and the messages it puts.
+_TIMER = _machines.load("timer_inbox")
+_TIMER_OFF, _TIMER_ARMED = ("off", "off"), ("armed", "off")
+
+
+def _timer_step(armed: bool, event: str) -> tuple[bool, str]:
+    """One step of a timer: is it armed afterwards, and what the machine outputs."""
+    state, out = _machines.step(_TIMER, _TIMER_ARMED if armed else _TIMER_OFF, event)
+    return state[0] == "armed", out
+
+
 logger = logging.getLogger(__name__)
 
 # The event loop a call to ``aput`` came from: that call's turn is awaited there, not on another caller's loop.
@@ -774,7 +789,8 @@ class ReceiveHost(Stateful):
                 return False
             delay = max(0.0, float(seconds))
             token = object()
-            self._timers[key] = (self.clock() + delay, token)  # a timer already armed finds itself replaced
+            _timer_step(key in self._timers, "arm_a")  # armed, or replaced: either way the new due time and token win
+            self._timers[key] = (self.clock() + delay, token)
             loop = self._ensure_worker_loop()
 
         def due() -> None:
@@ -789,10 +805,12 @@ class ReceiveHost(Stateful):
         key = (str(agent_id), str(session), str(timer))
         with self._lock:
             armed = self._timers.get(key)
-            if armed is None or self._firing.get(key) is armed[1]:
-                return False
-            del self._timers[key]
-            return True
+            if armed is not None and self._firing.get(key) is armed[1]:
+                return False  # the message is being put: the cancel came too late
+            still, out = _timer_step(armed is not None, "cancel_a")
+            if not still and armed is not None:
+                del self._timers[key]
+            return out == "cancelled"
 
     def timers_of(self, agent_id: str, session: str) -> dict[str, float]:
         """The armed timers of ``agent_id`` in ``session``: id -> wall-clock due time."""
@@ -801,8 +819,13 @@ class ReceiveHost(Stateful):
 
     def _fire_timer(self, key: tuple[str, str, str], token: object) -> None:
         with self._lock:
-            if self._stop.is_set() or self._timers.get(key, (0.0, None))[1] is not token:
-                return  # replaced, cancelled, or the host is closing
+            current = self._timers.get(key)
+            if self._stop.is_set():
+                return  # the host is closing
+            live = current is not None and current[1] is token
+            _armed, out = _timer_step(live, "fire_a" if live else "stale_a")
+            if out != "message":
+                return  # replaced or cancelled: a notice nobody waits for
             self._firing[key] = token  # from here a cancel returns False: the message is delivered
         agent_id, session, timer = key
         env = Envelope(

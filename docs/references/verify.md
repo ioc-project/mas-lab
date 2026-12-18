@@ -152,7 +152,7 @@ properties a spec can be guaranteed (checked by an invariant) and gaps (named, w
 | `identity_scheme` | 57 (IS-01 to IS-57) | 10 | 0 | the identity an agent presents, verifies and delegates (wallet, verifier, evidence) |
 | `lifecycle_hook` | 8 (LH-01 to LH-08) | 7 | 0 | what mas-ctl calls when an exposure or a run opens or closes (a record, a route), built from a row o |
 | `llm_provider` | 15 (LP-01 to LP-15) | 11 | 0 | the model a turn asks, an answer to a conversation in the shape the engine reads |
-| `machine_conformance` | 14 (MC-01 to MC-15) | 13 | 0 | the Mealy machines of MAS Lab (the scheduler phases, a parallel batch, the activation slot, the timer inbox, the host flow) |
+| `machine_conformance` | 15 (MC-01 to MC-16) | 13 | 0 | the Mealy machines of MAS Lab (the scheduler phases, a parallel batch, the activation slot, the timer inbox, the host flow) |
 | `memory` | 16 (ME-01 to ME-16) | 13 | 0 | what an agent remembers between turns and sessions (episodic, semantic, procedural) |
 | `observability` | 15 (OB-01 to OB-15) | 13 | 0 | a sink that records what the run does, beside the kernel log |
 | `receive_api` | 14 (RC-01 to RC-14) | 10 | 0 | what happens to a message that reaches the agent (queue, start a turn, steer, forward) |
@@ -225,7 +225,7 @@ not read yet (a spec-level gap). Where a catalogue entry has a gap, `mas-ctl ver
 ## Machines as specs
 
 The state machines the kernel relies on (the design pattern scheduler's phases, the activation slot, the timer inbox) are
-written as tables in `mas.testkit.machines`: variables, inputs, guarded rules, what is visible. The kit `machine_conformance`
+written as specs in `mas/runtime/machines/specs/*.yaml` (schema `docs/schemas/runtime/machine.schema.yaml`): variables, inputs, guarded rules, what is visible, and the properties of the whole machine. The runtime runs a spec as it is written: each guard and update is compiled once into a closure, and a step is a lookup by input name, the guard checks and a new state tuple (`step(spec, state, input) -> (state, output)`); no Python is generated from a spec. A counter is a whole number with no upper bound; only the walk of the graph caps it. A coupling (`specs/couplings/*.yaml`) wires the output of one machine to the input of another. The kit `machine_conformance`
 drives the real code through every input sequence up to a depth (de-duplicated by visible state) and checks that the
 state and outputs equal the table's, that a forbidden input is refused and changes nothing, and that the real graph is
 the table's graph. The same table is exported (JSON or a graph), so an external tool reads what the code is checked against, not
@@ -234,7 +234,14 @@ something written apart from it:
 ```bash
 python -m mas.testkit.validate export-machine activation --format json   # also: dot
 python -m mas.testkit.validate check-graph graph.json --machine activation  # an external state graph against the table
+python -m mas.testkit.validate check-machine machine.yaml                    # a machine a plugin ships: well formed, total, keeps its properties
+python -m mas.testkit.machines.docs --write                                  # rewrite the tables of the design documents from the specs
+python -m mas.testkit.machines.bench                                         # the cost of a step and of a turn, engine against hand-written
 ```
+
+A plugin ships its machine as `<module>.machine.yaml` next to its module (or `machine.yaml` in a package). `mas-ctl verify` and `check-machine` refuse a machine that has no rule, or two, for an input in a state it is fed in, that leaves its variables' domains, or that breaks a property it declares. A flavour or a MAS composes machines by name in a coupling file; an entry ending in `.yaml` is read from beside the coupling.
+
+A machine file also says how the machine plugs in, so adding a machine edits no runtime file: `needs` (the machines it uses), `external` (who feeds each input no link drives: a plugin API, or a host-only source such as the clock; an input has one source), `links` (wires between this machine and one it needs, written in the file of the one that needs the other, so a lower machine never learns about a higher one) and `brought_by` (the plugin kinds whose wiring brings it). `mas-ctl verify` assembles the coupling of the agent from the machines of its wired plugins and checks it as it checks the library's own: ports exist, no input is left undriven or driven twice, every link joins two machines of which one needs the other, `needs` has no loop. Example: a journal plugin ships `journal.machine.yaml` with `needs: [dp_scheduler]`, a link `dp_scheduler.answer -> journal.result` and `brought_by: [journal_writer]`; nothing under `mas/runtime` names it. A plugin machine is not yet able to gate a machine below it (a call that waits for its journal line): a link carries an output to an input, it does not make a lower machine need a higher one.
 
 ## Every plugin, on every change
 

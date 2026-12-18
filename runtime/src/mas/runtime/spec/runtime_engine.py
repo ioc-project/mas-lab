@@ -44,6 +44,9 @@ def normalize_runtime_engine_spec(spec: dict[str, Any]) -> dict[str, Any]:
             out["tool_concurrency"] = engine["tool_concurrency"]
         if "sync_threads" in engine:
             out["sync_threads"] = engine["sync_threads"]
+        for key in ("machine_events", "verify_machines"):
+            if key in engine:
+                out[key] = engine[key]
     for key in ("stream", "parallel", "cache"):
         if key in spec:
             out[key] = spec[key]
@@ -75,6 +78,11 @@ def apply_runtime_engine_to_kernel(
         cfg = replace(cfg, tool_concurrency=None if raw is None else int(raw))
     if "sync_threads" in runtime_engine:
         cfg = replace(cfg, sync_threads=max(1, int(runtime_engine["sync_threads"])))
+    if "machine_events" in runtime_engine:
+        raw = runtime_engine["machine_events"]
+        cfg = replace(cfg, machine_events=raw if isinstance(raw, bool) else tuple(str(n) for n in raw))
+    if "verify_machines" in runtime_engine:
+        cfg = replace(cfg, verify_machines=bool(runtime_engine["verify_machines"]))
     if "parallel" in runtime_engine:
         cfg = replace(cfg, parallel_tool_calls=bool(runtime_engine["parallel"]))
     return cfg

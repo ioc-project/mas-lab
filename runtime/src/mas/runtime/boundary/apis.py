@@ -130,7 +130,7 @@ GROUPS: dict[str, dict[str, ApiSpec]] = {
         "design_pattern",
         [
             ("interrupt", "dp_scheduler.steer", "accept a steer that stops the run"),
-            ("redirect", "dp_scheduler.steer_mid", "accept a steer in the middle of a turn"),
+            ("redirect", "dp_scheduler.steer_mid dp_scheduler.steer_held", "accept a steer in the middle of a turn"),
         ],
     ),
     "hitl": _g(
@@ -209,6 +209,11 @@ HOST_ONLY: dict[str, tuple[str, ...]] = {
         # is no API to gate. A tool provider is served the same way.
         "dp_scheduler.ctx",
         "dp_scheduler.ctx_blocked",
+        # what the host's governance chain does with the first model call, and a design pattern that fails while it
+        # takes the user's text (the host undoes the step): the host decides, no plugin calls anything
+        "dp_scheduler.ctx_held",
+        "dp_scheduler.ctx_ended",
+        "dp_scheduler.user_fails",
     ),
     "a person": (
         "dp_scheduler.hitl_allow",
@@ -221,7 +226,7 @@ HOST_ONLY: dict[str, tuple[str, ...]] = {
         "dp_batch.skip",
         "dp_batch.block",
     ),
-    "the host's own queue": ("dp_scheduler.stale",),
+    "the host's own queue": ("dp_scheduler.stale", "dp_scheduler.late"),
 }
 
 #: Every API by its full name.

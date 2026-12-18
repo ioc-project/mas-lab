@@ -15,16 +15,20 @@ on a tool the human has not yet allowed. A return nobody waits for is ignored wh
 a boundary error, which ends the turn, when it waits on a call. A steer in the middle of a turn builds the context
 again (``CTX_BUILD``) and keeps the call it waited on, so the next context asks for a second call and the kernel
 waits on both (``many``); only the first such steer is fed, and nothing is fed while it waits on many.
+
+The table is the spec ``dp_scheduler.yaml`` of the runtime; this module reads it and derives, for the kit, the edges
+and the variants of the table for the patterns that do not follow ReAct's loop.
 """
 
 from __future__ import annotations
 
 from dataclasses import replace
 
-from mas.testkit.machines.model import Input, Machine, Move, Rule, Var
+from mas.testkit.machines.model import Machine, Move, Rule, load
 
 PHASES = ("IDLE", "CTX_BUILD", "EGRESS_PENDING", "AWAITING_INGRESS", "EVALUATING")
 RESTING = ("IDLE", "CTX_BUILD", "AWAITING_INGRESS")  # the phases a pattern rests in between two steps
+REFUSED = ("steer_held", "user_fails", "late")  # steps the kernel undoes or ignores: they leave the phase as it was
 ANYWHERE = ("pause", "resume", "abort")  # inputs that end the turn, or leave the phase as it was, in any phase
 
 _ASK = {"phase": "'CTX_BUILD'"}
@@ -51,220 +55,7 @@ def _returns(name: str, *taken: Rule) -> tuple[Rule, ...]:
     return (*(replace(r, guard=_RESUMED) for r in taken), Rule(name, guard=f"not ({_RESUMED})", out="'none'"))
 
 
-def _answer(
-    name: str, kept: str, power: int, now: dict[str, str], out: str, via: tuple[str, ...] = ()
-) -> tuple[Rule, ...]:
-    """A human's answer ``name``. A running kernel with the call held acts at once; a paused one keeps the answer in
-    the hold when it is stricter than the one kept (``power`` is the answer's strictness: ``rank`` of a hold is
-    compared with it); anything else is ignored."""
-    acts = "ctrl == 'running' and hold == 'held'"
-    keeps = f"ctrl == 'paused' and hold != 'none' and rank < {power}"
-    return (
-        Rule(name, guard=acts, set=now, out=out, via=via),
-        Rule(name, guard=keeps, set={"hold": f"'{kept}'"}, out="'none'"),
-        Rule(name, guard=f"not ({acts}) and not ({keeps})", out="'none'"),
-    )
-
-
-SP7 = ("kernel-invariants#7",)  # a user input or a steer starts a turn
-SP10 = (
-    "kernel-invariants#10",
-    "kernel-invariants#2",
-)  # every feed ends in an outcome; a turn ends clean
-SP33 = ("kernel-invariants#33",)  # a block on a model call ends the turn with a recoverable error
-SP6 = (
-    "kernel-invariants#6",
-    "kernel-invariants#23",
-)  # a hold is kept by its request id and survives a pause
-SPH = (
-    "kernel-invariants#5",
-    "kernel-invariants#36",
-    "kernel-invariants#6",
-)  # a human answer: applied once, the stricter one wins
-SPAUSE = (
-    "kernel-invariants#4",
-    "kernel-invariants#8",
-    "kernel-invariants#23",
-    "kernel-invariants#27",
-)
-SPRESUME = (
-    "kernel-invariants#5",
-    "kernel-invariants#23",
-)
-SABORT = (
-    "kernel-invariants#4",
-    "kernel-invariants#34",
-)
-
-MACHINE = Machine(
-    name="dp_scheduler",
-    doc=__doc__.strip().splitlines()[0],
-    vars=(
-        Var("phase", RESTING, "IDLE"),
-        Var("wait", ("none", "llm", "tool", "many"), "none"),
-        Var("hold", ("none", "held", "allowed", "skipped", "blocked", "terminated"), "none"),
-        Var("ctrl", ("running", "paused", "stopped"), "running"),
-    ),
-    derived=(
-        (
-            "rank",
-            "0 if hold == 'none' else 1 if hold == 'held' else 2 if hold == 'allowed' "
-            "else 3 if hold == 'skipped' else 4",
-        ),
-    ),
-    observe=("phase", "wait", "hold", "ctrl"),
-    inputs=(
-        Input("user", "UserInputReceived", doc="the user's text starts a turn", spec=SP7),
-        Input(
-            "steer", "OperatorSteerReceived", where="phase == 'IDLE'", doc="an operator steer starts a turn", spec=SP7
-        ),
-        Input(
-            "steer_mid",
-            "OperatorSteerReceived",
-            where="phase == 'AWAITING_INGRESS' and hold == 'none' and wait != 'many'",
-            doc="an operator steer in the middle of a turn: the context is built again, the calls it waits on stay",
-            spec=SP7,
-        ),
-        Input("ctx", "CtxAssemblyComplete", doc="the context is assembled", spec=SP10),
-        Input(
-            "ctx_blocked",
-            "CtxAssemblyComplete",
-            where="wait == 'none'",
-            doc="governance blocks the first call",
-            spec=SP33,
-        ),
-        Input("llm_stop", "EngineIoReturn", where="wait == 'llm'", doc="the model answers and stops", spec=SP10),
-        Input("llm_tool", "EngineIoReturn", where="wait == 'llm'", doc="the model asks for a tool", spec=SP10),
-        Input(
-            "llm_tool_held",
-            "EngineIoReturn",
-            where="wait == 'llm' and phase == 'AWAITING_INGRESS'",
-            doc="the model asks for a tool and governance holds the call for a human",
-            spec=SP6,
-        ),
-        Input("llm_error", "EngineIoReturn", where="wait == 'llm'", doc="the model call fails", spec=SP10),
-        Input(
-            "tool_result",
-            "EngineIoReturn",
-            where="wait == 'tool' and hold == 'none'",
-            doc="the tool returns",
-            spec=SP10,
-        ),
-        Input(
-            "tool_error",
-            "EngineIoReturn",
-            where="wait == 'tool' and hold == 'none'",
-            doc="the tool call fails",
-            spec=SP10,
-        ),
-        Input("stale", "EngineIoReturn", where="hold == 'none'", doc="a return whose id nobody waits for", spec=SP10),
-        Input("hitl_allow", "HitlResolve", where="hold != 'none'", doc="a human lets the held call go", spec=SPH),
-        Input(
-            "hitl_schedule",
-            "HitlResolve",
-            where="hold != 'none'",
-            doc="a human schedules the held call (an allow)",
-            spec=SPH,
-        ),
-        Input(
-            "hitl_skip",
-            "HitlResolve",
-            where="hold != 'none'",
-            doc="a human skips the held call: the model is asked again",
-            spec=SPH,
-        ),
-        Input("hitl_block", "HitlResolve", where="hold != 'none'", doc="a human blocks the held call", spec=SPH),
-        Input("hitl_terminate", "HitlResolve", where="hold != 'none'", doc="a human ends the session", spec=SPH),
-        Input(
-            "hitl_unknown",
-            "HitlResolve",
-            doc="a human answers a request nobody holds: it changes nothing (and is logged by its id)",
-            spec=("kernel-invariants#35",),
-        ),
-        Input("pause", "LifecyclePause", doc="the lifecycle pauses the turn", spec=SPAUSE),
-        Input("resume", "LifecycleResume", doc="the lifecycle resumes it", spec=SPRESUME),
-        Input("abort", "LifecycleAbort", doc="the lifecycle aborts it", spec=SABORT),
-    ),
-    rules=(
-        *_running(
-            Rule("user", guard="phase == 'IDLE'", set=_ASK, out="'ask_ctx'"),
-            Rule("user", guard="phase != 'IDLE'", out="'none'"),
-            Rule("steer", set=_ASK, out="'ask_ctx'"),
-            Rule("steer_mid", set=_ASK, out="'ask_ctx'"),
-            Rule(
-                "ctx",
-                guard="phase == 'CTX_BUILD'",
-                set={"phase": "'AWAITING_INGRESS'", "wait": "'llm' if wait == 'none' else 'many'"},
-                out="'call_llm'",
-                via=("EGRESS_PENDING",),
-            ),
-            Rule("ctx", guard="phase != 'CTX_BUILD'", out="'none'"),
-            Rule("ctx_blocked", guard="phase == 'CTX_BUILD'", set=_IDLE, out="'error'", via=("EGRESS_PENDING",)),
-            Rule("ctx_blocked", guard="phase != 'CTX_BUILD'", out="'none'"),
-            *_returns("llm_stop", Rule("llm_stop", set=_IDLE, out="'answer'", via=("EVALUATING",))),
-            *_returns("llm_tool", Rule("llm_tool", set={"wait": "'tool'"}, out="'call_tool'", via=_EVAL_CALL)),
-            Rule(
-                "llm_tool_held",
-                guard=_RESUMED,
-                set={"wait": "'tool'", "hold": "'held'"},
-                out="'ask_human'",
-                via=_EVAL_CALL,
-            ),
-            Rule("llm_tool_held", guard=f"not ({_RESUMED})", out="'none'"),
-            *_returns("llm_error", Rule("llm_error", set=_IDLE, out="'answer'")),
-            *_returns("tool_result", Rule("tool_result", set={"wait": "'llm'"}, out="'call_llm'", via=_EVAL_CALL)),
-            *_returns("tool_error", Rule("tool_error", set=_IDLE, out="'answer'")),
-            Rule("stale", guard="wait == 'none' or phase == 'CTX_BUILD'", out="'none'"),
-            Rule("stale", guard="wait != 'none' and phase != 'CTX_BUILD'", set=_IDLE, out="'error'"),
-        ),
-        # A human's answer: taken at once by a running kernel; kept, and acted on at the resume, by a paused one. The
-        # stricter answer is kept (block or terminate over skip over approval); an equal or milder one is ignored.
-        *_answer("hitl_allow", "allowed", 2, {"hold": "'none'"}, "'call_tool'", via=("EGRESS_PENDING",)),
-        *_answer("hitl_schedule", "allowed", 2, {"hold": "'none'"}, "'call_tool'", via=("EGRESS_PENDING",)),
-        *_answer("hitl_skip", "skipped", 3, {"hold": "'none'", "wait": "'llm'"}, "'noop+call_llm'"),
-        *_answer("hitl_block", "blocked", 4, _IDLE, "'answer'"),
-        *_answer("hitl_terminate", "terminated", 4, {**_IDLE, "ctrl": "'stopped'"}, "'noop'"),
-        Rule("hitl_unknown", out="'noop' if ctrl == 'running' else 'none'"),
-        # The lifecycle: a pause cancels what the kernel waits on and holds it (a call held for a human stays held); an
-        # abort stops it for good. A resume applies the answer kept in the hold.
-        Rule("pause", guard="ctrl == 'running' and hold == 'none'", set={**_IDLE, "ctrl": "'paused'"}, out="'noop'"),
-        Rule("pause", guard="ctrl == 'running' and hold == 'held'", set={"ctrl": "'paused'"}, out="'noop'"),
-        Rule("pause", guard="ctrl != 'running'", out="'none'"),
-        Rule(
-            "resume",
-            guard="ctrl == 'paused' and (hold == 'none' or hold == 'held')",
-            set={"ctrl": "'running'"},
-            out="'noop'",
-        ),
-        Rule(
-            "resume",
-            guard="ctrl == 'paused' and hold == 'allowed'",
-            set={"ctrl": "'running'", "hold": "'none'"},
-            out="'noop+call_tool'",
-        ),
-        Rule(
-            "resume",
-            guard="ctrl == 'paused' and hold == 'skipped'",
-            set={"ctrl": "'running'", "hold": "'none'", "wait": "'llm'"},
-            out="'noop+call_llm'",
-        ),
-        Rule(
-            "resume",
-            guard="ctrl == 'paused' and hold == 'blocked'",
-            set={**_IDLE, "ctrl": "'running'"},
-            out="'noop+answer'",
-        ),
-        Rule(
-            "resume",
-            guard="ctrl == 'paused' and hold == 'terminated'",
-            set={**_IDLE, "ctrl": "'stopped'"},
-            out="'noop'",
-        ),
-        Rule("resume", guard="ctrl != 'paused'", out="'none'"),
-        Rule("abort", guard="ctrl != 'stopped'", set={**_IDLE, "ctrl": "'stopped'"}, out="'noop'"),
-        Rule("abort", guard="ctrl == 'stopped'", out="'none'"),
-    ),
-)
+MACHINE = load("dp_scheduler")
 
 
 def _moves(machine: Machine = MACHINE):
@@ -294,7 +85,7 @@ def step_table(machine: Machine = MACHINE) -> dict[tuple[str, str], frozenset[st
     """What one step may do to the phase, by kind of event and phase before; a pair not listed leaves it alone."""
     found: dict[tuple[str, str], set[str]] = {}
     for inp, before, move in _moves(machine):
-        if inp.name not in ANYWHERE:
+        if inp.name not in (*ANYWHERE, *REFUSED):
             found.setdefault((inp.event, before), set()).add(move.state[0])
     return {key: frozenset(after) for key, after in found.items() if after != {key[1]}}
 
@@ -323,6 +114,9 @@ def single_pass(machine: Machine = MACHINE) -> Machine:
         "hitl_skip",
         "hitl_block",
         "hitl_terminate",
+        "ctx_held",
+        "steer_held",
+        "late",
     )
     rules = _without(machine, *gone)
     rules += _running(*_returns("llm_tool", Rule("llm_tool", set=_IDLE, out="'answer'")))
@@ -335,7 +129,7 @@ def common(machine: Machine = MACHINE) -> Machine:
     one, a steer starts one from idle, a second user text while busy is not a turn), a return nobody waits for, and
     the lifecycle (pause, resume, abort). The context is never given, so the table stays where the pattern's own
     choice of call would begin."""
-    keep = ("user", "steer", "stale", "hitl_unknown", "pause", "resume", "abort")
+    keep = ("user", "user_fails", "steer", "stale", "hitl_unknown", "pause", "resume", "abort")
     return replace(
         machine,
         name="dp_scheduler_common",

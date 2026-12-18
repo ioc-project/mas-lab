@@ -55,6 +55,32 @@ A model that calls `timer_set(id="check the build", after_s=600)` gets a message
 - Model, tool and transport timeouts: a deadline inside one call.
 - A deadline that forces a *waiting* slot to end: a pattern can already do it when its timer message arrives.
 
+## The machine as a table
+
+The timers of an inbox are a machine too, run from its spec and checked against the real host (`machine_conformance`).
+Two ids stand for any number; each behaves as the other.
+
+<!-- machine-table: timer_inbox -->
+The table of `timer_inbox`, written from `mas/runtime/machines/specs/timer_inbox.yaml` (do not edit it here: change the spec and run `python -m mas.testkit.machines.docs --write`).
+
+| Input | When | Next state | Output | Answers |
+|---|---|---|---|---|
+| `arm_a` | `a == 'off'` | `a` = `'armed'` | `'armed'` | `timer-events#several-timers-per-agent-and-session` |
+| `arm_a` | `a == 'armed'` | unchanged | `'replaced'` | `timer-events#several-timers-per-agent-and-session` |
+| `cancel_a` | `a == 'armed'` | `a` = `'off'` | `'cancelled'` | `timer-events#several-timers-per-agent-and-session` |
+| `cancel_a` | `a == 'off'` | unchanged | `'unknown'` | `timer-events#several-timers-per-agent-and-session` |
+| `fire_a` | `a == 'armed'` | `a` = `'off'` | `'message'` | `timer-events#a-timer-is-a-message` |
+| `fire_a` | `a == 'off'` | unchanged | `'ignored'` | `timer-events#a-timer-is-a-message` |
+| `stale_a` | always | unchanged | `'ignored'` | `timer-events#a-timer-is-a-message` |
+| `arm_b` | `b == 'off'` | `b` = `'armed'` | `'armed'` | `timer-events#several-timers-per-agent-and-session` |
+| `arm_b` | `b == 'armed'` | unchanged | `'replaced'` | `timer-events#several-timers-per-agent-and-session` |
+| `cancel_b` | `b == 'armed'` | `b` = `'off'` | `'cancelled'` | `timer-events#several-timers-per-agent-and-session` |
+| `cancel_b` | `b == 'off'` | unchanged | `'unknown'` | `timer-events#several-timers-per-agent-and-session` |
+| `fire_b` | `b == 'armed'` | `b` = `'off'` | `'message'` | `timer-events#a-timer-is-a-message` |
+| `fire_b` | `b == 'off'` | unchanged | `'ignored'` | `timer-events#a-timer-is-a-message` |
+| `stale_b` | always | unchanged | `'ignored'` | `timer-events#a-timer-is-a-message` |
+<!-- /machine-table -->
+
 ## Determinism
 
 A due time is wall-clock time, so a peer's answer near the deadline can win in one run and lose in another. A lab that
