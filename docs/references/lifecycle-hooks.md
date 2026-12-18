@@ -1,6 +1,6 @@
 # Lifecycle hooks
 
-A **lifecycle hook** is a plugin that mas-ctl calls when an exposure or a run opens or closes. It is a plain
+A **lifecycle hook** is a plugin that mas-ctl calls when an agent or a run opens or closes. An agent opens when it starts accepting calls (is served at an address) and closes when it stops; a run is one execution of the whole MAS. It is a plain
 constructor and destructor for something outside the process: a directory record, a network route, a webhook. Its type is
 `lifecycle_hook`.
 
@@ -12,13 +12,13 @@ constructor and destructor for something outside the process: a directory record
 
 | Event | When | `ctx.binding` |
 | --- | --- | --- |
-| `exposure.opened` | An A2A listener of the run accepts connections. `serve` fires it just before it binds (see below). | the agent |
-| `exposure.closed` | That listener is closed. | the agent |
-| `run.started` | `run-mas`: every exposure is open, the session is about to start. | none |
-| `run.ended` | `run-mas`: the session loop returned, before the exposures close. | none |
+| `agent.opened` | An A2A listener of the run accepts connections. `serve` fires it just before it binds (see below). | the agent |
+| `agent.closed` | That listener is closed. | the agent |
+| `run.started` | `run-mas`: every agent is open, the session is about to start. | none |
+| `run.ended` | `run-mas`: the session loop returned, before the agents close. | none |
 
-`serve`, `chat`, `tui` and `run-mas` fire the exposure events for each agent they expose. Only `run-mas` fires the run
-events. `serve` blocks while it listens, so its `exposure.opened` fires just before the bind (the card is computed from the manifest and the bound url, so it is there); a hook
+`serve`, `chat`, `tui` and `run-mas` fire the agent events for each agent they serve. Only `run-mas` fires the run
+events. `serve` blocks while it listens, so its `agent.opened` fires just before the bind (the card is computed from the manifest and the bound url, so it is there); a hook
 that fails with `on_error: fail` stops `serve` before it listens.
 
 ## The infra kind
@@ -34,7 +34,7 @@ spec:
       params:                   # the plugin's own, checked against its PARAMS_SCHEMA
         url: https://directory.example
         token: {secret: directory-token}
-      events: [exposure.opened, exposure.closed]   # optional: fewer than the plugin supports
+      events: [agent.opened, agent.closed]   # optional: fewer than the plugin supports
       on_error: log             # log (default) or fail (a blocking hook only)
       blocking: true            # optional: wait for it (true) or queue it and go on (false); default: the plugin's
       timeout_s: 30             # default 30, at most 300
@@ -99,7 +99,7 @@ A library registers a class under `type: lifecycle_hook` (`types: [lifecycle_hoo
 | Field | Meaning |
 | --- | --- |
 | `event`, `hook_id`, `params` | The event, the row id and the row's params (a secret one is a `SecretRef`) |
-| `binding` | The `Binding` of the exposure for `exposure.*`, else `None` |
+| `binding` | The `Binding` of the agent for `agent.*`, else `None` |
 | `run` | The `RunBinding`; `ctx.bindings` is `run.agents` |
 | `infra` | The resolved infra (`ResolvedInfra`) the run is bound to |
 | `reveal(ref)` | Reads a `SecretRef`. The only way to see a secret |
@@ -120,7 +120,7 @@ One per agent of the run, frozen. Nothing in it is secret.
 | `mcp_url` | The `url` of the agent's MCP Application row |
 | `address` | The name the bottom layer of the agent's chain gives it, when that layer names agents (SLIM: `<identity>/<agent_id>`), else `None` |
 | `did` | The optional `did` of the agent's Application row (a string; the link ignores it), else `None` |
-| `card` | The agent card the exposure serves, as plain data, on `exposure.*` events (`serve`, `chat`, `tui` and `run-mas`); else `None` |
+| `card` | The agent card the exposure serves, as plain data, on `agent.*` events (`serve`, `chat`, `tui` and `run-mas`); else `None` |
 
 `RunBinding` is the run: `name`, `version`, `description`, `entry_agent` and `agents` (the
 `Binding` of each agent, in agency order, as exposures open).

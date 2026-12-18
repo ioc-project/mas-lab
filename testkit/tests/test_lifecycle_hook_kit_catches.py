@@ -25,7 +25,7 @@ SCHEMA = {"type": "object", "additionalProperties": False, "properties": {"note"
 class Good:
     kind = "lifecycle_hook"
     PARAMS_SCHEMA = SCHEMA
-    events = frozenset({"exposure.opened", "exposure.closed", "run.started", "run.ended"})
+    events = frozenset({"agent.opened", "agent.closed", "run.started", "run.ended"})
 
     def check(self, run, params):
         return []
@@ -51,7 +51,7 @@ class NoEvents(Good):
 
 
 class UnknownEvent(Good):
-    events = frozenset({"exposure.opened", "run.finished"})
+    events = frozenset({"agent.opened", "run.finished"})
 
 
 class CheckReturnsText(Good):

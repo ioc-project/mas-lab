@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""The contract of a lifecycle hook: a ctl-side plugin called when an exposure or a run opens or closes.
+"""The contract of a lifecycle hook: a ctl-side plugin called when an agent or a run opens or closes.
 
 A hook is a plugin of type ``lifecycle_hook``, built without arguments and run only by mas-ctl. It is a plain
 constructor and destructor for something outside the process (a directory record, a route on a network layer).
@@ -21,13 +21,13 @@ from mas.runtime.secrets import SecretRef
 
 LIFECYCLE_HOOK_TYPE = "lifecycle_hook"
 
-EXPOSURE_OPENED = "exposure.opened"
-EXPOSURE_CLOSED = "exposure.closed"
+AGENT_OPENED = "agent.opened"
+AGENT_CLOSED = "agent.closed"
 RUN_STARTED = "run.started"
 RUN_ENDED = "run.ended"
-EVENTS = (EXPOSURE_OPENED, EXPOSURE_CLOSED, RUN_STARTED, RUN_ENDED)
+EVENTS = (AGENT_OPENED, AGENT_CLOSED, RUN_STARTED, RUN_ENDED)
 # The event that undoes each opening event.
-CLOSES = {EXPOSURE_CLOSED: EXPOSURE_OPENED, RUN_ENDED: RUN_STARTED}
+CLOSES = {AGENT_CLOSED: AGENT_OPENED, RUN_ENDED: RUN_STARTED}
 
 
 class HookError(RuntimeError):
@@ -39,7 +39,7 @@ class Binding:
     """One agent of the run, as the run exposes it. Plain data, nothing secret.
 
     ``name``, ``version`` and ``description`` are the MAS's (the agent's own manifest when there is no MAS document).
-    ``a2a_url`` is the URL the A2A exposure is bound to (``exposure.*``), else the agent's A2A Application row.
+    ``a2a_url`` is the URL the A2A exposure is bound to (``agent.*``), else the agent's A2A Application row.
     ``mcp_url`` is its MCP Application row. ``address`` is the name the bottom layer of its chain gives the agent,
     when that layer names agents.
     ``did`` is the ``did`` of its Application row. ``card`` is the agent card the exposure serves, once it is known.
@@ -71,7 +71,7 @@ class RunBinding:
 class HookContext:
     """What a hook is handed besides the event. No environment, no state.
 
-    ``binding`` is the exposure the event is about (``exposure.*``), ``None`` for ``run.*``. ``params`` are the row's,
+    ``binding`` is the agent the event is about (``agent.*``), ``None`` for ``run.*``. ``params`` are the row's,
     a secret one a ``SecretRef``. ``log`` masks every value ``reveal`` returned and never prints a traceback.
     """
 

@@ -28,9 +28,9 @@ from typing import Any
 
 from mas.ctl.compose.models import ResolvedInfra
 from mas.ctl.hooks import (
+    AGENT_CLOSED,
+    AGENT_OPENED,
     CLOSES,
-    EXPOSURE_CLOSED,
-    EXPOSURE_OPENED,
     LIFECYCLE_HOOK_TYPE,
     RUN_ENDED,
     RUN_STARTED,
@@ -177,19 +177,19 @@ class LifecycleSession:
         return dataclasses.replace(self._run, agents=tuple(self._bindings.values()))
 
     def opened(self, agent_id: str, *, url: str | None = None, card: Mapping[str, Any] | None = None) -> None:
-        """``exposure.opened``: ``agent_id`` is served at ``url`` (its A2A Application row when omitted)."""
+        """``agent.opened``: ``agent_id`` is served at ``url`` (its A2A Application row when omitted)."""
         base = self._bindings.get(agent_id) or Binding(
             agent_id=agent_id, name=self._run.name, version=self._run.version, description=self._run.description
         )
         binding = dataclasses.replace(base, a2a_url=url or base.a2a_url, card=dict(card) if card else base.card)
         self._bindings[agent_id] = binding
-        self._fire(EXPOSURE_OPENED, binding)
+        self._fire(AGENT_OPENED, binding)
 
     def closed(self, agent_id: str) -> None:
-        """``exposure.closed``: for the hooks whose ``exposure.opened`` ran for ``agent_id``, last first."""
+        """``agent.closed``: for the hooks whose ``agent.opened`` ran for ``agent_id``, last first."""
         binding = self._bindings.get(agent_id)
         if binding is not None:
-            self._fire(EXPOSURE_CLOSED, binding)
+            self._fire(AGENT_CLOSED, binding)
 
     def run_started(self) -> None:
         self._fire(RUN_STARTED, None)

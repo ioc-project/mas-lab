@@ -16,9 +16,9 @@ import pytest
 import yaml
 from mas.ctl.compose.models import ResolvedInfra
 from mas.ctl.hooks import (
+    AGENT_CLOSED,
+    AGENT_OPENED,
     EVENTS,
-    EXPOSURE_CLOSED,
-    EXPOSURE_OPENED,
     RUN_ENDED,
     RUN_STARTED,
     HookError,
@@ -154,18 +154,18 @@ def test_open_runs_in_row_order_and_close_in_reverse() -> None:
     s.run_ended()
     s.closed("a")
     assert CALLS == [
-        ("one", EXPOSURE_OPENED, "a"),
-        ("two", EXPOSURE_OPENED, "a"),
-        ("three", EXPOSURE_OPENED, "a"),
+        ("one", AGENT_OPENED, "a"),
+        ("two", AGENT_OPENED, "a"),
+        ("three", AGENT_OPENED, "a"),
         ("one", RUN_STARTED, ""),
         ("two", RUN_STARTED, ""),
         ("three", RUN_STARTED, ""),
         ("three", RUN_ENDED, ""),
         ("two", RUN_ENDED, ""),
         ("one", RUN_ENDED, ""),
-        ("three", EXPOSURE_CLOSED, "a"),
-        ("two", EXPOSURE_CLOSED, "a"),
-        ("one", EXPOSURE_CLOSED, "a"),
+        ("three", AGENT_CLOSED, "a"),
+        ("two", AGENT_CLOSED, "a"),
+        ("one", AGENT_CLOSED, "a"),
     ]
 
 
@@ -173,7 +173,7 @@ def test_a_disabled_row_never_runs_and_a_close_without_an_open_does_nothing() ->
     s = _session(_row("one", enabled=False), _row("two"))
     s.closed("a")
     s.opened("a")
-    assert CALLS == [("two", EXPOSURE_OPENED, "a")]
+    assert CALLS == [("two", AGENT_OPENED, "a")]
 
 
 # -- events and capabilities -----------------------------------------------------------------------------------
@@ -185,7 +185,7 @@ def test_a_hook_is_called_only_for_events_it_supports_and_a_row_narrows_them() -
     s.run_started()
     assert _events("run") == [("run", RUN_STARTED, "")]
     assert _events("narrow") == [("narrow", RUN_STARTED, "")]
-    assert [e for _, e, _ in _events("all")] == [EXPOSURE_OPENED, RUN_STARTED]
+    assert [e for _, e, _ in _events("all")] == [AGENT_OPENED, RUN_STARTED]
 
 
 # -- failure policy --------------------------------------------------------------------------------------------
@@ -194,20 +194,20 @@ def test_a_hook_is_called_only_for_events_it_supports_and_a_row_narrows_them() -
 def test_on_error_log_continues_and_on_error_fail_aborts_the_open() -> None:
     s = _session(
         _row("one"),
-        _row("bad", params={"raise_on": EXPOSURE_OPENED}),
+        _row("bad", params={"raise_on": AGENT_OPENED}),
         _row("three"),
     )
     s.opened("a")  # default policy: log
     assert [i for i, *_ in CALLS] == ["one", "bad", "three"]
     CALLS.clear()
-    s = _session(_row("one"), _row("bad", on_error="fail", params={"raise_on": EXPOSURE_OPENED}), _row("three"))
-    with pytest.raises(HookError, match="'bad' failed on exposure.opened"):
+    s = _session(_row("one"), _row("bad", on_error="fail", params={"raise_on": AGENT_OPENED}), _row("three"))
+    with pytest.raises(HookError, match="'bad' failed on agent.opened"):
         s.opened("a")
     assert [i for i, *_ in CALLS] == ["one", "bad"]  # the third never opened
 
 
 def test_a_close_runs_for_every_hook_whose_open_ran_even_when_the_open_failed() -> None:
-    s = _session(_row("one"), _row("bad", on_error="fail", params={"raise_on": EXPOSURE_OPENED}), _row("three"))
+    s = _session(_row("one"), _row("bad", on_error="fail", params={"raise_on": AGENT_OPENED}), _row("three"))
     with pytest.raises(HookError):
         s.opened("a")
     CALLS.clear()
@@ -216,7 +216,7 @@ def test_a_close_runs_for_every_hook_whose_open_ran_even_when_the_open_failed() 
 
 
 def test_a_failing_close_never_stops_the_other_closes_even_on_fail() -> None:
-    s = _session(_row("one"), _row("bad", on_error="fail", params={"raise_on": EXPOSURE_CLOSED}))
+    s = _session(_row("one"), _row("bad", on_error="fail", params={"raise_on": AGENT_CLOSED}))
     s.opened("a")
     CALLS.clear()
     s.closed("a")
@@ -234,12 +234,12 @@ def test_a_missing_plugin_follows_the_row_policy() -> None:
 
 
 def test_a_slow_hook_is_cut_off_and_follows_the_policy() -> None:
-    s = _session(_row("slow", on_error="fail", timeout_s=0.05, params={"sleep_on": EXPOSURE_OPENED}), _row("next"))
+    s = _session(_row("slow", on_error="fail", timeout_s=0.05, params={"sleep_on": AGENT_OPENED}), _row("next"))
     start = time.monotonic()
     with pytest.raises(HookError, match="timed out"):
         s.opened("a")
     assert time.monotonic() - start < 1.5
-    s = _session(_row("slow", timeout_s=0.05, params={"sleep_on": EXPOSURE_OPENED}), _row("next"))
+    s = _session(_row("slow", timeout_s=0.05, params={"sleep_on": AGENT_OPENED}), _row("next"))
     s.opened("a")
     assert [i for i, *_ in CALLS][-2:] == ["slow", "next"]
 
@@ -248,28 +248,28 @@ def test_a_slow_hook_is_cut_off_and_follows_the_policy() -> None:
 
 
 def test_a_non_blocking_row_returns_at_once_and_its_events_still_run_in_order() -> None:
-    slow = {"sleep_on": EXPOSURE_OPENED}
+    slow = {"sleep_on": AGENT_OPENED}
     s = _session(_row("bg", blocking=False, timeout_s=5, params=slow))
     start = time.monotonic()
     s.opened("a")
     s.closed("a")
     assert time.monotonic() - start < 1.0  # neither call waited for the 2 s open
-    assert _events("bg") == [] or _events("bg") == [("bg", EXPOSURE_OPENED, "a")]
+    assert _events("bg") == [] or _events("bg") == [("bg", AGENT_OPENED, "a")]
     s.drain(10)
-    assert _events("bg") == [("bg", EXPOSURE_OPENED, "a"), ("bg", EXPOSURE_CLOSED, "a")]
+    assert _events("bg") == [("bg", AGENT_OPENED, "a"), ("bg", AGENT_CLOSED, "a")]
 
 
 def test_a_failure_of_a_non_blocking_hook_is_only_logged_and_leaks_nothing(caplog: pytest.LogCaptureFixture) -> None:
-    s = _session(_row("bg", blocking=False, on_error="fail", params={"raise_on": EXPOSURE_OPENED, "token": object()}))
+    s = _session(_row("bg", blocking=False, on_error="fail", params={"raise_on": AGENT_OPENED, "token": object()}))
     with caplog.at_level("WARNING"):
         s.opened("a")  # does not raise: nobody waits for it
         s.drain(10)
     text = "\n".join(r.getMessage() for r in caplog.records)
-    assert "failed on exposure.opened (ValueError)" in text and CANARY not in text
+    assert "failed on agent.opened (ValueError)" in text and CANARY not in text
 
 
 def test_the_plugin_says_whether_it_blocks_and_a_row_may_say_otherwise() -> None:
-    slow = {"sleep_on": EXPOSURE_OPENED}
+    slow = {"sleep_on": AGENT_OPENED}
     s = _session(_row("a", plugin="bg", timeout_s=5, params=slow))  # the plugin is non-blocking
     start = time.monotonic()
     s.opened("a")
@@ -282,7 +282,7 @@ def test_the_plugin_says_whether_it_blocks_and_a_row_may_say_otherwise() -> None
 
 
 def test_drain_gives_up_at_its_bound_and_says_so(caplog: pytest.LogCaptureFixture) -> None:
-    s = _session(_row("bg", blocking=False, timeout_s=5, params={"sleep_on": EXPOSURE_OPENED}))
+    s = _session(_row("bg", blocking=False, timeout_s=5, params={"sleep_on": AGENT_OPENED}))
     s.opened("a")
     with caplog.at_level("WARNING"):
         s.drain(0.05)
@@ -299,8 +299,8 @@ def test_close_open_closes_what_was_opened_and_not_closed_last_first() -> None:
     CALLS.clear()
     s.close_open()
     assert set(CALLS) == {
-        ("one", EXPOSURE_CLOSED, "b"),
-        ("two", EXPOSURE_CLOSED, "b"),
+        ("one", AGENT_CLOSED, "b"),
+        ("two", AGENT_CLOSED, "b"),
         ("one", RUN_ENDED, ""),
         ("two", RUN_ENDED, ""),
     }
@@ -321,7 +321,7 @@ def test_a_term_signal_closes_open_hooks_drains_then_hands_on_to_the_old_handler
     seen: list[int] = []
     monkeypatch.setattr(runner, "_previous_handlers", {int(_signal.SIGTERM): lambda signum, frame: seen.append(signum)})
     runner._on_signal(int(_signal.SIGTERM), None)
-    assert ("fake", EXPOSURE_CLOSED, "a") in CALLS and ("bg", EXPOSURE_CLOSED, "a") in CALLS
+    assert ("fake", AGENT_CLOSED, "a") in CALLS and ("bg", AGENT_CLOSED, "a") in CALLS
     assert seen == [int(_signal.SIGTERM)]
 
 
@@ -348,14 +348,14 @@ def test_a_repeated_event_for_the_same_scope_runs_once() -> None:
     s.run_ended()
     s.closed("a")
     s.closed("a")
-    assert [e for _, e, _ in CALLS] == [EXPOSURE_OPENED, RUN_STARTED, RUN_ENDED, EXPOSURE_CLOSED]
+    assert [e for _, e, _ in CALLS] == [AGENT_OPENED, RUN_STARTED, RUN_ENDED, AGENT_CLOSED]
 
 
 # -- secrets ---------------------------------------------------------------------------------------------------
 
 
 def test_a_hook_that_raises_leaks_no_text_or_secret(caplog: pytest.LogCaptureFixture) -> None:
-    params = {"token": SecretRef("t"), "raise_on": EXPOSURE_OPENED}
+    params = {"token": SecretRef("t"), "raise_on": AGENT_OPENED}
     s = _session(_row("bad", on_error="fail", params=params))
     with caplog.at_level(logging.DEBUG), pytest.raises(HookError) as raised:
         s.opened("a")
@@ -470,7 +470,7 @@ def _infra_doc(*rows: dict) -> dict:
         ([{"id": "a", "plugin": "fake", "params": {"token": "plain"}}], "must be a SecretRef"),
         ([{"id": "a", "plugin": "fake", "params": {"password": "plain"}}], "password"),
         ([{"id": "a", "plugin": "fake"}] * 2, "duplicate hook id"),
-        ([{"id": "a", "plugin": "run-only", "events": [EXPOSURE_OPENED]}], "does not support exposure.opened"),
+        ([{"id": "a", "plugin": "run-only", "events": [AGENT_OPENED]}], "does not support agent.opened"),
     ],
 )
 def test_validate_refuses_a_bad_hook_row(rows: list, expect: str) -> None:
@@ -523,19 +523,17 @@ def test_a_background_exposure_fires_opened_when_it_listens_and_closed_when_clos
                 manifests={"solo": {"metadata": {"name": "solo"}}},
                 lifecycle=session,
             )
-    assert [e for _, e, _ in CALLS] == [EXPOSURE_OPENED] * 2
+    assert [e for _, e, _ in CALLS] == [AGENT_OPENED] * 2
     assert session.run.agents[0].card == {"name": "solo"}
     started[0].close()
-    assert [(i, e) for i, e, _ in CALLS][2:] == [("two", EXPOSURE_CLOSED), ("one", EXPOSURE_CLOSED)]
+    assert [(i, e) for i, e, _ in CALLS][2:] == [("two", AGENT_CLOSED), ("one", AGENT_CLOSED)]
     handle.close.assert_called_once()
 
 
 def test_a_failing_open_closes_the_listener_and_the_hooks_already_opened() -> None:
     exposure, handle = _bg_exposure()
     endpoint = {"protocol": "a2a", "usage": "deploy", "url": "http://127.0.0.1:9001"}
-    session = _session(
-        _row("one"), _row("bad", on_error="fail", params={"raise_on": EXPOSURE_OPENED}), agents=("solo",)
-    )
+    session = _session(_row("one"), _row("bad", on_error="fail", params={"raise_on": AGENT_OPENED}), agents=("solo",))
     with patch("mas.runtime.registry.get_registry", return_value=_registry_creating(exposure)):
         with patch("mas.ctl.session.exposure._wait_listening"):
             with pytest.raises(HookError):
@@ -546,7 +544,7 @@ def test_a_failing_open_closes_the_listener_and_the_hooks_already_opened() -> No
                     lifecycle=session,
                 )
     handle.close.assert_called_once()
-    assert [(i, e) for i, e, _ in CALLS][2:] == [("bad", EXPOSURE_CLOSED), ("one", EXPOSURE_CLOSED)]
+    assert [(i, e) for i, e, _ in CALLS][2:] == [("bad", AGENT_CLOSED), ("one", AGENT_CLOSED)]
 
 
 def test_a_blocking_exposure_opens_before_it_binds_and_closes_after() -> None:
@@ -563,16 +561,16 @@ def test_a_blocking_exposure_opens_before_it_binds_and_closes_after() -> None:
             lifecycle=session,
         )
     assert CALLS == [
-        ("one", EXPOSURE_OPENED, "qa-agent"),
+        ("one", AGENT_OPENED, "qa-agent"),
         ("serve", "listening", ""),
-        ("one", EXPOSURE_CLOSED, "qa-agent"),
+        ("one", AGENT_CLOSED, "qa-agent"),
     ]
 
 
 def test_a_failing_blocking_open_stops_serve_before_it_listens() -> None:
     exposure = MagicMock()
     endpoint = {"protocol": "a2a", "usage": "deploy", "url": "http://127.0.0.1:9005"}
-    session = _session(_row("bad", on_error="fail", params={"raise_on": EXPOSURE_OPENED}), agents=("qa-agent",))
+    session = _session(_row("bad", on_error="fail", params={"raise_on": AGENT_OPENED}), agents=("qa-agent",))
     with patch("mas.runtime.registry.get_registry", return_value=_registry_creating(exposure)):
         with pytest.raises(HookError):
             expose_agent(
@@ -668,7 +666,7 @@ def test_a_hook_sees_the_card_for_a_background_and_a_blocking_exposure() -> None
                     blocking=blocking,
                     lifecycle=session,
                 )
-        assert SEEN[0][0] == EXPOSURE_OPENED and SEEN[0][1].card == card
+        assert SEEN[0][0] == AGENT_OPENED and SEEN[0][1].card == card
         if handle is not None:
             handle.close()
 
@@ -727,7 +725,7 @@ def test_serve_with_a_loop_fires_the_lifecycle_events(tmp_path: Path) -> None:
             infra=infra,
             agent_id="solo",
         )
-    assert [e for e, *_ in SEEN] == [EXPOSURE_OPENED, EXPOSURE_CLOSED]
+    assert [e for e, *_ in SEEN] == [AGENT_OPENED, AGENT_CLOSED]
     assert SEEN[0][1].agent_id == "solo" and SEEN[0][1].card == {"name": "solo"}
 
 

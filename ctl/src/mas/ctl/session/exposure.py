@@ -302,8 +302,8 @@ def start_hosted_exposures(
     new conversation for it. Without one, the agent's own
     ``instance.conversation_factory`` is used.
 
-    With a ``lifecycle`` session each listener fires ``exposure.opened`` once it listens, and
-    ``exposure.closed`` when its handle is closed.
+    With a ``lifecycle`` session each listener fires ``agent.opened`` once it listens, and
+    ``agent.closed`` when its handle is closed.
     """
     provided = dict(manifests or {})
     handles: list[Any] = []
@@ -395,8 +395,8 @@ def expose_agent(
     next to chat / TUI / run-mas.
 
     With a ``lifecycle`` session the exposure of ``agent_id`` (default: the manifest name) fires
-    ``exposure.opened`` and ``exposure.closed``. A listener that blocks cannot report when it
-    listens: its ``exposure.opened`` fires just before it binds, with the card from the plugin's
+    ``agent.opened`` and ``agent.closed``. A listener that blocks cannot report when it
+    listens: its ``agent.opened`` fires just before it binds, with the card from the plugin's
     ``card_for`` (it needs no listener), so a hook that fails stops it before it listens.
     A background listener fires it once it accepts connections.
     """

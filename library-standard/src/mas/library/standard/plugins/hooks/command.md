@@ -11,7 +11,7 @@
 | **URN** | `mas.lifecycle_hook.command` |
 | **Implementation** | `CommandHook` in `mas.library.standard.plugins.hooks.command` |
 | **Blocking** | yes by default, so the command finishes before the listener opens; `blocking: false` in a row queues it |
-| **Events** | `exposure.opened`, `exposure.closed`, `run.started`, `run.ended` |
+| **Events** | `agent.opened`, `agent.closed`, `run.started`, `run.ended` |
 
 Runs a command when an exposure or a run opens or closes. No shell: `argv` is a list, and `{event}`, `{agent_id}`,
 `{name}`, `{address}`, `{did}` and `{a2a_url}` in a part are filled in.
@@ -24,7 +24,7 @@ spec:
   hooks:
     - id: register-agent
       plugin: command
-      events: [exposure.opened]
+      events: [agent.opened]
       on_error: fail
       params:
         argv: [./register.sh, "{agent_id}", "{a2a_url}"]
