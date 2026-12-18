@@ -175,6 +175,8 @@ def serve_agent_cmd(
                 flavour_spec=flavour_spec,
                 obs_config=obs_config,
                 replaced=replaced,
+                infra=infra,
+                agent_id=agent_id,
             )
             return
         if on_chain and (no_control or control_dir is not None):
@@ -184,6 +186,7 @@ def serve_agent_cmd(
             )
         from mas.ctl.executor.mas_session import open_single_agent_chains
         from mas.ctl.executor.stacks import ChainStartError
+        from mas.ctl.hooks import HookError, lifecycle_session
         from mas.ctl.run_record import record_run_start
         from mas.ctl.session.control_dir import default_control_dir
 
@@ -231,8 +234,10 @@ def serve_agent_cmd(
                     blocking=True,
                     control_dir=None if no_control else (control_dir or default_control_dir()),
                     infra=infra,
+                    lifecycle=lifecycle_session(infra, manifests={agent_id: manifest}, agent_ids=[agent_id]),
+                    agent_id=agent_id,
                 )
-        except ChainStartError as exc:
+        except (ChainStartError, HookError) as exc:
             raise click.ClickException(str(exc)) from exc
         finally:
             if peer_handles is not None:
@@ -261,7 +266,9 @@ def stop_on_signals() -> Iterator[threading.Event]:
             signal.signal(sig, handler)
 
 
-def _serve_with_loop(manifest, endpoint, *, session, flavour_spec, obs_config, replaced) -> None:
+def _serve_with_loop(
+    manifest, endpoint, *, session, flavour_spec, obs_config, replaced, infra=None, agent_id=""
+) -> None:
     """Serve an agent whose ``spec.loop`` names an agent_loop: no kernel, the same listener and boundary."""
     try:
         host = loop_from_spec(
@@ -274,7 +281,19 @@ def _serve_with_loop(manifest, endpoint, *, session, flavour_spec, obs_config, r
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
     host.recorder = setup_observability(host.shell, obs_config, base_dir=session.manifest_dir or session.original_cwd)
+    from mas.ctl.hooks import HookError, lifecycle_session
+
     try:
-        expose_agent(None, manifest, endpoint, blocking=True, loop=host.loop)
+        expose_agent(
+            None,
+            manifest,
+            endpoint,
+            blocking=True,
+            loop=host.loop,
+            lifecycle=lifecycle_session(infra, manifests={agent_id: manifest}, agent_ids=[agent_id]),
+            agent_id=agent_id,
+        )
+    except HookError as exc:
+        raise click.ClickException(str(exc)) from exc
     finally:
         host.close()

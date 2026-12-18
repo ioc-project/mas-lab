@@ -219,6 +219,16 @@ properties:
             items:
               type: string
               minLength: 1
+          hooks:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            description: >
+              Ids of the LifecycleHook infra rows this deployment runs, in
+              call order. Without it every enabled row of the infra refs runs.
+            items:
+              type: string
+              minLength: 1
           llm:
             description: >
               The default stack llm calls ride: ``{stack: NAME}`` naming a

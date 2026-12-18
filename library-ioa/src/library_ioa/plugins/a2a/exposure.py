@@ -183,14 +183,27 @@ class A2AExposure:
             if self.grpc_port is not None:
                 raise ValueError("A2A admission is enforced on HTTP only; remove grpc_port or admission")
 
+    def card_for(self, manifest: dict[str, Any]) -> dict[str, Any]:
+        """The agent card this exposure serves for ``manifest``, as plain data. Known before it listens."""
+        return MessageToDict(self._card(manifest))
+
+    def _card(self, manifest: dict[str, Any]) -> Any:
+        url = self.public_url or f"http://{self.host}:{self.port}"
+        grpc_url = self.grpc_url or (f"{self.host}:{self.grpc_port}" if self.grpc_port is not None else None)
+        return agent_card_from_manifest(
+            manifest,
+            url=url,
+            grpc_url=grpc_url,
+            capabilities=self.capabilities,
+            media_types=list(self.protocols),
+        )
+
     def build_app(self, manifest: dict[str, Any], handler: Callable[..., Any]) -> Any:
         from .server.app import build_app
         from .server.executor import MasLabAgentExecutor
 
         if not self.agent_card_enabled:
             raise ValueError("A2A exposure requires agentCard=true")
-        url = self.public_url or f"http://{self.host}:{self.port}"
-        grpc_url = self.grpc_url or (f"{self.host}:{self.grpc_port}" if self.grpc_port is not None else None)
         push_config_store = None
         push_sender = None
         if self.capabilities.get("pushNotifications"):
@@ -200,13 +213,7 @@ class A2AExposure:
                 push_config_store,
             )
         return build_app(
-            agent_card_from_manifest(
-                manifest,
-                url=url,
-                grpc_url=grpc_url,
-                capabilities=self.capabilities,
-                media_types=list(self.protocols),
-            ),
+            self._card(manifest),
             MasLabAgentExecutor(self._adapt_runtime_handler(handler, self.protocols)),
             push_config_store=push_config_store,
             push_sender=push_sender,

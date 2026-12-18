@@ -45,6 +45,7 @@ types:
   - runtime
   - secret_store
   - secret_generator
+  - lifecycle_hook
   - team_source
   - identity_scheme
   - authorizer
@@ -1172,6 +1173,22 @@ plugins:
     class: RandomBytesGenerator
     shortcuts:
       - random-bytes
+  - type: lifecycle_hook
+    name: command
+    urn: mas.lifecycle_hook.command
+    module: mas.library.standard.plugins.hooks.command
+    class: CommandHook
+    description: Runs a command (argv, no shell) on a lifecycle event; an optional secret goes to the child only.
+    shortcuts:
+      - command
+  - type: lifecycle_hook
+    name: log
+    urn: mas.lifecycle_hook.log
+    module: mas.library.standard.plugins.hooks.log_hook
+    class: LogHook
+    description: Writes one masked log line per lifecycle event; no network, no file.
+    shortcuts:
+      - log
   - type: team_source
     name: inline
     urn: mas.team_source.inline

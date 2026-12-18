@@ -17,10 +17,10 @@ The value of a secret is the standard output of a command. In the workspace file
 ```yaml
 secrets:
   store: command
-  argv: [shadictl, get-secret, --key, "ioc-join/agent_keys/{name}/{key}"]
+  argv: [shadictl, get-secret, --key, "agents/{name}/{key}"]
 ```
 
-`{name}` and `{key}` are the ref's name and key (`{secret: mas-lab-peer, key: private}` reads
-`ioc-join/agent_keys/mas-lab-peer/private`). The command runs without a shell, so a name can not add an argument.
+`{name}` and `{key}` are the ref's name and key (`{secret: agent-1, key: private}` reads
+`agents/agent-1/private`). The command runs without a shell, so a name can not add an argument.
 A failing or silent command is a missing secret; its error text is not kept. See
 [Secrets](../../../../../../../docs/references/secrets.md).

@@ -39,6 +39,12 @@ properties:
     description: >-
       Three-part org/ns/service a naming layer (slim, local-group) puts each
       agent under: an agent's name is <identity>/<agent_id>.
+  did:
+    type: string
+    minLength: 1
+    description: >-
+      The DID of the agent an agent-keyed row names. Nothing in the link reads it; lifecycle hooks receive it as
+      ``Binding.did``.
   secret:
     $ref: "./secret-ref.schema.yaml"
   usage:

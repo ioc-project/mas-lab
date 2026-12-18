@@ -78,10 +78,8 @@ def test_a2a_exposure_uses_application_for_bind_card_and_push() -> None:
         },
         webserver=object(),
     )
-    app = exposure.build_app(
-        {"metadata": {"name": "qa-agent"}, "spec": {}},
-        lambda prompt, **_: {"text": prompt},
-    )
+    manifest = {"metadata": {"name": "qa-agent"}, "spec": {}}
+    app = exposure.build_app(manifest, lambda prompt, **_: {"text": prompt})
 
     assert (exposure.host, exposure.port, exposure.grpc_port) == (
         "0.0.0.0",
@@ -95,6 +93,8 @@ def test_a2a_exposure_uses_application_for_bind_card_and_push() -> None:
     assert card.capabilities.push_notifications
     assert app.state.a2a_request_handler._push_config_store is not None
     assert app.state.a2a_request_handler._push_sender is not None
+    assert exposure.card_for(manifest)["name"] == "qa-agent"  # the card as plain data, for lifecycle hooks
+    assert exposure.card_for(manifest)["supportedInterfaces"][0]["url"] == "http://agents.example.test:9005"
 
 
 def test_a2a_exposure_requires_listen_usage() -> None:

@@ -1,0 +1,18 @@
+spec:
+  kinds:
+    lifecycle_hook:
+      category: lifecycle_hook
+      resource: what mas-ctl calls when an exposure or a run opens or closes (a record, a route), built from a row of the infra
+      contract: mas.ctl.hooks:LifecycleHook
+      machine: function
+      slots: []
+      checks: lifecycle_hook
+      kit: {module: lifecycle_hook, subject: LifecycleHookSubject, kernel: ["pkg:mas.ctl.hooks"]}
+      properties:
+        - {id: declared, class: structure, tier: sanity, severity: medium, composes: true, invariants: [LH-01, LH-02], statement: "It declares its kind, its parameters as a valid JSON Schema for an object and a non-empty subset of the four events."}
+        - {id: built_without_arguments, class: structure, tier: sanity, severity: low, composes: true, invariants: [LH-06], statement: "A hook is made with no constructor arguments, as the plugin registry makes it."}
+        - {id: check_is_pure, class: isolation, tier: contract, severity: medium, composes: true, invariants: [LH-03], statement: "check returns a list of text and has no side effect."}
+        - {id: idempotent, class: resilience, tier: contract, severity: high, composes: true, invariants: [LH-04], statement: "The same event twice, or a close with no open, leaves the same result and raises nothing."}
+        - {id: no_leak, class: security, tier: contract, severity: high, composes: true, invariants: [LH-05], statement: "A secret revealed through ctx.reveal is never written to the log the hook was handed, nor to an error text."}
+        - {id: no_environment, class: security, tier: contract, severity: high, composes: true, invariants: [LH-07], statement: "A hook never reads the process environment."}
+        - {id: blocking_declared, class: structure, tier: sanity, severity: low, composes: true, invariants: [LH-08], statement: "A hook that declares blocking says true or false: whether the caller waits for it."}

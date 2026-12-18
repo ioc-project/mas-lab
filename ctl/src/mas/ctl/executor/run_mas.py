@@ -20,6 +20,7 @@ from mas.ctl.executor.mas_session import (
 )
 from mas.ctl.executor.stacks import ChainStartError
 from mas.ctl.executor.subagent_spawner import close_subagents
+from mas.ctl.hooks import HookError
 from mas.ctl.manifest.agency_groups import group_members
 from mas.ctl.run_record import record_run_start
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError
@@ -201,6 +202,14 @@ def execute_run_mas(
     except (BindError, ControlError) as exc:
         logger.error("%s", exc)
         return 1
+    if validate and result.resolved_infra.active_hooks:
+        from mas.ctl.validate.lifecycle_hook import collect_hook_fit_issues
+
+        unfit = collect_hook_fit_issues(result.mas_config, result.resolved_infra)
+        for issue in unfit:
+            logger.error("%s", issue.message)
+        if unfit:
+            return 1
     if obs_config is None:
         from mas.ctl.cli.obs_flags import resolve_observability_config
 
@@ -321,13 +330,22 @@ def execute_run_mas(
             live.conversation_close = fresh.stack_handles.close
             return live
 
+        from mas.ctl.hooks import lifecycle_session
+
+        lifecycle = lifecycle_session(
+            result.resolved_infra,
+            mas_config=result.mas_config,
+            manifests={str(entry): enriched_manifest},
+            agent_ids=ids,
+        )
         a2a_handles = start_materialized_exposures(
             materialized,
             entry_id=entry,
             manifests={str(entry): enriched_manifest},
             conversation_factories={str(entry): new_conversation},
+            lifecycle=lifecycle,
         )
-    except ChainStartError as exc:
+    except (ChainStartError, HookError) as exc:
         logger.error("%s", exc)
         materialized.stack_handles.close()
         return 1
@@ -336,6 +354,12 @@ def execute_run_mas(
         raise
 
     try:
+        if lifecycle is not None:
+            try:
+                lifecycle.run_started()
+            except HookError as exc:
+                logger.error("%s", exc)
+                return 1
         controller = SessionController(
             instance=instance,
             display=display,
@@ -384,5 +408,7 @@ def execute_run_mas(
         return exit_code
     finally:
         close_subagents(materialized.materialized)
+        if lifecycle is not None:
+            lifecycle.run_ended()
         close_exposures(a2a_handles)
         materialized.stack_handles.close()

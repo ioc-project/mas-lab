@@ -598,13 +598,21 @@ def chat_cmd(
         ) as chains:
             controller.turn_guard = chains.turn_lock(served_id)  # a request over the chain waits for your turn
             hosted = {} if agent_name in {"", "n/a"} or not agent_data else {str(agent_name): instance}
-            exposure_handles = start_hosted_exposures(
-                hosted,
-                resolved_infra.applications,
-                hosted_agent_ids=set(hosted),
-                manifests={str(agent_name): agent_data} if hosted else None,
-                infra=resolved_infra,
-            )
+            from mas.ctl.hooks import HookError, lifecycle_session
+
+            try:
+                exposure_handles = start_hosted_exposures(
+                    hosted,
+                    resolved_infra.applications,
+                    hosted_agent_ids=set(hosted),
+                    manifests={str(agent_name): agent_data} if hosted else None,
+                    infra=resolved_infra,
+                    lifecycle=lifecycle_session(
+                        resolved_infra, manifests={str(agent_name): agent_data}, agent_ids=list(hosted)
+                    ),
+                )
+            except HookError as exc:
+                raise click.ClickException(str(exc)) from exc
             try:
                 rc = run_session_loop(controller, interactive=interactive, scripted=scripted)
 
