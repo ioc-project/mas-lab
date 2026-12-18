@@ -1,0 +1,4 @@
+features:
+  backends: "a choice of backend to discover the skills (an impl setting) with another backend registered to compare it with"
+requires:
+  KC-10: backends

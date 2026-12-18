@@ -8,6 +8,7 @@
 Usage:
     python scripts/fix_design_space_runs.py [--dry-run]
 """
+
 import json
 import shutil
 import sys
@@ -18,11 +19,16 @@ DRY_RUN = "--dry-run" in sys.argv
 BASE = Path.home() / ".mas-lab/labs/design-space/topologies-trip-planner"
 SRC_BASE = Path.home() / ".mas-lab/design-space-lab"
 
-SENTINEL = json.dumps({
-    "event": "session_start",
-    "timestamp": "2026-05-21T00:00:00Z",
-    "note": "legacy-run-sentinel — original traces were in design-space-lab",
-}) + "\n"
+SENTINEL = (
+    json.dumps(
+        {
+            "event": "session_start",
+            "timestamp": "2026-05-21T00:00:00Z",
+            "note": "legacy-run-sentinel — original traces were in design-space-lab",
+        }
+    )
+    + "\n"
+)
 
 TOPOS = [
     "topo-linear-pipeline",

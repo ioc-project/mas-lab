@@ -40,6 +40,7 @@ class WorkdirSandbox:
     """
 
     name = "workdir"
+    isolates = True  # the body runs in a place of its own
     confines_writes = False
 
     def __init__(self, root: str | Path) -> None:

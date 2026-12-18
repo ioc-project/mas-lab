@@ -608,9 +608,8 @@ class IdentityLayer(Layer):
                 body = payload if isinstance(payload, (str, bytes)) else _canonical(payload)
                 raw = body if isinstance(body, bytes) else body.encode()
                 signed = PresentRequest(**req)
-                signed["phase"] = "sign"
                 signed["request"] = _message_view(audience, payload if isinstance(payload, str) else None, headers, raw)
-                signature = await self._caller.present(signed, text_protocols=_text(carrier))
+                signature = await self._caller.sign(signed, text_protocols=_text(carrier))
                 headers.update(signature.get("headers", {}))
                 if "payload" in signature:
                     payload = signature["payload"]

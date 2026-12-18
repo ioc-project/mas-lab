@@ -7,6 +7,7 @@ from __future__ import annotations
 import random
 
 import pytest
+from kit_rows import OUTSIDE, one_row
 from mas.library.standard.lib.topology import Channel, Plan, Topology
 from mas.runtime.registry import get_registry
 from mas.testkit.contracts.topology import (
@@ -208,7 +209,7 @@ class Joins(Good):
 
 
 def verdict(cls: type, inv_id: str, **kw) -> str:
-    (row,) = run_invariants(TopologySubject(cls, cls.__name__, **kw), [inv_id])
+    row = one_row(run_invariants(TopologySubject(cls, cls.__name__, **kw), [inv_id]))
     return row[2]
 
 
@@ -257,20 +258,35 @@ MUTANTS = [
 
 def test_good_is_correct() -> None:
     kw = {"guarantees": ("connected", "tree", "symmetric", "degree<=2")}
-    assert {i: verdict(Good, i, **kw) for i in INVARIANTS} == {
-        **dict.fromkeys(INVARIANTS, "ok"),
-        "TO-10": "skip",
-        "TO-11": "skip",
-    }
+    assert {i: verdict(Good, i, **kw) for i in INVARIANTS} == {**dict.fromkeys(INVARIANTS, "ok"), "TO-10": "outside"}
+
+
+def test_a_shape_that_guarantees_nothing_is_not_asked_about_guarantees() -> None:
+    got = {i: verdict(Good, i) for i in INVARIANTS}
+    assert got == {**dict.fromkeys(INVARIANTS, "ok"), "TO-07": OUTSIDE, "TO-10": OUTSIDE}
+
+
+def test_a_shape_that_declares_no_guarantees_attribute_fails() -> None:
+    class Bare:
+        kind = "bare"
+        allowed = frozenset()
+
+        def plan(self, agents, params=None):
+            return Plan()
+
+        def validate(self, agents, params=None):
+            return []
+
+    assert verdict(Bare, "TO-11") == "fail"
 
 
 def test_a_shape_that_declares_its_guarantees_is_checked_against_them() -> None:
-    assert {i: verdict(Declares, i) for i in INVARIANTS} == {**dict.fromkeys(INVARIANTS, "ok"), "TO-10": "skip"}
+    assert {i: verdict(Declares, i) for i in INVARIANTS} == {**dict.fromkeys(INVARIANTS, "ok"), "TO-10": "outside"}
 
 
 def test_a_one_way_line_is_linear() -> None:
     kw = {"guarantees": ("connected", "tree", "linear"), "params": lambda a: {"directed": True}}
-    assert {i: verdict(Good, i, **kw) for i in INVARIANTS} == {**dict.fromkeys(INVARIANTS, "ok"), "TO-11": "skip"}
+    assert {i: verdict(Good, i, **kw) for i in INVARIANTS} == dict.fromkeys(INVARIANTS, "ok")
 
 
 @pytest.mark.parametrize(("cls", "inv_id", "kw"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i, _ in MUTANTS])

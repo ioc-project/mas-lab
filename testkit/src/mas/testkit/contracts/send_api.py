@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, probe_undeclared, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -311,7 +311,7 @@ def _params(s: SendApiSubject) -> None:
         except SendApiError:
             continue
         except TypeError as exc:
-            raise NotChecked("the plugin is not built from params") from exc
+            raise AssertionError("the plugin is not built from params") from exc
         except Exception as exc:
             raise AssertionError(f"{params} raised {type(exc).__name__}, not SendApiError: {exc}") from exc
         raise AssertionError(f"the parameters {params} were accepted")
@@ -369,8 +369,7 @@ def _delegation_ceiling(s: SendApiSubject) -> None:
                 assert got.intent in counted, f"{tool['name']} sends the intent {got.intent!r}, not a delegation"
             if isinstance(got, Call) and got.intent in counted:
                 seen.append(got)
-    if not seen:
-        raise NotChecked("it offers no tool that delegates")
+    assert seen, "it declares that it delegates (delegation.send_wait) and offers no tool whose send is a delegation"
 
     for limit in (0, 1, 2, 3):
         host = ReceiveHost(SessionTurnMailbox(), open_sessions={"s"})
@@ -407,8 +406,135 @@ def _delegation_ceiling(s: SendApiSubject) -> None:
         host.close()
 
 
+class _Wire:
+    """A link that records what reaches it, and carries every intent."""
+
+    USES = frozenset({"delegation.send", "delegation.send_wait", "delegation.sender", "delegation.headers"})
+    HONOURED_SEND_INTENTS = frozenset({"task", "ask", "inform", "publish"})
+
+    def __init__(self) -> None:
+        self.got: list[str] = []
+
+    async def asend(self, target: str, message: str, **_kw: Any) -> str:
+        self.got.append(f"{target}:{message}")
+        return "ok"
+
+
+class _GroupCtx:
+    """The context of an agent whose spec has one group of two peers."""
+
+    agent_id = "x"
+    routes: dict = {}  # noqa: RUF012
+    comm = None
+    peer_descriptions: dict = {}  # noqa: RUF012
+    manifest = {  # noqa: RUF012
+        "spec": {"communication": {"peers": [{"id": "a"}, {"id": "b"}], "groups": {"team": ["a", "b"]}}}
+    }
+
+
+def _group_needs_declaring(host: Any) -> None:
+    """A send a plugin's call makes to a group is fanned out to its members only when the plugin declared
+    ``delegation.group``: without it the host refuses the send, and no member is reached."""
+    import asyncio
+
+    from mas.runtime.boundary.apis import build_api
+
+    for uses, reached in (
+        (frozenset({"delegation.send"}), False),
+        (frozenset({"delegation.send", "delegation.group"}), True),
+    ):
+        wire = _Wire()
+        tool = type(host)(comm=wire)
+        api = build_api("send_api", "kit", uses, tool.delegation_doors())
+        got = asyncio.run(tool.asend("team", "m", intent="inform", via=api, ctx=_GroupCtx()))
+        assert bool(wire.got) == reached, (
+            f"a send to a group by a plugin declaring {sorted(uses)} reached {wire.got}: {got!r}"
+        )
+        if not reached:
+            assert "may not use 'delegation.group'" in str(got), f"the refusal says {got!r}"
+
+
+@invariant(
+    "SN-12",
+    "A delegation API the plugin did not declare (send, send_wait, answer, group) is refused by the send tool with a "
+    "typed error and one trace event, and nothing is sent; what a plugin does declare goes through.",
+)
+def _undeclared_delegation_refused(s: SendApiSubject) -> None:
+    import asyncio
+    from unittest import mock
+
+    from mas.library.standard.lib.comm.delegation_api import WAITING_INTENTS
+    from mas.library.standard.plugins.system_tools.send import SendTool
+    from mas.runtime.boundary import apis
+    from mas.runtime.boundary.apis import declared_uses
+    from mas.runtime.boundary.send_api import Call
+
+    cls = type(s.make())
+    wire = _Wire()
+    host = SendTool(comm=wire, allowed_peers=("a", "b"))
+    for declared_set in (declared_uses(cls, "send_api"), frozenset()):
+        bad = probe_undeclared(
+            "send_api",
+            cls.__name__,
+            declared_set,
+            host.delegation_doors(),
+            args={
+                "delegation.send": (("a", "hi"), {"intent": "inform"}),
+                "delegation.send_wait": (("a", "do"), {"intent": "task"}),
+                "delegation.answer": (("text",), {}),
+                "delegation.group": (("team",), {}),
+            },
+            probe=lambda: tuple(wire.got),
+        )
+        assert not bad, "; ".join(bad)
+
+    _group_needs_declaring(host)
+    view = _views()[1]
+    reached = 0
+    for plugin in _plugins(s):
+        tools = plugin.tools(view, None)
+        flipped = object.__new__(type("Undeclared", (type(plugin),), {"USES": frozenset()}))
+        flipped.__dict__.update(plugin.__dict__)  # the same plugin, now declaring nothing
+        for tool in tools:
+            props = (tool.get("parameters") or {}).get("properties") or {}
+            args = {k: v for k, v in {"message": "m", "task": "t", "to": "a"}.items() if k in props}
+            answered = plugin.answer(tool["name"], args, view)
+            got = plugin.resolve(tool["name"], args)
+            if answered is None and not isinstance(got, Call):
+                continue
+            need = (
+                "delegation.answer"
+                if answered is not None
+                else "delegation.send_wait"
+                if got.intent in WAITING_INTENTS
+                else "delegation.send"
+            )
+            events: list[dict[str, Any]] = []
+            with mock.patch.object(apis, "_emit", events.append):
+                host = SendTool(comm=(wire := _Wire()), allowed_peers=("a", "b"), apis=[flipped])
+                text = asyncio.run(host.acall_delegate_tool(tool["name"], args))
+            if "may not use" not in str(text):
+                continue  # refused before it reached the door (an address to choose, a peer to name): nothing to judge
+            reached += 1
+            assert [e.get("api") for e in events] == [need], f"{tool['name']}: the host traced {events}, not {need}"
+            assert not wire.got, f"{tool['name']}: {need} was not declared and the message was sent"
+            events.clear()
+            with mock.patch.object(apis, "_emit", events.append):
+                host = SendTool(comm=(wire := _Wire()), allowed_peers=("a", "b"), apis=[plugin])
+                text = asyncio.run(host.acall_delegate_tool(tool["name"], args))
+            assert "may not use" not in str(text), f"{tool['name']} needs {need}, which it does not declare: {text}"
+    assert reached, "no tool of the plugin reached the host's door: nothing was judged"
+
+
+def declared(subject: SendApiSubject) -> set[str]:
+    """The optional features the plugin class declares: ``delegates`` (it declares ``delegation.send_wait``)."""
+    from mas.runtime.boundary.apis import declared_uses
+
+    return {"delegates"} if "delegation.send_wait" in declared_uses(type(subject.make()), "send_api") else set()
+
+
 def run_invariants(subject: SendApiSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("send_api", declared(subject)))
 
 
 class SendApiConformance:
@@ -427,9 +553,10 @@ class SendApiConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        subject = self._subject()
+        if why := Applies("send_api", declared(subject)).outside(inv_id):
+            pytest.skip(why)
         try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
+            fn(subject)
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

@@ -33,7 +33,7 @@ REPO_ROOT = ci_paths.REPO_ROOT
 TESTS_DIR = "testkit/tests"
 SRC = "testkit/src/mas/testkit/"
 ALL = TESTS_DIR
-CATALOG_DIRS = (f"{SRC}catalog/contracts.d/",)
+CATALOG_DIRS = (f"{SRC}catalog/contracts.d/", f"{SRC}catalog/applies.d/")
 # Changes outside the testkit that can move a kit's verdict.
 CORE_PREFIXES = (".github/workflows/plugin-certificates.yml", ".github/actions/")
 CORE_EXACT = frozenset(

@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from mas.runtime.aio import new_thread
+from mas.runtime.boundary.apis import Api
+from mas.runtime.boundary.host_doors import api_for
 from mas.runtime.boundary.loop import LoopError, LoopReply, LoopTask
 
 FRAMINGS = ("line", "jsonrpc")
@@ -49,17 +51,9 @@ def unescape_line(line: str) -> str:
 class _Child:
     """One spawned process and the thread that turns its output into lines."""
 
-    def __init__(self, args: list[str], env: dict[str, str], cwd: str | None, max_line: int) -> None:
-        self.proc = subprocess.Popen(  # noqa: S603 - no shell, allow-listed absolute path, explicit env
-            args,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            env=env,
-            cwd=cwd,
-            shell=False,
-            start_new_session=os.name == "posix",
-        )
+    def __init__(self, start: Any, args: list[str], env: dict[str, str], cwd: str | None, max_line: int) -> None:
+        # ``start`` is the host's ``process.start`` door: the loop never spawns a process itself
+        self.proc = start(args, env=env, cwd=cwd)
         self.lines: queue.Queue[Any] = queue.Queue()
         self._max_line = max_line
         new_thread(target=self._read, args=(self.proc.stdout,), daemon=True, name="stdio-harness-read").start()
@@ -137,6 +131,8 @@ class StdioHarnessLoop:
     """
 
     loop_id = "stdio-harness"
+    # It starts the harness command as a process, with an environment of its own: through the host's door.
+    USES = frozenset({"process.start"})
 
     def __init__(
         self,
@@ -151,6 +147,7 @@ class StdioHarnessLoop:
         max_task_bytes: int = 1_048_576,
         max_reply_bytes: int = 1_048_576,
         term_grace: float = 2.0,
+        apis: Api | None = None,
     ) -> None:
         argv = [str(part) for part in command]
         if not argv or isinstance(command, str):
@@ -177,6 +174,7 @@ class StdioHarnessLoop:
         self._max_task = int(max_task_bytes)
         self._max_reply = int(max_reply_bytes)
         self._grace = float(term_grace)
+        self._apis = apis if apis is not None else api_for("agent_loop", self, self.loop_id)
         self._lock = threading.Lock()
         self._child: _Child | None = None
         self._next_id = 0
@@ -191,7 +189,7 @@ class StdioHarnessLoop:
                 raise LoopError(f"the task is {len(request)} bytes, over the {self._max_task} byte cap")
             child = self._child if self._lifecycle == "persistent" and self._child and self._child.alive() else None
             if child is None:
-                child = _Child(self._argv, self._env, self._cwd, self._max_reply)
+                child = _Child(self._apis.process.start, self._argv, self._env, self._cwd, self._max_reply)
             if self._lifecycle == "persistent":
                 self._child = child
             try:

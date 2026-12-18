@@ -1,0 +1,21 @@
+features:
+  writes: "that it writes a store (WRITES: it is more than a reader of a database)"
+  reads: "that it reads a store back (READS: it is more than a push to a collector)"
+  round_trip: "that it both writes and reads a store (WRITES and READS)"
+  names: "that it keeps several named objects in one store (NAME_OPTION, the option that names one)"
+  named_round_trip: "that it writes and reads back several named objects in one store (NAME_OPTION, WRITES and READS)"
+  pushes: "that it pushes to a server (OVER_SERVER and WRITES: a collector)"
+  queries: "that it queries a server (OVER_SERVER and READS: a database)"
+requires:
+  CO-01: round_trip
+  CO-02: round_trip
+  CO-03: round_trip
+  CO-04: named_round_trip
+  CO-05: names
+  CO-06: writes
+  CO-07: round_trip
+  CO-08: reads
+  CO-09: reads
+  CO-10: round_trip
+  CO-13: pushes
+  CO-14: queries

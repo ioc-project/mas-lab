@@ -14,6 +14,9 @@ Run it from the command line, ``mas-ctl verify --plugin memory semantic``, or in
     class TestMyMemory(MemoryConformance):
         plugin_class = MyMemory
 
+What a plugin declares decides what is asked of it: a state map (it is a ``Stateful`` plugin: its state joins a
+checkpoint) and a store path (a ``db_path`` setting: agents can share one file).
+
 ``read`` and ``write`` adapt the kit to the plugin's own signatures; the defaults are those of the shipped plugin
 (``read_memory(type, search=..., limit=...)`` and ``write_memory(type, payload)``).
 """
@@ -26,7 +29,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, probe_undeclared, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -74,6 +77,21 @@ class MemorySubject:
 
     def plugin(self) -> Any:
         return self.make()
+
+
+def declared(subject: MemorySubject) -> set[str]:
+    """The optional features the plugin class declares: ``Stateful`` (a state map) and a ``db_path`` setting."""
+    import inspect
+
+    from mas.runtime.state.fields import Stateful
+
+    cls = type(subject.plugin())
+    features = set()
+    if issubclass(cls, Stateful):
+        features.add("state_map")
+    if "db_path" in inspect.signature(cls).parameters:
+        features.add("store_path")
+    return features
 
 
 def _word(i: int) -> str:
@@ -223,10 +241,9 @@ def _snapshot(p: Any) -> tuple[Any, dict[str, Any]]:
     from mas.runtime.state.registry import StateRegistry
 
     state = getattr(p, "state", None)
-    if state is None:
-        raise NotChecked("the plugin declares no state map: nothing joins a checkpoint")
+    assert state is not None, "the plugin is a Stateful plugin and declares no state map: nothing joins a checkpoint"
     reg = StateRegistry()
-    reg.declare("kit-memory", state, owner="kit", kind="memory")
+    p.declare_into(reg, name="kit-memory", owner="kit", kind="memory")
     return reg, copy.deepcopy(reg.snapshot())
 
 
@@ -242,7 +259,7 @@ def _fresh_restored(s: MemorySubject) -> None:
     _, snap = _snapshot(p)
     fresh = s.plugin()
     reg = StateRegistry()
-    reg.declare("kit-memory", fresh.state, owner="kit", kind="memory")
+    fresh.declare_into(reg, name="kit-memory", owner="kit", kind="memory")
     reg.restore(copy.deepcopy(snap), in_process=False)
     for i in range(3):
         assert s.read(fresh, _word(90 + i)) == s.read(p, _word(90 + i)), (
@@ -268,13 +285,8 @@ def _restore_reverts(s: MemorySubject) -> None:
 
 
 def _at_path(s: MemorySubject, template: str) -> Any:
-    """A plugin that keeps its store at ``template`` (``{agent_id}`` stands for the agent), or NotChecked."""
-    import inspect
-
-    cls = type(s.plugin())
-    if "db_path" not in inspect.signature(cls).parameters:
-        raise NotChecked("the plugin takes no store path: agents cannot share one")
-    return cls(db_path=template)
+    """A plugin that keeps its store at ``template`` (``{agent_id}`` stands for the agent)."""
+    return type(s.plugin())(db_path=template)
 
 
 @invariant(
@@ -436,7 +448,7 @@ def _persistence(s: MemorySubject) -> None:
 
     with tempfile.TemporaryDirectory() as tmp:
         template = str(Path(tmp) / "{agent_id}" / "memory.db")
-        probe = _at_path(s, template)  # NotChecked when the plugin takes no store path
+        probe = _at_path(s, template)
         probe.agent_id = "agent-crash"
         if hasattr(probe, "close"):
             probe.close()
@@ -455,8 +467,53 @@ def _persistence(s: MemorySubject) -> None:
         assert "after-crash" in _keys(s.read(again, _word(190))), "after a crash a new write is not found"
 
 
+@invariant(
+    "ME-17",
+    "A state API the plugin did not declare (state.save, state.restore) is refused with a typed error and one trace "
+    "event, and neither the checkpoint nor the plugin's state moves.",
+)
+def _undeclared_state_api_refused(s: MemorySubject) -> None:
+    from unittest import mock
+
+    from mas.runtime.boundary import apis
+    from mas.runtime.boundary.apis import ApiNotDeclared, declared_uses
+    from mas.runtime.state.codec import encode_state
+    from mas.runtime.state.registry import StateRegistry, state_doors
+
+    p = s.plugin()
+    cls = type(p)
+    s.write(p, {"key": "gate", "content": f"{_word(110)} before the gate"})
+    blob = encode_state(p.state)
+    for declared_set in (declared_uses(cls, "memory"), frozenset()):
+        bad = probe_undeclared(
+            "memory",
+            cls.__name__,
+            declared_set,
+            state_doors(),
+            args={"state.save": ((p.state,), {}), "state.restore": ((p.state, blob, True), {})},
+            probe=lambda: copy.deepcopy(encode_state(p.state)),
+        )
+        assert not bad, "; ".join(bad)
+    # the registry the host keeps is the only way a checkpoint reaches the plugin: through the same doors
+    for declares, refused in ((frozenset(), "state.save"), (frozenset({"state.save"}), "state.restore")):
+        events: list[dict[str, Any]] = []
+        reg = StateRegistry()
+        before = copy.deepcopy(encode_state(p.state))
+        with mock.patch.object(apis, "_emit", events.append):  # the API is built when the map is declared
+            reg.declare("kit-memory", p.state, owner="kit", kind="memory", uses=declares)
+            try:
+                reg.snapshot()
+                reg.restore({"kit-memory": copy.deepcopy(blob)}, in_process=True)
+            except ApiNotDeclared as exc:
+                assert exc.api == refused, f"the host refused {exc.api}, not {refused}"
+            else:
+                raise AssertionError(f"{refused} was not declared and the host went through with it")
+        assert [e.get("api") for e in events] == [refused], f"the host traced {[e.get('api') for e in events]}"
+        assert encode_state(p.state) == before, f"the refusal of {refused} moved the plugin's state"
+
+
 def run_invariants(subject: MemorySubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("memory", declared(subject)))
 
 
 class MemoryConformance:
@@ -475,9 +532,11 @@ class MemoryConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        subject = self._subject()
+        why = Applies("memory", declared(subject)).outside(inv_id)
+        if why:
+            pytest.skip(why)
         try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
+            fn(subject)
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

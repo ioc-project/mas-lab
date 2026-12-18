@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+from typing import Any
 
 import pytest
 
@@ -17,6 +18,7 @@ from mas.testkit.contracts.step import (
     StepConformance,
     StepSubject,
     run_invariants,
+    subject_for,
 )
 
 
@@ -204,9 +206,73 @@ class CrashesOnRun(Good):
         return StepOutput(data={"n": self.config.get("rows").get("n")})
 
 
+class Narrow(Good):
+    """A builder that takes no concurrency or resource: the pipeline sets them after it is built."""
+
+    def __init__(self, name, config, depends_on=None, phase="post"):
+        super().__init__(name, config, depends_on, phase)
+
+
+class NarrowBlank(Narrow):
+    resource = " "
+
+
+class UsesUpstream(Good):
+    KIT_EXECUTE = {"upstream": {"up": {"data": {"rows": [1, 2]}}}}
+
+    async def execute(self, ctx):
+        return StepOutput(data={"n": len(ctx.step_outputs["up"].data["rows"])})
+
+
+class EatsUpstream(UsesUpstream):
+    async def execute(self, ctx):
+        ctx.step_outputs["up"].data["rows"].pop()
+        return StepOutput(data={})
+
+
+class UsesWorld(Good):
+    """Acts on the run it is part of through the environment port, as the environment steps do."""
+
+    KIT_EXECUTE = {"world": True}
+
+    async def execute(self, ctx):
+        from mas.library.standard.lib.environment_port import get_environment_port
+
+        control, session = get_environment_port().context().target(None, capability="pause")
+        control.pause(session, reason="kit")
+        return StepOutput(data={"session": session})
+
+
+class NeedsAFile(Good):
+    KIT_EXECUTE = {
+        "setup": lambda sb: (sb.out / "in.txt").write_text("in", encoding="utf-8"),
+        "config": {"p": "{out}/in.txt"},
+    }
+
+    async def execute(self, ctx):
+        from pathlib import Path
+
+        return StepOutput(data={"text": Path(self.config["p"]).read_text(encoding="utf-8")})
+
+
+class OverwritesItsInput(NeedsAFile):
+    async def execute(self, ctx):
+        from pathlib import Path
+
+        Path(self.config["p"]).write_text("changed", encoding="utf-8")
+        return StepOutput(data={})
+
+
+class PrintsAnAddress(Good):
+    """An object whose text carries its address says the same twice."""
+
+    async def execute(self, ctx):
+        return StepOutput(data={"thing": object()})
+
+
 def verdict(cls: type, inv_id: str) -> str:
-    (row,) = run_invariants(StepSubject(lambda n, c, **k: cls(n, c, **k), "good"), [inv_id])
-    return row[2]
+    rows = run_invariants(StepSubject(lambda n, c, **k: cls(n, c, **k), "good"), [inv_id])
+    return rows[0][2] if rows else "outside"  # an invariant about a feature the step lacks is not in its contract
 
 
 MUTANTS = [
@@ -237,6 +303,9 @@ MUTANTS = [
     (PatchesEnvOnRun, "ST-15"),
     (EditsItsConfig, "ST-15"),
     (CrashesOnRun, "ST-15"),
+    (EatsUpstream, "ST-15"),
+    (OverwritesItsInput, "ST-15"),
+    (NarrowBlank, "ST-04"),
 ]
 # a mutant that breaks one rule can also break the rule next to it
 COLLATERAL: dict[str, set[str]] = {
@@ -264,11 +333,33 @@ def test_every_invariant_has_a_mutant() -> None:
     assert {i for _, i in MUTANTS} == set(INVARIANTS)
 
 
-def test_a_step_that_declares_nothing_is_not_checked_for_workers() -> None:
-    assert verdict(Plain, "ST-10") == "skip"
+@pytest.mark.parametrize("cls", [Narrow, UsesUpstream, UsesWorld, NeedsAFile, PrintsAnAddress])
+def test_a_step_with_what_it_reads_is_run_and_passes(cls: type) -> None:
+    assert {i: verdict(cls, i) for i in INVARIANTS} == dict.fromkeys(INVARIANTS, "ok")
 
 
-def test_a_step_that_needs_a_config_is_not_checked_not_passed() -> None:
+def test_a_builder_without_concurrency_or_resource_is_asked_for_its_default_resource_only() -> None:
+    assert verdict(Narrow, "ST-04") == "ok"
+    assert verdict(NarrowBlank, "ST-04") == "fail"
+
+
+def test_a_step_whose_input_the_kit_cannot_make_fails() -> None:
+    class NoInput(NeedsAFile):
+        KIT_EXECUTE = {"setup": lambda sb: 1 / 0}
+
+    assert verdict(NoInput, "ST-15") in ("fail", "error")
+
+
+def test_a_step_that_declares_nothing_optional_is_not_held_to_it() -> None:
+    # kills: worker_safe and the batch fold asked of a step that declares neither, or listed as skipped
+    assert verdict(Plain, "ST-10") == "outside"
+    assert verdict(Plain, "ST-14") == "outside"
+    rows = run_invariants(StepSubject(lambda n, c, **k: Plain(n, c, **k), "good"))
+    assert {r[0] for r in rows} == set(INVARIANTS) - {"ST-10", "ST-14"}
+    assert {r[2] for r in rows} == {"ok"}, rows
+
+
+def test_a_step_that_needs_a_config_the_kit_does_not_know_fails() -> None:
     class Needs(Good):
         def __init__(self, name, config, **kw):
             if "key" not in config:
@@ -276,7 +367,27 @@ def test_a_step_that_needs_a_config_is_not_checked_not_passed() -> None:
             super().__init__(name, config, **kw)
 
     rows = run_invariants(StepSubject(lambda n, c, **k: Needs(n, c, **k), "good"))
-    assert {r[2] for r in rows} == {"skip"}
+    assert {r[2] for r in rows} <= {"fail", "error"}, rows
+
+
+def test_a_step_that_needs_a_config_is_built_from_the_one_the_kit_knows() -> None:
+    class Needs(Good):
+        def __init__(self, name, config, **kw):
+            if "key" not in config:
+                raise ValueError("'key' is required in config")
+            super().__init__(name, config, **kw)
+
+    rows = run_invariants(StepSubject(lambda n, c, **k: Needs(n, {"key": 1, **c}, **k), "good", {"key": 1}))
+    assert [r for r in rows if r[2] != "ok"] == []
+
+
+def test_a_step_class_made_inside_a_function_is_built_by_the_pipeline_all_the_same() -> None:
+    # kills: ST-13 left unchecked for a class that has no path (the checks of the tests below build theirs inline)
+    class Local(Good):
+        pass
+
+    assert "<locals>" in Local.__qualname__
+    assert verdict(Local, "ST-13") == "ok"
 
 
 class TestGoodConformance(StepConformance):
@@ -286,6 +397,21 @@ class TestGoodConformance(StepConformance):
 
 def _registered() -> list[str]:
     return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "step")
+
+
+def test_every_step_the_kit_describes_is_registered() -> None:
+    from mas.testkit.contracts.step import REGISTERED_EXECUTE
+
+    assert set(REGISTERED_EXECUTE) <= set(_registered()) or not _registered()
+
+
+@pytest.mark.parametrize("name", sorted(__import__("mas.testkit.contracts.step", fromlist=["x"]).REGISTERED_EXECUTE))
+def test_a_registered_step_the_kit_describes_is_run_not_skipped(name: str) -> None:
+    if name not in _registered():
+        pytest.skip("the step is not installed")
+    cls: Any = get_registry().resolve_by_type("step", name).load_class()
+    (row,) = run_invariants(subject_for(cls, name, {}), ["ST-15"])
+    assert row[2] != "skip", row[3]  # ok, or a failure the step owns
 
 
 def test_the_registered_steps_are_the_ones_the_kit_knows() -> None:

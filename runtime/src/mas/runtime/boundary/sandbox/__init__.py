@@ -33,6 +33,9 @@ class ExecuteSandbox(Protocol):
     # A further promise is declared the same way and read with ``getattr(sandbox, flag, False)``: ``confines_network``,
     # ``confines_processes`` (signals to other processes) and ``confines_reads`` (with ``denied_reads``, the paths).
     # ``mas-ctl verify`` holds a sandbox to the promises it declares and to none it does not.
+    # Optional attribute, True when absent: the sandbox gives the body a place of its own (a working directory it
+    # keeps apart from the host's). ``False`` for a sandbox that runs the body where it stands.
+    # isolates: bool
 
     def run(self, fn: Callable[[], T], *, tool_name: str = "") -> T: ...
 
@@ -43,6 +46,7 @@ class PassthroughSandbox:
     """No isolation. Default when the spec omits a sandbox plugin."""
 
     name = "none"
+    isolates = False  # the body runs where it stands
     confines_writes = False
 
     def run(self, fn: Callable[[], T], *, tool_name: str = "") -> T:

@@ -73,6 +73,15 @@ class CannotRestore(Counter):
         raise NotImplementedError("no")
 
 
+class StatelessWithoutRestore(Counter):
+    """Keeps no state and does not say how to restore: the kernel restores every plugin from its snapshot."""
+
+    def snapshot(self, state):
+        return {}
+
+    restore = SystemPluginBase.restore
+
+
 class RestoreLosesState(Counter):
     def restore(self, snapshot):
         return {"n": 0}
@@ -262,6 +271,8 @@ MUTANTS = [
     (SnapshotNotJson, "SP-03"),
     (CannotRestore, "SP-03"),
     (RestoreLosesState, "SP-03"),
+    (StatelessWithoutRestore, "SP-03"),
+    (StatelessWithoutRestore, "SP-07"),
     (SnapshotAliasesState, "SP-04"),
     (SessionsShare, "SP-05"),
     (FailureCorruptsState, "SP-06"),

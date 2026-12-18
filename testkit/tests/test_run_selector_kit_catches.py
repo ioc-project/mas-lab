@@ -7,6 +7,7 @@ from __future__ import annotations
 import random
 
 import pytest
+from kit_rows import one_row
 from mas.lab.benchmark.execution.roles import NoParams, PlannedRun
 from mas.testkit.contracts.run_selector import (
     INVARIANTS,
@@ -23,6 +24,7 @@ class Good(NoParams):
     DEFAULT = False
     pool = "all"
     PARAM_NAMES = frozenset()
+    RANKS_BY_SCORE = True
 
     def select(self, pool, ctx):
         if not pool:
@@ -139,11 +141,37 @@ class KeepsPartOfScenario(Good):
 
 
 def verdict(cls: type, inv_id: str) -> str:
-    (row,) = run_invariants(RunSelectorSubject(cls, cls.__name__, budgets=[({}, lambda n: (n + 1) // 2)]), [inv_id])
-    return row[2]
+    subject = RunSelectorSubject(cls, cls.__name__, budgets=[({}, lambda n: (n + 1) // 2)])
+    return one_row(run_invariants(subject, [inv_id]))[2]
+
+
+class KeepsAll(Good):
+    """Keeps the whole pool: it ranks nothing and declares no budget."""
+
+    RANKS_BY_SCORE = False
+
+    def select(self, pool, ctx):
+        return list(pool)
+
+
+class RanksByScoreAndKeepsAll(KeepsAll):
+    """Declares that it ranks by score and keeps the whole pool, a missing score included."""
+
+    RANKS_BY_SCORE = True
+
+
+def test_a_selector_that_ranks_nothing_is_outside_the_score_invariants() -> None:
+    assert [verdict(KeepsAll, i) for i in ("RS-06", "RS-08")] == ["outside", "outside"]
+    assert verdict(KeepsAll, "RS-07") == "ok"
+
+
+def test_a_selector_with_no_budget_is_outside_the_budget_invariant() -> None:
+    rows = run_invariants(RunSelectorSubject(KeepsAll, "keeps-all"), ["RS-10"])
+    assert one_row(rows)[2] == "outside"
 
 
 MUTANTS = [
+    (RanksByScoreAndKeepsAll, "RS-06"),
     (Invents, "RS-01"),
     (Repeats, "RS-01"),
     (Chance, "RS-02"),

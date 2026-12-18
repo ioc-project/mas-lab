@@ -50,6 +50,8 @@ class AdmitsAnyone(IdentityLayer):
 class NoHeaders(Lean):
     """An off identity: lists one identity and presents nothing."""
 
+    PRESENTS_NOTHING = True
+
     async def present(self, req):
         from mas.library.standard.lib.identity.contract import Evidence
 
@@ -95,3 +97,21 @@ def test_the_off_check_runs_on_an_off_identity() -> None:
 def test_a_broken_layer_turns_its_check_red(scheme, layer, check, why) -> None:
     with pytest.raises(AssertionError, match=why):
         _run(_kit(scheme, layer), CHECKS[check])
+
+
+class ClaimsToPresentNothing(Lean):
+    """Declares an off identity and presents a bearer all the same."""
+
+    PRESENTS_NOTHING = True
+
+
+def test_a_scheme_that_declares_an_off_identity_and_presents_something_is_red() -> None:
+    with pytest.raises(AssertionError, match="declares PRESENTS_NOTHING and presents"):
+        _run(_kit(ClaimsToPresentNothing, None), CHECKS["IS-53"])
+
+
+def test_a_scheme_that_does_not_declare_an_off_identity_has_no_such_invariant() -> None:
+    from mas.testkit.contracts.identity_scheme import IdentitySchemeSubject, run_invariants
+
+    row = run_invariants(IdentitySchemeSubject(lambda **kw: Lean(), "lean"), ["IS-53"])
+    assert row == []  # outside its contract: no row

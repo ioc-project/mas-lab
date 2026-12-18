@@ -13,6 +13,7 @@ from mas.runtime.schema.egress import EgressSymbol, NoOp
 
 class CotPlugin(ReactPlugin):
     plugin_id = "cot@v1"
+    TRACE_MODEL = "cot"
 
     def __init__(self) -> None:
         self._max_cot_pass = 1

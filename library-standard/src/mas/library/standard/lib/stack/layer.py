@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, ClassVar
 
 from mas.library.standard.lib.comm.capabilities import capability_set, merge_capabilities
+from mas.library.standard.lib.comm.delegation_api import class_link_uses
 from mas.library.standard.lib.stack.carrier import NO_CARRIER, Carrier
 from mas.library.standard.lib.stack.envelope import Envelope
 from mas.library.standard.lib.stack.errors import StackError
@@ -167,6 +168,12 @@ class Layer(ChainMember):
 
     def honoured_send_intents(self) -> frozenset[str] | None:
         return None
+
+    def uses(self) -> frozenset[str]:
+        """The ``delegation`` APIs the stack carries: those the transport at its bottom declared."""
+        if self.needs_lower:
+            return self._require().uses()
+        return class_link_uses(type(self))
 
     def admission(self) -> Callable[[str], bool] | None:
         """Who may connect to the link below: a check of a verified peer's subject, or ``None`` for no opinion.

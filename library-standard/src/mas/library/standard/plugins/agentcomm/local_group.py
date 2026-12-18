@@ -16,6 +16,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, ClassVar
 
 from mas.library.standard.lib.comm.capabilities import capability_set
+from mas.library.standard.lib.comm.delegation_api import LINK_USES
 from mas.library.standard.lib.comm.headers import bound_headers, merge_headers
 from mas.library.standard.lib.comm.local_link import LocalLinkBase
 from mas.library.standard.lib.comm.message import bound_envelope, message_envelope
@@ -260,6 +261,7 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
     CAPABILITIES: ClassVar[dict[str, bool]] = capability_set(
         unicast=True, anycast=True, group=True, ordered=True, isolation=True
     )
+    USES: ClassVar[frozenset[str]] = LINK_USES
     _FABRIC_PARAMS: ClassVar[tuple[str, ...]] = (
         "history_limit",
         "overflow",

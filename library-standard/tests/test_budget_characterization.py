@@ -232,6 +232,8 @@ def test_odd_ceilings_keep_the_result_they_always_had(ceiling: Any, calls_allowe
 
 
 class _Store:
+    USES = frozenset({"state.save", "state.restore"})
+
     def __init__(self) -> None:
         self.payload: dict[str, Any] | None = None
 

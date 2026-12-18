@@ -1,6 +1,5 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-from __future__ import annotations
 """Codec base class — abstract encoder/decoder pair.
 
 A ``Codec`` handles encoding (write) and decoding (read) of a specific
@@ -31,6 +30,7 @@ Example::
             ...
 """
 
+from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from typing import Any, ClassVar
@@ -51,6 +51,18 @@ class Codec(ABC):
 
     store_type: ClassVar[str]
     """Store type handled by this codec (e.g. ``"clickhouse"``, ``"neo4j"``, ``"filesystem"``)."""
+
+    WRITES: ClassVar[bool] = True
+    """It writes a store (``encode``); ``False`` for a reader of a database."""
+
+    READS: ClassVar[bool] = True
+    """It reads a store back (``decode``); ``False`` for a push to a collector."""
+
+    NAME_OPTION: ClassVar[str | None] = None
+    """The option that names one object when a store keeps several (``filename``); ``None``: one object per store."""
+
+    OVER_SERVER: ClassVar[bool] = False
+    """Its store is a server it talks to over the network (a collector, a database), not a file or a graph."""
 
     def __init__(self, store: DatastoreSpec) -> None:
         self.store = store

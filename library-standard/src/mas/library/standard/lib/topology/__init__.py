@@ -57,6 +57,9 @@ class Topology:
     kind: ClassVar[str] = ""
     #: The parameter names the shape reads.
     allowed: ClassVar[frozenset[str]] = frozenset()
+    #: The properties the shape guarantees at every roster size: "connected", "tree", "symmetric", "linear" or
+    #: "degree<=N". Empty: it guarantees none. The conformance kit checks the ones listed here.
+    guarantees: ClassVar[tuple[str, ...]] = ()
 
     def channels(self, agents: Sequence[str], params: Mapping[str, Any]) -> list[Channel]:
         raise NotImplementedError

@@ -1,0 +1,9 @@
+features:
+  request_bounds: "the max_turns or max_s setting (a bound on the turns or the time of a request)"
+  end_call: "the end and error settings (the call a turn with no termination of its own makes)"
+  delegation_bounds: "the max_delegations and max_depth settings (a bound on the open delegations of a turn and on their depth)"
+requires:
+  TE-06: request_bounds
+  TE-10: end_call
+  TE-11: end_call
+  TE-13: delegation_bounds

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
+from kit_rows import one_row
 from mas.runtime.registry import get_registry
 from mas.runtime.state.fields import PluginState, Stateful, state_field
 from mas.testkit.contracts.memory import INVARIANTS, MemoryConformance, MemorySubject, run_invariants
@@ -25,6 +26,7 @@ class Good(Stateful):
     """A dict of key to text; a search is a case-folded substring match."""
 
     plugin_id = "kit-good-memory"
+    USES = frozenset({"state.save", "state.restore"})
     agent_id = "default"
 
     def __init__(self, db_path: str = "") -> None:
@@ -225,7 +227,7 @@ class WritesOnClose(Good):
 def verdict(cls: type, inv_id: str) -> str:
     if cls is Shared:
         Shared.shared = {}
-    (row,) = run_invariants(MemorySubject(cls, cls.__name__), [inv_id])
+    row = one_row(run_invariants(MemorySubject(cls, cls.__name__), [inv_id]))
     return row[2]
 
 
@@ -269,7 +271,8 @@ def test_mutant_turns_only_its_invariant_red(cls: type, inv_id: str) -> None:
 
 
 def test_every_invariant_has_a_mutant() -> None:
-    assert {i for _, i in MUTANTS} | {"ME-15"} == set(INVARIANTS)
+    # ME-15 is the kernel's chokepoint; ME-17 (the state gate) is mutated in the api_gate delegation/inbox/state file
+    assert {i for _, i in MUTANTS} | {"ME-15", "ME-17"} == set(INVARIANTS)
 
 
 def test_a_kernel_that_lets_a_blocked_write_through_is_caught(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -289,6 +292,42 @@ def test_a_memory_that_writes_on_its_own_is_caught() -> None:
             return super().read_memory(memory_type, **kw)
 
     assert verdict(SelfWriting, "ME-15") == "fail"
+
+
+class Bare:
+    """The reference memory without a state map and without a store path: it declares neither."""
+
+    plugin_id = "kit-bare-memory"
+    agent_id = "default"
+
+    def __init__(self) -> None:
+        self._inner = Good()
+
+    def write_memory(self, memory_type, payload):
+        return self._inner.write_memory(memory_type, payload)
+
+    def read_memory(self, memory_type, **kw):
+        return self._inner.read_memory(memory_type, **kw)
+
+
+def test_a_memory_that_declares_no_state_map_and_no_store_path_is_not_held_to_them() -> None:
+    # kills: the checkpoint and shared-path invariants run on, or listed as skipped for, a memory that declares neither
+    for inv_id in ("ME-11", "ME-12", "ME-13", "ME-16"):
+        assert verdict(Bare, inv_id) == "outside", inv_id
+
+
+def test_a_memory_that_declares_a_state_map_and_has_none_is_red() -> None:
+    # kills: a Stateful plugin with no state map being left out of the checkpoint contract
+    class NoMap(Good):
+        def __init__(self, db_path: str = "") -> None:
+            super().__init__(db_path)
+            self.state = None
+
+        def write_memory(self, memory_type, payload):
+            return {"status": "ok", "key": "k", "version": 1}
+
+    assert verdict(NoMap, "ME-11") in ("fail", "error")
+    assert verdict(NoMap, "ME-12") in ("fail", "error")
 
 
 class TestGoodConformance(MemoryConformance):

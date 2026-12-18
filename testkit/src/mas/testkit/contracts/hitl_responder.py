@@ -28,7 +28,7 @@ import pytest
 from mas.runtime.schema.egress import EmitHitlRequest
 from mas.runtime.schema.hitl import HitlQuestionType, HitlResolveChoice
 from mas.runtime.schema.ingress import HitlResolve
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -274,7 +274,5 @@ class HitlResponderConformance:
         statement, fn = INVARIANTS[inv_id]
         try:
             fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

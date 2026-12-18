@@ -111,10 +111,10 @@ tasks:
       - python3 scripts/ruff_changed.py format-check
 
   certify-all:
-    desc: "Certify every registered plugin against its contract (OUT=dir to keep the certificates; CHANGED=file, a list of changed paths, to certify only the plugins they can affect; JOBS=n to certify n kinds at once)"
+    desc: "Certify every registered plugin against its contract (OUT=dir to keep the certificates; CHANGED=file, a list of changed paths, to certify only the plugins they can affect; REPORT=file to keep the JSON report; JOBS=n to certify n kinds at once)"
     deps: [install-dev]
     cmds:
-      - "{{.VENV}}/python -m mas.testkit.validate certify-all {{if .OUT}}--out {{.OUT}}{{end}} {{if .CHANGED}}--changed {{.CHANGED}}{{end}} {{if .JOBS}}--jobs {{.JOBS}}{{end}}"
+      - "{{.VENV}}/python -m mas.testkit.validate certify-all {{if .OUT}}--out {{.OUT}}{{end}} {{if .CHANGED}}--changed {{.CHANGED}}{{end}} {{if .REPORT}}--report {{.REPORT}}{{end}} {{if .JOBS}}--jobs {{.JOBS}}{{end}}"
 
   verify-testkit:
     desc: "The testkit's own tests: each kit turns its broken plugins red (TESTS='paths' to run only those, as the testkit-tests CI job does for a pull request; the processes follow XDIST, '-n logical' in CI: one per vCPU, where '-n auto' counts physical cores; a test that runs over 300 s fails alone instead of holding the job)"
@@ -147,6 +147,7 @@ tasks:
           tests/test_ci_paths.py \
           tests/test_ci_python.py \
           tests/test_ci_gate.py \
+          tests/test_ci_certify_summary.py \
           tests/test_ci_testkit_tests.py \
           tests/test_ci_gate_parity.py \
           tests/test_no_raw_threads.py \
@@ -252,6 +253,7 @@ tasks:
           tests/test_ci_paths.py \
           tests/test_ci_python.py \
           tests/test_ci_gate.py \
+          tests/test_ci_certify_summary.py \
           tests/test_ci_testkit_tests.py \
           tests/test_ci_gate_parity.py \
           tests/test_no_raw_threads.py \

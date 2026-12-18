@@ -490,6 +490,9 @@ class IdentityScheme(Protocol):
     scheme: ClassVar[str]
     capabilities: ClassVar[frozenset[str]]
     PARAMS_SCHEMA: ClassVar[Mapping[str, Any]]
+    #: A wallet whose identity is off on purpose (the ``none`` scheme): what it presents adds no header, no meta, no
+    #: payload and no advertise, so a send through an identity layer goes down as it was.
+    PRESENTS_NOTHING: ClassVar[bool] = False
 
     @classmethod
     @abstractmethod

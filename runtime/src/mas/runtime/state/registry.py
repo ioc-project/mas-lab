@@ -6,10 +6,11 @@ from __future__ import annotations
 
 import copy
 import logging
-from collections.abc import Callable, Iterator, Mapping, Sequence, Set
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, fields, is_dataclass
 from typing import Any, Protocol, runtime_checkable
 
+from mas.runtime.boundary.apis import build_api
 from mas.runtime.state.codec import (
     StateCodecError,
     apply_state,
@@ -41,6 +42,24 @@ STATEFUL_KINDS: frozenset[str] = frozenset(
     }
 )
 KERNEL_KIND = "kernel"
+#: Plugin kinds whose map is saved and restored through the APIs they declared (``state.save``, ``state.restore``).
+GATED_KINDS: frozenset[str] = frozenset({"memory"})
+
+
+def _save_state(state: PluginState) -> dict[str, Any]:
+    """The door ``state.save``: the map as a checkpoint holds it."""
+    state.before_snapshot()
+    return encode_state(state)
+
+
+def _restore_state(state: PluginState, blob: dict[str, Any], in_process: bool) -> tuple[dict[str, Any], list[str]]:
+    """The door ``state.restore``: the blob decoded against the map (nothing is applied until the host applies it)."""
+    return decode_state(state, blob, in_process=in_process)
+
+
+def state_doors() -> dict[str, Callable[..., Any]]:
+    """The host's own function behind each state API (what the kit checks the gate against)."""
+    return {"state.save": _save_state, "state.restore": _restore_state}
 
 
 class _ReadOnlyMap(Mapping):
@@ -137,6 +156,8 @@ class _Entry:
     state: PluginState
     owner: str
     kind: str
+    save: Callable[[PluginState], dict[str, Any]] = _save_state
+    restore: Callable[..., tuple[dict[str, Any], list[str]]] = _restore_state
 
 
 class StateRegistry:
@@ -154,7 +175,18 @@ class StateRegistry:
         self._pending: dict[str, tuple[dict[str, Any], bool]] = {}
         self._warned: set[str] = set()
 
-    def declare(self, name: str, state: PluginState, *, owner: str, kind: str = KERNEL_KIND) -> None:
+    def declare(
+        self,
+        name: str,
+        state: PluginState,
+        *,
+        owner: str,
+        kind: str = KERNEL_KIND,
+        uses: Collection[str] | None = None,
+    ) -> None:
+        """Add a map. ``uses`` is what the owner's class declared: for a kind in :data:`GATED_KINDS` the map is saved
+        and restored only through the ``state.save`` and ``state.restore`` it declared (a call to the other is refused).
+        A kind that is gated and gives no ``uses`` declares nothing."""
         if not name:
             raise ValueError("map name must be non-empty")
         if kind != KERNEL_KIND and kind not in STATEFUL_KINDS:
@@ -185,7 +217,11 @@ class StateRegistry:
             self._apply_all([(name, state, values)])
             del self._pending[name]
             self._warn_unknown(name, unknown)
-        self._maps[name] = _Entry(name=name, state=state, owner=owner, kind=kind)
+        entry = _Entry(name=name, state=state, owner=owner, kind=kind)
+        if kind in GATED_KINDS:
+            api = build_api(kind, owner, uses or (), state_doors(), probe=lambda: encode_state(state))
+            entry.save, entry.restore = api.state.save, api.state.restore
+        self._maps[name] = entry
 
     def has(self, name: str) -> bool:
         return name in self._maps
@@ -215,9 +251,8 @@ class StateRegistry:
     def _encode_all(self, *, digest: dict[str, Any] | None) -> dict[str, Any]:
         payload: dict[str, Any] = {}
         for name, entry in list(self._maps.items()):
-            entry.state.before_snapshot()
             try:
-                payload[name] = encode_state(entry.state)
+                payload[name] = entry.save(entry.state)
             except StateCodecError as exc:
                 raise StateCodecError(f"map {name!r}: {exc}") from None
             if digest is not None and entry.kind != KERNEL_KIND and not is_default_state(entry.state):
@@ -253,7 +288,7 @@ class StateRegistry:
                 waiting[name] = (copy.deepcopy(blob), in_process)
                 continue
             try:
-                values, unknown = decode_state(entry.state, blob, in_process=in_process)
+                values, unknown = entry.restore(entry.state, blob, in_process)
             except StateCodecError as exc:
                 raise StateCodecError(f"map {name!r}: {exc}") from None
             self._warn_unknown(name, unknown)

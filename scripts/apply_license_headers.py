@@ -429,9 +429,7 @@ def find_license_region(lines: list[str], style: CommentStyle, start: int) -> tu
     return header_start, i
 
 
-def find_all_license_regions(
-    lines: list[str], style: CommentStyle, start: int
-) -> list[tuple[int, int]]:
+def find_all_license_regions(lines: list[str], style: CommentStyle, start: int) -> list[tuple[int, int]]:
     """Find every license-like comment block at or after *start*."""
     regions: list[tuple[int, int]] = []
     i = start
@@ -452,16 +450,10 @@ def _line_has_license_marker(line: str, style: CommentStyle) -> bool:
     content = _strip_comment_content(line, style)
     if not content:
         return False
-    return bool(
-        COPYRIGHT_CISCO.search(content)
-        or SPDX_APACHE.search(content)
-        or _looks_like_license_text(content)
-    )
+    return bool(COPYRIGHT_CISCO.search(content) or SPDX_APACHE.search(content) or _looks_like_license_text(content))
 
 
-def _scan_inline_license_markers(
-    lines: list[str], style: CommentStyle, *, after: int
-) -> list[int]:
+def _scan_inline_license_markers(lines: list[str], style: CommentStyle, *, after: int) -> list[int]:
     """Line numbers (1-based) of license markers after index *after*."""
     hits: list[int] = []
     for i in range(after, len(lines)):
@@ -493,9 +485,7 @@ def audit_content(text: str, style: CommentStyle) -> AuditResult:
     issues: list[str] = []
 
     if first_start != preamble_end:
-        issues.append(
-            f"header not at expected line {preamble_end + 1} (found at {first_start + 1})"
-        )
+        issues.append(f"header not at expected line {preamble_end + 1} (found at {first_start + 1})")
 
     if not _header_matches_canonical(first_block, style):
         parsed = _canonical_from_comments(first_block, style)
@@ -689,11 +679,7 @@ def main() -> int:
             f"duplicate={len(grouped.get('duplicate', []))} "
             f"binary={len(grouped.get('binary', []))}"
         )
-        problems = (
-            grouped.get("missing", [])
-            + grouped.get("incompatible", [])
-            + grouped.get("duplicate", [])
-        )
+        problems = grouped.get("missing", []) + grouped.get("incompatible", []) + grouped.get("duplicate", [])
         return 1 if problems else 0
 
     counts: dict[str, int] = {}

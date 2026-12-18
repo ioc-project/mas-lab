@@ -76,6 +76,8 @@ class OuterWithHandle(PluginState):
 
 
 class _Store:
+    USES = frozenset({"state.save", "state.restore"})
+
     def __init__(self) -> None:
         self.payload: dict | None = None
 

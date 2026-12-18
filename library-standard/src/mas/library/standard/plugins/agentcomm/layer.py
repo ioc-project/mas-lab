@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import Any, ClassVar, cast
 
 from mas.library.standard.lib.comm.capabilities import capability_set, read_capabilities
+from mas.library.standard.lib.comm.delegation_api import link_uses
 from mas.library.standard.lib.comm.send_async import asend_via
 from mas.library.standard.lib.comm.send_context import align_send
 from mas.runtime.aio import await_on_loop, run_sync, warn_sync_plugin
@@ -45,8 +46,15 @@ class BoundLayer:
             raise AttributeError("lower layer has no agent_id")
         return str(value)
 
+    @property
+    def IN_PROCESS(self) -> bool:  # noqa: N802  (a declared flag: a layer adds no wire, it is the link's)
+        return getattr(self._lower, "IN_PROCESS", False) is True
+
     def capabilities(self) -> dict[str, bool]:
         return read_capabilities(self._require()) or capability_set()
+
+    def uses(self) -> frozenset[str]:
+        return link_uses(self._require())
 
     def start(self) -> None:
         if self._started:

@@ -210,6 +210,8 @@ class SemanticMemoryPlugin(MemoryProviderPlugin, ContextContract, Stateful):
         Default retriever tuning parameters, forwarded to auto-created retriever.
     """
 
+    USES = frozenset({"state.save", "state.restore"})  # its rows join a checkpoint and come back from one
+
     plugin_id = "semantic_memory@v1"
     implements = ["memory"]
     requires: List[str] = []

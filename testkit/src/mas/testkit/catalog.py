@@ -13,6 +13,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import importlib
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,7 @@ GAP_KINDS = {
 }
 
 FRAGMENTS = PATH.with_name("contracts.d")
+APPLIES = PATH.with_name("applies.d")
 MACHINES = {"mealy", "state", "function", "wrap"}
 CLASSES = {"structure", "safety", "liveness", "determinism", "mealy", "isolation", "security", "resilience"}
 TIERS = ("sanity", "contract", "invariant", "composition")
@@ -53,7 +55,20 @@ def load() -> dict[str, Any]:
 
 
 def _files() -> list[Path]:
-    return [PATH, *sorted(FRAGMENTS.glob("*.yaml"))]
+    return [PATH, *sorted(FRAGMENTS.glob("*.yaml")), *sorted(APPLIES.glob("*.yaml"))]
+
+
+@functools.cache
+def applicability(checks: str) -> tuple[dict[str, str], dict[str, str]]:
+    """``(features, requires)`` of a kit (``applies.d/<checks>.yaml``): the optional features a plugin of the kind can
+    declare, each with what declaring it means, and the invariants that hold only for a plugin that declares one.
+
+    An invariant not in ``requires`` is part of the contract of every plugin of the kind."""
+    path = APPLIES / f"{checks}.yaml"
+    if not path.exists():
+        return {}, {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return dict(data.get("features") or {}), dict(data.get("requires") or {})
 
 
 def digest() -> str:
@@ -104,6 +119,30 @@ def _labels(where: str, prop: dict) -> list[str]:
     return out
 
 
+def _applicability_problems(where: str, checks: str | None, known: dict[str, str]) -> list[str]:
+    """The applicability table of a kit against its invariants: each invariant it names exists, each feature it names is
+    described, and each feature described is needed by some invariant."""
+    if not checks:
+        return []
+    features, requires = applicability(checks)
+    out = [
+        f"{where}: applies.d/{checks}.yaml requires {i}, which is not an invariant of the kit"
+        for i in requires
+        if i not in known
+    ]
+    out += [
+        f"{where}: {i} requires {f!r}, which the table does not describe"
+        for i, f in requires.items()
+        if f not in features
+    ]
+    out += [
+        f"{where}: feature {f!r} is described and no invariant requires it"
+        for f in features
+        if f not in requires.values()
+    ]
+    return out
+
+
 def problems(registry_categories: set[str] | None = None) -> list[str]:
     """What is wrong with the catalogue against the code; empty when they agree."""
     out: list[str] = []
@@ -122,6 +161,7 @@ def problems(registry_categories: set[str] | None = None) -> list[str]:
         except ImportError as exc:
             out.append(f"{where}: cannot import {module}: {exc}")
         known = invariants_of(kind)
+        out += _applicability_problems(where, entry.get("checks"), known)
         used: set[str] = set()
         seen: set[str] = set()
         for prop in entry["properties"]:
@@ -166,10 +206,12 @@ def problems(registry_categories: set[str] | None = None) -> list[str]:
     return out
 
 
-def evaluate(kind: str, verdicts: dict[str, tuple[str, str]]) -> list[dict]:
+def evaluate(kind: str, verdicts: dict[str, tuple[str, str]], outside: Iterable[str] = ()) -> list[dict]:
     """Each property of a kind against the verdicts of a certificate (``{invariant id: (verdict, detail)}``).
 
-    ``guaranteed`` all its invariants hold; ``violated`` one fails; ``not_checked`` one was skipped, with the reason;
+    ``outside`` lists the invariants the plugin's certificate leaves out because they are not in its contract.
+    ``guaranteed`` all its invariants hold; ``violated`` one fails; ``not_checked`` one was skipped or has no verdict;
+    ``not_applicable`` every invariant of it is outside the plugin's contract (no such feature);
     ``gap`` no invariant checks it, with the reason."""
     out = []
     for prop in properties(kind):
@@ -184,6 +226,10 @@ def evaluate(kind: str, verdicts: dict[str, tuple[str, str]]) -> list[dict]:
         ids = prop.get("invariants") or []
         if not ids:
             out.append({**row, "state": "gap", "why": prop["gap"], "gap_kind": prop.get("gap_kind", "open")})
+            continue
+        ids = [i for i in ids if i not in outside]  # left out of the certificate: not in this plugin's contract
+        if not ids:
+            out.append({**row, "state": "not_applicable", "invariants": [], "why": "not in this plugin's contract"})
             continue
         got = {i: verdicts.get(i, ("missing", "the certificate has no verdict for it")) for i in ids}
         bad = [i for i, (v, _) in got.items() if v in ("fail", "error")]

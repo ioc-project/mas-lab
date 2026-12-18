@@ -74,6 +74,8 @@ class LlmCacheMiddleware(LayerLifecycle):
     call_kinds = ("llm",)
     priority = 100
     stores_llm_responses = True
+    # Replay-only (``raise_on_miss``): a call it holds no answer for is refused, not sent on.
+    refusal = {"params": {"raise_on_miss": True}, "ops": ("LLM_CALL",)}
 
     inner: Any
     middleware_id: str = "llm_cache"

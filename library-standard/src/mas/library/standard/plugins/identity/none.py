@@ -37,6 +37,7 @@ class NoIdentity(IdentityScheme, Verifier, Describer):
 
     scheme: ClassVar[str] = "none"
     ANONYMOUS_OK: ClassVar[bool] = True
+    PRESENTS_NOTHING: ClassVar[bool] = True
     capabilities: ClassVar[frozenset[str]] = frozenset({CAP_VERIFY, CAP_DESCRIBE})
     PARAMS_SCHEMA: ClassVar[Mapping[str, Any]] = {
         "type": "object",

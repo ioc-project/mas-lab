@@ -76,6 +76,7 @@ class LlmSchedulerMiddleware(LayerLifecycle):
     priority = 40
     stores_llm_responses = False
     paces_llm_calls = True
+    refuses = False
 
     inner: Any
     middleware_id: str = "llm_scheduler"

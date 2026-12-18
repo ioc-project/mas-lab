@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from kit_rows import one_row
 from mas.runtime import hostenv
 from mas.runtime.registry import get_registry
 from mas.testkit.contracts.execute_sandbox import (
@@ -438,13 +439,30 @@ class FalselyOutOfProcess(LeaksEnv):
     runs_in_process = False
 
 
+class Bare:
+    """Runs the body where it stands, and says so."""
+
+    name = "none"
+    isolates = False
+    confines_writes = False
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    def run(self, fn, *, tool_name: str = ""):
+        return fn()
+
+    async def arun(self, fn, *, tool_name: str = ""):
+        return await fn()
+
+
 def subject(cls: type, tmp: Path) -> ExecuteSandboxSubject:
     counter = iter(range(10_000))
     return ExecuteSandboxSubject(lambda: cls(tmp / f"box{next(counter)}"), cls.__name__)
 
 
 def verdict(cls: type, inv_id: str, tmp: Path) -> str:
-    (row,) = run_invariants(subject(cls, tmp), [inv_id])
+    row = one_row(run_invariants(subject(cls, tmp), [inv_id]))
     return row[2]
 
 
@@ -488,8 +506,15 @@ def test_good_is_correct(tmp_path) -> None:
         [i for i in INVARIANTS if i != "XS-14"], "ok"
     )
     # a sandbox that declares nothing is not asked for what it does not promise
-    assert {verdict(Good, i, tmp_path) for i in ("XS-11", "XS-12", "XS-13", "XS-14")} == {"skip"}
+    assert {verdict(Good, i, tmp_path) for i in ("XS-11", "XS-12", "XS-13", "XS-14")} == {"outside"}
     assert verdict(ReadConfined, "XS-14", tmp_path) == "ok"
+
+
+def test_a_sandbox_that_runs_the_body_where_it_stands_is_not_asked_for_a_place(tmp_path) -> None:
+    assert {i: verdict(Bare, i, tmp_path) for i in ("XS-05", "XS-10", "XS-11", "XS-14")} == dict.fromkeys(
+        ("XS-05", "XS-10", "XS-11", "XS-14"), "outside"
+    )
+    assert verdict(Good, "XS-05", tmp_path) == "ok"
 
 
 HOST_MEMORY = ("XS-01", "XS-02", "XS-08")
@@ -500,7 +525,7 @@ def test_out_of_process_sandbox_is_asked_what_a_copy_can_show(tmp_path) -> None:
     read from its return value: nothing is skipped on the ground that host memory is out of reach."""
     rows = {r[0]: r for r in run_invariants(subject(OutOfProcess, tmp_path), list(INVARIANTS))}
     assert {i: rows[i][2] for i in HOST_MEMORY} == dict.fromkeys(HOST_MEMORY, "ok"), rows
-    assert {r[2] for r in rows.values()} <= {"ok", "skip"}, rows
+    assert {r[2] for r in rows.values()} == {"ok"}, rows
 
 
 def test_a_false_declaration_does_not_excuse_the_others(tmp_path) -> None:

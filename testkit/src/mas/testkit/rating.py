@@ -6,8 +6,8 @@ The rating measures the checks that exist, not absolute reliability. A property 
 certificate says its invariants hold; a property nothing checks (a gap) or whose check was skipped is never passed.
 
 * weight of a property: high 5, medium 3, low 1;
-* ``score``: weight of the guaranteed properties over the weight of every property that applies (a gap of kind
-  ``not_applicable`` does not apply), as a percentage;
+* ``score``: weight of the guaranteed properties over the weight of every property that applies (a property none of
+  whose invariants is in the plugin's contract, and a gap of kind ``not_applicable``, do not apply), as a percentage;
 * ``coverage``: weight of the properties that were checked (guaranteed or violated) over the same total;
 * ``checked_score``: weight guaranteed over weight checked, for the reader who wants quality apart from coverage;
 * ``grade``: A at 90 or more, B at 75, C at 60, D at 40, E below; a violated high-severity property caps it at D
@@ -26,7 +26,7 @@ WEIGHTS = {"high": 5, "medium": 3, "low": 1}
 GRADES = (("A", 90.0), ("B", 75.0), ("C", 60.0), ("D", 40.0))
 ORDER = "ABCDE"
 CAP = "D"
-STATES = ("guaranteed", "violated", "not_checked", "gap")
+STATES = ("guaranteed", "violated", "not_checked", "gap")  # the states of a property that counts in the score
 DRAG_BELOW = 90.0  # a plugin drags a class down when its score for it is under an A
 
 
@@ -35,7 +35,10 @@ def weight(prop: dict) -> int:
 
 
 def applies(prop: dict) -> bool:
-    return not (prop["state"] == "gap" and prop.get("gap_kind") == "not_applicable")
+    """Whether the property is part of this plugin's contract: not one about a feature it does not have."""
+    return prop["state"] != "not_applicable" and not (
+        prop["state"] == "gap" and prop.get("gap_kind") == "not_applicable"
+    )
 
 
 def grade_of(score: float) -> str:
@@ -60,6 +63,7 @@ def _share(props: list[dict]) -> dict[str, Any]:
         "checked_score": round(100.0 * good / checked, 1) if checked else None,
         "properties": len(live),
         **{s: sum(p["state"] == s for p in live) for s in STATES},
+        "not_applicable": sum(p["state"] == "not_applicable" for p in props),
     }
 
 
@@ -104,7 +108,7 @@ def summary(props: list[dict]) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for key in ("severity", "tier"):
         out[f"by_{key}"] = {
-            value: {s: sum(p["state"] == s for p in props if p.get(key) == value) for s in STATES}
+            value: {s: sum(p["state"] == s for p in props if p.get(key) == value) for s in (*STATES, "not_applicable")}
             for value in sorted({p.get(key) for p in props if p.get(key)})
         }
     return out

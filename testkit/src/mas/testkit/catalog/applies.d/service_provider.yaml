@@ -1,0 +1,9 @@
+features:
+  process: "a process the kit can start (a compose provider needs docker and a compose project, which the kit does not build)"
+requires:
+  SP-03: process
+  SP-04: process
+  SP-05: process
+  SP-06: process
+  SP-07: process
+  SP-08: process

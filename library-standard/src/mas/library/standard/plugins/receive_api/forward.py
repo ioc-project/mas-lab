@@ -15,6 +15,7 @@ class Forward(ReceiveBase):
     on-delegation. The caller of a task gets the answer of the agent it was passed to."""
 
     plugin_id = "forward"
+    USES = frozenset()  # it passes on what arrives, declines nothing, and starts no turn of its own
 
     def __init__(self, *, to: str = "", intents: Sequence[str] = (), **options: object) -> None:
         super().__init__(**options)

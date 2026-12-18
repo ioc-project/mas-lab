@@ -230,6 +230,7 @@ class ConfinedSandbox:
     """
 
     name = "confined"
+    isolates = True  # the body runs in a place of its own
     confines_writes = False  # becomes True on an instance once a backend is active
     confines_network = False  # True on an instance made with deny_network
     confines_processes = False  # True on an instance made with deny_signals

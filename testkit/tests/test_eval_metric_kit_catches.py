@@ -10,6 +10,7 @@ import socket
 from typing import Any
 
 import pytest
+from kit_rows import one_row
 from mas.library.eval.metrics import EvalMetric, MetricContext, RunInputs
 from mas.testkit.contracts.eval_metric import (
     INVARIANTS,
@@ -228,13 +229,15 @@ def test_a_good_metric_holds_every_invariant() -> None:
     assert [(i, v, d) for i, _, v, d in rows if v != "ok"] == []
 
 
-def test_a_metric_that_needs_a_judge_model_is_declared_and_not_scored() -> None:
+def test_a_metric_that_needs_a_judge_model_is_held_to_its_declaration_only() -> None:
     class Judge(Good):
         requires_llm = True
 
-    rows = {i: v for i, _, v, _ in run_invariants(subject_for(Judge, "judge", {}))}
-    assert rows["EM-01"] == "ok"
-    assert {v for i, v in rows.items() if i != "EM-01"} == {"skip"}
+    subject = subject_for(Judge, "judge", {})
+    assert one_row(run_invariants(subject, ["EM-01"]))[2] == "ok"
+    for inv_id in INVARIANTS:
+        if inv_id != "EM-01":
+            assert one_row(run_invariants(subject, [inv_id]))[2] == "outside", inv_id
 
 
 def test_a_metric_that_reads_files_of_its_own_shape_says_so() -> None:

@@ -1,0 +1,6 @@
+features:
+  params: "any setting (PARAMS is empty)"
+  in_flight: "an in_flight count of the places taken (EXPOSES_IN_FLIGHT)"
+requires:
+  AD-02: params
+  AD-09: in_flight

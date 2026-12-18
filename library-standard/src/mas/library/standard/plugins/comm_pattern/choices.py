@@ -14,6 +14,7 @@ class All(CommPattern):
     """Every member: a broadcast. The default."""
 
     kind: ClassVar[str] = "all"
+    fairness: ClassVar[str] = "fixed"  # the same selection at every send
 
     def choose(self, members: Sequence[str], key: str, state: Mapping[str, object], seed: int) -> Selection:
         return Selection(tuple(members))
@@ -23,6 +24,7 @@ class RoundRobin(CommPattern):
     """One member per send, in turn: the n-th send goes to member ``n mod size``."""
 
     kind: ClassVar[str] = "round_robin"
+    fairness: ClassVar[str] = "rotating"  # every member is reached in turn
 
     def choose(self, members: Sequence[str], key: str, state: Mapping[str, object], seed: int) -> Selection:
         sent = state.get("sent", 0)

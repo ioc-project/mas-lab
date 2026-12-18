@@ -129,8 +129,8 @@ def test_mutant_is_caught(cls: type, inv_id: str) -> None:
     assert verdict(cls, inv_id) in ("fail", "error")
 
 
-def test_a_generator_that_needs_parameters_and_lists_no_example_is_not_checked() -> None:
-    assert verdict(NeedsParamsNoExample, "GE-04") == "skip"
+def test_a_generator_that_needs_parameters_and_lists_no_example_fails() -> None:
+    assert verdict(NeedsParamsNoExample, "GE-04") == "fail"
 
 
 def test_every_invariant_has_a_mutant() -> None:

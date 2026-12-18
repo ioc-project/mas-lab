@@ -11,10 +11,14 @@ Run it from the command line, ``mas-ctl verify --plugin call_layer retry``, or i
     class TestMyLayer(CallLayerConformance):
         plugin_class = MyLayer
 
-Hooks (all optional): ``make_plugin()`` (default ``plugin_class.wrap(inner, params)``), ``params`` (what ``wrap`` is
-given), ``make_refusing()`` (a layer that is in a state where it refuses the next call, with the inner call it
-wraps: a breaker that is open, a ceiling that is reached, a credential that is missing; the refusal checks are skipped
-without it) and ``timeout_s`` (how long a call may take to answer, default 5 seconds).
+A layer declares what it is with class attributes: ``call_kinds`` (the calls it applies to), ``binds_identity`` (it is
+installed on a transport, not wrapped around a call), ``keeps_state``, ``refuses`` and, for a layer that refuses,
+``refusal`` (how to put it in a state where it refuses the next call: the params it is wrapped with, the number of
+failing calls to make first and the operations it then refuses).
+
+Hooks (all optional): ``params`` (what ``wrap`` is given), ``make_refusing()`` (a layer that is in a state where it
+refuses the next call, with the inner call it wraps; it takes the place of ``refusal``) and ``timeout_s`` (how long a
+call may take to answer, default 5 seconds).
 """
 
 from __future__ import annotations
@@ -29,7 +33,7 @@ import pytest
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -88,13 +92,21 @@ def _io(op: str, n: int = 7) -> InvokeEngineIo:
     return InvokeEngineIo(correlation_id=n, op=op)
 
 
-def _kinds(layer: Any) -> tuple[str, ...]:
-    return tuple(getattr(layer, "call_kinds", ()) or ())
+def _kinds(cls: type) -> tuple[str, ...]:
+    return tuple(getattr(cls, "call_kinds", ()) or ())
 
 
-def _wraps_calls(s: CallLayerSubject) -> None:
+def declared(s: CallLayerSubject) -> set[str]:
+    """The optional features the layer class declares: what it binds, and the calls it applies to."""
     if getattr(s.cls, "binds_identity", False):
-        raise NotChecked("it is installed on a transport (see the identity checks), not wrapped around a call")
+        return {"binds_identity"}
+    kinds = _kinds(s.cls)
+    out = {"wraps_calls"}
+    if any(k in kinds for k in OPS):
+        out.add("applies_to_calls")
+    if any(k not in kinds for k in OPS):
+        out.add("partial_kinds")
+    return out
 
 
 def _call(layer: Any, io: InvokeEngineIo) -> EngineIoReturn:
@@ -121,7 +133,6 @@ def _declared(s: CallLayerSubject) -> None:
 
 @invariant("CL-02", "It starts and stops as often as it is asked, and says what it can do as flags.")
 def _lifecycle(s: CallLayerSubject) -> None:
-    _wraps_calls(s)
     layer = s.make(Inner())
     layer.start()
     layer.start()
@@ -133,12 +144,7 @@ def _lifecycle(s: CallLayerSubject) -> None:
 
 @invariant("CL-03", "A call of a kind it does not apply to goes through as it is: the inner call's answer, untouched.")
 def _transparent(s: CallLayerSubject) -> None:
-    _wraps_calls(s)
-    probe = s.make(Inner())
-    outside = [k for k in OPS if k not in _kinds(probe)]
-    if not outside:
-        raise NotChecked("it applies to every kind of call")
-    for kind in outside:
+    for kind in [k for k in OPS if k not in _kinds(s.cls)]:
         inner = Inner()
         layer = s.make(inner)
         got = _call(layer, _io(OPS[kind]))
@@ -150,12 +156,7 @@ def _transparent(s: CallLayerSubject) -> None:
     "CL-04", "A call it applies to comes back as the same call's answer, from one call of the inner one at most."
 )
 def _applies(s: CallLayerSubject) -> None:
-    _wraps_calls(s)
-    probe = s.make(Inner())
-    kinds = [k for k in OPS if k in _kinds(probe)]
-    if not kinds:
-        raise NotChecked("it applies to no model or tool call")
-    for kind in kinds:
+    for kind in [k for k in OPS if k in _kinds(s.cls)]:
         inner = Inner()
         got = _call(s.make(inner), _io(OPS[kind], 11))
         assert isinstance(got, EngineIoReturn), f"a {kind} call answered {type(got).__name__}"
@@ -165,12 +166,7 @@ def _applies(s: CallLayerSubject) -> None:
 
 @invariant("CL-05", "A failure of the inner call is not turned into a success.")
 def _failure_stays(s: CallLayerSubject) -> None:
-    _wraps_calls(s)
-    probe = s.make(Inner())
-    kinds = [k for k in OPS if k in _kinds(probe)]
-    if not kinds:
-        raise NotChecked("it applies to no model or tool call")
-    for kind in kinds:
+    for kind in [k for k in OPS if k in _kinds(s.cls)]:
         failed = EngineIoReturn(correlation_id=5, response_kind="ERROR", text="boom", failure_class="permanent")
         got = _call(s.make(Inner(failed)), _io(OPS[kind], 5))
         assert got.response_kind == "ERROR", f"a failed {kind} call came back as {got.response_kind}"
@@ -206,7 +202,6 @@ def _answers(layer: Any, ios: list[InvokeEngineIo], timeout_s: float) -> list[An
     "Every call gets one answer within the timeout, carrying that call's id, when calls overlap and when it fails.",
 )
 def _one_answer(s: CallLayerSubject) -> None:
-    _wraps_calls(s)
     for fail in ("", "return", "raise"):
         for op in OPS.values():
             ids = [1, 2, 41, 1_000_000, 7]
@@ -221,16 +216,53 @@ def _one_answer(s: CallLayerSubject) -> None:
                     raise AssertionError(f"{what} raised {answer!r} though the inner call succeeded")
 
 
+def _refusing_state(s: CallLayerSubject) -> tuple[Callable[[], tuple[Any, Inner]], tuple[str, ...]]:
+    """How to put the layer in a state where it refuses: what the caller gave, else what the layer declares
+    (``refusal``: the params it is wrapped with, the failing calls to make first, the operations it then refuses)."""
+    if s.refusing is not None:
+        return s.refusing, s.refusing_ops
+    spec = getattr(s.cls, "refusal", None)
+    assert spec, (
+        "it declares it can refuse a call (refuses = True) and no way to put it in a state where it does (refusal)"
+    )
+
+    def make() -> tuple[Any, Inner]:
+        inner = Inner(fail="raise" if spec.get("failures") else "")
+        layer = s.cls.wrap(inner, dict(spec.get("params") or {}))
+        for n in range(int(spec.get("failures", 0))):
+            try:
+                asyncio.run(layer.ainvoke(_io("LLM_CALL", 1 + n)))
+            except ClassifiedFailure:
+                pass
+        inner.seen.clear()
+        return layer, inner
+
+    return make, tuple(spec["ops"])
+
+
+def _never_refuses(s: CallLayerSubject) -> None:
+    """A layer that declares ``refuses = False`` must send on every call it handles, whatever the inner call does."""
+    for kind, op in OPS.items():
+        if kind not in _kinds(s.cls):
+            continue
+        for fail in ("", "return", "raise", "unavailable"):
+            inner = Inner(fail=fail)
+            _answers(s.make(inner), [_io(op, 5)], s.timeout_s)
+            assert inner.seen, f"it declares it never refuses, but a {op} call (inner {fail or 'ok'}) was not sent on"
+
+
 @invariant(
     "CL-07",
     "A layer that refuses answers with a typed refusal for that call, sends nothing on, and never raises "
     "anything else.",
 )
 def _refusal(s: CallLayerSubject) -> None:
-    if s.refusing is None:
-        raise NotChecked("no way to put it in a state where it refuses (a breaker open, a ceiling reached)")
-    for op in s.refusing_ops:
-        layer, inner = s.refusing()
+    if s.refusing is None and not getattr(s.cls, "refuses", True):
+        _never_refuses(s)  # it declares it never refuses: every call it handles is sent on
+        return
+    refusing, ops = _refusing_state(s)
+    for op in ops:
+        layer, inner = refusing()
         sent = len(inner.seen)
         (answer,) = _answers(layer, [_io(op, 9)], s.timeout_s)
         if isinstance(answer, EngineIoReturn):
@@ -264,10 +296,6 @@ def _duplicate_dropped(s: CallLayerSubject) -> None:
     from mas.runtime.driver.instance import RuntimeInstance
     from mas.runtime.kernel.config import KernelConfig
 
-    _wraps_calls(s)
-    probe = s.make(Inner())
-    if not [k for k in OPS if k in _kinds(probe)]:
-        raise NotChecked("it applies to no model or tool call")
     given: list[EngineIoReturn] = []
     holder: list[Any] = []
     drops: list[str] = []
@@ -296,8 +324,12 @@ def _duplicate_dropped(s: CallLayerSubject) -> None:
     )
     holder.append(inst)
     trace = inst.run_user_text("go")
-    if not trace.client_responses or not given:
-        raise NotChecked("a turn through this layer does not end with a reply with the default parameters")
+    assert given, "no call of the turn went through the layer, though it declares call kinds it applies to"
+    if not getattr(s.cls, "stores_llm_responses", False):
+        # A layer that declares it stores model responses replays the scripted model's tool request for the same
+        # request for ever, so its turn runs to its step limit: the replays above are still checked. For any other
+        # layer the turn must end with a reply.
+        assert trace.client_responses, "a turn through this layer does not end with a reply to the client"
     assert not drops, drops[0]
     for answer in (*given, *reversed(given)):  # and after the turn
         replay(answer)
@@ -332,12 +364,14 @@ def _outcome(layer: Any, inner: Inner, io: InvokeEngineIo, timeout_s: float) -> 
     "recorded, as the session's checkpoint restores it, answers the next calls as the first does.",
 )
 def _in_checkpoint(s: CallLayerSubject) -> None:
-    _wraps_calls(s)
     import copy
     import json
 
-    if _port_of(s.make(Inner())) is None:
-        raise NotChecked("it keeps nothing in the running spec")
+    if not getattr(s.cls, "keeps_state", True):
+        assert _port_of(s.make(Inner())) is None, (
+            "it declares it keeps no state (keeps_state = False) but holds a spec port"
+        )
+        return  # it keeps nothing in the spec, so there is nothing a checkpoint could lose
     for fail in ("unavailable", "raise", "return"):
         for op in OPS.values():
             for k in range(8):  # k failed calls, then the layer is saved and a copy is restored
@@ -345,8 +379,8 @@ def _in_checkpoint(s: CallLayerSubject) -> None:
                 first = s.make(inner)
                 for n in range(k):
                     _outcome(first, inner, _io(op, 100 + n), s.timeout_s)
-                port = _port_of(first)
-                saved = json.loads(json.dumps({name: port.targets(name) for name in port._states}))
+                port = _port_of(first)  # none: it keeps nothing in the spec, so nothing is saved
+                saved = json.loads(json.dumps({n: port.targets(n) for n in port._states})) if port else {}
                 inner2 = Inner(fail=fail)
                 second = s.make(inner2)
                 for name, targets in copy.deepcopy(saved).items():
@@ -362,11 +396,6 @@ def _in_checkpoint(s: CallLayerSubject) -> None:
                     )
 
 
-def _identity_layer(s: CallLayerSubject) -> None:
-    if not getattr(s.cls, "binds_identity", False):
-        raise NotChecked("it binds no identity")
-
-
 def _refused(exc: BaseException) -> bool:
     from mas.runtime.boundary.agentcomm.protocol import AgentCommError
 
@@ -379,7 +408,6 @@ def _refused(exc: BaseException) -> bool:
     "request go down as they were, with no header and nothing added.",
 )
 def _identity_off(s: CallLayerSubject) -> None:
-    _identity_layer(s)
     from mas.testkit.contracts import call_layer_identity as world
 
     for between in (0, 2):
@@ -410,7 +438,6 @@ def _identity_off(s: CallLayerSubject) -> None:
     "one presentation per send, one header value on the wire, one resend to answer a challenge.",
 )
 def _identity_evidence_once(s: CallLayerSubject) -> None:
-    _identity_layer(s)
     from mas.testkit.contracts import call_layer_identity as world
 
     for between in (0, 1, 3):
@@ -448,7 +475,6 @@ def _identity_evidence_once(s: CallLayerSubject) -> None:
 def _no_request_after_revocation(s: CallLayerSubject) -> None:
     import asyncio
 
-    _identity_layer(s)
     from mas.testkit.contracts import call_layer_identity as world
 
     def revoke(caller: Any, how: str) -> None:
@@ -485,7 +511,7 @@ def _no_request_after_revocation(s: CallLayerSubject) -> None:
 
 
 def run_invariants(subject: CallLayerSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("call_layer", declared(subject)))
 
 
 class CallLayerConformance:
@@ -514,9 +540,9 @@ class CallLayerConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        if why := Applies("call_layer", declared(self._subject())).outside(inv_id):
+            pytest.skip(why)
         try:
             fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

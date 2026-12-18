@@ -47,7 +47,7 @@ from typing import Any
 
 import pytest
 from mas.runtime.boundary.loop import LoopError, LoopReply, LoopTask
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -65,6 +65,11 @@ class AgentLoopSubject:
     make_env: Callable[[dict[str, str]], Any] | None = None
     make_hostile: Callable[[str], tuple[Any, float] | None] | None = None
     binding: dict[str, Any] | None = None
+    # what the loop class DECLARES (``USES`` holding ``process.start``): True, the loop starts a process and is held to
+    # the environment it gives it; False or None, it starts none or declares nothing, and has no environment of its own
+    starts_process: bool | None = None
+    # the loop class, to read its declaration (``USES``) from
+    cls: type | None = None
 
     def loop(self) -> Any:
         return self.make()
@@ -164,8 +169,7 @@ def _concurrent(s: AgentLoopSubject) -> None:
 
 @invariant("AL-07", "When the harness fails the loop raises LoopError and nothing else.")
 def _failure_is_loop_error(s: AgentLoopSubject) -> None:
-    if s.make_failing is None:
-        raise NotChecked("the subject gives no failing loop")
+    assert s.make_failing is not None, "the subject must give make_failing: a loop over a harness that fails"
     loop = s.make_failing()
     try:
         for text in _TEXTS[:3]:
@@ -182,8 +186,7 @@ def _failure_is_loop_error(s: AgentLoopSubject) -> None:
 
 @invariant("AL-08", "A failure does not carry the caller's headers or identity: the error says nothing of them.")
 def _failure_keeps_secrets(s: AgentLoopSubject) -> None:
-    if s.make_failing is None:
-        raise NotChecked("the subject gives no failing loop")
+    assert s.make_failing is not None, "the subject must give make_failing: a loop over a harness that fails"
     loop = s.make_failing()
     try:
         task = _task("hi", context_id="ctx-1", caller=SECRET, headers={"Authorization": SECRET, "mas.trace": "t"})
@@ -216,7 +219,7 @@ def _descendants() -> dict[int, str]:
         )
         out, _ = listing.communicate(timeout=10)
     except (OSError, subprocess.SubprocessError) as exc:
-        raise NotChecked(f"the process table cannot be read here: {exc}") from exc
+        raise AssertionError(f"the process table must be readable here (ps), and it is not: {exc}") from exc
     parent: dict[int, int] = {}
     state: dict[int, str] = {}
     for line in out.splitlines():
@@ -265,8 +268,10 @@ def _process_released(s: AgentLoopSubject) -> None:
     "The harness starts with exactly the environment the loop was given: nothing of the host's own is inherited.",
 )
 def _environment_closed(s: AgentLoopSubject) -> None:
-    if s.make_env is None:
-        raise NotChecked("the subject gives no loop whose harness reports its environment")
+    assert s.make_env is not None, (
+        "it declares process.start in USES: the subject must give make_env, a loop whose harness reports "
+        "its environment"
+    )
     ambient = {"MAS_KIT_AMBIENT_SECRET": "ambient-9f31", "AWS_SECRET_ACCESS_KEY": "ambient-aws-9f31"}
     # names a runtime adds to a process of its own accord, whatever it was given
     runtime = {"LC_CTYPE", "PWD", "SHLVL", "_", "OLDPWD", "__CF_USER_TEXT_ENCODING"}
@@ -326,8 +331,7 @@ _BIG = "x" * 20_000  # over the size cap a hostile loop is built with (2000 byte
     "and leaves no process.",
 )
 def _bounded(s: AgentLoopSubject) -> None:
-    if s.make_hostile is None:
-        raise NotChecked("the subject gives no loop with caps over a hostile harness")
+    assert s.make_hostile is not None, "the subject must give make_hostile: a loop with caps over a hostile harness"
     before = set(_descendants())
     checked = 0
     for mode in ("hang", "flood", "oversize"):
@@ -358,8 +362,7 @@ def _bounded(s: AgentLoopSubject) -> None:
                 break
             time.sleep(0.05)
         assert not leaked, f"mode {mode}: {len(leaked)} process(es) outlived close: {sorted(leaked.items())}"
-    if not checked:
-        raise NotChecked("the loop has no cap for a harness that hangs, floods or is given too large a task")
+    assert checked, "the loop has no cap for a harness that hangs, floods or is given too large a task"
 
 
 class _Spy:
@@ -448,6 +451,48 @@ def _governed_boundary(s: AgentLoopSubject) -> None:
         assert host.loop.loop_id == s.name, "the host's loop is not the one the spec named"
     finally:
         host.close()
+
+
+@invariant(
+    "AL-14",
+    "A loop starts a process only through the host's process.start door, and only when it declared it: the API an "
+    "undeclared loop is handed refuses with a typed error and one trace event and starts nothing, and a task run "
+    "starts no process outside the door.",
+)
+def _process_door(s: AgentLoopSubject) -> None:
+    from mas.runtime.boundary import host_doors
+    from mas.runtime.boundary.apis import declared_uses
+    from mas.testkit.contracts.base import probe_undeclared
+    from mas.testkit.contracts.host_door_probes import counted, spawn_guard
+
+    cls = s.cls if s.cls is not None else type(s.loop())
+    doors, calls = counted(host_doors.DOORS, ("process.start",))
+    real = doors["process.start"]
+
+    def start_and_reap(*a: Any, **k: Any) -> Any:  # the probe calls a declared door: what it starts is ended at once
+        proc = real(*a, **k)
+        proc.kill()
+        proc.wait()
+        return proc
+
+    doors["process.start"] = start_and_reap
+    for declared_set in (declared_uses(cls, "agent_loop"), frozenset()):
+        bad = probe_undeclared(
+            "agent_loop",
+            cls.__name__,
+            declared_set,
+            doors,
+            args={"process.start": ((["/bin/true"],), {"env": {}})},
+            probe=lambda: tuple(calls),
+        )
+        assert not bad, "; ".join(bad)
+    with spawn_guard() as outside:
+        loop = s.loop()
+        try:
+            loop.run(_task("hello", context_id="ctx-1", turn_id="t-1", caller="kit"))
+        finally:
+            loop.close()
+    assert not outside, f"the loop started a process outside the host's door: {outside[:2]}"
 
 
 # --- the registered loops, over harnesses that run here and nowhere else ----------------------------------------------
@@ -602,26 +647,24 @@ def _a2a(failing: bool = False) -> Any:
 
 
 VARIANTS: dict[str, Callable[[Path], tuple[str, Callable[[], Any], Callable[[], Any] | None]]] = {
-    "stdio-harness/line/per-task": lambda tmp: (
+    f"stdio-harness/{framing}/{lifecycle}": lambda tmp, framing=framing, lifecycle=lifecycle: (
         "stdio-harness",
-        lambda: _stdio("per-task", "line", tmp),
+        lambda: _stdio(lifecycle, framing, tmp),
         lambda: _stdio("", "", tmp, True),
-    ),
-    "stdio-harness/line/persistent": lambda tmp: ("stdio-harness", lambda: _stdio("persistent", "line", tmp), None),
-    "stdio-harness/jsonrpc/per-task": lambda tmp: ("stdio-harness", lambda: _stdio("per-task", "jsonrpc", tmp), None),
-    "stdio-harness/jsonrpc/persistent": lambda tmp: (
-        "stdio-harness",
-        lambda: _stdio("persistent", "jsonrpc", tmp),
-        None,
-    ),
+    )
+    for framing in ("line", "jsonrpc")
+    for lifecycle in ("per-task", "persistent")
+}
+VARIANTS |= {
     "a2a-harness": lambda tmp: ("a2a-harness", lambda: _a2a(), lambda: _a2a(True)),
 }
 
 
 #: The variants whose harness can report its environment, by variant name.
 ENV_VARIANTS: dict[str, Callable[[Path], Callable[[dict[str, str]], Any]]] = {
-    "stdio-harness/jsonrpc/per-task": lambda tmp: _stdio_env("per-task", tmp),
-    "stdio-harness/jsonrpc/persistent": lambda tmp: _stdio_env("persistent", tmp),
+    f"stdio-harness/{framing}/{lifecycle}": lambda tmp, lifecycle=lifecycle: _stdio_env(lifecycle, tmp)
+    for framing in ("line", "jsonrpc")
+    for lifecycle in ("per-task", "persistent")
 }
 
 
@@ -646,18 +689,29 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> AgentLoopSubject:
                 binding = {"type": name, "params": {"url": "http://127.0.0.1:9"}}
             break
     else:
-        raise NotChecked(f"{plugin_name} has no harness the kit can run here")
+        raise AssertionError(f"{plugin_name} has no harness the kit can run here: add one to VARIANTS")
 
     def guarded() -> Any:
         if name == "stdio-harness" and not (Path("/bin/cat").exists() and Path("/usr/bin/false").exists()):
-            raise NotChecked("the stdio harness is checked over /bin/cat and /usr/bin/false, which are not here")
+            raise AssertionError("the stdio harness is checked over /bin/cat and /usr/bin/false, which are not here")
         return make()
 
-    return AgentLoopSubject(guarded, plugin_name, failing, make_env, hostile, binding)
+    return AgentLoopSubject(guarded, plugin_name, failing, make_env, hostile, binding, _starts(cls), cls)
+
+
+def _starts(cls: type) -> bool:
+    from mas.runtime.boundary.apis import declared_uses
+
+    return "process.start" in declared_uses(cls, "agent_loop")
+
+
+def declared(subject: AgentLoopSubject) -> set[str]:
+    """The optional features the loop class declares: ``process.start`` in its ``USES``."""
+    return {"starts_process"} if subject.starts_process is True else set()
 
 
 def run_invariants(subject: AgentLoopSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("agent_loop", declared(subject)))
 
 
 class AgentLoopConformance:
@@ -684,14 +738,16 @@ class AgentLoopConformance:
         failing = self.make_failing if type(self).make_failing is not AgentLoopConformance.make_failing else None
         env = self.make_env if type(self).make_env is not AgentLoopConformance.make_env else None
         name = self.plugin_name or self.make_plugin().loop_id
-        return AgentLoopSubject(self.make_plugin, name, failing, env, hostile, self.binding)
+        cls = type(self.make_plugin())
+        return AgentLoopSubject(self.make_plugin, name, failing, env, hostile, self.binding, _starts(cls), cls)
 
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        subject = self._subject()
+        if why := Applies("agent_loop", declared(subject)).outside(inv_id):
+            pytest.skip(why)
         try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
+            fn(subject)
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

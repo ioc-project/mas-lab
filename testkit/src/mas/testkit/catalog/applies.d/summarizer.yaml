@@ -1,0 +1,11 @@
+features:
+  model_call: "a model call (calls_model is False: it drops the older turns)"
+  input_budget: "a max_input_tokens option"
+requires:
+  SM-05: model_call
+  SM-06: model_call
+  SM-07: model_call
+  SM-08: model_call
+  SM-10: model_call
+  SM-11: model_call
+  SM-12: input_budget

@@ -145,7 +145,7 @@ def test_chat_attaches_a_real_spawner_that_carries_the_model_override(tmp_path) 
     assert result.exception is None, result.output
     (spawner,) = engine.engine_tool_contracts
     assert list(spawner.templates) == ["worker"]
-    assert spawner.context.model_override == "other-model"
+    assert spawner.context._inner.model_override == "other-model"
 
 
 def test_chat_reports_a_spawner_grant_without_templates_instead_of_a_traceback(tmp_path) -> None:

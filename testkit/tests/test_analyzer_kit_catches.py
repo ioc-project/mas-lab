@@ -194,5 +194,27 @@ def test_every_invariant_has_a_mutant() -> None:
     assert {i for _, i in MUTANTS} == set(INVARIANTS)
 
 
+class NoFacts(Good):
+    """Declares nothing about what its report counts."""
+
+    REPORT_FACTS = None
+
+
+def test_an_analyzer_that_declares_no_report_facts_is_not_held_to_them() -> None:
+    # kills: AN-10 run on, or listed as skipped for, an analyzer that declares nothing about what it counts
+    assert run_invariants(AnalyzerSubject(NoFacts, "NoFacts"), ["AN-10"]) == []
+    rows = run_invariants(AnalyzerSubject(NoFacts, "NoFacts"))
+    assert {r[0] for r in rows} == set(INVARIANTS) - {"AN-10"}
+    assert {r[2] for r in rows} == {"ok"}
+
+
+def test_an_analyzer_that_declares_empty_report_facts_is_red() -> None:
+    # kills: a declaration with nothing in it passing for a check
+    class Empty(Good):
+        REPORT_FACTS = {}
+
+    assert verdict(Empty, "AN-10") in ("fail", "error")
+
+
 class TestGoodConformance(AnalyzerConformance):
     plugin_class = Good

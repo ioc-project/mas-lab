@@ -15,6 +15,7 @@ DEFAULT_KEEP_FRACTION = 0.5
 class SuccessiveHalvingSelector:
     plugin_id = "successive_halving"
     pool = "all"
+    RANKS_BY_SCORE = True  # it ranks scenarios by their scores and refuses one with no score
     PARAM_NAMES = frozenset({"keep_fraction", "keep_n"})
     BUDGETS = (
         ({"keep_n": 1}, lambda n: 1),

@@ -27,6 +27,8 @@ class A2AHarnessLoop:
     """
 
     loop_id = "a2a-harness"
+    # The agent it reaches runs elsewhere, with its own environment: the loop starts no process of its own.
+    USES: frozenset[str] = frozenset()
 
     def __init__(
         self,

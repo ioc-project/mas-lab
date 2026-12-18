@@ -119,7 +119,9 @@ def test_the_command_passes_when_every_kind_is_certified(tmp_path: Path, capsys:
 
 def test_certifying_nothing_fails(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(
-        certify, "issue_all", lambda *a, **k: {"certified": [], "failed": [], "uncertifiable": [], "skipped": []}
+        certify,
+        "issue_all",
+        lambda *a, **k: {"certified": [], "failed": [], "unchecked": [], "uncertifiable": [], "skipped": []},
     )
     assert validate.main(["certify-all", "--out", str(tmp_path)]) == 1
     # a changed-files run that skips every plugin is right to certify nothing

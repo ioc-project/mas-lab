@@ -19,6 +19,7 @@ from typing import Any
 from mas.runtime.deprecation import warn_deprecated_once
 from mas.runtime.registry import PluginEntry, construct_plugin, get_registry
 from mas.runtime.registry.provider_protocol import ManifestToolLoadError
+from mas.runtime.system_plugins.apis import system_plugin_api
 from mas.runtime.system_plugins.contract import (
     CallContext,
     SessionContext,
@@ -152,6 +153,7 @@ class _Bound:
     state: object
     settings: dict[str, Any]
     capability: str = ""
+    apis: Any = None
 
 
 @dataclass
@@ -206,7 +208,9 @@ class BoundSystemPlugins:
         bound = self._owner(tool, context.ctx if context else None)
         if bound is None:
             raise UnknownSystemToolError(tool)
-        return await bound.plugin.acall(tool, dict(args or {}), state=bound.state, context=context or CallContext())
+        context = context or CallContext()
+        context.apis = bound.apis
+        return await bound.plugin.acall(tool, dict(args or {}), state=bound.state, context=context)
 
     def snapshot(self) -> dict[str, Any]:
         return {bound.urn: dict(bound.plugin.snapshot(bound.state)) for bound in self._bound}
@@ -269,5 +273,6 @@ def load_system_plugins(
     for entry, settings in to_load:
         row = _construct(entry, settings)
         row.state = row.plugin.bind(session)
+        row.apis = system_plugin_api(row.plugin, {"agent_id": session.agent_id, "session_id": session.session_id})
         bound.add(row)
     return bound

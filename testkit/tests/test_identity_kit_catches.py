@@ -816,3 +816,36 @@ def test_a_scheme_that_signs_what_it_is_given_passes_the_sign_check() -> None:
     with bound_secrets(kit.secrets()):
         kit.test_sign_is_exercised()
         kit.test_no_revealed_secret_is_kept_on_the_object()
+
+
+# --- what a scheme is held to follows what it declares -----------------------------------------------------------
+
+
+def _subject_of(cls: type) -> Any:
+    from mas.testkit.contracts.identity_scheme import IdentitySchemeSubject
+
+    kit = _kit_for(cls)
+    hooks = {k: v for k, v in vars(type(kit)).items() if callable(v) and not k.startswith("__") and k != "make_scheme"}
+    return IdentitySchemeSubject(lambda **kw: cls(), cls.__name__, hooks)
+
+
+def _outside(cls: type) -> tuple[set[str], list[tuple[str, str]]]:
+    from mas.testkit.contracts.base import OUTSIDE_CONTRACT
+    from mas.testkit.contracts.identity_scheme import run_invariants
+
+    rows = run_invariants(_subject_of(cls))
+    return set(OUTSIDE_CONTRACT), [(i, v) for i, _, v, _ in rows if v != "ok"]
+
+
+def test_a_wallet_that_declares_no_capability_is_not_held_to_verifying_revoking_or_delegating() -> None:
+    outside, red = _outside(Lean)
+    assert red == []
+    assert {"IS-13", "IS-10", "IS-02", "IS-45", "IS-07", "IS-27", "IS-53"} <= outside
+    assert not outside & {"IS-35", "IS-36", "IS-52"}  # it presents: the wallet checks hold
+
+
+def test_a_scheme_that_declares_every_capability_but_sign_is_held_to_them() -> None:
+    outside, red = _outside(Sound)
+    assert red == []
+    assert not outside & {"IS-02", "IS-07", "IS-10", "IS-27", "IS-43"}
+    assert "IS-45" in outside

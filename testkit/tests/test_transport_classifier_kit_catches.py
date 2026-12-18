@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import pytest
+from kit_rows import one_row
 from mas.runtime.registry import get_registry
 from mas.runtime.schema.transport import INTERNAL, MESSAGE_RECEIVED, MESSAGE_SENT
 from mas.runtime.transport.classifier import Alias, AliasTable, Drop, Emit, Passthrough
@@ -158,8 +159,40 @@ class DoublesHooked(Good):
         return got
 
 
+class EmitsNothing(Good):
+    """Declares an SDK scope and never emits for a span of it."""
+
+    def classify_end(self, span):
+        return Drop() if span.scope_name == SCOPE else super().classify_end(span)
+
+
+class MapsWithoutScope(Good):
+    """Declares span names to see and no scope to see them in."""
+
+    def scope_names(self):
+        return ()
+
+
+class FromHooksOnly(Good):
+    """Owns no scope and maps nothing: its events come from the hooks."""
+
+    hooked_spans = ()
+
+    def scope_names(self):
+        return ()
+
+    def mapped_span_names(self):
+        return ()
+
+    def aliases(self):
+        return AliasTable()
+
+    def classify_end(self, span):
+        return Passthrough()
+
+
 def verdict(cls: type, inv_id: str) -> str:
-    (row,) = run_invariants(TransportClassifierSubject(cls, cls.__name__), [inv_id])
+    row = one_row(run_invariants(TransportClassifierSubject(cls, cls.__name__), [inv_id]))
     return row[2]
 
 
@@ -180,11 +213,20 @@ MUTANTS = [
     (SameEventTwice, "TC-07"),
     (ForgetsMapped, "TC-08"),
     (DoublesHooked, "TC-09"),
+    (EmitsNothing, "TC-03"),
+    (MapsWithoutScope, "TC-08"),
 ]
 
 
 def test_good_is_correct() -> None:
     assert {i: verdict(Good, i) for i in INVARIANTS} == dict.fromkeys(INVARIANTS, "ok")
+
+
+def test_a_classifier_that_declares_nothing_optional_is_not_held_to_it() -> None:
+    # kills: invariants of an undeclared feature being run, or listed as skipped
+    rows = run_invariants(TransportClassifierSubject(FromHooksOnly, "FromHooksOnly"))
+    assert {r[0] for r in rows} == set(INVARIANTS) - {"TC-03", "TC-07", "TC-08", "TC-09"}
+    assert {r[2] for r in rows} == {"ok"}, rows
 
 
 @pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])

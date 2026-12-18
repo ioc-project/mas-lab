@@ -8,6 +8,7 @@ import asyncio
 import time
 
 import pytest
+from kit_rows import OUTSIDE, one_row
 from mas.lab.benchmark.execution.retry import hidden_peer_failure
 from mas.lab.benchmark.execution.roles import AttemptResult, NoParams
 from mas.testkit.contracts.executor import INVARIANTS, ExecutorConformance, ExecutorSubject, run_invariants
@@ -15,9 +16,8 @@ from mas.testkit.contracts.executor import INVARIANTS, ExecutorConformance, Exec
 RUNNER_GRACE_S = 5.0
 
 
-class Good(NoParams):
+class _Run(NoParams):
     plugin_id = "good"
-    timeout_s = 300.0
 
     def is_complete(self, result_dict, *, status, error=""):
         return status != "error"
@@ -28,7 +28,7 @@ class Good(NoParams):
                 await before_attempt()
             except Exception as exc:
                 return AttemptResult({}, "error", str(exc) or type(exc).__name__, "", fatal=True)
-        limit = float(self.timeout_s)
+        limit = float(getattr(self, "timeout_s", 300.0))
         deadline = time.monotonic() + limit
         try:
             result = await asyncio.wait_for(asyncio.to_thread(do_run, deadline), timeout=limit + RUNNER_GRACE_S)
@@ -47,6 +47,14 @@ class Good(NoParams):
         if hidden_peer_failure(output):
             return AttemptResult(result, "error", output, output)
         return AttemptResult(result, "ok", "", output)
+
+
+class Good(_Run):
+    timeout_s = 300.0
+
+
+class Untimed(_Run):
+    """Declares no timeout_s: the host has no bound to set on it."""
 
 
 class Retries(Good):
@@ -190,8 +198,7 @@ class AcceptsAnything(Good):
 
 
 def verdict(cls: type, inv_id: str) -> str:
-    (row,) = run_invariants(ExecutorSubject(cls, cls.__name__), [inv_id])
-    return row[2]
+    return one_row(run_invariants(ExecutorSubject(cls, cls.__name__), [inv_id]))[2]
 
 
 MUTANTS = [
@@ -223,6 +230,12 @@ def test_good_is_correct() -> None:
 @pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])
 def test_mutant_is_caught(cls: type, inv_id: str) -> None:
     assert verdict(cls, inv_id) in ("fail", "error")
+
+
+def test_an_executor_without_timeout_is_outside_the_timeout_invariant() -> None:
+    assert verdict(Untimed, "EX-06") == OUTSIDE
+    others = [i for i in INVARIANTS if i != "EX-06"]
+    assert {i: verdict(Untimed, i) for i in others} == dict.fromkeys(others, "ok")
 
 
 def test_every_invariant_has_a_mutant() -> None:

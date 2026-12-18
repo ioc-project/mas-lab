@@ -54,6 +54,7 @@ def _parse_plan(text: str) -> list[dict[str, Any]]:
 
 class PlanExecutePlugin(ReactPlugin):
     plugin_id = "plan_execute@v1"
+    TRACE_MODEL = None  # it plans, then calls the tools of the plan: not the react schedule
 
     def protocol_lines(self, q: QProduct | None) -> list[str]:
         phase = (q.dp_data.get("phase") if q else None) or _PHASE_PLAN

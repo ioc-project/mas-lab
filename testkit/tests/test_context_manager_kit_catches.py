@@ -6,6 +6,7 @@ and every registered manager must pass."""
 from __future__ import annotations
 
 import pytest
+from kit_rows import one_row
 from mas.library.standard.plugins.context.conversation import StackConversation
 from mas.runtime.engine.llm_output_limits import estimate_prompt_tokens
 from mas.testkit.contracts.context_manager import (
@@ -33,8 +34,7 @@ class LastTwoTurns:
 
 
 def verdict(cls: type, inv_id: str) -> str:
-    (row,) = run_invariants(ContextManagerSubject(cls, "m", getattr(cls, "counts_tokens", None)), [inv_id])
-    return row[2]
+    return one_row(run_invariants(ContextManagerSubject(cls, "m"), [inv_id]))[2]
 
 
 class FitsTokens:
@@ -128,21 +128,12 @@ MUTANTS = [
 
 
 def test_last_two_turns_is_correct() -> None:
-    # it counts turns, not tokens: the budget check is not applicable, and says why
-    assert {i: verdict(LastTwoTurns, i) for i in INVARIANTS} == {**dict.fromkeys(INVARIANTS, "ok"), "CM-08": "skip"}
+    # it counts turns, not tokens, and declares nothing about a token budget: that invariant is outside its contract
+    assert {i: verdict(LastTwoTurns, i) for i in INVARIANTS} == {**dict.fromkeys(INVARIANTS, "ok"), "CM-08": "outside"}
 
 
 def test_a_manager_that_counts_tokens_is_correct_when_it_fits() -> None:
     assert {i: verdict(FitsTokens, i) for i in INVARIANTS} == dict.fromkeys(INVARIANTS, "ok")
-
-
-def test_the_kit_tells_a_token_counter_from_a_turn_counter() -> None:
-    class Unflagged(FitsTokens):
-        counts_tokens = None
-
-    assert verdict(Unflagged, "CM-08") == "ok"  # a smaller budget changes its output: it is checked
-    (row,) = run_invariants(ContextManagerSubject(LastTwoTurns, "m"), ["CM-08"])
-    assert row[2] == "skip" and "turns or messages" in row[3]
 
 
 @pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])
@@ -159,13 +150,13 @@ class TestLastTwoTurnsConformance(ContextManagerConformance):
 
 
 def test_a_capped_stack_keeps_user_turns_whole() -> None:
-    (row,) = run_invariants(ContextManagerSubject(lambda: StackConversation(max_messages=3), "stack"), ["CM-03"])
+    row = one_row(run_invariants(ContextManagerSubject(lambda: StackConversation(max_messages=3), "stack"), ["CM-03"]))
     assert row[2] == "ok", row[3]
 
 
 def test_the_summarizing_manager_returns_what_fits_its_token_budget() -> None:
     from mas.library.standard.plugins.context.conversation import SummarizingConversation
 
-    subject = ContextManagerSubject(lambda: SummarizingConversation(keep_turns=1), "summarising", True)
-    (row,) = run_invariants(subject, ["CM-08"])
+    subject = ContextManagerSubject(lambda: SummarizingConversation(keep_turns=1), "summarising")
+    row = one_row(run_invariants(subject, ["CM-08"]))
     assert row[2] == "ok", row[3]

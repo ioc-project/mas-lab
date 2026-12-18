@@ -1,0 +1,9 @@
+features:
+  person: "that a person answers it through a registry (a contract that sets ANSWERS_BY_ITSELF = True declares that nobody does)"
+requires:
+  HC-02: person
+  HC-03: person
+  HC-04: person
+  HC-08: person
+  HC-09: person
+  HC-11: person

@@ -12,6 +12,10 @@ Run it from the command line, ``mas-ctl verify --plugin run_selector successive_
 
     class TestMySelector(RunSelectorConformance):
         plugin_class = MySelector
+
+A selector declares, as class attributes, what it does beyond the common contract: ``RANKS_BY_SCORE = True`` (it
+keeps the best-scoring scenarios and refuses a scenario with no score) and ``BUDGETS`` (how many scenarios its params
+make it keep).
 """
 
 from __future__ import annotations
@@ -25,7 +29,7 @@ from typing import Any
 
 import pytest
 from mas.lab.benchmark.execution.roles import PlannedRun, SelectContext
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -40,6 +44,9 @@ class RunSelectorSubject:
     budgets: list[tuple[dict[str, Any], Callable[[int], int]]] = field(default_factory=list)
     """Declared budgets: (params, how many distinct scenarios it keeps out of n with distinct scores, as a function of
     n). Empty falls back on the plugin's optional ``BUDGETS`` class attribute, of the same shape."""
+
+    def declared_budgets(self) -> list[tuple[dict[str, Any], Callable[[int], int]]]:
+        return self.budgets or list(getattr(self.make(), "BUDGETS", ()))
 
     def selector(self) -> Any:
         p = self.make()
@@ -142,18 +149,8 @@ def _progress(s: RunSelectorSubject) -> None:
         assert out, f"{label}: {len(pool)} run(s) in the pool and none chosen"
 
 
-def _uses_scores(s: RunSelectorSubject) -> bool:
-    _, pool, scores = _cases()[0]
-    flipped = {k: -v for k, v in scores.items()}
-    a = {_key(r) for r in s.selector().select(list(pool), s.ctx(scores))}
-    b = {_key(r) for r in s.selector().select(list(pool), s.ctx(flipped))}
-    return a != b
-
-
 @invariant("RS-06", "A scenario with no score is refused with a ValueError, not given a guessed one.")
 def _missing_score(s: RunSelectorSubject) -> None:
-    if not _uses_scores(s):
-        raise NotChecked("the selector does not read the scores")
     _, pool, scores = _cases()[0]
     partial = {k: v for k, v in scores.items() if k != "s3"}
     try:
@@ -178,8 +175,6 @@ def _order_free(s: RunSelectorSubject) -> None:
 
 @invariant("RS-08", "A selector that ranks by score keeps the best-scoring scenario.")
 def _keeps_best(s: RunSelectorSubject) -> None:
-    if not _uses_scores(s):
-        raise NotChecked("the selector does not read the scores")
     for label, pool, scores in _cases():
         if len(set(scores.values())) != len(scores):
             continue
@@ -220,9 +215,7 @@ def _declared(s: RunSelectorSubject) -> None:
     "A selector that declares a budget (a number or fraction of scenarios to keep, as a function of its params) keeps exactly that many scenarios, with all their runs.",  # noqa: E501
 )
 def _budget(s: RunSelectorSubject) -> None:
-    budgets = s.budgets or list(getattr(s.make(), "BUDGETS", ()))
-    if not budgets:
-        raise NotChecked("it declares no budget (no BUDGETS on the plugin, none on the subject)")
+    budgets = s.declared_budgets()
     for params, keeps in budgets:
         for n in (1, 2, 3, 6, 7, 10):
             names = [f"s{k}" for k in range(n)]
@@ -240,8 +233,19 @@ def _budget(s: RunSelectorSubject) -> None:
                 assert got == held, f"params {params}: scenario {sid!r} kept {got} of its {held} runs"
 
 
+def declared(subject: RunSelectorSubject) -> set[str]:
+    """The optional features the plugin declares: ``RANKS_BY_SCORE`` is True, and ``BUDGETS`` (or a budget the subject
+    gives) is not empty."""
+    out = set()
+    if getattr(subject.make(), "RANKS_BY_SCORE", False) is True:
+        out.add("ranks_by_score")
+    if subject.declared_budgets():
+        out.add("budget")
+    return out
+
+
 def run_invariants(subject: RunSelectorSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("run_selector", declared(subject)))
 
 
 class RunSelectorConformance:
@@ -258,9 +262,10 @@ class RunSelectorConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        subject = self._subject()
+        if why := Applies("run_selector", declared(subject)).outside(inv_id):
+            pytest.skip(why)
         try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
+            fn(subject)
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

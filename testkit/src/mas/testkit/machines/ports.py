@@ -32,6 +32,8 @@ EXTERNAL: dict[str, dict[str, str]] = {
     },
     "host_flow": {n: "the agent's tools and the clock" for n in ("arm", "cancel", "fire", "stale")},
     "activation": {n: "the agent's delegations" for n in ("delegate", "answer")},
+    "children": {n: "the agent's engine tools" for n in ("spawn", "spawn_deep", "run", "stop")},
+    "wallet": {n: "the wallet's callers" for n in ("delegate", "revoke", "describe", "sign")},
     "dp_scheduler": {
         **{
             n: "the model, the tools and the context"
@@ -70,6 +72,19 @@ EXTERNAL: dict[str, dict[str, str]] = {
 OF_KIND: dict[str, tuple[str, ...]] = {
     "design_pattern": ("dp_scheduler", "dp_batch", "dp_batch_retry"),
     "receive_api": ("activation", "host_flow", "timer_inbox"),
+    "engine_tool_provider": ("children",),
+    "identity_scheme": ("wallet",),
+}
+
+#: An input of a table that is one plugin API met in another situation: the input -> the API input that drives it.
+VARIANT_OF: dict[str, str] = {"children.spawn_deep": "children.spawn"}
+
+#: An API of a machine's group that the table has no input for, with why: it reads the machine and changes nothing,
+#: and its own kit checks what it answers. A name written here that the table later gets an input for is reported.
+NO_INPUT: dict[str, str] = {
+    "wallet.verify": "checks what an inbound caller shows; the wallet is not touched (IS-* kit)",
+    "wallet.handshake": "answers a handshake; the wallet is not touched (IS-* kit)",
+    "wallet.issue": "lists the subjects the wallet can present; the wallet is not touched (IS-55, IS-56)",
 }
 
 
@@ -114,3 +129,56 @@ def machines_for(kinds: set[str]) -> list[str]:
 def links_among(names: list[str]) -> list[dict[str, str]]:
     """The declared links whose two machines are both in ``names``."""
     return [{"from": f"{s}.{o}", "to": f"{d}.{i}"} for (s, o), (d, i) in LINKS if s in names and d in names]
+
+
+def owners() -> dict[str, str]:
+    """Each input a plugin API drives or only the host may feed, by ``machine.input``, with who owns it."""
+    from mas.runtime.boundary.apis import ALL, HOST_ONLY
+
+    out: dict[str, str] = {}
+    for who, inputs in HOST_ONLY.items():
+        for name in inputs:
+            out[name] = f"host:{who}"
+    for spec in ALL.values():
+        for name in spec.drives:
+            if name != "-":
+                out[name] = out.get(name, "") + ("," if name in out else "") + spec.full
+    return out
+
+
+def api_problems(tables: dict[str, Any]) -> list[str]:
+    """What is wrong with the API vocabulary (``mas.runtime.boundary.apis``) against the machine tables.
+
+    Every external input of a table has exactly one owner: a plugin API that drives it, or the host alone (the clock,
+    the lifecycle, a person). An API drives only inputs that exist, and no API drives a host-only input."""
+    from mas.runtime.boundary.apis import ALL, HOST_ONLY
+
+    bad: list[str] = []
+    host = {name for inputs in HOST_ONLY.values() for name in inputs}
+    drives: dict[str, list[str]] = {}
+    for spec in ALL.values():
+        for name in spec.drives:
+            if name != "-":
+                drives.setdefault(name, []).append(spec.full)
+    for name, apis in drives.items():
+        machine, _, inp = name.partition(".")
+        if name in host:
+            bad.append(f"{', '.join(apis)} drives {name}, which only the host may feed")
+        has = machine in tables and inp in {i.name for i in tables[machine].inputs}
+        if machine in tables and not has and name not in NO_INPUT:
+            bad.append(f"{', '.join(apis)} drives {name}: {machine} has no input {inp!r}")
+        if has and name in NO_INPUT:
+            bad.append(f"{name} is listed as having no input, but {machine} has one: drop it from NO_INPUT")
+    for name, base in VARIANT_OF.items():
+        if name.partition(".")[0] in tables and base not in drives:
+            bad.append(f"{name} is a variant of {base}, which no plugin API drives")
+    for name in host:
+        machine, _, inp = name.partition(".")
+        if machine in tables and inp not in {i.name for i in tables[machine].inputs}:
+            bad.append(f"host-only {name}: {machine} has no input {inp!r}")
+    for machine in tables:
+        for inp in EXTERNAL.get(machine, {}):
+            name = VARIANT_OF.get(f"{machine}.{inp}", f"{machine}.{inp}")
+            if name not in host and name not in drives:
+                bad.append(f"{name}: an external input that no plugin API drives and the host does not claim")
+    return bad

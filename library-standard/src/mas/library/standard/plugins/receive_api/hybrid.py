@@ -12,7 +12,7 @@ from mas.runtime.boundary.receive_api import AgentView, Envelope, InboxView
 
 class Hybrid(ReceiveBase):
     plugin_id = "hybrid"
-    wakes_on_enqueue = True
+    USES = frozenset({"inbox.enqueue", "inbox.wake", "inbox.refuse"})
 
     def __init__(self, *, channel: str = "", intent: str = "", field: str = "", **params: object) -> None:
         super().__init__(**params)

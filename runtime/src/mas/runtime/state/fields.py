@@ -93,9 +93,15 @@ class Stateful:
         agent_id: str = "",
         instance: str = "",
     ) -> None:
-        from mas.runtime.state.registry import plugin_map_name
+        from mas.runtime.boundary.apis import declared_uses
+        from mas.runtime.state.registry import GATED_KINDS, plugin_map_name
 
         map_name = name or plugin_map_name(self.plugin_id, agent_id=agent_id, instance=instance)
         if not map_name:
             raise ValueError("Stateful plugin_id is required to declare a map")
-        registry.declare(map_name, self.state, owner=owner or f"{type(self).__name__}({self.plugin_id})", kind=kind)
+        uses = None
+        if kind in GATED_KINDS:  # the APIs this class declared decide how its map is saved and restored
+            uses = declared_uses(type(self), kind)
+        registry.declare(
+            map_name, self.state, owner=owner or f"{type(self).__name__}({self.plugin_id})", kind=kind, uses=uses
+        )

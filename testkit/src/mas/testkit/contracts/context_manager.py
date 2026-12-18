@@ -12,9 +12,8 @@ Run it from the command line, ``mas-ctl verify --plugin context_manager sliding_
     class TestMyManager(ContextManagerConformance):
         plugin_class = MyManager
 
-Hooks (all optional): ``make_plugin()`` (default ``plugin_class()``) and ``counts_tokens`` (``True`` for a manager that
-trims to a token budget, ``False`` for one that counts turns or messages; left unset, the kit tells by whether the
-budget changes what the manager returns).
+Hook (optional): ``make_plugin()`` (default ``plugin_class()``). A manager that trims to a token budget declares it with
+the class attribute ``counts_tokens = True``; one that counts turns or messages leaves it ``False``.
 """
 
 from __future__ import annotations
@@ -27,7 +26,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -39,7 +38,6 @@ TOKEN_BUDGETS = BUDGETS[1:]  # a budget of 0 means "none given": the manager has
 class ContextManagerSubject:
     make: Callable[[], Any]
     name: str
-    counts_tokens: bool | None = None  # None: the kit tells from what a smaller budget changes
 
 
 def _turn(n: int, *, tools: int = 0, text: str = "x") -> list[dict]:
@@ -165,7 +163,7 @@ def _no_growth(s: ContextManagerSubject) -> None:
 
 @invariant(
     "CM-07",
-    "It is a Mealy machine with no hidden state: after other histories, a history gets what a fresh manager gives.",
+    "It keeps no hidden state: after other histories, a history gets what a fresh manager gives.",
 )
 def _no_hidden_state(s: ContextManagerSubject) -> None:
     used = s.make()
@@ -181,17 +179,9 @@ def _refusal(exc: Exception) -> bool:
     return type(exc).__name__ == "ContextTrimmedError"
 
 
-def _counts_tokens(s: ContextManagerSubject) -> bool:
-    if s.counts_tokens is not None:
-        return s.counts_tokens
-    plugin = s.make()
-    for past in _histories():
-        try:
-            if _run(plugin, past, TOKEN_BUDGETS[0]) != _run(plugin, past, TOKEN_BUDGETS[-1]):
-                return True
-        except Exception:  # noqa: BLE001  (CM-01 reports a manager that raises)
-            return True
-    return False
+def declared(s: ContextManagerSubject) -> set[str]:
+    """The optional features the manager class declares: ``counts_tokens``, that it trims to the token budget."""
+    return {"token_budget"} if getattr(s.make(), "counts_tokens", False) else set()
 
 
 @invariant(
@@ -201,8 +191,6 @@ def _counts_tokens(s: ContextManagerSubject) -> bool:
 def _fits_budget(s: ContextManagerSubject) -> None:
     from mas.runtime.engine.llm_output_limits import estimate_prompt_tokens
 
-    if not _counts_tokens(s):
-        raise NotChecked("it counts turns or messages: its output does not depend on the token budget")
     for past in _histories():
         for budget in TOKEN_BUDGETS:
             try:
@@ -215,7 +203,7 @@ def _fits_budget(s: ContextManagerSubject) -> None:
 
 
 def run_invariants(subject: ContextManagerSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("context_manager", declared(subject)))
 
 
 class ContextManagerConformance:
@@ -223,23 +211,20 @@ class ContextManagerConformance:
 
     plugin_class: type | None = None
     plugin_name: str | None = None
-    counts_tokens: bool | None = None
 
     def make_plugin(self):
         assert self.plugin_class is not None, "set plugin_class or override make_plugin"
         return self.plugin_class()
 
     def _subject(self) -> ContextManagerSubject:
-        return ContextManagerSubject(
-            self.make_plugin, self.plugin_name or type(self.make_plugin()).__name__, self.counts_tokens
-        )
+        return ContextManagerSubject(self.make_plugin, self.plugin_name or type(self.make_plugin()).__name__)
 
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        if why := Applies("context_manager", declared(self._subject())).outside(inv_id):
+            pytest.skip(why)
         try:
             fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

@@ -178,8 +178,17 @@ def test_good_is_correct() -> None:
     assert {i: verdict(Good, i, **ALL_PAIRS) for i in INVARIANTS} == dict.fromkeys(INVARIANTS, "ok")
 
 
-def test_a_generator_declaring_no_meaning_is_not_checked_by_sg09() -> None:
-    assert verdict(Good, "SG-09") == "skip"
+def test_a_generator_declaring_no_meaning_fails_sg09() -> None:
+    # kills: a generator with no declared meaning of its design being excused
+    assert verdict(Good, "SG-09") in ("fail", "error")
+
+
+def test_a_generator_with_no_default_scheduler_holds_sg08() -> None:
+    # the host uses coverage then: a contract of every generator, not a feature to declare
+    class NoDefault(Good):
+        default_scheduler = ""
+
+    assert verdict(NoDefault, "SG-08", **ALL_PAIRS) == "ok"
 
 
 @pytest.mark.parametrize(("cls", "inv_id", "kw"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i, _ in MUTANTS])

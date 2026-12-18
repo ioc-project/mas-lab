@@ -8,6 +8,7 @@ import asyncio
 from typing import Any
 
 import pytest
+from kit_rows import OUTSIDE, one_row
 from mas.library.standard.lib.comm.capabilities import capability_set
 from mas.library.standard.lib.comm.headers import bound_headers, get_headers, merge_headers
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext, bound_inbound
@@ -30,6 +31,8 @@ INTENTS = {"", "task"}
 
 class GoodLink:
     """A reference link: routes by name, says who sent, carries hop headers, answers a resent id once."""
+
+    IN_PROCESS = True  # it hands messages to the kit's peers in this process: no remote peer
 
     def __init__(self, agent_id: str, peers: Peers, directory: dict) -> None:
         self.agent_id = agent_id
@@ -133,6 +136,34 @@ class ReturnsFailure(GoodLink):
             return await self.peers.serve(target, task)
         except Exception as exc:
             return f"error: {exc}"
+
+
+class DropsSender(GoodLink):
+    """Tells the receiver nobody sent it, and does not declare that it carries no sender."""
+
+    def _sender(self, context):
+        return None
+
+
+class DropsHeaders(GoodLink):
+    """Carries no headers at all, and does not declare it."""
+
+    def _ambient(self, headers, context):
+        return {}
+
+
+class DeclaresNoSender(DropsSender):
+    CARRIES_SENDER = False
+
+
+class DeclaresNoHeaders(DropsHeaders):
+    CARRIES_HEADERS = False
+
+
+class OverAWire(GoodLink):
+    """Declares no IN_PROCESS: it talks to a peer elsewhere, and the subject gives no fake one."""
+
+    IN_PROCESS = False
 
 
 class TrustsCaller(GoodLink):
@@ -433,8 +464,7 @@ def verdict(cls: type, inv_id: str) -> str:
         subject = AgentCommSubject(lambda: None, cls.__name__, None, fake_remote(cls))
     else:
         subject = AgentCommSubject(lambda: None, cls.__name__, good_mesh(cls))
-    (row,) = run_invariants(subject, [inv_id])
-    return row[2]
+    return one_row(run_invariants(subject, [inv_id]))[2]
 
 
 # A mutant may turn red the invariants that cannot hold when its own one is broken.
@@ -447,6 +477,8 @@ COLLATERAL = {
     RemoteWaitsForever: {"AC-16"},
     RemoteTakesLateAnswer: {"AC-16"},
     Remembers: set(),
+    DropsSender: set(),
+    DropsHeaders: set(),
 }
 
 MUTANTS = [
@@ -454,6 +486,8 @@ MUTANTS = [
     (AnswersNothing, "AC-02"),
     (ReturnsFailure, "AC-03"),
     (TrustsCaller, "AC-04"),
+    (DropsSender, "AC-04"),
+    (DropsHeaders, "AC-07"),
     (Truncates, "AC-05"),
     (SharedCell, "AC-06"),
     (LeaksAmbient, "AC-07"),
@@ -483,9 +517,22 @@ def test_good_is_correct() -> None:
     assert {i: verdict(GoodGroupLink, i) for i in INVARIANTS if i not in {"AC-16", "AC-17"}} == dict.fromkeys(
         (i for i in INVARIANTS if i not in {"AC-16", "AC-17"}), "ok"
     )
-    assert verdict(GoodLink, "AC-14") == "skip"  # a link that declares no group is not asked about groups
+    assert verdict(GoodLink, "AC-14") == OUTSIDE  # a link that declares no group is not asked about groups
     assert {verdict(FakeRemote, i) for i in ("AC-16", "AC-17")} == {"ok"}
-    assert verdict(GoodLink, "AC-16") == "skip"
+    assert {verdict(GoodLink, i) for i in ("AC-16", "AC-17")} == {OUTSIDE}  # in-process: no remote peer to ask about
+    assert verdict(OverAWire, "AC-16") == "fail"  # remote, and the subject gives no fake peer
+
+
+def test_a_subject_that_gives_no_mesh_fails_the_mesh_invariants() -> None:
+    rows = run_invariants(AgentCommSubject(lambda: None, "nameless"), ["AC-01", "AC-04"])
+    assert {r[2] for r in rows} == {"fail"}, rows
+    assert all("mesh" in r[3] for r in rows), rows
+
+
+def test_a_subject_that_gives_no_remote_peer_fails_the_remote_invariants() -> None:
+    rows = run_invariants(AgentCommSubject(lambda: None, "nameless"), ["AC-16", "AC-17"])
+    assert {r[2] for r in rows} == {"fail"}, rows
+    assert all("remote peer" in r[3] for r in rows), rows
 
 
 def test_a_link_that_cannot_stop_twice_is_caught() -> None:
@@ -495,12 +542,88 @@ def test_a_link_that_cannot_stop_twice_is_caught() -> None:
 @pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])
 def test_mutant_is_caught(cls: type, inv_id: str) -> None:
     assert verdict(cls, inv_id) in ("fail", "error")
-    red = {i for i in INVARIANTS if i != inv_id and verdict(cls, i) in ("fail", "error")}
+    # a subject that is only a fake remote peer gives no mesh, so only the remote-peer invariants concern it
+    asked = ("AC-16", "AC-17") if issubclass(cls, FakeRemote) else tuple(INVARIANTS)
+    red = {i for i in asked if i != inv_id and verdict(cls, i) in ("fail", "error")}
     assert red <= COLLATERAL.get(cls, set()), f"the mutant turns {sorted(red)} red too"
 
 
 def test_every_invariant_has_a_mutant() -> None:
-    assert {i for _, i in MUTANTS} == set(INVARIANTS)
+    # AC-18 (the delegation gate) is mutated in test_api_gate_delegation_inbox_state_catches.py
+    assert {i for _, i in MUTANTS} | {"AC-18"} == set(INVARIANTS)
+
+
+class _Wrapped:
+    """An endpoint of the real a2a mesh with one thing broken on the way out."""
+
+    def __init__(self, inner, route=lambda t: t, headers=lambda h: h, reply=lambda r: r) -> None:
+        self._inner, self._route, self._headers, self._reply = inner, route, headers, reply
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    async def asend(self, target, task, *, headers=None, **kw):
+        return self._reply(await self._inner.asend(self._route(target), task, headers=self._headers(headers), **kw))
+
+
+def _broken_a2a(**breaks):
+    from mas.testkit.contracts.agent_comm import _a2a_mesh
+
+    return lambda peers: [_Wrapped(link, **breaks) for link in _a2a_mesh(peers)]
+
+
+A2A_MUTANTS = {
+    "AC-01": {"route": lambda t: {"b": "c"}.get(t, t)},
+    "AC-05": {"reply": lambda r: r[:20]},
+    "AC-07": {"headers": lambda h: None},
+}
+
+
+def test_the_a2a_mesh_holds_and_a_broken_one_is_caught() -> None:
+    pytest.importorskip("library_ioa.plugins.a2a.agent_comm")
+    ids = list(A2A_MUTANTS)
+    rows = run_invariants(AgentCommSubject(lambda: None, "a2a"), ids)
+    assert {r[0]: r[2] for r in rows} == dict.fromkeys(ids, "ok"), "a2a: every one of these invariants runs and holds"
+    for inv_id, breaks in A2A_MUTANTS.items():
+        (row,) = run_invariants(AgentCommSubject(lambda: None, "a2a", _broken_a2a(**breaks)), [inv_id])
+        assert row[2] in ("fail", "error"), f"{inv_id}: a broken a2a mesh was not caught ({row[2]})"
+
+
+def test_a_link_that_declares_it_carries_no_sender_or_no_headers_is_not_asked_about_them() -> None:
+    # a link that drops the sender or the headers WITHOUT declaring it fails (DropsSender, DropsHeaders); one that
+    # declares it leaves the invariant out of its certificate
+    assert verdict(DeclaresNoSender, "AC-04") == OUTSIDE
+    assert verdict(DeclaresNoHeaders, "AC-07") == OUTSIDE
+
+
+def test_a_link_inside_the_process_declares_it() -> None:
+    from mas.library.standard.plugins.agentcomm.stack import StackAgentComm
+
+    for name in ("local", "local_group", "stack", "trace_context"):
+        links = AgentCommSubject(lambda: None, name).build()[1]
+        assert all(link.IN_PROCESS is True for link in links), name
+        assert run_invariants(AgentCommSubject(lambda: None, name), ["AC-16", "AC-17"]) == []
+
+    # a stack takes what its bottom link declares: over a link that does not declare it, it is not in-process
+    class Wire(GoodLink):
+        IN_PROCESS = False
+
+    over_wire = StackAgentComm(layers=[Wire("a", Peers(), {})])
+    assert over_wire.IN_PROCESS is False
+    # a link that does not declare it is not taken for an in-process one
+    assert verdict(OverAWire, "AC-17") == "fail"
+
+
+def test_a_remote_link_does_not_declare_it_is_in_process() -> None:
+    for module, cls in (
+        ("library_ioa.plugins.a2a.agent_comm", "A2AAgentComm"),
+        ("library_ioa.plugins.slim.agent_comm", "SlimAgentComm"),
+    ):
+        try:
+            mod = __import__(module, fromlist=[cls])
+        except ImportError:
+            continue
+        assert getattr(getattr(mod, cls), "IN_PROCESS", False) is not True, cls
 
 
 class TestGoodConformance(AgentCommConformance):
@@ -512,5 +635,5 @@ def _registered() -> list[str]:
     return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "agent_comm")
 
 
-def test_every_registered_link_has_a_mesh() -> None:
+def test_every_registered_link_has_a_mesh_or_a_remote() -> None:
     assert [n for n in _registered() if n not in MESHES and n not in REMOTES] == []

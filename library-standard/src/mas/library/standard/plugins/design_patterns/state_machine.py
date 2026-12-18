@@ -760,6 +760,7 @@ class StateMachinePlugin(_DeterministicBase):
     mode = "state_machine"
     # The runtime delivers (queues, or acts on a model call in flight); this pattern says what a steer means.
     STEER_MODES = frozenset({"after", "preempt", "replace"})
+    USES = frozenset({"model.call", "tools.call", "steer.interrupt", "steer.redirect"})
     State = _MachineState
     params_are_templates = True  # when run as a child, ``params`` is a table that fills in its own templates
     # Wall clock: ``started`` is kept in the checkpoint, and a restored run may continue in another process.

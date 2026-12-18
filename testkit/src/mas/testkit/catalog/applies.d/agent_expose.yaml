@@ -1,0 +1,6 @@
+features:
+  bad_settings: "settings it refuses (bad_settings)"
+  wires: "a wire besides JSON-RPC (wires)"
+requires:
+  AE-09: bad_settings
+  AE-10: wires

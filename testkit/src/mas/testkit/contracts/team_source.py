@@ -23,7 +23,7 @@ from unittest import mock
 
 import jsonschema
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -46,7 +46,9 @@ class TeamSourceSubject:
         if examples := schema.get("examples"):
             return [dict(e) for e in examples]
         if not jsonschema.Draft7Validator(schema).is_valid({}):
-            raise NotChecked("its PARAMS_SCHEMA requires parameters and lists no example of them")
+            raise AssertionError(
+                "its PARAMS_SCHEMA requires parameters and lists no example of them: add `examples` to it"
+            )
         return [{}]
 
     def build(self, params: dict[str, Any]) -> Any:
@@ -166,7 +168,5 @@ class TeamSourceConformance:
         statement, fn = INVARIANTS[inv_id]
         try:
             fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

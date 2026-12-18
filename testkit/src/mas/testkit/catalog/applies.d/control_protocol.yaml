@@ -1,0 +1,4 @@
+features:
+  exchange: "an exchange stream (a hub parameter on server())"
+requires:
+  CP2-10: exchange

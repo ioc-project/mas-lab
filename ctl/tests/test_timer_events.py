@@ -58,11 +58,12 @@ def _timer_call(host: object, tool: str, **args: object) -> str:
     """The ``timer`` plugin's tool as the engine calls it, for the agent ``opener`` of session ``s1``."""
     from mas.library.standard.plugins.system_tools.timer import TimerPlugin
     from mas.runtime.system_plugins import CallContext, SessionContext
+    from mas.runtime.system_plugins.apis import system_plugin_api
 
     plugin = TimerPlugin()
     state = plugin.bind(SessionContext(agent_id="opener", session_id="s1"))
     ctx = SimpleNamespace(agent_comm=SimpleNamespace(inbox=lambda _agent: host))
-    return plugin.call(tool, args, state=state, context=CallContext(ctx=ctx))
+    return plugin.call(tool, args, state=state, context=CallContext(ctx=ctx, apis=system_plugin_api(plugin, {})))
 
 
 def test_a_silent_peer_does_not_leave_the_opener_waiting() -> None:

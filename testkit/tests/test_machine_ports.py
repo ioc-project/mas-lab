@@ -37,3 +37,16 @@ def test_a_spec_brings_the_machines_of_its_plugins() -> None:
     assert {"dp_scheduler", "dp_batch"} <= names
     assert got["problems"] == []
     assert {"from": "timer_inbox.message", "to": "host_flow.msg"} in got["links"] or "timer_inbox" not in names
+
+
+def test_every_external_input_has_one_owner_a_plugin_api_or_the_host() -> None:
+    assert ports.api_problems(TABLES) == []
+
+
+def test_an_input_nobody_owns_or_a_host_input_a_plugin_could_reach_is_reported(monkeypatch) -> None:
+    from mas.runtime.boundary import apis
+
+    monkeypatch.setitem(apis.HOST_ONLY, "the clock", (*apis.HOST_ONLY["the clock"], "timer_inbox.arm_a"))
+    assert any("timer_inbox.arm_a" in p and "only the host may feed" in p for p in ports.api_problems(TABLES))
+    monkeypatch.setitem(apis.HOST_ONLY, "the clock", ("host_flow.fire",))
+    assert any("timer_inbox.fire_a" in p and "no plugin API drives" in p for p in ports.api_problems(TABLES))

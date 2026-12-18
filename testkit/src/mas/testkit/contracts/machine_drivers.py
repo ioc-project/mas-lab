@@ -678,3 +678,193 @@ class DpSchedulerDriver:
 
     def close(self) -> None:
         return None
+
+
+class ChildrenDriver:
+    """The spawn ledger and the children of an agent, through the context facade an engine tool is given.
+
+    The ledger and the facade are the real ones (``MaterializedEngineToolContext`` over a ``SpawnLedger``); only what
+    would run a child's turn is a stub, and a child is a bare instance. ``stop`` and ``run`` go to the child spawned
+    last. ``spawn_deep`` is a spawn from a parent already at the depth ceiling.
+    """
+
+    DEPTH = 3
+
+    def __init__(self, bound: int = 3) -> None:
+        import asyncio
+
+        from mas.testkit.contracts.engine_tool_provider import _facade
+
+        self.bound = bound
+        self.loop = asyncio.new_event_loop()
+        self.ctx = _facade(spawns=bound, depth=self.DEPTH)
+        self.ids: list[str] = []
+
+    def _spawn(self, ctx: Any) -> str:
+        return ctx.spawn_instance({}, template_id="t")
+
+    def apply(self, inp: str) -> tuple[str, bool]:
+        from mas.runtime.boundary.engine_tools import EngineToolBudgetExceeded
+        from mas.testkit.contracts.engine_tool_provider import _facade
+
+        if inp in ("spawn", "spawn_deep"):
+            ctx = self.ctx if inp == "spawn" else _facade(spawns=self.bound, depth=self.DEPTH, parent_depth=self.DEPTH)
+            try:
+                child = self._spawn(ctx)
+            except EngineToolBudgetExceeded:
+                return "refuse", False
+            self.ids.append(child)
+            return "spawned", True
+        if inp == "run":
+            self.loop.run_until_complete(self.ctx.arun_turn(self.ids[-1], "task"))
+            return "answer", True
+        if not self.ids:
+            self.ctx.teardown_instance("nobody")
+            return "unknown", True
+        self.ctx.teardown_instance(self.ids.pop())
+        return "stopped", True
+
+    def visible(self) -> dict[str, Any]:
+        return {"live": len(self.ctx.materialized.instances), "spawned": self.ctx.ledger.spawn_count("s")}
+
+    def internals(self) -> dict[str, Any]:
+        """The ledger and the facade by counts: which ids are alive depends on the path, how many does not."""
+        ledger = self.ctx.ledger
+        return {
+            "children": len(self.ctx._children),
+            "registered": len(self.ctx.materialized.bus.registered),
+            "depths": sorted(ledger._agent_depth.values()),
+            "minted": sum(ledger._sequence.values()),
+            "deepest": ledger.current_depth("s"),
+        }
+
+    def close(self) -> None:
+        self.loop.close()
+
+
+def _wallet_scheme() -> Any:
+    """A wallet of the kit that declares ``describe``, ``revoke`` and ``delegate`` and no other operation."""
+    from collections.abc import Mapping, Sequence
+
+    from mas.library.standard.lib.identity.contract import (
+        Delegation,
+        Delegator,
+        Describer,
+        Evidence,
+        IdentityError,
+        IdentityInfo,
+        IdentityScheme,
+        PresentRequest,
+        PublicView,
+        Revoker,
+    )
+
+    class KitWallet(IdentityScheme, Describer, Revoker, Delegator):
+        scheme = "kit_wallet"
+        capabilities = frozenset({"describe", "revoke", "delegate"})
+        PARAMS_SCHEMA: Mapping[str, Any] = {"type": "object"}
+
+        def __init__(self) -> None:
+            self.listed: list[IdentityInfo] = [
+                IdentityInfo(id="w0", kind="agent", subject="", labels=[], status="active")
+            ]
+
+        @classmethod
+        def from_spec(cls, params: Mapping[str, Any]) -> Any:
+            return cls()
+
+        def identities(self) -> Sequence[IdentityInfo]:
+            return [IdentityInfo(**info) for info in self.listed]
+
+        def select(self, req: PresentRequest) -> str | None:
+            return "w0"
+
+        async def present(self, req: PresentRequest) -> Evidence:
+            raise IdentityError("unsatisfiable", "kit_wallet_presents_nothing")
+
+        async def describe(self, ref: str) -> PublicView:
+            return PublicView(facts={"id": ref})
+
+        async def revoke(self, ref: str) -> None:
+            for info in self.listed:
+                if info["id"] == ref:
+                    if info["status"] == "revoked":
+                        raise IdentityError("revoked")
+                    info["status"] = "revoked"
+
+        async def delegate(self, delegation: Delegation) -> IdentityInfo:
+            child = IdentityInfo(
+                id=f"w{len(self.listed)}",
+                kind="delegated",
+                subject="",
+                labels=[],
+                status="active",
+                parent=delegation["identity"],
+            )
+            self.listed.append(child)
+            return IdentityInfo(**child)
+
+    return KitWallet()
+
+
+class WalletDriver:
+    """The wallet's door (``Caller``) over a small wallet of the kit that declares ``describe``, ``revoke`` and
+    ``delegate``. ``revoke`` takes the newest identity not revoked, the original one last; ``delegate`` and ``describe``
+    go through the original one; ``sign`` is an operation the scheme did not declare."""
+
+    def __init__(self, held: int = 3) -> None:
+        import asyncio
+
+        from mas.library.standard.lib.identity.caller import Caller
+
+        self.loop = asyncio.new_event_loop()
+        self.scheme = _wallet_scheme()
+        self.caller = Caller("kit", self.scheme)
+
+    def _listed(self) -> list[str]:
+        return [info["id"] for info in self.caller.identities()]
+
+    def apply(self, inp: str) -> tuple[str, bool]:
+        from mas.library.standard.lib.identity.contract import IdentityError
+
+        run = self.loop.run_until_complete
+        try:
+            if inp == "delegate":
+                run(self.caller.delegate({"identity": "w0"}))
+                return "delegated", True
+            if inp == "describe":
+                run(self.caller.describe("w0"))
+                return "view", True
+            if inp == "sign":
+                run(
+                    self.caller.sign(
+                        {"record": "kit", "audience": {"protocol": "", "target": ""}, "task": "", "now": 0}
+                    )
+                )
+                return "signed", True
+            live = [i for i in self._listed() if not self.caller.is_revoked(i)]
+            before = len(live)
+            try:
+                run(self.caller.revoke(live[-1] if live else "w0"))
+            except IdentityError as exc:
+                if exc.code != "revoked":
+                    raise
+            return ("revoked" if before else "already"), True
+        except IdentityError:
+            return "refuse", False
+
+    def visible(self) -> dict[str, Any]:
+        ids = self._listed()
+        return {"held": len(ids), "dead": sum(1 for i in ids if self.caller.is_revoked(i))}
+
+    def internals(self) -> dict[str, Any]:
+        """What the door and the wallet keep: the revoked set and the listing, by counts."""
+        return {
+            "revoked": len(self.caller.state.revoked),
+            "listed": len(self.scheme.listed),
+            "statuses": sorted(info["status"] for info in self.scheme.listed),
+            "cache": len(self.caller._cache),
+        }
+
+    def close(self) -> None:
+        self.loop.close()

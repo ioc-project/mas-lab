@@ -9,6 +9,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import ClassVar
 
 from mas.library.standard.lib.observability.emit import (
     EventEmitter,
@@ -55,6 +56,7 @@ class NativeObservabilityPlugin(ObservabilityPlugin):
 
     plugin_id: str = "native_observability@v1"
     implements = ["observability"]
+    FILTERS_BY_CATEGORY: ClassVar[bool] = True  # categories_include / categories_exclude
     transforms: list = field(default_factory=lambda: [NativeObservabilityTransform()])
     emitters: list[EventEmitter] = field(default_factory=list)
     context: TransformContext = field(default_factory=TransformContext)
@@ -224,6 +226,7 @@ class NativeObservabilityPlugin(ObservabilityPlugin):
         *,
         base_dir: str | Path,
         agent_id: str,
+        apis: object | None = None,
     ) -> "NativeObservabilityPlugin":
         base_path = Path(base_dir)
         native_cfg = plugin_cfg(binding.plugin_configs, NATIVE_SINK_NAMES)

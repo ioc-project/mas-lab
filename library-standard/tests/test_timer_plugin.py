@@ -13,12 +13,18 @@ from mas.library.standard.plugins.receive_api.inbox import Inbox
 from mas.library.standard.plugins.system_tools.timer import TimerPlugin
 from mas.runtime.registry.provider_protocol import ManifestToolLoadError
 from mas.runtime.system_plugins import CallContext, SessionContext
+from mas.runtime.system_plugins.apis import system_plugin_api
 
 
 def _call(plugin: TimerPlugin, host: object | None, tool: str, **args: object) -> str:
     state = plugin.bind(SessionContext(agent_id="b", session_id="s1"))
     comm = SimpleNamespace(inbox=lambda _a: host) if host is not None else None
-    return plugin.call(tool, args, state=state, context=CallContext(ctx=SimpleNamespace(agent_comm=comm)))
+    return plugin.call(
+        tool,
+        args,
+        state=state,
+        context=CallContext(ctx=SimpleNamespace(agent_comm=comm), apis=system_plugin_api(plugin, {})),
+    )
 
 
 def test_arm_replace_cancel_and_limits() -> None:

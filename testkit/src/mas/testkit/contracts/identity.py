@@ -489,6 +489,44 @@ class SchemeConformance(SchemeInvariants):
         if CAP_HANDSHAKE in declared:
             assert inspect.iscoroutinefunction(cast(Handshaker, scheme).handshake)
 
+    def test_an_undeclared_operation_is_refused_and_changes_nothing(self) -> None:
+        """An operation the wallet did not declare is refused at the host's door with one event, and nothing moves."""
+        import asyncio
+
+        from mas.library.standard.lib.identity.caller import Caller
+        from mas.runtime.boundary.apis import IDENTITY_CAPS, ApiNotDeclared
+        from mas.runtime.boundary.obs.event_stream import EventStream, reset_event_stream, set_event_stream
+
+        scheme = self.make_scheme()
+        declared = set(type(scheme).capabilities)
+        caller = Caller("kit", scheme)
+        events: list[dict[str, Any]] = []
+        stream = EventStream()
+        stream.subscribe(events.append)
+        token = set_event_stream(stream)
+        try:
+            for op in IDENTITY_CAPS:
+                if op in declared:
+                    continue
+                before = (repr(caller.identities()), caller.is_revoked())
+                before_events = len(events)
+                try:
+                    result = getattr(caller, op)({}) if op != "issue" else getattr(caller, op)()
+                    if asyncio.iscoroutine(result):
+                        result.close()
+                except ApiNotDeclared as exc:
+                    assert isinstance(exc, IdentityError) and exc.code == "unsatisfiable", f"{op}: not the typed error"
+                    assert exc.api == f"identity.{op}", f"{op}: refused as {exc.api!r}"
+                else:
+                    raise AssertionError(f"{op} is not declared and was not refused")
+                new = events[before_events:]
+                assert [e.get("api") for e in new if e.get("event") == "api_refused"] == [f"identity.{op}"], (
+                    f"{op}: {len(new)} events, not one api_refused"
+                )
+                assert (repr(caller.identities()), caller.is_revoked()) == before, f"{op}: the wallet moved"
+        finally:
+            reset_event_stream(token)
+
     def test_from_spec_rejects_bad_params(self) -> None:
         cls = type(self.make_scheme())
         schema = cls.PARAMS_SCHEMA
@@ -642,8 +680,11 @@ class SchemeConformance(SchemeInvariants):
                 )
 
     def test_sign_phase_is_honest(self) -> None:
-        """A scheme without the ``sign`` capability refuses phase ``sign``."""
+        """A scheme without the ``sign`` capability refuses phase ``sign``; one with it presents on that phase."""
         if CAP_SIGN in type(self.make_scheme()).capabilities:
+            req = self.make_sign_request()
+            assert req is not None, "declares sign: implement make_sign_request()"
+            self._valid(self._present(self.make_scheme(), {**req, "phase": "sign"}), req, "sign")
             return
         try:
             self._present(self.make_scheme(), make_request(phase="sign", request={"method": "GET", "url": "https://x"}))
@@ -1202,10 +1243,14 @@ class SchemeConformance(SchemeInvariants):
         """``(layer, lower, caller)``: the layer over ``scheme`` bound to a lower layer that records what reaches it."""
         from mas.library.standard.lib.identity.caller import Caller
         from mas.library.standard.lib.stack import Layer
+        from mas.library.standard.lib.stack.carrier import Carrier
+
+        carrier = Carrier(protocol="a2a", text=True, sections=self.sections(), meta_carried=True)
 
         class Lower(Layer):
             needs_lower = False
             endpoint = "https://peer.example"
+            CARRIER = carrier
 
             def __init__(self) -> None:
                 super().__init__()
@@ -1232,6 +1277,13 @@ class SchemeConformance(SchemeInvariants):
 
         return Envelope(payload=f"message {n}", meta={"message_id": f"m{n}", "context_id": "c1"})
 
+    def _plain_send_refused(self, exc: Exception) -> None:
+        """A wallet sends a plain message through the identity layer; only a scripted one (canned evidence that may be
+        stale by now) is excused."""
+        if self.present_is_scripted:  # type: ignore[attr-defined]
+            raise pytest.skip.Exception(f"the scripted scheme refuses a plain send ({type(exc).__name__})") from exc
+        raise AssertionError(f"a wallet refused a plain send through the identity layer: {exc!r}") from exc
+
     def _send(self, layer: Any, envelope: Any) -> Any:
         return run(layer.asend(envelope))
 
@@ -1253,8 +1305,8 @@ class SchemeConformance(SchemeInvariants):
             before = (len(phases), len(lower.sent))
             try:
                 self._send(layer, self._envelope(n))
-            except Exception as exc:  # noqa: BLE001  (a wallet may refuse a plain send; that is not this check)
-                raise pytest.skip.Exception(f"the scheme refuses a plain send ({type(exc).__name__})") from exc
+            except Exception as exc:  # noqa: BLE001
+                self._plain_send_refused(exc)
             asked = phases[before[0] :]
             assert asked.count("initiate") == 1, (
                 f"send {n}: the wallet was asked to present {asked.count('initiate')} times"
@@ -1267,9 +1319,13 @@ class SchemeConformance(SchemeInvariants):
         if isinstance(self.make_scheme(), VerifierOnly) or not self._requests():
             raise pytest.skip.Exception("a scheme that only verifies presents nothing")
         scheme = self.make_scheme()
+        if not type(scheme).PRESENTS_NOTHING:
+            raise pytest.skip.Exception("the scheme does not declare PRESENTS_NOTHING")
         evidence = self._present(scheme, self._requests()[0])
-        if evidence.get("headers") or evidence.get("meta") or "payload" in evidence or evidence.get("advertise"):
-            raise pytest.skip.Exception("the scheme presents something: not an off identity")
+        presented = (
+            evidence.get("headers") or evidence.get("meta") or "payload" in evidence or evidence.get("advertise")
+        )
+        assert not presented, f"it declares PRESENTS_NOTHING and presents {sorted(k for k, v in evidence.items() if v)}"
         layer, lower, _ = self._layer(self.make_scheme())
         for n in range(3):
             sent = self._envelope(n)
@@ -1308,7 +1364,7 @@ class SchemeConformance(SchemeInvariants):
         try:
             self._send(layer, self._envelope(0))
         except Exception as exc:  # noqa: BLE001
-            raise pytest.skip.Exception(f"the scheme refuses a plain send ({type(exc).__name__})") from exc
+            self._plain_send_refused(exc)
         sent = len(lower.sent)
         run(caller.revoke(ref))
         for n in range(1, 4):

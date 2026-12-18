@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from typing import ClassVar
 
 from mas.library.standard.lib.comm.capabilities import capability_set, read_capabilities
+from mas.library.standard.lib.comm.delegation_api import LINK_USES
 from mas.library.standard.lib.comm.payload import (
     INFORM_ASK_INTENTS,
     PUBLISH_INTENT,
@@ -21,6 +22,9 @@ class LocalLinkBase:
     """Steer sessions, honoured intents, and declared capability flags."""
 
     CAPABILITIES: ClassVar[dict[str, bool]] = capability_set(unicast=True)
+    USES: ClassVar[frozenset[str]] = LINK_USES
+    # The message goes to the peer inside this process: no socket, no remote peer to ask or to lose.
+    IN_PROCESS: ClassVar[bool] = True
     HONOURED_SEND_INTENTS = INFORM_ASK_INTENTS | {PUBLISH_INTENT}
 
     def __init__(

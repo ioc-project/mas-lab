@@ -1,0 +1,4 @@
+features:
+  ignored: "the files it leaves out of a capture (an ignored attribute, empty when it leaves out nothing)"
+requires:
+  RL-11: ignored

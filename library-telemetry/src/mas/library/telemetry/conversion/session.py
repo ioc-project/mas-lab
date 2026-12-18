@@ -9,7 +9,7 @@ only on :class:`MasOtelConverter`.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -118,6 +118,7 @@ def create_otel_export(
     session_uuid: str | None = None,
     agent_llm_models: dict[str, str] | None = None,
     runtime_logs: bool = False,
+    session_for: Callable[[str], Any] | None = None,
 ) -> OtelExport:
     """Stand up a TracerProvider + converter writing JSONL (and optional OTLP).
 
@@ -132,6 +133,9 @@ def create_otel_export(
     call builds, and the values go to those exporters only: a later build reveals again, so a
     rotated secret reaches the next export session. A secret header goes only over https or to a
     loopback endpoint.
+
+    ``session_for`` gives the HTTP session the OTLP exporters send with, for an endpoint: the host's ``export.emit``
+    door when a plugin calls this. Left out, the library's own session (for a program that embeds it).
     """
     if not OTEL_AVAILABLE:
         raise OtelSdkUnavailableError("required for OTel export")
@@ -185,7 +189,7 @@ def create_otel_export(
             OTLPSpanExporter(
                 endpoint=f"{otlp_endpoint.rstrip('/')}/v1/traces",
                 headers=headers,
-                session=_otlp_session(otlp_endpoint),
+                session=(session_for or _otlp_session)(otlp_endpoint),
             )
         )
 
@@ -236,7 +240,7 @@ def create_otel_export(
                     OTLPLogExporter(
                         endpoint=f"{otlp_endpoint.rstrip('/')}/v1/logs",
                         headers=headers,
-                        session=_otlp_session(otlp_endpoint),
+                        session=(session_for or _otlp_session)(otlp_endpoint),
                     )
                 )
             )

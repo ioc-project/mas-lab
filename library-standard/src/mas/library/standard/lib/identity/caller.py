@@ -35,11 +35,6 @@ from typing import Any, TypeVar, cast
 
 from mas.library.standard.lib.identity import observe
 from mas.library.standard.lib.identity.contract import (
-    CAP_DELEGATE,
-    CAP_DESCRIBE,
-    CAP_HANDSHAKE,
-    CAP_REVOKE,
-    CAP_VERIFY,
     MAX_PAYLOAD,
     ChallengeRequired,
     Delegation,
@@ -52,6 +47,7 @@ from mas.library.standard.lib.identity.contract import (
     IdentityInfo,
     IdentityScheme,
     Inbound,
+    Issuer,
     PresentRequest,
     PublicView,
     Revoker,
@@ -75,6 +71,7 @@ from mas.library.standard.lib.identity.rules import (
     delegation_widens,
 )
 from mas.runtime.aio import await_on_loop
+from mas.runtime.boundary.apis import IDENTITY_CAPS, ApiNotDeclared, build_api, declared_uses
 from mas.runtime.state.fields import PluginState, Stateful, state_field
 
 _T = TypeVar("_T")
@@ -112,6 +109,17 @@ class CallerState(PluginState):
             self.owner.announce_loaded(fresh)
 
 
+class IdentityApiNotDeclared(IdentityError, ApiNotDeclared):
+    """A wallet was asked for an operation its scheme did not declare: ``unsatisfiable`` with the slug ``no_<api>``, as
+    callers already read it, and an ``ApiNotDeclared`` for the host's trace and the kit."""
+
+    def __init__(self, kind: str, plugin: str, api: str, why: str = "not_declared") -> None:
+        # the two parents each build their own message: the identity one (``code:reason``) is the one callers read
+        self.code, self.reason = "unsatisfiable", f"no_{api.rpartition('.')[2]}"
+        self.kind, self.plugin, self.api, self.why = kind, plugin, api, why
+        Exception.__init__(self, f"{self.code}:{self.reason}")
+
+
 class Caller(Stateful):
     """The host's one door to a wallet. See the module text."""
 
@@ -135,6 +143,19 @@ class Caller(Stateful):
         self.state = CallerState(owner=self)
         self._listeners: list[Callable[[str], None]] = []
         self._cache: dict[tuple[Any, ...], Evidence] = {}
+        # the gate is passed once, here: an operation the scheme did not declare is replaced by a refuser on this
+        # instance, and a declared one is the method itself, so a call checks nothing
+        self.api = build_api(
+            "identity_scheme",
+            scheme.scheme,
+            declared_uses(type(scheme), "identity_scheme"),
+            {f"identity.{op}": getattr(self, op) for op in IDENTITY_CAPS},
+            context={"record": record},
+            error=IdentityApiNotDeclared,
+        )
+        for op in IDENTITY_CAPS:
+            if f"identity.{op}" not in self.api.declared:
+                setattr(self, op, getattr(self.api.identity, op))
 
     # --- what the wallet is ----------------------------------------------------------------------
 
@@ -151,11 +172,6 @@ class Caller(Stateful):
         except Exception as exc:
             _log.warning("identity scheme %s failed: %s", self.scheme.scheme, type(exc).__name__)
             raise IdentityError("unavailable") from None
-
-    def _require(self, capability: str) -> Any:
-        if capability not in self.scheme.capabilities:
-            raise IdentityError("unsatisfiable", f"no_{capability}")
-        return self.scheme
 
     def _target(self, identity: str | None, req: PresentRequest | None = None) -> str:
         """The identity a call is for: the one named, else the one the wallet selects, else the whole wallet."""
@@ -326,6 +342,17 @@ class Caller(Stateful):
             who.get("session", ""),
         )
 
+    async def sign(self, req: PresentRequest, *, text_protocols: frozenset[str] = frozenset()) -> Evidence:
+        """What the wallet shows to sign ``req`` (the ``sign`` phase of a present). Only a scheme that declared ``sign``
+        has this method; for any other it is a refuser."""
+        signed = PresentRequest(**req)
+        signed["phase"] = "sign"
+        return await self.present(signed, text_protocols=text_protocols)
+
+    async def issue(self) -> Mapping[str, str]:
+        """The subjects the wallet can present, by identity id. Only a scheme that declared ``issue`` has it."""
+        return await cast(Issuer, self.scheme).issue()
+
     async def present(
         self,
         req: PresentRequest,
@@ -416,7 +443,7 @@ class Caller(Stateful):
 
     async def handshake(self, ctx: HandshakeContext) -> Evidence:
         """Run the wallet's in-session handshake. Never cached; the result is checked like any evidence."""
-        scheme = cast(Handshaker, self._require(CAP_HANDSHAKE))
+        scheme = cast(Handshaker, self.scheme)
         full = cast(HandshakeContext, self._stamp(ctx))
         full.setdefault("audience", {"protocol": "", "target": ""})
         if "challenge" in (full.get("peer") or {}):  # an auth-required peer asks: checked like any peer challenge
@@ -447,7 +474,7 @@ class Caller(Stateful):
         ``carry_keys`` are the challenge ``carry`` keys the protocol adapter can carry. A ``revoked`` from here is
         about the caller's credential, not this wallet's identity: it does not revoke anything here.
         """
-        scheme = cast(Verifier, self._require(CAP_VERIFY))
+        scheme = cast(Verifier, self.scheme)
         if inbound.get("direction") not in ("request", "response"):
             raise IdentityError("invalid", "direction")
         seen = cast(Inbound, copy.deepcopy(dict(inbound)))
@@ -494,7 +521,7 @@ class Caller(Stateful):
 
     async def describe(self, ref: str) -> PublicView:
         """What a policy may know about identity ``ref`` without a proof."""
-        scheme = cast(Describer, self._require(CAP_DESCRIBE))
+        scheme = cast(Describer, self.scheme)
         if self.is_revoked(ref):
             raise IdentityError("revoked")
         return check_public_view(await self._guard(lambda: scheme.describe(ref), identity=ref))
@@ -505,7 +532,7 @@ class Caller(Stateful):
         Every call that ends with ``ref`` revoked publishes exactly one ``identity.revoke`` event for it, also when the
         wallet answers ``revoked`` because it held the identity as revoked already (that answer is raised as it is).
         """
-        scheme = cast(Revoker, self._require(CAP_REVOKE))
+        scheme = cast(Revoker, self.scheme)
         try:
             await self._guard(lambda: scheme.revoke(ref), identity=ref, revokes=False)
         except IdentityError as exc:
@@ -521,7 +548,7 @@ class Caller(Stateful):
         wallet, else the grant the wallet lists for the parent. A result with no grant under a parent that has one
         cannot be shown to be inside it and is refused (``refused:delegation_widens``).
         """
-        scheme = cast(Delegator, self._require(CAP_DELEGATE))
+        scheme = cast(Delegator, self.scheme)
         full = cast(Delegation, dict(delegation))
         full["now"] = float(self._clock())
         asked = cast(

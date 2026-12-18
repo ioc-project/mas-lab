@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 
 import pytest
+from kit_rows import one_row
 from mas.library.standard.plugins.checkpoint import InMemoryCheckpointStore, JsonCheckpointStore
 from mas.testkit.contracts.checkpoint_store import (
     INVARIANTS,
@@ -140,8 +141,29 @@ class TornDisk(JsonCheckpointStore):
         return path
 
 
+class Bare:
+    """A store with no directory and no validator: nothing it saves can fail, and it has no place but the process."""
+
+    USES = frozenset({"state.save", "state.restore"})
+
+    def __init__(self) -> None:
+        self._inner = InMemoryCheckpointStore()
+
+    def save(self, snapshot, *, label=""):
+        return self._inner.save(snapshot, label=label)
+
+    def load_payload(self, path):
+        return self._inner.load_payload(path)
+
+    def list_checkpoints(self):
+        return self._inner.list_checkpoints()
+
+    def retain(self, session_id, mode, n):
+        return self._inner.retain(session_id, mode, n)
+
+
 def verdict(cls: type, inv_id: str) -> str:
-    (row,) = run_invariants(CheckpointStoreSubject(cls, cls.__name__), [inv_id])
+    row = one_row(run_invariants(CheckpointStoreSubject(cls, cls.__name__), [inv_id]))
     return row[2]
 
 
@@ -162,7 +184,7 @@ MUTANTS = [
 def test_good_is_correct() -> None:
     got = {i: verdict(Good, i) for i in INVARIANTS}
     assert {i: v for i, v in got.items() if i != "CS-07"} == {i: "ok" for i in got if i != "CS-07"}
-    assert got["CS-07"] == "skip"
+    assert got["CS-07"] == "outside"
 
 
 @pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])
@@ -170,8 +192,15 @@ def test_mutant_is_caught(cls: type, inv_id: str) -> None:
     assert verdict(cls, inv_id) in ("fail", "error")
 
 
+def test_a_store_that_declares_neither_a_directory_nor_a_validator_is_not_held_to_them() -> None:
+    got = {i: verdict(Bare, i) for i in INVARIANTS}
+    assert {i for i, v in got.items() if v == "outside"} == {"CS-07", "CS-08"}
+    assert {v for v in got.values() if v != "outside"} == {"ok"}
+
+
 def test_every_invariant_but_the_disk_one_has_a_mutant() -> None:
-    assert {i for _, i in MUTANTS} == set(INVARIANTS) - {"CS-07"}
+    # CS-12 (the state gate) is mutated in test_api_gate_delegation_inbox_state_catches.py
+    assert {i for _, i in MUTANTS} == set(INVARIANTS) - {"CS-07", "CS-12"}
 
 
 def test_a_disk_store_that_writes_in_place_is_caught_and_an_atomic_one_is_not() -> None:

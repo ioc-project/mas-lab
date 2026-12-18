@@ -1,0 +1,4 @@
+features:
+  stdin: "a stdin parameter on run_script (a script is handed text on its standard input)"
+requires:
+  KI-16: stdin

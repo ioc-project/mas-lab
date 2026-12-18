@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -90,12 +90,7 @@ class ControlProtocolSubject:
 
     def server(self, control: Any, path: Path, token: str = "", hub: Any = None) -> Any:
         extra = {} if hub is None else {"hub": hub}
-        try:
-            return self.make().server(control, path=path, token=token, **extra)
-        except TypeError as exc:
-            if hub is not None:
-                raise NotChecked(f"the plugin's server takes no exchange hub: {exc}") from exc
-            raise
+        return self.make().server(control, path=path, token=token, **extra)
 
 
 def _client_class(s: ControlProtocolSubject) -> Any:
@@ -106,8 +101,7 @@ def _client_class(s: ControlProtocolSubject) -> Any:
         client = getattr(sys.modules.get(cls.__module__), "ControlRpcClient", None)
         if client is not None:
             break
-    if client is None:
-        raise NotChecked("the plugin's module has no ControlRpcClient to speak its wire")
+    assert client is not None, "the plugin's module ships no ControlRpcClient, so nothing speaks its wire"
     return client
 
 
@@ -119,7 +113,7 @@ def _socket_path() -> tuple[Path, str]:
         if len(str(path)) < 90:
             return path, directory
         shutil.rmtree(directory, ignore_errors=True)
-    raise NotChecked("no short enough directory for a unix socket")
+    raise RuntimeError("the kit found no directory short enough for a unix socket")
 
 
 async def _lines(path: Path, payloads: list[bytes], *, expect: int = 1) -> list[bytes]:
@@ -468,8 +462,16 @@ def _exchange_streaming(s: ControlProtocolSubject) -> None:
         shutil.rmtree(directory, ignore_errors=True)
 
 
+def declared(subject: ControlProtocolSubject) -> set[str]:
+    """``exchange`` when the ``server`` of the plugin class has a ``hub`` parameter (the signature it declares)."""
+    import inspect
+
+    params = inspect.signature(type(subject.make()).server).parameters
+    return {"exchange"} if "hub" in params else set()
+
+
 def run_invariants(subject: ControlProtocolSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("control_protocol", declared(subject)))
 
 
 class ControlProtocolConformance:
@@ -487,10 +489,8 @@ class ControlProtocolConformance:
 
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc
+        rows = run_invariants(self._subject(), [inv_id])
+        if not rows:
+            pytest.skip("not in this plugin's contract")
+        _, statement, verdict, detail = rows[0]
+        assert verdict == "ok", f"{inv_id}: {statement}\n{detail}"

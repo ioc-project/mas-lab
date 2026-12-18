@@ -8,6 +8,7 @@ import random
 import time
 
 import pytest
+from kit_rows import one_row
 from mas.lab.benchmark.execution.roles import NoParams, PlannedRun
 from mas.testkit.contracts.scheduler import INVARIANTS, SchedulerConformance, SchedulerSubject, run_invariants
 
@@ -122,8 +123,15 @@ class AcceptsAnything:
         return list(runs)
 
 
+class HasNoValidateParams:
+    plugin_id = "bare"
+
+    def order(self, runs, ctx):
+        return list(runs)
+
+
 def verdict(cls: type, inv_id: str) -> str:
-    (row,) = run_invariants(SchedulerSubject(cls, cls.__name__, time_limit=0.5), [inv_id])
+    row = one_row(run_invariants(SchedulerSubject(cls, cls.__name__, time_limit=0.5), [inv_id]))
     return row[2]
 
 
@@ -139,6 +147,7 @@ MUTANTS = [
     (NeedsContext, "SC-04"),
     (Remembers, "SC-05"),
     (AcceptsAnything, "SC-06"),
+    (HasNoValidateParams, "SC-06"),
     (ReversesReplicates, "SC-07"),
     (ShapedByHint, "SC-08"),
     (Slow, "SC-09"),
@@ -155,7 +164,7 @@ def test_mutant_is_caught(cls: type, inv_id: str) -> None:
 
 
 def test_a_scheduler_that_declares_the_hint_is_not_held_to_it() -> None:
-    assert verdict(DeclaredHint, "SC-08") == "skip"
+    assert verdict(DeclaredHint, "SC-08") == "outside"
 
 
 def test_every_invariant_has_a_mutant() -> None:

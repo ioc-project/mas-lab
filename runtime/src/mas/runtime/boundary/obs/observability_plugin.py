@@ -25,6 +25,12 @@ class ObservabilityPlugin(CapabilityContract):
     contract_id = "observability"
     mode: ClassVar[str] = "read"
 
+    FILTERS_BY_CATEGORY: ClassVar[bool] = False
+    """It takes ``categories_include`` and ``categories_exclude`` and writes only the categories they leave in."""
+
+    USES: ClassVar[frozenset[str]] = frozenset()
+    """The APIs it uses: ``export.emit`` for a span or log exporter that sends what it saw to a collector."""
+
     def on_transition(self, event: TransitionEvent) -> None:
         """Handle one Mealy boundary transition. Override in subclasses."""
 

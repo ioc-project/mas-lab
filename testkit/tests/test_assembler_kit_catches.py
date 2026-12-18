@@ -8,6 +8,7 @@ import copy
 from typing import Any
 
 import pytest
+from kit_rows import OUTSIDE, one_row
 from mas.library.standard.plugins.context.assembler import ContextAssemblerPlugin
 from mas.testkit.contracts.assembler import INVARIANTS, AssemblerConformance, AssemblerSubject, run_invariants
 
@@ -164,8 +165,18 @@ class StaleReport(Good):
         return out
 
 
+class Minimal:
+    """Assembles, and has neither a compaction nor an older pre-call hook."""
+
+    def __init__(self) -> None:
+        self._inner = Good()
+
+    async def assemble_messages(self, ctx, **kw):
+        return await self._inner.assemble_messages(ctx, **kw)
+
+
 def verdict(cls: type, inv_id: str) -> str:
-    (row,) = run_invariants(AssemblerSubject(cls, cls.__name__), [inv_id])
+    row = one_row(run_invariants(AssemblerSubject(cls, cls.__name__), [inv_id]))
     return row[2]
 
 
@@ -213,6 +224,12 @@ def test_mutant_is_caught(cls: type, inv_id: str) -> None:
     assert verdict(cls, inv_id) in ("fail", "error")
     red = {i for i, v in others.items() if v in ("fail", "error")}
     assert red <= COLLATERAL.get(cls, set()), f"the mutant turns {sorted(red)} red too"
+
+
+def test_an_assembler_without_compaction_or_hook_is_outside_their_invariants() -> None:
+    assert {i: verdict(Minimal, i) for i in ("AS-11", "AS-14")} == {"AS-11": OUTSIDE, "AS-14": OUTSIDE}
+    others = [i for i in INVARIANTS if i not in ("AS-11", "AS-14")]
+    assert {i: verdict(Minimal, i) for i in others} == dict.fromkeys(others, "ok")
 
 
 def test_every_invariant_has_a_mutant() -> None:

@@ -1,0 +1,6 @@
+features:
+  directory: "a directory to keep its checkpoints in (a directory setting): a place other than the process"
+  save_can_fail: "a save that can fail (a payload_validator, or checkpoints written as files in a directory)"
+requires:
+  CS-07: directory
+  CS-08: save_can_fail

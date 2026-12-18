@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import pytest
+from kit_rows import one_row
 from mas.library.standard.plugins.turn_end.default import DefaultCall
 from mas.runtime.boundary.send_api import AddressView
 from mas.runtime.boundary.turn_end import EndCall, Stop, TurnEndError
@@ -146,8 +147,32 @@ class ForgetsDepth(Good):
         self.max_depth = None
 
 
+class Bare(Good):
+    """Takes no setting and declares none: it names no call, and has no bound."""
+
+    SETTINGS = frozenset()
+
+    def __init__(self) -> None:
+        super().__init__()
+
+
+class DeclaresAndTakesNone(Bare):
+    """Declares every setting and takes none of them."""
+
+    SETTINGS = Good.SETTINGS
+
+
+class BoundsOnlyTurns(Good):
+    """Declares max_turns and no other setting."""
+
+    SETTINGS = frozenset({"max_turns"})
+
+    def __init__(self, *, max_turns: int | None = None) -> None:
+        super().__init__(max_turns=max_turns)
+
+
 def verdict(cls: type, inv_id: str) -> str:
-    (row,) = run_invariants(TurnEndSubject(cls, cls.__name__), [inv_id])
+    row = one_row(run_invariants(TurnEndSubject(cls, cls.__name__), [inv_id]))
     return row[2]
 
 
@@ -172,6 +197,22 @@ MUTANTS = [
     (OffByOneFanOut, "TE-13"),
     (ForgetsDepth, "TE-13"),
 ]
+
+
+@pytest.mark.parametrize("inv_id", ["TE-06", "TE-10", "TE-11", "TE-13"])
+def test_a_plugin_that_declares_no_setting_is_outside_their_invariants(inv_id: str) -> None:
+    assert verdict(Bare, inv_id) == "outside"
+
+
+@pytest.mark.parametrize("inv_id", ["TE-06", "TE-10", "TE-11", "TE-13"])
+def test_a_plugin_that_declares_a_setting_and_takes_none_fails(inv_id: str) -> None:
+    assert verdict(DeclaresAndTakesNone, inv_id) in ("fail", "error")
+
+
+def test_a_plugin_is_held_to_the_settings_it_declares() -> None:
+    assert verdict(BoundsOnlyTurns, "TE-06") == "ok"
+    assert verdict(BoundsOnlyTurns, "TE-09") == "ok"
+    assert (verdict(BoundsOnlyTurns, "TE-10"), verdict(BoundsOnlyTurns, "TE-13")) == ("outside", "outside")
 
 
 def test_good_is_correct() -> None:

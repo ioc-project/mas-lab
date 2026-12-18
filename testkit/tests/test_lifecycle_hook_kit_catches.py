@@ -143,11 +143,13 @@ def test_mutant_is_caught(cls: type, inv_id: str) -> None:
     assert verdict(cls, inv_id) in ("fail", "error")
 
 
-def test_a_hook_that_needs_parameters_and_lists_no_example_is_not_checked() -> None:
+def test_a_hook_that_needs_parameters_and_lists_no_example_fails_the_kit_rather_than_skipping() -> None:
     class Needs(Good):
         PARAMS_SCHEMA = {**SCHEMA, "required": ["note"]}
 
-    assert verdict(Needs, "LH-04") == "skip"
+    rows = {r[0]: r[2] for r in run_invariants(LifecycleHookSubject(Needs, "needs"))}
+    assert rows["LH-01"] == "fail"
+    assert not {"LH-03", "LH-04", "LH-05", "LH-07"} & set(rows)  # they need an example to run with
 
 
 def test_every_invariant_has_a_mutant() -> None:

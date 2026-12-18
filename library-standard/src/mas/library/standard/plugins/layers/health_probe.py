@@ -81,6 +81,7 @@ class HealthProbeLayer(LayerLifecycle):
     per = "destination"
     call_kinds = ("llm", "tool")
     priority = 50
+    refuses = False
 
     def __init__(self, inner: Any = None, *, clock: Callable[[], float] = time.time, **params: Any) -> None:
         self.inner = inner

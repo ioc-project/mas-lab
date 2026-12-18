@@ -172,6 +172,8 @@ class CircuitBreakerLayer(LayerLifecycle):
     call_kinds = ("llm", "tool")
     priority = 60
     observes_failures = True
+    # Open after one fatal failure (a threshold of one): the next model call is refused without being sent on.
+    refusal = {"params": {"failure_threshold": 1, "on": ["fatal"]}, "failures": 1, "ops": ("LLM_CALL",)}
 
     def __init__(self, inner: Any = None, *, clock: Callable[[], float] = time.time, **params: Any) -> None:
         self.inner = inner

@@ -11,6 +11,7 @@ class RemainingSelector(NoParams):
     plugin_id = "remaining"
     DEFAULT = True
     pool = "incomplete"
+    RANKS_BY_SCORE = False  # it ranks nothing: it keeps the whole pool
     PARAM_NAMES = frozenset()
     BUDGETS = (({}, lambda n: n),)
     """It keeps every scenario of the pool: read by the conformance kit."""

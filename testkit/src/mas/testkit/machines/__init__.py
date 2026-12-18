@@ -12,7 +12,7 @@ import importlib
 
 from mas.testkit.machines.model import Machine
 
-NAMES = ("activation", "dp_batch", "dp_batch_retry", "dp_scheduler", "host_flow", "timer_inbox")
+NAMES = ("activation", "children", "dp_batch", "dp_batch_retry", "dp_scheduler", "host_flow", "timer_inbox", "wallet")
 
 
 def get(name: str) -> Machine:

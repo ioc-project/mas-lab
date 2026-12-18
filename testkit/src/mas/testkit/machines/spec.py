@@ -7,7 +7,9 @@ names the rows of the written spec it implements, as ``document#row``:
 
 * ``kernel-invariants#4``: a row of the table in ``docs/references/kernel-invariants.md`` (the kernel's properties);
 * ``activation-state#start``: an event of the activation table in ``docs/design/activation-state.md``;
-* ``timer-events#a-timer-is-a-message``: a rule of ``docs/design/timer-events.md`` (the first words of its bold lead).
+* ``timer-events#a-timer-is-a-message``: a rule of ``docs/design/timer-events.md`` (the first words of its bold lead);
+* ``plugin-apis#spawn-within-budget``: a row of the table "The rows the machines cite" in
+  ``docs/references/plugin-apis.md`` (the state behind the ``children`` and ``identity`` APIs).
 
 :func:`problems` fails in three cases: a table names a row the document does not have (the document moved or the
 table is stale), a rule names no row (a behaviour nobody wrote down), or a row of a document that is about a machine
@@ -26,6 +28,7 @@ DOCS = {
     "kernel-invariants": "references/kernel-invariants.md",
     "activation-state": "design/activation-state.md",
     "timer-events": "design/timer-events.md",
+    "plugin-apis": "references/plugin-apis.md",
 }
 
 #: Rows no table cites, with why: a property that is not about the order of events, or that waits for the table to
@@ -104,6 +107,10 @@ def rows(docs: Path | None = None) -> dict[str, str]:
     rules = text.split("## The rules", 1)[-1].split("\n## ", 1)[0]
     for m in re.finditer(r"^- \*\*([^*]+?)\.?\*\*", rules, re.M):
         out[f"timer-events#{_slug(m.group(1))}"] = m.group(1)
+    text = (docs / DOCS["plugin-apis"]).read_text(encoding="utf-8")
+    cites = text.split("## The rows the machines cite", 1)[-1].split("\n## ", 1)[0]
+    for m in re.finditer(r"^\| `([a-z0-9-]+)` \| (.+?) \|$", cites, re.M):
+        out[f"plugin-apis#{m.group(1)}"] = m.group(2)
     return out
 
 

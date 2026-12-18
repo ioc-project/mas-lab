@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -86,7 +86,9 @@ class SandboxPolicySubject:
     def sample(self) -> Sample:
         found = self._sample or SAMPLES.get(self.name)
         if found is None:
-            raise NotChecked(f"the kit has no sample documents for a policy format named {self.name!r}")
+            raise AssertionError(
+                f"the kit has no sample documents for a policy format named {self.name!r}; add a Sample"
+            )
         return found
 
     def folder(self) -> Path:
@@ -212,7 +214,5 @@ class SandboxPolicyConformance:
         statement, fn = INVARIANTS[inv_id]
         try:
             fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

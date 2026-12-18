@@ -232,7 +232,7 @@ def test_wire_uses_the_subagents_plugin_ledger(tmp_path: Path):
         session_id="session",
     )
     ledger = bound.state_for_capability("orchestration").ledger
-    assert spawner.context.ledger is ledger
+    assert spawner.context._inner.ledger is ledger
     assert materialized._subagent_spawn_ledger is ledger
     assert not ledger.allow_spawn("session", "root")
 
@@ -428,7 +428,7 @@ async def test_restore_keeps_the_ledger_the_spawner_holds(tmp_path: Path):
     bound = leaf.tool_provider.system_plugins()
     state = bound.state_for_capability("orchestration")
     ledger = state.ledger
-    assert state.spawner.context.ledger is ledger
+    assert state.spawner.context._inner.ledger is ledger
     saved = bound.snapshot()
     await aexecute_engine_tool(
         "create_subagent",
@@ -437,7 +437,7 @@ async def test_restore_keeps_the_ledger_the_spawner_holds(tmp_path: Path):
     )
     assert ledger.spawn_count("session") == 1
     bound.restore(saved)
-    assert state.ledger is ledger and state.spawner.context.ledger is ledger
+    assert state.ledger is ledger and state.spawner.context._inner.ledger is ledger
     assert ledger.spawn_count("session") == 0  # spend rolled back on the object the spawner uses
 
 
@@ -459,7 +459,7 @@ def test_a_model_override_reaches_the_spawners_context(tmp_path: Path):
         model_override="other-model",
     )
 
-    assert spawner.context.model_override == "other-model"
+    assert spawner.context._inner.model_override == "other-model"
 
 
 _TUTORIAL_12 = Path(__file__).resolve().parents[2] / "docs" / "tutorials" / "12-subagents"

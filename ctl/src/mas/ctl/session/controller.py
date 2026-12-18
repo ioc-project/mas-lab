@@ -38,6 +38,7 @@ from mas.runtime.driver.mocks import AutoCtxAssembler
 from mas.runtime.driver.sync_bridge import SyncBridge
 from mas.runtime.schema.egress import EmitClientResponse
 from mas.runtime.session import BacktrackCapReached, Session, SessionStatus
+from mas.runtime.state.checkpoint_api import save as save_checkpoint
 
 _logger = logging.getLogger("mas.runtime")
 _RED = "\033[1;31m"
@@ -403,7 +404,7 @@ class SessionController:
             if self.managed_session is not None:
                 self.managed_session.checkpoint(self.checkpoint_store, label=label)
             else:
-                self.checkpoint_store.save(self.instance.record_checkpoint(label))
+                save_checkpoint(self.checkpoint_store, self.instance.record_checkpoint(label))
 
     def _checkpoint_after_exchange(self, record: ExchangeRecord) -> None:
         session = self.managed_session

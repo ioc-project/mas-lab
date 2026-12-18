@@ -43,6 +43,7 @@ from mas.runtime.driver.instance import RuntimeInstance
 from mas.runtime.driver.mocks import AutoCtxAssembler
 from mas.runtime.engine.tools import is_control_tools_enabled, is_spawn_subagent_enabled, spawn_subagent_params
 from mas.runtime.spec.checkpoint import parse_checkpoint_policy
+from mas.runtime.state.checkpoint_api import restore as restore_checkpoint
 from mas.runtime.xdg import mas_state_root
 
 logger = logging.getLogger(__name__)
@@ -376,7 +377,7 @@ def instantiate_runtime(
             reader = store
         else:
             reader = JsonCheckpointStore(path.parent)
-        payload = reader.load_payload(path)
+        payload = restore_checkpoint(reader, path)
         instance.load_checkpoint(payload["kernel"])
         if policy.resolved_storage() == "memory":
             store = InMemoryCheckpointStore()

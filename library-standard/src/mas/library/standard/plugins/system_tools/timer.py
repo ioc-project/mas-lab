@@ -28,6 +28,7 @@ from mas.runtime.system_plugins import (
 )
 
 MAX_ID = 256
+_NO_INBOX = "[timer] this agent has no inbox, so it cannot receive a timer"
 _ID = {"type": "string", "minLength": 1, "maxLength": MAX_ID}
 
 DEFINITIONS: tuple[ToolDefinition, ...] = (
@@ -71,19 +72,16 @@ class _State:
     session_id: str
 
 
-def _host(ctx: Any, agent_id: str) -> Any:
-    comm = getattr(ctx, "agent_comm", None)
-    inbox = getattr(comm, "inbox", None)
-    return inbox(agent_id) if callable(inbox) else None
-
-
 class TimerPlugin(SystemPluginBase):
     """Timers of this session's agent. Settings: ``max_timers``, ``max_after_s``."""
 
     name = "timer"
+    USES = frozenset({"timers"})
+    #: The settings the plugin takes; the kit holds it to the limits only if both ceilings are declared.
+    SETTINGS = ("max_timers", "max_after_s")
 
     def __init__(self, **settings: Any) -> None:
-        unknown = set(settings) - {"max_timers", "max_after_s"}
+        unknown = set(settings) - set(self.SETTINGS)
         if unknown:
             raise ManifestToolLoadError(f"timer: unknown setting {sorted(unknown)[0]!r}")
         self.max_timers = settings.get("max_timers")
@@ -106,22 +104,23 @@ class TimerPlugin(SystemPluginBase):
         if tool not in {d.name for d in DEFINITIONS}:
             raise UnknownSystemToolError(tool)
         st: _State = state  # type: ignore[assignment]
-        host = _host(context.ctx, st.agent_id)
-        if host is None:
-            return "[timer] this agent has no inbox, so it cannot receive a timer"
+        timers = context.apis.timers
         ident = args.get("id")
         if not isinstance(ident, str) or not ident or len(ident) > MAX_ID or set(args) - {"id", "after_s"}:
             return "[timer] id must be a non-empty string and the only arguments are id and after_s"
         if tool == "timer_cancel":
-            return "cancelled" if host.cancel_timer(st.agent_id, st.session_id, ident) else "no such timer"
+            done = timers.cancel(context.ctx, st.agent_id, st.session_id, ident)
+            return _NO_INBOX if done == "no_inbox" else "cancelled" if done == "cancelled" else "no such timer"
         after = args.get("after_s")
         if isinstance(after, bool) or not isinstance(after, (int, float)) or not math.isfinite(after) or after < 0:
             return "[timer] after_s must be a number of seconds, 0 or more"
         if self.max_after_s is not None and after > self.max_after_s:
             return f"[timer] after_s is over the limit of {self.max_after_s} seconds"
-        armed = host.timers_of(st.agent_id, st.session_id)
+        armed = timers.list(context.ctx, st.agent_id, st.session_id)
+        if armed is None:
+            return _NO_INBOX
         if self.max_timers is not None and ident not in armed and len(armed) >= self.max_timers:
             return f"[timer] {len(armed)} timers are armed, the limit is {self.max_timers}"
-        if not host.set_timer(st.agent_id, st.session_id, ident, after):
+        if timers.arm(context.ctx, st.agent_id, st.session_id, ident, after) != "armed":
             return "[timer] this agent's receive API starts no turn on a message, so it cannot receive a timer"
         return f"armed {ident!r} in {after:g} s"

@@ -1,0 +1,4 @@
+features:
+  timeout: "a timeout_s attribute (the per-attempt bound the host sets)"
+requires:
+  EX-06: timeout

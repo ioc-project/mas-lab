@@ -1,0 +1,17 @@
+features:
+  wraps_calls: "that it is wrapped around a call (binds_identity is True: it is installed on a transport, see the identity checks)"
+  applies_to_calls: "a model or a tool call it applies to (call_kinds names neither llm nor tool)"
+  partial_kinds: "a kind of call it does not apply to (call_kinds names every kind: llm and tool)"
+  binds_identity: "that it binds an identity (binds_identity)"
+requires:
+  CL-02: wraps_calls
+  CL-03: partial_kinds
+  CL-04: applies_to_calls
+  CL-05: applies_to_calls
+  CL-06: wraps_calls
+  CL-07: wraps_calls
+  CL-08: applies_to_calls
+  CL-09: wraps_calls
+  CL-10: binds_identity
+  CL-11: binds_identity
+  CL-12: binds_identity

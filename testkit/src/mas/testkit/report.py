@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from mas.testkit import catalog, rating
+from mas.testkit.contracts import base
 
 SEVERITIES = ("high", "medium", "low")
 HINT_TRACE = "re-run with --trace for the failing trace"
@@ -38,7 +39,7 @@ def build(
         if with_traces and inv_id in traces:
             row["trace"] = traces[inv_id]
         invariants.append(row)
-    props = catalog.evaluate(kind, verdicts) if kind in catalog.kinds() else []
+    props = catalog.evaluate(kind, verdicts, base.OUTSIDE_CONTRACT) if kind in catalog.kinds() else []
     violations = []
     for prop in props:
         if prop["state"] != "violated":
@@ -79,6 +80,7 @@ def build(
         "invariants_failed": failed_n,
         "rating": rated,
         "violations": violations,
+        "outside_contract": dict(sorted(base.OUTSIDE_CONTRACT.items())),
         "invariants": invariants,
         "hint": None if not failed_n or with_traces else HINT_TRACE,
     }
@@ -108,12 +110,13 @@ def render(data: dict[str, Any], *, details: bool = False, trace: bool = False) 
     out = []
     r = data["rating"]
     head = f"{data['kind']} {data['plugin']}: " + ("holds" if data["ok"] else "FAILS")
-    out.append(f"{head}, {rating.line(r) if r else 'unrated (no catalogue entry)'}")
+    out.append(f"{head}{'' if r else ', no catalogue entry'}")
     out.append(
         f"  {data['invariants_held']}/{data['invariants_total']} invariants hold, "
-        f"{data['invariants_skipped']} skipped, {data['invariants_failed']} fail"
+        f"{data['invariants_skipped']} skipped, "
+        f"{data['invariants_failed']} fail"
     )
-    if r and r.get("grade"):
+    if r and r.get("properties"):
         for title, key, order in (
             ("by severity", "by_severity", SEVERITIES),
             ("by class", "by_class", None),
@@ -152,6 +155,10 @@ def render(data: dict[str, Any], *, details: bool = False, trace: bool = False) 
             out.append(f"    {label:5} {inv['id']}  {inv['statement']}")
             if inv["detail"] and inv["verdict"] in ("skip", "ok"):
                 out.append(f"          {_clip(inv['detail'])}")
+    if details and data["outside_contract"]:
+        out.append("  outside this plugin's contract (it declares no such feature), so not checked:")
+        for inv_id, why in data["outside_contract"].items():
+            out.append(f"    {inv_id}  {_clip(why)}")
     if not data["ok"] and not trace:
         out.append(f"  {HINT_TRACE}" + ("" if details else f"; {HINT_DETAILS}"))
     return "\n".join(out)

@@ -25,6 +25,8 @@ from mas.runtime.state.permits import PERMITS_MAP, store_of
 
 
 class _Store:
+    USES = frozenset({"state.save", "state.restore"})
+
     def __init__(self) -> None:
         self.payload: dict | None = None
 

@@ -12,7 +12,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from kit_rows import one_row
 from mas.library.standard.plugins.engine_tools.subagent_spawner import SubagentSpawner
+from mas.runtime.boundary.engine_tools import gated_engine_tool_context
 from mas.testkit.contracts.engine_tool_provider import (
     INVARIANTS,
     EngineToolProviderConformance,
@@ -28,6 +30,8 @@ from mas.testkit.contracts.engine_tool_provider import (
 
 class Good:
     """Claims ``run``; spawns a child, runs one turn, tears it down; answers text for anything."""
+
+    USES = frozenset()  # a stub over a context with no ceilings and no kept child: it declares neither
 
     def __init__(self, ctx: Ctx | None = None) -> None:
         self.context = ctx or Ctx()
@@ -139,6 +143,15 @@ class CrossTalk(Good):
         return f"ans:{type(self).last}"
 
 
+class ConstantAnswer(Good):
+    """Answers every task the same: crosstalk between concurrent calls could never show in its answers."""
+
+    async def acall(self, tool_name, arguments, *, ctx=None, correlation_id=0, caller_call_id=""):
+        if tool_name != "run":
+            return await super().acall(tool_name, arguments)
+        return "done"
+
+
 class AnyTemplate(Good):
     """Spawns whatever template the model names."""
 
@@ -184,8 +197,7 @@ def subject(cls: type) -> EngineToolProviderSubject:
 
 
 def verdict(cls: type, inv_id: str) -> str:
-    (row,) = run_invariants(subject(cls), [inv_id])
-    return row[2]
+    return one_row(run_invariants(subject(cls), [inv_id]))[2]
 
 
 MUTANTS = [
@@ -198,6 +210,7 @@ MUTANTS = [
     (Leaks, "ET-07"),
     (FailureEscapes, "ET-08"),
     (CrossTalk, "ET-09"),
+    (ConstantAnswer, "ET-09"),
     (AnyTemplate, "ET-10"),
     (Blocks, "ET-11"),
 ]
@@ -208,15 +221,16 @@ COLLATERAL = {
     "Leaks": {"ET-08", "ET-10", "ET-11"},  # it leaks a child on every run, and takes any template
     "FailureEscapes": {"ET-03", "ET-10"},
     "CrossTalk": {"ET-10"},  # these three do not check the template
+    "ConstantAnswer": {"ET-10"},
 }
 
 
 def test_good_is_correct() -> None:
-    # the stub context has no ceilings and keeps nothing: the spawner checks below run on the real facade
+    # the stub declares no children: ET-12 and ET-13 are outside its contract (the spawner runs on the real facade)
     assert {i: verdict(Good, i) for i in INVARIANTS} == {
         **dict.fromkeys(INVARIANTS, "ok"),
-        "ET-12": "skip",
-        "ET-13": "skip",
+        "ET-12": "outside",
+        "ET-13": "outside",
     }
 
 
@@ -224,7 +238,7 @@ class RaisesItsCeiling(SubagentSpawner):
     """Gets round the spawn ceiling: when the context is at it, the plugin lifts it."""
 
     async def aspawn(self, *a, **k):
-        self.context.ledger.max_spawns = (self.context.ledger.max_spawns or 0) + 1
+        self.context._inner.ledger.max_spawns = (self.context._inner.ledger.max_spawns or 0) + 1
         return await super().aspawn(*a, **k)
 
 
@@ -232,7 +246,7 @@ class IgnoresDepth(SubagentSpawner):
     """Starts a child although the parent is at the depth ceiling."""
 
     async def aspawn(self, *a, **k):
-        self.context.ledger.max_depth += 5
+        self.context._inner.ledger.max_depth += 5
         return await super().aspawn(*a, **k)
 
 
@@ -254,7 +268,10 @@ def spawner_subject(cls: type) -> EngineToolProviderSubject:
     def make(fail=False, hang=False, **limits):
         template = SimpleNamespace(manifest={}, path=Path("/tmp/kit/t.yaml"), description="a template")
         return cls(
-            parent_agent_id="p", session_id="s", templates={"t": template}, context=_facade(fail, hang, **limits)
+            parent_agent_id="p",
+            session_id="s",
+            templates={"t": template},
+            context=gated_engine_tool_context(cls, _facade(fail, hang, **limits)),
         )
 
     base = subject_for(object, "spawn_subagent", {})
@@ -310,7 +327,8 @@ def test_failure_that_leaks_a_child_is_caught() -> None:
 
 
 def test_every_invariant_has_a_mutant() -> None:
-    assert {i for _, i in MUTANTS} | {i for _, i in SPAWNER_MUTANTS} == set(INVARIANTS)
+    # ET-14 is about the host's gate, not about the plugin: its mutants are broken gates, in test_api_gate_kit_catches
+    assert {i for _, i in MUTANTS} | {i for _, i in SPAWNER_MUTANTS} | {"ET-14"} == set(INVARIANTS)
 
 
 class TestGoodConformance(EngineToolProviderConformance):

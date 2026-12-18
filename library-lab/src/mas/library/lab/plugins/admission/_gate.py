@@ -29,7 +29,8 @@ class GatedAdmission:
     """
 
     plugin_id: str
-    PARAMS: frozenset[str] = frozenset()
+    PARAMS: frozenset[str] = frozenset()  # the settings it takes
+    EXPOSES_IN_FLIGHT = True  # ``in_flight`` is the number of places taken: the testkit checks it returns to zero
 
     def __init__(self) -> None:
         self.ceiling = 1

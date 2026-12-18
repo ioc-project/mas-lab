@@ -1,0 +1,5 @@
+features:
+  starts_children: "that it starts child agents (the children group of USES), so a spawn and a depth ceiling to keep and children it may keep alive"
+requires:
+  ET-12: starts_children
+  ET-13: starts_children

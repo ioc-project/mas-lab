@@ -1,0 +1,27 @@
+features:
+  egress: "an evaluate_egress hook (it judges outgoing calls)"
+  ingress: "an evaluate_ingress hook (it judges engine returns)"
+  admission: "an admission_refusal hook (a ceiling it answers for)"
+  transitions: "an on_transition hook (it observes transitions)"
+  call_ceiling: "a ceiling on the number of calls (CALL_CEILING_PARAMS, or a plugin of n calls given to the kit)"
+  measured_limits: "a limit on a measured quantity (MEASURED_LIMITS: tokens, cost, session time, memory, CPU time)"
+requires:
+  GV-01: egress
+  GV-02: egress
+  GV-03: egress
+  GV-04: egress
+  GV-05: egress
+  GV-06: admission
+  GV-07: ingress
+  GV-08: egress
+  GV-09: egress
+  GV-10: call_ceiling
+  GV-11: call_ceiling
+  GV-12: call_ceiling
+  GV-13: egress
+  GV-14: egress
+  GV-15: transitions
+  GV-16: egress
+  GV-17: egress
+  GV-19: measured_limits
+  GV-20: measured_limits

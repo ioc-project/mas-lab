@@ -16,13 +16,14 @@ context manager — not a standalone spec slot.
 
 from __future__ import annotations
 
-import inspect
 import json
 import logging
 import math
 from typing import Any
 
 from mas.runtime.aio import settle
+from mas.runtime.boundary.apis import Api
+from mas.runtime.boundary.model_doors import engine_model_name, summarizer_api
 from mas.runtime.contracts.content_types import text_of
 
 _log = logging.getLogger(__name__)
@@ -63,17 +64,6 @@ def _text_view(messages: list[dict[str, Any]]) -> str:
             body = f"{body}\n[tool calls: {shown}]" if body else f"[tool calls: {shown}]"
         lines.append(f"{role}: {body}")
     return "\n".join(lines)
-
-
-def _accepts_kwarg(fn: Any, name: str) -> bool:
-    """Whether callable *fn* accepts keyword argument *name*."""
-    try:
-        params = inspect.signature(fn).parameters.values()
-    except (TypeError, ValueError):
-        return False
-    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params):
-        return True
-    return name in {p.name for p in params}
 
 
 _OVERHEAD_TOKENS = 8  # the estimate's per-message cost for the two messages of the call
@@ -150,6 +140,9 @@ SUMMARIZE_INSTRUCTIONS = (
 class DropSummarizer:
     """Discard older turns. The context manager keeps ``keep_turns`` verbatim."""
 
+    #: Makes no model call: it answers ``None`` (drop) for every history.
+    USES: frozenset[str] = frozenset()
+
     def summarize(self, messages: list[dict[str, Any]]) -> str | None:
         _ = messages
         return None
@@ -176,6 +169,10 @@ class LlmSummarizer:
     and logs a warning.
     """
 
+    #: Asks a model for the summary, through the ``model.call`` the host builds for it in ``bind_engine``: the
+    #: plugin never holds the engine.
+    USES: frozenset[str] = frozenset({"model.call"})
+
     def __init__(
         self,
         model: str | None = None,
@@ -193,7 +190,8 @@ class LlmSummarizer:
         ):
             raise ValueError(f"summarizer max_input_tokens must be an integer >= 1, not {max_input_tokens!r}")
         self.max_input_tokens = max_input_tokens
-        self._engine: Any | None = None
+        self._api: Api | None = None
+        self._engine_model: str | None = None
         self._model_ref = str(model).strip() if model else None
         text = str(instructions).strip() if instructions else ""
         self._instructions = text or None
@@ -206,8 +204,7 @@ class LlmSummarizer:
         """Effective summary model (override or engine.model)."""
         if self._resolved_model:
             return self._resolved_model
-        engine_model = getattr(self._engine, "model", None)
-        return str(engine_model).strip() if engine_model else self._model_ref
+        return self._engine_model or self._model_ref
 
     def pop_limit_events(self) -> list[dict[str, Any]]:
         """The limit decisions made since the last call; the caller emits each one."""
@@ -230,17 +227,17 @@ class LlmSummarizer:
         model: str | None = None,
         model_source: str | None = None,
     ) -> None:
-        self._engine = engine
+        self._api = summarizer_api(type(self), engine)
+        self._engine_model = engine_model_name(engine) if engine is not None else None
         if model:
             self._resolved_model = str(model).strip() or None
         elif self._resolved_model is None:
-            engine_model = getattr(engine, "model", None)
-            self._resolved_model = str(engine_model).strip() if engine_model else self._model_ref
+            self._resolved_model = self._engine_model or self._model_ref
         if model_source:
             self._model_source = model_source
         elif self._model_ref:
             self._model_source = "override"
-        engine_model = getattr(engine, "model", None)
+        engine_model = self._engine_model
         _log.info(
             "summarizer llm: model=%s source=%s agent_model=%s instructions=%s",
             self.model or "(none)",
@@ -323,13 +320,8 @@ class LlmSummarizer:
         return None
 
     async def summarize(self, messages: list[dict[str, Any]]) -> str | None:
-        engine = self._engine
-        fn = (
-            getattr(engine, "asummarize_messages", None) or getattr(engine, "summarize_messages", None)
-            if engine is not None
-            else None
-        )
-        if not callable(fn):
+        api = self._api
+        if api is None:
             if not self._warned_no_engine:
                 _log.warning(
                     "summarizer llm has no engine.asummarize_messages; "
@@ -346,11 +338,7 @@ class LlmSummarizer:
             {"role": "user", "content": view},
         ]
         text: Any
-        override = self._resolved_model
-        if override and _accepts_kwarg(fn, "model"):
-            text = await settle(fn(prompt, model=override))
-        else:
-            text = await settle(fn(prompt))
+        text = await settle(api.model.call(prompt, model=self._resolved_model))
         stripped = text.strip() if isinstance(text, str) else ""
         if not stripped:
             return self._unavailable("the model returned no summary text")

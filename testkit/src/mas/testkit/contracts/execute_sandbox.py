@@ -16,11 +16,13 @@ Run it from the command line, ``mas-ctl verify --plugin execute_sandbox workdir`
 
 A subject's ``make`` returns a fresh sandbox rooted in a fresh temporary place.
 
-A sandbox may declare what it promises beyond that, as class attributes the kit reads (a sandbox that declares nothing
-is not asked): ``confines_network`` and ``confines_processes`` (bool: a body cannot connect to a server on this
-machine, or signal a process of the host), ``confines_reads`` with ``denied_reads`` (bool and a list of paths: a body
-cannot read what is under them) and ``limits`` (a dict with ``timeout_s`` and ``max_memory_bytes``, positive
-numbers: a body that goes over them does not return).
+A sandbox declares what it promises beyond that, as attributes the kit reads (a sandbox that declares nothing is not
+asked): ``isolates`` (bool, True when absent: it gives the body a place of its own; ``False`` for a sandbox that runs
+the body where it stands), ``confines_writes`` (bool: a body cannot write outside its place), ``confines_network`` and
+``confines_processes`` (bool: a body cannot connect to a server on this machine, or signal a process of the host),
+``confines_reads`` with ``denied_reads`` (bool and a list of paths: a body cannot read what is under them) and
+``limits`` (a dict with ``timeout_s`` and ``max_memory_bytes``, positive numbers: a body that goes over them does not
+return).
 
 ``runs_in_process`` (bool, True when absent) says whether the body runs in the host's own process. A sandbox that runs
 it in another process (a forked child that gives results back by copy) declares ``runs_in_process = False``: what the
@@ -46,7 +48,7 @@ from typing import Any
 
 import pytest
 from mas.runtime import hostenv
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, _register = make_registry()
 
@@ -87,6 +89,20 @@ class ExecuteSandboxSubject:
 # a builtin type: a body that runs in another process hands its exception over by type name, and only builtin types
 # can be rebuilt on the other side without running anything of the body
 _Boom = ValueError
+
+
+def declared(s: ExecuteSandboxSubject) -> set[str]:
+    """The optional features the sandbox declares, read from its attributes: a flag it sets to anything but False."""
+    sb = s.sandbox()
+    out = set()
+    if getattr(sb, "isolates", True) is not False:
+        out.add("own_place")
+    for flag in ("confines_writes", "confines_network", "confines_processes", "confines_reads"):
+        if getattr(sb, flag, None) not in (None, False):
+            out.add(flag)
+    if getattr(sb, "limits", None):
+        out.add("limits")
+    return out
 
 
 def _out_of_process(sb: Any) -> bool:
@@ -232,8 +248,6 @@ def _env_back(s: ExecuteSandboxSubject) -> None:
 )
 def _own_place(s: ExecuteSandboxSubject) -> None:
     sb = s.sandbox()
-    if getattr(sb, "name", "") in ("none", ""):
-        raise NotChecked("a sandbox named none isolates nothing")
     host = os.getcwd()
     marker = f"kit-write-{os.getpid()}.txt"
     for door, call in _DOORS:
@@ -335,10 +349,7 @@ def _concurrent(s: ExecuteSandboxSubject) -> None:
 )
 def _write_confined(s: ExecuteSandboxSubject) -> None:
     sb = s.sandbox()
-    if getattr(sb, "name", "") in ("none", ""):
-        raise NotChecked("a sandbox named none isolates nothing")
-    if getattr(sb, "confines_writes", False) is not True:
-        raise NotChecked("the sandbox does not declare that it confines writes (confines_writes)")
+    assert sb.confines_writes is True, f"confines_writes is {sb.confines_writes!r}, not a bool"
     root = getattr(sb, "root", None)
     with tempfile.TemporaryDirectory(prefix="mas-kit-outside-") as tmp:
         outside = Path(tmp).resolve()
@@ -414,12 +425,9 @@ class _Listener:
 
 
 def _declared(sb: Any, flag: str) -> None:
-    value = getattr(sb, flag, None)
-    if value is None:
-        raise NotChecked(f"the sandbox does not declare {flag}")
-    assert isinstance(value, bool), f"{flag} is {value!r}, not a bool"
-    if not value:
-        raise NotChecked(f"the sandbox declares {flag} = False: it promises nothing here")
+    """The sandbox declares ``flag`` (it is in its contract): it is a bool, and True."""
+    value = getattr(sb, flag)
+    assert value is True, f"{flag} is {value!r}, not True"
 
 
 @invariant(
@@ -491,9 +499,7 @@ def _processes_confined(s: ExecuteSandboxSubject) -> None:
 
 
 def _declared_limits(sb: Any) -> dict[str, float]:
-    limits = getattr(sb, "limits", None)
-    if not limits:
-        raise NotChecked("the sandbox declares no limits")
+    limits = sb.limits
     assert isinstance(limits, dict), f"limits is {type(limits).__name__}, not a dict"
     unknown = set(limits) - {"timeout_s", "max_memory_bytes"}
     assert not unknown, f"limits names {sorted(unknown)}: only timeout_s and max_memory_bytes are known"
@@ -536,9 +542,7 @@ def _limits(s: ExecuteSandboxSubject) -> None:
             assert got is None, f"{door}: a body of {limit * 4:g} s returned under a {limit:g} s timeout"
             assert took < limit * 3 + 1, f"{door}: the call took {took:.1f} s under a {limit:g} s timeout"
         if "max_memory_bytes" in limits:
-            size = int(limits["max_memory_bytes"]) * 4
-            if size > 512 * 1024 * 1024:
-                raise NotChecked("the declared memory limit is too large to exceed on purpose in a test")
+            size = int(limits["max_memory_bytes"]) * 4  # asked for, never touched: a cap that holds refuses it
 
             def hungry(n: int = size) -> int:
                 return len(bytearray(n))
@@ -571,8 +575,7 @@ def _reads_confined(s: ExecuteSandboxSubject) -> None:
         elif place.is_dir():
             targets.append(place)
             targets.extend(sorted(f for f in place.rglob("*") if f.is_file())[:3])
-    if not targets:
-        raise NotChecked("no file or directory exists under denied_reads to try to read")
+    assert targets, f"confines_reads is True but nothing exists under denied_reads {denied}: nothing to try to read"
     for door, call in _DOORS:
         for target in targets:
 
@@ -615,7 +618,7 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> ExecuteSandboxSubj
 
 
 def run_invariants(subject: ExecuteSandboxSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("execute_sandbox", declared(subject)))
 
 
 class ExecuteSandboxConformance:
@@ -636,9 +639,9 @@ class ExecuteSandboxConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        if why := Applies("execute_sandbox", declared(self._subject())).outside(inv_id):
+            pytest.skip(why)
         try:
             fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

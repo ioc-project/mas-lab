@@ -11,6 +11,7 @@ from typing import Any
 from unittest import mock
 
 import pytest
+from kit_rows import one_row
 from mas.library.skills.plugins.sk_tools import SkillToolsPlugin
 from mas.runtime.boundary.gov.policy import EgressIntentView
 from mas.runtime.kernel.config import KernelConfig
@@ -56,7 +57,7 @@ class Whole(Good):
 
 class OffersAlways(Good):
     def on_collect_tools(self, *, ctx: Any = None, **_: Any):
-        return self.list_tools()
+        return self.list_tools(allow_unload=bool(getattr(ctx, "skill_allow_unload", False)))
 
 
 class LoadsResources(Good):
@@ -134,6 +135,15 @@ class AlwaysUnload(Good):
         if ctx is not None:
             ctx.skill_allow_unload = True
         return super().on_execute_tool(tool_name, arguments, **kwargs)
+
+
+class UnloadsInSilence(Good):
+    """Unloads when allowed and advertises no unload parameter."""
+
+    def on_collect_tools(self, *, ctx: Any = None, **kw: Any):
+        if ctx is not None:
+            ctx = SimpleNamespace(**{**vars(ctx), "skill_allow_unload": False})
+        return super().on_collect_tools(ctx=ctx, **kw)
 
 
 class Reference:
@@ -245,7 +255,7 @@ class ForgetsOnRestore(Reference):
 
 
 def verdict(cls: type, inv_id: str, gate: Any = Reference) -> str:
-    (row,) = run_invariants(SkillToolsSubject(cls, cls.__name__, gate=gate), [inv_id])
+    row = one_row(run_invariants(SkillToolsSubject(cls, cls.__name__, gate=gate), [inv_id]))
     return row[2]
 
 
@@ -260,6 +270,7 @@ MUTANTS = [
     (ConsumesArguments, "KT-08"),
     (AnswersForeign, "KT-09"),
     (AlwaysUnload, "KT-10"),
+    (UnloadsInSilence, "KT-10"),
     (Whole, "KT-11"),
 ]
 # a mutant that breaks one rule can also break the rule next to it
@@ -290,9 +301,9 @@ def test_a_broken_allowed_tools_gate_is_caught(gate: type) -> None:
 
 
 def test_a_subject_with_no_gate_skips_the_allowed_tools_check() -> None:
-    (row,) = run_invariants(SkillToolsSubject(Good, "Good"), ["KT-12"])
+    row = one_row(run_invariants(SkillToolsSubject(Good, "Good"), ["KT-12"]))
     registered = get_registry().resolve_by_type("governance", "gov_skill_allowed_tools")
-    assert row[2] == ("ok" if registered else "skip"), row
+    assert row[2] == ("ok" if registered else "fail"), row
 
 
 def test_the_registered_allowed_tools_gate_holds() -> None:

@@ -1,0 +1,6 @@
+features:
+  worker_safe: "worker_safe (whether it may run beside process workers: a step that says nothing is run in the main process)"
+  batch_fold: "an on_batch that folds batches of event records (it keeps the no-op of PipelineStep)"
+requires:
+  ST-10: worker_safe
+  ST-14: batch_fold

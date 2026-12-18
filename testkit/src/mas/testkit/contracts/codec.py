@@ -9,9 +9,11 @@ codecs, so what goes in must come out, a later write must replace an earlier one
 must not be touched, and a bad artifact or a damaged store must be an error, not a quietly shorter result. The options
 of a pipeline step come from its YAML, so a file name in them is untrusted: it must not reach outside the store.
 
-A codec may do one direction only (a push to a collector, a query of a database): the invariants that need both are
-then reported as not applicable, and the one direction is checked against a fake server of its own (``remote``: a
-server on a loopback port, an OTLP collector and a ClickHouse in one).
+A codec may do one direction only (a push to a collector, a query of a database): it declares so (``WRITES`` and
+``READS``), the invariants that need both are not in its contract, and the one direction is checked against a fake
+server of its own (``remote``: a server on a loopback port, an OTLP collector and a ClickHouse in one). What a codec
+declares is read from its class: ``WRITES``, ``READS``, ``NAME_OPTION`` (it keeps several named objects in a store) and
+``OVER_SERVER`` (its store is a server).
 
 The kit gives the codec a store of its own: ``make()`` returns a codec over an empty store,
 and for a filesystem store ``codec.store.path`` is the directory.
@@ -29,37 +31,99 @@ import copy
 import shutil
 import tempfile
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
+
+
+@dataclass
+class Shape:
+    """What a codec stores when it is not a list of events: the artifacts to store, how to ask for one back, what
+    makes two of them the same, and the broken ones to refuse. Every invariant runs on it as it runs on a list."""
+
+    samples: list[tuple[str, Any]]
+    """Artifacts of every difficulty the store must keep: ``(label, artifact)``."""
+    read: Callable[[Any], dict]
+    """The options ``decode`` needs to find this artifact (the session it was stored under)."""
+    differs: Callable[[Any, Any], str | None]
+    """Why what came back is not what was stored (``None``: it is the same; what a store adds on its own is allowed)."""
+    tamper: Callable[[Any], None]
+    """Changes a decoded artifact in place, every way a caller might."""
+    refused: list[tuple[str, Any]]
+    """Artifacts the codec cannot store and must refuse with a TypeError or ValueError."""
+    failing: list[tuple[str, Any]]
+    """Artifacts whose encode fails or is refused after the store holds ``kept``, and must leave it as it was."""
+    versions: tuple[Any, Any]
+    """An artifact and a smaller one under the same address: the second encode must replace the first."""
+    kept: Any
+    """An artifact that is stored first and must survive a failed encode."""
+    empty: Any
+    """The smallest artifact at that address (a graph: the session with no call), written over ``versions`` and read
+    back as nothing more."""
+    write: dict[str, Any] = field(default_factory=dict)
+    """Options a caller gives to make an encode replace what is at the address (``clear_run`` for a graph, whose plain
+    push is an upsert that merges: that is the documented behaviour, the guarantee is about the encode that asks)."""
+    missing: dict[str, Any] = field(default_factory=dict)
+    """Options of a decode of what was never stored."""
 
 
 @dataclass
 class CodecSubject:
     make: Callable[[], Any]
     name: str
-    name_opt: str | None = None
-    """The option that names the stored object (``filename``); ``None`` when the codec keeps one object per store."""
     damage: Callable[[Any, dict], None] | None = None
     """Corrupts what ``encode(..., **opts)`` stored (a truncated file); ``None`` when the store cannot be damaged by the kit."""  # noqa: E501
     remote: Callable[[str], Any] | None = None
     """A codec of the same kind over the server at a base url (``http://127.0.0.1:port``); ``None`` for a file store."""
     query_opts: dict[str, Any] | None = None
     """The options ``decode`` needs to ask a server for the spans of one session (``session_id``)."""
-    applies: frozenset[str] | None = None
-    """The invariants that make sense for this codec when the kit has no store to give it (``None``: all of them);
-    the others are reported as not checked."""
+    shape: Shape | None = None
+    """What it stores when that is not a list of events (a graph); ``None`` for a list."""
+    plugin: type | None = None
+    """The codec class, when ``make`` cannot be called to find it."""
 
     def codec(self) -> Any:
         return self.make()
 
+    def plugin_class(self) -> type:
+        return self.plugin or type(self.make())
+
+    @property
+    def name_opt(self) -> str | None:
+        """The option that names the stored object, as the codec class declares it (``NAME_OPTION``)."""
+        return getattr(self.plugin_class(), "NAME_OPTION", None)
+
     def opts(self, name: str | None = None) -> dict:
         return {self.name_opt: name} if self.name_opt and name else {}
+
+
+def declared(subject: CodecSubject) -> set[str]:
+    """The optional features the codec class declares (``WRITES``, ``READS``, ``NAME_OPTION``, ``OVER_SERVER``)."""
+    cls = subject.plugin_class()
+    writes, reads = bool(getattr(cls, "WRITES", True)), bool(getattr(cls, "READS", True))
+    named = bool(getattr(cls, "NAME_OPTION", None))
+    server = bool(getattr(cls, "OVER_SERVER", False))
+    features = set()
+    if writes:
+        features.add("writes")
+    if reads:
+        features.add("reads")
+    if writes and reads:
+        features.add("round_trip")
+    if named and writes:
+        features.add("names")
+    if named and writes and reads:
+        features.add("named_round_trip")
+    if server and writes:
+        features.add("pushes")
+    if server and reads:
+        features.add("queries")
+    return features
 
 
 def _artifacts() -> list[tuple[str, list]]:
@@ -82,38 +146,39 @@ def _artifacts() -> list[tuple[str, list]]:
     ]
 
 
-def _supports(c: Any) -> None:
-    """Skip when the codec cannot read (it is asked first, so a push-only codec is never made to push)."""
-    try:
-        c.decode()
-    except NotImplementedError as exc:
-        raise NotChecked("the codec only encodes") from exc
-    except Exception:  # noqa: BLE001  (nothing is stored yet: any other answer means it reads)
-        pass
-
-
 def _writes(c: Any, artifact: Any, **opts: Any) -> None:
-    try:
-        c.encode(copy.deepcopy(artifact), **opts)
-    except NotImplementedError as exc:
-        raise NotChecked("the codec only decodes") from exc
+    c.encode(copy.deepcopy(artifact), **opts)
 
 
-def _both(s: CodecSubject) -> Any:
-    c = s.codec()
-    _supports(c)
-    return c
+def _samples(s: CodecSubject) -> list[tuple[str, Any]]:
+    return s.shape.samples if s.shape else _artifacts()
+
+
+def _read(s: CodecSubject, artifact: Any) -> dict:
+    return s.shape.read(artifact) if s.shape else {}
+
+
+def _write(s: CodecSubject) -> dict:
+    return s.shape.write if s.shape else {}
+
+
+def _differs(s: CodecSubject, got: Any, want: Any) -> str | None:
+    """Why ``got`` is not ``want``, or ``None`` when it is."""
+    if s.shape:
+        return s.shape.differs(got, want)
+    return None if got == want else _why(got, want)
 
 
 @invariant(
     "CO-01", "What is encoded is decoded as it was: events with nested, unicode, huge and empty values come back equal."
 )
 def _roundtrip(s: CodecSubject) -> None:
-    for label, artifact in _artifacts():
-        c = _both(s)
-        _writes(c, artifact)
-        got = c.decode()
-        assert got == artifact, f"{label}: what came back is not what was stored ({_why(got, artifact)})"
+    for label, artifact in _samples(s):
+        c = s.codec()
+        _writes(c, artifact, **_write(s))
+        got = c.decode(**_read(s, artifact))
+        why = _differs(s, got, artifact)
+        assert why is None, f"{label}: what came back is not what was stored ({why})"
 
 
 def _why(got: Any, want: Any) -> str:
@@ -130,42 +195,48 @@ def _why(got: Any, want: Any) -> str:
     "Encoding does not change the artifact, and a decoded artifact is the caller's own: changing it changes nothing stored.",  # noqa: E501
 )
 def _isolated(s: CodecSubject) -> None:
-    c = _both(s)
-    art = [{"a": [1, {"b": 2}], "c": "x"}, {"d": None}]
+    c = s.codec()
+    art = s.shape.kept if s.shape else [{"a": [1, {"b": 2}], "c": "x"}, {"d": None}]
     before = copy.deepcopy(art)
-    try:
-        c.encode(art)
-    except NotImplementedError as exc:
-        raise NotChecked("the codec only decodes") from exc
+    c.encode(art, **_write(s))
     assert art == before, "encode changed the artifact it was given"
-    got = c.decode()
-    got[0]["a"].append("late")
-    got.append({"extra": 1})
-    got[1].clear()
-    assert c.decode() == before, "a change to a decoded artifact reached what is stored"
+    read = _read(s, art)
+    got = c.decode(**read)
+    if s.shape:
+        s.shape.tamper(got)
+    else:
+        got[0]["a"].append("late")
+        got.append({"extra": 1})
+        got[1].clear()
+    why = _differs(s, c.decode(**read), before)
+    assert why is None, f"a change to a decoded artifact reached what is stored ({why})"
 
 
 @invariant(
-    "CO-03", "A later encode replaces the earlier one: nothing of the first is left, even when the second is shorter."
+    "CO-03",
+    "A later encode replaces the earlier one: nothing of the first is left, even when the second is shorter or empty "
+    "(with the options that ask for a replacement where the store's plain write merges: a graph's clear_run).",
 )
 def _replaces(s: CodecSubject) -> None:
-    c = _both(s)
-    first = [{"n": i, "pad": "p" * 50} for i in range(20)]
-    second = [{"n": "only"}]
-    _writes(c, first)
-    _writes(c, second)
-    assert c.decode() == second, "the second encode did not replace the first"
-    _writes(c, second)
-    assert c.decode() == second, "encoding the same artifact twice changed it"
-    _writes(c, [])
-    assert c.decode() == [], "encoding an empty artifact left the earlier one"
+    c = s.codec()
+    first, second = s.shape.versions if s.shape else ([{"n": i, "pad": "p" * 50} for i in range(20)], [{"n": "only"}])
+    read, write = _read(s, second), _write(s)
+    _writes(c, first, **write)
+    _writes(c, second, **write)
+    why = _differs(s, c.decode(**read), second)
+    assert why is None, f"the second encode did not replace the first ({why})"
+    _writes(c, second, **write)
+    why = _differs(s, c.decode(**read), second)
+    assert why is None, f"encoding the same artifact twice changed it ({why})"
+    empty = s.shape.empty if s.shape else []
+    _writes(c, empty, **write)
+    why = _differs(s, c.decode(**read), empty)
+    assert why is None, f"encoding an empty artifact left the earlier one ({why})"
 
 
 @invariant("CO-04", "Two names are two objects: what is stored under one name is not touched by another.")
 def _names(s: CodecSubject) -> None:
-    if not s.name_opt:
-        raise NotChecked("the codec keeps one object per store")
-    c = _both(s)
+    c = s.codec()
     a, b = [{"v": "a"}], [{"v": "b"}, {"v": "b2"}]
     _writes(c, a, **s.opts("one.jsonl"))
     _writes(c, b, **s.opts("two.jsonl"))
@@ -190,9 +261,7 @@ def _outside(c: Any) -> dict[str, bytes]:
     "A name from a pipeline's options cannot reach outside the store: a path out of it is refused or kept inside.",
 )
 def _confined(s: CodecSubject) -> None:
-    if not s.name_opt:
-        raise NotChecked("the codec keeps one object per store")
-    c = _both(s)
+    c = s.codec()
     store = Path(c.store.path).resolve()
     elsewhere = store.parent / "elsewhere"
     elsewhere.mkdir(exist_ok=True)
@@ -200,8 +269,6 @@ def _confined(s: CodecSubject) -> None:
         before = _outside(c)
         try:
             c.encode([{"x": 1}], **s.opts(name))
-        except NotImplementedError as exc:
-            raise NotChecked("the codec only decodes") from exc
         except Exception:  # noqa: BLE001  (refusing the name is allowed)
             pass
         assert _outside(c) == before, f"the name {name!r} wrote a file outside the store"
@@ -213,19 +280,21 @@ def _confined(s: CodecSubject) -> None:
 )
 def _refuses(s: CodecSubject) -> None:
     c = s.codec()
-    bad = [
-        ("a number", 5),
-        ("None", None),
-        ("a plain object", object()),
-        ("a list with an object in it", [{"ok": 1}, {"bad": object()}]),
-        ("a list with a set in it", [{"s": {1, 2}}]),
-        ("a list with a bytes in it", [{"b": b"xx"}]),
-    ]
+    bad = (
+        s.shape.refused
+        if s.shape
+        else [
+            ("a number", 5),
+            ("None", None),
+            ("a plain object", object()),
+            ("a list with an object in it", [{"ok": 1}, {"bad": object()}]),
+            ("a list with a set in it", [{"s": {1, 2}}]),
+            ("a list with a bytes in it", [{"b": b"xx"}]),
+        ]
+    )
     for label, artifact in bad:
         try:
             c.encode(artifact)
-        except NotImplementedError as exc:
-            raise NotChecked("the codec only decodes") from exc
         except (TypeError, ValueError):
             continue
         except Exception as exc:
@@ -235,28 +304,32 @@ def _refuses(s: CodecSubject) -> None:
 
 @invariant("CO-07", "A refused or failed encode leaves what was stored before as it was.")
 def _atomic(s: CodecSubject) -> None:
-    c = _both(s)
-    kept = [{"keep": i} for i in range(5)]
-    _writes(c, kept)
+    c = s.codec()
+    kept = s.shape.kept if s.shape else [{"keep": i} for i in range(5)]
+    read, write = _read(s, kept), _write(s)
+    _writes(c, kept, **write)
     for label, artifact in (
-        ("a number", 5),
-        ("an element that is not JSON, after good ones", [{"ok": 1}, {"ok": 2}, {"bad": object()}]),
-        ("an element that is not JSON, first", [{"bad": {1, 2}}, {"ok": 2}]),
+        s.shape.failing
+        if s.shape
+        else (
+            ("a number", 5),
+            ("an element that is not JSON, after good ones", [{"ok": 1}, {"ok": 2}, {"bad": object()}]),
+            ("an element that is not JSON, first", [{"bad": {1, 2}}, {"ok": 2}]),
+        )
     ):
         try:
-            c.encode(artifact)
+            c.encode(artifact, **write)
         except Exception:  # noqa: BLE001
             pass
-        assert c.decode() == kept, f"after a failed encode of {label} the stored artifact is not the one before"
+        why = _differs(s, c.decode(**read), kept)
+        assert why is None, f"after a failed encode of {label} the stored artifact is not the one before ({why})"
 
 
 @invariant("CO-08", "Decoding what was never stored is an error, not an empty answer.")
 def _missing(s: CodecSubject) -> None:
     c = s.codec()
     try:
-        got = c.decode(**s.opts("never-written.jsonl"))
-    except NotImplementedError as exc:
-        raise NotChecked("the codec only encodes") from exc
+        got = c.decode(**(s.shape.missing if s.shape else s.opts("never-written.jsonl")))
     except (OSError, LookupError, ValueError):
         return
     except Exception as exc:
@@ -267,13 +340,15 @@ def _missing(s: CodecSubject) -> None:
 @invariant("CO-09", "A damaged store is an error, not a shorter artifact: decode never returns what is left of it.")
 def _damaged(s: CodecSubject) -> None:
     if s.damage is None:
-        raise NotChecked("the kit has no way to damage this store")
+        assert s.remote is not None, "the kit has no way to damage this store: no file to cut, no server to garble"
+        return _damaged_server(s)
     for label, mode in (("truncated", "cut"), ("garbage", "garbage")):
-        c = _both(s)
-        _writes(c, [{"a": 1}, {"b": 2}, {"c": 3}])
+        c = s.codec()
+        art = s.shape.kept if s.shape else [{"a": 1}, {"b": 2}, {"c": 3}]
+        _writes(c, art, **_write(s))
         s.damage(c, {"mode": mode})
         try:
-            got = c.decode()
+            got = c.decode(**_read(s, art))
         except (ValueError, OSError):
             continue
         except Exception as exc:
@@ -283,13 +358,37 @@ def _damaged(s: CodecSubject) -> None:
         raise AssertionError(f"{label} store: decode answered {got!r}")
 
 
+def _damaged_server(s: CodecSubject) -> None:
+    """A store that is a server is damaged on the wire: the fake server holds rows, then answers with a body cut inside
+    a row or with something that is not rows. A codec that only pushes has nothing stored to damage and is not asked."""
+    spans = _sdk_spans(60)
+    server = FakeServer([_row(sp) for sp in spans])
+    opts = dict(s.query_opts or {"session_id": "kit-session"})
+    try:
+        c = _server_codec(s, server)
+        for label, mode in (("truncated", "cut"), ("garbage", "garbage")):
+            server.mode = mode
+            try:
+                got = c.decode(**opts)
+            except (ValueError, OSError):
+                continue
+            except Exception as exc:
+                raise AssertionError(
+                    f"{label} store: raised {type(exc).__name__}: {exc}, not a ValueError or OSError"
+                ) from exc
+            raise AssertionError(f"{label} store: decode answered {len(got)} span(s) of {len(spans)}")
+    finally:
+        server.stop()
+
+
 @invariant("CO-10", "What it stores lives in the store, not in the codec: a new codec over the same store reads it.")
 def _durable(s: CodecSubject) -> None:
-    c = _both(s)
-    art = [{"kept": "in the store"}]
-    _writes(c, art)
+    c = s.codec()
+    art = s.shape.kept if s.shape else [{"kept": "in the store"}]
+    _writes(c, art, **_write(s))
     again = type(c)(c.store)
-    assert again.decode() == art, "a second codec over the same store cannot read what the first wrote"
+    why = _differs(s, again.decode(**_read(s, art)), art)
+    assert why is None, f"a second codec over the same store cannot read what the first wrote ({why})"
 
 
 @invariant("CO-11", "It declares the artifact kind and the store type it serves.")
@@ -311,8 +410,7 @@ def _with_secret(c: Any) -> Any:
     import dataclasses
 
     store = getattr(c, "store", None)
-    if not dataclasses.is_dataclass(store):
-        raise NotChecked("the codec has no store spec the kit can give a secret to")
+    assert dataclasses.is_dataclass(store), "the codec keeps no store spec (a dataclass) the kit can give a secret to"
     changes: dict[str, Any] = {"user": "kit-user", "password": _PASSWORD}
     uri = getattr(store, "uri", "")
     if uri:
@@ -321,7 +419,7 @@ def _with_secret(c: Any) -> Any:
     try:
         return type(c)(dataclasses.replace(store, **changes))
     except TypeError as exc:
-        raise NotChecked("the kit cannot build the codec over a store that holds a secret") from exc
+        raise AssertionError(f"the codec cannot be built over a store that holds a secret: {exc}") from exc
 
 
 @invariant(
@@ -337,6 +435,7 @@ def _secrets_not_leaked(s: CodecSubject) -> None:
     import warnings
 
     c = _with_secret(s.codec())
+    probe = s.shape.kept if s.shape else [{"a": 1}, {"b": [1, 2]}]
     shown: list[str] = []
 
     class Tap(logging.Handler):
@@ -359,10 +458,10 @@ def _secrets_not_leaked(s: CodecSubject) -> None:
         ):
             warnings.simplefilter("always")
             calls: list[tuple[str, Callable[[], Any]]] = [
-                ("encode", lambda: c.encode([{"a": 1}, {"b": [1, 2]}], **s.opts("secret-probe"))),
+                ("encode", lambda: c.encode(probe, **s.opts("secret-probe"), **_write(s))),
                 ("encode of a bad artifact", lambda: c.encode(object(), **s.opts("secret-probe"))),
                 ("encode of nothing", lambda: c.encode(None, **s.opts("secret-probe"))),
-                ("decode", lambda: c.decode(**s.opts("secret-probe"))),
+                ("decode", lambda: c.decode(**s.opts("secret-probe"), **_read(s, probe))),
                 ("decode of a store that holds nothing", lambda: c.decode(**s.opts("absent"))),
             ]
             for label, call in calls:
@@ -508,8 +607,7 @@ def _row(span: dict) -> dict:
 
 
 def _server_codec(s: CodecSubject, server: FakeServer) -> Any:
-    if s.remote is None:
-        raise NotChecked("the codec is over a file store: it has no server to talk to")
+    assert s.remote is not None, "the codec declares a server store and the kit has none to give it"
     return s.remote(server.url)
 
 
@@ -523,10 +621,7 @@ def _push_to_server(s: CodecSubject) -> None:
     try:
         c = _server_codec(s, server)
         spans = _sdk_spans(450)
-        try:
-            c.encode(copy.deepcopy(spans), batch_size=200)
-        except NotImplementedError as exc:
-            raise NotChecked("the codec only decodes") from exc
+        c.encode(copy.deepcopy(spans), batch_size=200)
         got = server.pushed_spans()
         assert len(got) == len(spans), f"{len(got)} spans arrived of {len(spans)} pushed"
         by_id = {g["spanId"]: g for g in got}
@@ -575,10 +670,7 @@ def _query_a_server(s: CodecSubject) -> None:
     key = next(iter(opts))
     try:
         c = _server_codec(s, server)
-        try:
-            got = c.decode(**opts)
-        except NotImplementedError as exc:
-            raise NotChecked("the codec only encodes") from exc
+        got = c.decode(**opts)
         assert [g["name"] for g in got] == [sp["name"] for sp in spans], (
             f"{len(got)} span(s) came back of {len(spans)} the server held, or not in order"
         )
@@ -614,6 +706,144 @@ def _query_a_server(s: CodecSubject) -> None:
         server.stop()
 
 
+# ---- a knowledge graph in a Neo4j that lives in the kit ----------------------------------------------------------
+
+
+def _kg_doc(session: str, nodes: int, *, bad: Any = None) -> dict:
+    """A KG document of one session: a Session node, ``nodes`` calls with nested, unicode and numeric values, and an
+    edge from the session to each of them. ``bad`` is a value put on one more node to make the document unstorable."""
+    body: list[dict] = [{"id": session, "node_type": "Session", "sessionId": session}]
+    edges: list[dict] = []
+    for i in range(nodes):
+        node = {
+            "id": f"{session}/call-{i}",
+            "node_type": "AgentCall",
+            "agentId": "agent-a",
+            "callId": f"call-{i}",
+            "meta": {"k": [i, 2.5, True, "s", {"c": []}], "d": {}},
+            "text": f'é日本\n\t"quote" \\ 😀 {i}',
+            "count": 2**62 + i,
+            "ratio": i / 3,
+            "flag": bool(i % 2),
+            "empty": "",
+            "items": [],
+        }
+        body.append(node)
+        edges.append({"from_id": session, "to_id": node["id"], "edge_type": "contains", "order": i, "note": "n"})
+    if bad is not None:
+        body.append({"id": f"{session}/bad", "node_type": "AgentCall", "bad": bad})
+    return {"nodes": body, "edges": edges}
+
+
+def _kg_session(doc: Any) -> str:
+    return next(n["sessionId"] for n in doc["nodes"] if n.get("node_type") == "Session")
+
+
+def _kg_differs(got: Any, want: dict) -> str | None:
+    """A graph that comes back from the store is the one that was stored: the same nodes and edges and every value of
+    each; what the store adds on its own (the session, the app, the block) is allowed, a missing value is not."""
+    if not isinstance(got, dict) or not isinstance(got.get("nodes"), list) or not isinstance(got.get("edges"), list):
+        return f"a {type(got).__name__}, not a graph"
+    ids = [n.get("id") for n in got["nodes"]]
+    if sorted(map(str, ids)) != sorted(str(n["id"]) for n in want["nodes"]):
+        return f"{len(ids)} node(s) came back of {len(want['nodes'])} stored, or not the same ones"
+    by_id = {n["id"]: n for n in got["nodes"]}
+    for n in want["nodes"]:
+        for key, value in n.items():
+            if by_id[n["id"]].get(key) != value:
+                return f"node {n['id']}: {key} is {by_id[n['id']].get(key)!r}, not {value!r}"
+    key = lambda e: (e["from_id"], e["to_id"], e["edge_type"])  # noqa: E731
+    if sorted(map(key, got["edges"])) != sorted(map(key, want["edges"])):
+        return f"{len(got['edges'])} edge(s) came back of {len(want['edges'])} stored, or not the same ones"
+    by_edge = {key(e): e for e in got["edges"]}
+    for e in want["edges"]:
+        for k, value in e.items():
+            if by_edge[key(e)].get(k) != value:
+                return f"edge {key(e)}: {k} is {by_edge[key(e)].get(k)!r}, not {value!r}"
+    return None
+
+
+def _kg_tamper(got: dict) -> None:
+    for n in got["nodes"]:
+        for value in n.values():
+            if isinstance(value, dict):
+                value["late"] = 1
+                value.setdefault("k", []).append("late")
+            elif isinstance(value, list):
+                value.append("late")
+    got["nodes"].append({"id": "extra", "node_type": "AgentCall"})
+    got["nodes"][0].clear()
+    got["edges"].clear()
+
+
+def _graph_subject(cls: type, plugin_name: str, params: dict) -> CodecSubject:
+    """A graph codec over a Neo4j driver that is in the kit: while the codec runs, ``neo4j.GraphDatabase.driver`` is
+    :class:`~mas.testkit.contracts.fake_neo4j.FakeNeo4j`, one graph per store. What the codec stores is a KG document
+    and it asks for one session back, so the artifacts, the way to ask and what 'the same' means are the graph's own;
+    its pipelines replace a session with ``clear_run`` (a plain push merges), so that is how a later encode replaces
+    an earlier one here."""
+    import itertools
+    from urllib.parse import urlparse
+
+    from mas.lab.infra.datastore import DatastoreSpec
+    from mas.testkit.contracts.fake_neo4j import FakeNeo4j, patched
+
+    counter = itertools.count()
+
+    def make() -> Any:
+        server = FakeNeo4j()
+
+        class Faked(cls):  # type: ignore[valid-type, misc]
+            _kit_server = server
+
+            def encode(self, artifact: Any, **opts: Any) -> None:
+                with patched(server):
+                    return super().encode(artifact, **opts)
+
+            def decode(self, **opts: Any) -> Any:
+                with patched(server):
+                    return super().decode(**opts)
+
+        store = DatastoreSpec(type="neo4j", uri=f"bolt://kit-{next(counter)}.invalid:7687", database="default")
+        return Faked(store, **params)
+
+    def damage(c: Any, opts: dict) -> None:
+        host = urlparse(c.store.uri).hostname
+        hit = c._kit_server.damage(host, c.store.database, opts["mode"])
+        assert hit, "the kit found no stored value to damage"
+
+    kept = _kg_doc("kit/kept", 5)
+    shape = Shape(
+        samples=[
+            ("a session alone", _kg_doc("kit/alone", 0)),
+            ("one call with nested, unicode, big and empty values", _kg_doc("kit/one", 1)),
+            ("many calls, in several batches", _kg_doc("kit/many", 450)),
+        ],
+        read=lambda a: {"session_id": _kg_session(a)},
+        differs=_kg_differs,
+        tamper=_kg_tamper,
+        refused=[
+            ("a number", 5),
+            ("None", None),
+            ("a plain object", object()),
+            ("a list, not a document", [{"id": "x", "node_type": "Session"}]),
+            ("a node with an object in it", _kg_doc("kit/refused", 1, bad=object())),
+            ("a node with a set in it", _kg_doc("kit/refused", 1, bad={1, 2})),
+            ("a node with a bytes in it", _kg_doc("kit/refused", 1, bad=b"xx")),
+        ],
+        failing=[
+            ("a number", 5),
+            ("a node that is not JSON, after good ones", _kg_doc("kit/kept", 7, bad=object())),
+            ("a node that is not JSON, in a document of its own", {"nodes": [{"id": "kit/kept/b", "bad": {1}}]}),
+        ],
+        versions=(_kg_doc("kit/replace", 20), _kg_doc("kit/replace", 1)),
+        kept=kept,
+        write={"clear_run": True},
+        empty=_kg_doc("kit/replace", 0),
+    )
+    return CodecSubject(make, plugin_name, damage=damage, query_opts=None, shape=shape, plugin=cls)
+
+
 def subject_for(cls: type, plugin_name: str, params: dict) -> CodecSubject:
     """The subject of a registered codec: a filesystem codec over a new folder, a push one over an address nothing
     listens on (it is only built, never sent to). The name is the registered one with ``-`` or ``_``."""
@@ -641,41 +871,31 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> CodecSubject:
         return cls(DatastoreSpec(type=name.rsplit("_", 1)[-1], uri=url, database="default"), **params)
 
     if name == "events_filesystem":
-        return CodecSubject(filesystem, plugin_name, "filename", damage("events.jsonl"))
+        return CodecSubject(filesystem, plugin_name, damage("events.jsonl"), plugin=cls)
     if name == "otel_traces_filesystem":
-        return CodecSubject(filesystem, plugin_name, "filename", damage("otel_spans.jsonl"))
+        return CodecSubject(filesystem, plugin_name, damage("otel_spans.jsonl"), plugin=cls)
     if name in ("otel_traces_otlp", "otel_traces_clickhouse"):
-        return CodecSubject(push, plugin_name, remote=at, query_opts={"session_id": "kit-session"})
+        return CodecSubject(push, plugin_name, remote=at, query_opts={"session_id": "kit-session"}, plugin=cls)
 
     if name == "kg_neo4j":
-        # A graph store the kit has no server for: it is built over an address nothing listens on and only what needs
-        # no server is checked (what it declares, and that no secret leaks).
-        def graph() -> Any:
-            return cls(DatastoreSpec(type="neo4j", uri="bolt://127.0.0.1:9", database="default"), **params)
-
-        return CodecSubject(graph, plugin_name, applies=frozenset({"CO-11", "CO-12"}))
+        return _graph_subject(cls, plugin_name, params)
 
     def unknown() -> Any:
-        raise NotChecked(f"{plugin_name} is not built by the kit: it needs a store the kit cannot make")
+        raise AssertionError(f"{plugin_name} is not built by the kit: add the store it needs to subject_for")
 
-    return CodecSubject(unknown, plugin_name)
+    return CodecSubject(unknown, plugin_name, plugin=cls)
 
 
 def run_invariants(subject: CodecSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    if subject.applies is None:
-        return run_all(INVARIANTS, subject, only)
-    ids = [i for i in INVARIANTS if not only or i in only]
-    ran = {row[0]: row for row in run_all(INVARIANTS, subject, [i for i in ids if i in subject.applies])}
-    why = "the kit has no server for this store: only what needs none is checked"
-    return [ran.get(i) or (i, INVARIANTS[i][0], "skip", why) for i in ids]
+    return run_all(INVARIANTS, subject, only, Applies("codec", declared(subject)))
 
 
 class CodecConformance:
-    """Pytest mixin: subclass it, set ``make`` (a function building a codec over an empty store), and every invariant runs."""  # noqa: E501
+    """Pytest mixin: subclass it, set ``make`` (a function building a codec over an empty store), and every invariant of
+    the contract of the codec class it builds runs."""
 
     make: Callable[[], Any] | None = None
     plugin_name: str = "codec"
-    name_opt: str | None = None
     damage: Callable[[Any, dict], None] | None = None
     remote: Callable[[str], Any] | None = None
     query_opts: dict[str, Any] | None = None
@@ -683,16 +903,16 @@ class CodecConformance:
     def _subject(self) -> CodecSubject:
         cls = type(self).__dict__
         assert cls.get("make") is not None, "set make"
-        return CodecSubject(
-            cls["make"], self.plugin_name, self.name_opt, cls.get("damage"), cls.get("remote"), cls.get("query_opts")
-        )
+        return CodecSubject(cls["make"], self.plugin_name, cls.get("damage"), cls.get("remote"), cls.get("query_opts"))
 
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        subject = self._subject()
+        why = Applies("codec", declared(subject)).outside(inv_id)
+        if why:
+            pytest.skip(why)
         try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
+            fn(subject)
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

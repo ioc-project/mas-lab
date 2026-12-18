@@ -6,6 +6,7 @@ and every registered receive API must pass."""
 from __future__ import annotations
 
 import pytest
+from kit_rows import one_row
 from mas.runtime.boundary.receive_api import Decision, Envelope
 from mas.testkit.contracts.receive_api import (
     INVARIANTS,
@@ -19,7 +20,9 @@ class Fifo:
     """A correct receive API: queue everything, start a turn when idle with mail, read it all."""
 
     plugin_id = "fifo"
-    wakes_on_enqueue = True
+    USES = frozenset(
+        {"inbox.enqueue", "inbox.wake", "inbox.refuse"}
+    )  # it declines a call into a turn that waits for a call of its own
 
     def decide(self, env, view, agent):
         if env.intent in ("", "task", "ask"):  # a call: its caller waits for the turn, or is told no
@@ -37,8 +40,7 @@ class Fifo:
 
 
 def verdict(cls: type, inv_id: str) -> str:
-    (row,) = run_invariants(ReceiveApiSubject(cls, "fifo"), [inv_id])
-    return row[2]
+    return one_row(run_invariants(ReceiveApiSubject(cls, "fifo"), [inv_id]))[2]
 
 
 class Raises(Fifo):
@@ -170,7 +172,37 @@ class StarvesALongQueue(Fifo):
         return agent.status == "idle" and 0 < view.depth <= 5
 
 
+class RefusesNothingButDeclaresIt(Fifo):
+    """Declares that it refuses messages and queues every one."""
+
+    def decide(self, env, view, agent):
+        return Decision("queue")
+
+
+class Mail(Fifo):
+    """Mail waits for a pull: it declares it starts no turn on a queued message."""
+
+    USES = frozenset({"inbox.enqueue", "inbox.refuse"})
+
+    def activate(self, view, agent):
+        return False
+
+
+class Relays(Fifo):
+    """Declares another delivery order and that it refuses nothing."""
+
+    delivery_order = "newest first"
+    USES = frozenset({"inbox.enqueue", "inbox.wake"})
+
+    def decide(self, env, view, agent):
+        return Decision("queue")
+
+    def render(self, batch):
+        return "\n".join(e.body for e in reversed(batch))
+
+
 MUTANTS = [
+    (RefusesNothingButDeclaresIt, "RC-12"),
     (StarvesALongQueue, "RC-14"),
     (LosesInRender, "RC-09"),
     (RepeatsInRender, "RC-09"),
@@ -205,7 +237,16 @@ def test_mutant_is_caught(cls: type, inv_id: str) -> None:
 
 
 def test_every_invariant_has_a_mutant() -> None:
-    assert {i for _, i in MUTANTS} == set(INVARIANTS)
+    # RC-15 (the inbox gate) is mutated in test_api_gate_delegation_inbox_state_catches.py
+    assert {i for _, i in MUTANTS} | {"RC-15"} == set(INVARIANTS)
+
+
+def test_a_plugin_is_held_only_to_what_it_declares() -> None:
+    assert verdict(Mail, "RC-13") == "outside"
+    assert verdict(Mail, "RC-12") == "ok"
+    assert verdict(Relays, "RC-10") == "outside"
+    assert verdict(Relays, "RC-12") == "outside"
+    assert verdict(Relays, "RC-13") != "outside"
 
 
 class TestFifoConformance(ReceiveApiConformance):

@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from typing import Any
 
 import pytest
+from kit_rows import OUTSIDE, one_row
 from mas.lab.benchmark.execution.retry import lab_run_error_is_retryable
 from mas.lab.benchmark.execution.roles import AttemptRecord, RetryDecision, reject_unknown_keys
 from mas.testkit.contracts.retrier import INVARIANTS, RetrierConformance, RetrierSubject, run_invariants
@@ -18,6 +19,7 @@ class Good:
     """Retries a non-fatal error up to ``max_attempts`` tries with a doubling wait, capped at a minute."""
 
     plugin_id = "good"
+    PARAMS = frozenset({"max_attempts", "backoff_s"})
 
     def __init__(self) -> None:
         self.max_attempts = 3
@@ -168,9 +170,23 @@ class LaxNumbers(Good):
         self.backoff_s = float(params.get("backoff_s", 1.0))
 
 
+class TakesNoParams(Good):
+    """Declares no setting and takes none: a fixed three tries."""
+
+    PARAMS = frozenset()
+
+    def validate_params(self, params):
+        reject_unknown_keys(params or {}, set(), plugin_id=self.plugin_id)
+
+
+class DeclaresButTakesNone(TakesNoParams):
+    """Declares max_attempts and backoff_s, and takes neither."""
+
+    PARAMS = frozenset({"max_attempts", "backoff_s"})
+
+
 def verdict(cls: type, inv_id: str) -> str:
-    (row,) = run_invariants(RetrierSubject(cls, cls.__name__), [inv_id])
-    return row[2]
+    return one_row(run_invariants(RetrierSubject(cls, cls.__name__), [inv_id]))[2]
 
 
 MUTANTS = [
@@ -190,6 +206,8 @@ MUTANTS = [
     (HalfApplied, "RT-09"),
     (LaxUnknown, "RT-09"),
     (LaxNumbers, "RT-10"),
+    (DeclaresButTakesNone, "RT-08"),
+    (DeclaresButTakesNone, "RT-10"),
     (RetriesAuth, "RT-11"),
     (GivesUpOnTimeouts, "RT-11"),
 ]
@@ -202,6 +220,13 @@ def test_good_is_correct() -> None:
 @pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])
 def test_mutant_is_caught(cls: type, inv_id: str) -> None:
     assert verdict(cls, inv_id) in ("fail", "error")
+
+
+def test_a_retrier_without_settings_is_outside_the_setting_invariants() -> None:
+    assert {i: verdict(TakesNoParams, i) for i in ("RT-08", "RT-10")} == {"RT-08": OUTSIDE, "RT-10": OUTSIDE}
+    assert {i: verdict(TakesNoParams, i) for i in INVARIANTS if i not in ("RT-08", "RT-10")} == dict.fromkeys(
+        [i for i in INVARIANTS if i not in ("RT-08", "RT-10")], "ok"
+    )
 
 
 def test_every_invariant_has_a_mutant() -> None:

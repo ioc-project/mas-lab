@@ -17,7 +17,9 @@ Run it from the command line, ``mas-ctl verify --plugin artifact trace``, or in 
     class TestMyType(ArtifactConformance):
         type_name = "my_type"
 
-The subject's ``make()`` answers the description of the type, a dict.
+The subject's ``make()`` answers the description of the type, a dict. What the type declares decides what is asked of
+it: a ``schema`` (its records are checked against it) and a file the lab's own sink writes (a json, jsonl or csv
+format, on a stream that is persisted).
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -81,6 +83,25 @@ class ArtifactSubject:
         got = self.make()
         assert isinstance(got, dict) and got, f"the type {self.name!r} has no description"
         return got
+
+
+STREAM_FILE_FORMATS = ("json", "jsonl", "csv")
+
+
+def declared(subject: ArtifactSubject) -> set[str]:
+    """The optional features the type declares: a schema, a file the stream sink writes."""
+    info = subject.make()
+    if not isinstance(info, dict):
+        return set()
+    features = set()
+    if info.get("schema"):
+        features.add("schema")
+    if (
+        info.get("format") in STREAM_FILE_FORMATS
+        and getattr(subject.stream(subject.name).spec, "persist", "") != "never"
+    ):
+        features.add("stream_file")
+    return features
 
 
 @invariant("AR-01", "The description of a type has a path, a format, a description and the address template.")
@@ -180,10 +201,7 @@ def _stream(name: str):
     "A stream of this type keeps what was appended, answers a copy of the list, and gives one digest per record set.",
 )
 def _stream_keeps(s: ArtifactSubject) -> None:
-    try:
-        a, b = s.stream(s.name), s.stream(s.name)
-    except ImportError as exc:
-        raise NotChecked(f"the lab pipeline is not importable: {exc}") from exc
+    a, b = s.stream(s.name), s.stream(s.name)
     rows = [{"kind": "node", "id": "n1", "v": 1}, {"kind": "node", "id": "n2", "v": 2}]
     for art in (a, b):
         art.channel = None
@@ -199,10 +217,7 @@ def _stream_keeps(s: ArtifactSubject) -> None:
     "AR-09", "An artifact is closed by its seal: nothing is appended after it and a stream is read once it is sealed."
 )
 def _stream_seals(s: ArtifactSubject) -> None:
-    try:
-        art = s.stream(s.name)
-    except ImportError as exc:
-        raise NotChecked(f"the lab pipeline is not importable: {exc}") from exc
+    art = s.stream(s.name)
     art.append({"kind": "node", "id": "n1"})
     art.seal()
     assert art.sealed, f"{s.name}: a sealed stream says it is not"
@@ -248,13 +263,9 @@ def _schema_validates(s: ArtifactSubject) -> None:
     import json
     from pathlib import Path
 
-    try:
-        import jsonschema
-    except ImportError as exc:
-        raise NotChecked("jsonschema is not installed") from exc
-    schema_name = s.info().get("schema")
-    if not schema_name:
-        raise NotChecked("the type names no schema")
+    import jsonschema
+
+    schema_name = s.info()["schema"]
     assert isinstance(schema_name, str) and schema_name.strip(), f"{s.name}: the schema is {schema_name!r}"
     assert not Path(schema_name).is_absolute() and ".." not in Path(schema_name).parts, (
         f"{s.name}: the schema {schema_name!r} leaves the schema folder"
@@ -291,11 +302,9 @@ _ROWS = [{"kind": "node", "id": "n1", "v": 1, "tags": ["a"]}, {"kind": "node", "
     "not change the stream, and what the stream holds still gives the digest it sealed.",
 )
 def _record_aliasing(s: ArtifactSubject) -> None:
-    try:
-        art = s.stream(s.name)
-        from mas.lab.benchmark.pipeline.persist import digest_of_records
-    except ImportError as exc:
-        raise NotChecked(f"the lab pipeline is not importable: {exc}") from exc
+    art = s.stream(s.name)
+    from mas.lab.benchmark.pipeline.persist import digest_of_records
+
     digest_of = s.digest_of or digest_of_records
     art.channel = None
     given = [copy.deepcopy(row) for row in _ROWS]
@@ -339,18 +348,11 @@ def _path_exists_on_disk(s: ArtifactSubject) -> None:
     from pathlib import Path
 
     info = s.info()
-    fmt = str(info.get("format") or "")
-    if fmt not in ("json", "jsonl", "csv"):
-        raise NotChecked(f"a {fmt!r} file is written by a step that draws it, not by the stream sink")
-    try:
-        art = s.stream(s.name)
-        persist = s.persist
-        if persist is None:
-            from mas.lab.benchmark.pipeline.persist import persist_artifact as persist
-    except ImportError as exc:
-        raise NotChecked(f"the lab pipeline is not importable: {exc}") from exc
-    if getattr(art.spec, "persist", "") == "never":
-        raise NotChecked("the type says its stream is never persisted")
+    fmt = str(info["format"])
+    art = s.stream(s.name)
+    persist = s.persist
+    if persist is None:
+        from mas.lab.benchmark.pipeline.persist import persist_artifact as persist
     art.channel = None
     for row in _ROWS:
         art.append(copy.deepcopy(row))
@@ -383,7 +385,7 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> ArtifactSubject:
 
 
 def run_invariants(subject: ArtifactSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("artifact", declared(subject)))
 
 
 class ArtifactConformance:
@@ -403,9 +405,11 @@ class ArtifactConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        subject = self._subject()
+        why = Applies("artifact", declared(subject)).outside(inv_id)
+        if why:
+            pytest.skip(why)
         try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
+            fn(subject)
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

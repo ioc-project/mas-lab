@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from mas.runtime.boundary.pattern_gate import PatternGate
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.dp_step import step_design_pattern
 from mas.runtime.kernel.hitl_step import apply_hitl_resolve, log_unanswerable_hitl
@@ -93,6 +94,7 @@ class RuntimeKernel:
     config: KernelConfig = field(default_factory=KernelConfig)
     plugin: DesignPatternPlugin | None = None
     _copy_warned: bool = field(default=False, init=False, repr=False, compare=False)
+    _gate: PatternGate | None = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.plugin is None:
@@ -207,14 +209,38 @@ class RuntimeKernel:
         """
         # Local to this call: a nested or concurrent ``transition`` must not replace the snapshot of this one.
         saved = self._snapshot()
+        gate = self._pattern_gate()
+        if isinstance(event, OperatorSteerReceived) and self.q.ctrl == LifecycleState.RUNNING:
+            if (refusal := gate.refused_steer(idle=self.q.dp == DpState.IDLE)) is not None:
+                return StepResult(egress=[self._api_refusal(refusal)])
         try:
             result = self._step(event, lambda: self._restore(saved))
         except BaseException:
             self._restore(saved)
             raise
+        if (refusal := gate.refused_symbol(result.egress)) is not None:
+            # The pattern asked for what it did not declare: the step is undone as a failed pattern step is.
+            self._restore(saved)
+            if self.q.dp != DpState.IDLE:
+                end_turn(self.q, keep_holds=True)
+            return StepResult(egress=[self._api_refusal(refusal)])
         if self.q.dp == DpState.IDLE and not gov_is_hitl_pending(self.q):
             end_turn(self.q)
         return result
+
+    def _pattern_gate(self) -> PatternGate:
+        """The gate of the pattern the kernel runs, built once for it (a pattern set later gets its own)."""
+        gate = self._gate
+        if gate is None or gate.plugin is not self.plugin:
+            gate = self._gate = PatternGate(
+                self.plugin,
+                probe=lambda: (self.q.dp, self.q.ctrl, tuple(self.q.hitl_holds), len(self.run.events)),
+            )
+        return gate
+
+    @staticmethod
+    def _api_refusal(refusal: Exception) -> RaiseBoundaryError:
+        return RaiseBoundaryError(code="API_NOT_DECLARED", message=str(refusal), recoverable=True)
 
     def _step(self, event: IngressSymbol, rollback: Callable[[], None]) -> StepResult:
         from mas.runtime.machines.lifecycle import step_lifecycle

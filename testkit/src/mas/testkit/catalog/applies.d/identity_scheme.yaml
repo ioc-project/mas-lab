@@ -1,0 +1,69 @@
+features:
+  verify: "the verify capability: it checks what an inbound caller shows"
+  describe: "the describe capability: it gives the public view of an identity"
+  sign: "the sign capability: it signs a request it is given"
+  handshake: "the handshake capability: it answers a handshake"
+  revoke: "the revoke capability: an identity of its wallet can be revoked"
+  delegate: "the delegate capability: it derives narrower identities"
+  issue: "the issue capability: it lists the subjects its wallet can present"
+  wallet: "a wallet of identities to present from (it is not a scheme that only verifies)"
+  presents_nothing: "that it presents nothing on purpose (PRESENTS_NOTHING): an off identity"
+  nonce_challenge: "a verify that answers with a challenge bound to a nonce (ADVISORY_CHALLENGE off)"
+  advisory_challenge: "a verify that answers with a static advisory challenge (ADVISORY_CHALLENGE on)"
+  returns_payload: "a verify that returns the message text it unwrapped (RETURNS_PAYLOAD)"
+  checks_credential: "a verify that refuses a caller who shows no credential (ANONYMOUS_OK off)"
+  derives_from_parent: "a delegation that derives from a parent credential outside its wallet"
+  delegation_in_wallet: "a delegation that derives inside its own wallet, with no parent outside it"
+  revocable_delegation: "both the delegate and the revoke capability: a revoked parent takes what it derived with it"
+requires:
+  IS-01: nonce_challenge
+  IS-02: delegate
+  IS-03: delegate
+  IS-04: delegation_in_wallet
+  IS-05: delegate
+  IS-06: delegate
+  IS-07: handshake
+  IS-08: wallet
+  IS-09: wallet
+  IS-10: revoke
+  IS-11: checks_credential
+  IS-12: returns_payload
+  IS-13: verify
+  IS-14: nonce_challenge
+  IS-15: verify
+  IS-16: checks_credential
+  IS-17: wallet
+  IS-18: advisory_challenge
+  IS-20: nonce_challenge
+  IS-21: wallet
+  IS-23: derives_from_parent
+  IS-24: delegate
+  IS-25: delegate
+  IS-26: derives_from_parent
+  IS-27: describe
+  IS-28: describe
+  IS-31: verify
+  IS-32: handshake
+  IS-33: wallet
+  IS-34: wallet
+  IS-35: wallet
+  IS-36: wallet
+  IS-37: wallet
+  IS-38: wallet
+  IS-39: wallet
+  IS-40: wallet
+  IS-41: revoke
+  IS-42: revoke
+  IS-43: revocable_delegation
+  IS-44: wallet
+  IS-45: sign
+  IS-48: verify
+  IS-49: verify
+  IS-50: verify
+  IS-51: verify
+  IS-52: wallet
+  IS-53: presents_nothing
+  IS-54: revoke
+  IS-55: issue
+  IS-56: issue
+  IS-57: verify

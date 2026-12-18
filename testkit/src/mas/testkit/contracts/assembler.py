@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -38,6 +38,17 @@ WORDS = "word " * 100
 class AssemblerSubject:
     make: Callable[[], Any]
     name: str
+
+
+def declared(s: AssemblerSubject) -> set[str]:
+    """The optional features the assembler class declares: a method of its class, as the kernel looks for each."""
+    cls = type(s.make())
+    out = set()
+    if callable(getattr(cls, "compact_committed_history", None)):
+        out.add("compaction")
+    if callable(getattr(cls, "on_pre_llm_call", None)):
+        out.add("pre_call_hook")
+    return out
 
 
 def _turn(n: int, *, tools: int = 0, text: str = "x") -> list[dict]:
@@ -205,8 +216,7 @@ def _drops_oldest(s: AssemblerSubject) -> None:
             assert kept == history[len(history) - len(kept) :], (
                 f"window {window}: the {len(kept)} rows kept are not the newest {len(kept)} of {len(history)}"
             )
-    if not dropped_somewhere:
-        raise NotChecked("no window of the grid made it drop anything")
+    assert dropped_somewhere, "no window of the grid (400 to 5000 tokens over long histories) made it drop anything"
 
 
 @invariant(
@@ -299,9 +309,7 @@ def _no_bookkeeping(s: AssemblerSubject) -> None:
 @invariant("AS-11", "Compacting committed history keeps the next assembly sendable and ending with the user's message.")
 def _compaction(s: AssemblerSubject) -> None:
     p = s.make()
-    compact = getattr(p, "compact_committed_history", None)
-    if not callable(compact):
-        raise NotChecked("the assembler has no compaction")
+    compact = p.compact_committed_history
     for history in _histories():
         ctx = _ctx(history)
         out = compact(ctx, manifest={})
@@ -363,8 +371,6 @@ def _hook(plugin: Any, messages: list[dict]) -> Any:
 )
 def _legacy_hook(s: AssemblerSubject) -> None:
     p = s.make()
-    if not callable(getattr(p, "on_pre_llm_call", None)):
-        raise NotChecked("the assembler has no on_pre_llm_call: only assemble_messages is the way in")
     user = {"role": "user", "content": "now: the question that must stay last"}
     for history in _histories():
         for system in ([], [{"role": "system", "content": "RULE-ALPHA"}]):
@@ -397,7 +403,7 @@ def _legacy_hook(s: AssemblerSubject) -> None:
 
 
 def run_invariants(subject: AssemblerSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("assembler", declared(subject)))
 
 
 class AssemblerConformance:
@@ -416,9 +422,9 @@ class AssemblerConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        if why := Applies("assembler", declared(self._subject())).outside(inv_id):
+            pytest.skip(why)
         try:
             fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

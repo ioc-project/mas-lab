@@ -20,6 +20,8 @@ from mas.runtime.boundary.context.working_memory_registry import (
 )
 from mas.runtime.driver.instance import RuntimeInstance
 from mas.runtime.spec.checkpoint import CheckpointPolicy
+from mas.runtime.state.checkpoint_api import restore as restore_checkpoint
+from mas.runtime.state.checkpoint_api import save as save_checkpoint
 
 
 class CheckpointStore(Protocol):
@@ -249,7 +251,7 @@ class Session:
         try:
             turn_label = label or f"turn-{payload['turn']:04d}"
             store_label = f"{self.session_id}-{turn_label}"
-            path = store.save(payload, label=store_label)
+            path = save_checkpoint(store, payload, label=store_label)
         finally:
             seal.close()
             if previous_status in {SessionStatus.PAUSED, SessionStatus.TERMINATED}:
@@ -339,7 +341,7 @@ class Session:
 
         target_index = len(self.checkpoint_history) - steps
         path = Path(self.checkpoint_history[target_index])
-        payload = store.load_payload(path)
+        payload = restore_checkpoint(store, path)
         self._restore_maps(payload.get("maps"), in_process=True)
         self.instance.load_checkpoint(payload["kernel"])
         self.working_memory.restore_session(

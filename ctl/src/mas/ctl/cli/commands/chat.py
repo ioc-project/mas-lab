@@ -42,6 +42,7 @@ from mas.ctl.session.protocol_hints import emit_session_protocol_hints
 from mas.ctl.ui.stdout import StdoutConversationDisplay
 from mas.runtime.session import ManifestRef
 from mas.runtime.spec.checkpoint import parse_checkpoint_policy
+from mas.runtime.state.checkpoint_api import restore as restore_checkpoint
 
 
 @click.command("chat", epilog=CHAT_EPILOG)
@@ -363,7 +364,7 @@ def chat_cmd(
             candidates = []
             for candidate in JsonCheckpointStore(resolved_checkpoint_dir).list_checkpoints():
                 try:
-                    payload = JsonCheckpointStore(resolved_checkpoint_dir).load_payload(candidate)
+                    payload = restore_checkpoint(JsonCheckpointStore(resolved_checkpoint_dir), candidate)
                 except (OSError, ValueError):
                     continue
                 manifest_payload = payload.get("manifest") or {}
@@ -651,7 +652,7 @@ def _embedded_checkpoint_manifest(path: Path) -> dict | None:
     """Read verified manifest content for resume without a local manifest file."""
     from mas.ctl.adapters.checkpoint import JsonCheckpointStore
 
-    payload = JsonCheckpointStore(path.parent).load_payload(path)
+    payload = restore_checkpoint(JsonCheckpointStore(path.parent), path)
     if payload.get("version") != 2:
         return None
     manifest = payload.get("manifest") or {}

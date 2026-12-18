@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -90,8 +90,7 @@ def _empty(s: CommPatternSubject) -> None:
 @invariant("CP-06", "It refuses a parameter it does not read.")
 def _params(s: CommPatternSubject) -> None:
     p = s.make()
-    if not hasattr(type(p), "allowed"):
-        raise NotChecked("the plugin does not declare which parameters it reads")
+    assert hasattr(type(p), "allowed"), "the plugin does not declare which parameters it reads (allowed)"
     try:
         type(p)(params={"__nope__": 1})
     except Exception as exc:
@@ -110,19 +109,16 @@ def _sequence(p: Any, group: list[str], seed: int) -> list[tuple[str, ...]]:
 @invariant(
     "CP-07",
     "A pattern that rotates reaches every member over enough sends; one that is fixed gives the same selection "
-    "at every send. It says which with a class attribute ``fairness`` (``rotating`` or ``fixed``), else the kit "
-    "tells from what it does.",
+    "at every send. It says which with a class attribute ``fairness``, ``rotating`` or ``fixed``.",
 )
 def _fair(s: CommPatternSubject) -> None:
     p = s.make()
-    declared = getattr(type(p), "fairness", None)
-    if declared not in (None, "rotating", "fixed"):
-        raise AssertionError(f"fairness is {declared!r}, not 'rotating' or 'fixed'")
+    kind = getattr(type(p), "fairness", None)
+    assert kind in ("rotating", "fixed"), f"fairness is {kind!r}: the pattern must declare 'rotating' or 'fixed'"
     for group in (g for g in GROUPS if len(g) > 1):
         for seed in (0, 3):
             seq = _sequence(p, group, seed)
             varies = len(set(seq)) > 1
-            kind = declared or ("rotating" if varies else "fixed")
             if kind == "fixed":
                 assert not varies, f"group {group}: a fixed pattern changed its selection between sends: {seq[:4]}"
                 continue
@@ -151,10 +147,5 @@ class CommPatternConformance:
 
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        try:
-            fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc
+        _, statement, verdict, detail = run_invariants(self._subject(), [inv_id])[0]
+        assert verdict == "ok", f"{inv_id}: {statement}\n{detail}"

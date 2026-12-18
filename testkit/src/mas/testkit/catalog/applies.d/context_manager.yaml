@@ -1,0 +1,4 @@
+features:
+  token_budget: "that it trims to the token budget (counts_tokens is False: it counts turns or messages)"
+requires:
+  CM-08: token_budget

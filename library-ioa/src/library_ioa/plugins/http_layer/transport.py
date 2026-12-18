@@ -379,6 +379,7 @@ class HttpLayer(Layer):
 
     needs_lower: ClassVar[bool] = False
     CAPABILITIES: ClassVar[dict[str, bool]] = capability_set(unicast=True)
+    USES: ClassVar[frozenset[str]] = frozenset({"delegation.send_wait", "delegation.headers"})
     LISTEN_REFUSAL: ClassVar[str] = (
         "the http transport only connects; it cannot serve an agent from this process. "
         "Serve an agent over HTTP with the a2a agent_expose plugin (mas-ctl serve)"

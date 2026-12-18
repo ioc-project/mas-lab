@@ -32,6 +32,7 @@ from mas.library.standard.lib.stack.handle import RunTurnFn as RunTurnFn
 from mas.runtime.agent_defaults import default_pattern_plugin_id
 from mas.runtime.boundary.agentcomm.protocol import inbound_send
 from mas.runtime.boundary.agentcomm.routing import AgentCommRoute, build_agent_comm_routes
+from mas.runtime.boundary.apis import declared_uses
 from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
 from mas.runtime.boundary.delegation.policy import communication_peers, reachable_peers
 from mas.runtime.driver.instance import RuntimeInstance
@@ -130,7 +131,7 @@ def _bind_receive(
             build_turn_end(raw),
             call=lambda name, args, headers=None: tool.acall_delegate_tool(name, args, headers=headers, ctx=ctx),
         )
-    if getattr(plugin, "wakes_on_enqueue", False):
+    if "inbox.wake" in declared_uses(type(plugin), "receive_api"):
         host.start_worker(agent_id, session_id)
 
 

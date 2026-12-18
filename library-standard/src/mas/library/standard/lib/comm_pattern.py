@@ -39,6 +39,9 @@ class CommPattern:
 
     kind: ClassVar[str] = ""
     allowed: ClassVar[frozenset[str]] = frozenset()
+    #: How the selection moves between sends, which a plugin must say: ``rotating`` (every member is reached over
+    #: enough sends) or ``fixed`` (the same selection at every send).
+    fairness: ClassVar[str] = ""
     params: Mapping[str, Any] = None  # type: ignore[assignment]
 
     def __post_init__(self) -> None:

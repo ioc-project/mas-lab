@@ -14,6 +14,7 @@ class IntrospectionPlugin(CotPlugin):
     """Reflection/introspection — extra LLM critique pass (tutorial ``reflection`` overlay)."""
 
     plugin_id = "introspection@v1"
+    TRACE_MODEL = None  # it adds passes of its own to the cot schedule
 
     def _evaluate(self, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
         max_pass = max(config.max_cot_pass, 1)

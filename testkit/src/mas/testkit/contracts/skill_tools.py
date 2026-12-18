@@ -35,7 +35,7 @@ from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.state.fields import PluginState, Stateful, state_field
 from mas.runtime.state.registry import bind_stateful
 from mas.testkit.contracts import skill_world as w
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -276,8 +276,9 @@ def _unload(s: SkillToolsSubject) -> None:
         done = _call(p, "activate_skill", {"name": "alpha-skill", "unload": True}, opened)
         assert isinstance(done, dict) and done.get("deactivated") is True, f"an allowed unload answered {done}"
         assert opened.activated_skills_plugin.names == [], "an allowed unload left the skill pinned"
-        if "unload" not in str(p.on_collect_tools(ctx=opened)):
-            raise NotChecked("the plugin allows unload but does not advertise it")
+        assert "unload" in str(p.on_collect_tools(ctx=opened)), (
+            "the plugin unloads a skill when the agent allowed it, and does not advertise the unload parameter"
+        )
 
 
 @invariant("KT-11", "A very large body or file is cut or refused before it enters the context, never passed whole.")
@@ -340,7 +341,9 @@ def _gate_factory(s: SkillToolsSubject) -> Callable[[], Any]:
     except Exception:  # noqa: BLE001  (a registry that cannot say has no such plugin)
         found = None
     if found is None:
-        raise NotChecked("no governance plugin that enforces a skill's allowed-tools is given or registered")
+        raise AssertionError(
+            "the subject must give `gate` (a governance plugin that enforces a skill's allowed-tools), or register one"
+        )
     return found
 
 
@@ -348,8 +351,7 @@ class _Session:
     """One agent session as the gate sees it: the kernel config, the map of active skills, the chain at the egress."""
 
     def __init__(self, gate: Any) -> None:
-        if not hasattr(gate, "evaluate_egress"):
-            raise NotChecked("the plugin does not judge outgoing calls")
+        assert hasattr(gate, "evaluate_egress"), "the governance plugin given for allowed-tools has no evaluate_egress"
         self.gate = gate
         self.config = KernelConfig(agent_id="kit-agent")
         self.skills = _SkillsMap()
@@ -470,7 +472,5 @@ class SkillToolsConformance:
         statement, fn = INVARIANTS[inv_id]
         try:
             fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

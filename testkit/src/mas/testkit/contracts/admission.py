@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -60,6 +60,16 @@ class AdmissionSubject:
         p = self.bare()
         p.start(ceiling, calls or (lambda: 0))
         return p
+
+
+def declared(s: AdmissionSubject) -> set[str]:
+    """The optional features the admission class declares: its settings (``PARAMS``), the ``in_flight`` count."""
+    out = set()
+    if getattr(s.make, "PARAMS", None):
+        out.add("params")
+    if getattr(s.make, "EXPOSES_IN_FLIGHT", False):
+        out.add("in_flight")
+    return out
 
 
 def subject_for(cls: type, plugin_name: str, params: dict) -> AdmissionSubject:
@@ -129,9 +139,7 @@ def _unknown_params(s: AdmissionSubject) -> None:
     "A senseless value for a param it takes (nan, infinity, a negative, a boolean, text) is refused with a ValueError.",
 )
 def _senseless_params(s: AdmissionSubject) -> None:
-    names = sorted(getattr(s.make(), "PARAMS", None) or ())
-    if not names:
-        raise NotChecked("it takes no params, or does not list them in PARAMS")
+    names = sorted(s.make.PARAMS)
     bad = (math.nan, math.inf, -1.0, -1, True, "x")
     for name in names:
         for value in bad:
@@ -229,7 +237,7 @@ def _slot_released(s: AdmissionSubject) -> None:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         await asyncio.wait_for(_lone(p), WAIT_S)
-        if hasattr(p, "in_flight"):
+        if "in_flight" in declared(s):
             assert p.in_flight == 0, f"{p.in_flight} places are still taken"
 
     _drive(go(), "after a run that raised or was cancelled", WAIT_S * 4)
@@ -259,7 +267,7 @@ def _cancelled_waiter(s: AdmissionSubject) -> None:
         await asyncio.wait_for(asyncio.gather(first, behind), WAIT_S)
         await asyncio.gather(waiting, return_exceptions=True)
         await asyncio.wait_for(_lone(p), WAIT_S)
-        if hasattr(p, "in_flight"):
+        if "in_flight" in declared(s):
             assert p.in_flight == 0, f"{p.in_flight} places are still taken"
 
     for ticks in range(8):
@@ -300,8 +308,7 @@ def _outcomes(s: AdmissionSubject) -> None:
 def _restart(s: AdmissionSubject) -> None:
     async def go() -> None:
         p = s.admission(3)
-        if not hasattr(p, "in_flight"):
-            raise NotChecked("it does not expose in_flight")
+        assert hasattr(p, "in_flight"), "it declares EXPOSES_IN_FLIGHT and has no in_flight"
         peak, done = await _batch(p, 9)
         assert done == 9 and peak <= 3, f"first batch: {done} finished, {peak} together"
         assert p.in_flight == 0, f"{p.in_flight} places are taken after the runs left"
@@ -357,7 +364,7 @@ def _independent(s: AdmissionSubject) -> None:
 
 
 def run_invariants(subject: AdmissionSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("admission", declared(subject)))
 
 
 class AdmissionConformance:
@@ -374,9 +381,9 @@ class AdmissionConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        if why := Applies("admission", declared(self._subject())).outside(inv_id):
+            pytest.skip(why)
         try:
             fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

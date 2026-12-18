@@ -13,6 +13,7 @@ from mas.testkit.contracts.comm_pattern import INVARIANTS, CommPatternConformanc
 
 class Good(CommPattern):
     kind = "good"
+    fairness = "rotating"
 
     def choose(self, members, key, state, seed):
         return Selection((members[state.get("sent", 0) % len(members)],))
@@ -71,6 +72,10 @@ class SkipsTheLast(Good):
         return Selection((members[state.get("sent", 0) % max(1, len(members) - 1)],))
 
 
+class DeclaresNoFairness(Good):
+    fairness = ""
+
+
 class DeclaredFixedButMoves(Good):
     fairness = "fixed"
 
@@ -97,6 +102,7 @@ MUTANTS = [
     (AnswersEmpty, "CP-05"),
     (AcceptsAnything, "CP-06"),
     (SkipsTheLast, "CP-07"),
+    (DeclaresNoFairness, "CP-07"),
     (DeclaredFixedButMoves, "CP-07"),
     (DeclaredRotatingButStuck, "CP-07"),
 ]
@@ -109,6 +115,14 @@ def test_good_is_correct() -> None:
 @pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])
 def test_mutant_is_caught(cls: type, inv_id: str) -> None:
     assert verdict(cls, inv_id) in ("fail", "error")
+
+
+def test_a_pattern_that_declares_no_allowed_parameters_fails() -> None:
+    class Bare:
+        kind = "bare"
+        fairness = "fixed"
+
+    assert verdict(Bare, "CP-06") == "fail"
 
 
 def test_every_invariant_has_a_mutant() -> None:

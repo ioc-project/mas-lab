@@ -31,7 +31,7 @@ from unittest import mock
 
 import jsonschema
 import pytest
-from mas.testkit.contracts.base import NotChecked, make_registry, run_all
+from mas.testkit.contracts.base import Applies, make_registry, run_all
 
 INVARIANTS, invariant = make_registry()
 
@@ -88,7 +88,7 @@ class LifecycleHookSubject:
         if examples := schema.get("examples"):
             return [dict(e) for e in examples]
         if not jsonschema.Draft7Validator(schema).is_valid({}):
-            raise NotChecked("its PARAMS_SCHEMA requires parameters and lists no example of them")
+            return []
         return [{}]
 
     def events(self) -> list[str]:
@@ -153,7 +153,9 @@ def _fire(
 
 
 @invariant(
-    "LH-01", "It declares its kind, lifecycle_hook, and its parameters as a valid JSON Schema (draft 7) for an object."
+    "LH-01",
+    "It declares its kind, lifecycle_hook, and its parameters as a valid JSON Schema (draft 7) for an object; "
+    "a schema that requires parameters lists an example of them, so the kit can run the hook.",
 )
 def _declares(s: LifecycleHookSubject) -> None:
     hook = s.make()
@@ -161,6 +163,7 @@ def _declares(s: LifecycleHookSubject) -> None:
     schema = s.schema()
     jsonschema.Draft7Validator.check_schema(schema)
     assert schema.get("type") == "object", f"PARAMS_SCHEMA describes {schema.get('type')!r}, not an object"
+    assert s.examples(), "its PARAMS_SCHEMA requires parameters and lists no example of them: the kit cannot run it"
     for params in s.examples():
         assert jsonschema.Draft7Validator(schema).is_valid(params), f"its own example {params} is refused"
 
@@ -255,8 +258,16 @@ def _blocking_flag(s: LifecycleHookSubject) -> None:
     assert isinstance(declared, bool), f"blocking is {type(declared).__name__}, not a bool"
 
 
+def declared(s: LifecycleHookSubject) -> set[str]:
+    """``examples`` when the kit has parameters to run the hook with: it lists some, or its schema accepts none."""
+    try:
+        return {"examples"} if s.examples() else set()
+    except Exception:  # noqa: BLE001  (a hook the kit cannot build or describe is reported by LH-01 and LH-06)
+        return set()
+
+
 def run_invariants(subject: LifecycleHookSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+    return run_all(INVARIANTS, subject, only, Applies("lifecycle_hook", declared(subject)))
 
 
 class LifecycleHookConformance:
@@ -275,9 +286,9 @@ class LifecycleHookConformance:
     @pytest.mark.parametrize("inv_id", list(INVARIANTS))
     def test_invariant(self, inv_id: str) -> None:
         statement, fn = INVARIANTS[inv_id]
+        if why := Applies("lifecycle_hook", declared(self._subject())).outside(inv_id):
+            pytest.skip(why)
         try:
             fn(self._subject())
-        except NotChecked:
-            pytest.skip("not applicable")
         except AssertionError as exc:
             raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

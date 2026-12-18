@@ -48,7 +48,7 @@ class A2AAgentComm(LinkIdentity, AgentCommContract):
     CAPABILITIES: ClassVar[dict[str, bool]] = capability_set(unicast=True)
     # The peer learns its caller only from the identity the node verified (see a2a-rpc.md), never from what this link
     # says: the link puts no sender on the wire for the receiver to read.
-    CARRIES_SENDER: ClassVar[bool] = False
+    USES: ClassVar[frozenset[str]] = frozenset({"delegation.send_wait", "delegation.headers"})  # a call, never a sender
     plugin_id = "a2a"
     CARRIER: ClassVar[Carrier | None] = A2A_CARRIER
 

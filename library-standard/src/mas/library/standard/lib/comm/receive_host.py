@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import functools
 import inspect
 import logging
 import secrets
@@ -58,6 +59,7 @@ from mas.runtime.boundary.agentcomm.protocol import (
     current_depth,
     inbound_send,
 )
+from mas.runtime.boundary.apis import Api, ApiNotDeclared, build_api, declared_uses
 from mas.runtime.boundary.receive_api import (
     AgentView,
     Decision,
@@ -111,7 +113,13 @@ _CALLER_LOOP: contextvars.ContextVar[asyncio.AbstractEventLoop | None] = context
 
 
 def _wakes_on_enqueue(plugin: ReceiveApi) -> bool:
-    return bool(getattr(plugin, "wakes_on_enqueue", False))
+    return "inbox.wake" in _inbox_uses(type(plugin))
+
+
+@functools.cache
+def _inbox_uses(cls: type) -> frozenset[str]:
+    """What a receive API class declares, read once per class (``USES``, see ``mas.runtime.boundary.apis``)."""
+    return declared_uses(cls, "receive_api")
 
 
 def bind_host_loop(host: Any) -> None:
@@ -436,6 +444,7 @@ class ReceiveHost(Stateful):
         self._aborted: set[str] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
         self.state = InboxState(host=self)
+        self._doors: dict[int, tuple[ReceiveApi, Api]] = {}  # id of a plugin -> (it, the API it was handed)
 
     def declare_state(self, registry: Any, *, agent_id: str = "") -> None:
         """Keep pending envelopes in the session's checkpoints."""
@@ -568,16 +577,14 @@ class ReceiveHost(Stateful):
             if starts:
                 self._on(slot, "start")
         env = replace(env, sender=sender, recipient=recipient, session=session, id=mid, sent_at=sent_at)
-        if decision.action == "drop":
-            self._drop(env)
-            return "dropped"
-        if decision.action == "decline":
-            self._refuse(env)
-            if decision.reason == "busy":
-                raise PeerBusy(env.recipient)
-            if decision.reason == "paused":
-                raise HostPaused(env.session)
-            raise Declined(decision.reason or "declined")
+        if decision.action in {"drop", "decline"}:
+            try:  # a plugin refuses a message only through the door it declared (``inbox.refuse``)
+                return self._door(plugin).inbox.refuse(env, decision)
+            except ApiNotDeclared:  # not declared: the refusal was refused (and traced); the host serves the message
+                decision = self._serve(env, slot)
+                starts = decision.action == "start"
+                if not starts:
+                    return self._queue(env, decision.at, correlation_id, caller_call_id, context_id)
         if decision.action == "forward":
             return self._forward_to(decision.address, env, correlation_id, caller_call_id, context_id)
         try:
@@ -594,11 +601,13 @@ class ReceiveHost(Stateful):
             self._inject(env)
             return "injected"
         if decision.action == "queue":
-            self._enqueue_only(
-                env, decision.at, correlation_id=correlation_id, caller_call_id=caller_call_id, context_id=context_id
-            )
-            self._wake(env.recipient, env.session)
-            return env.id
+            try:  # a plugin queues a message only through the door it declared (``inbox.enqueue``)
+                return self._door(plugin).inbox.enqueue(env, decision.at, correlation_id, caller_call_id, context_id)
+            except ApiNotDeclared:
+                decision = self._serve(env, slot)
+                starts = decision.action == "start"
+                if not starts:  # busy or paused: the host queues it itself, as a plugin's default would
+                    return self._queue(env, decision.at, correlation_id, caller_call_id, context_id)
         turn_context = decision.context if decision.action == "start" and decision.context else context_id
         try:
             result = self._submit(env, plugin, key, correlation_id, caller_call_id, turn_context, context_id)
@@ -920,6 +929,51 @@ class ReceiveHost(Stateful):
         if len(rendered) > MAX_MESSAGE_SIZE:
             raise AgentCommError("render exceeds max size")
         return rendered or text or env.body
+
+    def _door(self, plugin: ReceiveApi) -> Api:
+        """The inbox API handed to a receive plugin: built once from what its class declared, then looked up."""
+        held = self._doors.get(id(plugin))
+        if held is not None and held[0] is plugin:
+            return held[1]
+        api = build_api(
+            "receive_api",
+            str(plugin.plugin_id),
+            _inbox_uses(type(plugin)),
+            self.inbox_doors(),
+        )
+        self._doors[id(plugin)] = (plugin, api)
+        return api
+
+    def inbox_doors(self) -> dict[str, Callable[..., Any]]:
+        """The host's own function behind each inbox API (what the kit checks the gate against)."""
+        return {"inbox.enqueue": self._queue, "inbox.refuse": self._refusal}
+
+    def _refusal(self, env: Envelope, decision: Decision) -> str:
+        """The door ``inbox.refuse``: drop the message, or decline it to its sender (who is told why)."""
+        if decision.action == "drop":
+            self._drop(env)
+            return "dropped"
+        self._refuse(env)
+        if decision.reason == "busy":
+            raise PeerBusy(env.recipient)
+        if decision.reason == "paused":
+            raise HostPaused(env.session)
+        raise Declined(decision.reason or "declined")
+
+    def _queue(self, env: Envelope, at: str | int, correlation_id: int, caller_call_id: str, context_id: str) -> str:
+        """The door ``inbox.enqueue``: put the message in the queue and wake the worker."""
+        self._enqueue_only(env, at, correlation_id=correlation_id, caller_call_id=caller_call_id, context_id=context_id)
+        self._wake(env.recipient, env.session)
+        return env.id
+
+    def _serve(self, env: Envelope, slot: tuple[str, str, str]) -> Decision:
+        """What the host does with a message whose plugin used an inbox API it did not declare: it starts a turn when
+        the agent is idle and the session runs, and queues it behind the turn otherwise. It is never dropped."""
+        with self._lock:
+            if self._state(slot) == IDLE and self._life(env.session) == RUNNING:
+                self._on(slot, "start")
+                return Decision("start")
+        return Decision("queue")
 
     def _enqueue_only(
         self,

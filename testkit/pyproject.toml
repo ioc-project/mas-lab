@@ -16,6 +16,8 @@ dependencies = [
     "mas-lab-library-standard",
     "pytest>=8.0",
     "pyyaml>=6.0",
+    # The identity kit fuzzes with it (IS-31, IS-38); a check that cannot run is a failure, so it is not optional.
+    "hypothesis>=6.0",
 ]
 
 # The library of mock schemes (signed_badge), found like any other installed library.

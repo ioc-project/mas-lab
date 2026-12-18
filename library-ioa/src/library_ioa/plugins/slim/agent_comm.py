@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, ClassVar
 
 from mas.library.standard.lib.comm.capabilities import capability_set
+from mas.library.standard.lib.comm.delegation_api import LINK_USES
 from mas.library.standard.lib.comm.headers import merge_headers
 from mas.library.standard.lib.comm.names import instance_name, namespace_of, parse_name, require_instance_name
 from mas.library.standard.lib.comm.payload import (
@@ -88,6 +89,7 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
     plugin_id = "slim"
     CAPABILITIES: ClassVar[dict[str, bool]] = capability_set(unicast=True, anycast=True, group=True, ordered=True)
     HONOURED_SEND_INTENTS = INFORM_ASK_INTENTS
+    USES: ClassVar[frozenset[str]] = LINK_USES
 
     @classmethod
     def shared_service(cls, params: Mapping[str, Any]) -> SlimService:

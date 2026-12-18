@@ -8,6 +8,7 @@ import copy
 import threading
 
 import pytest
+from kit_rows import one_row
 from mas.runtime.boundary.hitl.registry import HitlResolverRegistry, PendingUserUpdate
 from mas.runtime.registry import get_registry
 from mas.runtime.schema.hitl import HitlQuestionType
@@ -125,6 +126,13 @@ class LeakyReceipt(Good):
         }
 
 
+class NoRegistry:
+    """Delivers somewhere the kit cannot read."""
+
+    def send_progress_update(self, **kw):
+        return None
+
+
 class SortedRegistry(HitlResolverRegistry):
     """Hands the updates of a session back sorted by correlation id."""
 
@@ -139,7 +147,7 @@ class Reorders(Good):
 
 
 def verdict(cls: type, inv_id: str) -> str:
-    (row,) = run_invariants(UserIoContractSubject(cls, cls.__name__), [inv_id])
+    row = one_row(run_invariants(UserIoContractSubject(cls, cls.__name__), [inv_id]))
     return row[2]
 
 
@@ -156,6 +164,12 @@ MUTANTS = [
     (LeakyReceipt, "UI-09"),
     (Reorders, "UI-10"),
 ]
+
+
+@pytest.mark.parametrize("inv_id", ["UI-03", "UI-04", "UI-05", "UI-06", "UI-07", "UI-08", "UI-10"])
+def test_a_contract_with_no_registry_fails_what_reads_deliveries(inv_id: str) -> None:
+    row = one_row(run_invariants(UserIoContractSubject(NoRegistry, "NoRegistry"), [inv_id]))
+    assert row[2] in ("fail", "error") and "gives no registry" in row[3], row
 
 
 def test_good_is_correct() -> None:

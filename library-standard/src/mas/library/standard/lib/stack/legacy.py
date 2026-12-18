@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from mas.library.standard.lib.comm.capabilities import read_capabilities
+from mas.library.standard.lib.comm.delegation_api import link_uses
 from mas.library.standard.lib.comm.payload import intents_honoured_by
 from mas.library.standard.lib.comm.send_async import asend_via
 from mas.library.standard.lib.stack.agent_comm import call_kwargs, to_envelope
@@ -111,6 +112,9 @@ class LinkLayer(Layer):
 
     def honoured_send_intents(self) -> frozenset[str] | None:
         return intents_honoured_by(self.link)
+
+    def uses(self) -> frozenset[str]:
+        return link_uses(self.link)
 
     def start(self) -> None:
         if not self._started:

@@ -6,6 +6,7 @@ turns its invariant red, and the registered ``budget`` and ``resource_limit`` pl
 from __future__ import annotations
 
 import pytest
+from kit_rows import one_row
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.registry import get_registry
 from mas.runtime.state.accounting import ACCOUNTING_MAP
@@ -85,6 +86,22 @@ class UnsetMeansZero(Metered):
         return self.used(config) >= (self.limit or 0)
 
 
+class DeclaresALimitAndIgnoresIt:
+    """Declares that max_tokens limits the tokens used, takes the setting, and never refuses."""
+
+    MEASURED_LIMITS = ("max_tokens",)
+
+    def __init__(self, max_tokens: int | None = None) -> None:
+        self.max_tokens = max_tokens
+
+    def evaluate_egress(self, intent, *, config):
+        return GovDecision.ALLOW, "ignores", ""
+
+
+class DeclaresAQuantityTheKitCannotMeasure(DeclaresALimitAndIgnoresIt):
+    MEASURED_LIMITS = ("max_wibble",)
+
+
 def levers(cls: type) -> list[Lever]:
     return [
         Lever(
@@ -98,7 +115,7 @@ def levers(cls: type) -> list[Lever]:
 
 
 def verdict(cls: type, inv_id: str) -> str:
-    (row,) = run_invariants(GovernanceSubject(cls, "metered", None, lambda: levers(cls)), [inv_id])
+    row = one_row(run_invariants(GovernanceSubject(cls, "metered", None, lambda: levers(cls)), [inv_id]))
     return row[2]
 
 
@@ -121,8 +138,14 @@ def test_mutant_is_caught(cls: type, inv_id: str) -> None:
     assert verdict(cls, inv_id) in ("fail", "error")
 
 
+@pytest.mark.parametrize("cls", [DeclaresALimitAndIgnoresIt, DeclaresAQuantityTheKitCannotMeasure])
+def test_a_declared_limit_that_is_not_held_is_caught(cls: type) -> None:
+    row = one_row(run_invariants(GovernanceSubject(cls, "declares"), ["GV-19"]))
+    assert row[2] in ("fail", "error")
+
+
 def test_a_plugin_with_no_limit_is_not_asked() -> None:
-    assert run_invariants(GovernanceSubject(Metered, "plain"), ["GV-19"])[0][2] == "skip"
+    assert one_row(run_invariants(GovernanceSubject(Metered, "plain"), ["GV-19"]))[2] == "outside"
 
 
 # the levers the kit knows by name: each is checked against the registered plugin, and a mutation of the plugin

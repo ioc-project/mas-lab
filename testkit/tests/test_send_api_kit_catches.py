@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from typing import Any, ClassVar
 
 import pytest
+from kit_rows import one_row
 from mas.library.standard.lib.send_api import SendBase
 from mas.runtime.boundary.send_api import AddressView, Call
 from mas.testkit.contracts.send_api import INVARIANTS, SendApiConformance, SendApiSubject, run_invariants
@@ -19,6 +20,7 @@ class Good(SendBase):
     """A reference send API: one ``ask_<address>`` tool per selected address, and a ``who`` tool that lists them."""
 
     kind: ClassVar[str] = "ask"
+    USES: ClassVar[frozenset[str]] = frozenset({"delegation.send_wait", "delegation.answer"})
 
     def tools(self, view: AddressView, manifest: Mapping[str, Any] | None) -> list[dict[str, Any]]:
         shown = self.select(view)
@@ -167,13 +169,29 @@ class Disguises(Good):
         )
 
 
+class Informs(Good):
+    """Only informs: its sends are never waited for, so it does not declare a delegation."""
+
+    USES: ClassVar[frozenset[str]] = frozenset({"delegation.send", "delegation.answer"})
+
+    def resolve(self, name, arguments):
+        got = super().resolve(name, arguments)
+        return Call(got.target, got.message, "inform", got.ends) if isinstance(got, Call) else got
+
+
+class SaysItDelegates(Informs):
+    """Declares a delegation and offers no tool that makes one."""
+
+    USES: ClassVar[frozenset[str]] = frozenset({"delegation.send", "delegation.send_wait", "delegation.answer"})
+
+
 def verdict(cls: type, inv_id: str) -> str:
-    (row,) = run_invariants(SendApiSubject(cls, cls.__name__), [inv_id])
+    row = one_row(run_invariants(SendApiSubject(cls, cls.__name__), [inv_id]))
     return row[2]
 
 
 # A mutant may turn red the invariants that cannot hold when its own one is broken.
-COLLATERAL = {OwnsEverything: {"SN-05"}, Raises: {"SN-10"}, AnyTarget: {"SN-07"}}
+COLLATERAL = {OwnsEverything: {"SN-05"}, Raises: {"SN-10"}, AnyTarget: {"SN-07"}, Downgrades: {"SN-12"}}
 
 MUTANTS = [
     (MutatesInput, "SN-01"),
@@ -188,11 +206,19 @@ MUTANTS = [
     (Remembers, "SN-10"),
     (Downgrades, "SN-11"),
     (Disguises, "SN-11"),
+    (SaysItDelegates, "SN-11"),
 ]
 
 
 def test_good_is_correct() -> None:
     assert {i: verdict(Good, i) for i in INVARIANTS} == dict.fromkeys(INVARIANTS, "ok")
+
+
+def test_a_send_api_that_declares_no_delegation_is_not_held_to_the_ceilings() -> None:
+    assert verdict(Informs, "SN-11") == "outside"
+    assert {i: verdict(Informs, i) for i in INVARIANTS if i != "SN-11"} == dict.fromkeys(
+        INVARIANTS.keys() - {"SN-11"}, "ok"
+    )
 
 
 @pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])
@@ -203,7 +229,8 @@ def test_mutant_is_caught(cls: type, inv_id: str) -> None:
 
 
 def test_every_invariant_has_a_mutant() -> None:
-    assert {i for _, i in MUTANTS} == set(INVARIANTS)
+    # SN-12 (the delegation gate) is mutated in test_api_gate_delegation_inbox_state_catches.py
+    assert {i for _, i in MUTANTS} | {"SN-12"} == set(INVARIANTS)
 
 
 class TestGoodConformance(SendApiConformance):

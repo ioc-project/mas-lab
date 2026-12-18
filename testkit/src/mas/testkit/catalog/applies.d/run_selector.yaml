@@ -1,0 +1,7 @@
+features:
+  ranks_by_score: "RANKS_BY_SCORE: it does not rank scenarios by the scores it is given"
+  budget: "BUDGETS: it keeps no number or fraction of scenarios that its params fix"
+requires:
+  RS-06: ranks_by_score
+  RS-08: ranks_by_score
+  RS-10: budget

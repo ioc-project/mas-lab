@@ -36,6 +36,10 @@ class ContextManagerContract(ABC):
     prefix under the protocol rules in this module's docstring.
     """
 
+    #: True for a manager that trims to the token budget it is given; False for one that counts turns or messages.
+    #: The testkit holds a manager that declares it to return what fits the budget.
+    counts_tokens: bool = False
+
     @abstractmethod
     def manage_history(
         self,

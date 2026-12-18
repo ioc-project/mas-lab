@@ -67,6 +67,19 @@ class DesignPatternPlugin(ABC):
 
     plugin_id: str
     STEER_MODES: frozenset[str] = frozenset({"after", "preempt", "replace"})
+    #: The pattern arms timers (asks for ``timer_set`` / ``timer_cancel``). ``False`` declares it arms none; the
+    #: conformance kit then checks that it asks for none, and runs the timer checks on a pattern that declares ``True``.
+    ARMS_TIMERS: bool = False
+    #: The pattern asks for tool calls (a call a human may hold, that an abort may interrupt). ``False`` declares it
+    #: asks for none (it makes one model call and answers); the conformance kit then does not run the checks on tool
+    #: calls.
+    SENDS_TOOL_CALLS: bool = True
+    #: The reference schedule the pattern follows after a model reply (``react``, ``single_pass`` or ``cot``), or
+    #: ``None``: it follows none of them.
+    TRACE_MODEL: str | None = None
+    #: The most model calls one turn may make when the model always asks for another round, or ``None``: it declares no
+    #: round bound of its own.
+    ROUND_BOUND: int | None = None
 
     @abstractmethod
     def handle_event(
