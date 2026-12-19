@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Governance action algebra — mirrors TLA GovernanceActions and mas-lab policy_engine."""
+"""Governance action algebra — the actions of the mas-lab policy_engine."""
 
 from __future__ import annotations
 

@@ -18,8 +18,9 @@ reach (the clock, the lifecycle, a person's answer): no API exists for them.
 
 Declaring is necessary, never sufficient: a Control or the governance chain can still refuse what a plugin declared.
 
-Debug mode (``MAS_API_DEBUG=1`` in the host environment, or :func:`set_debug`; off by default) adds what a
-production run does without: every call of a declared API is checked against the declaration again, and a refusal
+Debug mode (``engine.api_debug: true`` in the RuntimeEngine spec, or :func:`set_debug`; off by default; the old
+``MAS_API_DEBUG`` still works for one release, with a warning) adds what a production run does without: every
+call of a declared API is checked against the declaration again, and a refusal
 checks that the state behind the API did not move. It costs per call; it is for tests and for finding a host that
 wires an API wrongly. It is not a sandbox:
 a plugin in the same process can still import what it likes. The test kit's guards catch that.
@@ -319,9 +320,20 @@ class ApiNotDeclared(RuntimeError):
 
 
 def _debug_default() -> bool:
+    """The old switch, ``MAS_API_DEBUG`` in the host environment. Still read for one release, with a warning: the
+    setting is ``engine.api_debug`` of the RuntimeEngine spec."""
+    import warnings
+
     from mas.runtime import hostenv
 
-    return str(hostenv.get("MAS_API_DEBUG") or "").strip().lower() in {"1", "true", "yes", "on"}
+    on = str(hostenv.get("MAS_API_DEBUG") or "").strip().lower() in {"1", "true", "yes", "on"}
+    if on:
+        warnings.warn(
+            "MAS_API_DEBUG is deprecated: set engine.api_debug: true in the RuntimeEngine spec",
+            DeprecationWarning,
+            stacklevel=3,
+        )
+    return on
 
 
 _debug: bool | None = None  # None: ask the host environment each time an API is built (never on a call)

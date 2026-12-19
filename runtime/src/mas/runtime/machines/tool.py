@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""M_tool — tool capability Mealy δ (ToolMachine.tla).
+"""M_tool — tool capability Mealy δ.
 
 Cross-machine posture (WAIT_GOV, EXECUTING) is set by M_coord coupling rules;
 this module only applies local tool δ.

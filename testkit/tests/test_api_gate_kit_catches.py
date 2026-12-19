@@ -211,16 +211,27 @@ def test_debug_catches_a_refusal_that_moves_the_state() -> None:
         api.children.spawn()
 
 
-def test_the_host_environment_turns_debug_on(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_runtime_engine_spec_turns_debug_on() -> None:
+    from mas.runtime.kernel.config import KernelConfig
+    from mas.runtime.spec.runtime_engine import apply_runtime_engine_to_kernel, normalize_runtime_engine_spec
+
+    old = apis.set_debug(None)
+    try:
+        apply_runtime_engine_to_kernel(KernelConfig(), normalize_runtime_engine_spec({"engine": {"api_debug": True}}))
+        assert apis.debug() is True
+    finally:
+        apis.set_debug(old)
+
+
+def test_the_old_environment_switch_still_works_for_one_release_with_a_warning() -> None:
     from mas.runtime import hostenv
 
-    with hostenv.overlay({"MAS_API_DEBUG": "1"}):
-        assert apis.debug() is True
-    with hostenv.overlay({"MAS_API_DEBUG": "no"}):
-        assert apis.debug() is False
-    old = apis.set_debug(True)
+    old = apis.set_debug(None)
     try:
-        assert apis.debug() is True
+        with hostenv.overlay({"MAS_API_DEBUG": "1"}), pytest.warns(DeprecationWarning, match="engine.api_debug"):
+            assert apis.debug() is True
+        with hostenv.overlay({"MAS_API_DEBUG": "no"}):
+            assert apis.debug() is False
     finally:
         apis.set_debug(old)
 

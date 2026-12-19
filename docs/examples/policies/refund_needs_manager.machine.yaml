@@ -1,0 +1,38 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# A policy as a machine: "a refund above 100 needs a manager's approval before the refund tool call".
+#
+# The table stands on the hook call.consider: the kernel offers it every call that is about to leave, and the table
+# answers allow, hold (ask a human) or block. It sees only the symbol of the call (refund_small, refund_big), never the
+# amount; the `when` of an input is the one place a value is read. The model cannot argue its way past it: a refund
+# of 250 is a refund_big input whatever the model says about approval.
+schema: machine/v1
+name: refund_needs_manager
+doc: "A refund above 100 waits for a manager's yes; the yes covers that one refund."
+needs: []
+hooks:
+  call.consider: {answers: [allow, hold, block]}
+vars:
+  approval: {domain: [none, asked, given], init: none}
+observe: [approval]
+inputs:
+  refund_small: {event: call.consider, when: "tool == 'refund' and args.amount <= 100"}
+  refund_big: {event: call.consider, when: "tool == 'refund' and args.amount > 100"}
+  manager_yes: {event: hold.resolved, when: "answer == 'allow'", doc: "the manager the policy asked said yes"}
+  manager_no: {event: hold.resolved, when: "answer != 'allow'"}
+rules:
+  - {input: refund_small, out: "'allow'"}
+  - {input: refund_big, guard: "approval == 'none'", set: {approval: "'asked'"}, out: "'hold'"}
+  - {input: refund_big, guard: "approval == 'asked'", out: "'hold'"}
+  - {input: refund_big, guard: "approval == 'given'", set: {approval: "'none'"}, out: "'allow'"}
+  - {input: manager_yes, guard: "approval == 'asked'", set: {approval: "'given'"}}
+  - {input: manager_yes, guard: "approval != 'asked'"}
+  - {input: manager_no, set: {approval: "'none'"}, out: "'block'"}
+properties:
+  never_without_a_yes:
+    kind: transition
+    expr: "not (input == 'refund_big' and out == 'allow' and approval != 'given')"
+    doc: "a refund above 100 is allowed only from the state a manager's yes put the policy in"
+  can_get_a_yes:
+    kind: reaches
+    expr: "approval == 'given'"

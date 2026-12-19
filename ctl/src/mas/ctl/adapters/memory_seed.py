@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Memory seeds — preload context before first turn (TLA M_mem + manifest parity)."""
+"""Memory seeds — preload context before first turn (the memory machine, M_mem, and manifest parity)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-
 from mas.runtime.driver.instance import RuntimeInstance
 
 logger = logging.getLogger(__name__)
@@ -41,12 +40,7 @@ class MemorySeedLoader:
         out: list[MemorySeed] = []
         for entry in entries:
             if isinstance(entry, dict):
-                key = str(
-                    entry.get("key")
-                    or entry.get("id")
-                    or entry.get("source")
-                    or "seed"
-                )
+                key = str(entry.get("key") or entry.get("id") or entry.get("source") or "seed")
                 content = str(entry.get("content") or entry.get("text") or "")
                 if content:
                     out.append(MemorySeed(key=key, content=content))

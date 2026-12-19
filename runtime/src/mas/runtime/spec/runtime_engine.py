@@ -44,7 +44,7 @@ def normalize_runtime_engine_spec(spec: dict[str, Any]) -> dict[str, Any]:
             out["tool_concurrency"] = engine["tool_concurrency"]
         if "sync_threads" in engine:
             out["sync_threads"] = engine["sync_threads"]
-        for key in ("machine_events", "verify_machines"):
+        for key in ("machine_events", "verify_machines", "api_debug"):
             if key in engine:
                 out[key] = engine[key]
     for key in ("stream", "parallel", "cache"):
@@ -78,6 +78,10 @@ def apply_runtime_engine_to_kernel(
         cfg = replace(cfg, tool_concurrency=None if raw is None else int(raw))
     if "sync_threads" in runtime_engine:
         cfg = replace(cfg, sync_threads=max(1, int(runtime_engine["sync_threads"])))
+    if "api_debug" in runtime_engine:  # the APIs built from now on check every call (one switch for every plugin kind)
+        from mas.runtime.boundary import apis
+
+        apis.set_debug(bool(runtime_engine["api_debug"]))
     if "machine_events" in runtime_engine:
         raw = runtime_engine["machine_events"]
         cfg = replace(cfg, machine_events=raw if isinstance(raw, bool) else tuple(str(n) for n in raw))

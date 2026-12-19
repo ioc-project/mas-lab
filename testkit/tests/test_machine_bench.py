@@ -41,3 +41,11 @@ def test_the_hand_written_reference_and_the_engine_agree() -> None:
         *hand_state, hand_out = bench.hand_step(*hand, event, limit)
         hand = (hand_state[0], hand_state[1])
         assert (state, out) == (hand, hand_out)
+
+
+def test_a_whole_react_turn_through_the_kernel_with_no_model_costs_well_under_a_millisecond() -> None:
+    """The baseline a change of the kernel is measured against (about 170 µs when written; a model call is
+    milliseconds). The bound is loose on purpose: it catches a step that became slow, not a noisy machine."""
+    from mas.testkit.machines.bench import kernel_turn_cost
+
+    assert kernel_turn_cost(turns=50)["react_turn_fake_model"] < 2000

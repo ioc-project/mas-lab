@@ -13,7 +13,7 @@ from mas.runtime.schema.ingress import IngressSymbol
 
 @runtime_checkable
 class ObservabilitySink(Protocol):
-    """M_obs — record ingress/egress for 3As audit (TLA: Observability.tla)."""
+    """M_obs — record ingress/egress for 3As audit."""
 
     def record_ingress(self, event: IngressSymbol, q: QProduct) -> None: ...
 

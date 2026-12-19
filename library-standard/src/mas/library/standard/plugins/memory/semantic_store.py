@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 """Semantic memory store (FTS) — tutorial scope, release 2026.1.
 
-TLA: MemoryMachine.tla (QUERYING / WRITING states).
+States: QUERYING and WRITING (the memory machine).
 """
 
 from __future__ import annotations
@@ -28,9 +28,7 @@ class SemanticMemoryStore:
         if self._conn is None:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
             self._conn = sqlite3.connect(str(self.db_path))
-            self._conn.execute(
-                "CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING fts5(key, content, tokenize='porter')"
-            )
+            self._conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING fts5(key, content, tokenize='porter')")
         return self._conn
 
     def index_document(self, key: str, content: str) -> None:

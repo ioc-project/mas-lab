@@ -46,7 +46,7 @@ def resolve_egress_symbols(
     enable_governance: bool = True,
     enable_envelope_observability: bool = True,
 ) -> tuple[EnvelopeSymbol, ...]:
-    """Collapsed σ list when obs/gov summands are disabled (TLA CONSTANT profile)."""
+    """Collapsed σ list when obs/gov summands are disabled."""
     symbols: list[EnvelopeSymbol] = []
     if enable_governance:
         if enable_envelope_observability:
