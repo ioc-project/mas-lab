@@ -32,6 +32,7 @@ EVENTS = (AGENT_OPENED, AGENT_CLOSED, AGENT_FAILED, RUN_STARTED, RUN_ENDED, RUN_
 FAILURES = frozenset({AGENT_FAILED, RUN_FAILED})
 # The event that undoes each opening event.
 CLOSES = {AGENT_CLOSED: AGENT_OPENED, RUN_ENDED: RUN_STARTED}
+OPENINGS = frozenset(CLOSES.values())
 
 # What a row's ``where`` can test. An ``agent.*`` event carries the agent attributes (and ``card.<path>``, a path into
 # the agent card) and the run attributes; a ``run.*`` event carries the run attributes only.
@@ -83,6 +84,7 @@ class HookContext:
 
     ``binding`` is the agent the event is about (``agent.*``), ``None`` for ``run.*``. ``params`` are the row's,
     a secret one a ``SecretRef``. ``log`` masks every value ``reveal`` returned and never prints a traceback.
+    ``blocking`` says whether the caller waits for the hook (the row's choice, else the plugin's).
     """
 
     event: str
@@ -94,6 +96,7 @@ class HookContext:
     reveal: Callable[[SecretRef], str]
     host_env: Mapping[str, str]
     log: logging.Logger | logging.LoggerAdapter = field(default=logging.getLogger(__name__))
+    blocking: bool = True  # whether the caller waits for this hook (the row's choice)
 
     @property
     def bindings(self) -> tuple[Binding, ...]:
@@ -116,6 +119,15 @@ class LifecycleHook(Protocol):
 
     def on(self, event: str, ctx: HookContext) -> None:
         """Handle ``event``. Raise to fail; the row's ``on_error`` says what a failure does."""
+
+    # Optional, for a blocking hook, on an opening event (``agent.opened``, ``run.started``): ``on`` is then the
+    # first step. When every blocking hook of the event passed and the agent (or run) is really open, the runner calls
+    # ``commit(event, ctx)`` on each; when one failed, or the open did not happen, it calls ``abort(event, ctx)`` on the
+    # hooks already asked (and on the one that failed). A hook that
+    # has neither is not called. A failure of either is only logged.
+    #
+    #     def commit(self, event: str, ctx: HookContext) -> None
+    #     def abort(self, event: str, ctx: HookContext) -> None
 
 
 def lifecycle_session(

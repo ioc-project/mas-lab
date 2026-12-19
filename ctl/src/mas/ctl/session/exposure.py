@@ -31,6 +31,7 @@ from mas.ctl.session.inbox import LoopInbox
 from mas.ctl.session.loop import KernelLoop, handler_result
 from mas.ctl.session.user_mailbox import UserMailbox
 from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
+from mas.runtime.aio import new_thread
 from mas.runtime.boundary.delegation.policy import reachable_peers
 from mas.runtime.boundary.loop import AgentLoop
 from mas.runtime.engine.leaf import leaf_engine
@@ -438,6 +439,8 @@ def expose_agent(
                 lifecycle.opened(
                     agent_id, url=str(endpoint.get("url") or "") or None, card=_served_card(exposure, manifest)
                 )
+            if lifecycle is not None:
+                _commit_when_listening(lifecycle, agent_id, exposure)
             exposure.serve_blocking(manifest, handler)
             return None
         except BaseException as exc:
@@ -469,10 +472,31 @@ def expose_agent(
     if lifecycle is not None:
         try:
             lifecycle.opened(agent_id, url=url, card=_served_card(exposure, manifest))
+            lifecycle.commit_opened(agent_id)
         except BaseException:
             exposed.close()
             raise
     return exposed
+
+
+def _commit_when_listening(lifecycle: Any, agent_id: str, exposure: Any) -> None:
+    """A blocking listener cannot say when it listens: commit its hooks once the port accepts connections.
+
+    A listener that never comes up is not committed: its failure or close event aborts the hooks instead.
+    """
+    host, port = getattr(exposure, "host", None), getattr(exposure, "port", None)
+    if not isinstance(host, str) or not isinstance(port, int):
+        lifecycle.commit_opened(agent_id)  # no address to probe
+        return
+
+    def watch() -> None:
+        try:
+            _wait_listening(host, port, timeout=30.0)
+        except RuntimeError:
+            return
+        lifecycle.commit_opened(agent_id)
+
+    new_thread(target=watch, daemon=True).start()
 
 
 def _is_failure(exc: BaseException) -> bool:

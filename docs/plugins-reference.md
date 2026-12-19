@@ -226,6 +226,7 @@ practical examples.
 | `OpenAILLMProvider`        | `mas.library.standard.plugins.llm.openai`             | `library-standard` |
 | `OpenResponsesLLMProvider` | `mas.library.standard.plugins.llm.openresponses`      | `library-standard` |
 | `OpenRouterLLMProvider`    | `mas.library.standard.plugins.llm.compatible`         | `library-standard` |
+| `RemoteCallLayer`          | `library_ioa.plugins.remote_call.layer`               | `library-ioa`      |
 | `ReplayLayer`              | `mas.library.standard.plugins.stack.impair`           | `library-standard` |
 | `RetryLayer`               | `mas.library.standard.plugins.layers.retry`           | `library-standard` |
 | `SlimAgentComm`            | `library_ioa.plugins.slim.agent_comm`                 | `library-ioa`      |
@@ -242,6 +243,7 @@ practical examples.
 | `DirectoryRegisterHook`    | `library_ioa.plugins.directory.register`      | `library-ioa`      |
 | `IdentityServiceBadgeHook` | `library_ioa.plugins.identity_service.badge`  | `library-ioa`      |
 | `LogHook`                  | `mas.library.standard.plugins.hooks.log_hook` | `library-standard` |
+| `RemoteHook`               | `library_ioa.plugins.remote_call.hook`        | `library-ioa`      |
 | `SlimChannelsHook`         | `library_ioa.plugins.slim.channels`           | `library-ioa`      |
 
 ### Llm_Provider
@@ -613,6 +615,8 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `ReactPlugin`                           | design_pattern       | `library-standard`  |
 | `RegistryHitlContract`                  | hitl_contract        | `library-standard`  |
 | `RegistryUserIOContract`                | user_io_contract     | `library-standard`  |
+| `RemoteCallLayer`                       | layer                | `library-ioa`       |
+| `RemoteHook`                            | lifecycle_hook       | `library-ioa`       |
 | `ReplayLayer`                           | layer                | `library-standard`  |
 | `Reply`                                 | send_api             | `library-standard`  |
 | `RequestHumanInputPlugin`               | system_plugin        | `library-standard`  |

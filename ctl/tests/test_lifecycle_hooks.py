@@ -86,6 +86,27 @@ class BackgroundHook(FakeHook):
     blocking = False
 
 
+class TwoStepHook(FakeHook):
+    """A hook with a second step: it hears ``commit`` or ``abort`` after ``on`` of an opening event."""
+
+    kind = "two-step"
+
+    def commit(self, event: str, ctx: Any) -> None:
+        CALLS.append((ctx.hook_id, "commit:" + event, ""))
+        if ctx.params.get("raise_on") == "commit":
+            raise ValueError(CANARY)
+
+    def abort(self, event: str, ctx: Any) -> None:
+        CALLS.append((ctx.hook_id, "abort:" + event, ""))
+
+
+class Peek(FakeHook):
+    seen: list[bool] = []
+
+    def on(self, event: str, ctx: Any) -> None:
+        self.seen.append(ctx.blocking)
+
+
 class RunOnlyHook:
     kind = "run-only"
     events = frozenset({RUN_STARTED, RUN_ENDED})
@@ -119,12 +140,16 @@ def fakes():
         "mas.lifecycle_hook.bg", BackgroundHook, shortcuts=["bg"], attributes={"plugin_type": "lifecycle_hook"}
     )
     register_plugin(
+        "mas.lifecycle_hook.two", TwoStepHook, shortcuts=["two"], attributes={"plugin_type": "lifecycle_hook"}
+    )
+    register_plugin(
         "mas.lifecycle_hook.run_only", RunOnlyHook, shortcuts=["run-only"], attributes={"plugin_type": "lifecycle_hook"}
     )
     yield
     unregister_plugin("mas.lifecycle_hook.spy")
     unregister_plugin("mas.lifecycle_hook.fake")
     unregister_plugin("mas.lifecycle_hook.bg")
+    unregister_plugin("mas.lifecycle_hook.two")
     unregister_plugin("mas.lifecycle_hook.run_only")
 
 
@@ -637,6 +662,27 @@ def test_run_mas_fires_run_started_and_run_ended(tmp_path: Path) -> None:
     ]
 
 
+def test_run_mas_commits_the_run_once_it_has_started(tmp_path: Path) -> None:
+    root = _project(tmp_path, _row("one", "two"))
+    assert _run_mas(root) == 0
+    assert [e for _, e, _ in CALLS] == [RUN_STARTED, "commit:run.started", RUN_ENDED]
+
+
+def test_a_background_exposure_commits_once_it_listens() -> None:
+    exposure, handle = _bg_exposure({"name": "solo"})
+    endpoint = {"protocol": "a2a", "usage": "deploy", "url": "http://127.0.0.1:9001"}
+    session = _session(_row("one", "two"), agents=("solo",))
+    with patch("mas.runtime.registry.get_registry", return_value=_registry_creating(exposure)):
+        with patch("mas.ctl.session.exposure._wait_listening"):
+            start_hosted_exposures(
+                {"solo": SimpleNamespace(driver=SimpleNamespace())},
+                {"solo": endpoint},
+                hosted_agent_ids=["solo"],
+                lifecycle=session,
+            )
+    assert [e for _, e, _ in CALLS] == [AGENT_OPENED, "commit:agent.opened"]
+
+
 def test_a_successful_run_never_says_it_failed(tmp_path: Path) -> None:
     root = _project(tmp_path, _row("one"))
     assert _run_mas(root) == 0
@@ -933,3 +979,127 @@ def test_the_reference_documents_every_event_and_attribute() -> None:
     text = (Path(__file__).resolve().parents[2] / "docs" / "references" / "lifecycle-hooks.md").read_text()
     missing = [name for name in (*EVENTS, *AGENT_ATTRIBUTES, *RUN_ATTRIBUTES, "card.<path>") if f"`{name}`" not in text]
     assert not missing, f"docs/references/lifecycle-hooks.md does not document: {missing}"
+
+
+# -- commit and abort ---------------------------------------------------------------------------------------------
+
+
+def test_commit_follows_the_hooks_of_an_opening_event_that_all_passed() -> None:
+    s = _session(_row("one", "two"), _row("plain"), _row("two2", "two"))
+    s.opened("a")
+    assert [c[1] for c in CALLS] == [AGENT_OPENED] * 3  # nothing is committed until the agent is really open
+    s.commit_opened("a")
+    assert CALLS == [
+        ("one", AGENT_OPENED, "a"),
+        ("plain", AGENT_OPENED, "a"),
+        ("two2", AGENT_OPENED, "a"),
+        ("one", "commit:agent.opened", ""),  # `plain` has no commit and is not called for it
+        ("two2", "commit:agent.opened", ""),
+    ]
+    CALLS.clear()
+    s.run_started()
+    s.commit_opened()
+    s.run_ended()
+    s.closed("a")
+    assert not [c for c in CALLS if c[1].startswith(("commit", "abort")) and "run.ended" in c[1]]
+    assert [c[1] for c in CALLS if c[0] == "one"] == [RUN_STARTED, "commit:run.started", RUN_ENDED, AGENT_CLOSED]
+
+
+def test_abort_goes_to_the_hooks_asked_and_to_the_one_that_failed_when_a_later_hook_stops_the_start() -> None:
+    s = _session(
+        _row("one", "two"), _row("bad", "two", on_error="fail", params={"raise_on": AGENT_OPENED}), _row("three")
+    )
+    with pytest.raises(HookError, match="'bad' failed on agent.opened"):
+        s.opened("a")
+    assert CALLS == [
+        ("one", AGENT_OPENED, "a"),
+        ("bad", AGENT_OPENED, "a"),
+        ("bad", "abort:agent.opened", ""),
+        ("one", "abort:agent.opened", ""),
+    ]
+
+
+def test_a_hook_that_failed_but_whose_row_says_log_is_aborted_not_committed() -> None:
+    s = _session(_row("one", "two"), _row("bad", "two", params={"raise_on": AGENT_OPENED}))
+    s.opened("a")
+    s.commit_opened("a")
+    assert [c[1] for c in CALLS if c[0] == "bad"] == [AGENT_OPENED, "abort:agent.opened"]
+    assert [c[1] for c in CALLS if c[0] == "one"] == [AGENT_OPENED, "commit:agent.opened"]
+
+
+def test_a_failing_commit_is_only_logged_and_a_non_blocking_hook_hears_neither(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    s = _session(_row("one", "two", params={"raise_on": "commit"}), _row("bg", "two", blocking=False))
+    with caplog.at_level(logging.WARNING):
+        s.opened("a")
+        s.commit_opened("a")
+        s.drain()
+    assert "'one' failed on agent.opened (ValueError)" in caplog.text and CANARY not in caplog.text
+    assert [c[1] for c in CALLS if c[0] == "bg"] == [AGENT_OPENED]
+    assert [c[1] for c in CALLS if c[0] == "one"] == [AGENT_OPENED, "commit:agent.opened"]
+
+
+def test_a_close_and_a_failure_event_never_commit_or_abort() -> None:
+    s = _session(_row("one", "two", on_error="fail", params={"raise_on": AGENT_FAILED}))
+    s.agent_failed("a")
+    s.run_failed()
+    assert [c[1] for c in CALLS] == [AGENT_FAILED, RUN_FAILED]
+
+
+def test_the_context_says_whether_the_row_blocks() -> None:
+    seen: list[bool] = []
+    Peek.seen = seen
+    register_plugin("mas.lifecycle_hook.peek", Peek, shortcuts=["peek"], attributes={"plugin_type": "lifecycle_hook"})
+    try:
+        s = _session(_row("a", "peek"), _row("b", "peek", blocking=False))
+        s.run_started()
+        s.drain()
+    finally:
+        unregister_plugin("mas.lifecycle_hook.peek")
+    assert sorted(seen) == [False, True]
+
+
+def test_a_failure_or_a_close_before_the_commit_aborts_the_hooks_still_waiting() -> None:
+    for end in (lambda s: s.agent_failed("a"), lambda s: s.closed("a"), lambda s: s.abort_opened("a")):
+        CALLS.clear()
+        s = _session(_row("one", "two"))
+        s.opened("a")
+        end(s)
+        s.commit_opened("a")  # too late: it was settled once
+        assert [c[1] for c in CALLS if c[0] == "one"][:2] == [AGENT_OPENED, "abort:agent.opened"]
+        assert "commit:agent.opened" not in [c[1] for c in CALLS]
+    CALLS.clear()
+    s = _session(_row("one", "two"))
+    s.run_started()
+    s.run_failed()
+    s.run_ended()
+    assert [c[1] for c in CALLS] == [RUN_STARTED, "abort:run.started", RUN_FAILED, RUN_ENDED]
+
+
+def test_a_blocking_listener_commits_when_the_port_answers_and_a_bind_failure_aborts() -> None:
+    from mas.ctl.session import exposure as mod
+
+    session = _session(_row("one", "two"), agents=("solo",))
+    session.opened("solo")
+    with patch.object(mod, "_wait_listening") as waited:
+        mod._commit_when_listening(session, "solo", SimpleNamespace(host="127.0.0.1", port=9))
+        for _ in range(100):
+            if any("commit" in c[1] for c in CALLS):
+                break
+            time.sleep(0.02)
+    assert waited.called and [c[1] for c in CALLS] == [AGENT_OPENED, "commit:agent.opened"]
+    CALLS.clear()
+    session = _session(_row("one", "two"), agents=("solo",))
+    session.opened("solo")
+    with patch.object(mod, "_wait_listening", side_effect=RuntimeError("never")):
+        mod._commit_when_listening(session, "solo", SimpleNamespace(host="127.0.0.1", port=9))
+        time.sleep(0.1)
+    session.agent_failed("solo")  # the bind failed
+    session.closed("solo")
+    assert [c[1] for c in CALLS] == [AGENT_OPENED, "abort:agent.opened", AGENT_FAILED, AGENT_CLOSED]
+    CALLS.clear()
+    session = _session(_row("one", "two"), agents=("solo",))
+    session.opened("solo")
+    mod._commit_when_listening(session, "solo", SimpleNamespace())  # no address to probe: committed at once
+    assert [c[1] for c in CALLS] == [AGENT_OPENED, "commit:agent.opened"]

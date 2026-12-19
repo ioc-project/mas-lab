@@ -4,8 +4,9 @@
 
 A lifecycle hook (``type: lifecycle_hook``) is a plugin ``mas-ctl`` calls when an exposure or a run opens or closes:
 ``on(event, ctx)``. It is built without arguments, states its parameters as a JSON Schema (``PARAMS_SCHEMA``) and the
-events it supports (``events``), may say in ``check(run, params)`` that a MAS does not fit it, and never reads the
-process environment: a secret comes from ``ctx.reveal``, and what it logs goes through ``ctx.log``, which masks it.
+events it supports (``events``), may say in ``check(run, params)`` that a MAS does not fit it, may have a second step
+on an opening event (``commit`` and ``abort``, called by the runner after ``on``), and never reads the process
+environment: a secret comes from ``ctx.reveal``, and what it logs goes through ``ctx.log``, which masks it.
 
 The kit calls the hook with the ``examples`` its ``PARAMS_SCHEMA`` lists (``[{}]`` when it lists none and takes no
 required parameter). A hook with required parameters and no example is reported as not checked.
@@ -252,13 +253,47 @@ def _no_environment(s: LifecycleHookSubject) -> None:
             hook.check(s.run_binding(), params)
             for event in s.events():
                 _fire(s, hook, event, params, log)
-        assert not env.asked, f"{params}: it read the environment variable {env.asked[0]!r}"
+        # The interpreter reads its own ``PYTHON*`` names (an event loop reads ``PYTHONASYNCIODEBUG``): not the hook.
+        asked = [name for name in env.asked if not name.startswith("PYTHON")]
+        assert not asked, f"{params}: it read the environment variable {asked[0]!r}"
 
 
 @invariant("LH-08", "If it declares blocking, it is true or false: it says whether the caller waits for it.")
 def _blocking_flag(s: LifecycleHookSubject) -> None:
     declared = getattr(s.make(), "blocking", True)
     assert isinstance(declared, bool), f"blocking is {type(declared).__name__}, not a bool"
+
+
+OPENINGS = ("agent.opened", "run.started")
+
+
+@invariant(
+    "LH-09",
+    "commit and abort, when it has them, tolerate a call with no on before it and the same call twice, and keep a "
+    "revealed secret out of the log and the error text.",
+)
+def _second_step(s: LifecycleHookSubject) -> None:
+    for params in s.examples():
+        for method in [m for m in ("commit", "abort") if callable(getattr(s.make(), m, None))]:
+            for event in [e for e in s.events() if e in OPENINGS]:
+                records = _Records()
+                log = logging.getLogger("mas.kit.hook.second")
+                log.addHandler(records)
+                log.setLevel(1)
+                log.propagate = False
+                hook = s.make()
+                try:
+                    for _ in range(2):
+                        try:
+                            getattr(hook, method)(event, s.context(event, params, log, revealed=[]))
+                        except Exception as exc:
+                            leaked = " and put a secret in its error" if CANARY in str(exc) else ""
+                            raise AssertionError(
+                                f"{params}: {method} on {event} raised {type(exc).__name__}{leaked}"
+                            ) from exc
+                finally:
+                    log.removeHandler(records)
+                assert not any(CANARY in text for text in records.lines), f"{params}: {method} put a secret in the log"
 
 
 def declared(s: LifecycleHookSubject) -> set[str]:

@@ -96,6 +96,21 @@ class RaisesSecret(Good):
         raise RuntimeError(f"failed with {ctx.reveal(SecretRef(name='t'))}")
 
 
+class CommitNeedsPrepare(Good):
+    def commit(self, event, ctx):
+        raise RuntimeError("no prepare before")
+
+
+class AbortLogsSecret(Good):
+    def abort(self, event, ctx):
+        ctx.log.info("token %s", ctx.reveal(SecretRef(name="t")))
+
+
+class CommitRaisesSecret(Good):
+    def commit(self, event, ctx):
+        raise RuntimeError(f"failed with {ctx.reveal(SecretRef(name='t'))}")
+
+
 class BlockingIsText(Good):
     blocking = "yes"
 
@@ -131,6 +146,9 @@ MUTANTS = [
     (TakesArgument, "LH-06"),
     (BlockingIsText, "LH-08"),
     (ReadsEnvironment, "LH-07"),
+    (CommitNeedsPrepare, "LH-09"),
+    (AbortLogsSecret, "LH-09"),
+    (CommitRaisesSecret, "LH-09"),
 ]
 
 
@@ -141,6 +159,16 @@ def test_good_is_correct() -> None:
 @pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])
 def test_mutant_is_caught(cls: type, inv_id: str) -> None:
     assert verdict(cls, inv_id) in ("fail", "error")
+
+
+def test_a_hook_that_starts_an_event_loop_does_not_fail_the_environment_check() -> None:
+    import asyncio
+
+    class RunsALoop(Good):
+        def on(self, event, ctx):
+            asyncio.run(asyncio.sleep(0))  # the loop reads PYTHONASYNCIODEBUG itself
+
+    assert verdict(RunsALoop, "LH-07") == "ok"
 
 
 def test_a_hook_that_needs_parameters_and_lists_no_example_fails_the_kit_rather_than_skipping() -> None:

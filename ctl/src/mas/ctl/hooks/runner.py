@@ -37,6 +37,7 @@ from mas.ctl.hooks import (
     CLOSES,
     FAILURES,
     LIFECYCLE_HOOK_TYPE,
+    OPENINGS,
     RUN_ATTRIBUTES,
     RUN_ENDED,
     RUN_FAILED,
@@ -185,6 +186,16 @@ class _MaskingLogger(logging.LoggerAdapter):
         self.logger.log(level, "%s", text, **kwargs)
 
 
+@dataclasses.dataclass(frozen=True)
+class _Asked:
+    """A blocking hook that was called on an event: what a later ``commit`` or ``abort`` needs."""
+
+    hook: LifecycleHook
+    ctx: HookContext
+    timeout: float
+    hook_id: str
+
+
 class LifecycleSession:
     """The active hook rows of one run and what each has been told.
 
@@ -213,6 +224,7 @@ class LifecycleSession:
         self._hooks: dict[str, LifecycleHook] = {}
         self._attempted: dict[tuple[str, str], list[dict[str, Any]]] = {}  # (opening event, scope) -> rows tried
         self._done: set[tuple[str, str]] = set()
+        self._pending: dict[tuple[str, str], list[_Asked]] = {}  # (opening event, scope) -> asked, not yet settled
         self._lock = threading.RLock()
         self._queues: dict[str, queue.SimpleQueue[tuple[Any, ...] | None]] = {}
         self._workers: dict[str, threading.Thread] = {}
@@ -284,6 +296,8 @@ class LifecycleSession:
     def _fire(self, event: str, binding: Binding | None) -> None:
         scope = binding.agent_id if binding is not None else ""
         closing = event in CLOSES
+        if closing or event in FAILURES:
+            self.abort_opened(scope)  # still asked and never committed: it did not open
         _arm(self)
         with self._lock:
             if (event, scope) in self._done:
@@ -296,10 +310,41 @@ class LifecycleSession:
                 rows = [row for row in self.rows if row.get("enabled", True)]
         if not closing:
             rows = [row for row in rows if selects(row, self.run, binding)]
-        for row in rows:
-            self._call(row, event, binding, closing=closing, key=key)
+        prepared: list[_Asked] = []  # the blocking hooks of an opening event that passed
+        try:
+            for row in rows:
+                self._call(row, event, binding, closing=closing, key=key, prepared=prepared)
+        except HookError:
+            self._settle("abort", event, prepared)
+            raise
+        if prepared:
+            with self._lock:
+                self._pending[key] = prepared
 
-    def _call(self, row: dict[str, Any], event: str, binding: Binding | None, *, closing: bool, key: Any) -> None:
+    def commit_opened(self, agent_id: str = "") -> None:
+        """The agent (or, with no ``agent_id``, the run) is really open: ``commit`` the hooks that were asked."""
+        self._settle_pending("commit", agent_id)
+
+    def abort_opened(self, agent_id: str = "") -> None:
+        """It did not open: ``abort`` the hooks that were asked. A close or a failure event does this by itself."""
+        self._settle_pending("abort", agent_id)
+
+    def _settle_pending(self, method: str, scope: str) -> None:
+        event = AGENT_OPENED if scope else RUN_STARTED
+        with self._lock:
+            asked = self._pending.pop((event, scope), [])
+        self._settle(method, event, asked)
+
+    def _call(
+        self,
+        row: dict[str, Any],
+        event: str,
+        binding: Binding | None,
+        *,
+        closing: bool,
+        key: Any,
+        prepared: list[_Asked],
+    ) -> None:
         hook_id, policy = str(row["id"]), row.get("on_error", "log")
         try:
             hook, cls = self._hook(row)
@@ -320,16 +365,37 @@ class LifecycleSession:
                 reveal=self._reveal_and_remember,
                 host_env=self.host_env,
                 log=self._log,
+                blocking=is_blocking(row, cls),
             )
             timeout = min(float(row.get("timeout_s") or DEFAULT_TIMEOUT_S), MAX_TIMEOUT_S)
-            if is_blocking(row, cls):
-                self._bounded(hook, event, ctx, hook_id, timeout)
+            if ctx.blocking:
+                asked = _Asked(hook, ctx, timeout, hook_id)
+                try:
+                    self._bounded(hook, event, ctx, hook_id, timeout)
+                except HookError:
+                    self._settle("abort", event, [asked])
+                    raise
+                if event in OPENINGS:
+                    prepared.append(asked)
             else:
                 self._enqueue(hook_id, (hook, event, ctx, timeout))
         except HookError as exc:
             if policy == "fail" and not closing and event not in FAILURES:
                 raise
             self._log.warning("%s; continuing", exc)
+
+    def _settle(self, method: str, event: str, asked: list[_Asked]) -> None:
+        """Tell the hooks that were asked on an opening event that it went ahead (``commit``) or did not (``abort``).
+
+        Only a hook that has the method is called. A failure is logged: the remote end drops what it holds at its
+        deadline.
+        """
+        for item in asked if event in OPENINGS else ():
+            if callable(getattr(item.hook, method, None)):
+                try:
+                    self._bounded(item.hook, event, item.ctx, item.hook_id, item.timeout, method)
+                except HookError as exc:
+                    self._log.warning("%s; continuing", exc)
 
     def _enqueue(self, hook_id: str, item: tuple[Any, ...]) -> None:
         """Hand a call to the hook's own worker; the calls of one hook run one after another, in order."""
@@ -365,12 +431,14 @@ class LifecycleSession:
             if worker.is_alive():
                 self._log.warning("lifecycle hook %r still had calls queued at exit; abandoned", hook_id)
 
-    def _bounded(self, hook: LifecycleHook, event: str, ctx: HookContext, hook_id: str, timeout: float) -> None:
+    def _bounded(
+        self, hook: LifecycleHook, event: str, ctx: HookContext, hook_id: str, timeout: float, method: str = "on"
+    ) -> None:
         failure: list[str] = []
 
         def target() -> None:
             try:
-                hook.on(event, ctx)
+                getattr(hook, method)(event, ctx)
             except Exception as exc:  # the text of a hook's error may hold a secret: keep its type only
                 failure.append(type(exc).__name__)
 
