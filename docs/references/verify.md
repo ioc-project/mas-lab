@@ -276,8 +276,7 @@ once. Grades are for a spec: `mas-ctl verify` on an agent or MAS.
 
 The kits are themselves tested: each one must turn its deliberately broken plugins red (`testkit/tests`,
 `task verify-testkit`; `TESTS='paths'` runs only those files, `XDIST='-n 4'` sets the processes). That the registered
-plugins hold their invariants is not tested a second time here: `task certify-all` (the `Certify every registered plugin`
-job) checks every registered plugin against every invariant of its contract and fails on a violation, on a plugin the kit
+plugins hold their invariants is not tested a second time here: `task certify-all` (the `Certify plugins` job) checks every registered plugin against every invariant of its contract and fails on a violation, on a plugin the kit
 cannot build and on a kind with no registered plugin. The kit tests keep only what it does not run: a registered plugin
 under another configuration (a ceiling, a real inbox, a composed state machine) and the variants of a kit. The
 `Testkit tests` job of the same workflow runs them beside the certification, not after it, and chooses what to run with

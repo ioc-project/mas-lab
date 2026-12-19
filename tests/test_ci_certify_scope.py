@@ -65,3 +65,10 @@ def test_documents_and_the_kit_alone_add_nothing(mod) -> None:
 def test_the_scope_is_listed_once_each_and_in_order(mod) -> None:
     chosen = mod.scope([SLIM, SLIM, "README.md"])
     assert chosen == sorted(set(chosen))
+
+
+def test_a_machine_spec_is_placed_by_the_code_that_loads_it(mod) -> None:
+    # kills: a spec file (data with no module beside it) certifying every plugin
+    spec = "runtime/src/mas/runtime/machines/specs/wallet.yaml"
+    assert mod.scope([spec]) is not None
+    assert mod.scope(["runtime/src/mas/runtime/machines/specs/nobody_loads_this.yaml"]) is None
