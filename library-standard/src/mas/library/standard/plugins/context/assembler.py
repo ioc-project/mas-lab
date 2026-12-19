@@ -152,7 +152,15 @@ class MaxTokenStrategy(ContextStrategy):
 
     Pinned parts are never evicted.  If even all non-pinned parts are removed
     and budget is still exceeded, pinned parts are kept as-is (overflow logged).
+    Every pass that evicts something leaves one ``limit_applied`` decision, taken by :meth:`pop_limit_events`.
     """
+
+    _limit_events: list[dict[str, Any]] | None = None  # per instance once the first one is made
+
+    def pop_limit_events(self) -> list[dict[str, Any]]:
+        """The eviction decisions since the last call (each is emitted once)."""
+        events, self._limit_events = self._limit_events or [], None
+        return events
 
     def filter(self, parts: List[ContextPart], budget_tokens: int) -> List[ContextPart]:  # noqa: A003
         total = sum(p.token_estimate or 0 for p in parts)
@@ -179,6 +187,19 @@ class MaxTokenStrategy(ContextStrategy):
                 )
 
         result = [p for p in parts if id(p) in kept]
+        evicted = [p for p in parts if id(p) not in kept]
+        if evicted:
+            self._limit_events = [
+                *(self._limit_events or []),
+                {
+                    "limit": "context_part_budget",
+                    "limit_value": budget_tokens,
+                    "action": "evict",
+                    "evicted_parts": len(evicted),
+                    "evicted_tokens": sum(p.token_estimate or 0 for p in evicted),
+                    "sections": [p.section_id for p in evicted],
+                },
+            ]
         if total > budget_tokens and sum(p.token_estimate or 0 for p in result) > budget_tokens:
             logger.warning(
                 "ContextAssembler: pinned parts alone exceed budget (%d > %d tokens)",
@@ -521,6 +542,15 @@ class ContextAssemblerPlugin(BasePlugin):
                 raise ContextTrimmedError(f"context does not fit: {what} a budget of {budget} tokens. {hint}")
             if dropped:
                 trim_report["token_scale"] = round(scale, 3)
+                self._emit_session_event(
+                    ctx,
+                    "limit_applied",
+                    limit="context_window",
+                    limit_value=trim_report["window_tokens"],
+                    budget_tokens=trim_report["budget_tokens"],
+                    action="trim_oldest",
+                    dropped_messages=dropped,
+                )
                 if dropped > self._trim_reported:  # once, then only when more is dropped than last said
                     logger.warning(
                         "context trimmed: dropped %d message(s), the oldest first, to fit a budget of %d tokens "
@@ -612,6 +642,7 @@ class ContextAssemblerPlugin(BasePlugin):
         all_parts = all_parts_raw
         if self._token_budget:
             all_parts = self._strategy.filter(all_parts_raw, self._token_budget)
+            self._emit_limit_events(None, self._strategy)
             if self._emit_segments and len(all_parts) < len(all_parts_raw):
                 kept_ids = {id(p) for p in all_parts}
                 hook_data["_evicted_parts"] = [
