@@ -267,6 +267,13 @@ class Input:
     driven: bool = True
     doc: str = ""
     spec: tuple[str, ...] = ()
+    # ``when``: what picks this input out of a real event (an expression over the facts of the event, such as
+    # ``tool == 'refund' and args.amount > 100``; see :func:`mas.runtime.machines.policy.compile_when`). It plays no
+    # part in a step: the host reads it to know which input an event is.
+    when: str = ""
+    # An internal input: the answer ``answer`` of the effect called ``from_effect`` (see :class:`Effect`).
+    from_effect: str = ""
+    answer: str = ""
 
 
 @dataclass(frozen=True)
@@ -284,6 +291,7 @@ class Rule:
     accepted: bool = True
     via: tuple[str, ...] = ()
     spec: tuple[str, ...] = ()
+    do: tuple[str, ...] = ()  # the effects (names declared in ``effects``) the host runs after this rule, in order
 
 
 @dataclass(frozen=True)
@@ -382,6 +390,12 @@ class Machine:
     # other a machine it needs or that needs it; written in the file of the machine that needs the other.
     links: tuple[tuple[str, str], ...] = ()
     brought_by: tuple[str, ...] = ()  # the plugin kinds whose wiring brings this machine into a coupling
+    # The effects the table may call: ``(local name, effect name, (answers,))``. An effect is shared Python registered
+    # by name (``mas.runtime.machines.effects``); the answer it returns is fed back as an internal input.
+    effects: tuple[tuple[str, str, tuple[str, ...]], ...] = ()
+    # The hook points the table stands on, with the answers it may give there: ``(hook, (answers,))``. The kernel asks
+    # every table on a hook before the thing the hook guards happens; the strictest answer wins.
+    hooks: tuple[tuple[str, tuple[str, ...]], ...] = ()
     _plan: dict[str, tuple] = field(init=False, repr=False, compare=False, default_factory=dict)
     _scope: Scope = field(init=False, repr=False, compare=False, default=None)  # type: ignore[assignment]
     _defaults: tuple = field(init=False, repr=False, compare=False, default=())
@@ -489,6 +503,18 @@ class Machine:
                 return nxt, said, accepted
         raise Refusal(f"{self.name}: no rule for {inp} in {self.env(state)}")
 
+    def fire(self, state: State, inp: str, params: tuple | None = None) -> tuple[State, str, bool, tuple[str, ...]]:
+        """:meth:`run`, and the effects (``do``) of the rule taken: what an interpreter that runs effects reads."""
+        p = self._defaults if params is None else params
+        for guard, update, out, accepted, rule in self._plan[inp]:
+            if guard is None or guard(state, p):
+                nxt = state if update is None else update(state, p)
+                said = out(state, p)
+                if _observer is not None:
+                    _observer(self, inp, state, nxt, said, accepted)
+                return nxt, said, accepted, rule.do
+        raise Refusal(f"{self.name}: no rule for {inp} in {self.env(state)}")
+
     def _take(self, state: State, inp: str) -> tuple[State, str, bool]:
         """:meth:`run` without the observer: what the checker's walk uses (looking at a state is not taking a step)."""
         for guard, update, out, accepted, _rule in self._plan[inp]:
@@ -571,6 +597,7 @@ class Machine:
         if self.needs is None:
             out.append("needs is not stated: write the machines it uses, or `needs: []` when it uses none")
         out += self._wiring_problems()
+        out += self._effect_problems()
         known = self._scope.known() | {"True", "False"}
         for v in self.vars:
             if v.domain is not None and v.init not in v.domain:
@@ -596,6 +623,47 @@ class Machine:
         except (ValueError, KeyError, Refusal) as exc:
             return [f"{exc}: there must be exactly one rule for an input in every state it is fed in"]
         return out[:20]
+
+    def _effect_problems(self) -> list[str]:
+        """What is wrong with the effects and hooks the file states: a ``do`` of an effect not declared, an internal
+        input of an answer the effect cannot give, an effect with no answers that something waits for, a ``when`` that
+        does not read, a rule of a hook input that says something the hook does not allow."""
+        from mas.runtime.machines.policy import compile_when
+
+        out: list[str] = []
+        declared = {local: answers for local, _eff, answers in self.effects}
+        hooks = dict(self.hooks)
+        for h, answers in self.hooks:
+            if not answers:
+                out.append(f"hook {h}: it must say which answers it may give")
+        for i in self.inputs:
+            if i.from_effect:
+                if i.from_effect not in declared:
+                    out.append(f"{i.name}: from {i.from_effect}, which is not an effect of this table")
+                elif i.answer not in declared[i.from_effect]:
+                    out.append(f"{i.name}: {i.from_effect} never answers {i.answer!r}")
+            elif i.answer:
+                out.append(f"{i.name}: an answer is named but no effect (from:)")
+            if i.when:
+                try:
+                    compile_when(i.when)
+                except ValueError as exc:
+                    out.append(f"{i.name}: when: {exc}")
+        for r in self.rules:
+            out += [f"{r.input}: do {d}, which is not an effect of this table" for d in r.do if d not in declared]
+        spoken = {i.name: i.event for i in self.inputs}
+        if hooks:
+            from mas.runtime.machines.coupling import outputs  # lazy: coupling imports this module
+
+            for r in self.rules:
+                allowed = hooks.get(spoken.get(r.input, ""))
+                if allowed is None:
+                    continue
+                said = set(outputs(replace(self, rules=(r,)))) - {""}
+                bad = said - set(allowed)
+                if bad:
+                    out.append(f"{r.input}: says {sorted(bad)} but the hook {spoken[r.input]} allows {sorted(allowed)}")
+        return out
 
     def _wiring_problems(self) -> list[str]:
         """What is wrong with the wiring the file states: an input of another machine, a link that does not touch
@@ -748,6 +816,8 @@ _TOP = {
     "external",
     "links",
     "brought_by",
+    "effects",
+    "hooks",
 }
 
 
@@ -783,6 +853,9 @@ def from_dict(data: Mapping[str, Any]) -> Machine:
                 bool(body.get("driven", True)),
                 str(body.get("doc", "")),
                 _strs(body.get("spec")),
+                str(body.get("when", "")),
+                str((body.get("from") or "")),
+                str(body.get("answer", "")),
             )
         )
     rules = tuple(
@@ -794,6 +867,7 @@ def from_dict(data: Mapping[str, Any]) -> Machine:
             bool(r.get("accepted", True)),
             _strs(r.get("via")),
             _strs(r.get("spec")),
+            _strs(r.get("do")),
         )
         for r in data.get("rules") or ()
     )
@@ -823,6 +897,11 @@ def from_dict(data: Mapping[str, Any]) -> Machine:
         external=tuple((str(who), _strs(names)) for who, names in dict(data.get("external") or {}).items()),
         links=tuple((str(link["from"]), str(link["to"])) for link in data.get("links") or ()),
         brought_by=_strs(data.get("brought_by")),
+        effects=tuple(
+            (str(local), str(body["effect"]), _strs(body.get("answers")))
+            for local, body in dict(data.get("effects") or {}).items()
+        ),
+        hooks=tuple((str(h), _strs(body.get("answers"))) for h, body in dict(data.get("hooks") or {}).items()),
     )
 
 

@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Apply operator HITL resolution — M_gov ingress only (HitlResolve* in TLA)."""
+"""Apply operator HITL resolution — M_gov ingress only."""
 
 from __future__ import annotations
 

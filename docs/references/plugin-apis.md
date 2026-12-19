@@ -94,7 +94,7 @@ The gate is passed once, at wiring. A declared API is the host's own bound funct
 
 The kernel's gate is a few tens of nanoseconds a step against model calls that take milliseconds or more.
 
-Debug mode is off by default. `MAS_API_DEBUG=1` (or `apis.set_debug(True)` before an API is built) checks the declaration again on every call, and checks after each refusal that the state behind the API did not move. Use it in tests and when a host wires an API wrongly.
+Debug mode is off by default. `engine.api_debug: true` in the RuntimeEngine spec (or `apis.set_debug(True)` before an API is built; the old `MAS_API_DEBUG=1` works for one release with a warning) checks the declaration again on every call, and checks after each refusal that the state behind the API did not move. Use it in tests and when a host wires an API wrongly.
 
 ## Old flags
 

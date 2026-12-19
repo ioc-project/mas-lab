@@ -52,6 +52,13 @@ properties:
           control variables before and after, output, accepted, the kernel event that caused it), through the run's
           event stream, so it is in `events.jsonl` and the trace exporters. `true` observes every machine, a list
           observes those named (`dp_scheduler`, `activation`, ...). Off costs one global read per step.
+      api_debug:
+        type: boolean
+        default: false
+        description: >
+          Check the declaration of a plugin again on every API call and, after each refusal, that the state behind
+          the APIs did not change (the plugin API gate's debug mode). Replaces the environment variable
+          `MAS_API_DEBUG`, which still works for one release with a warning.
       verify_machines:
         type: boolean
         default: false

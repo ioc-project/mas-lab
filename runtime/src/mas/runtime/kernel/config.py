@@ -49,6 +49,8 @@ class KernelConfig:
     enforce_tool_timeouts: bool = False
     # engine.machine_events: observe the steps of the machines (``True``: all, or their names); engine.verify_machines:
     # put each kernel step to the spec of its design pattern. Both off by default; they only watch.
+    # The policy and workflow tables standing on the hooks of this kernel (set by ``with_policies``).
+    policies: Any = field(default=None, compare=False, repr=False)
     machine_events: bool | tuple[str, ...] = False
     verify_machines: bool = False
     engine_queue_depth: int = DEFAULT_ENGINE_QUEUE_DEPTH

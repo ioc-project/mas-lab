@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Plan-and-Execute design pattern — TLA: DesignPatternScheduler.tla, PlanExecutePattern.tla."""
+"""Plan-and-Execute design pattern."""
 
 from __future__ import annotations
 

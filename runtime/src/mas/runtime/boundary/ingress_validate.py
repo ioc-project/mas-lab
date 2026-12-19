@@ -1,15 +1,13 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Ingress governance validation — mirrors TLA Governance.IngressGovernanceValid."""
+"""Ingress governance validation."""
 
 from __future__ import annotations
 
 from mas.runtime.schema.ingress import EngineIoReturn, IngressSymbol
 
 _RESPONSE_KINDS = frozenset({"MODEL_TEXT", "TOOL_RESULT", "TRANSPORT_ACK", "ERROR"})
-_NEXT_STEP_VALUES = frozenset(
-    {"STOP", "TOOL_CALL", "PARALLEL_TOOL_CALLS", "LLM_CALL", "DELEGATE"}
-)
+_NEXT_STEP_VALUES = frozenset({"STOP", "TOOL_CALL", "PARALLEL_TOOL_CALLS", "LLM_CALL", "DELEGATE"})
 
 
 def ingress_governance_valid(

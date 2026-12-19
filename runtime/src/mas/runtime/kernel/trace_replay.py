@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Replay hand-curated TLC-aligned trace fixtures against the Python kernel."""
+"""Replay hand-curated trace fixtures against the Python kernel."""
 
 from __future__ import annotations
 
@@ -8,12 +8,11 @@ import json
 from pathlib import Path
 from typing import Any
 
-from pydantic import TypeAdapter
-
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.orchestrator import RuntimeKernel
 from mas.runtime.schema.governance import GovPolicyProfile
 from mas.runtime.schema.ingress import IngressSymbol
+from pydantic import TypeAdapter
 
 _INGRESS_ADAPTER: TypeAdapter[IngressSymbol] = TypeAdapter(IngressSymbol)
 
@@ -44,9 +43,7 @@ def replay_trace(trace: dict[str, Any]) -> RuntimeKernel:
 
         name = trace.get("name", "trace")
         if expect_dp := step.get("expect_dp"):
-            assert kernel.q.dp.value == expect_dp, (
-                f"{name}: expected dp={expect_dp}, got {kernel.q.dp.value}"
-            )
+            assert kernel.q.dp.value == expect_dp, f"{name}: expected dp={expect_dp}, got {kernel.q.dp.value}"
         if expect_ctrl := step.get("expect_ctrl"):
             assert kernel.q.ctrl.value == expect_ctrl
         if expect_scheduled := step.get("expect_scheduled"):

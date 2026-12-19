@@ -15,8 +15,6 @@ pytest runtime/tests/test_mealy_envelope.py -q
 
 **Implementation:** `runtime/src/mas/runtime/` (`kernel/envelope.py`, `schema/envelope.py`, boundary coordination).
 
-**Formal proofs:** TLA+ specs and TLC gates are maintained outside this OSS release.
-
 ---
 
 ## 1. What the envelope covers
@@ -60,7 +58,7 @@ pytest runtime/tests/test_mealy_envelope.py -q
 pytest tests/test_envelope_prompt_parity.py -q   # via task verify-lab-smoke
 ```
 
-Kernel envelope unit tests live **in this repo**. Trace replay and TLC gates are **not** part of mas-lab CI.
+Kernel envelope unit tests live **in this repo**.
 
 ---
 

@@ -29,6 +29,7 @@ from mas.runtime.kernel.steer_step import step_steer
 from mas.runtime.machines import trace as machine_trace
 from mas.runtime.machines.design_pattern.protocol import DesignPatternPlugin
 from mas.runtime.machines.gov import gov_first_hold_id, gov_is_hitl_pending
+from mas.runtime.machines.policy import PolicySet
 from mas.runtime.registry import get_registry
 from mas.runtime.schema.egress import EgressSymbol, RaiseBoundaryError
 from mas.runtime.schema.hitl import HitlResolveChoice
@@ -43,6 +44,10 @@ from mas.runtime.schema.ingress import (
     UserInputReceived,
 )
 from mas.runtime.state.accounting import rewind_accounting, start_turn_accounting
+
+#: The layout of ``snapshot()``. 1: ``q``, ``run``, ``pattern_plugin_id``. 2: adds ``format`` and ``machines`` (the
+#: state of each policy or workflow table). ``restore`` reads both and refuses a later one, never drops parts of it.
+CHECKPOINT_FORMAT = 2
 
 logger = logging.getLogger(__name__)
 
@@ -95,16 +100,35 @@ class RuntimeKernel:
     run: RunLedger = field(default_factory=RunLedger)
     config: KernelConfig = field(default_factory=KernelConfig)
     plugin: DesignPatternPlugin | None = None
+    # The policy and workflow tables standing on the hooks of this agent, and the state of each. Saved in the
+    # checkpoint (format 2) and put back with the rest of the state when a step is undone.
+    policies: PolicySet = field(default_factory=PolicySet, compare=False, repr=False)
     _copy_warned: bool = field(default=False, init=False, repr=False, compare=False)
+    _policy_chained: bool = field(default=False, init=False, repr=False, compare=False)
     _gate: PatternGate | None = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.plugin is None:
             self.plugin = _load_design_pattern_plugin(self.config.pattern_plugin_id)
+        if self.policies.tables:
+            self._stand_policies()
         if self.config.machine_events:
             machine_trace.enable(self.config.machine_events)
         if (validate := getattr(self.plugin, "validate_params", None)) is not None:  # optional on a plugin
             validate(self.config)  # a pattern that cannot run with its params is refused here, not mid-turn
+
+    def _stand_policies(self) -> None:
+        """Put the policy tables on the hooks of the governance chain (once; the chain reads the set as it is)."""
+        if not self._policy_chained:
+            from mas.runtime.boundary.gov.policy_machines import with_policies
+
+            self.config = with_policies(self.config, self.policies)
+            self._policy_chained = True
+
+    def add_policy(self, machine: Any) -> None:
+        """Add a policy or workflow table (a ``machine/v1`` with ``hooks``) to this kernel's hooks."""
+        self.policies.add(machine)
+        self._stand_policies()
 
     def abandon_turn(self) -> None:
         """The driver gave up on the turn (its dispatch ceiling ran out): nothing of it stays open, human answers do.
@@ -172,15 +196,16 @@ class RuntimeKernel:
                 response_kind="ERROR",
             )
 
-    def _restore(self, saved: tuple[QProduct, tuple[int, int]] | None) -> None:
+    def _restore(self, saved: tuple[QProduct, tuple[int, int], dict[str, tuple]] | None) -> None:
         """Put the state and the ledger back to the snapshot a ``transition`` took when it began."""
         if saved is None:
             return  # no snapshot could be taken (see ``transition``): nothing to restore
         restore_state(self.q, saved[0])
         self.run.rewind(saved[1])
+        self.policies.states.update(saved[2])
         rewind_accounting(self.config, self.run.allocated_high)
 
-    def _snapshot(self) -> tuple[QProduct, tuple[int, int]] | None:
+    def _snapshot(self) -> tuple[QProduct, tuple[int, int], dict[str, tuple]] | None:
         """A copy of the state and the ledger's mark, or None when the state cannot be copied.
 
         The snapshot is a deep copy, so every field of the state must be plain data. A design pattern that keeps
@@ -188,7 +213,7 @@ class RuntimeKernel:
         about once and the step runs without atomicity: that is worse than the rollback and better than no kernel.
         """
         try:
-            return copy_state(self.q), self.run.mark()
+            return copy_state(self.q), self.run.mark(), dict(self.policies.states)
         except Exception as exc:  # noqa: BLE001 - copy.deepcopy raises whatever the held object raises
             if not self._copy_warned:
                 self._copy_warned = True
@@ -419,9 +444,11 @@ class RuntimeKernel:
         from mas.runtime.kernel.state_serialize import q_product_to_dict, run_to_dict
 
         return {
+            "format": CHECKPOINT_FORMAT,
             "q": q_product_to_dict(self.q),
             "run": run_to_dict(self.run),
             "pattern_plugin_id": self.config.pattern_plugin_id,
+            "machines": self.policies.encode(),
         }
 
     def freeze_cow(self):
@@ -430,8 +457,18 @@ class RuntimeKernel:
         return freeze_kernel(self)
 
     def restore(self, data: dict) -> None:
-        from mas.runtime.kernel.state_serialize import q_product_from_dict, run_from_dict
+        from mas.runtime.kernel.state_serialize import (
+            CheckpointVersionError,
+            q_product_from_dict,
+            run_from_dict,
+        )
 
+        fmt = data.get("format", 1)  # a checkpoint written before the field is format 1: no policy tables
+        if fmt not in (1, CHECKPOINT_FORMAT):
+            raise CheckpointVersionError(
+                f"this checkpoint is format {fmt}; this version reads formats 1 and {CHECKPOINT_FORMAT}"
+            )
+        self.policies.decode(data.get("machines", {}))
         self.q = q_product_from_dict(data["q"])
         self.run = run_from_dict(data["run"])
         rewind_accounting(self.config, self.run.allocated_high)

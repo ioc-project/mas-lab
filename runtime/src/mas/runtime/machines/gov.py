@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""M_gov — governance Mealy δ (Governance.tla). HITL lives here only."""
+"""M_gov — governance Mealy δ. HITL lives here only."""
 
 from __future__ import annotations
 

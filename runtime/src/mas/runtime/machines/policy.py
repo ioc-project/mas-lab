@@ -1,0 +1,152 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+"""Policies and workflows as machines: tables that stand on a hook point and answer before the thing happens.
+
+A hook point is a place the kernel asks before it acts (``call.consider``: a model or tool call is about to leave;
+``result.consider``: a result is about to reach the model; ``hold.resolved``: a human answered). The kernel builds the
+*facts* of the event (``op``, ``tool``, ``args``, ``ok``, ``answer``; no text) and offers them to a :class:`PolicySet`.
+Each table in the set that has an input for the event, whose ``when`` holds for the facts, takes that input; what it
+says is its answer. The strictest answer wins (``allow`` < ``hold`` < ``block`` < ``end``), so adding a table can only
+make the agent safer: it never opens a door another table closed.
+
+A table is finite-state; it sees only the *symbol* of the input (``refund_big``), never the amount. The ``when`` of an
+input is the one place a value is read, by a small safe expression (names, ``.`` into the arguments, comparisons,
+``and`` / ``or`` / ``not``, ``in`` a tuple of constants), compiled once.
+
+This module imports nothing of the testkit.
+"""
+
+from __future__ import annotations
+
+import ast
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any
+
+from mas.runtime.machines.spec import Machine
+
+#: From the most permissive answer to the strictest; the answer of a set is the strictest one given.
+STRICTNESS = ("allow", "hold", "block", "end")
+_NONE = object()
+_CMP = {
+    ast.Eq: lambda a, b: a == b,
+    ast.NotEq: lambda a, b: a != b,
+    ast.Lt: lambda a, b: a < b,
+    ast.LtE: lambda a, b: a <= b,
+    ast.Gt: lambda a, b: a > b,
+    ast.GtE: lambda a, b: a >= b,
+    ast.In: lambda a, b: a in b,
+    ast.NotIn: lambda a, b: a not in b,
+}
+
+Facts = Mapping[str, Any]
+
+
+def compile_when(expr: str) -> Callable[[Facts], bool]:
+    """The predicate of a ``when`` expression over the facts of an event. A fact that is missing, or compared with
+    something it cannot be compared with, makes the input not match (never an error in the middle of a turn)."""
+    tree = ast.parse(expr.strip(), mode="eval").body
+    fn = _build(tree, expr)
+
+    def match(facts: Facts) -> bool:
+        try:
+            return bool(fn(facts))
+        except (TypeError, KeyError, AttributeError):
+            return False
+
+    return match
+
+
+def _build(node: ast.expr, src: str) -> Callable[[Facts], Any]:
+    if isinstance(node, ast.Constant):
+        value = node.value
+        return lambda f: value
+    if isinstance(node, ast.Tuple):
+        items = tuple(_build(e, src) for e in node.elts)
+        return lambda f: tuple(i(f) for i in items)
+    if isinstance(node, ast.Name):
+        name = node.id
+        return lambda f: f.get(name)
+    if isinstance(node, ast.Attribute):
+        base, attr = _build(node.value, src), node.attr
+
+        def read(f: Facts) -> Any:
+            holder = base(f)
+            return holder.get(attr) if isinstance(holder, Mapping) else None
+
+        return read
+    if isinstance(node, ast.BoolOp):
+        parts = [_build(v, src) for v in node.values]
+        if isinstance(node.op, ast.And):
+            return lambda f: all(p(f) for p in parts)
+        return lambda f: any(p(f) for p in parts)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        inner = _build(node.operand, src)
+        return lambda f: not inner(f)
+    if isinstance(node, ast.Compare):
+        operands = [_build(node.left, src), *(_build(c, src) for c in node.comparators)]
+        ops = [_CMP[type(o)] for o in node.ops if type(o) in _CMP]
+        if len(ops) != len(node.ops):
+            raise ValueError(f"{src!r}: a comparison this subset does not have")
+
+        def compare(f: Facts) -> bool:
+            left = operands[0](f)
+            for op, nxt in zip(ops, operands[1:], strict=True):
+                right = nxt(f)
+                if not op(left, right):
+                    return False
+                left = right
+            return True
+
+        return compare
+    raise ValueError(f"{src!r}: {type(node).__name__} is not allowed in a when")
+
+
+class PolicySet:
+    """The tables standing on the hooks of one agent, and the state of each. One set serves one kernel."""
+
+    def __init__(self, machines: Iterable[Machine] = ()) -> None:
+        self.tables: dict[str, Machine] = {}
+        self.states: dict[str, tuple] = {}
+        self._on: dict[str, list[tuple[Machine, list[tuple[str, Callable[[Facts], bool]]]]]] = {}
+        for m in machines:
+            self.add(m)
+
+    def add(self, machine: Machine) -> None:
+        if machine.name in self.tables:
+            raise ValueError(f"two policy tables are called {machine.name}")
+        picks: dict[str, list[tuple[str, Callable[[Facts], bool]]]] = {}
+        for i in machine.inputs:
+            if i.event and i.when:
+                picks.setdefault(i.event, []).append((i.name, compile_when(i.when)))
+        if not picks:
+            raise ValueError(f"{machine.name}: no input has an event and a when, so no hook can reach it")
+        self.tables[machine.name] = machine
+        self.states[machine.name] = machine.initial()
+        for event, inputs in picks.items():
+            self._on.setdefault(event, []).append((machine, inputs))
+
+    def offer(self, event: str, facts: Facts) -> str:
+        """Offer an event to every table that has an input for it. Returns the strictest answer given, or ``""`` when
+        no table spoke (the caller then applies no rule of this set)."""
+        best = -1
+        for machine, inputs in self._on.get(event, ()):
+            for name, match in inputs:
+                if match(facts):
+                    nxt, out, _ok = machine.run(self.states[machine.name], name)
+                    self.states[machine.name] = nxt
+                    rank = STRICTNESS.index(out) if out in STRICTNESS else -1
+                    best = max(best, rank)
+                    break  # the inputs of a table for one event exclude each other: the first that matches is it
+        return STRICTNESS[best] if best >= 0 else ""
+
+    def encode(self) -> dict[str, dict[str, Any]]:
+        return {n: self.tables[n].encode(s) for n, s in self.states.items()}
+
+    def decode(self, data: Mapping[str, Mapping[str, Any]]) -> None:
+        """Put back what :meth:`encode` gave. A table the checkpoint has no state for starts at its initial state; a
+        state for a table this set does not have is refused (it would be dropped silently)."""
+        extra = set(data) - set(self.tables)
+        if extra:
+            raise ValueError(f"the checkpoint has the state of {sorted(extra)}, which are not tables of this agent")
+        for name, table in self.tables.items():
+            self.states[name] = table.decode(data[name]) if name in data else table.initial()

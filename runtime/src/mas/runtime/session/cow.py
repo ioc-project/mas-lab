@@ -16,7 +16,7 @@ puts a new unfrozen object instead of appending into the frozen one.
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from mas.runtime.kernel.state import QProduct, RunLedger
@@ -59,6 +59,7 @@ class CowKernel:
     q: QProduct
     run: RunLedger
     pattern_plugin_id: str | None = None
+    machines: Any = field(default_factory=dict)  # the state of each policy table (``PolicySet.encode``)
 
     @property
     def version(self) -> int:
@@ -71,7 +72,13 @@ class CowKernel:
             "q": q_product_to_dict(self.q),
             "run": run_to_dict(self.run),
             "pattern_plugin_id": self.pattern_plugin_id,
+            "machines": dict(self.machines),
         }
+
+
+def _machines_of(kernel: Any) -> dict[str, Any]:
+    policies = getattr(kernel, "policies", None)
+    return policies.encode() if policies is not None else {}
 
 
 def capture_kernel(kernel: Any) -> CowKernel:
@@ -90,6 +97,7 @@ def capture_kernel(kernel: Any) -> CowKernel:
         q=q,
         run=run,
         pattern_plugin_id=getattr(getattr(kernel, "config", None), "pattern_plugin_id", None),
+        machines=_machines_of(kernel),
     )
 
 
@@ -101,6 +109,7 @@ def freeze_kernel(kernel: Any) -> CowKernel:
         q=kernel.q,
         run=kernel.run,
         pattern_plugin_id=getattr(getattr(kernel, "config", None), "pattern_plugin_id", None),
+        machines=_machines_of(kernel),
     )
 
 
@@ -109,5 +118,7 @@ def restore_kernel(kernel: Any, captured: CowKernel | dict[str, Any]) -> None:
     if isinstance(captured, CowKernel):
         kernel.q = writable(captured.q)
         kernel.run = writable(captured.run)
+        if getattr(kernel, "policies", None) is not None:
+            kernel.policies.decode(captured.machines)
         return
     kernel.restore(captured)

@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Design-pattern context injection — TLA: ContextMachine.tla / M_ctx."""
+"""Design-pattern context injection (the context machine, M_ctx)."""
 
 from __future__ import annotations
 

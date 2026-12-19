@@ -231,7 +231,7 @@ class LiveLlmEngine(Lifecycle):
     _tool_destinations: dict[str, Any] = field(default_factory=dict, init=False, repr=False)
 
     def set_scheduled_tool(self, name: str, arguments: dict[str, Any] | None = None) -> None:
-        """Kernel-scheduled tool (e.g. plan-execute) — TLA: ToolMachine.tla."""
+        """Kernel-scheduled tool (e.g. plan-execute)."""
         self._pending_tool = name
         self._pending_tool_args = dict(arguments or {})
 

@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Single-pass design-pattern plugin — TLA: SinglePassPattern.tla (NOT workflow topology)."""
+"""Single-pass design-pattern plugin (not a workflow topology)."""
 
 from __future__ import annotations
 

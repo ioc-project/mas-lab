@@ -99,8 +99,25 @@ def turn_cost(turns: int = 2_000) -> dict[str, float]:
     }
 
 
+def kernel_turn_cost(turns: int = 300) -> dict[str, float]:
+    """Microseconds for one whole react turn through the kernel with no model: the user's message, the context, and the
+    model's answer (three events, a kernel built for each turn). This is the number a change of the kernel must not
+    raise by more than a few microseconds; a real model call is milliseconds."""
+    from mas.runtime.kernel.orchestrator import RuntimeKernel
+    from mas.runtime.schema.ingress import CtxAssemblyComplete, EngineIoReturn, UserInputReceived
+
+    def turn() -> None:
+        kernel = RuntimeKernel()
+        kernel.transition(UserInputReceived(user_turn_id="t1", text="hi"))
+        kernel.transition(CtxAssemblyComplete())
+        cid = kernel.q.outbound_waits[0].correlation_id
+        kernel.transition(EngineIoReturn(correlation_id=cid, response_kind="MODEL_TEXT", next_step="STOP", text="ok"))
+
+    return {"react_turn_fake_model": _best(turn, turns)}
+
+
 def report() -> dict[str, dict[str, float]]:
-    return {"step_us": step_cost(), "turn_us": turn_cost()}
+    return {"step_us": step_cost(), "turn_us": turn_cost(), "kernel_us": kernel_turn_cost()}
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Governed egress dispatch — mirrors TLA EgressAction / GovernanceEgress* actions."""
+"""Governed egress dispatch."""
 
 from __future__ import annotations
 

@@ -183,7 +183,7 @@ def _no_hidden_state(s: ReceiveApiSubject) -> None:
 
 
 MARK = "msg-{:03d}-end"
-SETTLE_S = 2.0
+SETTLE_S = 10.0  # an upper bound: wait_quiet returns as soon as the inbox is quiet, so only a loaded machine waits long
 
 
 @dataclass

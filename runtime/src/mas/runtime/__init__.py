@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""MAS Runtime V2 — library package (aligned to TLA MASRuntimeV2Full)."""
+"""MAS Runtime V2 — library package."""
 
 from typing import TYPE_CHECKING
 

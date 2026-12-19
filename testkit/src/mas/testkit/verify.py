@@ -501,8 +501,11 @@ def shipped_machine_problems(agent: dict) -> list[str]:
         if path is None:
             continue
         try:
+            from mas.runtime.machines.effects import problems as effect_problems
+
             machine = load_file(path)
             out += [f"{plugin['kind']} {plugin['name'] or ref}: {p}" for p in check_properties(machine)]
+            out += [f"{plugin['kind']} {plugin['name'] or ref}: {p}" for p in effect_problems(machine)]
         except ValueError as exc:
             out.append(f"{plugin['kind']} {plugin['name'] or ref}: {exc}")
     return out

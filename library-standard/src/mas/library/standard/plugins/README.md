@@ -14,7 +14,6 @@ Each card below describes one plugin: its identity, what it implements and which
 | **Alias** | `react` |
 | **Kind** | design_pattern \| memory \| workflow \| tool \| governance \| observability |
 | **Implementation** | Native Mealy plugin in `mas.runtime` |
-| **TLA** | `ReactPattern.tla` |
 | **Wraps** | None (not LangChain) |
 | **Manifest keys** | `spec.design_pattern.type`, `--pattern` |
 | **Used by** | Tutorial 01 default, design-space lab |
@@ -23,20 +22,20 @@ Each card below describes one plugin: its identity, what it implements and which
 
 ## Design patterns (`mas.runtime.machines.design_pattern`)
 
-| ID | Alias | TLA | Implementation |
-|----|-------|-----|----------------|
-| `react@v1` | react | ReactPattern.tla | Native — reference Mealy δ |
-| `cot@v1` | cot | CoTPattern.tla | Extends react, extra LLM pass |
-| `introspection@v1` | reflection | CoTPattern.tla | min 2 passes (critique) |
-| `plan_execute@v1` | plan_execute | DesignPatternScheduler.tla | JSON plan → kernel tool schedule |
-| `tree_of_thoughts@v1` | tot | DesignPatternScheduler.tla | Multi-pass thought scoring |
-| `single_pass@v1` | linear | — | One LLM call, no tool loop |
+| ID | Alias | Implementation |
+|----|-------|----------------|
+| `react@v1` | react | Native — reference Mealy δ |
+| `cot@v1` | cot | Extends react, extra LLM pass |
+| `introspection@v1` | reflection | min 2 passes (critique) |
+| `plan_execute@v1` | plan_execute | JSON plan → kernel tool schedule |
+| `tree_of_thoughts@v1` | tot | Multi-pass thought scoring |
+| `single_pass@v1` | linear | One LLM call, no tool loop |
 
 ## Memory
 
-| ID | Alias | TLA | Implementation |
-|----|-------|-----|----------------|
-| `memory-semantic@v1` | memory | MemoryMachine.tla | SQLite FTS5 (`boundary/memory/semantic.py`) |
+| ID | Alias | Implementation |
+|----|-------|----------------|
+| `memory-semantic@v1` | memory | SQLite FTS5 (`boundary/memory/semantic.py`) |
 | memory seeds | — | — | YAML overlay + `MemorySeedLoader` |
 
 ## Workflow (`mas.ctl.orchestration`)

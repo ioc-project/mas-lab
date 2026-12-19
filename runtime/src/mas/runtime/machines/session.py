@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""M_session — session checkpoint Mealy δ (SessionMachine.tla)."""
+"""M_session — session checkpoint Mealy δ."""
 
 from __future__ import annotations
 

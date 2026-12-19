@@ -1,9 +1,10 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""M_ctrl — lifecycle transitions aligned to TLA PauseAgent / ResumeAgent / AbortAgent."""
+"""M_ctrl — lifecycle transitions: pause, resume, abort."""
 
 from __future__ import annotations
 
+from mas.runtime.kernel.state import LifecycleState, QProduct
 from mas.runtime.schema.egress import EgressSymbol, NoOp
 from mas.runtime.schema.ingress import (
     IngressSymbol,
@@ -11,7 +12,6 @@ from mas.runtime.schema.ingress import (
     LifecyclePause,
     LifecycleResume,
 )
-from mas.runtime.kernel.state import LifecycleState, QProduct
 
 
 def step_lifecycle(q: QProduct, event: IngressSymbol) -> list[EgressSymbol]:

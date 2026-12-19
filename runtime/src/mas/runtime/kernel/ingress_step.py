@@ -85,6 +85,17 @@ def commit_engine_io_return(
         row.tool_name, row.tool_arguments = called[0], dict(called[1])
     row.call_id = q.call_slots.get(event.correlation_id, "")
     row.placeholder = refused
+    if config.policies is not None and row.tool_name and event.response_kind in {"TOOL_RESULT", "ERROR"}:
+        # hook result.consider: the tables learn what came back (a workflow moves on); no value is offered
+        config.policies.offer(
+            "result.consider",
+            {
+                "op": "TOOL_RESULT",
+                "tool": row.tool_name,
+                "args": row.tool_arguments,
+                "ok": event.response_kind == "TOOL_RESULT",
+            },
+        )
     run_append(row)
     if event.offered_tools is not None:
         q.offered_tools = tuple(event.offered_tools)

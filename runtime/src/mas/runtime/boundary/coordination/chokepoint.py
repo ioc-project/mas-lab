@@ -26,7 +26,7 @@ class ChokepointKind(str, Enum):
 
 @dataclass
 class ChokepointCoordinator:
-    """Mirrors TLA M_coord + gov/obs local machines at product boundary."""
+    """The coordination machine (M_coord), with the governance and observability machines, at the product boundary."""
 
     gov_state: GovState = GovState.IDLE
     obs_state: ObsState = ObsState.IDLE
