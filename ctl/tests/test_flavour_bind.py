@@ -1607,6 +1607,10 @@ def test_an_agent_keyed_row_is_checked(row: dict, entries: dict, message: str) -
     with pytest.raises(BindError, match=message):
         _check_agent_keyed_row("outage", row, entries)
     _check_agent_keyed_row("outage", {"protocol": "a2a", "url": "http://127.0.0.1:1"}, {})
+    # a harness binding links nothing, so it may sit beside the row; every other entry may not
+    _check_agent_keyed_row(
+        "outage", {"protocol": "a2a", "url": "http://127.0.0.1:1"}, {"outage": {"harness_only": True}}
+    )
 
 
 def test_an_agent_on_a_chain_is_checked_for_its_id_and_its_usage() -> None:

@@ -96,6 +96,7 @@ def bound_chains(flavour_spec: dict[str, Any] | None) -> tuple[list[str], list[s
             "input": [name.strip() for name in entry["input"]] if "input" in entry else None,
             "usage": _usage(entry["usage"]) if "usage" in entry else None,
             "params": {str(row): dict(values) for row, values in (entry.get("params") or {}).items()},
+            "harness_only": set(entry) == {"harness"},  # nothing to link: it may sit beside an agent-keyed row
         }
     return default, default_usage, entries
 
@@ -398,7 +399,7 @@ def _check_agent_keyed_row(agent_id: str, row: dict[str, Any], entries: dict[str
     """Refuse an agent-keyed Application row (the released ``--connect`` / ``--listen`` path) that cannot be used."""
     if not str(row.get("url") or "").strip() and not _serves_without_address(row):
         raise BindError(f"Application {agent_id!r}: an agent-keyed row needs url, where the agent is reached")
-    if agent_id in entries:
+    if agent_id in entries and not entries[agent_id].get("harness_only"):
         raise BindError(
             f"Application {agent_id!r} is an agent-keyed row, so bind.agents.{agent_id} cannot also link it; "
             "drop one of the two"
@@ -570,8 +571,21 @@ def bind_flavour(
         own = _sandbox_row(raw_entry.get("sandbox"), sandboxes, f"bind.agents.{agent_id}.sandbox")
         if own or default_sandbox:
             agent_sandbox[agent_id] = own or default_sandbox
+    endpoints = dict(resolved.applications or {})
+    agent_harness: dict[str, str] = {}
+    for agent_id in known:
+        raw_entry = bind_agents.get(agent_id) if isinstance(bind_agents.get(agent_id), dict) else {}
+        if raw_entry.get("harness") is not None:
+            name = str(raw_entry["harness"]).strip()
+            if name not in endpoints:
+                raise BindError(
+                    f"Flavour bind.agents.{agent_id}.harness names {name!r}, which is no Application endpoint "
+                    "(a managed service comes in a later stage)"
+                )
+            agent_harness[agent_id] = name
     updates: dict[str, Any] = {
         "agent_sandbox": agent_sandbox,
+        "agent_harness": agent_harness,
         "applications": rows,
         "active_hooks": selected_hooks(resolved, bind_map),
         "agent_chains": agent_chains,

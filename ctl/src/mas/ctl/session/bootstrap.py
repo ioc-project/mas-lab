@@ -164,8 +164,18 @@ def instantiate_runtime(
     kernel, context and engine, and starts without the checkpoint this one
     restored. An injected ``options.engine`` cannot be rebuilt, so no factory.
     """
+    from mas.ctl.harness.attach import bound_name
     from mas.ctl.run_imports import import_for_spec
 
+    if options.agent_manifest and options.resolved_infra is not None:
+        from mas.ctl.session.manifest_config import agent_id_from_manifest
+
+        agent_id = agent_id_from_manifest(options.agent_manifest)
+        if bound_name(agent_id, options.resolved_infra) is not None:
+            raise ValueError(
+                f"Agent {agent_id!r} is bound to a harness (bind.agents.{agent_id}.harness), "
+                "which only `mas-ctl serve` hosts; this entry point builds a kernel agent"
+            )
     # Everything this agent names is imported here, on the starting thread, before the kernel's threads start.
     import_for_spec(options.agent_manifest, options.parent_spec, options.resolved_infra, options.flavour_spec)
     rebuild = _conversation_options(options)

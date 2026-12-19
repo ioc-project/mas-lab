@@ -477,8 +477,7 @@ spec:
   agency:
     agents:
       - id: weather-oracle
-        # The agency only names weather-oracle; infra matches by that name.
-        # ref is omitted because this is an external dependency.
+        endpoint: weather-oracle   # the Application row that hosts it; no Agent spec here
 ```
 
 `usage: listen` on an in-process `run-mas` agent binds that URL for interrogation.

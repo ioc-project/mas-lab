@@ -190,6 +190,13 @@ properties:
                   description: This agent's ``Sandbox`` infra row, instead of bind.sandbox.
                   type: string
                   minLength: 1
+                harness:
+                  description: >
+                    The name of the ``Application`` endpoint (``usage: connect``, ``protocol: a2a``) the agent's
+                    agent is run by, instead of its own loop. The harness is attached: it already runs. A task that reaches the
+                    agent goes to it through the ``a2a-harness`` loop.
+                  type: string
+                  minLength: 1
                 tools:
                   description: >
                     This agent's tool stack, instead of bind.tools.

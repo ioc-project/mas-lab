@@ -89,7 +89,13 @@ LAZY_COMMANDS: dict[str, tuple[str, str, str]] = {
     "serve": (
         "serve",
         "serve_agent_cmd",
-        "Serve an agent through the agent_expose plugin selected by its infra endpoint.",
+        (
+            "Serve an agent through the agent_expose plugin selected by its infra endpoint.\n"
+            "\n"
+            "AGENT is an Agent manifest. A name that is no file is a member of a MAS that has no Agent spec\n"
+            "(an agency entry with ``endpoint``): it is served only if the Flavour binds a harness to it\n"
+            "(``bind.agents.<name>.harness``)."
+        ),
     ),
     "plugin": (
         "plugin",

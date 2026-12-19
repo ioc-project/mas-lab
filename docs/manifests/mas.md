@@ -169,8 +169,19 @@ _Used by:_ `spec.agency`
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `id` | `string` | **yes** | Logical agent id used by workflow nodes and delegation targets. |
-| `ref` | `string` | no | Path to an Agent manifest relative to the MAS manifest. Omit for an external agent resolved through an infra Application endpoint. |
+| `ref` | `string` | one of `ref`, `endpoint` or an inline Agent | Path to an Agent manifest relative to the MAS manifest: we host the logic. |
+| `endpoint` | `string` | one of `ref`, `endpoint` or an inline Agent | Name of an infra `Application` row: someone else hosts the member, and the row says how to call it. |
 | `count` | `integer` | no | Number of agents this entry stands for, 1 or more. Omit for one agent. See [Groups of agents with `count`](#groups-of-agents-with-count). |
+
+A list holds **members**, named participants that can be called at an address. An entry is exactly one of three things:
+
+| The entry | Who hosts the member | Run by |
+|-----------|----------------------|--------|
+| `ref` | we host the logic: an Agent spec | MAS Lab, natively |
+| `endpoint` | someone else hosts it, at the infra Application row named | the agent already running there, called as it is. With `bind.agents.<id>.harness` in the Flavour, MAS Lab serves a front in front of it. See [Harness](../references/harness.md) |
+| an inline Agent | we host the logic, written in the MAS | MAS Lab, natively |
+
+An entry with none of the three is a schema error. An `endpoint` that names no Application row is refused by `mas-ctl validate` and `mas-ctl compile`; `compile` prints one `member` line per entry. A row with the same name as the member is not used unless `endpoint:` names it.
 
 #### Short-form entry (`spec.agents[]`)
 
@@ -249,7 +260,7 @@ spec:
 A member is an agency agent or a count group. Groups do not nest, a group id may not be an agent id or a count group id, and an unknown member is an error. Overlay `$op.remove` takes a group id (it removes the members and the group) or a member (it leaves its groups; an emptied group goes). A member can be in several groups. Patches and Control entries that reach a member through two groups are applied in key order, and a Flavour `bind.agents` that sets one member differently through two groups is an error; name the agent to decide. A group is used like a count group: in `delegates_to`, workflow nodes, overlay patches, Control `agents:` and Flavour `bind.agents`. The expanded manifest lists every group, count groups included, under `spec.agency.groups`.
 - Each copy's Agent manifest is named after its id (`metadata.name: worker-2`).
 - A generated id that equals another agent's id is an error. For example, `worker-2` written by hand next to `worker` with `count: 3`.
-- `count` needs a `ref` or an inline definition. An external agent with no `ref` cannot have a count.
+- `count` needs a `ref` or an inline definition. A member with `endpoint` cannot have a count.
 - `count` is not valid on the short-form `spec.agents`.
 - An inline Agent entry is named by `metadata.name`; any other entry by `id`, then `name`. The copies of an inline entry are named `<name>-<index>`.
 

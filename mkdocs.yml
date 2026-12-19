@@ -243,6 +243,7 @@ nav:
           - Verify a spec: references/verify.md
           - Lifecycle hooks: references/lifecycle-hooks.md
           - Agent directory: references/agent-directory.md
+          - Harness: references/harness.md
           - LLM cache: references/llm-cache.md
           - Contracts: references/contracts.md
           - Snapshots vs checkpoints: references/snapshots.md
