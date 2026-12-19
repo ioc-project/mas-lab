@@ -260,13 +260,12 @@ def test_slim_request_frame_carries_the_message_id_the_layer_fixed() -> None:
 
     sent: list[dict[str, Any]] = []
 
-    class _Session:
-        def publish_async(self, raw: bytes, *_: Any) -> Any:
+    class _Stream:
+        async def asend(self, raw: bytes) -> None:
             sent.append(json.loads(raw))
-            return None
 
-        def get_message_async(self, **_: Any) -> Any:
-            return None
+        async def areceive(self, _timeout: float) -> Any:
+            return SimpleNamespace(payload=b'{"kind":"reply","task":"ok"}', source="")
 
     class _Link(SlimAgentComm):
         def __init__(self) -> None:  # noqa: PLW0231
@@ -278,13 +277,7 @@ def test_slim_request_frame_carries_the_message_id_the_layer_fixed() -> None:
             return None
 
         async def _p2p_session(self, _target: str) -> Any:
-            return _Session()
-
-        async def _wait_handle(self, value: Any) -> Any:
-            return value
-
-        async def _call(self, _value: Any) -> Any:
-            return SimpleNamespace(payload=b'{"kind":"reply","task":"ok"}', context=SimpleNamespace(source_name=""))
+            return _Stream()
 
         def _count_sent(self) -> None:
             return None

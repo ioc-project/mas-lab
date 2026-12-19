@@ -251,7 +251,7 @@ async def test_anycast_is_sticky() -> None:
     first = await a.asend("acme/lab/mas", "ping")
     assert first == "ack:ping"
     await a.asend("acme/lab/mas", "again")
-    session = a._p2p["acme/lab/mas"]
+    session = a._p2p["acme/lab/mas"].session
     assert session.bound_instance
     assert a._sticky.get("acme/lab/mas")
 
@@ -260,11 +260,11 @@ async def test_anycast_seed_picks_a_stable_instance() -> None:
     FakeWorld.reset(seed=0)
     first = [_link("a"), _link("b"), _link("c")]
     await first[0].asend("acme/lab/mas", "ping")
-    bound_zero = first[0]._p2p["acme/lab/mas"].bound_instance
+    bound_zero = first[0]._p2p["acme/lab/mas"].session.bound_instance
     FakeWorld.reset(seed=1)
     second = [_link("a"), _link("b"), _link("c")]
     await second[0].asend("acme/lab/mas", "ping")
-    bound_one = second[0]._p2p["acme/lab/mas"].bound_instance
+    bound_one = second[0]._p2p["acme/lab/mas"].session.bound_instance
     assert bound_zero
     assert bound_one
 
@@ -457,7 +457,7 @@ async def test_send_passes_timedelta_timeout() -> None:
     FakeWorld.reset()
     a, b, _c = _triple()
     await a.asend("b", "ping")
-    session = next(iter(a._p2p.values()))
+    session = next(iter(a._p2p.values())).session
     assert isinstance(session.last_timeout, datetime.timedelta)
 
 
@@ -465,8 +465,9 @@ async def test_stop_closes_shared_p2p_session_once() -> None:
     FakeWorld.reset()
     a, b, _c = _triple()
     await a.asend("b", "ping")
-    session = next(iter(a._p2p.values()))
-    a._p2p["alias"] = session
+    stream = next(iter(a._p2p.values()))
+    session = stream.session
+    a._p2p["alias"] = stream
     a._groups["also"] = session
     n = {"n": 0}
     orig = a._app.delete_session_async
@@ -553,7 +554,7 @@ async def test_stop_closes_sessions() -> None:
     a, b, _c = _triple()
     await a.asend("b", "ping")
     a.create_channel("room", members=["a", "b"], options={})
-    p2p = next(iter(a._p2p.values()))
+    p2p = next(iter(a._p2p.values())).session
     group = a._groups["room"]
     a.stop()
     assert p2p.closed is True

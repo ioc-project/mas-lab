@@ -34,7 +34,7 @@ from mas.runtime.boundary.agentcomm.protocol import (
     current_session,
 )
 
-from library_ioa.plugins.slim.actor import SlimBindingError, binding_failure, raise_clean
+from library_ioa.plugins.slim.actor import binding_failure, raise_clean
 from library_ioa.plugins.slim.endpoint import assert_endpoint_allowed
 from library_ioa.plugins.slim.inbound import (
     ENVELOPE_SLACK,
@@ -48,6 +48,7 @@ from library_ioa.plugins.slim.names import instance_uuid as slim_instance_uuid
 from library_ioa.plugins.slim.names import local_id as slim_local_id
 from library_ioa.plugins.slim.names import slim_app_triple
 from library_ioa.plugins.slim.service import SlimService
+from library_ioa.plugins.slim.substrate import FrameTooLarge, SlimPeer, SlimStream
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +98,24 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         return SlimService.from_params(params)
 
     @classmethod
+    def wrap(
+        cls,
+        inner: Any,
+        params: Mapping[str, Any] | None = None,
+        *,
+        call_kinds: tuple[str, ...] | None = None,
+    ) -> Any:
+        """The transport under a tool protocol layer (``for: [tool]``): ``peer`` is the server's ``slim://`` url and
+        the other params are this layer's. A send chain is built by the stack, not here."""
+        if "tool" not in {str(kind) for kind in (call_kinds or ())}:
+            raise AgentCommError("the slim layer is built by a stack for send; wrap is for tool calls")
+        del inner
+        from library_ioa.plugins.slim.call import SlimCallTransport
+
+        rest = dict(params or {})
+        return SlimCallTransport.from_params(rest, peer=str(rest.pop("peer", "")), row_id=str(rest.pop("row_id", "")))
+
+    @classmethod
     def agent_name(cls, params: Mapping[str, Any], agent_id: str) -> str:
         """An agent's name on the node: ``<identity>/<agent_id>``."""
         return instance_name(str(params.get("identity") or ""), agent_id)
@@ -143,11 +162,12 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         self._instance_id = ""
         self._run_turn = run_turn
         self._sticky: dict[str, str] = {}
+        self._peer = SlimPeer(service, name=self.name, max_message_size=self.max_message_size + ENVELOPE_SLACK)
         self._app: Any = None
         self._service: Any = None
         self._conn_id: Any = None
         self._sb: Any = None
-        self._p2p: dict[str, Any] = {}
+        self._p2p: dict[str, SlimStream] = {}
         self._groups: dict[str, Any] = {}
         self._channel_members: dict[str, set[str]] = {}
         # Sessions this link closed, by id. The session is kept so its id cannot be given to a later session.
@@ -276,41 +296,32 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         sb = actor.bindings
         if sb is None:
             raise AgentCommError("slim link is not connected")
-        service, conn_id = await actor.open_connection(self.name)
+        parts = [p for p in self.name.split("/") if p]
+        # A frame's source_name is the app name without the instance, so each agent needs its own app name for
+        # replies to route back to it. Anycast targets the bare three-part service, so the peer subscribes to it too.
+        await self._peer.astart(also=[(parts[0], parts[1], parts[2])], admit=admission_of(self._above))
         try:
-            await self._aattach(service, conn_id, sb)
+            await self._aattach()
         except BaseException:
             # A start that fails half way must not leave its connection to the node open; a retry opens a new one.
             self._app = None
-            actor.close_connection(service, conn_id)
+            await self._peer.astop()
             raise
 
-    async def _aattach(self, service: Any, conn_id: Any, sb: Any) -> None:
-        actor = self._actor
-        self._sb = sb
-        parts = [p for p in self.name.split("/") if p]
-        # A frame's source_name is the app name without the instance, so each
-        # agent needs its own app name for replies to route back to it.
-        org, ns, third = slim_app_triple(self.name)
-        app = await self._call(
-            self._slim_service.create_app(sb, service, sb.Name(org, ns, third), admission_of(self._above))
-        )
-        self._instance_id = str(app.id())
+    async def _aattach(self) -> None:
+        peer, actor = self._peer, self._actor
+        self._sb = peer.bindings
+        self._instance_id = peer.instance_id
+        _org, _ns, third = slim_app_triple(self.name)
         actor.register_instance(self.local_agent_id, self._instance_id)
         actor.register_instance(self.agent_id, self._instance_id)
         actor.register_source(third, self.local_agent_id)
         actor.register_source(self.agent_id, self.local_agent_id)
-        await self._call(app.subscribe_async(sb.Name.new_with_id(org, ns, third, id=self._instance_id), conn_id))
-        # Anycast targets the bare three-part service, so subscribe to it too.
-        shared = sb.Name.new_with_id(parts[0], parts[1], parts[2], id=self._instance_id)
-        await self._call(app.subscribe_async(shared, conn_id))
         from library_ioa.plugins.slim.hooks import emit_session
 
         emit_session(side="client", key=f"session:{self.name}", agent_id=self.local_agent_id)
-        await asyncio.sleep(actor.SUBSCRIBE_SETTLE_S)
-        self._service = service
-        self._conn_id = conn_id
-        self._app = app
+        self._app, self._conn_id = peer.app, peer.conn_id
+        self._service = peer.node
         for callback in list(self._app_listeners):
             result = callback()
             if asyncio.iscoroutine(result):
@@ -325,12 +336,13 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
 
     async def _adrop_link(self) -> None:
         """Close this link's app, sessions and node connection. The actor stays up so a reconnect can open a new one."""
-        sessions = _unique_sessions(list(self._groups.values()) + list(self._p2p.values()))
+        streams = _unique_sessions(list(self._p2p.values()))
+        owned = {id(stream.session) for stream in streams}
+        sessions = [s for s in _unique_sessions(list(self._groups.values())) if id(s) not in owned]
         self._groups.clear()
         self._p2p.clear()
         self._channel_members.clear()
         app = self._app
-        service, conn_id = self._service, self._conn_id
         self._app = None
         self._service = None
         self._conn_id = None
@@ -342,10 +354,11 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         if readers:
             await asyncio.gather(*readers, return_exceptions=True)
         if app is not None:
+            for stream in streams:
+                await stream.aclose()
             for session in sessions:
                 await self._aclose_session(app, session)
-        if service is not None:
-            self._actor.close_connection(service, conn_id)
+        await self._peer.astop()
 
     async def _areconnect(self) -> None:
         """Drop the current connection and open a new one. Senders wait here until the new app is up."""
@@ -435,19 +448,17 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
             if announce:
                 emit_sent(source=self.local_agent_id, target=target_agent_id, key=key)
             async with self._target_locks.setdefault(target_agent_id, asyncio.Lock()):
-                session = await self._p2p_session(target_agent_id)
+                stream = await self._p2p_session(target_agent_id)
                 try:
-                    await self._wait_handle(session.publish_async(raw, None, None))
+                    await stream.asend(raw)
                     self._count_sent()
-                    reply = await self._call(
-                        session.get_message_async(timeout=datetime.timedelta(seconds=self.reply_timeout_s))
-                    )
-                except BaseException:
+                    reply = await stream.areceive(self.reply_timeout_s)
+                except BaseException as exc:
                     # No reply was read (or none was sent): a late one would answer the next request.
-                    await self._drop_p2p_session(session)
+                    await self._drop_p2p_session(stream)
+                    if isinstance(exc, FrameTooLarge):
+                        raise AgentCommError(HANDLER_ERROR) from None
                     raise
-            if len(reply.payload) > self.max_message_size + ENVELOPE_SLACK:
-                raise AgentCommError(HANDLER_ERROR)
             try:
                 incoming = json.loads(reply.payload.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
@@ -455,7 +466,7 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
             if not isinstance(incoming, dict) or str(incoming.get("kind") or "") == "error":
                 text = str(incoming.get("error") or "") if isinstance(incoming, dict) else ""
                 raise AgentCommError(text if text in {HANDLER_ERROR, NOT_SERVED} else HANDLER_ERROR)
-            source = str(reply.context.source_name or "")
+            source = reply.source
             parts = tuple(p for p in target_agent_id.split("/") if p)
             if len(parts) == 3 and source:
                 self._sticky[target_agent_id] = source
@@ -473,13 +484,12 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
                 )
             raise
 
-    async def _drop_p2p_session(self, session: Any) -> None:
-        """Forget a point-to-point session and close it, so the next request opens a fresh one."""
-        self._closed[id(session)] = session
-        for key in [key for key, cached in self._p2p.items() if cached is session]:
+    async def _drop_p2p_session(self, stream: SlimStream) -> None:
+        """Forget a point-to-point stream and close it, so the next request opens a fresh one."""
+        for key in [key for key, cached in self._p2p.items() if cached is stream]:
             del self._p2p[key]
         if self._app is not None:
-            await asyncio.shield(self._aclose_session(self._app, session))
+            await asyncio.shield(stream.aclose())
 
     def create_channel(self, name: str, members: list[str], options: dict[str, Any] | None = None) -> str:
         self._run(self._acreate_channel(name, members, options))
@@ -653,33 +663,17 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
             return self._sb.Name.new_with_id(org, ns, app, id=instance)
         return self._sb.Name(org, ns, app)
 
-    async def _p2p_session(self, target: str) -> Any:
+    async def _p2p_session(self, target: str) -> SlimStream:
         key = self._sticky.get(target) or target
         cached = self._p2p.get(key) or self._p2p.get(target)
-        if cached is not None and id(cached) not in self._closed:
+        if cached is not None and not cached.closed:
             return cached
         dest_name = key if key.count("/") >= 2 else self._full(key)
         dest = self._pyname(dest_name if dest_name.count("/") >= 2 else self._full(dest_name))
-        await self._call(self._app.set_route_async(dest, self._conn_id))
-        await asyncio.sleep(self._actor.ROUTE_SETTLE_S)
-        cfg = self._sb.SessionConfig(
-            session_type=self._sb.SessionType.POINT_TO_POINT,
-            max_retries=5,
-            interval=datetime.timedelta(seconds=1),
-            metadata={},
-            mls_settings=None,
-        )
-        try:
-            ctx = await self._call(self._app.create_session_async(cfg, dest))
-            await self._call(ctx.completion.wait_async())
-        except AgentCommError as exc:
-            if isinstance(exc, SlimBindingError) and exc.kind == "retries_exhausted":
-                raise AgentCommError(f"no peer answers to {target!r}") from exc
-            raise
-        session = ctx.session
-        self._p2p[target] = session
-        self._p2p[key] = session
-        return session
+        stream = await self._peer.aopen(dest, label=target)
+        self._p2p[target] = stream
+        self._p2p[key] = stream
+        return stream
 
     async def _aclose_session(self, app: Any, session: Any) -> None:
         self._closed[id(session)] = session

@@ -172,11 +172,12 @@ where: {run.entry_agent: chair}                     # on run.* events: runs whos
 | `log` | `library-standard` | no | all six | `level`: `debug`, `info` (default), `warning`, `error` |
 | `command` | `library-standard` | yes | all six | `argv` (required, a list), `cwd`, `env`, `token` + `token_var`, `timeout_s` |
 | `identity-service-badge` | `library-ioa` | yes | `agent.opened` | `prefix`, `python` (see its plugin card) |
+| `slim-channels` | `library-ioa` | yes | `agent.opened`, `agent.closed`, `run.started`, `run.ended` | `server`, `owner_key`, `audience` (required), `channel`, `participants`, `slimctl`, `config` (see [its plugin card](https://github.com/ioc-project/mas-lab/blob/main/library-ioa/src/library_ioa/plugins/slim/slim.md#groups-on-the-channel-manager-the-slim-channels-hook)) |
 
 `log` writes one line per event. `command` runs a program with no shell; these placeholders in `argv` are replaced with
 the value of the event (empty on a `run.*` event, and for an agent attribute the agent does not have): `{event}`,
 `{agent_id}`, `{address}`, `{did}`, `{a2a_url}`, and `{name}`, which is the MAS name. A non-zero exit fails the hook. `token` is revealed into the variable named by `token_var`; nothing is put
-on the command line. For `identity-service-badge`, read its plugin card.
+on the command line. For `identity-service-badge` and `slim-channels`, read their plugin cards.
 
 ## 7. Writing a hook: the contract
 

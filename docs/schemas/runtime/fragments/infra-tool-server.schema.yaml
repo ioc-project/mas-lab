@@ -43,11 +43,27 @@ properties:
         x-replaced-by: "connect, listen, or [connect, listen]"
   transport:
     type: string
-    description: "stdio | streamable-http | sse | http"
+    description: "stdio | streamable-http | sse | http | slim (implied by a slim:// url)"
     default: streamable-http
   url:
     type: string
-    description: HTTP/SSE endpoint (e.g. http://127.0.0.1:9001/mcp).
+    description: >
+      HTTP/SSE endpoint (e.g. http://127.0.0.1:9001/mcp), or the SLIM name of the
+      server as slim://<org>/<ns>/<name> (needs the slim block).
+  slim:
+    type: object
+    description: >
+      For a slim:// url: how this client joins the SLIM node. The params of the slim
+      layer: url (the node), identity (org/ns/service of this client), secret (a
+      SecretRef, at least 32 bytes), and the optional dev, timeout_s,
+      reply_timeout_s, max_message_size.
+    required: [url, identity, secret]
+    additionalProperties: true
+    properties:
+      url: {type: string}
+      identity: {type: string}
+      secret:
+        $ref: "./secret-ref.schema.yaml"
   host:
     type: string
     description: Listener host for a deployed MCP server; defaults to 127.0.0.1.
