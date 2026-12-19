@@ -61,6 +61,7 @@ class Coupling:
     no_input: Mapping[str, str] = field(default_factory=dict)
     vetoes: tuple[tuple[Port, Port], ...] = ()  # (from machine.offer, to machine.input): an offered transition's veto
     feedback: frozenset[tuple[Port, Port]] = frozenset()  # the links and vetoes that close a loop (left out of needs)
+    pools: frozenset[tuple[Port, Port]] = frozenset()  # the links that draw on a counter their owner conserves
     base: Path | None = None  # where the coupling file is: a machine named ``x.yaml`` is read from there
     # Machines a plugin brings (not in the library of MAS Lab): by name, already read and checked.
     extra: Mapping[str, Machine] = field(default_factory=dict, compare=False)
@@ -93,10 +94,21 @@ class Coupling:
                 bad.append(f"link {src}.{out} -> {dst}.{inp}: {dst} has no input {inp!r}")
         linked = {(dst, inp) for _, (dst, inp) in (*self.links, *self.vetoes)}
         for (src, offer), (dst, inp) in self.vetoes:
-            if src in tables and offer not in {n for n, _ in tables[src].offers}:
+            if src in tables and offer not in {n for n, _, _ in tables[src].offers}:
                 bad.append(f"veto {src}.{offer} -> {dst}.{inp}: {src} offers no transition {offer!r}")
             if dst in tables and inp not in {i.name for i in tables[dst].inputs}:
                 bad.append(f"veto {src}.{offer} -> {dst}.{inp}: {dst} has no input {inp!r}")
+            if src in tables and dst in tables:
+                taken = {a for n, _, answers in tables[src].offers if n == offer for a in answers}
+                given = {a for s, d, answers in tables[dst].vetoes if s == f"{src}.{offer}" for a in answers}
+                if given - taken:
+                    bad.append(
+                        f"veto {src}.{offer} -> {dst}.{inp}: {dst} may answer {sorted(given - taken)}, "
+                        f"which {src} does not take for {offer!r}"
+                    )
+        for (src, out), (dst, inp) in self.pools:
+            if src in tables and not any(p.kind == "conservation" for p in tables[src].properties):
+                bad.append(f"pool {src}.{out} -> {dst}.{inp}: {src} states no conservation property for its counter")
         for name, table in tables.items():
             ext = self.external.get(name, {})
             for i in table.inputs:
@@ -224,6 +236,7 @@ class Coupling:
         links = list(self.links)
         vetoes = list(self.vetoes)
         feedback = set(self.feedback)
+        pools = set(self.pools)
         external = {m: dict(w) for m, w in self.external.items()}
         of_kind = {k: list(v) for k, v in self.of_kind.items()}
         for name, table in tables.items():
@@ -238,6 +251,9 @@ class Coupling:
             for src, dst in table.feedback:
                 (sm, so), (dm, di) = src.split(".", 1), dst.split(".", 1)
                 feedback.add(((sm, so), (dm, di)))
+            for src, dst in table.pools:
+                (sm, so), (dm, di) = src.split(".", 1), dst.split(".", 1)
+                pools.add(((sm, so), (dm, di)))
             for who, inputs in table.external:
                 for n in inputs:
                     external.setdefault(name, {})[n] = who
@@ -250,6 +266,7 @@ class Coupling:
             links=tuple(links),
             vetoes=tuple(vetoes),
             feedback=frozenset(feedback),
+            pools=frozenset(pools),
             external=external,
             of_kind={k: tuple(v) for k, v in of_kind.items()},
             extra=extra,
@@ -263,8 +280,13 @@ class Coupling:
         return names
 
     def links_among(self, names: list[str]) -> list[dict[str, str]]:
-        """The declared links whose two machines are both in ``names``."""
-        return [{"from": f"{s}.{o}", "to": f"{d}.{i}"} for (s, o), (d, i) in self.links if s in names and d in names]
+        """The declared links and vetoes whose two machines are both in ``names``."""
+        wires = [{"from": f"{s}.{o}", "to": f"{d}.{i}"} for (s, o), (d, i) in self.links if s in names and d in names]
+        return wires + [
+            {"from": f"{s}.{o}", "to": f"{d}.{i}", "role": "veto"}
+            for (s, o), (d, i) in self.vetoes
+            if s in names and d in names
+        ]
 
     def network(self, tables: Mapping[str, Machine] | None = None) -> Network:
         return Network(self, tables)

@@ -302,6 +302,8 @@ class Property:
 
     * ``reaches``: from every reachable state a state where ``expr`` holds is reachable (a turn can end);
     * ``invariant``: ``expr`` holds in every reachable state;
+    * ``conservation``: what is held and what is spent always add up to what was granted (``parts: [a, b]``,
+      ``total: c`` in a file; read as the invariant ``a + b == c``): units are neither created nor lost;
     * ``transition``: ``expr`` holds on every accepted step where ``when`` holds. Besides the variables, ``expr`` and
       ``when`` see ``next_<variable>`` (the value after the step), ``input`` and ``out``.
     """
@@ -394,7 +396,10 @@ class Machine:
     # happens; the input answers one of ``answers`` (allow < hold < block < end, the strictest wins) and the owner takes
     # the answer. ``offers`` names the transitions this machine offers to be vetoed.
     vetoes: tuple[tuple[str, str, tuple[str, ...]], ...] = ()
-    offers: tuple[tuple[str, str], ...] = ()
+    offers: tuple[tuple[str, str, tuple[str, ...]], ...] = ()  # (name, doc, answers a joiner may give)
+    pools: tuple[
+        tuple[str, str], ...
+    ] = ()  # the links (a subset of ``links``) that draw on a counter this machine conserves
     brought_by: tuple[str, ...] = ()  # the plugin kinds whose wiring brings this machine into a coupling
     # The effects the table may call: ``(local name, effect name, (answers,))``. An effect is shared Python registered
     # by name (``mas.runtime.machines.effects``); the answer it returns is fed back as an internal input.
@@ -731,7 +736,10 @@ def step(machine: Machine, state: State, inp: str, **params: Any) -> tuple[State
 # properties of the whole machine
 # ---------------------------------------------------------------------------------------------------------------------
 
-PROPERTY_KINDS = ("reaches", "invariant", "transition")
+PROPERTY_KINDS = ("reaches", "invariant", "transition", "conservation")
+
+#: What a table that vetoes a transition may answer, from the mildest to the strictest.
+ANSWERS = ("allow", "hold", "block", "end")
 
 
 def _property_scope(m: Machine) -> Scope:
@@ -769,7 +777,7 @@ def check_properties(machine: Machine, depth: int | None = None) -> list[str]:
     for prop in m.properties:
         expr = compile_expr(prop.expr, scope, cache)
         when = compile_expr(prop.when, scope, cache)
-        if prop.kind == "invariant":
+        if prop.kind in ("invariant", "conservation"):
             for st in graph.states:
                 if not expr(st + blank + (None, None), ()):
                     bad.append(f"{m.name}: {prop.name} fails in {m.env(st)}")
@@ -880,7 +888,7 @@ def from_dict(data: Mapping[str, Any]) -> Machine:
         Property(
             str(pname),
             str(b["kind"]),
-            str(b["expr"]),
+            _conserved(b) if b["kind"] == "conservation" else str(b["expr"]),
             str(b.get("when", "True")),
             str(b.get("doc", "")),
             _strs(b.get("spec")),
@@ -902,7 +910,10 @@ def from_dict(data: Mapping[str, Any]) -> Machine:
         links=tuple(
             (str(link["from"]), str(link["to"]))
             for link in data.get("links") or ()
-            if link.get("role", "drive") == "drive"
+            if link.get("role", "drive") in ("drive", "pool")
+        ),
+        pools=tuple(
+            (str(link["from"]), str(link["to"])) for link in data.get("links") or () if link.get("role") == "pool"
         ),
         vetoes=tuple(
             (str(link["from"]), str(link["to"]), _strs(link.get("answers")))
@@ -912,13 +923,28 @@ def from_dict(data: Mapping[str, Any]) -> Machine:
         feedback=tuple(
             (str(link["from"]), str(link["to"])) for link in data.get("links") or () if link.get("feedback")
         ),
-        offers=tuple((str(k), str(v)) for k, v in dict(data.get("offers") or {}).items()),
+        offers=tuple(_offer(k, v) for k, v in dict(data.get("offers") or {}).items()),
         brought_by=_strs(data.get("brought_by")),
         effects=tuple(
             (str(local), str(body["effect"]), _strs(body.get("answers")))
             for local, body in dict(data.get("effects") or {}).items()
         ),
     )
+
+
+def _conserved(body: Mapping[str, Any]) -> str:
+    """The invariant a ``conservation`` property says: the parts add up to the total."""
+    parts = _strs(body.get("parts"))
+    if not parts or not body.get("total"):
+        raise ValueError("a conservation property says its parts: [..] and its total")
+    return f"{' + '.join(parts)} == {body['total']}"
+
+
+def _offer(name: Any, body: Any) -> tuple[str, str, tuple[str, ...]]:
+    """An offered transition: ``name: "what it is"`` or ``name: {doc: ..., answers: [...]}`` (default: every answer)."""
+    if isinstance(body, Mapping):
+        return str(name), str(body.get("doc", "")), _strs(body.get("answers")) or ANSWERS
+    return str(name), str(body), ANSWERS
 
 
 def loads(text: str) -> Machine:
@@ -960,6 +986,7 @@ NAMES = (
     "dp_laws",
     "dp_scheduler",
     "host_flow",
+    "lock",
     "timer_inbox",
     "wallet",
 )
