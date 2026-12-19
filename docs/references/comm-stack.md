@@ -11,7 +11,7 @@ belong on the tool-server row). `bind.agents.<id>.llm` /
 `bind.agents.<id>.tools` pick that stack for one agent. `protocol: openai` plus a url is
 sugar for `[http, openai]`; the same sugar applies to `anthropic`, `gemini`,
 `azure`, `bedrock`, `vertex`, `openresponses`, `groq`, and the other LLM protocol plugins. `protocol: mcp`
-plus a url is sugar for `[http, mcp]`. Retry, the circuit breaker, cache, and
+plus an http url is sugar for `[http, mcp]`, and a `slim://` url for `[slim, mcp]`. Retry, the circuit breaker, cache, and
 impair wrap those.
 
 Two different things look like "talking to an agent":

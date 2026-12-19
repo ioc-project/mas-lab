@@ -205,6 +205,22 @@ A `ServiceBundle` names the processes and compose stacks a pipeline needs (`serv
 | `triggers.observability_backends`, `auto_start` | Start the service with a run whose flavour uses one of these backends |
 | `required` | `true`: a start that fails, or a health wait that times out, raises. The default only logs a warning and the pipeline goes on |
 
+`slim-node` (from `library-ioa`, `pip install 'mas-lab-library-ioa[slim]'`) starts a SLIM node as a process and waits
+until its port accepts a connection (the address is the `--listen` of its `command`; a service with no command is refused):
+
+```yaml
+services:
+  node:
+    backend: slim-node
+    command: [python, -m, library_ioa.plugins.slim.node, --listen, "127.0.0.1:46357"]
+    health_check: {url: "tcp://127.0.0.1:46357", timeout: 15}   # TCP probe; the url only turns the wait on
+```
+
+A `protocol: slim` row of an `Application` then dials `http://127.0.0.1:46357`. A bundle cannot hand a started
+service's port to a row; for a free port per run use a `kind: process` fixture with `port: auto` and
+`${fixture.<name>.url}` ([environment.md](environment.md#in-infra-files)). See
+[slim](https://github.com/ioc-project/mas-lab/blob/main/library-ioa/src/library_ioa/plugins/slim/slim.md).
+
 A process service runs in its own process group; its output goes to `fixture.log` under
 `<output>/.environment/fixtures/.services/<name>/`, and its pidfile is `.../.services/<name>.json`. A compose
 service is project `mas-lab-svc-<name>`, brought up with `docker compose up -d --wait`. The engine behind both is
@@ -810,8 +826,9 @@ It sets only the required connection fields, and runtime defaults supply the opt
 | `protocol` | required | `mcp` for an MCP server, `local` for app-local tool/skill directories |
 | `name` / `description` | `id` / none | Display name and free text |
 | `usage` | `connect` | `connect`, `listen`, or `[connect, listen]` (`use`, `deploy`, `use-and-deploy`: deprecated aliases) |
-| `transport` | `streamable-http` | `stdio` \| `streamable-http` \| `sse` \| `http` |
-| `url` / `endpoint` | none | HTTP/SSE URL (manifest). A plain overlay value |
+| `transport` | `streamable-http` | `stdio` \| `streamable-http` \| `sse` \| `http`; `slim` when the url is `slim://` |
+| `url` / `endpoint` | none | HTTP/SSE URL (manifest), or `slim://<org>/<ns>/<name>` for a server on a SLIM node. A plain overlay value |
+| `slim` | none | With a `slim://` url: the node `url`, this client's `identity` and a `secret` reference (the params of the `slim` layer) |
 | `host` / `port` | `127.0.0.1:9001` | Listener address for `usage: listen` |
 | `tools_dir` | `tools` | Tool manifest directory (`protocol: local`, or served when deploying) |
 | `skills_dir` | `skills` | Skill directory (`protocol: local`) |
@@ -834,6 +851,10 @@ The `usage` values behave as follows:
 `use`, `deploy` and `use-and-deploy` are deprecated aliases of `connect`, `listen` and `[connect, listen]`: still read, and `mas-ctl validate` and compose warn about them.
 
 The runtime discovers the names that MCP advertises unless `tools` is set.
+
+A `url` picks the layers under MCP: `http://` or `https://` is `[http, mcp]`, and `slim://<org>/<ns>/<name>` is `[slim, mcp]`
+(the server's name on the node, with the `slim` block for the node, identity and secret). See
+[slim](https://github.com/ioc-project/mas-lab/blob/main/library-ioa/src/library_ioa/plugins/slim/slim.md#mcp-over-slim).
 
 [`library-samples/infra/tool-providers.yaml`](https://github.com/ioc-project/mas-lab/blob/main/library-samples/infra/tool-providers.yaml) is a `ToolProvider` sample (semantic name → Python class).
 `mas-ctl` does not read it in this release; see [Kinds](#kinds).

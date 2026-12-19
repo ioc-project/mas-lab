@@ -16,7 +16,7 @@ from library_ioa.plugins.mcp.client import MCPClient
 from library_ioa.plugins.mcp.client.wrapper import MCPClientWrapper, run_sync
 from library_ioa.plugins.mcp.contract import as_mas_tool_result, as_mas_tool_spec
 from library_ioa.plugins.mcp.layer import MCP_CARRIER
-from library_ioa.plugins.mcp.spec import MCPProviderSpec, http_params
+from library_ioa.plugins.mcp.spec import MCPProviderSpec, http_params, slim_params
 from library_ioa.utils import mcp_error_text, translate_mcp_error
 
 logger = logging.getLogger(__name__)
@@ -37,6 +37,18 @@ def _http_inner(binding: MCPProviderSpec) -> Any:
         return None
     transport.carrier = MCP_CARRIER  # what the layers between this transport and the MCP layer may put on it
     return transport
+
+
+def _slim_inner(binding: MCPProviderSpec) -> Any:
+    """The SLIM transport under an MCP layer, for a ``slim://`` url. The row's ``slim`` block names the node."""
+    from mas.runtime.layers.compose import apply_layer
+
+    if not binding.slim:
+        raise ValueError(
+            f"MCP server {binding.name!r}: a slim:// url needs a 'slim' block (node url, identity, secret)"
+        )
+    params = slim_params(binding.url or "", binding.slim, binding.name)
+    return apply_layer(None, {"layer": "slim", "for": ["tool"], "params": params})
 
 
 def _protocol_steps(spec: dict[str, Any]) -> list[dict[str, Any]]:
@@ -155,8 +167,8 @@ class MCPToolProvider(ToolProvider):
         from library_ioa.plugins.mcp.layer import McpLayer
 
         binding = MCPProviderSpec.from_dict(spec)
-        inner = _http_inner(binding)
-        if inner is None:
+        inner = _slim_inner(binding) if binding.transport == "slim" else _http_inner(binding)
+        if inner is None or binding.transport == "slim":
             carried = _protocol_steps(spec)
             if carried:  # a row that names a layer its transport cannot carry is refused, never run without it
                 from mas.runtime.layers.compose import layer_id
@@ -166,7 +178,8 @@ class MCPToolProvider(ToolProvider):
                     f"{layer_id(carried[0])!r} its pipeline names (only streamable-http can)"
                 )
         if inner is not None:
-            inner = _under_protocol(inner, spec)
+            if binding.transport != "slim":
+                inner = _under_protocol(inner, spec)
             layer = McpLayer.wrap(inner, spec)
             return cls(
                 layer.wrapper,
