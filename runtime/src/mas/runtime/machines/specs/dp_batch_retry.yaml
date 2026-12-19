@@ -1,0 +1,57 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# A parallel batch in which governance asks for a retry of one call: the retry is part of the batch.
+#
+# The model asked for three tools in one reply (``a``, ``b``, ``c``); governance answers *retry* the first time it sees
+# ``b``. The retry happens while the batch is being committed, inside one step, so no input of the table is a retry: what
+# the table says is its effect. The retry is counted (``retries``), the retried call goes out under its own id with the
+# others, and every call is sent exactly once (``sent`` is the number of engine calls of the batch: three, never two
+# because the retried call was dropped, never four because it ran again). The calls then return, a pause or an abort
+# answers those still in flight, and the model is asked once all are done. The retry count stays until the next
+# turn starts.
+schema: machine/v1
+name: dp_batch_retry
+doc: "A parallel batch in which governance asks for a retry of one call: the retry is part of the batch."
+needs: [dp_batch]
+external:
+  "the tools": [a_result, b_result, c_result]
+  "the lifecycle": [pause, resume, abort]
+brought_by: [design_pattern]
+vars:
+  a: {domain: ["inflight", "done", "gone"], init: "inflight"}
+  b: {domain: ["inflight", "done", "gone"], init: "inflight"}
+  c: {domain: ["inflight", "done", "gone"], init: "inflight"}
+  args: {domain: ["own", "mixed"], init: "own"}
+  retries: {domain: [0, 1], init: 1}
+  sent: {domain: [0, 3], init: 3}
+  ctrl: {domain: ["running", "paused", "stopped"], init: "running"}
+  turn: {domain: ["open", "model", "idle"], init: "open"}
+observe: ["a", "b", "c", "args", "retries", "sent", "ctrl", "turn"]
+inputs:
+  a_result: {where: "a == 'inflight'", doc: "the first call returns", spec: ["kernel-invariants#22"]}
+  b_result: {where: "b == 'inflight'", doc: "the retried call returns", spec: ["kernel-invariants#22"]}
+  c_result: {where: "c == 'inflight'", doc: "the third call returns", spec: ["kernel-invariants#22"]}
+  pause: {doc: "the lifecycle pauses the turn", spec: ["kernel-invariants#22", "kernel-invariants#27", "kernel-invariants#34"]}
+  resume: {doc: "the lifecycle resumes it", spec: ["kernel-invariants#22", "kernel-invariants#27", "kernel-invariants#34"]}
+  abort: {doc: "the lifecycle aborts it", spec: ["kernel-invariants#22", "kernel-invariants#27", "kernel-invariants#34"]}
+rules:
+  - {input: "a_result", guard: "ctrl == 'running' and turn == 'open' and a == 'inflight' and b == 'done' and c == 'done'", set: {a: "'done'", turn: "'model'"}, out: "'call_llm'"}
+  - {input: "a_result", guard: "ctrl == 'running' and turn == 'open' and a == 'inflight' and not (b == 'done' and c == 'done')", set: {a: "'done'"}, out: "'noop'"}
+  - {input: "a_result", guard: "not (ctrl == 'running' and turn == 'open' and a == 'inflight')", out: "'none'"}
+  - {input: "b_result", guard: "ctrl == 'running' and turn == 'open' and b == 'inflight' and a == 'done' and c == 'done'", set: {b: "'done'", turn: "'model'"}, out: "'call_llm'"}
+  - {input: "b_result", guard: "ctrl == 'running' and turn == 'open' and b == 'inflight' and not (a == 'done' and c == 'done')", set: {b: "'done'"}, out: "'noop'"}
+  - {input: "b_result", guard: "not (ctrl == 'running' and turn == 'open' and b == 'inflight')", out: "'none'"}
+  - {input: "c_result", guard: "ctrl == 'running' and turn == 'open' and c == 'inflight' and a == 'done' and b == 'done'", set: {c: "'done'", turn: "'model'"}, out: "'call_llm'"}
+  - {input: "c_result", guard: "ctrl == 'running' and turn == 'open' and c == 'inflight' and not (a == 'done' and b == 'done')", set: {c: "'done'"}, out: "'noop'"}
+  - {input: "c_result", guard: "not (ctrl == 'running' and turn == 'open' and c == 'inflight')", out: "'none'"}
+  - {input: "pause", guard: "ctrl == 'running'", set: {ctrl: "'paused'", a: "'gone'", b: "'gone'", c: "'gone'", turn: "'idle'", sent: "0"}, out: "'noop'"}
+  - {input: "pause", guard: "ctrl != 'running'", out: "'none'"}
+  - {input: "resume", guard: "ctrl == 'paused'", set: {ctrl: "'running'"}, out: "'noop'"}
+  - {input: "resume", guard: "ctrl != 'paused'", out: "'none'"}
+  - {input: "abort", guard: "ctrl != 'stopped'", set: {ctrl: "'stopped'", a: "'gone'", b: "'gone'", c: "'gone'", turn: "'idle'", sent: "0"}, out: "'noop'"}
+  - {input: "abort", guard: "ctrl == 'stopped'", out: "'none'"}
+properties:
+  a_turn_can_end: {kind: "reaches", expr: "turn == 'idle'", doc: "from every state the turn can end"}
+  a_paused_machine_sends_nothing: {kind: "transition", expr: "out == 'none' or out == 'noop'", when: "ctrl == 'paused' and next_ctrl == 'paused'", doc: "a machine that is paused and stays paused sends nothing (an answer, a call, a message)"}
+  a_call_keeps_its_own_arguments: {kind: "invariant", expr: "args == 'own'", doc: "a call of the batch never carries another call's arguments"}
+  a_retried_call_is_sent_once: {kind: "invariant", expr: "((sent == 0) == (turn == 'idle')) and (sent == 0 or sent == 3)", doc: "three engine calls for three tools: none dropped because it was retried, none sent again"}

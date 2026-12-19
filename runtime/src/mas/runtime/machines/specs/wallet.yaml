@@ -1,0 +1,35 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The wallet behind the identity API: the identities it lists and how many of them are revoked.
+#
+# The wallet starts with its one original identity. ``held`` is the identities it lists (a delegation adds one),
+# ``dead`` the ones revoked (a revoked identity is still listed). A revocation takes the newest identity that is not
+# revoked, and the original one last. A delegation and a description go through the original identity: they are refused
+# once it is revoked, and a description changes nothing. An operation the scheme did not declare is always refused by the
+# wallet's door. Revoking again, when every identity is revoked, is answered and changes nothing. The checker's walk
+# stops at three identities.
+schema: machine/v1
+name: wallet
+doc: "The wallet behind the identity API: the identities it lists and how many of them are revoked."
+needs: []
+external:
+  "the wallet's callers": [delegate, revoke, describe, sign]
+brought_by: [identity_scheme]
+check_bound: 3
+vars:
+  held: {domain: "nat", init: 1}
+  dead: {domain: "nat", init: 0}
+observe: ["held", "dead"]
+inputs:
+  delegate: {where: "held < bound", doc: "an identity is derived from the original one", spec: ["plugin-apis#delegate-a-live-identity"]}
+  revoke: {doc: "an identity is revoked", spec: ["plugin-apis#revoke-an-identity"]}
+  describe: {doc: "the original identity is described", spec: ["plugin-apis#describe-a-live-identity"]}
+  sign: {doc: "an operation the scheme did not declare", spec: ["plugin-apis#an-undeclared-operation"]}
+rules:
+  - {input: "delegate", guard: "dead < held", set: {held: "held + 1"}, out: "'delegated'"}
+  - {input: "delegate", guard: "dead == held", out: "'refuse'", accepted: false, spec: ["plugin-apis#delegate-a-revoked-identity"]}
+  - {input: "revoke", guard: "dead < held", set: {dead: "dead + 1"}, out: "'revoked'"}
+  - {input: "revoke", guard: "dead == held", out: "'already'", spec: ["plugin-apis#revoke-a-revoked-identity"]}
+  - {input: "describe", guard: "dead < held", out: "'view'"}
+  - {input: "describe", guard: "dead == held", out: "'refuse'", accepted: false, spec: ["plugin-apis#describe-a-revoked-identity"]}
+  - {input: "sign", out: "'refuse'", accepted: false}

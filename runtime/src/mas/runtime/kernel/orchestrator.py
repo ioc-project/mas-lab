@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from mas.runtime.boundary.pattern_gate import PatternGate
+from mas.runtime.kernel import shadow
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.dp_step import step_design_pattern
 from mas.runtime.kernel.hitl_step import apply_hitl_resolve, log_unanswerable_hitl
@@ -25,6 +26,7 @@ from mas.runtime.kernel.state import (
     restore_state,
 )
 from mas.runtime.kernel.steer_step import step_steer
+from mas.runtime.machines import trace as machine_trace
 from mas.runtime.machines.design_pattern.protocol import DesignPatternPlugin
 from mas.runtime.machines.gov import gov_first_hold_id, gov_is_hitl_pending
 from mas.runtime.registry import get_registry
@@ -99,6 +101,8 @@ class RuntimeKernel:
     def __post_init__(self) -> None:
         if self.plugin is None:
             self.plugin = _load_design_pattern_plugin(self.config.pattern_plugin_id)
+        if self.config.machine_events:
+            machine_trace.enable(self.config.machine_events)
         if (validate := getattr(self.plugin, "validate_params", None)) is not None:  # optional on a plugin
             validate(self.config)  # a pattern that cannot run with its params is refused here, not mid-turn
 
@@ -201,6 +205,16 @@ class RuntimeKernel:
         self.q.running_spec = spec
 
     def transition(self, event: IngressSymbol) -> StepResult:
+        """One atomic step; with ``engine.verify_machines`` the scheduler spec checks it afterwards (``shadow.py``)."""
+        if not shadow.enabled(self.config):
+            return self._transition(event)
+        before = shadow.project(self.q)
+        result = self._transition(event)
+        with machine_trace.caused_by(type(event).__name__):  # the steps the spec takes for this event say so
+            shadow.check(before, event, result.egress, self.q, self.plugin)
+        return result
+
+    def _transition(self, event: IngressSymbol) -> StepResult:
         """One atomic step. Whatever ends it idle (answer, block, pause) leaves no flow state behind.
 
         Atomic means the product state and the run ledger either take the whole step or stay as they were: an

@@ -16,6 +16,8 @@ from mas.testkit.machines import activation as activation_table
 class ActivationDriver:
     """The slot of the activation machine of the standard library (``lib/comm/activation.py``), as the host holds it."""
 
+    native = True  # the slot takes every step through the engine
+
     def __init__(self, bound: int = activation_table.BOUND) -> None:
         from mas.library.standard.lib.comm.activation import Activation
 
@@ -34,8 +36,14 @@ class ActivationDriver:
         return {"turns": self.slot.turns, "open": self.slot.open, "state": self.slot.state}
 
     def internals(self) -> dict[str, Any]:
-        """Everything the slot object holds: only the counters, nothing of how it got there."""
-        return {name: repr(value) for name, value in vars(self.slot).items()}
+        """Everything the slot object holds: the state tuple of the spec, and whatever a subclass adds."""
+        held = {
+            n: getattr(self.slot, n)
+            for c in type(self.slot).__mro__
+            for n in getattr(c, "__slots__", ())
+            if hasattr(self.slot, n)
+        }
+        return {name: repr(value) for name, value in {**held, **getattr(self.slot, "__dict__", {})}.items()}
 
     def close(self) -> None:
         return None
@@ -48,6 +56,7 @@ class TimerInboxDriver:
     nobody armed). The delay is far away, so the host's own scheduling never fires in the middle of a check.
     """
 
+    native = True  # the host takes its timer steps through the engine
     AGENT, SESSION, FAR = "agent-a", "s1", 10**6
 
     def __init__(self) -> None:
@@ -523,6 +532,10 @@ class _Governance:
             return GovDecision.BLOCK, "kit", "blocked"
         if self.mode == "hold_tool" and intent.op == "TOOL_CALL":
             return GovDecision.HITL, "kit", "ask a human"
+        if self.mode == "hold_llm" and intent.op == "LLM_CALL":
+            return GovDecision.HITL, "kit", "ask a human"
+        if self.mode == "end_llm" and intent.op == "LLM_CALL":
+            return GovDecision.TERMINATE, "kit", "end the session"
         return GovDecision.ALLOW, "kit", "ok"
 
 
@@ -535,7 +548,12 @@ class DpSchedulerDriver:
     """
 
     STALE = 999_999
-    GOVERNED = {"ctx_blocked": "block_llm", "llm_tool_held": "hold_tool"}
+    GOVERNED = {
+        "ctx_blocked": "block_llm",
+        "llm_tool_held": "hold_tool",
+        "ctx_held": "hold_llm",
+        "ctx_ended": "end_llm",
+    }
 
     def __init__(self, subject: Any, *, fold_noop: bool = False) -> None:
         from mas.testkit.contracts import design_pattern_world as world
@@ -543,6 +561,7 @@ class DpSchedulerDriver:
         self.gov = _Governance()
         self.inst = world.instance(subject, egress_governance_plugin=self.gov, hitl_once_per_turn=True)
         self.turns = 0
+        self.asked: list[int] = []  # the correlation ids of the calls the kernel has waited on, first to last
         self.fold_noop = fold_noop  # a pattern may ignore an event with no egress or with a NoOp: both are "none"
 
     def _waits(self) -> list:
@@ -563,6 +582,7 @@ class DpSchedulerDriver:
         )
 
         waits = self._waits()
+        self.asked += [w.correlation_id for w in waits if w.correlation_id not in self.asked]
         cid = waits[0].correlation_id if waits else self.STALE
 
         def ret(kind: str, step: str, **kw: Any) -> EngineIoReturn:
@@ -582,6 +602,10 @@ class DpSchedulerDriver:
             "tool_result": lambda: ret("TOOL_RESULT", "LLM_CALL", text="result"),
             "tool_error": lambda: ret("ERROR", "STOP", text="down", failure_class="transient"),
             "stale": lambda: EngineIoReturn(correlation_id=self.STALE, response_kind="MODEL_TEXT", next_step="STOP"),
+            # the return of the first call the kernel asked, answered long ago
+            "late": lambda: EngineIoReturn(
+                correlation_id=self.asked[0] if self.asked else self.STALE, response_kind="MODEL_TEXT", next_step="STOP"
+            ),
             "hitl_allow": lambda: human(HitlResolveChoice.ALLOW),
             "hitl_schedule": lambda: human(HitlResolveChoice.SCHEDULE),
             "hitl_skip": lambda: human(HitlResolveChoice.SKIP),
@@ -592,8 +616,9 @@ class DpSchedulerDriver:
             "resume": LifecycleResume,
             "abort": LifecycleAbort,
         }
-        events["steer_mid"] = events["steer"]
-        events["ctx_blocked"] = events["ctx"]
+        events["steer_mid"] = events["steer_held"] = events["steer"]
+        events["ctx_blocked"] = events["ctx_held"] = events["ctx_ended"] = events["ctx"]
+        events["user_fails"] = events["user"]
         events["llm_tool_held"] = events["llm_tool"]
         return events[inp]()
 
@@ -619,10 +644,18 @@ class DpSchedulerDriver:
     def apply(self, inp: str) -> tuple[str, bool]:
         event = self._event(inp)
         self.gov.mode = self.GOVERNED.get(inp, "allow")
+        pattern = self.inst.kernel.plugin
+        if inp == "user_fails":  # the pattern raises while it takes the text, this once
+
+            def raises(*_args: Any, **_kw: Any) -> Any:
+                raise RuntimeError("the pattern fails")
+
+            pattern.handle_event = raises
         try:
             result = self.inst.kernel.transition(event)
         finally:
             self.gov.mode = "allow"
+            pattern.__dict__.pop("handle_event", None)
         out = self._output(list(result.egress))
         if self.fold_noop and out == "noop" and inp not in ("pause", "resume", "abort"):
             out = "none"

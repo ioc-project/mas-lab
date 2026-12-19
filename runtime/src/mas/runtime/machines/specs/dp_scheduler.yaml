@@ -1,0 +1,143 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The design pattern scheduler: the phase the kernel is in between two events, and what each kind of event does to it.
+#
+# The state is the phase the kernel rests in (``IDLE``, ``CTX_BUILD``, ``AWAITING_INGRESS``), the kind of call it
+# waits on (none, a model call, a tool call, several) and the lifecycle
+# (running, paused, stopped): a paused or stopped kernel
+# takes no event but the lifecycle's. ``EGRESS_PENDING`` and ``EVALUATING`` are only crossed inside a step: a
+# rule lists them in ``via``. The edges of the scheduler and what a step may do to the phase (``dp_model.EDGES`` and
+# ``STEP``) are read from this table, not written twice.
+#
+# The kernel is fed every input of the table under a governance double the driver switches: it blocks the first model
+# call, or holds a tool call for a human, when the input says so. A held call is the variable ``hold``: the kernel waits
+# on a tool the human has not yet allowed. A return nobody waits for is ignored when the kernel waits on nothing, and is
+# a boundary error, which ends the turn, when it waits on a call. A steer in the middle of a turn builds the context
+# again (``CTX_BUILD``) and keeps the call it waited on, so the next context asks for a second call and the kernel
+# waits on both (``many``); only the first such steer is fed, and nothing is fed while it waits on many.
+schema: machine/v1
+name: dp_scheduler
+doc: "The design pattern scheduler: the phase the kernel is in between two events, and what each kind of event does to it."
+needs: [activation, dp_batch, dp_batch_retry]
+external:
+  "the model, the tools and the context":
+    [steer, steer_mid, steer_held, ctx, ctx_blocked, ctx_held, ctx_ended, user_fails, llm_stop, llm_tool, llm_tool_held,
+     llm_error, tool_result, tool_error, stale, late]
+  "a human": [hitl_allow, hitl_schedule, hitl_skip, hitl_block, hitl_terminate, hitl_unknown]
+  "the lifecycle": [pause, resume, abort]
+links:
+  - {from: "activation.begin", to: "dp_scheduler.user"}
+  - {from: "dp_scheduler.answer", to: "activation.finish"}
+brought_by: [design_pattern]
+vars:
+  phase: {domain: ["IDLE", "CTX_BUILD", "AWAITING_INGRESS"], init: "IDLE"}
+  wait: {domain: ["none", "llm", "tool", "many"], init: "none"}
+  hold: {domain: ["none", "held", "allowed", "skipped", "blocked", "terminated"], init: "none"}
+  ctrl: {domain: ["running", "paused", "stopped"], init: "running"}
+derived:
+  rank: "0 if hold == 'none' else 1 if hold == 'held' else 2 if hold == 'allowed' else 3 if hold == 'skipped' else 4"
+observe: ["phase", "wait", "hold", "ctrl"]
+inputs:
+  user: {event: "UserInputReceived", doc: "the user's text starts a turn", spec: ["kernel-invariants#7"]}
+  steer: {event: "OperatorSteerReceived", where: "phase == 'IDLE'", doc: "an operator steer starts a turn", spec: ["kernel-invariants#7"]}
+  steer_mid: {event: "OperatorSteerReceived", where: "phase == 'AWAITING_INGRESS' and hold == 'none' and wait != 'many'", doc: "an operator steer in the middle of a turn: the context is built again, the calls it waits on stay", spec: ["kernel-invariants#7"]}
+  steer_held: {event: "OperatorSteerReceived", where: "phase == 'AWAITING_INGRESS' and hold != 'none'", doc: "an operator steer while a call is held for a human: the kernel refuses it and the hold stays", spec: ["kernel-invariants#7"]}
+  user_fails: {event: "UserInputReceived", where: "phase == 'IDLE'", doc: "the design pattern fails while it takes the user's text: the step is undone and the client gets an error", spec: ["kernel-invariants#18", "kernel-invariants#25"]}
+  ctx: {event: "CtxAssemblyComplete", doc: "the context is assembled", spec: ["kernel-invariants#10", "kernel-invariants#2"]}
+  ctx_blocked: {event: "CtxAssemblyComplete", where: "wait == 'none'", doc: "governance blocks the first call", spec: ["kernel-invariants#33"]}
+  ctx_held: {event: "CtxAssemblyComplete", where: "wait == 'none'", doc: "governance holds the first model call for a human", spec: ["kernel-invariants#1", "kernel-invariants#5"]}
+  ctx_ended: {event: "CtxAssemblyComplete", where: "wait == 'none'", doc: "governance ends the session at the first model call", spec: ["kernel-invariants#1", "kernel-invariants#33"]}
+  llm_stop: {event: "EngineIoReturn", where: "wait == 'llm' and hold == 'none'", doc: "the model answers and stops", spec: ["kernel-invariants#10", "kernel-invariants#2"]}
+  llm_tool: {event: "EngineIoReturn", where: "wait == 'llm' and hold == 'none'", doc: "the model asks for a tool", spec: ["kernel-invariants#10", "kernel-invariants#2"]}
+  llm_tool_held: {event: "EngineIoReturn", where: "wait == 'llm' and phase == 'AWAITING_INGRESS' and hold == 'none'", doc: "the model asks for a tool and governance holds the call for a human", spec: ["kernel-invariants#6", "kernel-invariants#23"]}
+  llm_error: {event: "EngineIoReturn", where: "wait == 'llm' and hold == 'none'", doc: "the model call fails", spec: ["kernel-invariants#10", "kernel-invariants#2"]}
+  tool_result: {event: "EngineIoReturn", where: "wait == 'tool' and hold == 'none'", doc: "the tool returns", spec: ["kernel-invariants#10", "kernel-invariants#2"]}
+  tool_error: {event: "EngineIoReturn", where: "wait == 'tool' and hold == 'none'", doc: "the tool call fails", spec: ["kernel-invariants#10", "kernel-invariants#2"]}
+  stale: {event: "EngineIoReturn", where: "hold == 'none'", doc: "a return whose id nobody waits for", spec: ["kernel-invariants#10", "kernel-invariants#2"]}
+  late: {event: "EngineIoReturn", where: "wait == 'tool' and hold != 'none'", doc: "the return of a call that was answered already (a pause answers the calls it interrupts) arrives while a call is held: it is dropped", spec: ["kernel-invariants#27", "kernel-invariants#34"]}
+  hitl_allow: {event: "HitlResolve", where: "hold != 'none'", doc: "a human lets the held call go", spec: ["kernel-invariants#5", "kernel-invariants#36", "kernel-invariants#6"]}
+  hitl_schedule: {event: "HitlResolve", where: "hold != 'none'", doc: "a human schedules the held call (an allow)", spec: ["kernel-invariants#5", "kernel-invariants#36", "kernel-invariants#6"]}
+  hitl_skip: {event: "HitlResolve", where: "hold != 'none'", doc: "a human skips the held call: the model is asked again", spec: ["kernel-invariants#5", "kernel-invariants#36", "kernel-invariants#6"]}
+  hitl_block: {event: "HitlResolve", where: "hold != 'none'", doc: "a human blocks the held call", spec: ["kernel-invariants#5", "kernel-invariants#36", "kernel-invariants#6"]}
+  hitl_terminate: {event: "HitlResolve", where: "hold != 'none'", doc: "a human ends the session", spec: ["kernel-invariants#5", "kernel-invariants#36", "kernel-invariants#6"]}
+  hitl_unknown: {event: "HitlResolve", doc: "a human answers a request nobody holds: it changes nothing (and is logged by its id)", spec: ["kernel-invariants#35"]}
+  pause: {event: "LifecyclePause", doc: "the lifecycle pauses the turn", spec: ["kernel-invariants#4", "kernel-invariants#8", "kernel-invariants#23", "kernel-invariants#27"]}
+  resume: {event: "LifecycleResume", doc: "the lifecycle resumes it", spec: ["kernel-invariants#5", "kernel-invariants#23"]}
+  abort: {event: "LifecycleAbort", doc: "the lifecycle aborts it", spec: ["kernel-invariants#4", "kernel-invariants#34"]}
+rules:
+  - {input: "user", guard: "ctrl == 'running' and (phase == 'IDLE')", set: {phase: "'CTX_BUILD'"}, out: "'ask_ctx'"}
+  - {input: "user", guard: "ctrl == 'running' and (phase != 'IDLE')", out: "'none'"}
+  - {input: "steer", guard: "ctrl == 'running'", set: {phase: "'CTX_BUILD'"}, out: "'ask_ctx'"}
+  - {input: "steer_mid", guard: "ctrl == 'running'", set: {phase: "'CTX_BUILD'"}, out: "'ask_ctx'"}
+  - {input: "steer_held", guard: "ctrl == 'running'", out: "'error'"}
+  - {input: "user_fails", guard: "ctrl == 'running'", out: "'error'"}
+  - {input: "ctx", guard: "ctrl == 'running' and (phase == 'CTX_BUILD')", set: {phase: "'AWAITING_INGRESS'", wait: "'llm' if wait == 'none' else 'many'"}, out: "'call_llm'", via: ["EGRESS_PENDING"]}
+  - {input: "ctx", guard: "ctrl == 'running' and (phase != 'CTX_BUILD')", out: "'none'"}
+  - {input: "ctx_blocked", guard: "ctrl == 'running' and (phase == 'CTX_BUILD')", set: {phase: "'IDLE'", wait: "'none'", hold: "'none'"}, out: "'error'", via: ["EGRESS_PENDING"]}
+  - {input: "ctx_blocked", guard: "ctrl == 'running' and (phase != 'CTX_BUILD')", out: "'none'"}
+  - {input: "ctx_held", guard: "ctrl == 'running' and (phase == 'CTX_BUILD')", set: {phase: "'AWAITING_INGRESS'", wait: "'llm'", hold: "'held'"}, out: "'ask_human'", via: ["EGRESS_PENDING"]}
+  - {input: "ctx_held", guard: "ctrl == 'running' and (phase != 'CTX_BUILD')", out: "'none'"}
+  - {input: "ctx_ended", guard: "ctrl == 'running' and (phase == 'CTX_BUILD')", set: {phase: "'IDLE'", wait: "'none'", hold: "'none'", ctrl: "'stopped'"}, out: "'error'", via: ["EGRESS_PENDING"]}
+  - {input: "ctx_ended", guard: "ctrl == 'running' and (phase != 'CTX_BUILD')", out: "'none'"}
+  - {input: "llm_stop", guard: "ctrl == 'running' and (phase == 'AWAITING_INGRESS')", set: {phase: "'IDLE'", wait: "'none'", hold: "'none'"}, out: "'answer'", via: ["EVALUATING"]}
+  - {input: "llm_stop", guard: "ctrl == 'running' and (not (phase == 'AWAITING_INGRESS'))", out: "'none'"}
+  - {input: "llm_tool", guard: "ctrl == 'running' and (phase == 'AWAITING_INGRESS')", set: {wait: "'tool'"}, out: "'call_tool'", via: ["EVALUATING", "EGRESS_PENDING"]}
+  - {input: "llm_tool", guard: "ctrl == 'running' and (not (phase == 'AWAITING_INGRESS'))", out: "'none'"}
+  - {input: "llm_tool_held", guard: "ctrl == 'running' and (phase == 'AWAITING_INGRESS')", set: {wait: "'tool'", hold: "'held'"}, out: "'ask_human'", via: ["EVALUATING", "EGRESS_PENDING"]}
+  - {input: "llm_tool_held", guard: "ctrl == 'running' and (not (phase == 'AWAITING_INGRESS'))", out: "'none'"}
+  - {input: "llm_error", guard: "ctrl == 'running' and (phase == 'AWAITING_INGRESS')", set: {phase: "'IDLE'", wait: "'none'", hold: "'none'"}, out: "'answer'"}
+  - {input: "llm_error", guard: "ctrl == 'running' and (not (phase == 'AWAITING_INGRESS'))", out: "'none'"}
+  - {input: "tool_result", guard: "ctrl == 'running' and (phase == 'AWAITING_INGRESS')", set: {wait: "'llm'"}, out: "'call_llm'", via: ["EVALUATING", "EGRESS_PENDING"]}
+  - {input: "tool_result", guard: "ctrl == 'running' and (not (phase == 'AWAITING_INGRESS'))", out: "'none'"}
+  - {input: "tool_error", guard: "ctrl == 'running' and (phase == 'AWAITING_INGRESS')", set: {phase: "'IDLE'", wait: "'none'", hold: "'none'"}, out: "'answer'"}
+  - {input: "tool_error", guard: "ctrl == 'running' and (not (phase == 'AWAITING_INGRESS'))", out: "'none'"}
+  - {input: "stale", guard: "ctrl == 'running' and (wait == 'none' or phase == 'CTX_BUILD')", out: "'none'"}
+  - {input: "stale", guard: "ctrl == 'running' and (wait != 'none' and phase != 'CTX_BUILD')", set: {phase: "'IDLE'", wait: "'none'", hold: "'none'"}, out: "'error'"}
+  - {input: "late", guard: "ctrl == 'running'", out: "'noop'"}
+  - {input: "user", guard: "ctrl != 'running'", out: "'none'", spec: ["kernel-invariants#8"]}
+  - {input: "steer", guard: "ctrl != 'running'", out: "'none'", spec: ["kernel-invariants#8"]}
+  - {input: "steer_mid", guard: "ctrl != 'running'", out: "'none'", spec: ["kernel-invariants#8"]}
+  - {input: "ctx", guard: "ctrl != 'running'", out: "'none'", spec: ["kernel-invariants#8"]}
+  - {input: "ctx_blocked", guard: "ctrl != 'running'", out: "'none'", spec: ["kernel-invariants#8"]}
+  - {input: "llm_stop", guard: "ctrl != 'running'", out: "'none'", spec: ["kernel-invariants#8"]}
+  - {input: "llm_tool", guard: "ctrl != 'running'", out: "'none'", spec: ["kernel-invariants#8"]}
+  - {input: "llm_tool_held", guard: "ctrl != 'running'", out: "'none'", spec: ["kernel-invariants#8"]}
+  - {input: "llm_error", guard: "ctrl != 'running'", out: "'none'", spec: ["kernel-invariants#8"]}
+  - {input: "tool_result", guard: "ctrl != 'running'", out: "'none'", spec: ["kernel-invariants#8"]}
+  - {input: "tool_error", guard: "ctrl != 'running'", out: "'none'", spec: ["kernel-invariants#8"]}
+  - {input: "stale", guard: "ctrl != 'running'", out: "'none'", spec: ["kernel-invariants#8"]}
+  - {input: "hitl_allow", guard: "ctrl == 'running' and hold == 'held'", set: {hold: "'none'"}, out: "'call_llm' if wait == 'llm' else 'call_tool'", via: ["EGRESS_PENDING"]}
+  - {input: "hitl_allow", guard: "ctrl == 'paused' and hold != 'none' and rank < 2", set: {hold: "'allowed'"}, out: "'none'"}
+  - {input: "hitl_allow", guard: "not (ctrl == 'running' and hold == 'held') and not (ctrl == 'paused' and hold != 'none' and rank < 2)", out: "'none'"}
+  - {input: "hitl_schedule", guard: "ctrl == 'running' and hold == 'held'", set: {hold: "'none'"}, out: "'call_llm' if wait == 'llm' else 'call_tool'", via: ["EGRESS_PENDING"]}
+  - {input: "hitl_schedule", guard: "ctrl == 'paused' and hold != 'none' and rank < 2", set: {hold: "'allowed'"}, out: "'none'"}
+  - {input: "hitl_schedule", guard: "not (ctrl == 'running' and hold == 'held') and not (ctrl == 'paused' and hold != 'none' and rank < 2)", out: "'none'"}
+  - {input: "hitl_skip", guard: "ctrl == 'running' and hold == 'held'", set: {hold: "'none'", wait: "'llm'"}, out: "'noop+call_llm'"}
+  - {input: "hitl_skip", guard: "ctrl == 'paused' and hold != 'none' and rank < 3", set: {hold: "'skipped'"}, out: "'none'"}
+  - {input: "hitl_skip", guard: "not (ctrl == 'running' and hold == 'held') and not (ctrl == 'paused' and hold != 'none' and rank < 3)", out: "'none'"}
+  - {input: "hitl_block", guard: "ctrl == 'running' and hold == 'held'", set: {phase: "'IDLE'", wait: "'none'", hold: "'none'"}, out: "'answer'"}
+  - {input: "hitl_block", guard: "ctrl == 'paused' and hold != 'none' and rank < 4", set: {hold: "'blocked'"}, out: "'none'"}
+  - {input: "hitl_block", guard: "not (ctrl == 'running' and hold == 'held') and not (ctrl == 'paused' and hold != 'none' and rank < 4)", out: "'none'"}
+  - {input: "hitl_terminate", guard: "ctrl == 'running' and hold == 'held'", set: {phase: "'IDLE'", wait: "'none'", hold: "'none'", ctrl: "'stopped'"}, out: "'noop'"}
+  - {input: "hitl_terminate", guard: "ctrl == 'paused' and hold != 'none' and rank < 4", set: {hold: "'terminated'"}, out: "'none'"}
+  - {input: "hitl_terminate", guard: "not (ctrl == 'running' and hold == 'held') and not (ctrl == 'paused' and hold != 'none' and rank < 4)", out: "'none'"}
+  - {input: "hitl_unknown", out: "'noop' if ctrl == 'running' else 'none'"}
+  - {input: "pause", guard: "ctrl == 'running' and hold == 'none'", set: {phase: "'IDLE'", wait: "'none'", hold: "'none'", ctrl: "'paused'"}, out: "'noop'"}
+  - {input: "pause", guard: "ctrl == 'running' and hold == 'held'", set: {ctrl: "'paused'"}, out: "'noop'"}
+  - {input: "pause", guard: "ctrl != 'running'", out: "'none'"}
+  - {input: "resume", guard: "ctrl == 'paused' and (hold == 'none' or hold == 'held')", set: {ctrl: "'running'"}, out: "'noop'"}
+  - {input: "resume", guard: "ctrl == 'paused' and hold == 'allowed'", set: {ctrl: "'running'", hold: "'none'"}, out: "'noop+call_llm' if wait == 'llm' else 'noop+call_tool'"}
+  - {input: "resume", guard: "ctrl == 'paused' and hold == 'skipped'", set: {ctrl: "'running'", hold: "'none'", wait: "'llm'"}, out: "'noop+call_llm'"}
+  - {input: "resume", guard: "ctrl == 'paused' and hold == 'blocked'", set: {phase: "'IDLE'", wait: "'none'", hold: "'none'", ctrl: "'running'"}, out: "'noop+answer'"}
+  - {input: "resume", guard: "ctrl == 'paused' and hold == 'terminated'", set: {phase: "'IDLE'", wait: "'none'", hold: "'none'", ctrl: "'stopped'"}, out: "'noop'"}
+  - {input: "resume", guard: "ctrl != 'paused'", out: "'none'"}
+  - {input: "steer_held", guard: "ctrl != 'running'", out: "'none'", spec: ["kernel-invariants#8"]}
+  - {input: "user_fails", guard: "ctrl != 'running'", out: "'none'", spec: ["kernel-invariants#8"]}
+  - {input: "ctx_held", guard: "ctrl != 'running'", out: "'none'", spec: ["kernel-invariants#8"]}
+  - {input: "ctx_ended", guard: "ctrl != 'running'", out: "'none'", spec: ["kernel-invariants#8"]}
+  - {input: "late", guard: "ctrl != 'running'", out: "'none'", spec: ["kernel-invariants#8"]}
+  - {input: "abort", guard: "ctrl != 'stopped'", set: {phase: "'IDLE'", wait: "'none'", hold: "'none'", ctrl: "'stopped'"}, out: "'noop'"}
+  - {input: "abort", guard: "ctrl == 'stopped'", out: "'none'"}
+properties:
+  a_turn_can_end: {kind: "reaches", expr: "phase == 'IDLE'", doc: "from every state the kernel can reach idle"}
+  a_paused_machine_sends_nothing: {kind: "transition", expr: "out == 'none' or out == 'noop'", when: "ctrl == 'paused' and next_ctrl == 'paused'", doc: "a machine that is paused and stays paused sends nothing (an answer, a call, a message)"}

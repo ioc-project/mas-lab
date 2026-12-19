@@ -29,7 +29,10 @@ def to_json(machine: Machine, depth: int | None = None) -> dict[str, Any]:
     return {
         "machine": machine.name,
         "doc": machine.doc,
-        "vars": [{"name": v.name, "domain": list(v.domain), "init": v.init} for v in machine.vars],
+        "vars": [
+            {"name": v.name, "domain": "nat" if v.domain is None else list(v.domain), "init": v.init}
+            for v in machine.vars
+        ],
         "derived": dict(machine.derived),
         "observe": list(machine.observe),
         "inputs": [
