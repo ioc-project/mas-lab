@@ -30,7 +30,7 @@ def _mas(*, nodes: list[dict]) -> dict:
         "kind": "MAS",
         "metadata": {"name": "demo"},
         "spec": {
-            "agency": {"agents": [{"id": str(node["id"])} for node in nodes]},
+            "agency": {"agents": [{"id": str(node["id"]), "ref": f"agents/{node['id']}.yaml"} for node in nodes]},
             "workflow": {
                 "entry": str(nodes[0]["id"]),
                 "nodes": nodes,

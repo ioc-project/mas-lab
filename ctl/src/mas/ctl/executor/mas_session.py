@@ -195,14 +195,18 @@ def open_session_comm(
     return _SessionComm(local, handlers, routes)
 
 
-def direct_peer_routes(registry: Any, resolved: ResolvedInfra, names: list[str]) -> dict[str, AgentCommRoute]:
+def direct_peer_routes(
+    registry: Any, resolved: ResolvedInfra, names: list[str], endpoints: dict[str, str] | None = None
+) -> dict[str, AgentCommRoute]:
     """The route to each of ``names`` that an infra Application row reaches directly (a url), by name.
+
+    ``endpoints`` maps a member that has ``endpoint:`` to the row it names; any other name looks for its own row.
 
     A name with no used Application row is left out: it rides a Flavour chain or the in-process link.
     """
     routes: dict[str, AgentCommRoute] = {}
     for name in names:
-        binding = resolved.applications.get(name)
+        binding = resolved.applications.get((endpoints or {}).get(name, name))
         if not isinstance(binding, dict) or not application_endpoint_is_used(binding):
             continue
         kind = str(binding.get("protocol") or binding.get("kind") or "").strip()
@@ -678,6 +682,9 @@ def wire_peer_delegation(
     local_ids = list(materialized.materialized.instances)
     comms = _session_comm(materialized, registry, run_turn=run_turn, local_ids=local_ids, session_id=session_id)
     peer_names = []
+    endpoints = {
+        agency_row_id(p): str(p["endpoint"]) for p in agency_agents if isinstance(p, dict) and p.get("endpoint")
+    }
     for peer in agency_agents:
         if not isinstance(peer, dict):
             continue
@@ -685,7 +692,7 @@ def wire_peer_delegation(
         if not name:
             raise ValueError("spec.agency.agents entries require id")
         peer_names.append(name)
-    peer_routes = direct_peer_routes(registry, resolved, peer_names)
+    peer_routes = direct_peer_routes(registry, resolved, peer_names, endpoints)
 
     chained = {name for routes in comms.chain_routes.values() for name in routes}
     delegated_names = {

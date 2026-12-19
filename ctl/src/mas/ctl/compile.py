@@ -87,6 +87,10 @@ class CompiledManifest:
     document: dict[str, Any] | None = None
     # advice that never fails the compile: a layer works without something it recommends (see chain_advice)
     advice: list[str] = field(default_factory=list)
+    # per agent bound to a harness: its Application endpoint, the loop, and the Agent fields applied or not
+    harness_lines: list[str] = field(default_factory=list)
+    # one line per agency member: where its logic comes from (Agent spec, or an infra Application row)
+    member_lines: list[str] = field(default_factory=list)
 
 
 def fill_agent_defaults(
@@ -367,9 +371,11 @@ def compile_manifest(
             agent=_sanitize_doc(agent),
             agent_dirs={aid: manifest.parent},
             settings=settings,
+            harness_lines=_harness_lines([aid], infra, flavour_spec),
         )
 
     mas, agent_patches = merge_mas_overlays(doc, loaded, overrides, validate=validate)
+    members = member_sources(mas, infra, flavour_spec)
     agents, agent_ids, relpaths, agent_dirs = _load_mas_agents(mas, mas_dir=manifest.parent)
     index = index_mas(mas)
     for aid, adoc in list(agents.items()):
@@ -427,7 +433,65 @@ def compile_manifest(
         settings=settings,
         identity_lines=identity_lines,
         advice=chain_advice(infra),
+        harness_lines=_harness_lines(
+            [*agent_ids, *(a for a, _l, k in members if k == "harness")],
+            infra,
+            flavour_spec,
+            frozenset(a for a, _l, k in members if k == "harness"),
+        ),
+        member_lines=[line for _a, line, _k in members if line],
     )
+
+
+def member_sources(mas: dict[str, Any], infra: Any, flavour_spec: dict[str, Any] | None) -> list[tuple[str, str, str]]:
+    """Where each agency member comes from: ``(id, line, kind)``.
+
+    ``kind`` is ``spec`` (``ref`` or an inline Agent: we host the logic), ``harness`` (``endpoint:`` and the Flavour
+    binds a harness to the member: run behind our front by a2a-harness) or ``row`` (``endpoint:`` alone: someone else
+    hosts it, called as it is). With no infra read, an ``endpoint:`` member is ``unchecked``. An ``endpoint:`` that
+    names no Application row is a :class:`CompileError`.
+    """
+    from mas.ctl.harness.attach import bound_name
+
+    out: list[tuple[str, str, str]] = []
+    for entry in _agency_entries(mas):
+        aid = agency_row_id(entry)
+        ref = str(entry.get("ref") or "").strip()
+        endpoint = str(entry.get("endpoint") or "").strip()
+        harness = bound_name(aid, infra, flavour_spec)
+        if _is_inline_agent(entry) or ref:
+            how = f"run by harness {harness!r} (a2a-harness)" if harness else "run natively"
+            out.append((aid, f"member {aid}: {'Agent spec ' + ref if ref else 'inline Agent spec'}, {how}", "spec"))
+        elif infra is None:
+            out.append((aid, "", "unchecked"))
+        elif not isinstance(infra.applications.get(endpoint), dict):
+            searched = ", ".join(str(r) for r in infra.refs) or "none"
+            raise CompileError(
+                f"agency entry {aid!r} has endpoint {endpoint!r}, but no infra Application row is named {endpoint!r} "
+                f"(infra searched: {searched}). Either add an Application row {endpoint!r} (an agent that already "
+                f"runs), or give the entry `ref: ./{aid}.yaml` (an Agent spec, run natively)"
+            )
+        elif harness:
+            line = (
+                f"member {aid}: endpoint, Application row {endpoint!r} (attached), "
+                f"run behind our front by a2a-harness on {harness!r}"
+            )
+            out.append((aid, line, "harness"))
+        else:
+            out.append((aid, f"member {aid}: endpoint, Application row {endpoint!r}, called as it is", "row"))
+    return out
+
+
+def _harness_lines(
+    agent_ids: list[str], infra: Any, flavour_spec: dict[str, Any] | None, external: frozenset[str] = frozenset()
+) -> list[str]:
+    from mas.ctl.harness import HarnessError
+    from mas.ctl.harness.attach import compile_lines
+
+    try:
+        return compile_lines(agent_ids, infra, flavour_spec, external)
+    except HarnessError as exc:
+        raise CompileError(str(exc)) from exc
 
 
 def merge_agent_overlays(
@@ -692,6 +756,7 @@ def render_header(compiled: CompiledManifest) -> str:
         lines.append(f"# Overlays: {overlay_list}")
     lines.extend(compiled.identity_lines)
     lines.extend(f"# advice: {line}" for line in compiled.advice)
+    lines.extend(f"# {line}" for line in [*compiled.member_lines, *compiled.harness_lines])
     lines.extend(compiled.identity_lines)
     lines.extend(render_settings(compiled.settings))
     return "\n".join(lines) + "\n"
@@ -856,7 +921,8 @@ def _load_mas_agents(
     mas_dir: Path,
 ) -> tuple[dict[str, dict[str, Any]], list[str], dict[str, str], dict[str, Path]]:
     """The agency's agents as loaded documents, with their ids, relative paths and folders (an inline agent's
-    folder is the MAS's: the folder a run resolves its skills and tools against)."""
+    folder is the MAS's: the folder a run resolves its skills and tools against). A member with ``endpoint:`` has no
+    document here."""
     agents: dict[str, dict[str, Any]] = {}
     agent_ids: list[str] = []
     relpaths: dict[str, str] = {}
@@ -864,7 +930,7 @@ def _load_mas_agents(
     paths: dict[str, Path] = {}  # the copies a count makes share one ref: it is resolved once
     for index, entry in enumerate(_agency_entries(mas)):
         aid = agency_row_id(entry) or f"agent-{index}"
-        if aid in agents:
+        if aid in agents or entry.get("endpoint"):  # an endpoint member is hosted elsewhere: no document to load
             continue
         agent_dir = mas_dir
         if _is_inline_agent(entry):

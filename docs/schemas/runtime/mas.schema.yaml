@@ -153,6 +153,15 @@ properties:
                     ref:
                       type: string
                 - type: object
+                  required: [id, endpoint]
+                  additionalProperties: false
+                  properties:
+                    id:
+                      type: string
+                    endpoint:
+                      type: string
+                      minLength: 1
+                - type: object
                   required: [kind, metadata, spec]
                   additionalProperties: false
                   patternProperties:
@@ -227,6 +236,9 @@ properties:
               oneOf:
                 - type: object
                   required: [id]
+                  oneOf:
+                    - required: [ref]
+                    - required: [endpoint]
                   additionalProperties: false
                   properties:
                     id:
@@ -234,7 +246,13 @@ properties:
                       description: "Logical identifier used in workflow edges and delegation lists."
                     ref:
                       type: string
-                      description: "Path to the agent manifest, relative to the MAS manifest directory."
+                      description: "Path to the agent manifest, relative to the MAS manifest directory. The member's logic is an Agent spec this MAS hosts."
+                    endpoint:
+                      type: string
+                      minLength: 1
+                      description: >
+                        Name of an infra Application row. The member is hosted by someone else at that endpoint;
+                        the row says how to call it. Exactly one of ref, endpoint or an inline Agent.
                     count:
                       type: integer
                       minimum: 1

@@ -74,6 +74,8 @@ class ResolvedInfra:
     # (secret params: SecretRefs). ``active_hooks`` is what the Flavour bound (``bind.hooks``, else every enabled row).
     hooks: dict[str, dict[str, Any]] = field(default_factory=dict)
     active_hooks: list[dict[str, Any]] = field(default_factory=list)
+    # The Application endpoint each agent's harness is attached at (``bind.agents.<id>.harness``).
+    agent_harness: dict[str, str] = field(default_factory=dict)
     # One token per bind that uses identity: the wallets of two runs in one process never read each other's.
     identity_scope: str = ""
     # Per-agent secrets of the bound identity records: derived name -> (agent, base name). Ctl makes the missing ones.

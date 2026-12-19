@@ -19,6 +19,8 @@ from mas.ctl.cli.bind_flags import (
 from mas.ctl.cli.common_flags import flavour_option, session_configs, session_inputs
 from mas.ctl.cli.obs_flags import observability_options, resolve_observability_config
 from mas.ctl.compile import fill_agent_defaults
+from mas.ctl.harness import HarnessError
+from mas.ctl.harness.attach import bound_name, external_member_manifest, harness_loop
 from mas.ctl.infra.resolve import application_endpoint_is_deployed
 from mas.ctl.runtime_cli import load_merged_agent_manifest
 from mas.ctl.session.bootstrap import InstantiationOptions, instantiate_runtime
@@ -31,7 +33,7 @@ from mas.ctl.session.observability import cli_replaced_plugin_set, obs_config_to
 
 
 @click.command(name="serve")
-@click.argument("agent", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.argument("agent", type=click.Path(dir_okay=False, path_type=Path))
 @session_inputs
 @listen_option
 @click.option(
@@ -76,8 +78,17 @@ def serve_agent_cmd(
     events_format: str | None,
     transport_observability: tuple[str, ...] = (),
 ) -> None:
-    """Serve an agent through the agent_expose plugin selected by its infra endpoint."""
+    """Serve an agent through the agent_expose plugin selected by its infra endpoint.
+
+    AGENT is an Agent manifest. A name that is no file is a member of a MAS that has no Agent spec
+    (an agency entry with ``endpoint``): it is served only if the Flavour binds a harness to it
+    (``bind.agents.<name>.harness``).
+    """
     from mas.ctl.paths import manifest_cwd
+
+    external = not agent.exists()
+    if external:
+        agent = external_member_manifest(str(agent))
 
     overrides = with_connects(connects=connects, binds=binds, overrides=overrides, listens=listens)
     from mas.ctl.session.flavour import flavour_argument
@@ -164,6 +175,20 @@ def serve_agent_cmd(
             raise click.ClickException(
                 f"Agent {agent_id!r} has spec.loop, which serve cannot host on a Flavour chain yet"
             )
+        harness = bound_name(agent_id, infra)
+        if external and harness is None:
+            raise click.ClickException(
+                f"{agent_id!r} is no Agent file, and no harness is bound to it: set bind.agents.{agent_id}.harness"
+            )
+        if harness is not None:
+            if on_chain:
+                raise click.ClickException(
+                    f"Agent {agent_id!r} is bound to a harness, which serve cannot host on a Flavour chain yet"
+                )
+            try:
+                manifest = harness_loop(manifest, infra, agent_id=agent_id, name=harness, external=external)
+            except HarnessError as exc:
+                raise click.ClickException(str(exc)) from exc
         if loop_binding(manifest) is not None:
             from mas.ctl.run_record import record_run_start
 

@@ -103,6 +103,8 @@ def validate_cmd(
 
     if _hooks_unfit(paths):
         failed += 1
+    if _members_unresolved(paths):
+        failed += 1
     raise SystemExit(1 if failed else 0)
 
 
@@ -142,6 +144,36 @@ def _hooks_unfit(paths: tuple[str, ...]) -> bool:
         for issue in collect_hook_fit_issues(mas, resolved):
             click.echo(f"  [error] {file}: {issue.message}")
             bad = True
+    return bad
+
+
+def _members_unresolved(paths: tuple[str, ...]) -> bool:
+    """Check each MAS file's agency entries: each `endpoint:` must name an infra Application row."""
+    from mas.ctl.compile import CompileError, member_sources
+    from mas.ctl.infra.resolve import resolve_infra_refs
+    from mas.ctl.workspace.config import WorkspaceConfig
+
+    bad, resolved = False, None
+    for raw in paths:
+        path = Path(raw)
+        for file in [path] if path.is_file() else sorted([*path.rglob("*.yaml"), *path.rglob("*.yml")]):
+            try:
+                mas = safe_yaml_load(file.read_text(encoding="utf-8"))
+            except (OSError, YamlLoadError):
+                continue
+            if not isinstance(mas, dict) or str(mas.get("kind") or "").lower() != "mas":
+                continue
+            if resolved is None:
+                workspace = WorkspaceConfig.load()
+                try:
+                    resolved = resolve_infra_refs(list(workspace.effective_infra_refs), workspace=workspace)
+                except Exception:
+                    return False
+            try:
+                member_sources(mas, resolved, None)
+            except CompileError as exc:
+                click.echo(f"  [error] {file}: {exc}")
+                bad = True
     return bad
 
 
