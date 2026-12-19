@@ -175,7 +175,17 @@ def kind(name: str) -> Kind | None:
 def _tree(root: Path) -> list[Path]:
     if root.is_file():
         return [root]
-    return sorted(p for p in root.rglob("*.py") if "__pycache__" not in p.parts)
+    return sorted(p for p in root.rglob("*") if _hashed(p, root))
+
+
+def _hashed(path: Path, root: Path) -> bool:
+    """A source of a kernel folder: Python, and the machine specs and couplings the engine runs (they are the code)."""
+    if "__pycache__" in path.parts or not path.is_file():
+        return False
+    if path.suffix == ".py":
+        return True
+    rel = path.relative_to(root).parts
+    return path.suffix == ".yaml" and ("machines" in rel or root.name == "machines") and "specs" in (root.name, *rel)
 
 
 def _name(path: Path, base: Path | None) -> str:

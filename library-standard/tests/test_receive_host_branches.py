@@ -390,3 +390,17 @@ def test_a_timer_is_replaced_cancelled_kept_in_a_checkpoint_and_needs_an_async_r
     sync = ReceiveHost(SessionTurnMailbox(), server=True)  # on-delegation: a queued message starts no turn
     assert not sync.set_timer("b", "s1", "t", 0)
     assert sync.async_idle()
+
+
+def test_a_timer_that_is_stale_or_fires_on_a_closing_host_delivers_nothing() -> None:
+    host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Inbox())
+    key = ("b", "s1", "t")
+    try:
+        host._fire_timer(key, object())  # nothing armed under that key: a stale notice, no message
+        assert host.mailbox.queue.pending("s1", agent_id="b") == ()
+        host._stop.set()
+        host._timers[key] = (0.0, token := object())
+        host._fire_timer(key, token)  # the host is closing: nothing is delivered
+        assert host._firing == {}
+    finally:
+        host.close()

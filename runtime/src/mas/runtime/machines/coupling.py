@@ -1,0 +1,322 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+"""How machines plug into each other: a coupling is a spec too (schema ``coupling/v1``).
+
+A machine says nothing about who feeds it. A coupling does: a *link* wires an output of one machine to an input of
+another (``timer_inbox`` says ``message``; ``host_flow`` takes it as ``msg``), and an *external* declaration says who
+else feeds an input (a human, the lifecycle, the clock, the model).
+
+The load-time checks (:meth:`Coupling.problems`) fail when a link names an output or an input the machines do not
+have, when an input is neither linked nor declared external (a dangling input), when an input is both, or when a
+machine of the coupling breaks a rule of its own (exactly one rule for every input in every state).
+
+:class:`Network` runs the machines together: it holds one state tuple for each, feeds one of them an input, and
+delivers what that machine says to the inputs it is linked to, in the order the links are written, until nothing more
+is said. A flavour or a MAS composes machines by name: a coupling lists the machines, a plugin brings its own
+``machine.yaml``.
+
+This module imports nothing of the testkit.
+"""
+
+from __future__ import annotations
+
+import ast
+from collections import deque
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any
+
+from mas.runtime.machines.spec import SPECS, Machine, State, load, load_file
+
+COUPLINGS = SPECS / "couplings"
+HOP_LIMIT = 1000  # a loop of links that never ends is an error, not a hang
+
+Port = tuple[str, str]  # (machine, output or input)
+
+
+def outputs(machine: Machine) -> set[str]:
+    """Every output name a machine can say (the parts of ``a+b`` apart)."""
+    out: set[str] = set()
+    for rule in machine.rules:
+        for node in ast.walk(ast.parse(rule.out.strip(), mode="eval")):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                out.update(w for w in node.value.split("+") if w)
+    return out
+
+
+@dataclass(frozen=True)
+class Coupling:
+    """The wiring of a set of machines."""
+
+    name: str
+    machines: tuple[str, ...]
+    links: tuple[tuple[Port, Port], ...]  # (from machine.output, to machine.input), in delivery order
+    external: Mapping[str, Mapping[str, str]] = field(default_factory=dict)  # machine -> {input: who feeds it}
+    of_kind: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # plugin kind -> machines it brings
+    doc: str = ""
+    # An input of a machine that is one plugin API met in another situation: ``machine.input`` -> the API input.
+    variant_of: Mapping[str, str] = field(default_factory=dict)
+    # An API of a machine's group that the machine has no input for, with why (it changes nothing).
+    no_input: Mapping[str, str] = field(default_factory=dict)
+    base: Path | None = None  # where the coupling file is: a machine named ``x.yaml`` is read from there
+    # Machines a plugin brings (not in the library of MAS Lab): by name, already read and checked.
+    extra: Mapping[str, Machine] = field(default_factory=dict, compare=False)
+
+    def tables(self) -> dict[str, Machine]:
+        """The machines it names: one of MAS Lab by name, or a file beside the coupling (a plugin's machine)."""
+        out: dict[str, Machine] = {}
+        for name in self.machines:
+            if name in self.extra:
+                out[name] = self.extra[name]
+            elif name.endswith(".yaml"):
+                machine = load_file((self.base or Path()) / name)
+                out[machine.name] = machine
+            else:
+                out[name] = load(name)
+        return out
+
+    def problems(self, tables: Mapping[str, Machine] | None = None) -> list[str]:
+        """What is wrong with the declared ports against the machines (default: the ones the coupling names)."""
+        tables = dict(tables) if tables is not None else self.tables()
+        bad: list[str] = []
+        for (src, out), (dst, inp) in self.links:
+            if src in tables and out not in outputs(tables[src]):
+                bad.append(f"link {src}.{out} -> {dst}.{inp}: {src} never says {out!r}")
+            if dst in tables and inp not in {i.name for i in tables[dst].inputs}:
+                bad.append(f"link {src}.{out} -> {dst}.{inp}: {dst} has no input {inp!r}")
+        linked = {(dst, inp) for _, (dst, inp) in self.links}
+        for name, table in tables.items():
+            ext = self.external.get(name, {})
+            for i in table.inputs:
+                if (name, i.name) not in linked and i.name not in ext:
+                    bad.append(f"{name}.{i.name}: no machine drives it and no outside source is declared")
+                if (name, i.name) in linked and i.name in ext:
+                    bad.append(f"{name}.{i.name}: declared both linked and external")
+            for stale in set(ext) - {i.name for i in table.inputs}:
+                bad.append(f"{name}.{stale}: declared external but is not an input")
+            bad += [f"{name}: {p}" for p in table.problems()]
+            bad += [f"{name} needs {n!r}, which is not in the coupling" for n in table.needs or () if n not in tables]
+        for (src, out), (dst, inp) in self.links:
+            if (
+                src in tables
+                and dst in tables
+                and dst not in (tables[src].needs or ())
+                and src not in (tables[dst].needs or ())
+            ):
+                bad.append(
+                    f"link {src}.{out} -> {dst}.{inp}: neither machine needs the other, so they cannot be linked"
+                )
+        layers = self.layers(tables)
+        bad += [f"{name}: its needs form a loop, so it has no layer" for name in tables if name not in layers]
+        return bad
+
+    def layers(self, tables: Mapping[str, Machine] | None = None) -> dict[str, int]:
+        """The layer of each machine, from what it needs: 1 for a machine that needs none, and one above the highest
+        machine it needs for the others. No layer is written anywhere: put a machine in between and the ones above it
+        move up. A machine whose ``needs`` form a loop has no layer (:meth:`problems` says so)."""
+        tables = dict(tables) if tables is not None else self.tables()
+        out: dict[str, int] = {}
+
+        def climb(name: str, path: tuple[str, ...]) -> int | None:
+            if name in out:
+                return out[name]
+            if name in path or name not in tables:
+                return None
+            below = [climb(n, (*path, name)) for n in tables[name].needs or () if n in tables]
+            if any(b is None for b in below):
+                return None
+            out[name] = 1 + max(below, default=0)
+            return out[name]
+
+        for name in tables:
+            climb(name, ())
+        return out
+
+    def api_problems(self, tables: Mapping[str, Machine] | None = None) -> list[str]:
+        """What is wrong with the API vocabulary (``mas.runtime.boundary.apis``) against the machines.
+
+        Every external input of a machine has exactly one owner: a plugin API that drives it, or the host alone (the
+        clock, the lifecycle, a person). An API drives only inputs that exist, and no API drives a host-only input."""
+        from mas.runtime.boundary.apis import ALL, HOST_ONLY
+
+        tables = dict(tables) if tables is not None else self.tables()
+        inputs = {name: {i.name for i in table.inputs} for name, table in tables.items()}
+        bad: list[str] = []
+        host = {name for names in HOST_ONLY.values() for name in names}
+        drives: dict[str, list[str]] = {}
+        for spec in ALL.values():
+            for name in spec.drives:
+                if name != "-":
+                    drives.setdefault(name, []).append(spec.full)
+        for name, apis in drives.items():
+            machine, _, inp = name.partition(".")
+            if name in host:
+                bad.append(f"{', '.join(apis)} drives {name}, which only the host may feed")
+            has = machine in tables and inp in inputs[machine]
+            if machine in tables and not has and name not in self.no_input:
+                bad.append(f"{', '.join(apis)} drives {name}: {machine} has no input {inp!r}")
+            if has and name in self.no_input:
+                bad.append(f"{name} is listed as having no input, but {machine} has one: drop it from no_input")
+        for name, base in self.variant_of.items():
+            if name.partition(".")[0] in tables and base not in drives:
+                bad.append(f"{name} is a variant of {base}, which no plugin API drives")
+        for name in host:
+            machine, _, inp = name.partition(".")
+            if machine in tables and inp not in inputs[machine]:
+                bad.append(f"host-only {name}: {machine} has no input {inp!r}")
+        for machine in tables:
+            if machine in self.extra:  # a plugin's own machine: its file names the source of each input it takes
+                continue
+            for inp in self.external.get(machine, {}):
+                name = self.variant_of.get(f"{machine}.{inp}", f"{machine}.{inp}")
+                if name not in host and name not in drives:
+                    bad.append(f"{name}: an external input that no plugin API drives and the host does not claim")
+        return bad
+
+    def assemble(self, brought: Mapping[str, Machine] | None = None) -> Coupling:
+        """The coupling of the machines it names and of ``brought`` (the machines of the wired plugins), with the
+        links, the external sources and the plugin kinds each machine states in its own file added to what the
+        coupling file says. Nothing is written about a machine anywhere but in its own file: adding a machine
+        edits no runtime file. The order of delivery is the order of the machines, then of their links."""
+        extra = {**self.extra, **(brought or {})}
+        names = (*self.machines, *(n for n in extra if n not in self.machines))
+        tables = Coupling(**{**self.__dict__, "machines": names, "extra": extra}).tables()
+        links = list(self.links)
+        external = {m: dict(w) for m, w in self.external.items()}
+        of_kind = {k: list(v) for k, v in self.of_kind.items()}
+        for name, table in tables.items():
+            for src, dst in table.links:
+                (sm, so), (dm, di) = src.split(".", 1), dst.split(".", 1)
+                if ((sm, so), (dm, di)) not in links:
+                    links.append(((sm, so), (dm, di)))
+            for who, inputs in table.external:
+                for n in inputs:
+                    external.setdefault(name, {})[n] = who
+            for kind in table.brought_by:
+                if name not in of_kind.setdefault(kind, []):
+                    of_kind[kind].append(name)
+        return replace(
+            self,
+            machines=names,
+            links=tuple(links),
+            external=external,
+            of_kind={k: tuple(v) for k, v in of_kind.items()},
+            extra=extra,
+        )
+
+    def machines_for(self, kinds: set[str]) -> list[str]:
+        """The machines the plugin kinds of a spec bring, in a stable order."""
+        names: list[str] = []
+        for kind in sorted(kinds):
+            names += [n for n in self.of_kind.get(kind, ()) if n not in names]
+        return names
+
+    def links_among(self, names: list[str]) -> list[dict[str, str]]:
+        """The declared links whose two machines are both in ``names``."""
+        return [{"from": f"{s}.{o}", "to": f"{d}.{i}"} for (s, o), (d, i) in self.links if s in names and d in names]
+
+    def network(self, tables: Mapping[str, Machine] | None = None) -> Network:
+        return Network(self, tables)
+
+
+def from_dict(data: Mapping[str, Any]) -> Coupling:
+    if data.get("schema") != "coupling/v1":
+        raise ValueError(f"schema must be 'coupling/v1', not {data.get('schema')!r}")
+    extra = set(data) - {"schema", "name", "doc", "machines", "links", "external", "of_kind", "variant_of", "no_input"}
+    if extra:
+        raise ValueError(f"unknown keys {sorted(extra)}")
+    links = []
+    for link in data.get("links") or ():
+        (sm, so), (dm, di) = (str(link["from"]).split(".", 1), str(link["to"]).split(".", 1))
+        links.append(((sm, so), (dm, di)))
+    ext: dict[str, dict[str, str]] = {}
+    for machine, who in dict(data.get("external") or {}).items():
+        for source, names in dict(who).items():
+            for n in names:
+                ext.setdefault(str(machine), {})[str(n)] = str(source)
+    return Coupling(
+        name=str(data["name"]),
+        machines=tuple(str(m) for m in data.get("machines") or ()),
+        links=tuple(links),
+        external=ext,
+        of_kind={str(k): tuple(str(m) for m in v) for k, v in dict(data.get("of_kind") or {}).items()},
+        doc=str(data.get("doc", "")).strip(),
+        variant_of={str(k): str(v) for k, v in dict(data.get("variant_of") or {}).items()},
+        no_input={str(k): str(v) for k, v in dict(data.get("no_input") or {}).items()},
+    )
+
+
+def load_coupling(name_or_path: str | Path = "host") -> Coupling:
+    """The coupling called ``name`` (``specs/couplings/<name>.yaml``) or the file at a path, assembled with what the
+    machines it names say about their own wiring (:meth:`Coupling.assemble`)."""
+    from mas.runtime.spec.yaml_errors import safe_yaml_load
+
+    path = Path(name_or_path)
+    if not path.suffix:
+        path = COUPLINGS / f"{name_or_path}.yaml"
+    data = safe_yaml_load(path.read_text(encoding="utf-8"), source=str(path))
+    try:
+        return replace(from_dict(data), base=path.parent).assemble()
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ValueError(f"{path}: {exc}") from exc
+
+
+def plugin_machine_file(module_file: str | Path) -> Path | None:
+    """Where a plugin ships its machine: ``<module>.machine.yaml`` next to ``<module>.py``, or ``machine.yaml`` in
+    the folder of a package. ``None`` when it ships none."""
+    module_file = Path(module_file)
+    candidates = [module_file.with_name(f"{module_file.stem}.machine.yaml")]
+    if module_file.name == "__init__.py":
+        candidates.insert(0, module_file.with_name("machine.yaml"))
+    return next((c for c in candidates if c.is_file()), None)
+
+
+def plugin_machine(module_file: str | Path) -> Machine | None:
+    """The machine a plugin ships, refused when it breaks a rule of a machine spec; ``None`` when it ships none."""
+    path = plugin_machine_file(module_file)
+    return load_file(path) if path else None
+
+
+@dataclass(frozen=True)
+class Delivery:
+    """One input delivered to one machine and what it said."""
+
+    machine: str
+    input: str
+    out: str
+    accepted: bool
+
+
+class Network:
+    """Machines run together: one state each, inputs delivered along the links in a fixed order."""
+
+    def __init__(self, coupling: Coupling, tables: Mapping[str, Machine] | None = None) -> None:
+        self.coupling = coupling
+        self.tables = dict(tables) if tables is not None else coupling.tables()
+        self.states: dict[str, State] = {n: m.initial() for n, m in self.tables.items()}
+        self._out: dict[Port, list[Port]] = {}
+        for src, dst in coupling.links:
+            self._out.setdefault(src, []).append(dst)
+
+    def feed(self, machine: str, inp: str, **params: Any) -> list[Delivery]:
+        """Give ``machine`` an input from outside, then deliver what it says; the whole trace, first to last."""
+        trace: list[Delivery] = []
+        todo: deque[tuple[str, str, dict[str, Any]]] = deque([(machine, inp, params)])
+        while todo:
+            if len(trace) >= HOP_LIMIT:
+                raise RuntimeError(f"{self.coupling.name}: more than {HOP_LIMIT} deliveries; the links form a loop")
+            name, i, p = todo.popleft()
+            table = self.tables[name]
+            nxt, out, accepted = table.run(self.states[name], i, table.params_for(**p) if p else None)
+            self.states[name] = nxt
+            trace.append(Delivery(name, i, str(out), accepted))
+            for part in str(out).split("+"):
+                todo.extend((dst, di, {}) for dst, di in self._out.get((name, part), ()))
+        return trace
+
+    def encode(self) -> dict[str, dict[str, Any]]:
+        return {n: self.tables[n].encode(s) for n, s in self.states.items()}
+
+    def decode(self, data: Mapping[str, Mapping[str, Any]]) -> None:
+        self.states = {n: self.tables[n].decode(data[n]) for n in self.tables}

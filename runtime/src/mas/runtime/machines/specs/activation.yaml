@@ -1,0 +1,38 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The activation slot: who is active in one slot of an agent (agent, session, context id).
+#
+# The slot holds the turns running and the delegation answers awaited. It is ``idle`` with neither, ``active`` with a
+# turn running, ``waiting`` while an answer is awaited. The counters are whole numbers with no upper bound. A checker that
+# walks the graph of states caps them (two of each by default, ``bounded(n)`` for more) and that cap is also the
+# ``limit`` a delegation may leave open; the host gives its own limit (or none) to each step.
+schema: machine/v1
+name: activation
+doc: "The activation slot: who is active in one slot of an agent (agent, session, context id)."
+needs: []
+external:
+  "the agent's delegations": [delegate, answer]
+brought_by: [receive_api]
+params: ["limit"]
+check_bound: 2
+vars:
+  turns: {domain: "nat", init: 0}
+  open: {domain: "nat", init: 0}
+derived:
+  state: "'waiting' if open > 0 else 'active' if turns > 0 else 'idle'"
+observe: ["turns", "open", "state"]
+inputs:
+  start: {where: "turns < bound", doc: "a turn begins (idle to active; another turn is counted)", spec: ["activation-state#start"]}
+  finish: {doc: "a turn is over", spec: ["activation-state#finish"]}
+  delegate: {doc: "a call is sent and its answer is wanted, up to the limit", spec: ["activation-state#delegate"]}
+  answer: {doc: "a delegation's answer came back", spec: ["activation-state#answer"]}
+rules:
+  - {input: "start", set: {turns: "turns + 1"}, out: "'begin' if turns == 0 and open == 0 else 'count'"}
+  - {input: "finish", guard: "turns > 0", set: {turns: "turns - 1"}, out: "'drain' if turns == 1 and open == 0 else 'count'"}
+  - {input: "finish", guard: "turns == 0", out: "'refuse'", accepted: false}
+  - {input: "delegate", guard: "open < limit", set: {open: "open + 1"}, out: "'wait'"}
+  - {input: "delegate", guard: "open >= limit", out: "'refuse'", accepted: false}
+  - {input: "answer", guard: "open > 0", set: {open: "open - 1"}, out: "'resume' if open == 1 else 'wait'"}
+  - {input: "answer", guard: "open == 0", out: "'refuse'", accepted: false}
+properties:
+  a_turn_can_end: {kind: "reaches", expr: "state == 'idle'", doc: "from every state the slot can become idle again"}

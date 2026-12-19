@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import pytest
 from kit_rows import one_row
+from mas.runtime.machines.coupling import load_coupling
 from mas.testkit import machines
 from mas.testkit.contracts.machine import MachineSubject, run_invariants, subject_for
 from mas.testkit.contracts.machine_drivers import ChildrenDriver, WalletDriver
-from mas.testkit.machines import ports, spec
+from mas.testkit.machines import spec
+
+HOST = load_coupling("host")
 
 
 def verdict(name: str, driver: type, inv_id: str) -> str:
@@ -164,8 +167,8 @@ def test_the_rows_of_plugin_apis_are_read_and_cited_by_the_two_tables() -> None:
 def test_the_two_tables_agree_with_the_documents_and_the_ports() -> None:
     tables = {n: machines.get(n) for n in machines.NAMES}
     assert spec.problems(list(tables.values())) == []
-    assert ports.problems(tables) == []
-    assert ports.api_problems(tables) == []
+    assert HOST.problems(tables) == []
+    assert HOST.api_problems(tables) == []
 
 
 def test_a_row_of_plugin_apis_that_no_table_cites_is_reported() -> None:
@@ -182,7 +185,7 @@ def test_an_api_that_drives_an_input_the_table_lacks_is_reported() -> None:
         inputs=tuple(i for i in wallet.inputs if i.name != "revoke"),
         rules=tuple(r for r in wallet.rules if r.input != "revoke"),
     )
-    assert any("wallet.revoke" in p for p in ports.api_problems({"wallet": cut}))
+    assert any("wallet.revoke" in p for p in HOST.api_problems({"wallet": cut}))
 
 
 def test_the_subjects_are_the_ones_the_machine_kit_builds() -> None:

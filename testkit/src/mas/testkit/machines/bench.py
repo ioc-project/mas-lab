@@ -1,0 +1,107 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+"""How much a step of the engine costs next to a hand-written one, and what a whole turn of machines costs.
+
+``python -m mas.testkit.machines.bench`` prints the numbers. The tests (``test_machine_bench.py``) hold the engine to
+a ratio of the hand-written step, not to a time, so they pass on a slow machine and fail on a slow engine.
+
+The hand-written reference below is the activation step as it was written before the slot ran from its spec: a pure
+function over two counters. It is the fastest way to write that machine in Python, which is what the engine is
+measured against.
+"""
+
+from __future__ import annotations
+
+import json
+import timeit
+from collections.abc import Callable
+
+from mas.runtime.machines.coupling import load_coupling
+from mas.runtime.machines.spec import load
+
+_EVENTS = ("start", "delegate", "answer", "finish")
+
+
+def hand_step(turns: int, open_: int, event: str, limit: int | None = None) -> tuple[int, int, str]:
+    """The activation machine written by hand: ``(turns, open, event, limit) -> (turns, open, output)``."""
+    if event == "start":
+        return turns + 1, open_, "begin" if not turns and not open_ else "count"
+    if event == "finish":
+        if not turns:
+            return turns, open_, "refuse"
+        return turns - 1, open_, "drain" if turns == 1 and not open_ else "count"
+    if event == "delegate":
+        if limit is not None and open_ >= limit:
+            return turns, open_, "refuse"
+        return turns, open_ + 1, "wait"
+    if not open_:
+        return turns, open_, "refuse"
+    return turns, open_ - 1, "resume" if open_ == 1 else "wait"
+
+
+def _best(fn: Callable[[], object], number: int, repeat: int = 5) -> float:
+    """Microseconds for one call: the best of several runs, which is the least disturbed by the machine."""
+    return min(timeit.repeat(fn, number=number, repeat=repeat)) / number * 1e6
+
+
+def step_cost(number: int = 100_000) -> dict[str, float]:
+    """Microseconds for one step: the hand-written function, the engine's ``run`` and the pure ``step`` of the spec."""
+    from mas.runtime.machines.spec import step
+
+    spec = load("activation")
+    state, no_limit = (1, 1), spec.params_for()
+    from mas.runtime.machines import trace
+
+    out = {
+        "hand_written": _best(lambda: hand_step(1, 1, "answer"), number),
+        "engine_run": _best(lambda: spec.run(state, "answer", no_limit), number),
+        "engine_step": _best(lambda: step(spec, state, "answer"), number),
+    }
+    old = trace.set_trace(True, sink=lambda _event: None)  # the step event built and handed to a sink that drops it
+    try:
+        out["engine_run_traced"] = _best(lambda: spec.run(state, "answer", no_limit), max(number // 4, 1))
+    finally:
+        trace.set_trace(old)
+    return out
+
+
+def turn_cost(turns: int = 2_000) -> dict[str, float]:
+    """Microseconds for one turn of a slot (start, a delegation and its answer, finish), by hand and by the engine."""
+    spec = load("activation")
+    no_limit = spec.params_for()
+
+    def by_hand() -> None:
+        t, o = 0, 0
+        for _ in range(turns):
+            for event in _EVENTS:
+                t, o, _out = hand_step(t, o, event, 4)
+
+    def by_engine() -> None:
+        s = spec.initial()
+        p = spec.params_for(limit=4)
+        for _ in range(turns):
+            for event in _EVENTS:
+                s, _out, _ok = spec.run(s, event, p)
+
+    host = load_coupling("host")
+
+    def whole_host() -> None:
+        net = host.network()
+        net.feed("host_flow", "msg")
+        for event in ("ctx", "llm_tool", "tool_result", "ctx", "llm_stop"):
+            net.feed("dp_scheduler", event)
+
+    del no_limit
+    return {
+        "slot_by_hand": _best(by_hand, 1, 5) / turns,
+        "slot_by_engine": _best(by_engine, 1, 5) / turns,
+        "host_turn_four_machines": _best(whole_host, 200),
+    }
+
+
+def report() -> dict[str, dict[str, float]]:
+    return {"step_us": step_cost(), "turn_us": turn_cost()}
+
+
+if __name__ == "__main__":
+    print(json.dumps({k: {n: round(v, 3) for n, v in d.items()} for k, d in report().items()}, indent=1))

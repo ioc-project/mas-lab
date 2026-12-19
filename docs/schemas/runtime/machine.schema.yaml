@@ -1,0 +1,108 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+$schema: "https://json-schema.org/draft-07/schema#"
+$id: "machine/v1"
+title: "Machine spec"
+description: >
+  A Mealy machine the runtime runs as it is written (mas.runtime.machines.spec). The state is one value for each
+  variable. A rule says, for an input and a guard, the next value of the variables it sets, the output, and whether the
+  input is accepted. Guards, updates and outputs are expressions: names, numbers, strings, and/or/not, comparisons,
+  `in` a tuple of constants, + and -, and `a if c else b`. A variable declared `nat` is a whole number >= 0 with no
+  upper bound; a checker that walks the states caps it. A plugin ships such a file next to its module, as
+  `<module>.machine.yaml`, or as `machine.yaml` in a package.
+type: object
+required: [schema, name, needs, vars, observe, inputs, rules]
+additionalProperties: false
+properties:
+  schema: {const: "machine/v1"}
+  name: {type: string, minLength: 1}
+  doc: {type: string, description: "One line: what the machine is."}
+  params:
+    type: array
+    items: {type: string}
+    description: "Numbers the host gives a step (a limit). In a bounded walk each is the bound; absent means no limit."
+  needs:
+    type: array
+    items: {type: string}
+    uniqueItems: true
+    description: "The machines whose symbols or state this one uses. A machine has no layer of its own: it stands one above the highest machine it needs, so putting a machine in between moves the ones above it."
+  external:
+    type: object
+    additionalProperties: {type: array, items: {type: string}}
+    description: "Who feeds the inputs no link drives: a source (a plugin API such as `identity.delegate`, or a host-only one such as `the clock`) and the inputs it feeds. An input has one source."
+  links:
+    type: array
+    items:
+      type: object
+      required: [from, to]
+      additionalProperties: false
+      properties:
+        from: {type: string, description: "machine.output"}
+        to: {type: string, description: "machine.input"}
+    description: "Wires from an output of one machine to an input of another, one end being this machine and the other a machine it needs (it never reaches up). The coupling of a MAS is assembled from the machines of its wired plugins."
+  brought_by:
+    type: array
+    items: {type: string}
+    description: "The plugin kinds whose wiring brings this machine into the coupling."
+  check_bound: {type: integer, minimum: 1, description: "The cap a checker walks a `nat` with when nobody says another."}
+  vars:
+    type: object
+    minProperties: 1
+    additionalProperties:
+      type: object
+      required: [domain, init]
+      additionalProperties: false
+      properties:
+        domain:
+          oneOf:
+            - {const: "nat"}
+            - {type: array, minItems: 1, items: {type: [string, number, boolean]}}
+        init: {type: [string, number, boolean]}
+  derived:
+    type: object
+    additionalProperties: {type: string}
+    description: "name -> expression: a value read from the variables, also observable."
+  observe:
+    type: array
+    items: {type: string}
+    description: "The variables and derived values the real object lets us see."
+  inputs:
+    type: object
+    minProperties: 1
+    additionalProperties:
+      type: object
+      additionalProperties: false
+      properties:
+        event: {type: string, description: "The name the real system gives it (an event class)."}
+        where: {type: string, description: "The states a checker feeds it in (`bound` is the checker's bound)."}
+        driven: {type: boolean}
+        doc: {type: string}
+        spec: {type: array, items: {type: string, pattern: "^[a-z-]+#[A-Za-z0-9_-]+$"}}
+  rules:
+    type: array
+    minItems: 1
+    items:
+      type: object
+      required: [input]
+      additionalProperties: false
+      properties:
+        input: {type: string}
+        guard: {type: string}
+        set: {type: object, additionalProperties: {type: string}}
+        out: {type: string}
+        accepted: {type: boolean}
+        via: {type: array, items: {type: string}}
+        spec: {type: array, items: {type: string, pattern: "^[a-z-]+#[A-Za-z0-9_-]+$"}}
+  properties:
+    type: object
+    description: "Properties of the whole machine, checked on its graph of states."
+    additionalProperties:
+      type: object
+      required: [kind, expr]
+      additionalProperties: false
+      properties:
+        kind: {enum: [reaches, invariant, transition]}
+        expr: {type: string}
+        when: {type: string}
+        doc: {type: string}
+        spec: {type: array, items: {type: string}}

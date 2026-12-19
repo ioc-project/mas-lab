@@ -141,6 +141,24 @@ def test_a_catalog_that_declares_no_other_backend_is_not_held_to_agreeing_with_o
     assert verdict(Good, "KC-10", {}) == "outside"
 
 
+def test_every_skill_backend_the_kit_compares_can_run() -> None:
+    """KC-10 builds the catalog over every registered backend, so a backend whose package is missing makes the check
+    unable to run, which is a failure and not a skip. Say why, and what to install, before the kit's own error."""
+    from mas.library.skills.plugins.skill_plugin_registry import SkillPluginRegistry
+
+    cls = get_registry().resolve_by_type("skill_catalog", "catalog").load_class()
+    gone = []
+    for impl in SkillPluginRegistry.available_implementations():
+        try:
+            cls({}, Path("."), impl=impl)
+        except Exception as exc:  # noqa: BLE001
+            gone.append(f"{impl}: {exc}")
+    assert not gone, (
+        "a skill backend cannot be built, so KC-10 cannot compare it (install the optional backends: "
+        f"`uv pip install -e 'library-skills[all]'`): {gone}"
+    )
+
+
 def test_the_registered_catalog_declares_its_backends() -> None:
     cls = get_registry().resolve_by_type("skill_catalog", "catalog").load_class()
     assert one_row(run_invariants(subject_for(cls, "catalog", {}), ["KC-10"]))[2] == "ok"

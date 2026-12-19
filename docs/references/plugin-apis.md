@@ -37,7 +37,7 @@ The vocabulary is closed: a name outside it, or an API of a group that the plugi
 | `process` | `start` | an operating-system process | agent loop |
 | `state` | `save`, `restore` | a checkpoint | memory, checkpoint store |
 
-Some inputs have no API at all. The host alone feeds them: the clock (`fire`, `stale`), the lifecycle (`pause`, `resume`, `abort`) and a person's answer (`hitl_allow`, `hitl_skip`, ...). No plugin kind can declare them, and the test kit checks every external input of a machine has exactly one owner, a plugin API or the host (`ports.api_problems`).
+Some inputs have no API at all. The host alone feeds them: the clock (`fire`, `stale`), the lifecycle (`pause`, `resume`, `abort`) and a person's answer (`hitl_allow`, `hitl_skip`, ...). No plugin kind can declare them, and the test kit checks every external input of a machine has exactly one owner, a plugin API or the host (`Coupling.api_problems`, written from `couplings/host.yaml`).
 
 ## The door of each group
 

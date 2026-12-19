@@ -40,6 +40,25 @@ properties:
         description: >
           When true, a local tool's own `timeout_seconds` (or `get_timeout_seconds()`) also bounds its call;
           the smaller of it and `timeout` wins.
+      machine_events:
+        oneOf:
+          - type: boolean
+          - type: array
+            items: {type: string, minLength: 1}
+            uniqueItems: true
+        default: false
+        description: >
+          Observe the steps the Mealy machines take: one value-free `machine_step` event for each (machine, input,
+          control variables before and after, output, accepted, the kernel event that caused it), through the run's
+          event stream, so it is in `events.jsonl` and the trace exporters. `true` observes every machine, a list
+          observes those named (`dp_scheduler`, `activation`, ...). Off costs one global read per step.
+      verify_machines:
+        type: boolean
+        default: false
+        description: >
+          Put every step of the kernel to the spec of its design pattern (the shadow run): from the state the kernel
+          was in, some input of that kind of event must lead to the state it is in and to what it sent, or the step
+          fails with `ShadowMismatch`. A debug and verification setting: it only watches.
       tool_worker:
         type: string
         enum: [inline, thread]
