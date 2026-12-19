@@ -10,9 +10,10 @@ that name the kit and those of every kit whose contract imports it, directly or 
 reaches them all); a change to a catalogue entry runs the tests that name its kit. A change to the source of the
 runtime, ``ctl``, a library or a lab component runs the tests that reach that module: those that import it, directly
 or through the modules they import, and those of the kit a plugin module belongs to (``library.yaml`` gives its
-category, the catalogue the kit), since the tests load plugins by name. A file no test reaches, or one that cannot be
-read (deleted), runs all of them. Packaging, the testkit's machinery and shared helpers, this script and the workflow
-run all of them; any other file runs none. The paths that start this workflow
+category, the catalogue the kit), since the tests load plugins by name. A machine spec (``machines/specs/*.yaml``) runs
+the tests that reach the code that loads it by name and the machine kit's tests. A file no test reaches, or one that
+cannot be read (deleted), runs all of them. Packaging, the testkit's machinery and shared helpers, this script and the
+workflow run all of them; any other file runs none. The paths that start this workflow
 (``.github/workflows/plugin-certificates.yml``) are the ones this script reacts to; ``tests/test_ci_testkit_tests.py``
 checks the two lists agree.
 """
@@ -153,7 +154,11 @@ def select(
             )
             kits = kits_affected_by(path, graph) if in_kit_modules else None
             if kits is None:
-                return [ALL]  # the machinery, shared data, or a module no kit imports
+                named = tests_naming_module(path, test_files) if in_kit_modules and path.endswith(".py") else []
+                if not named:
+                    return [ALL]  # the machinery, shared data, or a module no test names
+                chosen.update(named)  # a command of the kit that no contract imports: the tests that name it
+                continue
             own, users = kits
             found_own = tests_for_kit(own, test_files) if own else []
             if own and not found_own and not users:
@@ -171,6 +176,8 @@ def select(
             if closures is None:
                 closures = test_closures(test_files)
             placed = tests_reaching(path, closures)
+            if placed and "/machines/specs/" in path:
+                placed = sorted({*placed, *tests_for_kit("machine", test_files)})  # a loop over every spec reads it too
             if not placed:
                 return [ALL]  # a file no kit test reaches and no plugin manifest names: the map cannot place it
             chosen.update(placed)
@@ -272,15 +279,34 @@ def test_closures(test_files: dict[str, str]) -> dict[str, set[str]]:
     return out
 
 
-def tests_reaching(path: str, closures: dict[str, set[str]]) -> list[str]:
-    """The tests whose closure holds the module of a changed source file; for a file that is not a module (data), those
-    that reach a module of the same folder. Empty when the file is unknown (deleted, or not Python at all)."""
-    files = module_files()
+def tests_naming_module(path: str, test_files: dict[str, str]) -> list[str]:
+    """The test files that name the kit module ``path`` (``mas.testkit.a.b`` in an import, a command or a string)."""
+    rel = path.removeprefix(SRC).removesuffix(".py").removesuffix("/__init__")
+    dotted = "mas.testkit." + rel.replace("/", ".")
+    parent, _, stem = dotted.rpartition(".")
+    importing = re.compile(rf"from {re.escape(parent)} import [^\n]*\b{re.escape(stem)}\b")
+    return sorted(name for name, text in test_files.items() if dotted in text or importing.search(text))
+
+
+def modules_of(path: str, files: dict[str, Path]) -> set[str]:
+    """The modules a changed source file stands for: its own, for a Python file; for a data file, the modules of its
+    folder, or when it has none and is a ``.yaml`` spec read by name, the modules that pass its name to a call (the code
+    that loads it). Empty when the file is unknown (deleted, or data nothing names)."""
     target = (REPO_ROOT / path).resolve()
     if path.endswith(".py"):
-        modules = {m for m, f in files.items() if f.resolve() == target}
-    else:
-        modules = {m for m, f in files.items() if f.resolve().parent == target.parent}
+        return {m for m, f in files.items() if f.resolve() == target}
+    beside = {m for m, f in files.items() if f.resolve().parent == target.parent}
+    if beside or not path.endswith(".yaml") or not target.is_file():
+        return beside
+    loads = re.compile(rf"""\w\(\s*["']{re.escape(target.stem)}["']""")  # ``load("name")``: the name is an argument
+    return {m for m, f in files.items() if loads.search(f.read_text(encoding="utf-8"))}
+
+
+def tests_reaching(path: str, closures: dict[str, set[str]]) -> list[str]:
+    """The tests whose closure holds the module of a changed source file; for a file that is not a module (data), those
+    that reach a module of the same folder, or the modules that load it by name (:func:`modules_of`). Empty when the
+    file is unknown (deleted, or not Python at all)."""
+    modules = modules_of(path, module_files())
     return sorted(name for name, seen in closures.items() if seen & modules)
 
 

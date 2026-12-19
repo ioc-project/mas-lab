@@ -74,7 +74,9 @@ def fake_repo(mod, tmp_path, monkeypatch):
     runtime = "runtime/src/mas/runtime/"
     write(f"{runtime}__init__.py")
     write(f"{runtime}shared.py")
-    write(f"{runtime}only_alpha.py", "from mas.runtime import shared\n")
+    write(f"{runtime}only_alpha.py", 'from mas.runtime import shared\n\nTABLE = load("ledger")\n')
+    write(f"{runtime}machines/specs/ledger.yaml", "schema: machine/v1\n")
+    write(f"{runtime}machines/specs/stray.yaml", "schema: machine/v1\n")
     write(f"{runtime}orphan.py")
     write("runtime/src/mas/runtime/data/table.json", "{}")
     write("library-x/src/mas/library/x/plugins/thing.py", "from mas.runtime import shared\n")
@@ -90,6 +92,7 @@ def fake_repo(mod, tmp_path, monkeypatch):
         f"{T}test_alpha_kit_catches.py": "from mas.runtime import only_alpha",
         f"{T}test_beta_kit_catches.py": "import mas.runtime.shared",
         f"{T}test_gamma_kit_catches.py": "def test(): pass",
+        f"{T}test_machine_x_kit_catches.py": "def test(): pass",
     }
 
     def run(paths, **kw):
@@ -414,3 +417,25 @@ def test_the_workflow_paths_name_every_core_trigger(mod):
 def test_docs_alone_never_start_the_workflow():
     for path in ("docs/references/verify.md", "README.md", "docs/index.md", "CHANGELOG.md"):
         assert not any(_glob(p).match(path) for p in _workflow_paths()), path
+
+
+def test_a_spec_file_is_placed_by_the_code_that_loads_it_and_by_the_machine_tests(mod, fake_repo):
+    # kills: a machine spec (data under runtime/src with no module beside it) running every test
+    assert fake_repo(["runtime/src/mas/runtime/machines/specs/ledger.yaml"]) == [
+        f"{T}test_alpha_kit_catches.py",
+        f"{T}test_machine_x_kit_catches.py",
+    ]
+
+
+def test_a_spec_file_nothing_loads_runs_everything(mod, fake_repo):
+    assert fake_repo(["runtime/src/mas/runtime/machines/specs/stray.yaml"]) == [mod.ALL]
+
+
+def test_a_command_of_the_kit_no_contract_imports_runs_the_tests_that_name_it(mod):
+    path = f"{SRC}machines/docs.py"
+    files = {**FILES, f"{T}test_machine_spec.py": "subprocess.run(['python', '-m', 'mas.testkit.machines.docs'])"}
+    chosen = mod.select([path], event="pull_request", ref="refs/pull/1/merge", test_files=files, graph={path: set()})
+    assert chosen == [f"{T}test_machine_spec.py"]
+    assert mod.select([path], event="pull_request", ref="refs/pull/1/merge", test_files=FILES, graph={path: set()}) == [
+        mod.ALL
+    ]  # no test names it: the map cannot place it

@@ -69,11 +69,7 @@ def scope(paths: list[str]) -> list[str] | None:
             files = selector.module_files()
             memo: dict[str, set[str]] = {}
             reaching = {m: modules_reached(m, files, memo) for m in plugin_files(files)}
-        target = (REPO_ROOT / path).resolve()
-        if path.endswith(".py"):
-            modules = {m for m, f in files.items() if f.resolve() == target}
-        else:
-            modules = {m for m, f in files.items() if f.resolve().parent == target.parent}
+        modules = selector.modules_of(path, files)
         if not modules:
             return None  # a file the map cannot place: a new one, a deleted one, or data no module sits beside
         assert reaching is not None
