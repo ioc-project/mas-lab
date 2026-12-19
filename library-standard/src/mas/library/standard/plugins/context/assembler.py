@@ -376,6 +376,14 @@ class ContextAssemblerPlugin(BasePlugin):
         """
         _ = correlation_id
         manifest = manifest if manifest is not None else self._manifest
+        try:  # the fold at the end of the turn has no model of its own: it uses what this assembly resolved
+            ctx.assembly_model = {
+                "resolved_model": resolved_model,
+                "context_window_override": context_window,
+                "completion_tokens_override": completion_tokens,
+            }
+        except (AttributeError, TypeError):
+            pass
         notes = getattr(ctx, "compaction_notes", None)
         while isinstance(notes, list) and notes:
             self._emit_compaction(ctx, **notes.pop(0))

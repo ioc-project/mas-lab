@@ -85,7 +85,10 @@ async def compact_committed_history(ctx: Any, *, manifest: dict | None = None) -
         return None
 
     cm = cached_context_manager(ctx, resolved)
-    budget = context_manager_history_budget_hint(resolved, fixed_context_tokens=0)
+    model = getattr(ctx, "assembly_model", None)
+    budget = context_manager_history_budget_hint(
+        resolved, fixed_context_tokens=0, **(model if isinstance(model, dict) else {})
+    )
     managed = await settle(cm.manage_history(past, budget))
     if managed == past:
         return None

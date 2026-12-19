@@ -216,3 +216,12 @@ def test_without_an_agent_recorder_the_event_goes_to_the_session_observability()
         SimpleNamespace(observability=observability), reason="overflow", scope="request"
     )
     assert seen == [("context_compaction", {"reason": "overflow", "scope": "request"})]
+
+
+def test_fewer_rounds_are_kept_when_the_newest_ones_alone_are_over_the_threshold() -> None:
+    params = {**PARAMS, "keep_rounds": 2}
+    rows = _round(1, 40) + _round(2, 2000) + _round(3, 2000)  # the two newest are ~1000 tokens, the budget 800
+    ctx, cm = SimpleNamespace(in_turn_summary=None), _Cm()
+    out, report = asyncio.run(compact_in_turn(ctx, rows, cm=cm, params=params, budget_tokens=800, other_tokens=0))
+    assert out[1:] == _round(3, 2000) and report["summarized"] is True
+    assert len(cm.calls[0]) == 4  # rounds 1 and 2 were summarized

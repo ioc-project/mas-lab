@@ -153,3 +153,22 @@ async def test_assembler_sends_projected_messages_and_updates_covering_set() -> 
     assert contents[-3:] == ["q2", "a2", "now"]
     assert all(cid not in str(messages) for cid in store.order)
     assert [m["content"] for m in store.project_messages()] == ["q2", "a2"]
+
+
+async def test_the_fold_at_turn_end_uses_the_model_and_window_of_the_last_assembly() -> None:
+    class _Spy(_KeepTail):
+        budgets: list = []
+
+        async def manage_history(self, rows, budget):
+            self.budgets.append(budget)
+            return rows
+
+    store = ConversationChunkStore()
+    store.append_turn(_turn("q0", "a0"))
+    ctx = _ctx(store=store)
+    ctx._assembly_cm = _Spy()
+    ctx._assembly_cm_manifest = None
+    ctx.assembly_model = {"resolved_model": "any", "context_window_override": 9000, "completion_tokens_override": 1000}
+    await compact_committed_history(ctx)
+    await compact_committed_history(_ctx(store=store))  # no assembly yet: still folds, with the fallback window
+    assert 0 < ctx._assembly_cm.budgets[0] <= 8000
