@@ -8,13 +8,17 @@ tables (LiteLLM, OpenRouter, …) are listed as sources, not vendored.
 
 from __future__ import annotations
 
+import logging
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+logger = logging.getLogger(__name__)
 
 _CATALOG_PATH = Path(__file__).resolve().parents[1] / "spec" / "llm-model-catalog.yaml"
 # Known models must advertise these; omitting one means unsupported.
@@ -124,6 +128,34 @@ class ModelCatalog:
             self._alias_index[name] = info.name
         return True
 
+    def add_fragment(self, data: Mapping[str, Any], *, source: str = "") -> list[str]:
+        """Add the models of another ``LlmModelCatalog`` document (a library's, a lab's); returns their ids.
+
+        An entry with the id of a known model replaces it. ``extends`` names a model of this catalog (or an earlier
+        entry of the fragment) to start from, which is how a fine-tune is described: its own name, its base's
+        facts, and only what differs. A base the catalog does not know is an error naming *source*.
+        """
+        raw_models = ((data or {}).get("spec") or {}).get("models") or {}
+        added: list[str] = []
+        for name, raw in raw_models.items() if isinstance(raw_models, dict) else ():
+            if not isinstance(raw, dict):
+                continue
+            info = _parse_model(str(name), raw)
+            if raw.get("extends"):
+                base = self.get(str(raw["extends"]))
+                if base is None:
+                    raise ValueError(
+                        f"{source or 'catalog'}: model {name!r} extends {raw['extends']!r}, which is unknown"
+                    )
+                info = _extend(base, info)
+            if info.name in self.models and source:
+                logger.info("model %r from %s replaces the catalog entry of that name", info.name, source)
+            self.models[info.name] = info
+            for alias in (info.name, *info.aliases):
+                self._alias_index[alias] = info.name
+            added.append(info.name)
+        return added
+
     def accepts_modality(self, model: str | None, modality: str, direction: str = "input") -> bool:
         """Whether a model accepts ``modality`` on ``direction`` (input or output).
 
@@ -179,51 +211,57 @@ def _parse_setting(raw: Any) -> ModelSetting:
     )
 
 
+def _parse_model(name: str, raw: dict[str, Any]) -> ModelInfo:
+    aliases = tuple(str(a) for a in (raw.get("aliases") or []) if a)
+    settings_raw = raw.get("settings") or {}
+    settings = {
+        str(key): _parse_setting(value)
+        for key, value in settings_raw.items()
+        if isinstance(value, dict) or value is not None
+    }
+    return ModelInfo(
+        name=str(name),
+        aliases=aliases,
+        context_window=int(raw["context_window"]) if raw.get("context_window") else None,
+        max_output_tokens=int(raw["max_output_tokens"]) if raw.get("max_output_tokens") else None,
+        max_thinking_tokens=int(raw["max_thinking_tokens"]) if raw.get("max_thinking_tokens") is not None else None,
+        thinking_mode=str(raw["thinking_mode"]) if raw.get("thinking_mode") else None,
+        apis=tuple(str(a) for a in (raw.get("apis") or [])),
+        defaults=dict(raw.get("defaults") or {}),
+        settings=settings,
+        pricing=dict(raw.get("pricing") or {}),
+        modalities=_parse_modalities(raw["modalities"]) if "modalities" in raw else None,
+    )
+
+
+def _extend(base: ModelInfo, own: ModelInfo) -> ModelInfo:
+    """*own* on top of *base*: what *own* states wins; maps (defaults, settings, pricing) merge key by key."""
+    merged = replace(base, name=own.name, aliases=own.aliases)
+    for field_name in ("context_window", "max_output_tokens", "max_thinking_tokens", "thinking_mode", "modalities"):
+        if getattr(own, field_name) is not None:
+            merged = replace(merged, **{field_name: getattr(own, field_name)})
+    return replace(
+        merged,
+        apis=own.apis or base.apis,
+        defaults={**base.defaults, **own.defaults},
+        settings={**base.settings, **own.settings},
+        pricing={**base.pricing, **own.pricing},
+    )
+
+
 def load_model_catalog(path: Path | None = None) -> ModelCatalog:
     target = path or _CATALOG_PATH
     data = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
     meta = data.get("metadata") or {}
     spec = data.get("spec") or {}
-    models: dict[str, ModelInfo] = {}
-    alias_index: dict[str, str] = {}
-    raw_models = spec.get("models") or {}
-    if isinstance(raw_models, dict):
-        for name, raw in raw_models.items():
-            if not isinstance(raw, dict):
-                continue
-            aliases = tuple(str(a) for a in (raw.get("aliases") or []) if a)
-            settings_raw = raw.get("settings") or {}
-            settings = {
-                str(key): _parse_setting(value)
-                for key, value in settings_raw.items()
-                if isinstance(value, dict) or value is not None
-            }
-            info = ModelInfo(
-                name=str(name),
-                aliases=aliases,
-                context_window=int(raw["context_window"]) if raw.get("context_window") else None,
-                max_output_tokens=int(raw["max_output_tokens"]) if raw.get("max_output_tokens") else None,
-                max_thinking_tokens=int(raw["max_thinking_tokens"])
-                if raw.get("max_thinking_tokens") is not None
-                else None,
-                thinking_mode=str(raw["thinking_mode"]) if raw.get("thinking_mode") else None,
-                apis=tuple(str(a) for a in (raw.get("apis") or [])),
-                defaults=dict(raw.get("defaults") or {}),
-                settings=settings,
-                pricing=dict(raw.get("pricing") or {}),
-                modalities=_parse_modalities(raw["modalities"]) if "modalities" in raw else None,
-            )
-            models[info.name] = info
-            alias_index[info.name] = info.name
-            for alias in aliases:
-                alias_index[alias] = info.name
-    sources = tuple(s for s in (spec.get("sources") or []) if isinstance(s, dict))
-    return ModelCatalog(
+    catalog = ModelCatalog(
         version=str(meta.get("version") or ""),
-        sources=sources,
-        models=models,
-        _alias_index=alias_index,
+        sources=tuple(s for s in (spec.get("sources") or []) if isinstance(s, dict)),
+        models={},
+        _alias_index={},
     )
+    catalog.add_fragment(data, source=str(target))
+    return catalog
 
 
 @lru_cache(maxsize=1)

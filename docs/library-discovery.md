@@ -96,6 +96,9 @@ Kind `Library`, `apiVersion: mas/v1`, flat (no `metadata:` / `spec:`).
 | `types` / `plugins` | Plugin manifest payload (same shape as `*.plugins.yaml`) |
 | `plugin_manifests` | Extra plugin YAML files, if you split them |
 
+A library can also describe models: every `models/*.yaml` of its root (kind `LlmModelCatalog`) is added to the
+model catalog, see [LLM model catalog](manifests/llm-model-catalog.md#describing-your-own-models).
+
 When `library.yaml` declares `types:` or `plugins:`, it is also the plugin
 manifest. See [plugin-registry-manifests.md](https://github.com/ioc-project/mas-lab/blob/main/runtime/docs/plugin-registry-manifests.md).
 
