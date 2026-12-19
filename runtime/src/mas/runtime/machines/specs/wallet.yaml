@@ -11,7 +11,6 @@
 schema: machine/v1
 name: wallet
 doc: "The wallet behind the identity API: the identities it lists and how many of them are revoked."
-needs: []
 external:
   "the wallet's callers": [delegate, revoke, describe, sign]
 brought_by: [identity_scheme]

@@ -172,7 +172,6 @@ def _tiny(**over):
     data = {
         "schema": "machine/v1",
         "name": "t",
-        "needs": [],
         "vars": {"n": {"domain": "nat", "init": 0}},
         "observe": ["n"],
         "inputs": {"up": {"where": "n < bound"}, "down": {}},
@@ -195,11 +194,11 @@ def test_a_small_spec_works_and_a_hole_or_an_overlap_is_found() -> None:
     assert any("exactly one rule" in p for p in overlap.problems())
 
 
-def test_a_spec_that_does_not_say_what_it_needs_is_refused() -> None:
+def test_a_spec_that_writes_needs_is_refused_because_needs_are_derived() -> None:
     data = {"schema": "machine/v1", "name": "t", "vars": {"n": {"domain": ["a"], "init": "a"}}, "observe": ["n"]}
-    silent = from_dict({**data, "inputs": {"go": {}}, "rules": [{"input": "go", "out": "'x'"}]})
-    assert any("needs is not stated" in p for p in silent.problems())
-    assert not any("needs" in p for p in replace(silent, needs=()).problems())
+    data |= {"inputs": {"go": {}}, "rules": [{"input": "go", "out": "'x'"}], "needs": []}
+    with pytest.raises(ValueError, match="needs"):
+        from_dict(data)
 
 
 def test_a_rule_that_leaves_a_domain_is_found() -> None:
@@ -207,7 +206,6 @@ def test_a_rule_that_leaves_a_domain_is_found() -> None:
         {
             "schema": "machine/v1",
             "name": "t",
-            "needs": [],
             "vars": {"c": {"domain": ["a", "b"], "init": "a"}},
             "observe": ["c"],
             "inputs": {"go": {}},

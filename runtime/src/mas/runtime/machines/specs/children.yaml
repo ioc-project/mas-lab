@@ -10,7 +10,6 @@
 schema: machine/v1
 name: children
 doc: "The children an agent spawns: how many are alive, and how many the session has spawned."
-needs: []
 external:
   "the agent's engine tools": [spawn, spawn_deep, run, stop]
 brought_by: [engine_tool_provider]

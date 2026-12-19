@@ -2,23 +2,23 @@
 #  SPDX-License-Identifier: Apache-2.0
 # A workflow as a machine: "tool B only after tool A".
 #
-# call.consider is asked before a call leaves; result.consider before a result reaches the model. A block is a typed
-# refusal the model reads ("tool b needs tool a first"); the turn goes on. A longer workflow is the same file with
-# more states.
+# The scheduler offers every call before it leaves (dp_scheduler.call) and every result before it reaches the model
+# (dp_scheduler.result); this table joins both as a veto. A block is a typed refusal the model reads ("tool b needs
+# tool a first"); the turn goes on. A longer workflow is the same file with more states.
 schema: machine/v1
 name: b_after_a
 doc: "Tool b may run only once tool a has returned."
-needs: []
-hooks:
-  call.consider: {answers: [allow, block]}
-  result.consider: {answers: [allow]}
+links:
+  - {from: "dp_scheduler.call", to: "b_after_a.call_a", role: veto, answers: [allow, block]}
+  - {from: "dp_scheduler.call", to: "b_after_a.call_b", role: veto, answers: [allow, block]}
+  - {from: "dp_scheduler.result", to: "b_after_a.a_result", role: veto, answers: [allow]}
 vars:
   a: {domain: [not_yet, done], init: not_yet}
 observe: [a]
 inputs:
-  call_a: {event: call.consider, when: "tool == 'a'"}
-  call_b: {event: call.consider, when: "tool == 'b'"}
-  a_result: {event: result.consider, when: "tool == 'a' and ok"}
+  call_a: {when: "tool == 'a'"}
+  call_b: {when: "tool == 'b'"}
+  a_result: {when: "tool == 'a' and ok"}
 rules:
   - {input: call_a, out: "'allow'"}
   - {input: call_b, guard: "a == 'done'", out: "'allow'"}

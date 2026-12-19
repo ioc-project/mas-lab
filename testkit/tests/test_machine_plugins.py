@@ -2,10 +2,11 @@
 #  SPDX-License-Identifier: Apache-2.0
 """A plugin adds a machine without a line in any runtime file: the machine file says how it plugs in.
 
-Two plugins stand in for the real ones: an identity-like one (a second way to hold an identity, next to the wallet) and
-a journal-like one (writes a line before a call goes out and after its result comes back: the durable-execution
-journal). Each ships ``<module>.machine.yaml`` with its own ``needs``, who feeds its inputs, its links and the plugin
-kind that brings it. The coupling of the agent is assembled from those files and the checks of a coupling run on it.
+Two plugins stand in for the real ones: an identity-like one (a second way to hold an identity, next to the wallet)
+and a journal-like one (writes a line before a call goes out and after its result comes back: the durable-execution
+journal). Each ships ``<module>.machine.yaml`` with its own wiring (what it needs is derived from its links), who
+feeds its inputs, its links and the plugin kind that brings it. The coupling of the agent is assembled from those
+files and the checks of a coupling run on it.
 """
 
 from __future__ import annotations
@@ -18,7 +19,6 @@ from mas.testkit import verify
 BADGE = """schema: machine/v1
 name: badge
 doc: "An identity kept as a badge: issued, shown, or revoked."
-needs: []
 external:
   "the identity API": [issue, present, revoke]
 brought_by: [badge_scheme]
@@ -43,7 +43,6 @@ properties:
 JOURNAL = """schema: machine/v1
 name: journal
 doc: "The durable journal: an intent line before a call goes out, a result line before the answer counts."
-needs: [dp_scheduler]
 external:
   "the host": [intent]
   "the journal store": [ack]
@@ -135,12 +134,11 @@ def test_a_plugin_machine_is_checked_like_a_library_one(tmp_path, monkeypatch) -
         ),
         ('{from: "dp_scheduler.answer", to: "journal.result"}', '{from: "dp_scheduler.answer", to: "journal.nothing"}'),
         ('{from: "dp_scheduler.answer", to: "journal.result"}', '{from: "dp_scheduler.answer", to: "children.run"}'),
-        ("needs: [dp_scheduler]", "needs: []"),
     ],
 )
 def test_a_plugin_machine_that_wires_itself_wrongly_is_refused(change: str, message: str) -> None:
     broken = JOURNAL.replace(change, message)
-    with pytest.raises(ValueError, match=r"fed by two sources|no input|written in the file|does not need"):
+    with pytest.raises(ValueError, match=r"fed by two sources|no input|written in the file"):
         spec.loads(broken).check()
 
 
@@ -150,3 +148,32 @@ def test_an_input_nobody_feeds_in_a_plugin_machine_is_reported(tmp_path, monkeyp
     assert any(
         "journal.ack" in p and "no machine drives it" in p for p in verify.machines(agent, run=False)["problems"]
     )
+
+
+GUARD = """schema: machine/v1
+name: guard
+doc: "A plugin table that vetoes the call and hands its answer back to the scheduler's loop."
+external:
+  "the host": [tick]
+links:
+  - {from: "guard.verdict", to: "dp_scheduler.result", feedback: true}
+  - {from: "dp_scheduler.call", to: "guard.call", role: veto, answers: [allow, block]}
+brought_by: [guard_plugin]
+vars:
+  seen: {domain: [no, yes], init: no}
+observe: [seen]
+inputs:
+  call: {}
+  tick: {}
+rules:
+  - {input: call, set: {seen: "'yes'"}, out: "'allow'"}
+  - {input: tick, out: "'verdict'"}
+"""
+
+
+def test_a_plugin_table_brings_its_vetoes_and_its_feedback_to_the_assembled_coupling() -> None:
+    guard = spec.loads(GUARD)
+    coupling = load_coupling("host").assemble({"guard": guard})
+    assert ((("dp_scheduler", "call")), ("guard", "call")) in coupling.vetoes
+    assert (("guard", "verdict"), ("dp_scheduler", "result")) in coupling.feedback
+    assert coupling.needs()["guard"] == ("dp_scheduler",)

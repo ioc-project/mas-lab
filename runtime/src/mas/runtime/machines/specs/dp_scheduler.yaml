@@ -18,7 +18,6 @@
 schema: machine/v1
 name: dp_scheduler
 doc: "The design pattern scheduler: the phase the kernel is in between two events, and what each kind of event does to it."
-needs: [activation, dp_batch, dp_batch_retry]
 external:
   "the model, the tools and the context":
     [steer, steer_mid, steer_held, ctx, ctx_blocked, ctx_held, ctx_ended, user_fails, llm_stop, llm_tool, llm_tool_held,
@@ -27,8 +26,12 @@ external:
   "the lifecycle": [pause, resume, abort]
 links:
   - {from: "activation.begin", to: "dp_scheduler.user"}
-  - {from: "dp_scheduler.answer", to: "activation.finish"}
+  - {from: "dp_scheduler.answer", to: "activation.finish", feedback: true}
 brought_by: [design_pattern]
+offers:
+  call: "a model or tool call is about to leave: every table that vetoes it answers first"
+  result: "a tool result is about to reach the model: the tables that follow the run learn it"
+  resolved: "a human answered a held call: the tables that asked for the answer learn it"
 vars:
   phase: {domain: ["IDLE", "CTX_BUILD", "AWAITING_INGRESS"], init: "IDLE"}
   wait: {domain: ["none", "llm", "tool", "many"], init: "none"}

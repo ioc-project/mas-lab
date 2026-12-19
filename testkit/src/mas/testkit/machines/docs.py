@@ -8,7 +8,7 @@ A document holds a block between two marks::
     ...the table, written by this module...
     <!-- /machine-table -->
 
-and the layers of the machines (derived from their ``needs``, written nowhere) between ``machine-layers: host`` and
+and the layers of the machines (derived from their syncs, written nowhere) between ``machine-layers: host`` and
 ``/machine-layers`` in the same way.
 
 ``python -m mas.testkit.machines.docs --write`` rewrites each block from the spec of the machine it names and
@@ -62,16 +62,17 @@ def layers(coupling_name: str) -> str:
     coupling = load_coupling(coupling_name)
     tables = coupling.tables()
     rank = coupling.layers(tables)
+    needs_of = coupling.needs(tables)
     lines = [
-        f"The layers of the machines of `{coupling_name}`, derived from their `needs` (do not edit it here: change a"
-        " `needs` in a spec and run `python -m mas.testkit.machines.docs --write`). A machine stands one layer above"
-        " the highest machine it needs.",
+        f"The layers of the machines of `{coupling_name}`, derived from the syncs the machines join (do not edit it"
+        " here: change a link in a spec and run `python -m mas.testkit.machines.docs --write`). A machine stands one"
+        " layer above the highest machine it needs.",
         "",
         "| Layer | Machine | Needs |",
         "|---|---|---|",
     ]
     for name in sorted(rank, key=lambda n: (-rank[n], n)):
-        needs = ", ".join(f"`{n}`" for n in tables[name].needs) or "nothing"
+        needs = ", ".join(f"`{n}`" for n in needs_of[name]) or "nothing"
         lines.append(f"| {rank[name]} | `{name}` | {needs} |")
     lines.append("")
     return "\n".join(lines)

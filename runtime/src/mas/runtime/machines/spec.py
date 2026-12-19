@@ -383,19 +383,22 @@ class Machine:
     check_bound: int = 2  # the bound a checker walks a ``nat`` machine with when nobody says another
     bound: int | None = None  # set by :meth:`bounded`
     schema: str = "machine/v1"
-    needs: tuple[str, ...] | None = None  # the machines it uses (its layer is derived); ``None``: not stated, refused
     # Who feeds the inputs no link drives: ``(who, (input, ...))``; ``who`` names a plugin API or a host-only source.
     external: tuple[tuple[str, tuple[str, ...]], ...] = ()
-    # Wires this machine takes part in: ``("machine.output", "machine.input")``, one end being this machine and the
-    # other a machine it needs or that needs it; written in the file of the machine that needs the other.
+    # Wires this machine takes part in: ``("machine.output", "machine.input")``, one end being this machine. The output
+    # side owns the sync and the input side joins it, so the joiner needs the owner: what a machine needs is derived
+    # from its links, never written. A link that closes a loop is marked ``feedback``: it is left out of the needs.
     links: tuple[tuple[str, str], ...] = ()
+    feedback: tuple[tuple[str, str], ...] = ()  # the links (a subset of ``links`` and ``vetoes``) that close a loop
+    # The same, as a veto: ``("machine.offer", "machine.input", (answers,))``. The owner offers the transition before it
+    # happens; the input answers one of ``answers`` (allow < hold < block < end, the strictest wins) and the owner takes
+    # the answer. ``offers`` names the transitions this machine offers to be vetoed.
+    vetoes: tuple[tuple[str, str, tuple[str, ...]], ...] = ()
+    offers: tuple[tuple[str, str], ...] = ()
     brought_by: tuple[str, ...] = ()  # the plugin kinds whose wiring brings this machine into a coupling
     # The effects the table may call: ``(local name, effect name, (answers,))``. An effect is shared Python registered
     # by name (``mas.runtime.machines.effects``); the answer it returns is fed back as an internal input.
     effects: tuple[tuple[str, str, tuple[str, ...]], ...] = ()
-    # The hook points the table stands on, with the answers it may give there: ``(hook, (answers,))``. The kernel asks
-    # every table on a hook before the thing the hook guards happens; the strictest answer wins.
-    hooks: tuple[tuple[str, tuple[str, ...]], ...] = ()
     _plan: dict[str, tuple] = field(init=False, repr=False, compare=False, default_factory=dict)
     _scope: Scope = field(init=False, repr=False, compare=False, default=None)  # type: ignore[assignment]
     _defaults: tuple = field(init=False, repr=False, compare=False, default=())
@@ -594,8 +597,6 @@ class Machine:
     def problems(self) -> list[str]:
         """What is wrong with the spec, whatever the code: empty when it is well formed, total and deterministic."""
         out: list[str] = []
-        if self.needs is None:
-            out.append("needs is not stated: write the machines it uses, or `needs: []` when it uses none")
         out += self._wiring_problems()
         out += self._effect_problems()
         known = self._scope.known() | {"True", "False"}
@@ -632,10 +633,12 @@ class Machine:
 
         out: list[str] = []
         declared = {local: answers for local, _eff, answers in self.effects}
-        hooks = dict(self.hooks)
-        for h, answers in self.hooks:
+        veto_of = {dst.partition(".")[2]: (src, answers) for src, dst, answers in self.vetoes}
+        for src, dst, answers in self.vetoes:
             if not answers:
-                out.append(f"hook {h}: it must say which answers it may give")
+                out.append(f"veto {src} -> {dst}: it must say which answers it may give")
+            if dst.partition(".")[2] not in {i.name for i in self.inputs}:
+                out.append(f"veto {src} -> {dst}: {self.name} has no input {dst.partition('.')[2]!r}")
         for i in self.inputs:
             if i.from_effect:
                 if i.from_effect not in declared:
@@ -651,18 +654,17 @@ class Machine:
                     out.append(f"{i.name}: when: {exc}")
         for r in self.rules:
             out += [f"{r.input}: do {d}, which is not an effect of this table" for d in r.do if d not in declared]
-        spoken = {i.name: i.event for i in self.inputs}
-        if hooks:
+        if veto_of:
             from mas.runtime.machines.coupling import outputs  # lazy: coupling imports this module
 
             for r in self.rules:
-                allowed = hooks.get(spoken.get(r.input, ""))
-                if allowed is None:
+                if r.input not in veto_of:
                     continue
+                src, allowed = veto_of[r.input]
                 said = set(outputs(replace(self, rules=(r,)))) - {""}
                 bad = said - set(allowed)
                 if bad:
-                    out.append(f"{r.input}: says {sorted(bad)} but the hook {spoken[r.input]} allows {sorted(allowed)}")
+                    out.append(f"{r.input}: says {sorted(bad)} but the veto {src} allows {sorted(allowed)}")
         return out
 
     def _wiring_problems(self) -> list[str]:
@@ -686,15 +688,19 @@ class Machine:
                 out.append(f"link {src} -> {dst}: a link is written in the file of one of its two machines")
             elif ends[0] == ends[1]:
                 out.append(f"link {src} -> {dst}: a machine is not linked to itself")
-            else:
-                other = ends[1] if ends[0] == self.name else ends[0]
-                if self.needs is not None and other not in self.needs:
-                    out.append(
-                        f"link {src} -> {dst}: {self.name} does not need {other}; "
-                        "write the link in the file of the machine that does"
-                    )
             if dst.partition(".")[0] == self.name and dst.partition(".")[2] not in names:
                 out.append(f"link {src} -> {dst}: {self.name} has no input {dst.partition('.')[2]!r}")
+        for src, dst, _answers in self.vetoes:
+            if "." not in src or dst.partition(".")[0] != self.name or src.partition(".")[0] == self.name:
+                out.append(
+                    f"veto {src} -> {dst}: written in the file of the machine that answers, from another machine"
+                )
+        known = {(s_, d_) for s_, d_ in self.links} | {(s_, d_) for s_, d_, _ in self.vetoes}
+        out += [
+            f"feedback {s_} -> {d_}: it is not a link of this machine"
+            for s_, d_ in self.feedback
+            if (s_, d_) not in known
+        ]
         return out
 
     def check(self) -> Machine:
@@ -804,7 +810,6 @@ _TOP = {
     "schema",
     "name",
     "doc",
-    "needs",
     "params",
     "check_bound",
     "vars",
@@ -817,7 +822,7 @@ _TOP = {
     "links",
     "brought_by",
     "effects",
-    "hooks",
+    "offers",
 }
 
 
@@ -893,15 +898,26 @@ def from_dict(data: Mapping[str, Any]) -> Machine:
         params=_strs(data.get("params")),
         properties=props,
         check_bound=int(data.get("check_bound", 2)),
-        needs=_strs(data["needs"]) if "needs" in data else None,
         external=tuple((str(who), _strs(names)) for who, names in dict(data.get("external") or {}).items()),
-        links=tuple((str(link["from"]), str(link["to"])) for link in data.get("links") or ()),
+        links=tuple(
+            (str(link["from"]), str(link["to"]))
+            for link in data.get("links") or ()
+            if link.get("role", "drive") == "drive"
+        ),
+        vetoes=tuple(
+            (str(link["from"]), str(link["to"]), _strs(link.get("answers")))
+            for link in data.get("links") or ()
+            if link.get("role", "drive") == "veto"
+        ),
+        feedback=tuple(
+            (str(link["from"]), str(link["to"])) for link in data.get("links") or () if link.get("feedback")
+        ),
+        offers=tuple((str(k), str(v)) for k, v in dict(data.get("offers") or {}).items()),
         brought_by=_strs(data.get("brought_by")),
         effects=tuple(
             (str(local), str(body["effect"]), _strs(body.get("answers")))
             for local, body in dict(data.get("effects") or {}).items()
         ),
-        hooks=tuple((str(h), _strs(body.get("answers"))) for h, body in dict(data.get("hooks") or {}).items()),
     )
 
 

@@ -9,7 +9,6 @@
 schema: machine/v1
 name: timer_inbox
 doc: "The timers of an agent's inbox: arm, replace, cancel and fire, for two timer ids."
-needs: []
 external:
   "the agent's tools and the clock": [arm_a, cancel_a, fire_a, stale_a, arm_b, cancel_b, fire_b, stale_b]
 brought_by: [receive_api]

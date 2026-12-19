@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-# The durable journal as a table on the hooks: an intent line is written before a tool call leaves, a result line before
+# The durable journal as a table that vetoes the scheduler's call and result transitions: an intent line is written before a tool call leaves, a result line before
 # its result reaches the model. No journal, no call: when a line cannot be written the call is blocked, and so is every
 # call after it (the journal is broken until the agent is restarted with a store that works).
 #
@@ -9,22 +9,21 @@
 #
 # The table does not write anything. It asks the effect ``journal.append`` (``journal.py``), which writes one line to the
 # store the agent was given and answers ``acked`` or ``failed``; the answer is the table's next input in the same step.
-# The kernel has no journal code: the pattern asks the hook, this table answers.
+# The kernel has no journal code: the scheduler offers the transition, this table answers.
 schema: machine/v1
 name: journal
 doc: "An intent line is written before a tool call leaves and a result line before its result counts; a line that cannot be written blocks the call."
-needs: []
 effects:
   write: {effect: journal.append, answers: [acked, failed]}
-hooks:
-  call.consider: {answers: [allow, block]}
-  result.consider: {answers: [allow]}
+links:
+  - {from: "dp_scheduler.call", to: "journal.intent", role: veto, answers: [allow, block]}
+  - {from: "dp_scheduler.result", to: "journal.result", role: veto, answers: [allow]}
 vars:
   store: {domain: [ok, broken], init: ok}
 observe: [store]
 inputs:
-  intent: {event: call.consider, when: "op == 'TOOL_CALL'", doc: "a tool call is about to leave: its intent line comes first"}
-  result: {event: result.consider, when: "op == 'TOOL_RESULT'", doc: "a tool result is about to reach the model: its line comes first"}
+  intent: {when: "op == 'TOOL_CALL'", doc: "a tool call is about to leave: its intent line comes first"}
+  result: {when: "op == 'TOOL_RESULT'", doc: "a tool result is about to reach the model: its line comes first"}
   written: {from: write, answer: acked, doc: "the store has the line"}
   lost: {from: write, answer: failed, doc: "the store could not take the line"}
 rules:

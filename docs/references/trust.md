@@ -40,19 +40,19 @@ The machines are specs (YAML, schema `machine/v1`) in `mas/runtime/machines/spec
 
 ### The machine stack
 
-A machine says which machines it uses in `needs` (their symbols or their state); a spec that does not say (not even `needs: []`) is refused. Every link of a coupling joins two machines of which one needs the other. The links of the host form a loop (`host_flow` starts a turn in `activation`, the scheduler's answer ends it in `host_flow`), so `needs` cannot be derived from them: a link is the flow at run time, `needs` is the design dependency and never loops. It has no layer of its own: a machine stands one layer above the highest machine it needs, so putting a machine in between moves the ones above it by itself. The coupling fails a `needs` that names a machine outside it and a `needs` that loops. The wiring of a machine (its links to the machines it needs, who feeds its other inputs, the plugin kinds that bring it) is written in its own file, and the coupling of an agent is assembled from the machines of its wired plugins, so a plugin's machine adds itself and no runtime file lists it.
+What a machine needs is derived, never written: the output side of a link owns the transition and the input side joins it, so a machine needs the owners of the syncs it joins. The links of the host form a loop (`host_flow` starts a turn in `activation`, the scheduler's answer ends it in `host_flow` and in `activation`), so the author marks the answer links `feedback: true`; the coupling fails a loop with no feedback marked and a feedback that closes no loop. A machine has no layer of its own: it stands one layer above the highest machine it needs, so putting a machine in between moves the ones above it by itself. The wiring of a machine (its links, who feeds its other inputs, the plugin kinds that bring it) is written in its own file, and the coupling of an agent is assembled from the machines of its wired plugins, so a plugin's machine adds itself and no runtime file lists it.
 
 <!-- machine-layers: host -->
-The layers of the machines of `host`, derived from their `needs` (do not edit it here: change a `needs` in a spec and run `python -m mas.testkit.machines.docs --write`). A machine stands one layer above the highest machine it needs.
+The layers of the machines of `host`, derived from the syncs the machines join (do not edit it here: change a link in a spec and run `python -m mas.testkit.machines.docs --write`). A machine stands one layer above the highest machine it needs.
 
 | Layer | Machine | Needs |
 |---|---|---|
-| 4 | `host_flow` | `timer_inbox`, `activation`, `dp_scheduler` |
-| 3 | `dp_scheduler` | `activation`, `dp_batch`, `dp_batch_retry` |
-| 2 | `dp_batch_retry` | `dp_batch` |
-| 1 | `activation` | nothing |
+| 4 | `dp_scheduler` | `activation` |
+| 3 | `activation` | `host_flow` |
+| 2 | `host_flow` | `timer_inbox` |
 | 1 | `children` | nothing |
 | 1 | `dp_batch` | nothing |
+| 1 | `dp_batch_retry` | nothing |
 | 1 | `timer_inbox` | nothing |
 | 1 | `wallet` | nothing |
 <!-- /machine-layers -->
