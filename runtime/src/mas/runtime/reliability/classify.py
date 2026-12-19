@@ -497,7 +497,8 @@ def classify_llm_http_error(exc: BaseException) -> str:
             return (
                 f"LLM request failed: {shown}{target}{said}. "
                 "Check the SecretRef on api_key in your infra manifest, "
-                "and that the endpoint serves this model name (map it under models.mappings of the infra). "
+                "and that the endpoint serves this model name "
+                "(declare it under models.served of the infra, with its real model name). "
                 "Ensure config.yaml infra_refs selects the correct bundle "
                 "(e.g. standard:llm-proxy vs standard:production)."
             )

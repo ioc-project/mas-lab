@@ -72,7 +72,7 @@ def _leaf(base: str, protocol: str, **extra):
 def test_openai_compatible_protocols_use_the_openai_list(endpoint, protocol):
     base, seen, _reply = endpoint
     discover_wildcard_leaves({"leaf": _leaf(base, protocol)})
-    assert [r["path"] for r in seen] == ["/v1/models"]
+    assert [r["path"] for r in seen] == ["/v1/models", "/v1/model/info"]  # then the names a gateway serves
     assert discovered_models(base) == ["gpt-x", "gpt-y"]
 
 

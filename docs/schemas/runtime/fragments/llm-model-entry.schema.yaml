@@ -22,6 +22,12 @@ properties:
       spec does not pin a provider id — inherit MAS / experiment
       models.<id> (models.main / experiment.model for id main),
       then local config.yaml defaults.model.
+  hint:
+    type: string
+    description: >
+      A label that picks a model when `model` is `any` or omitted: the model of the first infra `models.served`
+      row whose `hints` hold it (case-insensitive), or whose real model name contains it. No row matching is an
+      error that lists the hints the infra offers. Ignored when `model` names a model.
   kind:
     type: string
     description: >

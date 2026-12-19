@@ -26,6 +26,26 @@ spec:
       max_output_tokens: 128000
 ```
 
+## Naming
+
+A catalog id is the model's own name. It never carries the provider that serves it.
+
+| Kind | Id | Example |
+|------|----|---------|
+| Open-weight model | its Hugging Face repo id, as written there | `google/gemma-4-26B-A4B-it`, `openai/gpt-oss-120b` |
+| Vendor-hosted model | the vendor's name | `gpt-4o`, `claude-haiku-4-5` |
+
+Every other spelling is an alias: the short name an agent writes (`gemma4`), a provider's name for it
+(`azure/gpt-4o`, `bedrock/global.anthropic.claude-haiku-4-5-...`), a gateway's own name (`gemma-worker`). Lookup
+ignores case, and a provider prefix falls away (`azure/gpt-4o` is `gpt-4o`). A vLLM server lists the repo id, so a
+model served by plain vLLM needs no alias.
+
+The same model differs by provider in its window, output limit and price (models.dev lists `gemma-4-31b` with
+100k, 131k and 262k windows on different providers). The catalog holds the model's own values. What one provider
+changes is set on the infra: `models.generation` for every model of an endpoint, a `models.served` row for one.
+A gateway that reports what it serves (LiteLLM `model/info`) needs no row: see
+[infra.md: Served models](infra.md#served-models).
+
 Schema: [`llm-model-catalog.schema.yaml`](../schemas/runtime/llm-model-catalog.schema.yaml).
 Data: `runtime/src/mas/runtime/spec/llm-model-catalog.yaml` (`metadata.version`).
 Loader: `mas.runtime.engine.llm_model_catalog`.
@@ -104,6 +124,7 @@ Other pointers (not in-process libraries):
 
 ## How the catalog is applied
 
+- **Infra aliases.** An infra names a model by an alias of its own (`gemma-worker`). Its `models.served` row says which catalog model it is, and the run adds that alias to the catalog (`ModelCatalog.add_alias`), so the window, pricing and settings of the real model apply to the alias. A name the catalog already knows keeps its own entry. See [Served models](infra.md#served-models).
 - **Lookup.** `ModelCatalog.get(name)` matches the model key, then an alias, then an alias equal to the last `/` segment of `name`. Do not name a model or alias `default`: it collides with that last-segment lookup and with the infra `models.mappings.default` convention.
 - **Modalities.** `ModelCatalog.accepts_modality(model, modality, direction="input")` is True for an unknown model, True for a known model with no `modalities` field, and otherwise `modality in` that list. Values are `text`, `image`, `audio`, `video`, `pdf`.
 - **Defaults.** When the spec omits a setting, the runtime uses the catalog `defaults` value. Examples: `reasoning.effort`, `reasoning.budget_tokens`, `think`, `reasoning.mode`, `temperature`.

@@ -176,6 +176,7 @@ _Used by:_ `spec.models[]`
 | Field | Type | Required | Default | Description |
 | ------- | ------ | ---------- | --------- | ------------- |
 | `model` | `string` | **yes** | — | LiteLLM-style model string, such as `vertex_ai/gemini-3-pro-preview`. Use `any` to inherit the MAS, experiment, infra, or workspace default model. See [mas.md](mas.md#modelentry). |
+| `hint` | `string` | no | — | A label that picks a model when `model` is `any`: the first infra `models.served` row whose `hints` hold it, or whose real model name contains it. Ignored when `model` names a model. See [Served models](infra.md#served-models). |
 | `id` | `string` | no | `"main"` | Logical model ID within this agent. Use `main` for the primary model. |
 | `kind` | `string` | no | — | Wire-protocol plugin for model calls (`openai`, `anthropic`, `gemini`, `azure`, `bedrock`, `vertex`, `openresponses`, `groq`, …). |
 | `temperature` | `number` [0.0–2.0] | no | `0.7` | Sampling temperature. |

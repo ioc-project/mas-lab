@@ -156,7 +156,7 @@ def test_router_sends_a_short_name_to_the_discovering_leaf(fake_models):
         "other": {"api_base": "http://127.0.0.1:9/v1", "allowed": ["some-other-model"]},
     }
     discover_wildcard_leaves(leaves)
-    assert hits == ["/v1/models"]
+    assert hits == ["/v1/models", "/v1/model/info"]  # then a gateway is asked what stands behind the names
 
     routed = leaf_for_model("claude-haiku-4-5", leaves)
     assert routed["api_base"] == base
@@ -178,7 +178,7 @@ def test_provider_setup_discovers_before_routing(fake_models):
         "other": {"api_base": "http://127.0.0.1:9/v1", "allowed": ["some-other-model"]},
     }
     registry = llm_providers_from_manifest(None, llm_proxies=leaves)
-    assert hits == ["/v1/models"]
+    assert hits == ["/v1/models", "/v1/model/info"]  # then a gateway is asked what stands behind the names
     assert discovered_models(base) == PROXY_IDS
     # The provider registry routes the canonical id (the engine resolves the short name first).
     haiku = "bedrock/global.anthropic.claude-haiku-4-5-20251001-v1:0"

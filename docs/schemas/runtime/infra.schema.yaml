@@ -361,6 +361,33 @@ properties:
             type: object
             additionalProperties:
               type: string
+          served:
+            type: array
+            description: >
+              The models this endpoint serves, each with the real model and the name the endpoint calls it by.
+              `model` is the real model (a model catalog id or alias), what an agent writes and what the catalog
+              data (context window, pricing, settings) is read for. `alias` is the name the endpoint is called with
+              (a gateway's deployment name); it defaults to `model`. `hints` are labels an agent may ask for with
+              `spec.models[].hint`. A row gives `models.mappings` its `model: alias` line.
+            items:
+              type: object
+              additionalProperties: false
+              required: [model]
+              properties:
+                model:
+                  type: string
+                alias:
+                  type: string
+                context_window:
+                  type: integer
+                  minimum: 1
+                  description: >
+                    The input window this deployment serves the model with, when it is smaller than the
+                    catalog's (a vLLM started with `--max-model-len`). It applies to calls made by `alias`.
+                hints:
+                  type: array
+                  items:
+                    type: string
           generation:
             type: object
             additionalProperties: false

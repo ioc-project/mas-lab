@@ -664,6 +664,7 @@ def _merge_many(parts: list[InfraManifest]) -> InfraManifest:
     allowed: list[str] = []
     seen_allowed: set[str] = set()
     mappings: dict[str, str] = {}
+    served: dict[str, dict[str, Any]] = {}
     generation: dict[str, Any] = {}
     default_llm: str | None = None
     default_embed: str | None = None
@@ -745,6 +746,7 @@ def _merge_many(parts: list[InfraManifest]) -> InfraManifest:
                         seen_allowed.clear()
                         allowed.clear()
                         mappings.clear()
+                        served.clear()
                     from mas.runtime.secrets.ref import parse_secret_ref_optional
 
                     proxy = ProxySpec(
@@ -760,6 +762,7 @@ def _merge_many(parts: list[InfraManifest]) -> InfraManifest:
                             seen_allowed.add(item)
                             allowed.append(item)
                     mappings.update(dict(leaf.get("mappings") or {}))
+                    served.update({str(r["model"]): dict(r) for r in leaf.get("served") or []})
             continue
 
         pipeline = _merge_pipeline(pipeline, m.pipeline)
@@ -776,6 +779,7 @@ def _merge_many(parts: list[InfraManifest]) -> InfraManifest:
                 seen_allowed.add(item)
                 allowed.append(item)
         mappings.update(m.models.mappings)
+        served.update({str(r["model"]): dict(r) for r in m.models.served})
         if m.protocol:
             protocol = m.protocol
 
@@ -788,6 +792,7 @@ def _merge_many(parts: list[InfraManifest]) -> InfraManifest:
             default_llm=default_llm,
             default_embed=default_embed,
             mappings=mappings,
+            served=list(served.values()),
             generation=generation,
         ),
         model_access=model_access,
