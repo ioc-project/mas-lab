@@ -303,3 +303,57 @@ def test_every_spec_follows_the_schema_in_docs() -> None:
     ):
         with pytest.raises(jsonschema.ValidationError):
             jsonschema.validate(json.loads(json.dumps(broken)), schema)
+
+
+# ---- resources: conservation, the lock, offers with answers ----------------------------------------------------
+
+
+def _counter(stop_gives_back: bool = True) -> str:
+    stop = "{live: 'live - 1', stopped: 'stopped + 1'}" if stop_gives_back else "{live: 'live - 1'}"
+    return f"""schema: machine/v1
+name: c
+vars: {{live: {{domain: nat, init: 0}}, stopped: {{domain: nat, init: 0}}, spawned: {{domain: nat, init: 0}}}}
+observe: [live]
+check_bound: 3
+inputs: {{spawn: {{}}, stop: {{}}}}
+rules:
+  - {{input: spawn, guard: 'spawned < 3', set: {{live: 'live + 1', spawned: 'spawned + 1'}}, out: "'ok'"}}
+  - {{input: spawn, guard: 'spawned >= 3', out: "'no'", accepted: false}}
+  - {{input: stop, guard: 'live > 0', set: {stop}, out: "'ok'"}}
+  - {{input: stop, guard: 'live == 0', out: "'no'", accepted: false}}
+properties:
+  none_lost: {{kind: conservation, parts: [live, stopped], total: spawned}}
+"""
+
+
+def test_a_conservation_property_holds_when_every_unit_is_held_or_spent() -> None:
+    assert check_properties(loads(_counter())) == []
+
+
+def test_a_conservation_property_finds_a_unit_that_is_lost() -> None:
+    found = check_properties(loads(_counter(stop_gives_back=False)))
+    assert found and "none_lost fails" in found[0]
+
+
+def test_a_conservation_property_must_say_its_parts_and_its_total() -> None:
+    text = _counter().replace("parts: [live, stopped], total: spawned", "parts: [live]")
+    with pytest.raises(ValueError, match="parts"):
+        loads(text)
+
+
+def test_the_lock_is_never_held_twice_and_comes_back_free() -> None:
+    lock = load("lock")
+    assert lock.problems() == [] and check_properties(lock) == []
+    state, out, ok = lock.run(lock.initial(), "acquire")
+    assert (out, ok) == ("granted", True)
+    same, out, ok = lock.run(state, "acquire")
+    assert (out, ok, same) == ("busy", False, state)
+    state, out, ok = lock.run(state, "release")
+    assert (out, ok) == ("released", True)
+    assert lock.run(state, "release")[1:] == ("stray", False)
+
+
+def test_an_offer_may_say_which_answers_it_takes() -> None:
+    text = _counter() + "offers:\n  go: {doc: 'x', answers: [allow, block]}\n  plain: 'y'\n"
+    offers = {n: a for n, _d, a in loads(text).offers}
+    assert offers == {"go": ("allow", "block"), "plain": spec.ANSWERS}

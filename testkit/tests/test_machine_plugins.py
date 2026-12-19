@@ -177,3 +177,32 @@ def test_a_plugin_table_brings_its_vetoes_and_its_feedback_to_the_assembled_coup
     assert ((("dp_scheduler", "call")), ("guard", "call")) in coupling.vetoes
     assert (("guard", "verdict"), ("dp_scheduler", "result")) in coupling.feedback
     assert coupling.needs()["guard"] == ("dp_scheduler",)
+
+
+VETOER = """schema: machine/v1
+name: vetoer
+doc: "A plugin table that answers before a call leaves."
+links:
+  - {from: "dp_scheduler.call", to: "vetoer.call", role: veto, answers: [allow, block]}
+brought_by: [vetoer_plugin]
+vars:
+  seen: {domain: [idle, asked], init: idle}
+observe: [seen]
+inputs:
+  call: {}
+rules:
+  - {input: call, set: {seen: "'asked'"}, out: "'allow'"}
+"""
+
+
+def test_a_plugin_table_that_vetoes_the_scheduler_is_shown_and_checked(tmp_path, monkeypatch) -> None:
+    agent = _agent(tmp_path, monkeypatch, ("vetoer_plugin", "vetoer_mod", VETOER))
+    got = verify.machines(agent, run=False)
+    assert got["problems"] == []
+    assert {"from": "dp_scheduler.call", "to": "vetoer.call", "role": "veto"} in got["links"]
+
+
+def test_a_plugin_table_that_answers_more_than_the_scheduler_takes_is_reported(tmp_path, monkeypatch) -> None:
+    wide = VETOER.replace("answers: [allow, block]", "answers: [allow, block, maybe]")
+    agent = _agent(tmp_path, monkeypatch, ("vetoer_plugin", "vetoer_mod", wide))
+    assert any("maybe" in p for p in verify.machines(agent, run=False)["problems"])

@@ -1,0 +1,29 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# A one-at-a-time lock: free or held, and never two holders.
+#
+# ``acquire`` takes a free lock; asking for a held lock is refused and changes nothing. ``release`` frees a held lock;
+# releasing a free lock says so and changes nothing. A table that must run one thing at a time joins this one as
+# a ``pool`` (it asks for the lock before it acts and gives it back after), and the property below holds for all of them.
+schema: machine/v1
+name: lock
+doc: "A one-at-a-time lock: free or held, and never two holders."
+external:
+  "the tables that share it": [acquire, release]
+check_bound: 2
+vars:
+  holders: {domain: "nat", init: 0}
+  free: {domain: "nat", init: 1}
+observe: ["holders"]
+inputs:
+  acquire: {doc: "a holder asks for the lock"}
+  release: {doc: "the holder gives the lock back"}
+rules:
+  - {input: "acquire", guard: "free == 1", set: {holders: "holders + 1", free: "free - 1"}, out: "'granted'"}
+  - {input: "acquire", guard: "free == 0", out: "'busy'", accepted: false}
+  - {input: "release", guard: "holders == 1", set: {holders: "holders - 1", free: "free + 1"}, out: "'released'"}
+  - {input: "release", guard: "holders == 0", out: "'stray'", accepted: false}
+properties:
+  at_most_one_holder: {kind: invariant, expr: "holders <= 1"}
+  the_lock_is_free_or_held: {kind: conservation, parts: [holders, free], total: "1", doc: "the one lock is either held or free"}
+  can_be_taken_again: {kind: reaches, expr: "free == 1"}

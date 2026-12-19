@@ -18,6 +18,7 @@ check_bound: 3
 vars:
   held: {domain: "nat", init: 1}
   dead: {domain: "nat", init: 0}
+  alive: {domain: "nat", init: 1}
 observe: ["held", "dead"]
 inputs:
   delegate: {where: "held < bound", doc: "an identity is derived from the original one", spec: ["plugin-apis#delegate-a-live-identity"]}
@@ -25,10 +26,12 @@ inputs:
   describe: {doc: "the original identity is described", spec: ["plugin-apis#describe-a-live-identity"]}
   sign: {doc: "an operation the scheme did not declare", spec: ["plugin-apis#an-undeclared-operation"]}
 rules:
-  - {input: "delegate", guard: "dead < held", set: {held: "held + 1"}, out: "'delegated'"}
+  - {input: "delegate", guard: "dead < held", set: {held: "held + 1", alive: "alive + 1"}, out: "'delegated'"}
   - {input: "delegate", guard: "dead == held", out: "'refuse'", accepted: false, spec: ["plugin-apis#delegate-a-revoked-identity"]}
-  - {input: "revoke", guard: "dead < held", set: {dead: "dead + 1"}, out: "'revoked'"}
+  - {input: "revoke", guard: "dead < held", set: {dead: "dead + 1", alive: "alive - 1"}, out: "'revoked'"}
   - {input: "revoke", guard: "dead == held", out: "'already'", spec: ["plugin-apis#revoke-a-revoked-identity"]}
   - {input: "describe", guard: "dead < held", out: "'view'"}
   - {input: "describe", guard: "dead == held", out: "'refuse'", accepted: false, spec: ["plugin-apis#describe-a-revoked-identity"]}
   - {input: "sign", out: "'refuse'", accepted: false}
+properties:
+  listed_identities_are_alive_or_revoked: {kind: conservation, parts: [alive, dead], total: held, doc: "an identity the wallet lists is alive or revoked, never lost"}

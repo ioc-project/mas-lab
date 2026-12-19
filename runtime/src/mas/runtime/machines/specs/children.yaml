@@ -18,6 +18,7 @@ check_bound: 3
 vars:
   live: {domain: "nat", init: 0}
   spawned: {domain: "nat", init: 0}
+  stopped: {domain: "nat", init: 0}
 observe: ["live", "spawned"]
 inputs:
   spawn: {doc: "a child is spawned", spec: ["plugin-apis#spawn-within-budget"]}
@@ -29,5 +30,7 @@ rules:
   - {input: "spawn", guard: "spawned >= budget", out: "'refuse'", accepted: false, spec: ["plugin-apis#spawn-over-budget"]}
   - {input: "spawn_deep", out: "'refuse'", accepted: false}
   - {input: "run", out: "'answer'"}
-  - {input: "stop", guard: "live > 0", set: {live: "live - 1"}, out: "'stopped'"}
+  - {input: "stop", guard: "live > 0", set: {live: "live - 1", stopped: "stopped + 1"}, out: "'stopped'"}
   - {input: "stop", guard: "live == 0", out: "'unknown'", spec: ["plugin-apis#stop-an-unknown-child"]}
+properties:
+  spawned_children_are_alive_or_stopped: {kind: conservation, parts: [live, stopped], total: spawned, doc: "a child spawned is alive or stopped, never lost, and a stop gives no spawn back"}

@@ -34,13 +34,16 @@ properties:
       properties:
         from: {type: string, description: "machine.output (a drive) or machine.offer (a veto): the transition the other machine joins"}
         to: {type: string, description: "machine.input"}
-        role: {enum: [drive, veto], default: drive, description: "`drive`: the output of one machine is the input of another. `veto`: the owner offers a transition before it happens, the input answers one of `answers`, the strictest answer wins."}
+        role: {enum: [drive, veto, pool], default: drive, description: "`drive`: the output of one machine is the input of another. `pool`: a drive whose owner conserves the counter it draws on (the owner must state a `conservation` property). `veto`: the owner offers a transition before it happens, the input answers one of `answers`, the strictest answer wins."}
         answers: {type: array, minItems: 1, items: {type: string}, description: "For a veto: what the input may answer (allow < hold < block < end)."}
         feedback: {type: boolean, default: false, description: "True on the one sync that closes a loop of links; it is left out when what a machine needs is derived."}
     description: "Syncs this machine takes part in, one end being this machine. The output side owns the sync and the input side joins it, so a machine needs the owners of the syncs it joins: needs and layers are derived, never written. The coupling of a MAS is assembled from the machines of its wired plugins."
   offers:
     type: object
-    additionalProperties: {type: string}
+    additionalProperties:
+      oneOf:
+        - {type: string}
+        - {type: object, additionalProperties: false, properties: {doc: {type: string}, answers: {type: array, minItems: 1, items: {enum: [allow, hold, block, end]}}}}
     description: "The transitions this machine offers to be vetoed (`call`, `result`, `resolved` of the scheduler), with what each is. A policy or a workflow is a table that joins one as a veto."
   effects:
     type: object
@@ -114,11 +117,16 @@ properties:
     description: "Properties of the whole machine, checked on its graph of states."
     additionalProperties:
       type: object
-      required: [kind, expr]
+      required: [kind]
       additionalProperties: false
+      oneOf:
+        - {properties: {kind: {const: conservation}}, required: [parts, total]}
+        - {properties: {kind: {enum: [reaches, invariant, transition]}}, required: [expr]}
       properties:
-        kind: {enum: [reaches, invariant, transition]}
+        kind: {enum: [reaches, invariant, transition, conservation]}
         expr: {type: string}
+        parts: {type: array, minItems: 1, items: {type: string}, description: "For `conservation`: the variables that are held or spent; together they always equal `total`."}
+        total: {type: string, description: "For `conservation`: the variable (or expression) that was granted."}
         when: {type: string}
         doc: {type: string}
         spec: {type: array, items: {type: string}}

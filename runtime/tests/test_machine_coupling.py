@@ -315,3 +315,67 @@ def test_the_veto_a_plugin_machine_declares_joins_the_coupling_once() -> None:
     assert joined.vetoes.count((("dp_scheduler", "call"), ("gate", "go"))) == 1
     again = replace(joined).assemble({"gate": gate})
     assert again.vetoes.count((("dp_scheduler", "call"), ("gate", "go"))) == 1  # assembling twice adds nothing
+
+
+OWNER = """schema: machine/v1
+name: owner
+vars: {n: {domain: nat, init: 0}}
+observe: [n]
+check_bound: 2
+external: {"the host": [go]}
+offers:
+  step: {doc: "a step is about to happen", answers: [allow, block]}
+inputs: {go: {}}
+rules: [{input: go, out: "'x'"}]
+"""
+
+JOINER = """schema: machine/v1
+name: joiner
+vars: {n: {domain: nat, init: 0}}
+observe: [n]
+check_bound: 2
+links:
+  - {from: "owner.step", to: "joiner.ask", role: veto, answers: [allow, hold]}
+inputs: {ask: {}}
+rules: [{input: ask, out: "'allow'"}]
+"""
+
+
+def _owner_and_joiner(joiner: str = JOINER, owner: str = OWNER) -> Coupling:
+    from mas.runtime.machines.spec import loads
+
+    return Coupling("t", (), (), {}).assemble({"owner": loads(owner), "joiner": loads(joiner)})
+
+
+def test_a_veto_answer_the_owner_does_not_take_is_found() -> None:
+    assert any("may answer ['hold']" in p for p in _owner_and_joiner().problems())
+
+
+def test_a_veto_whose_answers_the_owner_takes_is_clean() -> None:
+    fixed = JOINER.replace("answers: [allow, hold]", "answers: [allow, block]")
+    assert _owner_and_joiner(fixed).problems() == []
+
+
+def test_a_veto_shows_among_the_links_of_a_coupling() -> None:
+    fixed = JOINER.replace("answers: [allow, hold]", "answers: [allow, block]")
+    assert {"from": "owner.step", "to": "joiner.ask", "role": "veto"} in _owner_and_joiner(fixed).links_among(
+        ["owner", "joiner"]
+    )
+
+
+def test_a_pool_needs_an_owner_that_conserves_its_counter() -> None:
+    from mas.runtime.machines.spec import loads
+
+    pool_owner = OWNER.replace("offers:", 'links: [{from: "owner.x", to: "taker.take", role: pool}]\noffers:')
+    taker = (
+        JOINER.split("links:")[0]
+        + 'external: {"the host": [take]}\ninputs: {take: {}}\nrules: [{input: take, out: "\'ok\'"}]\n'
+    )
+    taker = taker.replace("name: joiner", "name: taker")
+    coupling = Coupling("t", (), (), {}).assemble({"owner": loads(pool_owner), "taker": loads(taker)})
+    assert any("states no conservation property" in p for p in coupling.problems())
+    conserving = pool_owner.replace(
+        "inputs: {go: {}}", "inputs: {go: {}}\nproperties: {fine: {kind: conservation, parts: [n], total: n}}"
+    )
+    fixed = Coupling("t", (), (), {}).assemble({"owner": loads(conserving), "taker": loads(taker)})
+    assert not any("conservation" in p for p in fixed.problems())
