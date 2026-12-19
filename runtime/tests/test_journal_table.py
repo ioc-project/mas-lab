@@ -1,8 +1,9 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""The durable journal as a table on the hooks: an intent line before a call leaves, a result line before it counts.
+"""The durable journal as a table that vetoes the scheduler: an intent line before a call leaves,
+a result line before it counts.
 
-The kernel has no journal code. The table stands on ``call.consider`` and ``result.consider``, asks the effect
+The kernel has no journal code. The table vetoes ``dp_scheduler.call`` and ``dp_scheduler.result``, asks the effect
 ``journal.append`` and takes its answer as its next input; a line that cannot be written blocks the call, and every call
 after it.
 """

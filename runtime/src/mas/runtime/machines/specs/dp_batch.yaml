@@ -12,7 +12,6 @@
 schema: machine/v1
 name: dp_batch
 doc: "A parallel batch of tool calls with one held for a human: what runs, what waits, what a pause and an answer do."
-needs: []
 external:
   "the tools": [a_result, h_result, c_result]
   "a human": [allow, skip, block]

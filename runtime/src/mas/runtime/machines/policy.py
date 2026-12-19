@@ -1,13 +1,13 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Policies and workflows as machines: tables that stand on a hook point and answer before the thing happens.
+"""Policies and workflows as machines: tables that join a veto and answer before the thing happens.
 
-A hook point is a place the kernel asks before it acts (``call.consider``: a model or tool call is about to leave;
-``result.consider``: a result is about to reach the model; ``hold.resolved``: a human answered). The kernel builds the
-*facts* of the event (``op``, ``tool``, ``args``, ``ok``, ``answer``; no text) and offers them to a :class:`PolicySet`.
-Each table in the set that has an input for the event, whose ``when`` holds for the facts, takes that input; what it
-says is its answer. The strictest answer wins (``allow`` < ``hold`` < ``block`` < ``end``), so adding a table can only
-make the agent safer: it never opens a door another table closed.
+A veto is a transition the scheduler offers before it acts (``dp_scheduler.call``: a model or tool call is about to
+leave; ``dp_scheduler.result``: a result is about to reach the model; ``dp_scheduler.resolved``: a human answered).
+The kernel builds the *facts* of the event (``op``, ``tool``, ``args``, ``ok``, ``answer``; no text) and offers them
+to a :class:`PolicySet`. Each table in the set that has an input for the event, whose ``when`` holds for the facts,
+takes that input; what it says is its answer. The strictest answer wins (``allow`` < ``hold`` < ``block`` < ``end``),
+so adding a table can only make the agent safer: it never opens a door another table closed.
 
 A table is finite-state; it sees only the *symbol* of the input (``refund_big``), never the amount. The ``when`` of an
 input is the one place a value is read, by a small safe expression (names, ``.`` into the arguments, comparisons,
@@ -129,11 +129,12 @@ class PolicySet:
         if machine.name in self.tables:
             raise ValueError(f"two policy tables are called {machine.name}")
         picks: dict[str, list[tuple[str, Callable[[Facts], bool]]]] = {}
-        for i in machine.inputs:
-            if i.event and i.when:
-                picks.setdefault(i.event, []).append((i.name, compile_when(i.when)))
+        by_name = {i.name: i for i in machine.inputs}
+        for src, dst, _answers in machine.vetoes:
+            inp = by_name[dst.partition(".")[2]]
+            picks.setdefault(src, []).append((inp.name, compile_when(inp.when or "True")))
         if not picks:
-            raise ValueError(f"{machine.name}: no input has an event and a when, so no hook can reach it")
+            raise ValueError(f"{machine.name}: it vetoes no transition, so nothing offers it a call")
         if machine.effects:
             self._run[machine.name] = Interpreter(machine)  # an effect nobody registered is refused here, not mid-turn
         self.tables[machine.name] = machine

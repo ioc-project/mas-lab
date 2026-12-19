@@ -11,7 +11,7 @@ description: >
   upper bound; a checker that walks the states caps it. A plugin ships such a file next to its module, as
   `<module>.machine.yaml`, or as `machine.yaml` in a package.
 type: object
-required: [schema, name, needs, vars, observe, inputs, rules]
+required: [schema, name, vars, observe, inputs, rules]
 additionalProperties: false
 properties:
   schema: {const: "machine/v1"}
@@ -21,11 +21,6 @@ properties:
     type: array
     items: {type: string}
     description: "Numbers the host gives a step (a limit). In a bounded walk each is the bound; absent means no limit."
-  needs:
-    type: array
-    items: {type: string}
-    uniqueItems: true
-    description: "The machines whose symbols or state this one uses. A machine has no layer of its own: it stands one above the highest machine it needs, so putting a machine in between moves the ones above it."
   external:
     type: object
     additionalProperties: {type: array, items: {type: string}}
@@ -37,9 +32,16 @@ properties:
       required: [from, to]
       additionalProperties: false
       properties:
-        from: {type: string, description: "machine.output"}
+        from: {type: string, description: "machine.output (a drive) or machine.offer (a veto): the transition the other machine joins"}
         to: {type: string, description: "machine.input"}
-    description: "Wires from an output of one machine to an input of another, one end being this machine and the other a machine it needs (it never reaches up). The coupling of a MAS is assembled from the machines of its wired plugins."
+        role: {enum: [drive, veto], default: drive, description: "`drive`: the output of one machine is the input of another. `veto`: the owner offers a transition before it happens, the input answers one of `answers`, the strictest answer wins."}
+        answers: {type: array, minItems: 1, items: {type: string}, description: "For a veto: what the input may answer (allow < hold < block < end)."}
+        feedback: {type: boolean, default: false, description: "True on the one sync that closes a loop of links; it is left out when what a machine needs is derived."}
+    description: "Syncs this machine takes part in, one end being this machine. The output side owns the sync and the input side joins it, so a machine needs the owners of the syncs it joins: needs and layers are derived, never written. The coupling of a MAS is assembled from the machines of its wired plugins."
+  offers:
+    type: object
+    additionalProperties: {type: string}
+    description: "The transitions this machine offers to be vetoed (`call`, `result`, `resolved` of the scheduler), with what each is. A policy or a workflow is a table that joins one as a veto."
   effects:
     type: object
     additionalProperties:
@@ -50,15 +52,6 @@ properties:
         effect: {type: string, description: "The registered name of the effect, `<group>.<verb>`."}
         answers: {type: array, items: {type: string}, description: "The symbols it may answer; each is an internal input of this table (`from`/`answer`)."}
     description: "The effects the table may call. An effect is shared Python registered by name behind a contract; it never decides a phase."
-  hooks:
-    type: object
-    additionalProperties:
-      type: object
-      required: [answers]
-      additionalProperties: false
-      properties:
-        answers: {type: array, minItems: 1, items: {type: string}, description: "What the table may answer at this hook; strictest wins (allow < hold < block < end)."}
-    description: "The hook points the table stands on (`call.consider`, `result.consider`, `hold.resolved`): the kernel asks every table on a hook before the thing it guards happens. A policy or a workflow is one such table."
   brought_by:
     type: array
     items: {type: string}

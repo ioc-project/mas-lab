@@ -94,5 +94,5 @@ def test_tool_b_runs_only_after_tool_a_has_returned() -> None:
     inst = RuntimeInstance.from_parts(engine=model)
     inst.kernel.add_policy(spec.load_file(EXAMPLES / "b_after_a.machine.yaml"))
     inst.run_user_text("do b, then a, then b")
-    # the first b is refused; a runs and returns (result.consider tells the table); the second b then runs
+    # the first b is refused; a runs and returns (dp_scheduler.result tells the table); the second b then runs
     assert [tool for tool, _ in model.ran] == ["a", "b"]

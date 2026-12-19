@@ -12,7 +12,6 @@
 schema: machine/v1
 name: dp_batch_retry
 doc: "A parallel batch in which governance asks for a retry of one call: the retry is part of the batch."
-needs: [dp_batch]
 external:
   "the tools": [a_result, b_result, c_result]
   "the lifecycle": [pause, resume, abort]

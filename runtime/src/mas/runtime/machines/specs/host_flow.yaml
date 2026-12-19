@@ -16,13 +16,12 @@
 schema: machine/v1
 name: host_flow
 doc: "The inbox host of an agent: a timer, the messages waiting and the slot, as one machine."
-needs: [timer_inbox, activation, dp_scheduler]
 external:
   "the agent's tools and the clock": [arm, cancel, fire, stale]
 links:
   - {from: "timer_inbox.message", to: "host_flow.msg"}
   - {from: "host_flow.begin", to: "activation.start"}
-  - {from: "dp_scheduler.answer", to: "host_flow.end"}
+  - {from: "dp_scheduler.answer", to: "host_flow.end", feedback: true}
 brought_by: [receive_api]
 check_bound: 2
 vars:

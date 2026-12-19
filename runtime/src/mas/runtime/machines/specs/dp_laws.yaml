@@ -12,7 +12,6 @@
 schema: machine/v1
 name: dp_laws
 doc: "What every design pattern must keep, whichever pattern it is: the moves the scheduler may make between two events."
-needs: []
 external:
   "the user and the operator": [user_answers, user_taken, user_start, user_direct, user_fails, user_ignored, steer_rebuild, steer_start, steer_rest, steer_mid, steer_refused, steer_fails, steer_ignored]
   "the context": [ctx_queue, ctx_tool_hold, ctx_tool_hold_queued, ctx_answer, ctx_answer_noop, ctx_rests, ctx_llm, ctx_tool, ctx_held, ctx_held_queued, ctx_blocked, ctx_ended, ctx_ignored]

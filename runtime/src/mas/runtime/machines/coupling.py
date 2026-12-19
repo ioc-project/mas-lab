@@ -59,6 +59,8 @@ class Coupling:
     variant_of: Mapping[str, str] = field(default_factory=dict)
     # An API of a machine's group that the machine has no input for, with why (it changes nothing).
     no_input: Mapping[str, str] = field(default_factory=dict)
+    vetoes: tuple[tuple[Port, Port], ...] = ()  # (from machine.offer, to machine.input): an offered transition's veto
+    feedback: frozenset[tuple[Port, Port]] = frozenset()  # the links and vetoes that close a loop (left out of needs)
     base: Path | None = None  # where the coupling file is: a machine named ``x.yaml`` is read from there
     # Machines a plugin brings (not in the library of MAS Lab): by name, already read and checked.
     extra: Mapping[str, Machine] = field(default_factory=dict, compare=False)
@@ -80,12 +82,21 @@ class Coupling:
         """What is wrong with the declared ports against the machines (default: the ones the coupling names)."""
         tables = dict(tables) if tables is not None else self.tables()
         bad: list[str] = []
+        for (src, out), (dst, inp) in (*self.links, *self.vetoes):
+            bad += [
+                f"link {src}.{out} -> {dst}.{inp}: {m} is not in the coupling" for m in (src, dst) if m not in tables
+            ]
         for (src, out), (dst, inp) in self.links:
             if src in tables and out not in outputs(tables[src]):
                 bad.append(f"link {src}.{out} -> {dst}.{inp}: {src} never says {out!r}")
             if dst in tables and inp not in {i.name for i in tables[dst].inputs}:
                 bad.append(f"link {src}.{out} -> {dst}.{inp}: {dst} has no input {inp!r}")
-        linked = {(dst, inp) for _, (dst, inp) in self.links}
+        linked = {(dst, inp) for _, (dst, inp) in (*self.links, *self.vetoes)}
+        for (src, offer), (dst, inp) in self.vetoes:
+            if src in tables and offer not in {n for n, _ in tables[src].offers}:
+                bad.append(f"veto {src}.{offer} -> {dst}.{inp}: {src} offers no transition {offer!r}")
+            if dst in tables and inp not in {i.name for i in tables[dst].inputs}:
+                bad.append(f"veto {src}.{offer} -> {dst}.{inp}: {dst} has no input {inp!r}")
         for name, table in tables.items():
             ext = self.external.get(name, {})
             for i in table.inputs:
@@ -96,26 +107,54 @@ class Coupling:
             for stale in set(ext) - {i.name for i in table.inputs}:
                 bad.append(f"{name}.{stale}: declared external but is not an input")
             bad += [f"{name}: {p}" for p in table.problems()]
-            bad += [f"{name} needs {n!r}, which is not in the coupling" for n in table.needs or () if n not in tables]
-        for (src, out), (dst, inp) in self.links:
-            if (
-                src in tables
-                and dst in tables
-                and dst not in (tables[src].needs or ())
-                and src not in (tables[dst].needs or ())
-            ):
-                bad.append(
-                    f"link {src}.{out} -> {dst}.{inp}: neither machine needs the other, so they cannot be linked"
-                )
+        bad += self._loop_problems(tables)
+        return bad
+
+    def needs(self, tables: Mapping[str, Machine] | None = None) -> dict[str, tuple[str, ...]]:
+        """What each machine needs, derived from the syncs it joins: the output side of a link (or the machine that
+        offers a veto) owns the transition and the input side joins it, so the joiner needs the owner. A link marked
+        feedback is left out: it closes a loop. Nothing is written about needs anywhere."""
+        tables = dict(tables) if tables is not None else self.tables()
+        out: dict[str, list[str]] = {n: [] for n in tables}
+        for (src, _o), (dst, _i) in (*self.links, *self.vetoes):
+            if ((src, _o), (dst, _i)) in self.feedback or src not in tables or dst not in tables:
+                continue
+            if src not in out[dst]:
+                out[dst].append(src)
+        return {n: tuple(v) for n, v in out.items()}
+
+    def _loop_problems(self, tables: Mapping[str, Machine]) -> list[str]:
+        """A loop of syncs with no feedback marked has no layer; a feedback marked on no loop says nothing."""
+        needs = self.needs(tables)
         layers = self.layers(tables)
-        bad += [f"{name}: its needs form a loop, so it has no layer" for name in tables if name not in layers]
+        bad = [
+            f"{name}: its syncs form a loop with no feedback marked, so it has no layer"
+            for name in tables
+            if name not in layers
+        ]
+
+        def reaches(start: str, goal: str) -> bool:  # does ``start`` need (transitively) ``goal``?
+            seen, todo = set(), [start]
+            while todo:
+                at = todo.pop()
+                if at == goal:
+                    return True
+                if at not in seen:
+                    seen.add(at)
+                    todo += needs.get(at, ())
+            return False
+
+        for (src, o), (dst, i) in self.feedback:
+            if src in tables and dst in tables and not reaches(src, dst):
+                bad.append(f"feedback {src}.{o} -> {dst}.{i}: it closes no loop, so it is not feedback")
         return bad
 
     def layers(self, tables: Mapping[str, Machine] | None = None) -> dict[str, int]:
         """The layer of each machine, from what it needs: 1 for a machine that needs none, and one above the highest
         machine it needs for the others. No layer is written anywhere: put a machine in between and the ones above it
-        move up. A machine whose ``needs`` form a loop has no layer (:meth:`problems` says so)."""
+        move up. A machine in a loop of syncs with no feedback marked has no layer (:meth:`problems` says so)."""
         tables = dict(tables) if tables is not None else self.tables()
+        needs = self.needs(tables)
         out: dict[str, int] = {}
 
         def climb(name: str, path: tuple[str, ...]) -> int | None:
@@ -123,7 +162,7 @@ class Coupling:
                 return out[name]
             if name in path or name not in tables:
                 return None
-            below = [climb(n, (*path, name)) for n in tables[name].needs or () if n in tables]
+            below = [climb(n, (*path, name)) for n in needs.get(name, ())]
             if any(b is None for b in below):
                 return None
             out[name] = 1 + max(below, default=0)
@@ -183,6 +222,8 @@ class Coupling:
         names = (*self.machines, *(n for n in extra if n not in self.machines))
         tables = Coupling(**{**self.__dict__, "machines": names, "extra": extra}).tables()
         links = list(self.links)
+        vetoes = list(self.vetoes)
+        feedback = set(self.feedback)
         external = {m: dict(w) for m, w in self.external.items()}
         of_kind = {k: list(v) for k, v in self.of_kind.items()}
         for name, table in tables.items():
@@ -190,6 +231,13 @@ class Coupling:
                 (sm, so), (dm, di) = src.split(".", 1), dst.split(".", 1)
                 if ((sm, so), (dm, di)) not in links:
                     links.append(((sm, so), (dm, di)))
+            for src, dst, _answers in table.vetoes:
+                (sm, so), (dm, di) = src.split(".", 1), dst.split(".", 1)
+                if ((sm, so), (dm, di)) not in vetoes:
+                    vetoes.append(((sm, so), (dm, di)))
+            for src, dst in table.feedback:
+                (sm, so), (dm, di) = src.split(".", 1), dst.split(".", 1)
+                feedback.add(((sm, so), (dm, di)))
             for who, inputs in table.external:
                 for n in inputs:
                     external.setdefault(name, {})[n] = who
@@ -200,6 +248,8 @@ class Coupling:
             self,
             machines=names,
             links=tuple(links),
+            vetoes=tuple(vetoes),
+            feedback=frozenset(feedback),
             external=external,
             of_kind={k: tuple(v) for k, v in of_kind.items()},
             extra=extra,

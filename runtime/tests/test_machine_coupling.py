@@ -119,7 +119,6 @@ def test_an_input_nobody_owns_or_a_host_input_a_plugin_could_reach_is_reported(m
 
 GOOD = """schema: machine/v1
 name: gate
-needs: []
 vars:
   door: {domain: ["shut", "open"], init: "shut"}
 observe: [door]
@@ -161,7 +160,7 @@ def test_a_plugin_machine_that_breaks_its_own_property_is_refused(tmp_path, monk
 
 def test_a_plugin_machine_that_is_not_a_machine_is_refused(tmp_path, monkeypatch) -> None:
     got = verify.shipped_machine_problems(
-        _plugin(tmp_path, monkeypatch, "schema: machine/v1\nname: x\nneeds: []\nzzz: 1\n", "junk_plugin")
+        _plugin(tmp_path, monkeypatch, "schema: machine/v1\nname: x\nzzz: 1\n", "junk_plugin")
     )
     assert got and "unknown keys" in got[0]
 
@@ -179,7 +178,7 @@ def test_check_machine_reads_a_file_and_says_what_breaks(tmp_path, capsys) -> No
 
 
 def test_a_mas_composes_machines_by_name_and_a_plugin_machine_by_file(tmp_path) -> None:
-    (tmp_path / "gate.machine.yaml").write_text(GOOD.replace("needs: []", "needs: [host_flow]"))
+    (tmp_path / "gate.machine.yaml").write_text(GOOD)
     (tmp_path / "mas.coupling.yaml").write_text(
         """schema: coupling/v1
 name: mine
@@ -211,50 +210,108 @@ external:
     assert any("gate.pull" in p for p in replace(mine, external={**mine.external, "gate": {"push": "x"}}).problems())
 
 
-# ---- the layers come from what a machine needs ---------------------------------------------------------------------
+# ---- the layers come from the syncs a machine joins ----------------------------------------------------------------
 
 
-def _needing(**needs: tuple[str, ...]) -> dict:
-    return {n: replace(t, needs=needs.get(n, t.needs)) for n, t in TABLES.items()}
-
-
-def test_the_layers_are_derived_from_needs_and_nothing_else() -> None:
+def test_the_layers_are_derived_from_the_syncs_and_nothing_else() -> None:
     layers = HOST.layers(TABLES)
-    assert layers["activation"] == layers["timer_inbox"] == 1
-    assert layers["dp_batch"] == 1
-    assert layers["dp_batch_retry"] == 2  # a retry is part of the batch
-    assert layers["dp_scheduler"] == 3
-    assert layers["host_flow"] == 4
+    assert (layers["timer_inbox"], layers["host_flow"], layers["activation"], layers["dp_scheduler"]) == (1, 2, 3, 4)
+    assert layers["dp_batch"] == layers["dp_batch_retry"] == layers["children"] == layers["wallet"] == 1
     assert HOST.problems(TABLES) == []
+    assert HOST.needs(TABLES)["dp_scheduler"] == ("activation",)  # it joins activation.begin; the answers are feedback
 
 
 def test_a_machine_put_in_between_moves_the_ones_above_it() -> None:
     before = HOST.layers(TABLES)
-    tables = _needing(dp_batch=("timer_inbox",))
-    after = HOST.layers(tables)
-    for name in ("dp_batch", "dp_batch_retry", "dp_scheduler", "host_flow"):
+    after = replace(HOST, links=(*HOST.links, (("wallet", "delegated"), ("timer_inbox", "arm_a")))).layers(TABLES)
+    for name in ("timer_inbox", "host_flow", "activation", "dp_scheduler"):
         assert after[name] == before[name] + 1
-    assert after["timer_inbox"] == before["timer_inbox"] and after["wallet"] == before["wallet"]
+    assert after["wallet"] == before["wallet"] and after["dp_batch"] == before["dp_batch"]
 
 
-def test_a_need_outside_the_coupling_is_found() -> None:
-    bad = HOST.problems(_needing(wallet=("nowhere",)))
-    assert any("wallet needs 'nowhere'" in p for p in bad)
+def test_a_loop_of_syncs_with_no_feedback_marked_is_found() -> None:
+    bare = replace(HOST, feedback=frozenset())
+    assert any("form a loop with no feedback marked" in p for p in bare.problems(TABLES))
+    assert "activation" not in bare.layers(TABLES)
 
 
-def test_needs_that_loop_are_found() -> None:
-    tables = _needing(activation=("host_flow",))
-    assert any("activation: its needs form a loop" in p for p in HOST.problems(tables))
-    assert "activation" not in HOST.layers(tables)
+def test_a_feedback_that_closes_no_loop_is_found() -> None:
+    odd = replace(HOST, feedback=HOST.feedback | {(("timer_inbox", "message"), ("host_flow", "msg"))})
+    assert any("closes no loop" in p for p in odd.problems(TABLES))
 
 
-def test_a_link_between_machines_that_do_not_need_each_other_is_found() -> None:
-    bad = _wired(links=(*HOST.links, (("wallet", "delegated"), ("children", "spawn"))))
-    assert any("neither machine needs the other" in p for p in bad.problems(TABLES))
+def test_a_veto_from_a_machine_that_offers_nothing_is_found() -> None:
+    bad = replace(HOST, vetoes=((("dp_scheduler", "nothing"), ("wallet", "delegate")),))
+    assert any("offers no transition 'nothing'" in p for p in bad.problems(TABLES))
 
 
-def test_a_layer_without_a_name_wraps_nothing() -> None:
-    from mas.runtime.layers.compose import apply_layer
+def _gate(extra_links: str = "", rule_out: str = "allow", inputs: str = "  go: {when: 'True'}\n") -> str:
+    return (
+        "schema: machine/v1\nname: gate\ndoc: a test gate\n"
+        f"links:\n{extra_links}"
+        "vars: {n: {domain: [a], init: a}}\n"
+        f"inputs:\n{inputs}"
+        f"rules:\n  - {{input: go, out: \"'{rule_out}'\"}}\n"
+    )
 
-    engine = object()
-    assert apply_layer(engine, {}) is engine
+
+_CALL = '  - {from: "dp_scheduler.call", to: "gate.go", role: veto, answers: [allow]}\n'
+
+
+def test_a_veto_that_names_no_answer_or_no_input_is_found() -> None:
+    from mas.runtime.machines import spec
+
+    none = spec.loads(_gate('  - {from: "dp_scheduler.call", to: "gate.go", role: veto, answers: []}\n'))
+    assert any("must say which answers" in p for p in none.problems())
+    nowhere = spec.loads(_gate('  - {from: "dp_scheduler.call", to: "gate.nope", role: veto, answers: [allow]}\n'))
+    assert any("has no input 'nope'" in p for p in nowhere.problems())
+
+
+def test_a_rule_that_says_more_than_its_veto_allows_is_found() -> None:
+    from mas.runtime.machines import spec
+
+    wide = spec.loads(_gate(_CALL, rule_out="block"))
+    assert any("says ['block'] but the veto" in p for p in wide.problems())
+    assert not any("says" in p and "veto" in p for p in spec.loads(_gate(_CALL)).problems())
+
+
+def test_a_veto_must_be_written_in_the_file_of_the_machine_that_answers() -> None:
+    from mas.runtime.machines import spec
+
+    other = spec.loads(_gate('  - {from: "dp_scheduler.call", to: "other.go", role: veto, answers: [allow]}\n'))
+    assert any("written in the file of the machine that answers" in p for p in other.problems())
+
+
+def test_a_table_that_vetoes_nothing_is_not_a_policy() -> None:
+    import pytest
+    from mas.runtime.machines import policy, spec
+
+    with pytest.raises(ValueError, match="it vetoes no transition"):
+        policy.PolicySet([spec.loads(_gate())])
+
+
+def test_a_veto_to_an_input_the_machine_lacks_is_found_in_the_coupling() -> None:
+    bad = replace(HOST, vetoes=((("dp_scheduler", "call"), ("wallet", "nope")),))
+    assert any("wallet has no input 'nope'" in p for p in bad.problems(TABLES))
+
+
+def test_the_feedback_a_plugin_machine_declares_joins_the_coupling() -> None:
+    from mas.runtime.machines import spec
+
+    loop = spec.loads(
+        "schema: machine/v1\nname: loopy\ndoc: a test machine\n"
+        'links:\n  - {from: "dp_scheduler.answer", to: "loopy.result", feedback: true}\n'
+        "vars: {n: {domain: [a], init: a}}\ninputs:\n  result: {}\nrules:\n  - {input: result, out: \"''\"}\n"
+    )
+    joined = HOST.assemble({"loopy": loop})
+    assert (("dp_scheduler", "answer"), ("loopy", "result")) in joined.feedback
+
+
+def test_the_veto_a_plugin_machine_declares_joins_the_coupling_once() -> None:
+    from mas.runtime.machines import spec
+
+    gate = spec.loads(_gate(_CALL))
+    joined = HOST.assemble({"gate": gate})
+    assert joined.vetoes.count((("dp_scheduler", "call"), ("gate", "go"))) == 1
+    again = replace(joined).assemble({"gate": gate})
+    assert again.vetoes.count((("dp_scheduler", "call"), ("gate", "go"))) == 1  # assembling twice adds nothing

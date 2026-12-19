@@ -9,7 +9,6 @@ from mas.runtime.machines import effects, spec
 
 GATE = """schema: machine/v1
 name: gate
-needs: []
 effects:
   gov: {effect: governance.check, answers: [allow, hold, block]}
   note: {effect: ledger.note}

@@ -9,7 +9,6 @@
 schema: machine/v1
 name: activation
 doc: "The activation slot: who is active in one slot of an agent (agent, session, context id)."
-needs: []
 external:
   "the agent's delegations": [delegate, answer]
 brought_by: [receive_api]

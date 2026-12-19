@@ -86,9 +86,9 @@ def commit_engine_io_return(
     row.call_id = q.call_slots.get(event.correlation_id, "")
     row.placeholder = refused
     if config.policies is not None and row.tool_name and event.response_kind in {"TOOL_RESULT", "ERROR"}:
-        # hook result.consider: the tables learn what came back (a workflow moves on); no value is offered
+        # hook dp_scheduler.result: the tables learn what came back (a workflow moves on); no value is offered
         config.policies.offer(
-            "result.consider",
+            "dp_scheduler.result",
             {
                 "op": "TOOL_RESULT",
                 "tool": row.tool_name,
