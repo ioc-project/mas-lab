@@ -441,6 +441,12 @@ def _sh_context_compaction(record: dict, ctx: TransformContext) -> list[dict]:
     return [{**fields, "kind": "context_compaction", "agent_id": ctx.agent_id, "run_id": ctx.run_id}]
 
 
+def _sh_limit_applied(record: dict, ctx: TransformContext) -> list[dict]:
+    """A limit that changed what a run does (a summary call cut, turns dropped, an archive chunk kept in memory)."""
+    fields = {k: v for k, v in record.items() if k not in ("_source", "session_kind")}
+    return [{**fields, "kind": "limit_applied", "agent_id": ctx.agent_id, "run_id": ctx.run_id}]
+
+
 _SESSION_KIND_HANDLERS: dict[str, _SessionHandler] = {
     "mas_call_start": _sh_mas_call_start,
     "mas_call_end": _sh_mas_call_end,
@@ -448,6 +454,7 @@ _SESSION_KIND_HANDLERS: dict[str, _SessionHandler] = {
     "agent_response": _sh_agent_response,
     "control": _sh_control,
     "context_compaction": _sh_context_compaction,
+    "limit_applied": _sh_limit_applied,
 }
 
 

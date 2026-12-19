@@ -355,3 +355,17 @@ def test_a_context_compaction_reaches_the_native_events() -> None:
     assert event["kind"] == "context_compaction" and event["agent_id"] == "weather" and event["run_id"] == "run-1"
     assert (event["reason"], event["scope"], event["rows_before"], event["rows_after"]) == ("threshold", "turn", 12, 5)
     assert "_source" not in event and "session_kind" not in event
+
+
+def test_a_limit_applied_reaches_the_native_events() -> None:
+    record = {
+        "_source": "session",
+        "session_kind": "limit_applied",
+        "limit": "summary_input_tokens",
+        "action": "trim",
+        "limit_value": 700,
+    }
+    [event] = NativeObservabilityTransform().transform(record, ctx=_ctx())
+    assert event["kind"] == "limit_applied" and event["run_id"] == "run-1"
+    assert (event["limit"], event["action"], event["limit_value"]) == ("summary_input_tokens", "trim", 700)
+    assert "_source" not in event and "session_kind" not in event
