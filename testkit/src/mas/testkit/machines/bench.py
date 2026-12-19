@@ -13,6 +13,7 @@ measured against.
 from __future__ import annotations
 
 import json
+import time
 import timeit
 from collections.abc import Callable
 
@@ -40,8 +41,9 @@ def hand_step(turns: int, open_: int, event: str, limit: int | None = None) -> t
 
 
 def _best(fn: Callable[[], object], number: int, repeat: int = 5) -> float:
-    """Microseconds for one call: the best of several runs, which is the least disturbed by the machine."""
-    return min(timeit.repeat(fn, number=number, repeat=repeat)) / number * 1e6
+    """Microseconds of CPU time for one call: the best of several runs. CPU time, not wall time, so a busy machine
+    (many test processes sharing a few cores) does not count the time this process spent waiting for a core."""
+    return min(timeit.repeat(fn, number=number, repeat=repeat, timer=time.process_time)) / number * 1e6
 
 
 def step_cost(number: int = 100_000) -> dict[str, float]:

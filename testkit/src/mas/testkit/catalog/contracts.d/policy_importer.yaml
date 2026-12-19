@@ -1,0 +1,19 @@
+spec:
+  kinds:
+    policy_importer:
+      category: policy_importer
+      resource: a customer's policy or workflow document, read once and turned into the tables (machine/v1) the runtime runs as vetoes on the scheduler's hooks
+      contract: mas.runtime.contracts.policy_importer:PolicyImporter
+      machine: function
+      slots: []
+      checks: policy_importer
+      kit: {module: policy_importer, subject: PolicyImporterSubject, kernel: [machines]}
+      properties:
+        - {id: declared, class: structure, tier: sanity, severity: medium, composes: true, invariants: [PI-01], statement: "It declares its format, documents it understands with the answers their tables must give, and documents it must refuse; one that declares none is not checked, and that is a failure."}
+        - {id: tables_well_formed, class: safety, tier: contract, severity: high, composes: true, invariants: [PI-02], statement: "What it writes is read by the runtime's own loader, and each table is well formed, total and inside its domains, as a hand-written one must be."}
+        - {id: rules_stated_in_words, class: safety, tier: contract, severity: high, composes: true, invariants: [PI-03, PI-04], statement: "Each table declares properties with a sentence in plain words, keeps them on every reachable state, and every input of the table is named by one: no rule is left unstated."}
+        - {id: only_vetoes, class: safety, tier: contract, severity: high, composes: true, invariants: [PI-05], statement: "A table only joins the scheduler's call, result and resolved offers as a veto, within the answers they take, so it can make an agent stricter and never looser."}
+        - {id: answers_as_declared, class: safety, tier: contract, severity: high, composes: true, invariants: [PI-06], statement: "Driven with the example's cases in order, the tables give the answers the example says (allow, hold, block, or none)."}
+        - {id: nothing_ignored, class: security, tier: contract, severity: high, composes: true, invariants: [PI-07, PI-08], statement: "A construct it does not understand, a key it does not know and an empty document are refused, and the error names the construct; none is dropped silently."}
+        - {id: deterministic, class: determinism, tier: contract, severity: medium, composes: true, invariants: [PI-09], statement: "The same document gives the same tables from one importer and from another, and the document is left unchanged."}
+        - {id: pure, class: isolation, tier: contract, severity: medium, composes: true, invariants: [PI-10], statement: "It reads no environment variable and writes no file: the document is all it reads."}

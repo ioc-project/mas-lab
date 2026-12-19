@@ -1,0 +1,15 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The customer's refund workflow, written with BPMN's element names (in YAML): look the order up, then refund it.
+# A service task is a tool call; `implementation` names the tool.
+process:
+  id: refunds
+  startEvent: [{id: start}]
+  serviceTask:
+    - {id: look, name: look the order up, implementation: lookup_order}
+    - {id: pay, name: pay the refund, implementation: refund}
+  endEvent: [{id: end}]
+  sequenceFlow:
+    - {sourceRef: start, targetRef: look}
+    - {sourceRef: look, targetRef: pay}
+    - {sourceRef: pay, targetRef: end}

@@ -6,7 +6,8 @@ A veto is a transition the scheduler offers before it acts (``dp_scheduler.call`
 leave; ``dp_scheduler.result``: a result is about to reach the model; ``dp_scheduler.resolved``: a human answered).
 The kernel builds the *facts* of the event (``op``, ``tool``, ``args``, ``ok``, ``answer``; no text) and offers them
 to a :class:`PolicySet`. Each table in the set that has an input for the event, whose ``when`` holds for the facts,
-takes that input; what it says is its answer. The strictest answer wins (``allow`` < ``hold`` < ``block`` < ``end``),
+takes that input; what it says is its answer. A host may add the fact ``params`` (name -> number): the values the
+table's ``params`` read in that step. The strictest answer wins (``allow`` < ``hold`` < ``block`` < ``end``),
 so adding a table can only make the agent safer: it never opens a door another table closed.
 
 A table is finite-state; it sees only the *symbol* of the input (``refund_big``), never the amount. The ``when`` of an
@@ -42,6 +43,15 @@ _CMP = {
 }
 
 Facts = Mapping[str, Any]
+
+
+def _params(machine: Machine, facts: Facts) -> tuple | None:
+    """The numbers a table declares in ``params``, read from the fact ``params`` (a mapping name -> number) when the
+    host that offers the event gives one; a table that asks for none, or a host that gives none, leaves the defaults."""
+    given = facts.get("params")
+    if not machine.params or not isinstance(given, Mapping):
+        return None
+    return machine.params_for(**{p: given[p] for p in machine.params if p in given})
 
 
 @dataclass(frozen=True)
@@ -149,12 +159,13 @@ class PolicySet:
         for machine, inputs in self._on.get(event, ()):
             for name, match in inputs:
                 if match(facts):
+                    params = _params(machine, facts)
                     if machine.name in self._run:  # the table asks effects: run it to completion
                         nxt, outs, _ran = self._run[machine.name].step(
-                            self.states[machine.name], name, HookContext(facts, self.services)
+                            self.states[machine.name], name, HookContext(facts, self.services), params
                         )
                     else:
-                        nxt, out, _ok = machine.run(self.states[machine.name], name)
+                        nxt, out, _ok = machine.run(self.states[machine.name], name, params)
                         outs = [out]
                     self.states[machine.name] = nxt
                     best = max([best, *(STRICTNESS.index(o) for o in outs if o in STRICTNESS)])

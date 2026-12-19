@@ -288,6 +288,13 @@ practical examples.
 | `NativeObservabilityPlugin` | `mas.library.standard.plugins.observability.native_plugin` | `library-standard`  |
 | `OtelObservabilityPlugin`   | `mas.library.telemetry.plugins.otel_plugin`                | `library-telemetry` |
 
+### Policy_Importer
+
+| Class          | Full module path                                  | Library            |
+| -------------- | ------------------------------------------------- | ------------------ |
+| `BpmnImporter` | `mas.library.standard.plugins.policy_import.bpmn` | `library-standard` |
+| `OdrlImporter` | `mas.library.standard.plugins.policy_import.odrl` | `library-standard` |
+
 ### Receive_Api
 
 | Class          | Full module path                                         | Library            |
@@ -510,6 +517,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `BacktrackOnErrorPlugin`                | governance           | `library-standard`  |
 | `BedrockLLMProvider`                    | llm_provider         | `library-standard`  |
 | `BedrockLLMProvider`                    | layer                | `library-standard`  |
+| `BpmnImporter`                          | policy_importer      | `library-standard`  |
 | `BudgetPlugin`                          | governance           | `library-standard`  |
 | `CacheLLMProvider`                      | llm_provider         | `library-standard`  |
 | `CerebrasLLMProvider`                   | llm_provider         | `library-standard`  |
@@ -612,6 +620,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `NoUndeclaredPeerPlugin`                | governance           | `library-standard`  |
 | `NoUndeclaredToolPlugin`                | governance           | `library-standard`  |
 | `OciPolicy`                             | sandbox_policy       | `library-standard`  |
+| `OdrlImporter`                          | policy_importer      | `library-standard`  |
 | `OnDelegation`                          | receive_api          | `library-standard`  |
 | `OpenAILLMProvider`                     | llm_provider         | `library-standard`  |
 | `OpenAILLMProvider`                     | layer                | `library-standard`  |

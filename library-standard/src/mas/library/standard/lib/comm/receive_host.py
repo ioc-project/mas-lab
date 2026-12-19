@@ -1607,6 +1607,7 @@ class ReceiveHost(Stateful):
         finally:
             with self._lock:
                 self._on(slot, "answer")
+            self._wake(slot[0], slot[1])  # what was queued while it waited is served now, not at the next message
 
     def _run_for(
         self,

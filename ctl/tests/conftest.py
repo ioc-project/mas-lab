@@ -3,6 +3,7 @@
 """Pytest configuration for ctl tests."""
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -95,3 +96,18 @@ def _leave_tracked_run_files_alone():
             if content is not None:
                 path.write_bytes(content)  # put it back so one offender does not hide the rest
         pytest.fail("this test wrote to the checkout's traces/events.jsonl: give it an output directory under tmp_path")
+
+
+@pytest.fixture(autouse=True)
+def _restore_model_catalog_aliases() -> Any:
+    """Setting up an infra teaches the process-wide model catalog its aliases: give the catalog back after each test, so
+    no test sees an alias another one registered."""
+    from mas.runtime.engine.llm_model_catalog import default_model_catalog
+
+    catalog = default_model_catalog()
+    saved, models = dict(catalog._alias_index), dict(catalog.models)
+    yield
+    catalog._alias_index.clear()
+    catalog._alias_index.update(saved)
+    catalog.models.clear()
+    catalog.models.update(models)
