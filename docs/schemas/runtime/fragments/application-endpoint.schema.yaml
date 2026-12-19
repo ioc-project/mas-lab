@@ -26,6 +26,14 @@ type: object
 required: [protocol]
 # Other keys stay allowed: a layer row passes them to its plugin, which rejects what it does not know.
 additionalProperties: true
+allOf:
+  - if:
+      properties:
+        protocol:
+          const: agentbridge-stdio
+      required: [protocol]
+    then:
+      $ref: "./infra-agentbridge-stdio-params.schema.yaml"
 properties:
   protocol:
     type: string

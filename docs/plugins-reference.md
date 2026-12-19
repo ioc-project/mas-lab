@@ -43,9 +43,10 @@ practical examples.
 
 ### Agent_Expose
 
-| Class         | Full module path                   | Library       |
-| ------------- | ---------------------------------- | ------------- |
-| `A2AExposure` | `library_ioa.plugins.a2a.exposure` | `library-ioa` |
+| Class                      | Full module path                                 | Library       |
+| -------------------------- | ------------------------------------------------ | ------------- |
+| `A2AExposure`              | `library_ioa.plugins.a2a.exposure`               | `library-ioa` |
+| `AgentbridgeStdioExposure` | `library_ioa.plugins.agentbridge_stdio.exposure` | `library-ioa` |
 
 ### Agent_Loop
 
@@ -463,6 +464,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `ActivateSkillPlugin`                   | system_plugin        | `library-skills`    |
 | `ADKSkillPlugin`                        | skill_impl           | `library-skills`    |
 | `AgentBridge`                           | identity_scheme      | `library-ioa`       |
+| `AgentbridgeStdioExposure`              | agent_expose         | `library-ioa`       |
 | `AgentbridgeTaskLayer`                  | layer                | `library-ioa`       |
 | `All`                                   | comm_pattern         | `library-standard`  |
 | `AllOf`                                 | authorizer           | `library-standard`  |

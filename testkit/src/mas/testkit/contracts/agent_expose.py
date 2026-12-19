@@ -9,7 +9,8 @@ answers a handler that fails or a request it cannot read with an error that hold
 that does not stop it serving the next call.
 
 The kit never opens a port: it builds the application with ``build_app(manifest, handler)`` and calls it in
-process. The wire is A2A ``SendMessage`` JSON-RPC; another protocol gives the subject a ``client``.
+process. The wire is A2A ``SendMessage`` JSON-RPC; another protocol gives the subject a ``client``: an exposure
+that declares ``kit_client = "stdio"`` is called through the line protocol of the agentbridge (``StdioClient``).
 
 Run it from the command line, ``mas-ctl verify --plugin agent_expose a2a``, or in pytest::
 
@@ -19,6 +20,8 @@ Run it from the command line, ``mas-ctl verify --plugin agent_expose a2a``, or i
 
 from __future__ import annotations
 
+import io
+import json
 import socket
 import threading
 from collections.abc import Callable
@@ -97,6 +100,10 @@ class A2AClient:
     def raw(self, body: bytes, content_type: str = "application/json") -> Any:
         return self.http.post("/", content=body, headers={"A2A-Version": "1.0", "Content-Type": content_type})
 
+    def unknown_route_refused(self) -> bool:
+        """True when a request to a path the application does not serve is refused as not found."""
+        return self.http.get("/no/such/path").status_code == 404
+
     @staticmethod
     def answer(response: Any) -> tuple[str, str]:
         """``("reply", text)`` for an answer, ``("failed", "")`` for a failed task, else ``("error", text)``."""
@@ -158,15 +165,74 @@ class A2ARestClient(A2AClient):
         return "error", response.text
 
 
+class LineReply:
+    """One answer line of a line protocol, shaped like the HTTP response the other clients return."""
+
+    def __init__(self, line: bytes) -> None:
+        self.text = line.decode("utf-8", "replace")
+        self.status_code = 200
+
+    def json(self) -> Any:
+        return json.loads(self.text)
+
+
+class StdioClient:
+    """One in-process caller of an application that speaks the line protocol of the agentbridge (``generic-stdio``).
+
+    The application has ``serve(stdin, stdout)`` and ``card``. Each call is one request line through its real loop."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    def close(self) -> None:
+        pass
+
+    def _line(self, data: bytes) -> LineReply:
+        out = io.BytesIO()
+        self.app.serve(io.BytesIO(data), out)
+        return LineReply(out.getvalue().split(b"\n", 1)[0])
+
+    def card(self) -> Any:
+        return LineReply(json.dumps(self.app.card).encode())
+
+    def send(self, text: str, *, message_id: str | None = None, context_id: str = "ctx") -> Any:
+        request = {"cmd": "execute", "prompt": text, "context_id": context_id, "message_id": message_id}
+        return self._line(json.dumps(request).encode() + b"\n")
+
+    def raw(self, body: bytes, content_type: str = "application/json") -> Any:
+        return self._line(body + b"\n")
+
+    def unknown_route_refused(self) -> bool:
+        reply = self._line(b'{"cmd": "no-such-command"}\n')
+        return reply.json() == {"ok": False, "error": "unknown cmd: 'no-such-command'"}
+
+    @staticmethod
+    def answer(response: Any) -> tuple[str, str]:
+        """``("reply", text)`` for an answer, else ``("error", text)``."""
+        try:
+            body = response.json()
+        except ValueError:
+            return "error", response.text
+        if isinstance(body, dict) and body.get("ok") is True and isinstance(body.get("data"), str):
+            return "reply", body["data"]
+        return "error", response.text
+
+
 WIRE_CLIENTS: dict[str, Callable[[Any], Any]] = {"jsonrpc": A2AClient, "rest": A2ARestClient}
+#: The caller of an exposure by its ``kit_client`` declaration (default ``a2a``).
+CLIENTS: dict[str, Callable[[Any], Any]] = {"a2a": A2AClient, "stdio": StdioClient}
 
 
 @dataclass
 class AgentExposeSubject:
     make: Callable[[], Any]
     name: str
-    client: Callable[[Any], Any] = A2AClient
+    client: Callable[[Any], Any] | None = None
     wire_clients: dict[str, Callable[[Any], Any]] = field(default_factory=lambda: dict(WIRE_CLIENTS))
+
+    def __post_init__(self) -> None:
+        if self.client is None:
+            self.client = CLIENTS[getattr(self.make(), "kit_client", "a2a")]
 
     def app(self, handler: Handler, meta: dict | None = None) -> Any:
         return self.make().build_app(meta or manifest(), handler)
@@ -299,7 +365,7 @@ def _hostile(s: AgentExposeSubject) -> None:
             res = client.raw(raw, ctype)
             assert res.status_code < 500, f"{raw[:20]!r} crashed it with {res.status_code}"
             assert not _leaks(res.text), f"{raw[:20]!r} was answered with {_leaks(res.text)}"
-        assert client.http.get("/no/such/path").status_code == 404, "an unknown path was not a 404"
+        assert client.unknown_route_refused(), "an unknown path was not refused as not found"
         assert not handler.calls, "an unreadable request ran the agent"
         assert client.answer(client.send("ok", message_id="ok1")) == ("reply", "echo:ok"), (
             "it stopped serving after junk"
