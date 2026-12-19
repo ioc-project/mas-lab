@@ -936,7 +936,17 @@ def set_observer(fn: Callable[[Any, str, tuple, tuple, Any, bool], None] | None)
 
 
 SPECS = Path(__file__).with_name("specs")
-NAMES = ("activation", "children", "dp_batch", "dp_batch_retry", "dp_scheduler", "host_flow", "timer_inbox", "wallet")
+NAMES = (
+    "activation",
+    "children",
+    "dp_batch",
+    "dp_batch_retry",
+    "dp_laws",
+    "dp_scheduler",
+    "host_flow",
+    "timer_inbox",
+    "wallet",
+)
 _loaded: dict[str, Machine] = {}
 
 

@@ -20,8 +20,11 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from typing import Any
 
+from mas.runtime.machines import journal as _journal  # noqa: F401  (registers the effect journal.append)
+from mas.runtime.machines.effects import Interpreter
 from mas.runtime.machines.spec import Machine
 
 #: From the most permissive answer to the strictest; the answer of a set is the strictest one given.
@@ -39,6 +42,15 @@ _CMP = {
 }
 
 Facts = Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class HookContext:
+    """What an effect of a table on a hook is given: the facts of the event and the services of the agent (a journal
+    store, say)."""
+
+    facts: Facts
+    services: Mapping[str, Any] = field(default_factory=dict)
 
 
 def compile_when(expr: str) -> Callable[[Facts], bool]:
@@ -104,7 +116,9 @@ def _build(node: ast.expr, src: str) -> Callable[[Facts], Any]:
 class PolicySet:
     """The tables standing on the hooks of one agent, and the state of each. One set serves one kernel."""
 
-    def __init__(self, machines: Iterable[Machine] = ()) -> None:
+    def __init__(self, machines: Iterable[Machine] = (), services: Mapping[str, Any] | None = None) -> None:
+        self.services: Mapping[str, Any] = dict(services or {})
+        self._run: dict[str, Interpreter] = {}
         self.tables: dict[str, Machine] = {}
         self.states: dict[str, tuple] = {}
         self._on: dict[str, list[tuple[Machine, list[tuple[str, Callable[[Facts], bool]]]]]] = {}
@@ -120,6 +134,8 @@ class PolicySet:
                 picks.setdefault(i.event, []).append((i.name, compile_when(i.when)))
         if not picks:
             raise ValueError(f"{machine.name}: no input has an event and a when, so no hook can reach it")
+        if machine.effects:
+            self._run[machine.name] = Interpreter(machine)  # an effect nobody registered is refused here, not mid-turn
         self.tables[machine.name] = machine
         self.states[machine.name] = machine.initial()
         for event, inputs in picks.items():
@@ -132,10 +148,15 @@ class PolicySet:
         for machine, inputs in self._on.get(event, ()):
             for name, match in inputs:
                 if match(facts):
-                    nxt, out, _ok = machine.run(self.states[machine.name], name)
+                    if machine.name in self._run:  # the table asks effects: run it to completion
+                        nxt, outs, _ran = self._run[machine.name].step(
+                            self.states[machine.name], name, HookContext(facts, self.services)
+                        )
+                    else:
+                        nxt, out, _ok = machine.run(self.states[machine.name], name)
+                        outs = [out]
                     self.states[machine.name] = nxt
-                    rank = STRICTNESS.index(out) if out in STRICTNESS else -1
-                    best = max(best, rank)
+                    best = max([best, *(STRICTNESS.index(o) for o in outs if o in STRICTNESS)])
                     break  # the inputs of a table for one event exclude each other: the first that matches is it
         return STRICTNESS[best] if best >= 0 else ""
 

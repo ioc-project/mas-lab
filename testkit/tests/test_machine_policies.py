@@ -146,3 +146,21 @@ def test_the_examples_and_the_effect_tables_are_valid_against_the_machine_schema
     schema = yaml.safe_load((EXAMPLES.parents[1] / "schemas" / "runtime" / "machine.schema.yaml").read_text())
     for path in sorted(EXAMPLES.glob("*.machine.yaml")):
         jsonschema.validate(yaml.safe_load(path.read_text(encoding="utf-8")), schema)
+
+
+def test_the_shipped_journal_table_is_valid_against_the_machine_schema() -> None:
+    import jsonschema
+    import yaml
+    from mas.runtime.machines import journal
+
+    schema = yaml.safe_load((EXAMPLES.parents[1] / "schemas" / "runtime" / "machine.schema.yaml").read_text())
+    path = Path(journal.__file__).with_name("journal.machine.yaml")
+    jsonschema.validate(yaml.safe_load(path.read_text(encoding="utf-8")), schema)
+
+
+def test_a_plugin_module_that_ships_the_journal_table_has_it_checked_with_its_effects() -> None:
+    from mas.testkit import verify
+
+    agent = {"plugins": [{"kind": "journal_writer", "name": "journal", "ref": "mas.runtime.machines.journal:append"}]}
+    assert [m.name for m, _who in verify.shipped_machines(agent)] == ["journal"]
+    assert verify.shipped_machine_problems(agent) == []

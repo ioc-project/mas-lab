@@ -63,9 +63,9 @@ properties:
         type: boolean
         default: false
         description: >
-          Put every step of the kernel to the spec of its design pattern (the shadow run): from the state the kernel
-          was in, some input of that kind of event must lead to the state it is in and to what it sent, or the step
-          fails with `ShadowMismatch`. A debug and verification setting: it only watches.
+          Put every step of the kernel to a spec (the shadow run): from the state the kernel was in, some input of
+          that kind of event must lead to the state it is in and to what it sent, or the step fails with
+          `ShadowMismatch`. The react pattern is held to `dp_scheduler`, any other step to `dp_laws`. A debug and verification setting: it only watches.
       tool_worker:
         type: string
         enum: [inline, thread]
