@@ -25,6 +25,8 @@ from mcp.shared._httpx_utils import MCP_DEFAULT_SSE_READ_TIMEOUT, MCP_DEFAULT_TI
 from mcp.types import PaginatedRequestParams, ToolListChangedNotification
 from pydantic import BaseModel, ConfigDict
 
+from library_ioa.plugins.mcp.streams import jsonrpc_streams
+
 try:  # mcp 2.x
     from mcp.shared.exceptions import MCPError as McpError
 except ImportError:  # pragma: no cover - mcp 1.x
@@ -325,6 +327,7 @@ class MCPClient:
         cache_ttl_ms: int | None = None,
         cache_scope: str | None = None,
         http_client: Any = None,
+        open_stream: Any = None,
         session_hooks: list[SessionHook] | None = None,
     ) -> None:
         # a layer below may take part in session setup; with no hook the client is exactly as it was
@@ -346,6 +349,8 @@ class MCPClient:
         check_http_header_secrets(self.headers)
         self.timeout = timeout
         self.http_client = http_client
+        # a duplex message stream to the server (SLIM): the transport when the row's url names no http endpoint
+        self.open_stream = open_stream
         self.follow_pagination = follow_pagination
         self.cache_ttl_ms = cache_ttl_ms
         self.cache_scope = cache_scope if cache_scope in {"public", "private"} else None
@@ -364,6 +369,8 @@ class MCPClient:
         self._list_generation = 0
         if transport:
             self.transport = transport
+        elif open_stream is not None:
+            self.transport = "stream"
         elif url:
             self.transport = "streamable-http"
         else:
@@ -487,6 +494,11 @@ class MCPClient:
         return {**self._session_meta.get(session, {}), **(caller or {})}
 
     async def _enter_session(self, stack: AsyncExitStack) -> ClientSession:
+        if self.open_stream is not None:
+            transport = await stack.enter_async_context(jsonrpc_streams(self.open_stream))
+            read_stream, write_stream = _streams_from_transport(transport)
+            return await self._open_session(stack, read_stream, write_stream)
+
         if self.transport in _SSE_TRANSPORTS:
             if not self.url:
                 raise ValueError("MCP SSE client requires a url")

@@ -34,6 +34,7 @@ _STEPS = "library-lab/src/mas/library/lab/steps/"
 SPAWNS = {
     "testkit/src/mas/testkit/ctl/": "test support: runs a command in the developer's own shell",
     "ctl/src/mas/ctl/service/providers.py": "build_env's CHILD_KEYS of the caller's base env, plus its own env",
+    "library-ioa/src/library_ioa/plugins/slim/channels.py": "slimctl env: PATH, HOME and locale keys of ctx.host_env",
     f"{_CTRL}jobs.py": "run_job's env is child_env(..., lab=True), built by submit",
     f"{_STEPS}environment/shell_action.py": "the CHILD_KEYS of the CLI's child_env base",
     "library-standard/src/mas/library/standard/plugins/hooks/command.py": "env is ctx.host_env, built by ctl",

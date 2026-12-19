@@ -26,6 +26,7 @@ types:
   - transport_classifier
   - identity_scheme
   - secret_generator
+  - service
   - lifecycle_hook
   - agent_directory
 
@@ -228,3 +229,16 @@ plugins:
     extra: did-key
     attributes: {key_generator: ed25519-seed}
     description: did-key plus the conventions of the AGNTCY agentbridge - the signed-message envelope, the human binding, the SLIM app token.
+  - type: service
+    name: slim-node
+    urn: mas.service.slim_node
+    module: library_ioa.plugins.slim.node_service
+    class: SlimNodeProvider
+    shortcuts:
+      - slim-node
+  - type: lifecycle_hook
+    name: slim-channels
+    urn: mas.lifecycle_hook.slim_channels
+    module: library_ioa.plugins.slim.channels
+    class: SlimChannelsHook
+    shortcuts: [slim-channels]

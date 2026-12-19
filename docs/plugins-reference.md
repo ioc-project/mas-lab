@@ -242,6 +242,7 @@ practical examples.
 | `DirectoryRegisterHook`    | `library_ioa.plugins.directory.register`      | `library-ioa`      |
 | `IdentityServiceBadgeHook` | `library_ioa.plugins.identity_service.badge`  | `library-ioa`      |
 | `LogHook`                  | `mas.library.standard.plugins.hooks.log_hook` | `library-standard` |
+| `SlimChannelsHook`         | `library_ioa.plugins.slim.channels`           | `library-ioa`      |
 
 ### Llm_Provider
 
@@ -328,6 +329,12 @@ practical examples.
 | `Roster`     | `mas.library.standard.plugins.send_api.builtin` | `library-standard` |
 | `Send`       | `mas.library.standard.plugins.send_api.builtin` | `library-standard` |
 | `SendTo`     | `mas.library.standard.plugins.send_api.builtin` | `library-standard` |
+
+### Service
+
+| Class              | Full module path                        | Library       |
+| ------------------ | --------------------------------------- | ------------- |
+| `SlimNodeProvider` | `library_ioa.plugins.slim.node_service` | `library-ioa` |
 
 ### Skill_Catalog
 
@@ -629,6 +636,8 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `SkillToolsPlugin`                      | skill_tools          | `library-skills`    |
 | `SlidingWindowConversation`             | context_manager      | `library-standard`  |
 | `SlimAgentComm`                         | layer                | `library-ioa`       |
+| `SlimChannelsHook`                      | lifecycle_hook       | `library-ioa`       |
+| `SlimNodeProvider`                      | service              | `library-ioa`       |
 | `SlimTransportClassifier`               | transport_classifier | `library-ioa`       |
 | `SrtPolicy`                             | sandbox_policy       | `library-standard`  |
 | `StackAgentComm`                        | agent_comm           | `library-standard`  |

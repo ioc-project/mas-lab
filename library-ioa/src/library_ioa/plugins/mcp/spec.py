@@ -16,6 +16,8 @@ from mas.runtime.secrets import SecretRef
 from mas.runtime.secrets.errors import SecretRefError
 from mas.runtime.secrets.ref import check_http_header_secrets, is_ref, parse_secret_ref
 
+SLIM_SCHEME = "slim://"
+
 
 def _as_header_value(key: str, value: Any) -> str | SecretRef:
     if is_ref(value):
@@ -53,6 +55,7 @@ class MCPProviderSpec:
     cache_ttl_ms: int | None = None
     cache_scope: str | None = None
     params: dict[str, Any] = field(default_factory=dict)
+    slim: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, spec: dict[str, Any]) -> "MCPProviderSpec":
@@ -74,7 +77,9 @@ class MCPProviderSpec:
         args = tuple(str(a) for a in (spec.get("args") or params.get("args") or []))
         cwd = spec.get("cwd") or params.get("cwd")
         command = spec.get("command") or params.get("command")
-        transport = str(spec.get("transport") or params.get("transport") or ("streamable-http" if url else "stdio"))
+        over_slim = str(url or "").startswith(SLIM_SCHEME)
+        default_transport = "slim" if over_slim else "streamable-http" if url else "stdio"
+        transport = str(spec.get("transport") or params.get("transport") or default_transport)
         follow_raw = spec.get("follow_pagination", params.get("follow_pagination", True))
         cache_ttl_raw = spec.get("cache_ttl_ms", params.get("cache_ttl_ms"))
         cache_scope = spec.get("cache_scope") or params.get("cache_scope")
@@ -94,7 +99,14 @@ class MCPProviderSpec:
             cache_ttl_ms=int(cache_ttl_raw) if cache_ttl_raw is not None else None,
             cache_scope=str(cache_scope) if cache_scope else None,
             params=params,
+            slim=dict(spec.get("slim") or params.get("slim") or {}),
         )
+
+
+def slim_params(url: str, slim: dict[str, Any], row_id: str) -> dict[str, Any]:
+    """Params of the ``slim`` layer under an MCP layer: the row's ``slim`` block (the params of the ``slim`` layer
+    of a send chain: node ``url``, ``identity``, ``secret``) plus the server's name and the row id."""
+    return {**slim, "peer": url, "row_id": row_id}
 
 
 def http_params(url: str, headers: Any, timeout: Any) -> dict[str, Any]:

@@ -9,7 +9,7 @@
 | **ID** | `slim` |
 | **Kind** | `layer` (a transport: the bottom layer of a chain) |
 | **URN** | `mas.layer.slim` |
-| **Implementation** | `SlimAgentComm` in `library_ioa.plugins.slim.agent_comm`; shared service `SlimService` in `library_ioa.plugins.slim.service` |
+| **Implementation** | `SlimAgentComm` in `library_ioa.plugins.slim.agent_comm`; shared service `SlimService` in `library_ioa.plugins.slim.service`; byte streams `SlimPeer` / `SlimStream` in `library_ioa.plugins.slim.substrate`; tool transport `SlimCallTransport` in `library_ioa.plugins.slim.call` |
 | **Extra** | `slim` of `library-ioa/` (`slim-bindings>=3.3.6,<4`, `slima2a==0.9.3`) |
 | **Status** | Group tests use in-process fake bindings that route replies by app name, as a node does. Tests marked `slim` run against an in-process node from slim-bindings 3.x on a free loopback port; unicast and anycast sends return the peer's reply. |
 
@@ -186,8 +186,143 @@ Two backends do the same job at different moments, and they are different things
 
 A plaintext Channel Manager API off loopback is refused; give a CA file (`--ca-file`) to reach one over TLS.
 
+## The substrate: one SLIM code path for every protocol
+
+Every protocol that rides SLIM takes its bytes from one small module, `library_ioa.plugins.slim.substrate`.
+Only that module, the actor and the node service import `slim_bindings`; a protocol layer (send, MCP, and later
+OTLP and HITL) does not. The substrate knows no framing: a stream carries whole messages.
+
+| Name | What it does |
+|------|--------------|
+| `SlimPeer(service, name=..., max_message_size=...)` | One app on the node, over the stack's shared `SlimService`. |
+| `await peer.astart()` / `await peer.astop()` | Connect, create the app and subscribe its name; close the connection. They run on the SLIM loop (`peer.start()` / `peer.stop()` from a sync thread). |
+| `await peer.aopen("org/ns/name")` | A `SlimStream` to a named peer: sets the route, opens a point-to-point session, retries a bounded number of times. A peer that never answers is `AgentCommError("no peer answers to ...")`. |
+| `await peer.aaccept(timeout)` | The next `SlimStream` a peer opened to this app. |
+| `await stream.asend(bytes)` | Publish one message. Over `max_message_size` is refused before it reaches the node. |
+| `await stream.areceive(timeout)` | The next message as a `SlimFrame(payload, source)`. Nothing within `timeout` seconds is a `SlimBindingError` of kind `idle_timeout`; a message over the limit is `FrameTooLarge`. |
+| `await stream.aclose()` | Close the session. Safe to call twice. |
+
+Every method can be awaited from any event loop: the call runs on the one loop slim-bindings allows and waits at
+most its timeout plus the I/O margin. The end that answers a session replies to the last message it received.
+Errors are `AgentCommError`, with a fixed text for what the bindings raised (it never echoes the secret).
+
+The `slim` link is built on it: `SlimAgentComm` creates its app through a `SlimPeer` and sends each request, and
+reads its reply, on a `SlimStream`. Group channels and the inbound reader still use the app directly.
+
+## MCP over SLIM
+
+A tool server on a SLIM node is a tool-server row whose `url` is the server's SLIM name. The row's `slim` block says
+how this client joins the node; it is the params of the `slim` layer above, so the secret is a reference:
+
+```yaml
+apiVersion: infra/v1
+kind: ToolServerRegistry
+metadata: {name: calc-over-slim}
+spec:
+  tool_servers:
+    - id: calc
+      protocol: mcp
+      url: slim://acme/lab/calc
+      slim:
+        url: http://127.0.0.1:46357
+        identity: acme/lab/agent
+        secret: {secret: slim}
+```
+
+The url picks the layers under MCP, as it does for `protocol: openai`:
+
+| `url` of the row | Layers (bottom first) | Notes |
+|------------------|-----------------------|-------|
+| `https://host/mcp`, or `http://` on loopback | `[http, mcp]` | `headers` and `timeout` go to `http`. |
+| `slim://<org>/<ns>/<name>` | `[slim, mcp]` | Needs the `slim` block. `<org>/<ns>/<name>` is the three-part name the server registered on the node. |
+| no url, a `command` | `mcp` over stdio | No transport layer. |
+
+The client app is named `<identity>/<row id>`. The node connection starts with the first MCP call and stops with
+the provider. Each MCP session opens its own SLIM session to the server, and each MCP message is one JSON-RPC message
+in one SLIM message, the framing of the `slim-mcp` package, so a server that package runs answers this client. A
+row with a `slim://` url and no `slim` block is refused when the provider is built, and so are a short secret
+and a pipeline layer that needs an http transport.
+
+MCP does not use the `slim-mcp` package itself. That package pins `mcp==1.26.0` and `slim-bindings~=1.4`, and this
+library needs `mcp>=2.2` and `slim-bindings>=3.3.6`, so the two cannot be installed together; its client also
+starts its own global SLIM service instead of sharing the stack's node connection. Only its framing is used.
+
+### Starting a node: the `slim-node` service
+
+You install the extra: `pip install 'mas-lab-library-ioa[slim]'`. Nothing starts a node for you unless a
+`ServiceBundle` (or a `kind: process` fixture) names one. With the extra installed,
+`python -m library_ioa.plugins.slim.node --listen 127.0.0.1:46357` runs a node as its own process until SIGTERM
+or SIGINT. A plain (insecure) node is only allowed on a loopback address; any other address needs `--tls-cert` and
+`--tls-key`. The node has no secret of its own: agents join it with the row's shared `secret`.
+
+The same node is the service provider `slim-node` (`mas.service.slim_node`, `SlimNodeProvider` in
+`library_ioa.plugins.slim.node_service`), so a bundle can start and stop it with the other services:
+
+```yaml
+apiVersion: infra/v1
+kind: ServiceBundle
+metadata: {name: slim}
+spec:
+  services:
+    node:
+      backend: slim-node
+      command: [python, -m, library_ioa.plugins.slim.node, --listen, "127.0.0.1:46357"]
+      health_check: {url: "tcp://127.0.0.1:46357", timeout: 15}   # the node is probed by TCP connect; the url only turns the probe on
+```
+
+A bundle service has no port field, so it names the node's `command`; the provider reads the probe address from its
+`--listen`. A `slim-node` service with neither a command nor a port is refused. For a free port per run, use a process
+fixture (`command: [python, -m, library_ioa.plugins.slim.node, --listen, "127.0.0.1:{port}"]`, `port: auto`) and name it
+in a scenario's infra file as `url: ${fixture.<name>.url}`. See
+[Service bundles](../../../../../docs/manifests/infra.md#service-bundles).
+
 To start a local node in Docker, see
 [tutorial 7, step 3](../../../../../docs/tutorials/07-slim-link/README.md#step-3-swap-the-medium-for-a-slim-node).
+
+### Groups on the channel manager: the `slim-channels` hook
+
+`slim-channels` is a [lifecycle hook](../../../../../docs/references/lifecycle-hooks.md). It makes the SLIM channel
+manager know the agents a run exposes, by running `slimctl channel-manager`.
+
+**What you declare.** A `LifecycleHook` row with the plugin and the channel manager's details. The owner key is a
+secret reference; the hook writes it to a private file for the length of one call and deletes it.
+
+```yaml
+apiVersion: infra/v1
+kind: LifecycleHook
+metadata: {name: slim-groups}
+spec:
+  hooks:
+    - id: group
+      plugin: slim-channels
+      params:
+        server: 127.0.0.1:10356               # channel manager endpoint
+        audience: acme/prod/channel-manager   # its SLIM name
+        owner_key: {secret: slim-owner-key}   # Ed25519 key, PKCS#8 PEM
+        # channel: acme/prod/team             # default: <org>/<ns>/<MAS name> of the agents' SLIM names
+        # participants: [acme/prod/x]         # replaces the derived list; handled on run.started / run.ended
+        # slimctl: /opt/bin/slimctl           # default: slimctl on PATH
+        # config: /etc/slimctl.yaml           # a slimctl config (put basic auth there; never in argv)
+        # tls: {ca_file: ca.pem, cert_file: c.pem, key_file: k.pem}
+```
+
+**What runs.** On `agent.opened` the hook creates the channel when `list-channels` does not show it, then adds the
+agent (as `<org>/<ns>/<identity app>.<agent>`, the name a node gives it) when `list-participants` does not show it.
+On `agent.closed` it removes the agent, and deletes the channel when nobody is left. A repeat is a no-op, and so
+is a close of something missing. A MAS with fewer than two SLIM agents needs no group and the hook does nothing.
+`mas-ctl validate --infra-ref` reports an agent whose chain has no SLIM address. A failing `slimctl` raises; the
+row's `on_error` decides what happens. Errors show the subcommand and the exit code, never the tool's output.
+
+**Which `slimctl` commands this uses.** Confirmed in the SLIM documentation: `slimctl channel-manager` with
+`create-channel`, `delete-channel`, `add-participant`, `delete-participant`, `list-channels`, `list-participants`;
+the flags `--server`, `--timeout`, `--config`, `--tls.*`, `--key`, `--audience`. Not documented: what the commands
+print for `list-participants` (the hook takes any `org/ns/app` name in the output as a participant), and what a
+duplicate create or add returns (the hook reads first, so it does not depend on it). Not used: `slimctl` has no
+documented command to add or remove a route or a connection (only `controller route list`, `node route list`,
+`connection list`), and `--basic-auth-creds` would put a password in the process list, so use `config`.
+
+**What stays manual.** Running a node (the `slim-node` service above, or your own) and the controller and channel
+manager, their config, and the owner key.
 
 Rows and Flavour: [Rows a Flavour binds](../../../../../docs/manifests/infra.md#rows-a-flavour-binds).
 
@@ -197,8 +332,11 @@ Rows and Flavour: [Rows a Flavour binds](../../../../../docs/manifests/infra.md#
 - **Wrapped.** The connection, sessions, groups and (for `auth_mode: scheme` and TLS) the custom identity and
   `TlsClientConfig` are `slim-bindings` (locked 3.5.0; extra `slim` allows `>=3.3.6,<4`, `scheme` and TLS need
   3.5). The A2A slimrpc binding is `slima2a` 0.9.3. The Channel Manager is driven through the `slimctl` subprocess.
-- **Ours.** Agent naming (`org/ns/name`, the `x.mas.*` labels), groups, the inbox and the Channel Manager startup
-  config file (a small writer of that file's format).
+- **Ours.** Agent naming (`org/ns/name`, the `x.mas.*` labels), groups, the inbox, the Channel Manager startup
+  config file (a small writer of that file's format), the substrate (`SlimPeer`, `SlimStream`) over `slim-bindings`,
+  and the JSON-RPC framing of MCP over SLIM, written to match the `slim-mcp` package's frames (that package is not
+  installed: its pins conflict with this library's). The `slim-node` service runs the `slim-bindings` server in its
+  own process.
 - **Pinned.** `slim-bindings` and `slima2a` as above. The SLIM node and `slimctl` versions are not pinned.
 - **Conformance run.** The `slim` pytest marker runs an in-process node from slim-bindings. The `scheme` and TLS
   tests, and the live ones, need slim-bindings 3.5 and `slimctl`; they skip otherwise (in the shared venv, which has

@@ -67,8 +67,9 @@ Attach it with `--infra-ref` (or workspace `infra_refs`). For the tutorial agent
 
 | Field | Default | Notes |
 |-------|---------|--------|
-| `transport` | `streamable-http` | `stdio` \| `streamable-http` \| `sse` \| `http` |
-| `url` | none | HTTP/SSE endpoint, such as `http://127.0.0.1:9001/mcp`. Put the URL in the manifest. Overlay a different host; do not write `env:`. |
+| `transport` | `streamable-http` | `stdio` \| `streamable-http` \| `sse` \| `http`; `slim` when the url is `slim://` |
+| `url` | none | HTTP/SSE endpoint, such as `http://127.0.0.1:9001/mcp`, or `slim://<org>/<ns>/<name>` for a server on a SLIM node. Put the URL in the manifest. Overlay a different host; do not write `env:`. |
+| `slim` | none | With a `slim://` url: `{url: <node>, identity: <org/ns/service>, secret: {secret: NAME}}`, the params of the `slim` layer. See [slim](https://github.com/ioc-project/mas-lab/blob/main/library-ioa/src/library_ioa/plugins/slim/slim.md#mcp-over-slim). |
 | `host` / `port` | `127.0.0.1` / `9001` | Bind address when deploying the server. |
 | `tools_dir` | implicit local `tools/` | Directory of Tool manifests (`protocol: local`, or served on deployment). |
 | `skills_dir` | implicit local `skills/` | Skill directory (`protocol: local`). |
