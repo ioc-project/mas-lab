@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 _EVENT_BATCH = 8
 _SENTINEL = None
 _PARENT_POLL_S = 1.0
-_EVENT_BARRIER_S = 10.0
+_EVENT_POLL_S = 0.2
 
 
 def cpu_count() -> int:
@@ -472,8 +472,12 @@ class RunWorkerPool:
                     worker.terminate()
                     return _error_result("worker timed out")
                 # Every event of this job reaches the sink before the result is returned.
-                if not marker.wait(timeout=_EVENT_BARRIER_S):
-                    return _error_result("worker events not delivered")
+                # The marker is set by the drain thread once it has handled every earlier
+                # event; under load that takes as long as it takes, so wait on the real
+                # condition (drain thread alive, pool open), not on a fixed budget.
+                while not marker.wait(timeout=_EVENT_POLL_S):
+                    if self._closed or not self._event_thread.is_alive():
+                        return _error_result("worker events not delivered")
                 if not msg.get("ok"):
                     result = dict(msg.get("result") or {})
                     result.setdefault("status", "error")
