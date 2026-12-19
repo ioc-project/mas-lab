@@ -61,6 +61,21 @@ class SubagentSpawner(SubagentContract):
     def _observability(self) -> Any:
         return self.context.observability_of(self.parent_agent_id)
 
+    def _record_spawn_refused(self, template_id: str) -> None:
+        """A spawn refused by the depth or spawn-count budget is a ``limit_applied`` event, never a silent refusal."""
+        record = getattr(self._observability(), "record_session", None)
+        if not callable(record):
+            logger.warning("spawn refused for %r: depth or spawn-count budget exceeded", template_id)
+            return
+        record(
+            "limit_applied",
+            limit="spawn_budget",
+            action="refuse",
+            template=template_id,
+            parent_id=self.parent_agent_id,
+            depth=getattr(self.context, "depth", None),
+        )
+
     def _record_spawn_start(
         self,
         tool_name: str,
@@ -208,6 +223,7 @@ class SubagentSpawner(SubagentContract):
                 **({"name": name} if name else {}),
             )
         except EngineToolBudgetExceeded:
+            self._record_spawn_refused(template_id)
             return "[spawn_subagent] blocked: depth or spawn-count budget exceeded"
         except Exception:
             logger.exception("spawn_subagent template %r could not be materialized", template_id)
