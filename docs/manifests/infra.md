@@ -369,6 +369,41 @@ Other `spec` fields:
 
 `env:` prefixes and `*_env` keys are validation errors. Write a SecretRef for a secret, or a plain overlay value for a host.
 
+### Routing models
+
+With `models.served` rows an agent names a model and gets it. A `model_router` plugin under `models.router` picks
+the model for **each call** instead, among the served rows of the infra (every leaf of the stack).
+
+```yaml
+spec:
+  models:
+    served:
+      - {model: gemma4, alias: gemma-worker, hints: [cheap, local]}
+      - {model: gpt-4o, hints: [strong]}
+    router:
+      type: rules
+      params:
+        rules:
+          - {when: {tools: true}, use: strong}      # a hint of a served row, or a model name
+          - {when: {max_prompt_chars: 200}, use: cheap}
+        default: cheap
+```
+
+The router sees the call (the model asked for, the messages, whether tools are offered, the modalities the
+messages carry) and the candidates (real model, hints, the catalog entry of the model). It returns a candidate
+model; the call goes out under that row's alias. A router that returns the model asked for leaves the call as it
+was. Without `models.router`, nothing changes. Retry, cache and the scheduler still wrap the call, as they do for
+any call; the modality and window checks of the provider apply to the model that was picked.
+
+| Router | What it does |
+|--------|--------------|
+| `rules` | The first rule a call matches names the model, by hint or by model name. `when` keys: `modalities`, `tools`, `min_prompt_chars`, `max_prompt_chars`. A call no rule matches goes to `default`, else to the model it asked for |
+
+One router per stack: leaves that declare one must declare the same. A router with no `models.served` row is an
+error. A router plugin is a `model_router` plugin of a library (contract: `mas.runtime.contracts.model_router`,
+`ModelRouter.route(request, candidates)`). It is synchronous and may block: the runtime runs it on a worker thread.
+Wrapping an open-source router is a plugin that calls the project's own library or service.
+
 ### LLM retry
 
 Retry is a `retry` layer on the infra pipeline, not a field on `spec.proxy`

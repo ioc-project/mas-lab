@@ -48,6 +48,7 @@ types:
   - lifecycle_hook
   - team_source
   - identity_scheme
+  - model_router
   - authorizer
   - topology
   - comm_pattern
@@ -1189,6 +1190,14 @@ plugins:
     description: Writes one masked log line per lifecycle event; no network, no file.
     shortcuts:
       - log
+  - type: model_router
+    name: rules
+    urn: mas.model_router.rules
+    module: mas.library.standard.plugins.model_router.rules
+    class: RulesRouter
+    description: Picks the served model by the first rule a call matches (modalities, tools, prompt length), by label or name.
+    shortcuts:
+      - rules
   - type: team_source
     name: inline
     urn: mas.team_source.inline

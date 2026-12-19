@@ -88,6 +88,7 @@ LIBRARY_TYPES = frozenset(
         "topology",
         "scenario_generator",
         "scheduler",
+        "model_router",
         "executor",
         "retrier",
         "admission",

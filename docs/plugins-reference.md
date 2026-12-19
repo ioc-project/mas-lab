@@ -274,6 +274,12 @@ practical examples.
 | ---------------------- | ----------------------------------------------------- | ------------------ |
 | `SemanticMemoryPlugin` | `mas.library.standard.plugins.memory.memory_semantic` | `library-standard` |
 
+### Model_Router
+
+| Class         | Full module path                                  | Library            |
+| ------------- | ------------------------------------------------- | ------------------ |
+| `RulesRouter` | `mas.library.standard.plugins.model_router.rules` | `library-standard` |
+
 ### Observability
 
 | Class                       | Full module path                                           | Library             |
@@ -626,6 +632,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `Ring`                                  | topology             | `library-standard`  |
 | `Roster`                                | send_api             | `library-standard`  |
 | `RoundRobin`                            | comm_pattern         | `library-standard`  |
+| `RulesRouter`                           | model_router         | `library-standard`  |
 | `RunSkillScriptPlugin`                  | skill_shell          | `library-skills`    |
 | `RunSkillScriptSystemPlugin`            | system_plugin        | `library-skills`    |
 | `SampleGovernancePlugin`                | governance           | `library-standard`  |
