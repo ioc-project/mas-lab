@@ -353,6 +353,7 @@ def execute_run_mas(
         materialized.stack_handles.close()
         raise
 
+    succeeded = False  # a run that returns 0 is the only one that did not fail
     try:
         if lifecycle is not None:
             try:
@@ -405,10 +406,13 @@ def execute_run_mas(
             recorder.close()
         if plugin_set is not None:
             _log_obs_output_paths(plugin_set)
+        succeeded = exit_code == 0
         return exit_code
     finally:
         close_subagents(materialized.materialized)
         if lifecycle is not None:
+            if not succeeded:
+                lifecycle.run_failed()
             lifecycle.run_ended()
         close_exposures(a2a_handles)
         materialized.stack_handles.close()

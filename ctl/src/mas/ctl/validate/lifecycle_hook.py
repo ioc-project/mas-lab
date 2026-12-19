@@ -59,6 +59,18 @@ def collect_lifecycle_hook_issues(data: dict[str, Any], kind: str | None) -> lis
                         path=f"{path}.events",
                     )
                 )
+        if row.get("where") and cls is not None:
+            listened = set(row.get("events") or getattr(cls, "events", ()))
+            about_agents = sorted(key for key in row["where"] if not key.startswith("run."))
+            if about_agents and not any(event.startswith("agent.") for event in listened):
+                issues.append(
+                    ValidationIssue(
+                        "error",
+                        f"hook {rid!r} filters on {', '.join(about_agents)} but listens to no agent.* event, "
+                        "so it would never apply",
+                        path=f"{path}.where",
+                    )
+                )
         try:
             params = prepare_manifest(row.get("params") or {})
         except SecretRefError as exc:
@@ -70,6 +82,21 @@ def collect_lifecycle_hook_issues(data: dict[str, Any], kind: str | None) -> lis
                 for problem in validate(params, cls.PARAMS_SCHEMA)
             )
     return issues
+
+
+def _unmatched_agents(row: dict[str, Any], run: Any) -> list[str]:
+    """Each ``agent_id`` pattern of the row's ``where`` that no agent of the MAS matches (zero matches is an error)."""
+    from mas.ctl.hooks.runner import selects
+
+    patterns = (row.get("where") or {}).get("agent_id")
+    if not patterns or not run.agents:
+        return []
+    patterns = [patterns] if isinstance(patterns, str) else patterns
+    return [
+        f"where.agent_id: {pattern!r} matches no agent of this MAS"
+        for pattern in patterns
+        if not any(selects({"where": {"agent_id": [pattern]}}, run, binding) for binding in run.agents)
+    ]
 
 
 def _blocking(row: dict[str, Any], cls: type) -> bool:
@@ -99,9 +126,10 @@ def collect_hook_fit_issues(mas_config: dict[str, Any] | None, infra: Any) -> li
         if cls is None:
             continue
         path = f"spec.hooks.{row['id']}"
+        problems = _unmatched_agents(row, run)
         try:
-            problems = list(cls().check(run, row.get("params") or {}))
+            problems += list(cls().check(run, row.get("params") or {}))
         except Exception as exc:  # the text of a hook's error may hold a secret: keep its type only
-            problems = [f"check failed ({type(exc).__name__})"]
+            problems.append(f"check failed ({type(exc).__name__})")
         issues.extend(ValidationIssue("error", f"hook {row['id']!r}: {problem}", path=path) for problem in problems)
     return issues

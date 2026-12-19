@@ -21,7 +21,9 @@ _FIELDS = ("agent_id", "name", "address", "did", "a2a_url")
 class CommandHook:
     kind: ClassVar[str] = "lifecycle_hook"
     blocking: ClassVar[bool] = True  # a registration script must finish first; a row may say `blocking: false`
-    events: ClassVar[frozenset[str]] = frozenset({"agent.opened", "agent.closed", "run.started", "run.ended"})
+    events: ClassVar[frozenset[str]] = frozenset(
+        {"agent.opened", "agent.closed", "agent.failed", "run.started", "run.ended", "run.failed"}
+    )
     PARAMS_SCHEMA: ClassVar[dict[str, Any]] = {
         "type": "object",
         "additionalProperties": False,
