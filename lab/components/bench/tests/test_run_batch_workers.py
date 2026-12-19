@@ -295,17 +295,11 @@ def test_a_duplicate_in_flight_job_id_is_one_error() -> None:
     assert first and first[0]["error"] not in _DEATH_ERRORS | {"duplicate job_id"}
 
 
-def test_undelivered_worker_events_are_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    from mas.lab.benchmark.schedule.run_batch import workers as workers_mod
-
-    monkeypatch.setattr(workers_mod, "_EVENT_BARRIER_S", 0.05)
-
+def test_undelivered_worker_events_are_an_error() -> None:
     class DropEvents(RunWorkerPool):
         def _drain_events(self) -> None:
-            while True:
-                item = self._events.get()
-                if item is None:
-                    return
+            # The drain thread dies before the job's marker: nothing will ever set it.
+            self._events.get()
 
     pool = DropEvents(1, timeout_s=20)
     try:
@@ -314,6 +308,22 @@ def test_undelivered_worker_events_are_an_error(monkeypatch: pytest.MonkeyPatch)
         pool.close()
     assert result["error"] == "worker events not delivered"
     assert result["content"] == "worker events not delivered"
+
+
+def test_a_slow_event_drain_is_waited_for_not_timed_out() -> None:
+    delivered: list[object] = []
+
+    class SlowDrain(RunWorkerPool):
+        def _drain_events(self) -> None:
+            time.sleep(0.6)  # slower than the poll interval, still alive
+            super()._drain_events()
+
+    pool = SlowDrain(1, timeout_s=20, on_event=lambda rec, stream_id=None: delivered.append(rec))
+    try:
+        result = pool.run_job(_job("slow"))
+    finally:
+        pool.close()
+    assert result.get("error") not in {"worker events not delivered"}
 
 
 def test_a_retired_worker_process_is_gone() -> None:
