@@ -1,0 +1,44 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The durable journal as a table on the hooks: an intent line is written before a tool call leaves, a result line before
+# its result reaches the model. No journal, no call: when a line cannot be written the call is blocked, and so is every
+# call after it (the journal is broken until the agent is restarted with a store that works).
+#
+# The answer of a step is the strictest of the answers of the steps it takes: the rule that asks for a line says allow, and
+# the rule that takes a lost line says block, so a call is allowed only when its line was written.
+#
+# The table does not write anything. It asks the effect ``journal.append`` (``journal.py``), which writes one line to the
+# store the agent was given and answers ``acked`` or ``failed``; the answer is the table's next input in the same step.
+# The kernel has no journal code: the pattern asks the hook, this table answers.
+schema: machine/v1
+name: journal
+doc: "An intent line is written before a tool call leaves and a result line before its result counts; a line that cannot be written blocks the call."
+needs: []
+effects:
+  write: {effect: journal.append, answers: [acked, failed]}
+hooks:
+  call.consider: {answers: [allow, block]}
+  result.consider: {answers: [allow]}
+vars:
+  store: {domain: [ok, broken], init: ok}
+observe: [store]
+inputs:
+  intent: {event: call.consider, when: "op == 'TOOL_CALL'", doc: "a tool call is about to leave: its intent line comes first"}
+  result: {event: result.consider, when: "op == 'TOOL_RESULT'", doc: "a tool result is about to reach the model: its line comes first"}
+  written: {from: write, answer: acked, doc: "the store has the line"}
+  lost: {from: write, answer: failed, doc: "the store could not take the line"}
+rules:
+  - {input: intent, guard: "store == 'ok'", out: "'allow'", do: [write]}
+  - {input: intent, guard: "store == 'broken'", out: "'block'"}
+  - {input: result, guard: "store == 'ok'", out: "'allow'", do: [write]}
+  - {input: result, guard: "store == 'broken'", out: "'allow'"}
+  - {input: written, out: "'allow'"}
+  - {input: lost, set: {store: "'broken'"}, out: "'block'"}
+properties:
+  a_line_that_is_lost_blocks_every_call_after_it:
+    kind: transition
+    expr: "not (input == 'intent' and store == 'broken' and out != 'block')"
+    doc: "once the journal is broken no call is allowed"
+  can_break:
+    kind: reaches
+    expr: "store == 'broken'"

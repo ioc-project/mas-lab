@@ -10,8 +10,10 @@ Nothing is changed by the run: it only reads the kernel.
 
 The state of the spec is read off the kernel (the phase ``q.dp``, the kind of call it waits on from
 ``q.outbound_waits``, the answer of a human kept in a hold, the lifecycle ``q.ctrl``) the same way the kit reads it.
-A step the spec does not describe at all (several calls at once, a result parked for a human, another design pattern) is
-counted in :data:`SKIPPED` with its reason; every other step is judged, and nothing else is let through.
+Every step is judged, and nothing is let through. The react pattern's steps are held to ``dp_scheduler``, which states
+exactly what it does. A step the exact spec has no move for (several calls at once, calls queued behind a held one, a
+result parked for a human, a pattern that decides the next phase itself) is held to ``dp_laws``, the moves every
+pattern may make. :data:`JUDGED_BY` counts the steps each spec judged.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from mas.runtime.machines import spec as _spec
 from mas.runtime.machines import trace
 
 _default = [False]  # set by a test run (``--verify-machines``), never by the environment
-SKIPPED: dict[str, int] = {}  # why a step was not judged -> how many
+JUDGED_BY: dict[str, int] = {}  # the spec that judged a step -> how many steps
 CHECKED = [0]
 
 
@@ -53,9 +55,13 @@ _OUT = {
 _ENGINE = {"LLM_CALL": "call_llm", "TOOL_CALL": "call_tool"}
 
 
-def project(q: Any) -> tuple[str, str, str, str] | None:
-    """The state of the scheduler spec the kernel is in, or ``None`` when the kernel is where the spec does not look
-    (several calls at once, a result parked for a human)."""
+def project(q: Any) -> tuple[tuple | None, tuple]:
+    """The state of the kernel as the two specs read it: ``dp_scheduler``'s (``None`` when the kernel is where that spec
+    does not look: several calls at once, a result parked for a human) and ``dp_laws``'s, which is always there."""
+    return _exact(q), _laws(q)
+
+
+def _exact(q: Any) -> tuple[str, str, str, str] | None:
     ops = [_KINDS.get(str(w.op).split(".")[-1], "other") for w in q.outbound_waits]
     if "other" in ops or len(ops) > 1 or q.parallel_tool_batch or q.queued_tools:
         return None
@@ -65,6 +71,17 @@ def project(q: Any) -> tuple[str, str, str, str] | None:
     for held in q.hitl_holds.values():
         hold = _HOLD.get(str((held.deferred or {}).get("resolution", "")).upper(), "held")
     return (q.dp.value, ops[0] if ops else "none", hold, str(q.ctrl.value).lower())
+
+
+def _laws(q: Any) -> tuple[str, str, str, str, str]:
+    waits = bool(q.outbound_waits or q.pending_tools_by_cid or q.parallel_tool_batch)
+    return (
+        q.dp.value,
+        "some" if waits else "none",
+        "yes" if q.queued_tools else "no",
+        "yes" if q.hitl_holds else "no",
+        str(q.ctrl.value).lower(),
+    )
 
 
 def say(egress: list) -> str:
@@ -89,38 +106,52 @@ def _same_output(said: str, spec_said: str, lifecycle: bool) -> bool:
     return said == spec_said or (said in quiet and spec_said in quiet)
 
 
-#: The patterns whose whole behaviour the spec ``dp_scheduler`` states. Another pattern decides the next phase itself (a
-#: deterministic one goes from the context straight to a tool call) and is checked by the kit against its own table.
-JUDGED = {"ReactPlugin"}
+def _try(name: str, before: tuple, event: Any, said: str, after: tuple, candidates: list[str]) -> list[str] | None:
+    """``None`` when some input of ``name`` explains the step, else what each input would have done."""
+    machine = _spec.load(name)
+    lifecycle = type(event).__name__.startswith("Lifecycle")
+    tried = []
+    for cand in candidates:
+        try:
+            with trace.probing():
+                nxt, out, _ = machine.run(before, cand)
+        except _spec.Refusal:
+            continue  # this move does not apply in the state the kernel was in
+        if nxt == after and _same_output(said, str(out), lifecycle):
+            trace.observe(machine, cand, before, nxt, out)  # the step that really happened: one event
+            JUDGED_BY[name] = JUDGED_BY.get(name, 0) + 1
+            return None
+        tried.append(f"{cand} -> {machine.env(nxt)} says {out!r}")
+    return tried
 
 
-def check(before: tuple | None, event: Any, egress: list, q: Any, plugin: Any = None) -> None:
-    """Ask the spec whether the step from ``before`` to the kernel's state now is one it allows."""
-    if type(plugin).__name__ not in JUDGED:
-        SKIPPED["another pattern"] = SKIPPED.get("another pattern", 0) + 1
-        return
-    machine = _spec.load("dp_scheduler")
-    after = project(q)
+def check(before: tuple[tuple | None, tuple], event: Any, egress: list, q: Any, plugin: Any = None) -> None:
+    """Ask the specs whether the step from ``before`` to the kernel's state now is one they allow."""
     kind = type(event).__name__
-    candidates = [i.name for i in machine.inputs if i.event == kind]
-    if before is None or after is None:
-        SKIPPED["outside the table"] = SKIPPED.get("outside the table", 0) + 1
-        return
-    if not candidates:
-        SKIPPED[f"no input for {kind}"] = SKIPPED.get(f"no input for {kind}", 0) + 1
-        return
     said = say(egress)
     CHECKED[0] += 1
-    lifecycle = kind.startswith("Lifecycle")
-    tried = []
-    for name in candidates:
-        with trace.probing():
-            nxt, out, _ = machine.run(before, name)
-        if nxt == after and _same_output(said, str(out), lifecycle):
-            trace.observe(machine, name, before, nxt, out)  # the step that really happened: one event
-            return
-        tried.append(f"{name} -> {machine.env(nxt)} says {out!r}")
-    raise ShadowMismatch(
-        f"{kind}: the kernel went from {machine.env(before)} to {machine.env(after)} and sent {said!r}; "
-        f"the spec dp_scheduler allows: {'; '.join(tried)}"
-    )
+    exact_before, laws_before = before
+    exact_after = _exact(q)
+    tried: list[str] = []
+    if type(plugin).__name__ == "ReactPlugin" and exact_before is not None and exact_after is not None:
+        machine = _spec.load("dp_scheduler")
+        candidates = [i.name for i in machine.inputs if i.event == kind]
+        if candidates:
+            tried = _try("dp_scheduler", exact_before, event, said, exact_after, candidates) or []
+            if not tried:
+                return
+    laws = _spec.load("dp_laws")
+    candidates = [i.name for i in laws.inputs if i.event == kind]
+    more = _try("dp_laws", laws_before, event, said, _laws(q), candidates)
+    if more is None:
+        return  # the exact spec has no move for it (a governance end on a result, for one) and the laws allow it
+    where = laws.env(laws_before), laws.env(_laws(q))
+    mismatch = f"{kind}: the kernel went from {where[0]} to {where[1]} and sent {said!r}; "
+    if tried:
+        exact = _spec.load("dp_scheduler")
+        mismatch += (
+            f"the spec dp_scheduler allows (from {exact.env(exact_before)}): {'; '.join(tried)}; "
+            f"and the spec dp_laws allows: {'; '.join(more)}"
+        )
+        raise ShadowMismatch(mismatch)
+    raise ShadowMismatch(mismatch + f"the spec dp_laws allows: {'; '.join(more)}")

@@ -57,6 +57,22 @@ def _clear_library_discovery_caches():
 
 
 @pytest.fixture(autouse=True)
+def _unbind_record_plugins():
+    """A test that subscribes an observability plugin and never closes it must not leave it bound for the next test.
+
+    ``publish_record`` delivers to every plugin still bound in the process, so a plugin that a test left behind would
+    be called by whatever test runs after it (the machine kit's hashed-files check saw its emitter run).
+    """
+    from mas.runtime.boundary.obs import records
+
+    before = tuple(records._bound.get())
+    before_process = list(records._bound_process)
+    yield
+    records._bound.set(before)
+    records._bound_process[:] = before_process
+
+
+@pytest.fixture(autouse=True)
 def _isolate_workspace_root(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
     """Keep runtime tests off the developer's workspace and sibling worktrees.
 

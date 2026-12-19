@@ -125,8 +125,12 @@ class RuntimeKernel:
             self.config = with_policies(self.config, self.policies)
             self._policy_chained = True
 
-    def add_policy(self, machine: Any) -> None:
-        """Add a policy or workflow table (a ``machine/v1`` with ``hooks``) to this kernel's hooks."""
+    def add_policy(self, machine: Any, **services: Any) -> None:
+        """Add a policy or workflow table (a ``machine/v1`` with ``hooks``) to this kernel's hooks.
+
+        ``services`` are what its effects use (the journal table takes ``journal=<store>``).
+        """
+        self.policies.services = {**self.policies.services, **services}
         self.policies.add(machine)
         self._stand_policies()
 
