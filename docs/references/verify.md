@@ -128,6 +128,7 @@ properties a spec can be guaranteed (checked by an invariant) and gaps (named, w
 |---|---|---|---|---|
 | `admission` | 12 (AD-01 to AD-12) | 8 | 0 | when a run of an experiment may start, so that the runs in flight stay within what the endpoin |
 | `agent_comm` | 17 (AC-01 to AC-17) | 15 | 0 | the link an agent uses to send a message to another agent and get its answer |
+| `agent_directory` | 11 (DR-01 to DR-11) | 8 | 0 | a registry where agent records are listed and found (search, publish and withdraw a record) |
 | `agent_expose` | 10 (AE-01 to AE-10) | 10 | 0 | the face an agent shows to its callers, an application that serves its card and takes its |
 | `agent_loop` | 13 (AL-01 to AL-13) | 12 | 0 | the seam between a task a host hands over and the loop that runs it (the kernel, or an ext |
 | `analyzer` | 10 (AN-01 to AN-10) | 9 | 0 | the report on a merged results tree, produced after the runs by any process that has the t |

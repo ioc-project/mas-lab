@@ -30,6 +30,9 @@ all = ["mcp[cli]"]
 slim = ["slim-bindings>=3.3.6,<4", "slima2a==0.9.3"]
 # The did-key and agentbridge identity schemes: Ed25519 keys, and the slim-bindings custom identity (3.5).
 did-key = ["cryptography>=42", "PyJWT>=2.8", "slim-bindings>=3.5,<4"]
+# The AGNTCY Directory client for the `agntcy-dir` plugin. Its generated protobuf and gRPC packages are served by the
+# buf.build Python index (https://buf.build/gen/python), not PyPI: install with `--extra-index-url`.
+directory = ["agntcy-dir>=1.9,<2"]
 # A2A over gRPC. The SDK extra ships grpcio; we do not pin grpcio ourselves.
 a2a-grpc = ["a2a-sdk[grpc]>=1.1.5"]
 

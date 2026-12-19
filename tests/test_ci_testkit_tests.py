@@ -225,6 +225,7 @@ def names(selected):
         (f"{SRC}catalog/contracts.d/secret_generator.yaml", "test_secret_generator_kit_catches.py"),
         (f"{SRC}catalog/contracts.d/service_provider.yaml", "test_service_provider_kit_catches.py"),
         (f"{SRC}catalog/contracts.d/lifecycle_hook.yaml", "test_lifecycle_hook_kit_catches.py"),
+        (f"{SRC}catalog/contracts.d/agent_directory.yaml", "test_agent_directory_kit_catches.py"),
         (f"{SRC}catalog/contracts.d/team_source.yaml", "test_team_source_kit_catches.py"),
         (f"{SRC}catalog/contracts.d/authorizer.yaml", "test_authorizer_kit_catches.py"),
         (f"{SRC}catalog/contracts.d/framing_layer.yaml", "test_framing_layer_kit_catches.py"),
