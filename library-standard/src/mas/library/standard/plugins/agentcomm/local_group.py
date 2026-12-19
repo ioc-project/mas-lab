@@ -36,6 +36,7 @@ from mas.library.standard.lib.comm.receive_host import SEEN_LIMIT, bind_host_loo
 from mas.library.standard.lib.comm.send_context import align_send
 from mas.library.standard.lib.stack.layer import ChainMember
 from mas.runtime.aio import acall
+from mas.runtime.boundary.agentcomm.carried import UNSUPPORTED, CarriedRefusal, Offer, Profile, Receiver
 from mas.runtime.boundary.agentcomm.protocol import AgentCommContract, AgentCommError, SendContext
 from mas.runtime.boundary.control.contract import ControlContract
 from mas.runtime.boundary.receive_api import Envelope, InboxHost
@@ -264,7 +265,7 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
     """
 
     CAPABILITIES: ClassVar[dict[str, bool]] = capability_set(
-        unicast=True, anycast=True, group=True, ordered=True, isolation=True, carries=True
+        unicast=True, anycast=True, group=True, ordered=True, isolation=True, carries=True, negotiate=True
     )
     USES: ClassVar[frozenset[str]] = LINK_USES
     _FABRIC_PARAMS: ClassVar[tuple[str, ...]] = (
@@ -327,6 +328,7 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
         else:
             raise AgentCommError("local-group fabric must be a LocalGroupFabric; the session injects it")
         self._host = host
+        self._receiver: Receiver | None = None
         if host is not None and self.fabric.host is None:
             self.fabric.host = host
         self._subscribers: list[Callable[[Envelope], None]] = []
@@ -731,6 +733,21 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
         if len(parts) == 1:
             return parts[0]
         return self.instance
+
+    def bind_receiver(self, receiver: Receiver) -> None:
+        """The receiving half of carried state for a link that has no inbox host (a handler takes the message)."""
+        self._receiver = receiver
+
+    async def anegotiate(self, target_agent_id: str, sender: str, offer: Offer) -> Profile:
+        """Carried state, negotiation: the peer's receiver (its own, or its inbox host's) answers the offer."""
+        peer = self._resolve(target_agent_id)
+        receiver = peer._receiver
+        if receiver is not None:
+            return receiver.accept_offer(sender, offer)
+        host = peer._inbox_host()
+        if host is None:
+            raise CarriedRefusal(UNSUPPORTED, f"{target_agent_id} takes no carried state")
+        return host.accept_offer(peer.instance, sender, offer)
 
     def _inbox_host(self) -> Any:
         """The fabric's inbox. A forgotten ``host=`` on one peer still shares it."""

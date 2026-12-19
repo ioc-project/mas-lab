@@ -8,8 +8,15 @@ from mas.library.standard.lib.comm.capabilities import capability_set
 from mas.library.standard.lib.comm.headers import merge_headers
 from mas.library.standard.lib.stack import Carrier, Unauthenticated
 from mas.library.standard.lib.stack.layer import LinkIdentity
+from mas.runtime.boundary.agentcomm.carried import UNSUPPORTED, CarriedRefusal, Offer, Packet, Profile
 from mas.runtime.boundary.agentcomm.protocol import AgentCommContract, AgentCommError, SendContext, current_session
 
+from library_ioa.plugins.a2a.carried_state import (
+    activation_header,
+    declaration_from_card,
+    profile_from_card,
+    to_metadata,
+)
 from library_ioa.plugins.a2a.carrier import A2A_CARRIER
 from library_ioa.plugins.a2a.client import A2AClient, peer_error
 from library_ioa.utils.http_headers import sendable
@@ -52,6 +59,18 @@ class A2AAgentComm(LinkIdentity, AgentCommContract):
     plugin_id = "a2a"
     CARRIER: ClassVar[Carrier | None] = A2A_CARRIER
 
+    @classmethod
+    def declared_capabilities(cls, params: Mapping[str, Any], *, registry: Any = None) -> dict[str, bool]:
+        """Off unless the deployment sets ``carried_state: true``; ``signed_only`` (default true): signed state only.
+        Carried state is claimed only when the deployment says the carried-state extension is in use (the peer's
+        card still has to list it): never by default, so a link that cannot negotiate is not taken for one that can."""
+        del registry
+        on = bool(params.get("carried_state", False))
+        return capability_set(unicast=True, carries=on, negotiate=on)
+
+    def capabilities(self) -> dict[str, bool]:
+        return capability_set(unicast=True, carries=self.carried_state, negotiate=self.carried_state)
+
     def __init__(
         self,
         url: str,
@@ -60,7 +79,11 @@ class A2AAgentComm(LinkIdentity, AgentCommContract):
         timeout: float | None = None,
         allowed_origins: list[str] | None = None,
         services: Mapping[str, str] | None = None,
+        carried_state: bool = False,
+        signed_only: bool = True,
     ) -> None:
+        self.carried_state = bool(carried_state)
+        self.signed_only = bool(signed_only)
         # service name -> the media type of the part that carries it; the peer's card lists the same types
         self.services = {str(name): str(media) for name, media in (services or {}).items()}
         self.endpoint = url
@@ -79,6 +102,19 @@ class A2AAgentComm(LinkIdentity, AgentCommContract):
             logger.debug("agent card unavailable for peer facts", exc_info=True)
             return {}
         return {"extensions": extension_uris(card), "skills": skill_ids(card)}
+
+    async def anegotiate(self, target_agent_id: str, sender: str, offer: Offer) -> Profile:
+        """Carried state, negotiation from the peer's card (spec 8.2): the card is the accept. The peer repeats the
+        same settlement on the offer each message carries, so no round trip is needed and nothing is trusted that the
+        peer's own declaration does not say."""
+        del target_agent_id, sender
+        if not self.carried_state:
+            raise CarriedRefusal(UNSUPPORTED, "this A2A link is not set up for carried state")
+        try:
+            card = await self._client.aget_agent_card()
+        except Exception as exc:
+            raise CarriedRefusal(UNSUPPORTED, "the peer's card cannot be read") from exc
+        return profile_from_card(declaration_from_card(card), offer)
 
     async def aprobe(self, target_agent_id: str) -> bool:
         """Fetch the remote agent card afresh: the peer answers, or this raises."""
@@ -121,6 +157,15 @@ class A2AAgentComm(LinkIdentity, AgentCommContract):
         # protocol metadata a layer set (namespaced keys) rides next to the mas.* ids; a layer's hook answers an
         # auth-required task on the task it came from
         extra = dict(context.metadata) if context is not None else {}
+        if context is not None and context.carried:
+            if not self.carried_state:
+                raise CarriedRefusal(UNSUPPORTED, "this A2A link is not set up for carried state")
+            packet = Packet.from_bag(context.carried)
+            if self.signed_only and not packet.profile.signed:
+                # opt-in and strict: this hop leaves the process, so unsigned state is not sent unless the row says so
+                raise CarriedRefusal(UNSUPPORTED, "this A2A link carries state only when the hop is signed")
+            extra.update(to_metadata(packet))
+            call_headers = {**call_headers, **activation_header()}
         hook: dict[str, Any] = {}
         service = str(context.service or "") if context is not None else ""
         if service:

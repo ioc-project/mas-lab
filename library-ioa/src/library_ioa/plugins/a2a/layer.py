@@ -21,6 +21,7 @@ from typing import Any, ClassVar
 
 from a2a.helpers import new_text_message
 from a2a.server.agent_execution import RequestContext
+from a2a.server.context import ServerCallContext
 from a2a.types.a2a_pb2 import AgentCard, Role, SendMessageRequest, StreamResponse
 from google.protobuf.json_format import MessageToDict
 from mas.library.standard.lib.comm.headers import HOP_HEADERS, bound_headers, validate_headers
@@ -43,6 +44,7 @@ from mas.runtime.aio import acall
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError, bound_inbound
 
 from library_ioa.plugins.a2a.agentcard import slimrpc_agent_card
+from library_ioa.plugins.a2a.carried_state import bag_from_metadata, offer_from_metadata
 from library_ioa.plugins.a2a.carrier import A2A_CARRIER
 from library_ioa.plugins.a2a.client import peer_error, raise_if_failed, streamed_text
 from library_ioa.plugins.a2a.data_parts import DATA_PARTS_KEY, DataPartError, inbound_metadata
@@ -337,7 +339,8 @@ class A2ALayer(Layer):
         if self._handler is None:
             raise AgentCommError("a2a-rpc layer has no inbound handler")
         sent = context.message
-        user = getattr(getattr(context, "call_context", None), "user", None)
+        call_context = getattr(context, "call_context", None)
+        user = getattr(call_context, "user", None)
         # The caller SLIM verified for the session (never metadata the caller wrote).
         sender = str(user.user_name or "") if user is not None and getattr(user, "is_authenticated", False) else ""
         metadata = MessageToDict(sent.metadata) if sent is not None and sent.HasField("metadata") else {}
@@ -392,6 +395,14 @@ class A2ALayer(Layer):
             context_id=str(context.context_id or "") or str(uuid.uuid4()),
             headers=headers,
         )
+        # Carried state (the extension, if the request activated it): the bag and the offer go on the envelope; the
+        # inbox door admits them. A refusal (not activated, no proof) fails the request before any turn.
+        wire_headers = (
+            call_context.state.get("headers") if isinstance(call_context, ServerCallContext) else None
+        ) or {}
+        bag = bag_from_metadata(metadata, wire_headers)
+        if bag:
+            envelope = envelope.with_(meta={"carried": bag, "carried_offer": offer_from_metadata(metadata)})
         if self.verified_above:
             # what a verifying layer above reads; with none the handler gets the envelope it always got
             try:

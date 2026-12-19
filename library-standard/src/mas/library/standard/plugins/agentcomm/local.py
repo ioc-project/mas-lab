@@ -20,6 +20,7 @@ from mas.library.standard.lib.comm.payload import (
 )
 from mas.library.standard.lib.comm.receive_host import ensure_receive_host, sender_waits
 from mas.library.standard.lib.comm.send_context import align_send
+from mas.runtime.boundary.agentcomm.carried import Offer, Profile
 from mas.runtime.boundary.agentcomm.protocol import AgentCommContract, SendContext
 from mas.runtime.boundary.control.contract import ControlContract
 from mas.runtime.boundary.receive_api import InboxHost
@@ -95,6 +96,10 @@ class LocalAgentComm(LocalLinkBase, AgentCommContract):
             allowed=self._steer_sessions,
             sender=self.agent_id,
         )
+
+    async def anegotiate(self, target_agent_id: str, sender: str, offer: Offer) -> Profile:
+        """Carried state, negotiation: the peer's inbox answers the offer. The contract's one call a link adds."""
+        return self.inbox(str(target_agent_id)).accept_offer(str(target_agent_id), sender, offer)
 
     async def _deliver(
         self,

@@ -14,10 +14,12 @@ from pathlib import Path
 
 import pytest
 from mas.library.standard.plugins.agentcomm.local_group import LocalGroupAgentComm, LocalGroupFabric
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext, inbound_send
+from mas.runtime.boundary.agentcomm.carried import CarriedRefusal, Packet, Receiver, Sender, check_value
+from mas.runtime.boundary.agentcomm.protocol import SendContext, inbound_send
 from mas.runtime.boundary.receive_api import Envelope, split_fields
 from mas.runtime.machines import spec
-from mas.runtime.machines.carry import Carrier, CarryRefused, check_value, edge_problems, require_carry, send_carried
+from mas.runtime.machines.carry import Carrier, CarryRefused, declaration_of, edge_problems, require_carry, send_carried
+from mas.testkit.mocks.carried_signing import HmacSigner, HmacVerifier
 
 BUDGET = Path(__file__).resolve().parents[2] / "docs" / "examples" / "budget" / "budget.machine.yaml"
 
@@ -180,34 +182,56 @@ def test_a_send_context_keeps_the_carried_bag_through_copy_and_pickle() -> None:
     assert pickle.loads(pickle.dumps(ctx)).carried == {"budget.slice": 3}
 
 
-def test_a_link_that_does_not_claim_carries_refuses_the_send_and_a_link_that_does_not_declare_refuses_too() -> None:
-    require_carry({"carries": True}, {"budget.slice": 1})
+def test_a_link_must_claim_carries_and_negotiate_or_the_send_is_refused() -> None:
+    both = {"carries": True, "negotiate": True}
+    require_carry(both, {"budget.slice": 1})
     require_carry(None, {})
-    for caps in ({"carries": False}, None):
-        with pytest.raises(AgentCommError, match="not sent without its carried state"):
+    for caps, missing in (
+        ({"carries": False, "negotiate": True}, "`carries`"),
+        ({"carries": True, "negotiate": False}, "`negotiate`"),
+        (None, "`carries` and `negotiate`"),
+    ):
+        with pytest.raises(CarriedRefusal, match=missing) as raised:
             require_carry(caps, {"budget.slice": 1}, "researcher")
+        assert raised.value.code == "carried.unsupported"
+
+
+KEY = b"planner-and-researcher"
+
+
+def halves(planner_id: str = "planner", researcher_id: str = "researcher", *, trusted: bool = True):
+    """The planner's sending half and the researcher's receiving half over one shared test key."""
+    signer = HmacSigner("planner-key", KEY)
+    verifier = HmacVerifier({"planner-key": (planner_id, KEY)})
+    sender = Sender(planner_id, signer)
+    receiver = Receiver(researcher_id, declaration_of([table()], algorithms=("HS256",)), verifier, trusted)
+    return sender, receiver
 
 
 async def test_the_planner_sends_one_slice_to_the_researcher_over_a_local_link() -> None:
     fabric = LocalGroupFabric(seed=1, deterministic=True)
     seen: list[dict] = []
     researcher_budget = agent()
+    sender, receiver = halves()
 
     def researcher_handles(task: str, **_kw) -> str:
         record = inbound_send()
         assert record is not None
         seen.append(dict(record.carried))
-        researcher_budget.admit(record.carried)
+        admitted = receiver.admit("acme/lab/mas/planner", Packet.from_bag(record.carried))
+        researcher_budget.admit(admitted.fields)
         return "researched"
 
     planner_link = LocalGroupAgentComm(name="acme/lab/mas/planner", fabric=fabric, on_request=lambda t, **_: "ok")
     researcher_link = LocalGroupAgentComm(name="acme/lab/mas/researcher", fabric=fabric, on_request=researcher_handles)
+    researcher_link.bind_receiver(receiver)
+    sender.agent_id = "acme/lab/mas/planner"
+    receiver.agent_id = "acme/lab/mas/researcher"
     planner = agent(total=1000)
-    reply = await send_carried(planner, planner_link, "acme/lab/mas/researcher", "look into it")
+    reply = await send_carried(planner, planner_link, "acme/lab/mas/researcher", "look into it", sender=sender)
     assert reply == "researched"
-    assert seen == [{"budget.slice": 300}]
+    assert list(seen[0]) == ["budget.slice", "@proof"] and seen[0]["budget.slice"] == 300
     assert (held(planner), held(researcher_budget)) == (700, 300)  # nothing created, nothing lost: 1000 in all
-    assert researcher_link is not None
 
 
 async def test_a_send_the_table_refuses_never_leaves_and_the_budget_is_unchanged() -> None:
@@ -216,12 +240,35 @@ async def test_a_send_the_table_refuses_never_leaves_and_the_budget_is_unchanged
     planner_link = LocalGroupAgentComm(name="acme/lab/mas/planner", fabric=fabric, on_request=lambda t, **_: "ok")
     LocalGroupAgentComm(name="acme/lab/mas/researcher", fabric=fabric, on_request=lambda t, **_: calls.append(t) or "x")
     planner = agent(total=200)
-    with pytest.raises(AgentCommError, match="not sent: budget.slice"):
-        await send_carried(planner, planner_link, "acme/lab/mas/researcher", "look into it")
+    sender, _ = halves()
+    with pytest.raises(CarriedRefusal, match="refuses to send") as raised:
+        await send_carried(planner, planner_link, "acme/lab/mas/researcher", "look into it", sender=sender)
+    assert raised.value.code == "carried.rejected"
     assert calls == [] and held(planner) == 200
 
 
-async def test_a_link_that_refuses_leaves_the_planner_budget_as_it_was() -> None:
+async def test_a_receiver_that_refuses_after_the_negotiation_leaves_the_planner_budget_as_it_was() -> None:
+    fabric = LocalGroupFabric(seed=1, deterministic=True)
+    sender, receiver = halves()
+    sender.agent_id, receiver.agent_id = "acme/lab/mas/planner", "acme/lab/mas/researcher"
+
+    def refuses(task: str, **_kw) -> str:
+        record = inbound_send()
+        assert record is not None
+        receiver.admit("acme/lab/mas/planner", Packet.from_bag({**record.carried, "budget.slice": 999}))  # tampered
+        return "unreachable"
+
+    planner_link = LocalGroupAgentComm(name="acme/lab/mas/planner", fabric=fabric, on_request=lambda t, **_: "ok")
+    peer = LocalGroupAgentComm(name="acme/lab/mas/researcher", fabric=fabric, on_request=refuses)
+    peer.bind_receiver(receiver)
+    receiver.trusted = False
+    planner = agent(total=1000)
+    with pytest.raises(CarriedRefusal, match="not the one negotiated|not signed|not the sender|signature"):
+        await send_carried(planner, planner_link, "acme/lab/mas/researcher", "hi", sender=sender)
+    assert held(planner) == 1000
+
+
+async def test_a_link_that_cannot_negotiate_or_carry_refuses_before_anything_leaves() -> None:
     class Closed:
         def capabilities(self) -> dict[str, bool]:
             return {"carries": False}
@@ -229,19 +276,34 @@ async def test_a_link_that_refuses_leaves_the_planner_budget_as_it_was() -> None
         async def asend(self, *_a, **_k) -> str:  # pragma: no cover - never reached
             raise AssertionError("nothing may leave")
 
+    class CarriesBlind:
+        def capabilities(self) -> dict[str, bool]:
+            return {"carries": True, "negotiate": True}
+
+        async def asend(self, *_a, **_k) -> str:  # pragma: no cover - never reached
+            raise AssertionError("nothing may leave")
+
+    sender, _ = halves()
     planner = agent(total=1000)
-    with pytest.raises(AgentCommError, match="cannot carry"):
-        await send_carried(planner, Closed(), "researcher", "hi")
+    with pytest.raises(CarriedRefusal, match="cannot carry"):
+        await send_carried(planner, Closed(), "researcher", "hi", sender=sender)
+    with pytest.raises(CarriedRefusal, match="no way to negotiate"):  # claims it, has no anegotiate
+        await send_carried(planner, CarriesBlind(), "researcher", "hi", sender=sender)
     assert held(planner) == 1000
 
 
 async def test_a_link_that_takes_a_context_keeps_the_callers_other_fields() -> None:
+    sender, receiver = halves()
+
     class Open:
         def __init__(self) -> None:
             self.got: SendContext | None = None
 
         def capabilities(self) -> dict[str, bool]:
-            return {"carries": True}
+            return {"carries": True, "negotiate": True}
+
+        async def anegotiate(self, target: str, who: str, offer):
+            return receiver.accept_offer(who, offer)
 
         async def asend(self, target: str, task: str, *, context: SendContext) -> str:
             self.got = context
@@ -249,11 +311,11 @@ async def test_a_link_that_takes_a_context_keeps_the_callers_other_fields() -> N
 
     link = Open()
     planner = agent(total=1000)
-    await send_carried(planner, link, "r", "hi", context=SendContext(intent="task", fields={"intent": "task"}))
-    assert link.got is not None and link.got.intent == "task" and link.got.carried == {"budget.slice": 300}
-    no_caps = object()  # a link with no capabilities() does not claim carries
-    with pytest.raises(AgentCommError):
-        await send_carried(planner, no_caps, "r", "hi")
+    await send_carried(
+        planner, link, "researcher", "hi", sender=sender, context=SendContext(intent="task", fields={"intent": "task"})
+    )
+    assert link.got is not None and link.got.intent == "task" and link.got.carried["budget.slice"] == 300
+    assert Packet.from_bag(link.got.carried).profile.names == ("budget.slice",)
 
 
 # ---- verify time -------------------------------------------------------------------------------------------------
@@ -261,14 +323,23 @@ async def test_a_link_that_takes_a_context_keeps_the_callers_other_fields() -> N
 
 def test_an_edge_that_cannot_hold_what_a_table_sends_is_refused_before_anything_runs() -> None:
     machine = table()
-    assert edge_problems([machine], [machine], {"carries": True}, "planner -> researcher") == []
+    assert edge_problems([machine], [machine], {"carries": True, "negotiate": True}, "planner -> researcher") == []
     assert "does not claim `carries`" in edge_problems([machine], [machine], {"carries": False}, "p -> r")[0]
     assert "does not claim `carries`" in edge_problems([machine], [machine], None, "p -> r")[0]
-    assert "no table of the receiver takes it" in edge_problems([machine], [], {"carries": True}, "p -> r")[0]
+    assert (
+        "no table of the receiver takes it"
+        in edge_problems([machine], [], {"carries": True, "negotiate": True}, "p -> r")[0]
+    )
     smaller = spec.loads(BUDGET.read_text().replace("max: 1000", "max: 10"))
-    assert "takes at most 10" in edge_problems([machine], {"budget": smaller}, {"carries": True}, "p -> r")[0]
+    assert (
+        "takes at most 10"
+        in edge_problems([machine], {"budget": smaller}, {"carries": True, "negotiate": True}, "p -> r")[0]
+    )
     other = spec.loads(BUDGET.read_text().replace("type: nat, max: 1000", "type: symbol, values: [a, b]"))
-    assert "is a nat here and a symbol there" in edge_problems([machine], [other], {"carries": True}, "p -> r")[0]
+    assert (
+        "is a nat here and a symbol there"
+        in edge_problems([machine], [other], {"carries": True, "negotiate": True}, "p -> r")[0]
+    )
     sym_a = spec.loads(BUDGET.read_text().replace("type: nat, max: 1000", "type: symbol, values: [a, b]"))
     sym_b = spec.loads(BUDGET.read_text().replace("type: nat, max: 1000", "type: symbol, values: [a]"))
-    assert "does not take" in edge_problems([sym_a], [sym_b], {"carries": True}, "p -> r")[0]
+    assert "does not take" in edge_problems([sym_a], [sym_b], {"carries": True, "negotiate": True}, "p -> r")[0]

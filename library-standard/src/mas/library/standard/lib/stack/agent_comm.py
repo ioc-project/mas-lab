@@ -107,6 +107,10 @@ def turn_handler(run_turn: Callable[..., Any], agent_id: str, host: Any | None =
                 message_id=str(meta.get("message_id") or ""),
                 carried=dict(meta.get("carried") or {}),
             )
+            offer = meta.get("carried_offer")
+            if offer is not None:
+                # the peer's offer travelled with the message (a protocol with no exchange of its own): settle it first
+                host.accept_offer(agent_id, str(meta.get("sender") or ""), offer)
             host.note_received()
             return await host.aput(env, correlation_id=args[0], caller_call_id=args[1], context_id=args[2])
 
