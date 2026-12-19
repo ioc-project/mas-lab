@@ -15,33 +15,31 @@ shows only the name and the value.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import uuid
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext
+from mas.runtime.boundary.agentcomm.carried import (
+    MISSING,
+    OUT_OF_RANGE,
+    REJECTED,
+    UNKNOWN_FIELD,
+    UNSUPPORTED,
+    CarriedRefusal,
+    Declaration,
+    Field,
+    Sender,
+    check_value,
+)
+from mas.runtime.boundary.agentcomm.protocol import SendContext
 from mas.runtime.machines.spec import Carry, Machine
 
-
-class CarryRefused(ValueError):
-    """The message must not leave (or must not be taken): the reason says which field and why."""
+CarryRefused = CarriedRefusal  # the one typed refusal of the contract; kept under its old name
 
 
 def carried_name(machine: Machine, carry: Carry) -> str:
     return f"{machine.name}.{carry.name}"
-
-
-def check_value(carry: Carry, value: Any) -> str | None:
-    """Why ``value`` may not travel as this field, or ``None`` when it may."""
-    if carry.type == "nat":
-        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-            return f"{value!r} is not a whole number >= 0"
-        if value > carry.max:
-            return f"{value} is over the maximum {carry.max}"
-        return None
-    if value not in carry.values:
-        return f"{value!r} is not one of {list(carry.values)}"
-    return None
 
 
 @dataclass(frozen=True)
@@ -70,11 +68,13 @@ class Carrier:
                 continue
             nxt, out, accepted = self.machine.run(state, carry.on_send, self.machine.params_for(**self.params))
             if not accepted:
-                raise CarryRefused(f"{carried_name(self.machine, carry)}: the table refuses to send it ({out})")
+                raise CarriedRefusal(
+                    REJECTED, f"{carried_name(self.machine, carry)}: the table refuses to send it ({out})"
+                )
             value = self.machine.env(nxt)[carry.source or carry.name]
             bad = check_value(carry, value)
             if bad:
-                raise CarryRefused(f"{carried_name(self.machine, carry)}: {bad}")
+                raise CarriedRefusal(OUT_OF_RANGE, f"{carried_name(self.machine, carry)}: {bad}")
             carried[carried_name(self.machine, carry)] = value
             state = nxt
         return Outgoing(carried, state)
@@ -95,14 +95,14 @@ class Carrier:
                 continue  # another machine's field: its own carrier takes it
             carry = mine.get(str(name))
             if carry is None:
-                raise CarryRefused(f"{name}: this table has no input that takes it")
+                raise CarriedRefusal(UNKNOWN_FIELD, f"{name}: this table has no input that takes it")
             bad = check_value(carry, value)
             if bad:
-                raise CarryRefused(f"{name}: {bad}")
+                raise CarriedRefusal(OUT_OF_RANGE, f"{name}: {bad}")
             values[str(name)] = value
         missing = sorted(set(mine) - set(values))
         if missing:
-            raise CarryRefused(f"{missing[0]}: the table expects it and the message does not carry it")
+            raise CarriedRefusal(MISSING, f"{missing[0]}: the table expects it and the message does not carry it")
         state, said = self.state, []
         for name, carry in mine.items():
             value = values[name]
@@ -110,7 +110,7 @@ class Carrier:
             params = self.machine.params_for(**{**self.params, carry.name: given})
             state, out, accepted = self.machine.run(state, carry.on_receive, params)
             if not accepted:
-                raise CarryRefused(f"{name}: the table refuses it ({out})")
+                raise CarriedRefusal(REJECTED, f"{name}: the table refuses it ({out})")
             said.append(out)
         self.state = state
         return said
@@ -119,54 +119,91 @@ class Carrier:
 def require_carry(caps: Mapping[str, bool] | None, carried: Mapping[str, Any], target: str = "") -> None:
     """Refuse a send whose carried state the link cannot hold: nothing leaves without it, and it is never dropped.
 
-    ``carries`` is claimed by a link that keeps the ``carried`` bag of the envelope whole and trusts it (the links of
-    one process do; a wire link only when its hop is signed). A link that declares nothing does not claim it."""
-    if carried and not (caps or {}).get("carries"):
-        raise AgentCommError(
-            f"the link to {target or 'the peer'} cannot carry {sorted(carried)}: it does not claim `carries`, "
-            "so the message is not sent without its carried state"
+    A link claims ``carries`` when it keeps the carried bag whole and ``negotiate`` when it can settle the profile
+    first. A link that declares nothing claims neither, and a link that claims ``carries`` without ``negotiate`` is
+    refused too (carried state without an agreed profile is carried blind)."""
+    if not carried:
+        return
+    flags = caps or {}
+    missing = [f for f in ("carries", "negotiate") if not flags.get(f)]
+    if missing:
+        raise CarriedRefusal(
+            UNSUPPORTED,
+            f"the link to {target or 'the peer'} cannot carry {sorted(carried)}: it does not claim "
+            f"{' and '.join(f'`{m}`' for m in missing)}, so the message is not sent without its carried state",
         )
 
 
-async def send_carried(carrier: Carrier, link: Any, target: str, task: str, **kwargs: Any) -> Any:
-    """Send ``task`` to ``target`` with the state the carrier's table sends. The table is stepped first (it may refuse),
-    the link must claim ``carries``, and the table keeps its new state only once the link took the message."""
-    try:
-        sent = carrier.outgoing()
-    except CarryRefused as exc:
-        raise AgentCommError(f"not sent: {exc}") from exc
+def declaration_of(
+    machines: Iterable[Machine], *, algorithms: Iterable[str] = (), signing_required: bool = False
+) -> Declaration:
+    """What an agent takes, from the ``carries`` of its tables (the Agent Card's ``accepts`` in a binding)."""
+    fields = tuple(
+        Field(carried_name(m, c), c.type, c.max, c.values, c.required, c.unverified)
+        for m in machines
+        for c in m.carries
+        if c.on_receive
+    )
+    return Declaration(fields, tuple(algorithms), signing_required)
+
+
+async def send_carried(
+    carrier: Carrier, link: Any, target: str, task: str, *, sender: Sender, message_id: str = "", **kwargs: Any
+) -> Any:
+    """Send ``task`` to ``target`` with the state the carrier's table sends, over the negotiated profile.
+
+    The table is stepped first (it may refuse), the link must claim ``carries`` and ``negotiate``, the profile is
+    settled with the receiver (no silent downgrade), the packet is sealed, and the table keeps its new state only once
+    the link took the message."""
+    sent = carrier.outgoing()  # a table that refuses to send stops the message here (carried.rejected)
     caps = link.capabilities() if callable(getattr(link, "capabilities", None)) else None
     require_carry(caps, sent.carried, target)
+    negotiate = getattr(link, "anegotiate", None)
+    if negotiate is None:
+        raise CarriedRefusal(UNSUPPORTED, f"the link to {target} has no way to negotiate")
+    offer = sender.offer(sent.carried)
+    profile = sender.settle(offer, await negotiate(target, sender.agent_id, offer))
+    packet = sender.prepare(target, sent.carried, profile, message_id=message_id or uuid.uuid4().hex)
     context = kwargs.pop("context", None) or SendContext()
-    result = await link.asend(target, task, context=replace(context, carried=sent.carried), **kwargs)
+    result = await link.asend(target, task, context=replace(context, carried=packet.to_bag()), **kwargs)
     carrier.commit(sent)
     return result
 
 
-def edge_problems(
-    sender: Mapping[str, Machine] | list[Machine],
-    receiver: Mapping[str, Machine] | list[Machine],
-    caps: Mapping[str, bool] | None,
-    edge: str,
-) -> list[str]:
-    """What is wrong with one edge ``a -> b`` of a team, for the state that travels on it (the verify-time refusal).
+def _machines(items: Mapping[str, Machine] | list[Machine]) -> list[Machine]:
+    return list(items.values()) if isinstance(items, Mapping) else list(items)
 
-    Every field a machine of ``a`` sends must be taken by a machine of ``b`` with the same name and a type that holds
-    it (a number no larger than the receiver's maximum, a symbol among its values), and the link of the edge must claim
-    ``carries``. A link that declares nothing does not: the edge is refused, never assumed."""
 
-    def of(machines: Mapping[str, Machine] | list[Machine]) -> list[Machine]:
-        return list(machines.values()) if isinstance(machines, Mapping) else list(machines)
+def sent_names(sender: Mapping[str, Machine] | list[Machine]) -> list[str]:
+    """The carried names the tables of a sender send (``<machine>.<field>``)."""
+    return [f"{m.name}.{c.name}" for m in _machines(sender) for c in m.carries if c.on_send]
 
-    takes = {f"{m.name}.{c.name}": c for m in of(receiver) for c in m.carries if c.on_receive}
+
+def link_problems(caps: Mapping[str, bool] | None, names: list[str], edge: str) -> list[str]:
+    """CS-2: the link of an edge claims what carried state needs, ``carries`` and ``negotiate``, and holds together
+    (a link that claims the one without the other is refused). A link that declares nothing claims nothing."""
     bad: list[str] = []
-    for m in of(sender):
+    if (caps or {}).get("carries") and not (caps or {}).get("negotiate"):
+        bad.append(f"edge {edge}: the link claims `carries` without `negotiate`: carried state needs an agreed profile")
+    for name in names:
+        for flag in ("carries", "negotiate"):
+            if not (caps or {}).get(flag):
+                bad.append(f"edge {edge}: {name} cannot travel: the link does not claim `{flag}`")
+    return bad
+
+
+def owner_problems(
+    sender: Mapping[str, Machine] | list[Machine], receiver: Mapping[str, Machine] | list[Machine], edge: str
+) -> list[str]:
+    """CS-6: every name a table of the sender sends is owned by a table of the receiver, with a type that holds it (a
+    number no larger than the receiver's maximum, a symbol among its values)."""
+    takes = {f"{m.name}.{c.name}": c for m in _machines(receiver) for c in m.carries if c.on_receive}
+    bad: list[str] = []
+    for m in _machines(sender):
         for c in m.carries:
             if not c.on_send:
                 continue
             name = f"{m.name}.{c.name}"
-            if not (caps or {}).get("carries"):
-                bad.append(f"edge {edge}: {name} cannot travel: the link does not claim `carries`")
             far = takes.get(name)
             if far is None:
                 bad.append(f"edge {edge}: {name} is sent and no table of the receiver takes it")
@@ -180,3 +217,14 @@ def edge_problems(
                     "which the receiver does not take"
                 )
     return bad
+
+
+def edge_problems(
+    sender: Mapping[str, Machine] | list[Machine],
+    receiver: Mapping[str, Machine] | list[Machine],
+    caps: Mapping[str, bool] | None,
+    edge: str,
+) -> list[str]:
+    """What is wrong with one edge ``a -> b`` of a team, for the state that travels on it (the verify-time refusal):
+    the link (CS-2) and the owners and types on the far side (CS-6)."""
+    return link_problems(caps, sent_names(sender), edge) + owner_problems(sender, receiver, edge)

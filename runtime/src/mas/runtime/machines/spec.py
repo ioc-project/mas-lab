@@ -310,6 +310,8 @@ class Carry:
     on_send: str = ""
     source: str = ""
     on_receive: str = ""
+    required: bool = False  # a message with carried state and without this field is refused
+    unverified: bool = False  # the table treats the value as unverified: an unsigned hop may carry it
 
 
 @dataclass(frozen=True)
@@ -998,6 +1000,8 @@ def _carry(name: Any, body: Any) -> Carry:
         str(body.get("on_send", "")),
         str(body.get("from", "")),
         str(body.get("on_receive", "")),
+        bool(body.get("required", False)),
+        bool(body.get("unverified", False)),
     )
 
 

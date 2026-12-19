@@ -18,6 +18,7 @@ from mas.library.standard.lib.stack import Envelope, Handler, Layer, Stack, Stac
 from mas.library.standard.lib.stack.agent_comm import to_envelope
 from mas.library.standard.lib.stack.layer import LinkIdentity
 from mas.library.standard.lib.stack.legacy import LinkLayer, adapt_legacy
+from mas.runtime.boundary.agentcomm.carried import UNSUPPORTED, CarriedRefusal, Negotiates, Offer, Profile
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext
 from mas.runtime.machines.carry import require_carry
 from mas.runtime.state.registry import DeclaresState
@@ -133,6 +134,14 @@ class StackAgentComm(LinkIdentity):
 
     def capabilities(self) -> dict[str, bool]:
         return self._stack.capabilities()
+
+    async def anegotiate(self, target_agent_id: str, sender: str, offer: Offer) -> Profile:
+        """Carried state, negotiation: the bottom link answers it. A stack adds no way to negotiate of its own."""
+        bottom = self._layers[0]
+        link = bottom.link if isinstance(bottom, LinkLayer) else bottom
+        if not isinstance(link, Negotiates):
+            raise CarriedRefusal(UNSUPPORTED, f"the link to {target_agent_id} has no way to negotiate")
+        return await link.anegotiate(target_agent_id, sender, offer)
 
     def uses(self) -> frozenset[str]:
         """The ``delegation`` APIs of the bottom link: a layer adds no way to carry what the link does not."""

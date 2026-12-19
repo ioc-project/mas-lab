@@ -46,6 +46,16 @@ from mas.library.standard.lib.stack.trace import child_traceparent
 from mas.library.standard.plugins.receive_api.on_delegation import OnDelegation
 from mas.library.standard.plugins.send_api.builtin import is_user_address
 from mas.runtime.aio import await_on_loop, new_thread
+from mas.runtime.boundary.agentcomm.carried import (
+    UNKNOWN_FIELD,
+    UNSUPPORTED,
+    CarriedRefusal,
+    Offer,
+    Packet,
+    Profile,
+    Receiver,
+    Verifier,
+)
 from mas.runtime.boundary.agentcomm.protocol import (
     AgentCommError,
     Declined,
@@ -70,7 +80,7 @@ from mas.runtime.boundary.receive_api import (
 )
 from mas.runtime.boundary.turn_end import ERROR, NO_SEND, TurnContext, TurnEnd, bound_turn_passed
 from mas.runtime.machines import spec as _machines
-from mas.runtime.machines.carry import Carrier, CarryRefused
+from mas.runtime.machines.carry import Carrier, declaration_of
 from mas.runtime.schema.transport import (
     INTERNAL,
     MESSAGE_COMPLETED,
@@ -426,6 +436,7 @@ class ReceiveHost(Stateful):
         self.fallback_session = ""
         self._plugins: dict[str, ReceiveApi] = {}
         self._carriers: dict[str, list[Carrier]] = {}  # recipient agent -> the tables that take carried state
+        self._receivers: dict[str, Receiver] = {}  # recipient agent -> negotiation, signature and replay checks
         self._send = send
         self._forward = forward
         self._runs: dict[tuple[str, str], Callable[[str], Any]] = {}
@@ -520,28 +531,60 @@ class ReceiveHost(Stateful):
                 "received": self.counts.received,
             }
 
-    def bind_carrier(self, agent_id: str, carrier: Carrier) -> None:
-        """A table of ``agent_id`` that takes the state a message carries (``carries:`` with ``on_receive``)."""
-        self._carriers.setdefault(str(agent_id), []).append(carrier)
+    def bind_carrier(
+        self,
+        agent_id: str,
+        carrier: Carrier,
+        *,
+        verifier: Verifier | None = None,
+        algorithms: tuple[str, ...] = (),
+        signing_required: bool = False,
+        trusted: bool = True,
+    ) -> Receiver:
+        """A table of ``agent_id`` that takes the state a message carries (``carries:``, ``on_receive``). The agent's
+        :class:`Receiver` (negotiation, signature, replay) is rebuilt from all its tables; a hop inside one process is
+        a trusted channel, a wire hop is declared ``trusted=False`` and needs a ``verifier``."""
+        agent = str(agent_id)
+        tables = self._carriers.setdefault(agent, [])
+        tables.append(carrier)
+        receiver = Receiver(
+            agent,
+            declaration_of([c.machine for c in tables], algorithms=algorithms, signing_required=signing_required),
+            verifier,
+            trusted,
+        )
+        self._receivers[agent] = receiver
+        return receiver
+
+    def carried_receiver(self, agent_id: str) -> Receiver | None:
+        return self._receivers.get(str(agent_id))
+
+    def accept_offer(self, agent_id: str, sender: str, offer: Offer) -> Profile:
+        """Negotiation, receiving half: answer ``sender``'s offer for ``agent_id``, or refuse."""
+        receiver = self._receivers.get(str(agent_id))
+        if receiver is None:
+            raise CarriedRefusal(UNSUPPORTED, f"{agent_id} takes no carried state")
+        return receiver.accept_offer(sender, offer)
 
     def _admit_carried(self, env: Envelope) -> None:
-        """The door for carried state: a message that carries some is taken only when a table of the recipient takes
-        every field of it, within its type. Nothing carried is ignored, and nothing changes when it is refused."""
-        if not env.carried:
-            return
-        carriers = self._carriers.get(env.recipient, [])
-        known = {f"{c.machine.name}.{k.name}" for c in carriers for k in c.machine.carries if k.on_receive}
-        for name in env.carried:
-            if name not in known:
-                raise AgentCommError(f"carried state refused: {name}: no table of {env.recipient} takes it")
-        for carrier in carriers:
-            mine = {n: v for n, v in env.carried.items() if n.startswith(f"{carrier.machine.name}.")}
-            if not mine:
-                continue
-            try:
+        """The door for carried state, before any turn: the proof and the signature first, then each field, then the
+        tables. A message with carried state is taken only when it was negotiated, authentic where it must be, fresh,
+        for this recipient, and every field is owned by a table of the recipient within its type. Nothing is ignored and
+        nothing changes when it is refused."""
+        if env.carried:
+            self.admit_carried(env.sender, env.recipient, env.carried)
+
+    def admit_carried(self, sender: str, recipient: str, bag: Mapping[str, Any]) -> None:
+        """The door for a protocol that checks a request before it becomes a message (an HTTP gate): the same checks
+        and the same steps of the tables as a message that enters the inbox, with no message."""
+        receiver = self._receivers.get(recipient)
+        if receiver is None:
+            raise CarriedRefusal(UNKNOWN_FIELD, f"no table of {recipient} takes carried state")
+        admitted = receiver.admit(sender, Packet.from_bag(bag))
+        for carrier in self._carriers[recipient]:
+            mine = {n: v for n, v in admitted.fields.items() if n.startswith(f"{carrier.machine.name}.")}
+            if mine:
                 carrier.admit(mine)
-            except CarryRefused as exc:
-                raise AgentCommError(f"carried state refused: {exc}") from exc
 
     def put(
         self,

@@ -24,6 +24,16 @@ client then posts to; a request to another origin is refused, naming both
 origins. List an origin the card may name in `allowed_origins` to send the
 header there too.
 
+Carried state (a table's state that travels with a message, see
+[verify](../../../../../docs/references/verify.md)) is off by default: the link claims neither `carries` nor
+`negotiate`, and a send with carried state is refused before it leaves. Set `carried_state: true` in the deployment to
+use the carried-state extension (`https://w3id.org/mas/ext/carried-state/v1`): the link settles the profile from the
+peer's agent card (`capabilities.extensions`), puts the offer, the fields and the signature in the message metadata
+under the extension's keys, and names the extension in `A2A-Extensions`. With `signed_only: true` (the default once `carried_state` is on) the link sends carried state only when the negotiated
+hop is signed; `signed_only: false` allows an unsigned hop for fields the receiving table treats as unverified. The receiving side refuses carried keys that
+the request did not activate. `library_ioa.plugins.a2a.carried_state` maps these places and nothing else; the contract
+is `mas.runtime.boundary.agentcomm.carried`, which knows no protocol.
+
 `a2a` is this link, a transport, so it is only the bottom of a chain. The layer
 that runs A2A over a SLIM node is a different id,
 [`a2a-rpc`](a2a-rpc.md): the same SDK on the `slimrpc` binding. A link like this one reaches

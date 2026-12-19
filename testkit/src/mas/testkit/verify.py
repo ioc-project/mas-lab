@@ -16,7 +16,7 @@ from __future__ import annotations
 import importlib
 from typing import Any
 
-from mas.testkit import catalog, certify, rating
+from mas.testkit import catalog, certify, rating, transport
 
 
 def _dig(spec: dict, path: str) -> Any:
@@ -512,29 +512,18 @@ def shipped_machine_problems(agent: dict) -> list[str]:
 
 
 def carried_problems(agents: dict[str, dict], specs: dict[str, dict], links: dict[str, Any]) -> list[str]:
-    """What is wrong with the state that travels between the agents of a team (the verify-time refusal).
+    """What is wrong with the state that travels between the agents of a team (the verify-time refusal): one line per
+    failed property of an edge (see :mod:`mas.testkit.transport`). A peer whose agent was not given cannot be checked:
+    that is a problem too, not a skip."""
+    return transport.problems_of(carried_report(agents, specs, links))
 
-    For every enabled edge ``a -> b`` of the specs, each field a table of ``a`` sends must be taken by a table of ``b``,
-    and the link of ``a`` (``links[a]``, an ``agent_comm`` binding; the default is ``local``) must claim ``carries``.
-    A peer whose agent was not given cannot be checked: that is a problem too, not a skip."""
-    from mas.library.standard.lib.comm.capabilities import declared_capabilities
-    from mas.runtime.machines.carry import edge_problems
 
+def carried_report(
+    agents: dict[str, dict], specs: dict[str, dict], links: dict[str, Any], *, run: bool = False
+) -> dict[str, Any]:
+    """The verdict of every edge that carries state, per property, with the contract's own verdicts and the limits."""
     shipped = {a: [m for m, _who in shipped_machines(item)] for a, item in agents.items()}
-    bad: list[str] = []
-    for a in agents:
-        sends = [m for m in shipped[a] if any(c.on_send for c in m.carries)]
-        if not sends:
-            continue
-        caps = declared_capabilities(links.get(a) or "local")
-        for b, enabled in peers_of(specs[a]).items():
-            if not enabled:
-                continue
-            if b not in agents:
-                bad.append(f"edge {a} -> {b}: {a} sends carried state and the agent {b} was not given")
-                continue
-            bad += edge_problems(sends, shipped[b], caps, f"{a} -> {b}")
-    return bad
+    return transport.transport_report(agents, specs, links, shipped, run=run)
 
 
 def required(agent: dict, wanted: list[str]) -> list[dict]:
@@ -604,7 +593,8 @@ def verify(
             report["ok"] = False
         if complete and any(p["state"] != "guaranteed" for p in props):
             report["ok"] = False
-    report["carried"] = carried_problems(report["agents"], specs, links or {})
+    report["transport"] = carried_report(report["agents"], specs, links or {}, run=run)
+    report["carried"] = transport.problems_of(report["transport"])
     if report["carried"]:
         report["ok"] = False
     return report
@@ -728,6 +718,7 @@ def render(
                 ]
                 lines.append(f"  re-run with {' and '.join(flags)}")
         violated_rows = []
+    lines += transport.render_lines(report["transport"], verbose=verbose) if "transport" in report else []
     lines += [f"carried state problem: {b}" for b in report.get("carried", [])]
     problem = any(p["state"] == "violated" for a in report["agents"].values() for p in a["plugins"])
     unknown = sum("properties" not in p for a in report["agents"].values() for p in a["plugins"])

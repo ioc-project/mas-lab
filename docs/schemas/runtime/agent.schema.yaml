@@ -162,6 +162,37 @@ properties:
                       description: >
                         Check this peer through its link on a schedule (the health_probe layer).
                         A link without a probe is skipped.
+                    link:
+                      description: >
+                        The ``agent_comm`` binding of the edge to this peer, for ``mas-ctl verify`` (a plugin id, or
+                        ``{type, params}``). It says what the edge's link claims, for example
+                        ``{type: a2a, params: {carried_state: true}}``. Omitted: the agent's default link, else ``local``.
+                      oneOf:
+                        - type: string
+                          minLength: 1
+                        - type: object
+                          additionalProperties: false
+                          required: [type]
+                          properties:
+                            type:
+                              type: string
+                              minLength: 1
+                            params:
+                              type: object
+                    signing:
+                      type: object
+                      additionalProperties: false
+                      description: >
+                        How state that travels on this edge is signed. ``required: true`` on a hop that leaves the
+                        process needs a ``key``, the name of the sender's signing key in the deployment's key store
+                        (a reference, never key material). An edge that is not signed may carry only fields the
+                        receiving table treats as ``unverified``. ``mas-ctl verify`` checks this per edge (CS-4).
+                      properties:
+                        required:
+                          type: boolean
+                        key:
+                          type: string
+                          minLength: 1
           generated_groups:
             type: array
             description: >

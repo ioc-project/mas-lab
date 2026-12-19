@@ -95,3 +95,25 @@ def test_the_runtime_never_reads_the_mas_workflow() -> None:
         "spec": {"workflow": {"nodes": [{"id": "planner", "delegates_to": ["flights"]}]}},
     }
     assert delegation_targets(manifest, agent_id="planner") == []  # only spec.communication.peers counts
+
+
+def test_a_peer_edge_may_declare_its_link_and_signing_and_nothing_else() -> None:
+    from mas.ctl.validate import validate_data
+
+    def agent(peer: object) -> dict:
+        return {
+            "apiVersion": "mas/v1",
+            "kind": "Agent",
+            "metadata": {"name": "planner"},
+            "spec": {"description": "Plans.", "communication": {"peers": [peer]}},
+        }
+
+    edge = {
+        "id": "researcher",
+        "link": {"type": "a2a", "params": {"carried_state": True}},
+        "signing": {"required": True, "key": "planner-signing"},
+    }
+    assert validate_data(agent(edge), kind="agent").ok
+    assert validate_data(agent({"id": "researcher", "link": "local"}), kind="agent").ok
+    assert not validate_data(agent({**edge, "signing": {"required": True, "secret": "hunter2"}}), kind="agent").ok
+    assert not validate_data(agent({**edge, "link": {"params": {}}}), kind="agent").ok

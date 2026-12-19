@@ -23,8 +23,9 @@ CAPABILITY_FLAGS = (
     "persistent_groups",
     "isolation",
     "carries",
+    "negotiate",
 )
-SECURITY_FLAGS = frozenset({"isolation", "e2e", "reliable", "persistent_groups", "carries"})
+SECURITY_FLAGS = frozenset({"isolation", "e2e", "reliable", "persistent_groups", "carries", "negotiate"})
 
 
 def capability_set(**flags: bool) -> dict[str, bool]:
@@ -33,6 +34,14 @@ def capability_set(**flags: bool) -> dict[str, bool]:
     if unknown:
         raise ValueError(f"unknown capability flags {sorted(unknown)}")
     return {name: bool(flags.get(name, False)) for name in CAPABILITY_FLAGS}
+
+
+def capability_problems(caps: Mapping[str, bool] | None) -> list[str]:
+    """What a set of flags claims that cannot hold together: a link that cannot negotiate cannot claim ``carries``
+    (the spec's N3), because carried state without an agreed profile is carried blind."""
+    if caps and caps.get("carries") and not caps.get("negotiate"):
+        return ["claims `carries` without `negotiate`: carried state needs an agreed profile"]
+    return []
 
 
 def merge_capabilities(*sets: Mapping[str, bool] | None) -> dict[str, bool] | None:
@@ -102,3 +111,19 @@ def declared_capabilities(binding: Any, *, registry: Any = None) -> dict[str, bo
     except Exception:
         return None
     return read_capabilities(cls, params=binding_params(binding), registry=registry)
+
+
+def declared_in_process(binding: Any, *, registry: Any = None) -> bool | None:
+    """Whether the link behind an ``agent_comm`` binding stays inside one process (a trusted channel for carried
+    state: no wire, no other party to sign for), or ``None`` when the plugin cannot be found."""
+    if registry is None:
+        from mas.runtime.registry import get_registry
+
+        registry = get_registry()
+    kind = binding_type(binding)
+    try:
+        info = registry.resolve_spec("agent_comm", {"type": kind} if kind else None)
+        cls = info.load_class()
+    except Exception:
+        return None
+    return getattr(cls, "IN_PROCESS", False) is True
