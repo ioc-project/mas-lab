@@ -91,6 +91,7 @@ class ModelsSpec:
     default_embed: str | None = None
     mappings: dict[str, str] = field(default_factory=dict)
     served: list[dict[str, Any]] = field(default_factory=list)
+    router: dict[str, Any] = field(default_factory=dict)
     generation: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -116,12 +117,16 @@ def _models_spec(models_raw: dict[str, Any], defaults: dict[str, Any], *, where:
                 f"({mappings[row['model']]!r}): keep one"
             )
         mappings[row["model"]] = row["alias"]
+    router = models_raw.get("router") or {}
+    if not isinstance(router, dict) or (router and not str(router.get("type") or "").strip()):
+        raise ValueError(f"{where}: models.router is {{type: <model_router plugin>, params: {{...}}}}")
     return ModelsSpec(
         allowed=normalize_allowed(models_raw.get("allowed") or models_raw.get("available") or []),
         default_llm=defaults.get("llm"),
         default_embed=defaults.get("embed") or defaults.get("embedding"),
         mappings=mappings,
         served=served,
+        router=dict(router),
         generation=dict(models_raw.get("generation") or {}),
     )
 
@@ -251,6 +256,8 @@ class InfraManifest:
         }
         if self.models.served:
             models["served"] = [dict(row) for row in self.models.served]
+        if self.models.router:
+            models["router"] = dict(self.models.router)
         if defaults:
             models["defaults"] = defaults
         spec: dict[str, Any] = {
@@ -310,6 +317,8 @@ class InfraManifest:
             "model_access": dict(self.model_access),
             "pipeline": list(self.pipeline),
         }
+        if self.models.router:
+            out["router"] = dict(self.models.router)
         if self.proxy.api_key is not None:
             out["api_key"] = self.proxy.api_key
         if self.proxy.timeout is not None:

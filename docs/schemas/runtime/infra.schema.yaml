@@ -361,6 +361,21 @@ properties:
             type: object
             additionalProperties:
               type: string
+          router:
+            type: object
+            additionalProperties: false
+            required: [type]
+            description: >
+              Picks the served model for each call: a `model_router` plugin and its params. It routes among the
+              `models.served` rows of the infra (every leaf of the stack). Without it a call goes to the model the
+              agent named. See docs/manifests/infra.md, Routing models.
+            properties:
+              type:
+                type: string
+                minLength: 1
+              params:
+                type: object
+                additionalProperties: true
           served:
             type: array
             description: >

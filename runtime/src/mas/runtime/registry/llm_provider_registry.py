@@ -516,7 +516,8 @@ def iter_model_provider_specs(
         return specs or [apply_llm_endpoint_defaults({"kind": default_kind, "models": "*"}, proxy)]
 
     groups: dict[tuple[str, str, str], dict[str, Any]] = {}
-    for entry in models:
+    routed = [{"model": row["model"]} for leaf in leaves.values() if leaf.get("router") for row in served_rows(leaf)]
+    for entry in [*models, *routed]:  # a router may send a call to any served model: its leaf must own them
         if not isinstance(entry, dict):
             continue
         model = str(entry.get("model") or "").strip()
@@ -760,6 +761,39 @@ def wrap_llm_provider_cache(
     )
 
 
+def routed_provider(provider: Any, leaves: dict[str, dict[str, Any]] | None) -> Any:
+    """*provider* behind the ``models.router`` an infra leaf declares, routing among the served models of all leaves.
+
+    One router only: leaves that declare it must agree. A router with no ``models.served`` row has nothing to
+    choose between, which is an error.
+    """
+    from mas.runtime.contracts.model_router import RouteCandidate
+    from mas.runtime.engine.llm_model_catalog import default_model_catalog
+    from mas.runtime.registry.llm_model_router import RoutedProvider, build_router
+
+    declared = {name: leaf["router"] for name, leaf in (leaves or {}).items() if (leaf or {}).get("router")}
+    if not declared:
+        return provider
+    specs = list({repr(sorted(spec.items())): spec for spec in declared.values()}.values())
+    if len(specs) > 1:
+        raise ValueError(f"LLMProxy leaves {', '.join(sorted(declared))} declare different models.router bindings")
+    catalog = default_model_catalog()
+    candidates = [
+        RouteCandidate(
+            model=row["model"],
+            alias=row["alias"] if row["alias"] != row["model"] else "",
+            hints=tuple(row["hints"]),
+            info=catalog.get(row["model"]),
+            leaf=name,
+        )
+        for name, leaf in (leaves or {}).items()
+        for row in served_rows(leaf)
+    ]
+    if not candidates:
+        raise ValueError("models.router has nothing to route between: declare the models under models.served")
+    return RoutedProvider(provider, build_router(specs[0]), candidates)
+
+
 def llm_provider_from_infra(
     llm_proxy: dict[str, Any] | None,
     *,
@@ -787,6 +821,7 @@ def llm_provider_from_infra(
         retry_overlay=retry_overlay,
         media_store=media_store,
     )
+    inner = routed_provider(inner, llm_proxies or ({"default": llm_proxy} if llm_proxy else None))
     if not wrap_cache:
         return inner
     return wrap_llm_provider_cache(

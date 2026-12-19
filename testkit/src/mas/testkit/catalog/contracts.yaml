@@ -194,4 +194,6 @@ spec:
 
   # Registry categories with no contract in the testkit yet: the reason, never silence.
   # Registry categories with no contract: {category: {reason, slots}}. Empty means every category has a kind.
-  uncovered: {}
+  uncovered:
+    model_router:
+      reason: no kit yet; the contract is one method, route(request, candidates), and the shipped routers are tested by their own tests
