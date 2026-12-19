@@ -269,13 +269,15 @@ class TestPluginRegistry:
             shortcuts=["test-store"],
             attributes={"artifact_kind": "test", "store_type": "store"},
         )
-
-        info = get_registry().get(
-            "codec",
-            attributes={"artifact_kind": "test", "store_type": "store"},
-        )
-        assert info is not None
-        assert info.class_name == "_AttrPlugin"
+        try:
+            info = get_registry().get(
+                "codec",
+                attributes={"artifact_kind": "test", "store_type": "store"},
+            )
+            assert info is not None
+            assert info.class_name == "_AttrPlugin"
+        finally:  # the registry is shared: a codec left behind fails the codec kit's list of what is registered
+            get_registry().unregister("mas.codec.test_store")
 
     def test_get_by_category_dp(self):
         """Test getting all design patterns by canonical category."""
