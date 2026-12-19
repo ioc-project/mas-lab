@@ -18,6 +18,8 @@ class SendContext:
     reads it. ``message_id`` is the id of the message a layer above fixed, so a resent message keeps it.
     ``session`` is the sender's MAS session; only the link sets it. ``fields`` is the caller's open key/value
     map for the inbox envelope (reserved keys and ``x.<owner>.<name>``); the link drops every other name.
+    ``carried`` is the state a table of the sender sends to a table of the receiver (``<machine>.<field>``); only the
+    sending host sets it, from the state of a table, and a link that cannot hold it refuses the send.
     ``service`` names the service of the receiving node the message is for, like a port; empty is the default
     service (the agent). A link that cannot carry a service is refused it before the send.
     """
@@ -32,8 +34,10 @@ class SendContext:
     session: str = ""
     fields: Mapping[str, str] = field(default_factory=dict)
     service: str = ""
+    carried: Mapping[str, str | int] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "carried", MappingProxyType(dict(self.carried)))
         object.__setattr__(self, "headers", MappingProxyType(dict(self.headers)))
         object.__setattr__(self, "fields", MappingProxyType(dict(self.fields)))
         object.__setattr__(self, "metadata", MappingProxyType(dict(self.metadata)))
@@ -49,13 +53,15 @@ class SendContext:
             message_id=self.message_id,
             session=self.session,
             fields=dict(self.fields),
+            service=self.service,
+            carried=dict(self.carried),
         )
         memo[id(self)] = copied
         return copied
 
     def __reduce__(
         self,
-    ) -> tuple[type[SendContext], tuple[dict[str, str], str, str, str, dict[str, Any], None, str, str, dict[str, str]]]:
+    ) -> tuple[type[SendContext], tuple[Any, ...]]:
         # a session hook belongs to one live send and does not travel
         return (
             type(self),
@@ -69,6 +75,8 @@ class SendContext:
                 self.message_id,
                 self.session,
                 dict(self.fields),
+                self.service,
+                dict(self.carried),
             ),
         )
 
@@ -125,9 +133,11 @@ class InboundSend:
     id: str = ""
     reply_to: str = ""
     fields: Mapping[str, str] = field(default_factory=dict)
+    carried: Mapping[str, str | int] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "fields", MappingProxyType(dict(self.fields)))
+        object.__setattr__(self, "carried", MappingProxyType(dict(self.carried)))
 
 
 _inbound: ContextVar[InboundSend | None] = ContextVar("mas_inbound_send", default=None)
@@ -227,6 +237,7 @@ def bound_inbound(
     id: str = "",
     reply_to: str = "",
     fields: Mapping[str, str] | None = None,
+    carried: Mapping[str, str | int] | None = None,
 ) -> Iterator[InboundSend]:
     record = InboundSend(
         sender=str(sender or ""),
@@ -236,6 +247,7 @@ def bound_inbound(
         id=str(id or ""),
         reply_to=str(reply_to or ""),
         fields=dict(fields or {}),
+        carried=dict(carried or {}),
     )
     token: Token[InboundSend | None] = _inbound.set(record)
     try:

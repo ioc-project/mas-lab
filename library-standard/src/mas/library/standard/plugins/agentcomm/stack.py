@@ -19,6 +19,7 @@ from mas.library.standard.lib.stack.agent_comm import to_envelope
 from mas.library.standard.lib.stack.layer import LinkIdentity
 from mas.library.standard.lib.stack.legacy import LinkLayer, adapt_legacy
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext
+from mas.runtime.machines.carry import require_carry
 from mas.runtime.state.registry import DeclaresState
 
 
@@ -183,6 +184,7 @@ class StackAgentComm(LinkIdentity):
         context: SendContext | None,
     ) -> Envelope:
         aligned = self._stamp(headers, context)
+        require_carry(self.capabilities(), aligned.carried, target_agent_id)
         outgoing = merge_headers(aligned.headers)
         context_id = outgoing_context(context_id, aligned.sender, target_agent_id, aligned.intent)
         return to_envelope(

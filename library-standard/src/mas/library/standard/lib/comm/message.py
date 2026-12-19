@@ -24,6 +24,7 @@ def message_envelope(
     fields: Mapping[str, str] | None = None,
     message_id: str = "",
     sent_at: float | None = None,
+    carried: Mapping[str, str | int] | None = None,
 ) -> tuple[Envelope, tuple[str, ...]]:
     """An envelope the link stamped. Reserved names in ``fields`` that are link-set are dropped."""
     raw = dict(fields or {})
@@ -41,6 +42,7 @@ def message_envelope(
         body=str(body),
         fields=kept,
         headers=dict(headers or {}),
+        carried=dict(carried or {}),
     )
     return env, ignored
 
@@ -55,4 +57,5 @@ def bound_envelope(env: Envelope):
         id=env.id,
         reply_to=env.reply_to,
         fields=env.fields,
+        carried=env.carried,
     )

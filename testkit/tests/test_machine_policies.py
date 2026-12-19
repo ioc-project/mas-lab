@@ -177,7 +177,7 @@ def test_the_examples_and_the_effect_tables_are_valid_against_the_machine_schema
     import yaml
 
     schema = yaml.safe_load((EXAMPLES.parents[1] / "schemas" / "runtime" / "machine.schema.yaml").read_text())
-    for path in sorted(EXAMPLES.glob("*.machine.yaml")):
+    for path in sorted([*EXAMPLES.glob("*.machine.yaml"), *(EXAMPLES.parent / "budget").glob("*.machine.yaml")]):
         jsonschema.validate(yaml.safe_load(path.read_text(encoding="utf-8")), schema)
 
 

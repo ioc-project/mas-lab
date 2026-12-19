@@ -206,3 +206,40 @@ def test_a_plugin_table_that_answers_more_than_the_scheduler_takes_is_reported(t
     wide = VETOER.replace("answers: [allow, block]", "answers: [allow, block, maybe]")
     agent = _agent(tmp_path, monkeypatch, ("vetoer_plugin", "vetoer_mod", wide))
     assert any("maybe" in p for p in verify.machines(agent, run=False)["problems"])
+
+
+def _team(tmp_path, monkeypatch, receiver: bool = True):
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[2] / "docs" / "examples" / "budget" / "budget.machine.yaml").read_text()
+    planner = _agent(tmp_path, monkeypatch, ("budget_scheme", "planner_budget", text))
+    researcher = _agent(tmp_path, monkeypatch, ("budget_scheme", "researcher_budget", text if receiver else VETOER))
+    specs = {"planner": {"communication": {"peers": ["researcher"]}}, "researcher": {"communication": {"peers": []}}}
+    return {"planner": planner, "researcher": researcher}, specs
+
+
+def test_a_team_whose_edge_holds_what_a_table_sends_passes_the_carried_check(tmp_path, monkeypatch) -> None:
+    agents, specs = _team(tmp_path, monkeypatch)
+    assert verify.carried_problems(agents, specs, {}) == []
+
+
+def test_an_edge_to_a_peer_with_no_table_for_the_field_is_reported(tmp_path, monkeypatch) -> None:
+    agents, specs = _team(tmp_path, monkeypatch, receiver=False)
+    assert any("no table of the receiver takes it" in p for p in verify.carried_problems(agents, specs, {}))
+
+
+def test_an_edge_to_an_agent_that_was_not_given_is_reported_not_skipped(tmp_path, monkeypatch) -> None:
+    agents, specs = _team(tmp_path, monkeypatch)
+    del agents["researcher"]
+    assert any("was not given" in p for p in verify.carried_problems(agents, specs, {}))
+
+
+def test_an_edge_on_a_link_that_declares_nothing_is_refused(tmp_path, monkeypatch) -> None:
+    agents, specs = _team(tmp_path, monkeypatch)
+    assert any("does not claim `carries`" in p for p in verify.carried_problems(agents, specs, {"planner": "nonesuch"}))
+
+
+def test_verify_fails_a_team_with_a_carried_problem_and_says_so(tmp_path, monkeypatch) -> None:
+    agents, specs = _team(tmp_path, monkeypatch, receiver=False)
+    report = {"agents": {}, "ok": False, "carried": verify.carried_problems(agents, specs, {})}
+    assert "carried state problem: edge planner -> researcher" in verify.render(report)

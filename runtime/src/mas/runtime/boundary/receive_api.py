@@ -15,7 +15,7 @@ from types import MappingProxyType
 from typing import Literal, Protocol, get_args
 
 RESERVED_FIELDS = frozenset({"channel", "intent", "reply_to", "in_reply_to", "ttl_s"})
-LINK_SET_NAMES = frozenset({"id", "session", "sender", "recipient", "sent_at", "body", "headers", "fields"})
+LINK_SET_NAMES = frozenset({"id", "session", "sender", "recipient", "sent_at", "body", "headers", "fields", "carried"})
 INTENTS = frozenset({"task", "ask", "inform", "publish", "steer"})
 
 
@@ -45,8 +45,11 @@ class Envelope:
     """One message for an agent's inbox.
 
     ``id``, ``session``, ``sender``, ``recipient`` and ``sent_at`` are set by the link.
-        ``fields`` is caller-set and untrusted, like ``body``. The host reads
+    ``fields`` is caller-set and untrusted, like ``body``. The host reads
     only the reserved keys; every other key must be namespaced ``x.<owner>.<name>``.
+    ``carried`` is the state a table sends to a table of the receiver (``<machine>.<field>``: a symbol or a number the
+    table declared in ``carries``). The sending host sets it from the state of a table; a caller cannot, and a link
+    that cannot hold it refuses the send.
     """
 
     id: str
@@ -57,8 +60,10 @@ class Envelope:
     body: str
     fields: Mapping[str, str] = field(default_factory=dict)
     headers: Mapping[str, str] = field(default_factory=dict)
+    carried: Mapping[str, str | int] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "carried", MappingProxyType(dict(self.carried)))
         object.__setattr__(self, "fields", MappingProxyType(dict(self.fields)))
         object.__setattr__(self, "headers", MappingProxyType(dict(self.headers)))
 

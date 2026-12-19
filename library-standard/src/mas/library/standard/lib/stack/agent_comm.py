@@ -46,6 +46,7 @@ def to_envelope(
             "session": ctx.session,
             "message_id": ctx.message_id,
             "fields": dict(ctx.fields),
+            "carried": dict(ctx.carried),
         },
     )
 
@@ -104,6 +105,7 @@ def turn_handler(run_turn: Callable[..., Any], agent_id: str, host: Any | None =
                 headers=dict(envelope.headers),
                 fields=dict(meta.get("fields") or {}),
                 message_id=str(meta.get("message_id") or ""),
+                carried=dict(meta.get("carried") or {}),
             )
             host.note_received()
             return await host.aput(env, correlation_id=args[0], caller_call_id=args[1], context_id=args[2])
@@ -128,5 +130,6 @@ def call_kwargs(envelope: Envelope) -> dict[str, Any]:
             message_id=str(meta.get("message_id") or ""),
             session=str(meta.get("session") or ""),
             fields=dict(meta.get("fields") or {}),
+            carried=dict(meta.get("carried") or {}),
         ),
     }

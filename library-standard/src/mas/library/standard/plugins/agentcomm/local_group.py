@@ -59,7 +59,7 @@ class _Channel:
     history: list[Envelope] = field(default_factory=list)
 
 
-Wire = dict[str, str | int | float | None | dict[str, str]]
+Wire = dict[str, str | int | float | None | dict[str, str] | dict[str, str | int]]
 """An envelope as a checkpoint holds it: its scalar fields and its headers, as the link keeps them."""
 
 # Headers that carry a credential. A checkpoint is a file people copy: these are not written into it.
@@ -69,8 +69,8 @@ _CREDENTIAL_HEADERS = frozenset(
 
 
 def _to_wire(envelope: Envelope) -> Wire:
-    """An envelope as plain data: no credential header."""
-    return {
+    """An envelope as plain data: no credential header. A bag of carried state is written only when there is one."""
+    wire: Wire = {
         "id": envelope.id,
         "session": envelope.session,
         "sender": envelope.sender,
@@ -84,11 +84,15 @@ def _to_wire(envelope: Envelope) -> Wire:
             if str(name).lower() not in _CREDENTIAL_HEADERS
         },
     }
+    if envelope.carried:
+        wire["carried"] = dict(envelope.carried)
+    return wire
 
 
 def _from_wire(wire: Wire) -> Envelope:
     headers = wire.get("headers") or {}
     fields = wire.get("fields") or {}
+    carried = wire.get("carried") or {}
     return Envelope(
         id=str(wire.get("id") or ""),
         session=str(wire.get("session") or ""),
@@ -98,6 +102,7 @@ def _from_wire(wire: Wire) -> Envelope:
         body=str(wire.get("body") or ""),
         fields=dict(fields) if isinstance(fields, dict) else {},
         headers=dict(headers) if isinstance(headers, dict) else {},
+        carried=dict(carried) if isinstance(carried, dict) else {},
     )
 
 
@@ -259,7 +264,7 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
     """
 
     CAPABILITIES: ClassVar[dict[str, bool]] = capability_set(
-        unicast=True, anycast=True, group=True, ordered=True, isolation=True
+        unicast=True, anycast=True, group=True, ordered=True, isolation=True, carries=True
     )
     USES: ClassVar[frozenset[str]] = LINK_USES
     _FABRIC_PARAMS: ClassVar[tuple[str, ...]] = (
@@ -463,6 +468,7 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
             headers=merge_headers(headers),
             fields=context.fields,
             message_id=context.message_id,
+            carried=context.carried,
         )
         envelope = {
             "sender": env.sender,
@@ -478,6 +484,8 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
             "sent_at": env.sent_at,
             "recipient": env.recipient,
         }
+        if env.carried:  # opt-in: nothing is added to a message that carries no state
+            envelope["carried"] = dict(env.carried)
         return peer, envelope
 
     def _handler_kwargs(self, envelope: dict[str, Any]) -> dict[str, Any]:
@@ -502,6 +510,7 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
                 intent=str(envelope.get("intent") or ""),
                 headers=envelope.get("headers") or {},
                 fields=envelope.get("fields") or {},
+                carried=envelope.get("carried") or {},
                 message_id=str(envelope.get("id") or ""),
                 sent_at=float(envelope["sent_at"]) if envelope.get("sent_at") is not None else None,
             )[0]
@@ -569,6 +578,7 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
                     intent=str(envelope.get("intent") or "task"),
                     headers=envelope.get("headers") or {},
                     fields=envelope.get("fields") or {},
+                    carried=envelope.get("carried") or {},
                     message_id=str(envelope.get("id") or ""),
                     sent_at=float(envelope["sent_at"]) if envelope.get("sent_at") is not None else None,
                 )

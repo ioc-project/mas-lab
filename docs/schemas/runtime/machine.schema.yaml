@@ -38,6 +38,19 @@ properties:
         answers: {type: array, minItems: 1, items: {type: string}, description: "For a veto: what the input may answer (allow < hold < block < end)."}
         feedback: {type: boolean, default: false, description: "True on the one sync that closes a loop of links; it is left out when what a machine needs is derived."}
     description: "Syncs this machine takes part in, one end being this machine. The output side owns the sync and the input side joins it, so a machine needs the owners of the syncs it joins: needs and layers are derived, never written. The coupling of a MAS is assembled from the machines of its wired plugins."
+  carries:
+    type: object
+    description: "State this machine sends to a machine of another agent, or takes from one, in the `carried` bag of a message (travels as `<machine>.<field>`). Only the sending host sets it, from the state of a table; a link that cannot hold it refuses the send."
+    additionalProperties:
+      type: object
+      additionalProperties: false
+      properties:
+        type: {enum: [nat, symbol], default: nat}
+        max: {type: integer, minimum: 1, description: "For a nat: the largest value that may travel."}
+        values: {type: array, minItems: 1, items: {type: string}, description: "For a symbol: the values that may travel."}
+        on_send: {type: string, description: "The input the sender feeds when the message leaves; the value is the variable `from` (default: the field's name) after that step."}
+        from: {type: string, description: "The variable read after the `on_send` step."}
+        on_receive: {type: string, description: "The input the receiver feeds when the message arrives; the value is given to the step as the parameter named like the field (declare it in `params`)."}
   offers:
     type: object
     additionalProperties:

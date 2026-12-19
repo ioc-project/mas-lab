@@ -295,6 +295,24 @@ class Rule:
 
 
 @dataclass(frozen=True)
+class Carry:
+    """A value this machine sends to a machine of another agent, or takes from one, in the ``carried`` bag of a message.
+
+    ``name`` is the field (it travels as ``<machine>.<name>``). ``type`` is ``nat`` (a number, at most ``max``) or
+    ``symbol`` (one of ``values``). ``on_send`` is the input the sender feeds when the message leaves; the value is the
+    variable ``source`` after that step. ``on_receive`` is the input the receiver feeds when it arrives; the value is
+    given to the step as the parameter ``name`` (a ``symbol`` as its position in ``values``)."""
+
+    name: str
+    type: str = "nat"
+    max: int = 0
+    values: tuple[str, ...] = ()
+    on_send: str = ""
+    source: str = ""
+    on_receive: str = ""
+
+
+@dataclass(frozen=True)
 class Property:
     """A property of the whole machine, checked on its graph of states.
 
@@ -397,6 +415,7 @@ class Machine:
     # the answer. ``offers`` names the transitions this machine offers to be vetoed.
     vetoes: tuple[tuple[str, str, tuple[str, ...]], ...] = ()
     offers: tuple[tuple[str, str, tuple[str, ...]], ...] = ()  # (name, doc, answers a joiner may give)
+    carries: tuple[Carry, ...] = ()  # what this machine sends to, and takes from, a machine of another agent
     pools: tuple[
         tuple[str, str], ...
     ] = ()  # the links (a subset of ``links``) that draw on a counter this machine conserves
@@ -604,6 +623,7 @@ class Machine:
         out: list[str] = []
         out += self._wiring_problems()
         out += self._effect_problems()
+        out += self._carry_problems()
         known = self._scope.known() | {"True", "False"}
         for v in self.vars:
             if v.domain is not None and v.init not in v.domain:
@@ -629,6 +649,31 @@ class Machine:
         except (ValueError, KeyError, Refusal) as exc:
             return [f"{exc}: there must be exactly one rule for an input in every state it is fed in"]
         return out[:20]
+
+    def _carry_problems(self) -> list[str]:
+        """What is wrong with what the machine carries between agents: a field with no way to send or to take it, an
+        input or variable that is not there, a number with no maximum, a symbol with no values."""
+        out: list[str] = []
+        inputs = {i.name for i in self.inputs}
+        variables = {v.name for v in self.vars}
+        for c in self.carries:
+            where = f"carries {c.name}"
+            if c.type not in ("nat", "symbol"):
+                out.append(f"{where}: type must be nat or symbol, not {c.type!r}")
+            if c.type == "nat" and c.max < 1:
+                out.append(f"{where}: a nat says its max")
+            if c.type == "symbol" and not c.values:
+                out.append(f"{where}: a symbol says its values")
+            if not (c.on_send or c.on_receive):
+                out.append(f"{where}: it must be sent (on_send) or taken (on_receive)")
+            for role, inp in (("on_send", c.on_send), ("on_receive", c.on_receive)):
+                if inp and inp not in inputs:
+                    out.append(f"{where}: {role} names {inp!r}, which is not an input")
+            if c.on_send and (c.source or c.name) not in variables:
+                out.append(f"{where}: the value is read from {(c.source or c.name)!r}, which is not a variable")
+            if c.on_receive and c.name not in self.params:
+                out.append(f"{where}: the receiving step reads it as the parameter {c.name!r}; declare it in params")
+        return out
 
     def _effect_problems(self) -> list[str]:
         """What is wrong with the effects and hooks the file states: a ``do`` of an effect not declared, an internal
@@ -831,6 +876,7 @@ _TOP = {
     "brought_by",
     "effects",
     "offers",
+    "carries",
 }
 
 
@@ -923,6 +969,7 @@ def from_dict(data: Mapping[str, Any]) -> Machine:
         feedback=tuple(
             (str(link["from"]), str(link["to"])) for link in data.get("links") or () if link.get("feedback")
         ),
+        carries=tuple(_carry(k, v) for k, v in dict(data.get("carries") or {}).items()),
         offers=tuple(_offer(k, v) for k, v in dict(data.get("offers") or {}).items()),
         brought_by=_strs(data.get("brought_by")),
         effects=tuple(
@@ -938,6 +985,20 @@ def _conserved(body: Mapping[str, Any]) -> str:
     if not parts or not body.get("total"):
         raise ValueError("a conservation property says its parts: [..] and its total")
     return f"{' + '.join(parts)} == {body['total']}"
+
+
+def _carry(name: Any, body: Any) -> Carry:
+    body = dict(body or {})
+    kind = str(body.get("type", "nat"))
+    return Carry(
+        str(name),
+        kind,
+        int(body.get("max", 0)),
+        _strs(body.get("values")),
+        str(body.get("on_send", "")),
+        str(body.get("from", "")),
+        str(body.get("on_receive", "")),
+    )
 
 
 def _offer(name: Any, body: Any) -> tuple[str, str, tuple[str, ...]]:

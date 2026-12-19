@@ -307,7 +307,7 @@ Priority orders the layers of a stack. A layer can also declare, on its library 
 
 A link plugin class declares flags once (`CAPABILITIES`). A plugin that
 declares nothing is **unknown**. Unknown cannot claim `isolation`, `e2e`,
-`reliable`, or `persistent_groups`. The stack OR-merges flags: a decorator
+`reliable`, `persistent_groups`, or `carries`. The stack OR-merges flags: a decorator
 cannot turn a flag off. See [Communication headers](comm-headers.md) for
 the map that rides a send. Send intents are a separate declaration
 (`honoured_send_intents`): missing means `task` only, not every intent.
