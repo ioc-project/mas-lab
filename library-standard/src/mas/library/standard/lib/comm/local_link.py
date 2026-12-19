@@ -21,7 +21,7 @@ from mas.runtime.boundary.control.contract import ControlContract
 class LocalLinkBase:
     """Steer sessions, honoured intents, and declared capability flags."""
 
-    CAPABILITIES: ClassVar[dict[str, bool]] = capability_set(unicast=True)
+    CAPABILITIES: ClassVar[dict[str, bool]] = capability_set(unicast=True, carries=True)
     USES: ClassVar[frozenset[str]] = LINK_USES
     # The message goes to the peer inside this process: no socket, no remote peer to ask or to lose.
     IN_PROCESS: ClassVar[bool] = True

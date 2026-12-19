@@ -5,7 +5,7 @@ $id: mas-lab/schemas/plugins/comm-layer/v0.1
 title: CommLayerCapabilities
 description: >
   Capability flags a link plugin declares. A plugin that declares nothing is
-  unknown. Unknown cannot claim isolation, e2e, reliable, or persistent_groups.
+  unknown. Unknown cannot claim isolation, e2e, reliable, persistent_groups, or carries.
 type: object
 additionalProperties: false
 required:
@@ -17,6 +17,7 @@ required:
   - e2e
   - persistent_groups
   - isolation
+  - carries
 properties:
   unicast:
     type: boolean
@@ -39,6 +40,12 @@ properties:
   persistent_groups:
     type: boolean
     description: Group membership survives process restart.
+  carries:
+    type: boolean
+    description: >
+      The link keeps the `carried` state of an envelope (what a table sends to a table of the peer) whole and
+      trusts it. A link inside one process does; a wire link only when its hop is signed. A send with carried
+      state on a link that does not claim it is refused, never sent without it.
   isolation:
     type: boolean
     description: Namespaces or ACLs keep tenants from reaching each other.

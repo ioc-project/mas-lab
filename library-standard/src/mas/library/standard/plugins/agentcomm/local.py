@@ -110,6 +110,7 @@ class LocalAgentComm(LocalLinkBase, AgentCommContract):
         session: str,
         message_id: str,
         fields: Mapping[str, str],
+        carried: Mapping[str, str | int] | None = None,
     ) -> str:
         env, _ignored = message_envelope(
             sender=sender,
@@ -120,6 +121,7 @@ class LocalAgentComm(LocalLinkBase, AgentCommContract):
             headers=headers,
             fields=fields,
             message_id=message_id,
+            carried=carried,
         )
         host = self.inbox(str(target_agent_id))
         context_id = outgoing_context(context_id, sender, str(target_agent_id), kind)
@@ -158,4 +160,5 @@ class LocalAgentComm(LocalLinkBase, AgentCommContract):
             session=session,
             message_id=message_id,
             fields=fields,
+            carried=context.carried if context is not None else None,
         )

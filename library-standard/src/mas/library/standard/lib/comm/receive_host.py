@@ -70,6 +70,7 @@ from mas.runtime.boundary.receive_api import (
 )
 from mas.runtime.boundary.turn_end import ERROR, NO_SEND, TurnContext, TurnEnd, bound_turn_passed
 from mas.runtime.machines import spec as _machines
+from mas.runtime.machines.carry import Carrier, CarryRefused
 from mas.runtime.schema.transport import (
     INTERNAL,
     MESSAGE_COMPLETED,
@@ -424,6 +425,7 @@ class ReceiveHost(Stateful):
         self.plugin: ReceiveApi = plugin or OnDelegation()
         self.fallback_session = ""
         self._plugins: dict[str, ReceiveApi] = {}
+        self._carriers: dict[str, list[Carrier]] = {}  # recipient agent -> the tables that take carried state
         self._send = send
         self._forward = forward
         self._runs: dict[tuple[str, str], Callable[[str], Any]] = {}
@@ -518,6 +520,29 @@ class ReceiveHost(Stateful):
                 "received": self.counts.received,
             }
 
+    def bind_carrier(self, agent_id: str, carrier: Carrier) -> None:
+        """A table of ``agent_id`` that takes the state a message carries (``carries:`` with ``on_receive``)."""
+        self._carriers.setdefault(str(agent_id), []).append(carrier)
+
+    def _admit_carried(self, env: Envelope) -> None:
+        """The door for carried state: a message that carries some is taken only when a table of the recipient takes
+        every field of it, within its type. Nothing carried is ignored, and nothing changes when it is refused."""
+        if not env.carried:
+            return
+        carriers = self._carriers.get(env.recipient, [])
+        known = {f"{c.machine.name}.{k.name}" for c in carriers for k in c.machine.carries if k.on_receive}
+        for name in env.carried:
+            if name not in known:
+                raise AgentCommError(f"carried state refused: {name}: no table of {env.recipient} takes it")
+        for carrier in carriers:
+            mine = {n: v for n, v in env.carried.items() if n.startswith(f"{carrier.machine.name}.")}
+            if not mine:
+                continue
+            try:
+                carrier.admit(mine)
+            except CarryRefused as exc:
+                raise AgentCommError(f"carried state refused: {exc}") from exc
+
     def put(
         self,
         env: Envelope,
@@ -565,6 +590,7 @@ class ReceiveHost(Stateful):
         plugin = self.plugin_for(env.recipient)
         try:
             self._bounds(env, plugin)
+            self._admit_carried(env)
         except AgentCommError:
             self._refuse(env)
             raise
@@ -1672,7 +1698,7 @@ async def _as_coroutine(awaitable: Any) -> Any:
 
 
 def _wire(env: Envelope) -> dict[str, Any]:
-    return {
+    row = {
         "id": env.id,
         "session": env.session,
         "sender": env.sender,
@@ -1682,11 +1708,15 @@ def _wire(env: Envelope) -> dict[str, Any]:
         "fields": {str(key): str(value) for key, value in env.fields.items()},
         "headers": {str(key): str(value) for key, value in env.headers.items()},
     }
+    if env.carried:  # opt-in: an inbox that holds no carried state is written exactly as before
+        row["carried"] = dict(env.carried)
+    return row
 
 
 def _from_wire(row: dict[str, Any]) -> Envelope:
     fields = row.get("fields") or {}
     headers = row.get("headers") or {}
+    carried = row.get("carried") or {}
     return Envelope(
         id=str(row.get("id") or ""),
         session=str(row.get("session") or ""),
@@ -1696,6 +1726,7 @@ def _from_wire(row: dict[str, Any]) -> Envelope:
         body=str(row.get("body") or ""),
         fields=dict(fields) if isinstance(fields, dict) else {},
         headers=dict(headers) if isinstance(headers, dict) else {},
+        carried=dict(carried) if isinstance(carried, dict) else {},
     )
 
 

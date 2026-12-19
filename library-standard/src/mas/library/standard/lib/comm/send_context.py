@@ -50,6 +50,7 @@ def merge_send_context(
         metadata=context.metadata if context is not None else {},
         service=context.service if context is not None else "",
         session_hook=context.session_hook if context is not None else None,
+        carried=context.carried if context is not None else {},
     )
 
 

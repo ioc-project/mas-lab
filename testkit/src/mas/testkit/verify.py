@@ -511,6 +511,32 @@ def shipped_machine_problems(agent: dict) -> list[str]:
     return out
 
 
+def carried_problems(agents: dict[str, dict], specs: dict[str, dict], links: dict[str, Any]) -> list[str]:
+    """What is wrong with the state that travels between the agents of a team (the verify-time refusal).
+
+    For every enabled edge ``a -> b`` of the specs, each field a table of ``a`` sends must be taken by a table of ``b``,
+    and the link of ``a`` (``links[a]``, an ``agent_comm`` binding; the default is ``local``) must claim ``carries``.
+    A peer whose agent was not given cannot be checked: that is a problem too, not a skip."""
+    from mas.library.standard.lib.comm.capabilities import declared_capabilities
+    from mas.runtime.machines.carry import edge_problems
+
+    shipped = {a: [m for m, _who in shipped_machines(item)] for a, item in agents.items()}
+    bad: list[str] = []
+    for a in agents:
+        sends = [m for m in shipped[a] if any(c.on_send for c in m.carries)]
+        if not sends:
+            continue
+        caps = declared_capabilities(links.get(a) or "local")
+        for b, enabled in peers_of(specs[a]).items():
+            if not enabled:
+                continue
+            if b not in agents:
+                bad.append(f"edge {a} -> {b}: {a} sends carried state and the agent {b} was not given")
+                continue
+            bad += edge_problems(sends, shipped[b], caps, f"{a} -> {b}")
+    return bad
+
+
 def required(agent: dict, wanted: list[str]) -> list[dict]:
     """Each wanted guarantee (a property id, ``kind.id`` or a class) against this agent: what carries it and whether
     every carrier is guaranteed. Nothing carrying it is a failure too: a guarantee asked for and not given."""
@@ -542,6 +568,7 @@ def verify(
     complete: bool = False,
     require: list[str] | None = None,
     infra: Any = None,
+    links: dict[str, Any] | None = None,
 ) -> dict:
     """``agents`` maps an agent id to ``{"spec": {...}, "findings": [str]}`` (findings the caller already made on
     the spec, such as a need a design pattern's card states and the agent does not meet).
@@ -577,6 +604,9 @@ def verify(
             report["ok"] = False
         if complete and any(p["state"] != "guaranteed" for p in props):
             report["ok"] = False
+    report["carried"] = carried_problems(report["agents"], specs, links or {})
+    if report["carried"]:
+        report["ok"] = False
     return report
 
 
@@ -698,6 +728,7 @@ def render(
                 ]
                 lines.append(f"  re-run with {' and '.join(flags)}")
         violated_rows = []
+    lines += [f"carried state problem: {b}" for b in report.get("carried", [])]
     problem = any(p["state"] == "violated" for a in report["agents"].values() for p in a["plugins"])
     unknown = sum("properties" not in p for a in report["agents"].values() for p in a["plugins"])
     if not report["ok"]:

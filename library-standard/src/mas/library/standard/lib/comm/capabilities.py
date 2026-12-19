@@ -22,8 +22,9 @@ CAPABILITY_FLAGS = (
     "e2e",
     "persistent_groups",
     "isolation",
+    "carries",
 )
-SECURITY_FLAGS = frozenset({"isolation", "e2e", "reliable", "persistent_groups"})
+SECURITY_FLAGS = frozenset({"isolation", "e2e", "reliable", "persistent_groups", "carries"})
 
 
 def capability_set(**flags: bool) -> dict[str, bool]:
