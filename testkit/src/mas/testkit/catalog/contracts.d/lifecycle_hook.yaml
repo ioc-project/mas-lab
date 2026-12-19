@@ -16,3 +16,4 @@ spec:
         - {id: no_leak, class: security, tier: contract, severity: high, composes: true, invariants: [LH-05], statement: "A secret revealed through ctx.reveal is never written to the log the hook was handed, nor to an error text."}
         - {id: no_environment, class: security, tier: contract, severity: high, composes: true, invariants: [LH-07], statement: "A hook never reads the process environment."}
         - {id: blocking_declared, class: structure, tier: sanity, severity: low, composes: true, invariants: [LH-08], statement: "A hook that declares blocking says true or false: whether the caller waits for it."}
+        - {id: second_step, class: resilience, tier: contract, severity: medium, composes: true, invariants: [LH-09], statement: "commit and abort, when the hook has them, tolerate a call with no on before it and the same call twice, and keep a revealed secret out of the log and the error text."}

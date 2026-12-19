@@ -381,6 +381,8 @@ def execute_run_mas(
             inbox=True,
             held=materialized.stack_handles.held,  # the operator answers the other agents' holds here too
         )
+        if lifecycle is not None:
+            lifecycle.commit_opened()  # the run has started: its hooks are told
         exit_code = run_session_loop(
             controller,
             interactive=interactive or not auto_hitl,

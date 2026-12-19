@@ -150,6 +150,21 @@ plugins:
     attributes:
       role: transport
       call_kinds: [send, llm, tool]
+  - type: layer
+    name: remote-call
+    urn: mas.layer.remote-call
+    module: library_ioa.plugins.remote_call.layer
+    class: RemoteCallLayer
+    description: >
+      Call a method of a remote contract (one JSON request, one JSON answer) over the transport below: http(s) or a
+      same-process local remote.
+    shortcuts:
+      - remote-call
+    attributes:
+      per: destination
+      call_kinds: [remote_call]
+      priority: 0
+      protocol_layer: true
   - type: webserver
     name: uvicorn
     urn: mas.webserver.uvicorn
@@ -211,6 +226,14 @@ plugins:
     description: Lists each served agent in an agent directory on agent.opened and withdraws the record on agent.closed.
     shortcuts:
       - directory-register
+  - type: lifecycle_hook
+    name: remote-hook
+    urn: mas.lifecycle_hook.remote-hook
+    module: library_ioa.plugins.remote_call.hook
+    class: RemoteHook
+    description: Runs a lifecycle hook on another process or host over a remote call stack (prepare, commit, abort for a blocking row; notify otherwise).
+    shortcuts:
+      - remote-hook
   - type: identity_scheme
     name: did-key
     urn: mas.identity_scheme.did_key

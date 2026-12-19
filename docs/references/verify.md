@@ -151,7 +151,7 @@ properties a spec can be guaranteed (checked by an invariant) and gaps (named, w
 | `hitl_contract` | 11 (HC-01 to HC-11) | 9 | 0 | the question a tool asks a human and the answer that resumes the agent |
 | `hitl_responder` | 9 (HR-01 to HR-09) | 8 | 0 | the answer to a question the kernel asked a human |
 | `identity_scheme` | 57 (IS-01 to IS-57) | 10 | 0 | the identity an agent presents, verifies and delegates (wallet, verifier, evidence) |
-| `lifecycle_hook` | 8 (LH-01 to LH-08) | 7 | 0 | what mas-ctl calls when an exposure or a run opens or closes (a record, a route), built from a row o |
+| `lifecycle_hook` | 9 (LH-01 to LH-09) | 8 | 0 | what mas-ctl calls when an exposure or a run opens or closes (a record, a route), built from a row o |
 | `llm_provider` | 15 (LP-01 to LP-15) | 11 | 0 | the model a turn asks, an answer to a conversation in the shape the engine reads |
 | `machine_conformance` | 15 (MC-01 to MC-16) | 13 | 0 | the Mealy machines of MAS Lab (the scheduler phases, a parallel batch, the activation slot, the timer inbox, the host flow) |
 | `memory` | 16 (ME-01 to ME-16) | 13 | 0 | what an agent remembers between turns and sessions (episodic, semantic, procedural) |

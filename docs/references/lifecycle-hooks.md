@@ -173,6 +173,7 @@ where: {run.entry_agent: chair}                     # on run.* events: runs whos
 | `command` | `library-standard` | yes | all six | `argv` (required, a list), `cwd`, `env`, `token` + `token_var`, `timeout_s` |
 | `identity-service-badge` | `library-ioa` | yes | `agent.opened` | `prefix`, `python` (see its plugin card) |
 | `slim-channels` | `library-ioa` | yes | `agent.opened`, `agent.closed`, `run.started`, `run.ended` | `server`, `owner_key`, `audience` (required), `channel`, `participants`, `slimctl`, `config` (see [its plugin card](https://github.com/ioc-project/mas-lab/blob/main/library-ioa/src/library_ioa/plugins/slim/slim.md#groups-on-the-channel-manager-the-slim-channels-hook)) |
+| `remote-hook` | `library-ioa` | yes | all six | `url` (required), `headers`, `timeout` (section 9) |
 
 `log` writes one line per event. `command` runs a program with no shell; these placeholders in `argv` are replaced with
 the value of the event (empty on a `run.*` event, and for an agent attribute the agent does not have): `{event}`,
@@ -191,6 +192,7 @@ A library registers a class under `type: lifecycle_hook` (`types: [lifecycle_hoo
 | `blocking` | Optional, `True` or `False` (default `True`): whether the caller waits for it. A row can override it |
 | `check(run, params)` | Problems that make this MAS unfit for this hook, as text. No side effect, no network. A hook with nothing to check returns `[]` |
 | `on(event, ctx)` | Handle one event. Raise to fail |
+| `commit(event, ctx)`, `abort(event, ctx)` | Optional. The second step of a blocking hook on an opening event (section 9). A hook that has neither is not called for them |
 
 `ctx` is a `HookContext`:
 
@@ -203,6 +205,7 @@ A library registers a class under `type: lifecycle_hook` (`types: [lifecycle_hoo
 | `reveal(ref)` | Reads a `SecretRef`. The only way to see a secret |
 | `host_env` | The environment a child process of the hook may inherit (mas-ctl's child environment) |
 | `log` | A logger that masks revealed secrets |
+| `blocking` | Whether the caller waits for this hook: the row's choice, else the plugin's |
 
 A hook never reads the process environment.
 
@@ -224,3 +227,60 @@ the check.
 the plugin supports, `where` uses known attributes (and agent attributes only where an `agent.*` event is listened to),
 `params` fit `PARAMS_SCHEMA`, and a secret is a reference. The shape rules (id, `on_error`, `timeout_s`, the values of
 `events` and `where`) are checked by the infra schema, `docs/schemas/runtime/infra.schema.yaml`.
+
+## 9. Remote hooks
+
+`remote-hook` (`library-ioa`) runs a hook on another process or host. The hook contract does not change and does not
+know the transport: one call is one JSON request and one JSON answer, sent by the `remote-call` protocol layer over a
+transport that the scheme of `url` picks.
+
+```yaml
+- id: approve
+  plugin: remote-hook
+  params:
+    url: https://hooks.example/lifecycle   # or local://name
+    headers:
+      authorization: {secret: hook-token}  # a credential header is a secret reference, sent only to that origin
+    timeout: 10                            # seconds, default 30, at most 300
+  on_error: fail
+```
+
+| `url` | Transport | Notes |
+| --- | --- | --- |
+| `https://host/path` | One POST; the answer is the body | Plain `http://` only on `127.0.0.1`, `localhost` or `::1` |
+| `local://name` | A handler registered in the same process (`register_local(name, handler)`, `unregister_local(name)`) | No infra. For tests and for a remote in the same process. `local://echo` is built in and answers ok to everything |
+
+**Wire (version 1).** A request is `{"v":1, "id", "contract":"lifecycle_hook", "method", "params", "deadline"}`; an
+answer is `{"v":1, "id", "ok":true, "result"?}` or `{"v":1, "id", "ok":false, "error":{"code","message"}}`. `deadline` is
+in seconds since the epoch: after it the sender no longer waits and the remote end may drop what it holds. A document
+over 64 KiB, a repeated or unknown key, or a wrong type is refused. The request is sent once and never again; an answer
+for another id is ignored (at most 32 of them), and one answer settles the request. `params` carries `event`, `hook`
+(the row id), `run` (name, version, description, entry agent) and `agent` (the binding, `null` on a `run.*` event).
+
+**Methods.**
+
+| Method | Sent when | The remote answers |
+| --- | --- | --- |
+| `prepare` | A blocking row hears `agent.opened` or `run.started` | ok, or a refusal (`ok: false`) |
+| `commit` | Every blocking hook of that event has passed **and** the agent is really open: the listener accepts connections (`serve` included), or the run has started (`run-mas`) | ok |
+| `abort` | The open did not happen: a hook failed and the start is stopped (`on_error: fail`), the listener could not bind, or the run failed or ended before it started. Sent to each hook already asked (and to the one that failed) | ok |
+| `notify` | Every other case: a non-blocking row, a closing event, a failure event | nothing is read |
+
+`prepare`, `commit` and `abort` of one open carry the same `txn`. A remote must hold what it did for `prepare` no longer
+than `deadline`: if neither `commit` nor `abort` comes (the runner died), it drops the instance itself. A failing
+`commit` or `abort` is only logged.
+
+**Failure.** A refusal, no answer by `timeout`, or a transport error makes the call fail like any hook: the row's
+`on_error` says whether the start goes on or stops. The row's `timeout_s` also bounds every call: a blocking hook, a
+`notify` included, never holds the run past it (set `timeout` below `timeout_s`, so the hook reports the error). A
+non-blocking row sends in the background with the same bound and only logs.
+
+**Transports.** `slim://` is added with the SLIM substrate; the transport is chosen by scheme, so it needs no change in
+the hook or the layer.
+
+**Runner seam.** The runner calls `commit` or `abort` only on a blocking row, only for `agent.opened` and `run.started`
+and only for a hook that has the method. After the blocking hooks of the event have passed they are waiting; the entry
+point then calls `LifecycleSession.commit_opened(agent_id)` (no argument for the run): `serve` once the port accepts
+connections, the background listener of `chat`, `tui` and `run-mas` once it listens, `run-mas` once the run has started.
+A `agent.failed`, `run.failed` or closing event that comes first sends `abort` to the hooks still waiting, so a remote
+never sees `commit` followed by a failure.
