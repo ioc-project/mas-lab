@@ -75,6 +75,12 @@ definitions:
     type: object
     additionalProperties: false
     properties:
+      extends:
+        type: string
+        description: >
+          A model of the catalog (or an earlier entry of the same file) to start from. This entry states only
+          what differs: a fine-tune names its base and changes what training changed. Maps (`defaults`,
+          `settings`, `pricing`) merge key by key; every other field the entry states replaces the base's.
       aliases:
         type: array
         items:

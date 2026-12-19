@@ -208,3 +208,29 @@ def test_validate_warns_for_an_agent_model_the_catalog_does_not_know() -> None:
     }
     found = _warnings(agent, "agent")
     assert [path for path, _ in found] == ["spec.models[main].model"]
+
+
+def test_a_model_a_library_describes_is_known_to_validate_and_to_infra_resolution(tmp_path: Path, monkeypatch) -> None:
+    # Kills: a private library's fine-tune that mas-ctl validate calls unknown, or that a run cannot look up.
+    from mas import library_catalog
+
+    lib = tmp_path / "mylib"
+    (lib / "models").mkdir(parents=True)
+    (lib / "models" / "ft.yaml").write_text(
+        "apiVersion: mas/v1\nkind: LlmModelCatalog\nmetadata: {name: ft, version: '1'}\n"
+        "spec:\n  models:\n    acme/sre-ft:\n      extends: gemma4\n      context_window: 32768\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(library_catalog, "discover_library_roots", lambda *a: [lib])
+    monkeypatch.setattr(library_catalog, "_MODEL_FILES_LOADED", set())
+    agent = {
+        "apiVersion": "mas/v1",
+        "kind": "Agent",
+        "metadata": {"name": "a"},
+        "spec": {"description": "d", "models": [{"id": "main", "model": "acme/sre-ft"}]},
+    }
+    assert _warnings(agent, "agent") == []
+    assert default_model_catalog().get("acme/sre-ft").context_window == 32768
+    monkeypatch.setattr(library_catalog, "_MODEL_FILES_LOADED", set())
+    _infra(tmp_path)  # resolving an infra reads the libraries' models too
+    assert default_model_catalog().get("acme/sre-ft") is not None

@@ -324,7 +324,9 @@ def validate_data(
         ):  # the check the engine runs at startup and the session runs on a change
             result.issues.append(ValidationIssue("warning", msg, path="spec.models"))
         from mas.ctl.validate.model_settings import unknown_model_findings
+        from mas.library_catalog import load_library_model_catalogs
 
+        load_library_model_catalogs(base_dir)  # a model a library describes is known here
         for path, msg in unknown_model_findings(spec):
             result.issues.append(ValidationIssue("warning", msg, path=path))
 

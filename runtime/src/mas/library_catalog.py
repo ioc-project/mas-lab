@@ -699,3 +699,31 @@ def clear_catalog_discovery_cache() -> None:
     apps_in_library.cache_clear()
     _index_apps.cache_clear()
     index_datasets.cache_clear()
+
+
+_MODEL_FILES_LOADED: set[Path] = set()
+
+
+def load_library_model_catalogs(*anchors: Path | None) -> list[str]:
+    """Add the model descriptions the libraries ship: every ``models/*.yaml`` of a library root.
+
+    Each file is an ``LlmModelCatalog`` (the shape of the shipped catalog; ``extends`` describes a fine-tune from
+    its base). Libraries are applied from the lowest search priority to the highest, so a lab's own library
+    overrides an installed one. A file is read once per process. Returns the ids it added this call.
+    """
+    from mas.runtime.engine.llm_model_catalog import default_model_catalog
+
+    catalog = default_model_catalog()
+    added: list[str] = []
+    for root in reversed(discover_library_roots(*anchors)):
+        for path in sorted((root / "models").glob("*.yaml")):
+            key = path.resolve()
+            if key in _MODEL_FILES_LOADED:
+                continue
+            _MODEL_FILES_LOADED.add(key)
+            data = load_yaml_file(path)
+            if not isinstance(data, dict) or data.get("kind") != "LlmModelCatalog":
+                logger.warning("%s is not a kind: LlmModelCatalog document; its models are not added", path)
+                continue
+            added.extend(catalog.add_fragment(data, source=str(path)))
+    return added

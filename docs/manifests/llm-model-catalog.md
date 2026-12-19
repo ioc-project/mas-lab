@@ -46,6 +46,35 @@ changes is set on the infra: `models.generation` for every model of an endpoint,
 A gateway that reports what it serves (LiteLLM `model/info`) needs no row: see
 [infra.md: Served models](infra.md#served-models).
 
+## Describing your own models
+
+A model the shipped catalog does not know (one on your local cluster, one you fine-tuned or trained) is described
+in a file of a library: `models/<name>.yaml` at the root of any library (an installed one, one on the workspace
+`manifest_libraries` path, or a lab's own library). The file has the same shape as the catalog, and `mas-ctl validate`
+and a run read it, so no Python and no edit of the shipped catalog is needed.
+
+```yaml
+# my_lab/models/sre.yaml
+apiVersion: mas/v1
+kind: LlmModelCatalog
+metadata: {name: sre-models, version: "1"}
+spec:
+  models:
+    acme/gemma-4-sre-ft:          # its own name: an org/name id, never the provider or the cluster
+      extends: gemma4             # start from the base model's entry
+      aliases: [sre-ft]
+      context_window: 32768       # only what training or serving changed
+      defaults: {temperature: 0.2}
+```
+
+`extends` takes a catalog id or alias (or an earlier entry of the same file). The entry states only what differs:
+every field it gives replaces the base's, and `defaults`, `settings` and `pricing` merge key by key. An unknown base
+is an error that names the file. An entry with the id of a known model replaces it, which is logged.
+
+When several libraries describe models, the one found first in the library search order (lab, workspace, installed)
+wins. A file is read once per process. Serve the model with an infra row as usual
+([infra.md: Served models](infra.md#served-models)); the row's `model` is this id.
+
 Schema: [`llm-model-catalog.schema.yaml`](../schemas/runtime/llm-model-catalog.schema.yaml).
 Data: `runtime/src/mas/runtime/spec/llm-model-catalog.yaml` (`metadata.version`).
 Loader: `mas.runtime.engine.llm_model_catalog`.
