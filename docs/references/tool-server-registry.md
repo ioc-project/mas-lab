@@ -49,6 +49,25 @@ Canonical sample: [`library-samples/infra/mcp-localhost.yaml`](https://github.co
 
 Attach it with `--infra-ref` (or workspace `infra_refs`). For the tutorial agent under `docs/tutorials/01-building-an-agent/`, the relative ref is `../../../library-samples/infra/mcp-localhost.yaml`. The preferred demo needs no MCP provider overlay on the agent.
 
+## Choose what each agent takes from a shared server
+
+Agents share one server row, which offers its tools (`tools: "*"` discovers them). Each agent says in `spec.tools`
+which of them it uses:
+
+```yaml
+# reader                              # editor
+spec:                                 spec:
+  tools:                                tools:
+    - records_get                         - records_get
+    - records_search_*                    - records_search_*
+                                          - records_update
+```
+
+The reader gets `records_get` and every `records_search_*` tool; the editor also gets `records_update`. Schemas are the
+server's own. A call to a tool the agent did not list has no route and is refused before it reaches the server. A listed
+name that no tool server offers is an error. An agent that lists no `tools` takes none from the server, and `"*"`
+among its `tools` lists them all. The server row's own `tools` claim is still the upper bound for every agent.
+
 ## Field reference
 
 `id` and `protocol` are required. Other fields are optional. Omitted keys take the defaults below.

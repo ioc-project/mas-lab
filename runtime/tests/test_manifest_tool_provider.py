@@ -800,3 +800,34 @@ async def test_a_tool_with_model_visible_false_is_not_offered_but_still_callable
     assert provider.list_openai_tools() == []
     assert [t["name"] for t in provider.list_tools()] == ["calculator"]
     assert (await provider.acall_tool("calculator", {"expression": "2**16"}))["result"] == 65536
+
+
+def test_an_agent_takes_only_the_remote_tools_it_declares_by_name(tmp_path):
+    """One server, three agents: one lists `records_get`, one lists nothing (no tool), one lists `*` (all)."""
+    from mas.runtime.engine.manifest_tool_provider import build_manifest_tool_provider
+
+    class Remote:
+        kind = "remote"
+        origin = "external"
+        tools_claim = "*"
+        provider_name = "records"
+
+        def has_tools(self):
+            return True
+
+        def list_tools(self, *, ctx=None):
+            return [{"name": n, "parameters": {"type": "object"}} for n in ("records_get", "records_update")]
+
+        async def acall_tool(self, tool_name, arguments, **_kw):
+            return {"ok": tool_name}
+
+    def names(tools_spec):
+        provider = build_manifest_tool_provider(tools_spec, tmp_path, overlay_providers=[Remote()])
+        provider.initialize()
+        return [t["function"]["name"] for t in provider.list_openai_tools()]
+
+    assert names(["records_get"]) == ["records_get"]
+    assert names([]) == []  # the simplest agent lists no tool and takes none
+    assert names(["*"]) == ["records_get", "records_update"]
+    with pytest.raises(Exception, match="no local tool and no tool server"):
+        names(["records_gett"])

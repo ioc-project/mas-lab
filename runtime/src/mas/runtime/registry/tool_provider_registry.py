@@ -17,6 +17,7 @@ claim; local YAML is still listed to confirm those names exist.
 
 from __future__ import annotations
 
+import fnmatch
 import inspect
 import logging
 from collections.abc import Mapping
@@ -159,12 +160,22 @@ def _as_spec_list(value: Any, handler: Any = None) -> list[dict[str, Any]]:
     return specs
 
 
+def _is_declared(name: str, declared: tuple[str, ...]) -> bool:
+    """A declared entry is an exact tool name, or a pattern with ``*`` or ``?`` (``records_search_*``, ``*``)."""
+    return any(name == d or (any(c in d for c in "*?[") and fnmatch.fnmatchcase(name, d)) for d in declared)
+
+
 class ToolProviderRegistry:
     """Registry mapping tool names to the provider plugin that owns them."""
 
-    def __init__(self) -> None:
+    def __init__(self, declared: tuple[str, ...] | None = None, required: tuple[str, ...] = ()) -> None:
+        """``declared``: the names (or ``*`` patterns) an agent lists in ``spec.tools``. When given, a tool server
+        exposes only those of the tools it offers; ``None`` keeps everything it offers. ``required`` are declared
+        names no local tool answers: some tool server must offer each one."""
         self._providers: List[Any] = []
         self._routes: dict[str, Any] | None = None
+        self._declared = tuple(declared) if declared is not None else None
+        self._required = tuple(required)
 
     def register_provider(self, provider: ToolProvider) -> None:
         """Step 1: register a plugin. Does not query tools."""
@@ -233,7 +244,13 @@ class ToolProviderRegistry:
         local = self.local_provider()
         local_specs = local.list_tools(ctx=ctx) if local is not None else []
         local_names = [n for n in _tool_names(local_specs) if n]
-        self._routes = build_tool_routes(local_names, self._provider_claims(local_names, ctx=ctx))
+        routes = build_tool_routes(local_names, self._provider_claims(local_names, ctx=ctx))
+        absent = [n for n in self._required if n != "*" and not any(_is_declared(r, (n,)) for r in routes)]
+        if absent:
+            raise ExplicitToolUnavailableError(
+                f"spec.tools lists {absent}, which no local tool and no tool server offers"
+            )
+        self._routes = routes
 
     def _discover_advertised(self, provider: Any, name: str, *, ctx: Any = None) -> tuple[str, ...]:
         discover = getattr(provider, "discover_tools", None) or provider.list_tools
@@ -276,6 +293,11 @@ class ToolProviderRegistry:
                     str(n) for n in (claim if not isinstance(claim, str) else (claim,)) if n and n != "*"
                 )
                 self._verify_explicit(provider, name, advertised, ctx=ctx)
+            if self._declared is not None:
+                # The agent declared what it uses: the server may offer more, the agent gets only those. A call to any
+                # other name has no route, so it is refused before it reaches the transport.
+                advertised = tuple(n for n in advertised if _is_declared(n, self._declared))
+                claim = advertised
             external_claims.append(
                 ProviderClaim(
                     name=name,

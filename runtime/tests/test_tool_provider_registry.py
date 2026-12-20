@@ -790,3 +790,75 @@ def test_a_manifest_tool_provider_closes_the_providers_it_holds():
     provider = ManifestToolProvider(overlay_providers=[holder])
     provider.close()
     assert holder.closed == 1
+
+
+class _Remote:
+    """A remote tool server: it offers three tools and records every call that reaches it."""
+
+    kind = "remote"
+    origin = "external"
+    tools_claim = "*"
+
+    def __init__(self):
+        self.provider_name = "records"
+        self.calls: list[str] = []
+        self.listed = [
+            {"name": "records_get", "parameters": {"type": "object", "required": ["id"]}},
+            {"name": "records_search_text", "parameters": {"type": "object"}},
+            {"name": "records_update", "parameters": {"type": "object"}},
+        ]
+
+    def has_tools(self):
+        return True
+
+    def list_tools(self, *, ctx=None):
+        return list(self.listed)
+
+    async def acall_tool(self, tool_name, arguments, *, ctx=None, user="", **kwargs):
+        self.calls.append(tool_name)
+        return {"ok": tool_name}
+
+
+def _agent(declared, required=()):
+    remote = _Remote()
+    registry = ToolProviderRegistry(declared=declared, required=required)
+    registry.register_provider(remote)
+    return remote, registry
+
+
+def test_a_declared_name_or_pattern_is_all_a_server_exposes_to_that_agent():
+    remote, registry = _agent(("records_get", "records_search_*"))
+    assert [t["name"] for t in registry.list_tools()] == ["records_get", "records_search_text"]
+    assert registry.list_tools()[0]["parameters"] == remote.listed[0]["parameters"]
+
+
+def test_an_undeclared_tool_is_refused_before_it_reaches_the_server():
+    import asyncio
+
+    from mas.runtime.engine.tool_routing import UnclaimedToolError
+
+    remote, registry = _agent(("records_get",))
+    assert asyncio.run(registry.acall_tool("records_get", {})) == {"ok": "records_get"}
+    with pytest.raises(UnclaimedToolError):
+        asyncio.run(registry.acall_tool("records_update", {}))
+    assert remote.calls == ["records_get"]
+
+
+def test_no_declaration_or_a_star_keeps_every_tool_of_the_server():
+    assert len(_agent(None)[1].list_tools()) == 3
+    assert len(_agent(("*",))[1].list_tools()) == 3
+
+
+def test_the_server_wide_claim_stays_an_upper_bound_of_what_an_agent_declares():
+    remote, registry = _agent(("records_*",))
+    remote.tools_claim = ("records_get",)
+    assert [t["name"] for t in registry.list_tools()] == ["records_get"]
+
+
+@pytest.mark.parametrize("required", [("records_gett",), ("nothing_*",)])
+def test_a_declared_name_no_server_offers_is_an_error(required):
+    from mas.runtime.engine.tool_routing import ExplicitToolUnavailableError
+
+    _, registry = _agent(required, required=required)
+    with pytest.raises(ExplicitToolUnavailableError, match="no local tool and no tool server"):
+        registry.list_tools()

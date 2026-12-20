@@ -949,6 +949,13 @@ Declares a Python class, remote tool, or OpenAPI endpoint inline.
 
 A bare string that the active infra or local tool catalog resolves (`web-search`, `calculator`, `memory-search`).
 
+When a tool server is attached (a `ToolServerRegistry` row), a bare name that no local catalog knows is the name of a
+tool the server offers, and a name with `*` or `?` (`records_search_*`) is a pattern over the names it offers. The
+agent then gets only the tools it lists from that server, with the server's own schemas; a call to any other tool is
+refused before it reaches the server. A listed name no server offers is an error. An agent that lists no `tools`
+takes none from the server, and `"*"` lists them all next to local tools. See
+[Choose what each agent takes from a server](../references/tool-server-registry.md#choose-what-each-agent-takes-from-a-shared-server).
+
 [system-plugins.md](system-plugins.md) lists which plugins other fields imply and what each does.
 
 **Example:**

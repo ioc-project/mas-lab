@@ -275,3 +275,45 @@ def test_mcp_kind_binds_via_urn_registry() -> None:
 def test_invalidate_is_optional_on_duck_client() -> None:
     provider = MCPToolProvider(_Client())
     provider.invalidate()
+
+
+def test_two_agents_share_one_mcp_server_and_each_takes_the_tools_it_declares(monkeypatch, tmp_path):
+    """Reader declares two names, editor all three; schemas stay the server's; an undeclared call never reaches it."""
+    import asyncio
+
+    from library_ioa.plugins.mcp.contract import as_mas_tool_spec
+    from mas.runtime.engine.manifest_tool_provider import build_manifest_tool_provider
+    from mas.runtime.engine.tool_routing import UnclaimedToolError
+
+    schema = {"type": "object", "required": ["record"], "properties": {"record": {"type": "object"}}}
+    tools = [
+        {"name": "records_get", "description": "Read", "inputSchema": schema},
+        {"name": "records_search_text", "inputSchema": schema},
+        {"name": "records_update", "inputSchema": schema},
+    ]
+    clients: list[_Client] = []
+
+    def create(_):
+        clients.append(_Client(tools=tools))
+        return clients[-1]
+
+    monkeypatch.setattr(MCPClientFactory, "create_client", create)
+    servers = [{"id": "records", "protocol": "mcp", "command": "unused"}]
+
+    def agent(declared):
+        providers = providers_from_manifest({"spec": {}}, tool_servers=servers)
+        provider = build_manifest_tool_provider(declared, tmp_path, overlay_providers=providers)
+        provider.initialize()
+        return provider
+
+    reader = agent(["records_get", "records_search_*"])
+    editor = agent(["records_get", "records_search_*", "records_update"])
+    assert [t["name"] for t in reader.list_tools()] == ["records_get", "records_search_text"]
+    assert reader.list_tools()[0]["parameters"] == as_mas_tool_spec(tools[0])["parameters"]
+    assert [t["name"] for t in editor.list_tools()] == [t["name"] for t in tools]
+    with pytest.raises(Exception) as refused:
+        asyncio.run(reader.acall_tool("records_update", {}))
+    assert isinstance(refused.value, UnclaimedToolError) or "records_update" in str(refused.value)
+    assert not hasattr(clients[0], "call_kwargs")
+    asyncio.run(reader.acall_tool("records_get", {}))
+    assert hasattr(clients[0], "call_kwargs")
