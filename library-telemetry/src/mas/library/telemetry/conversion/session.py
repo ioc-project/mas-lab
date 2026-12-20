@@ -117,6 +117,7 @@ def create_otel_export(
     timestamp_offset_s: float = 0.0,
     session_uuid: str | None = None,
     agent_llm_models: dict[str, str] | None = None,
+    single_session: bool = False,
     runtime_logs: bool = False,
     session_for: Callable[[str], Any] | None = None,
 ) -> OtelExport:
@@ -255,6 +256,7 @@ def create_otel_export(
         timestamp_offset_s=timestamp_offset_s,
         session_uuid=session_uuid,
         agent_llm_models=agent_llm_models,
+        single_session=single_session,
         event_logger=(logger_provider.get_logger("ioa_observe.runtime_events") if logger_provider else None),
     )
     return OtelExport(

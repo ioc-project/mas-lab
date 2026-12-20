@@ -347,13 +347,13 @@ def test_burst_one_spaces_calls_evenly_whatever_the_callers() -> None:
     assert stamps[-1] - stamps[0] >= 15 / 30 * 0.9  # and the rate is the configured one, not slower or faster
 
 
-def test_without_burst_the_bucket_holds_a_minute_of_calls_and_lets_them_through_at_once() -> None:
+def test_without_burst_the_bucket_holds_a_minute_of_calls_and_lets_them_through_at_once(tmp_path: Path) -> None:
     policy = SchedulerPolicy.from_params({"max_in_flight": 0, "requests_per_minute": 1800})
-    stamps = _release_times(policy, threads=4, each=4)
-    gaps = [b - a for a, b in zip(stamps, stamps[1:], strict=False)]
-    # 16 calls in no time. Paced at 30/s every gap would be 1/30 s; a busy machine can stretch some gaps, so the
-    # typical gap is held below half the spacing, not the total time.
-    assert sorted(gaps)[len(gaps) // 2] < 0.5 / 30
+    _release_times(policy, threads=4, each=4)
+    # 16 calls, each taking one token of the 1800 the bucket holds: none had to wait for a refill. The state says it
+    # without a clock, so a busy machine cannot fail it (paced at burst 1, the bucket would be empty).
+    bucket = json.loads((tmp_path / "sched.json").read_text())["buckets"]["provider=p|model=m"]
+    assert bucket["tokens"] > 1700
 
 
 def test_what_pacing_cost_the_calls_is_counted_across_processes(tmp_path: Path) -> None:
