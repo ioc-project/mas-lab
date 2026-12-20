@@ -203,7 +203,9 @@ class MasOtelConverter:
         session_uuid: str | None = None,
         agent_llm_models: Dict[str, str] | None = None,
         event_logger: Any | None = None,
+        single_session: bool = False,
     ) -> None:
+        """``single_session``: all records belong to ``session_uuid`` whatever session they name (replay, new id)."""
         if not OTEL_AVAILABLE:
             raise OtelSdkUnavailableError()
         self.tracer = tracer
@@ -219,6 +221,20 @@ class MasOtelConverter:
         self._annotation_enabled = (
             self._converter_profile != "observe_sdk" if annotation_enabled is None else bool(annotation_enabled)
         )
+        # What a sibling converter is built from (one per further session seen in the stream, see ``_session_sibling``).
+        self._sibling_args: Dict[str, Any] = {
+            "app_name": app_name,
+            "export_layers": export_layers,
+            "converter_profile": converter_profile,
+            "annotation_enabled": annotation_enabled,
+            "realtime": realtime,
+            "extensions": extensions,
+            "timestamp_offset_s": timestamp_offset_s,
+            "agent_llm_models": agent_llm_models,
+            "event_logger": event_logger,
+        }
+        self._siblings: Dict[str, "MasOtelConverter"] = {}
+        self._single_session = bool(single_session)
         self._run_id: str = ""
         self._session_uuid: str = str(session_uuid or uuid.uuid4())
         self._session_uuid_pinned: bool = bool(session_uuid)
@@ -273,8 +289,35 @@ class MasOtelConverter:
     # Public API
     # ------------------------------------------------------------------
 
+    def _other_session(self, event: Dict[str, Any]) -> str:
+        """The session of *event* when it is not this converter's (and the stream has begun one), else ``""``."""
+        sid = str(event.get("session_id") or (event.get("context") or {}).get("session_id") or "").strip()
+        if self._single_session or not sid or sid in self._SENTINEL_RUN_IDS or not self._session_uuid_pinned:
+            return ""
+        return "" if sid == self._session_uuid else sid
+
+    def _session_sibling(self, session_id: str) -> "MasOtelConverter":
+        sibling = self._siblings.get(session_id)
+        if sibling is None:
+            logger.warning(
+                "several_sessions: the stream holds session %s next to session %s; each is converted on its own",
+                session_id,
+                self._session_uuid,
+            )
+            sibling = type(self)(self.tracer, session_uuid=session_id, **self._sibling_args)
+            self._siblings[session_id] = sibling
+        return sibling
+
     def process_event(self, event: Dict[str, Any]) -> None:
-        """Dispatch a single native event record to the appropriate handler."""
+        """Dispatch a single native event record to the appropriate handler.
+
+        A converter holds one session. A record of another session goes to the converter of that session, so two
+        sessions in one stream never share a call table: the ids of an execution repeat from one session to the next.
+        """
+        other = self._other_session(event)
+        if other:
+            self._session_sibling(other).process_event(event)
+            return
         event = self._scope_event_call_ids(event)
         event = self._inherit_agent_id(event)
         seconds = _epoch_seconds(event.get("timestamp"))
@@ -359,6 +402,8 @@ class MasOtelConverter:
         ``*.started`` signal. No end time or status is made up for it, nor for
         the session.
         """
+        for sibling in self._siblings.values():
+            sibling.finish(emit_graph=emit_graph)
         do_graph = (not self._realtime) if emit_graph is None else bool(emit_graph)
         if do_graph:
             self._emit_graph_bookend()
@@ -478,6 +523,7 @@ class MasOtelConverter:
 
     def reset_run(self) -> None:
         """Clear per-run span state before a new run."""
+        self._siblings.clear()
         self._open_spans.clear()
         self._closed_span_ctx.clear()
         self._call_id_agents.clear()

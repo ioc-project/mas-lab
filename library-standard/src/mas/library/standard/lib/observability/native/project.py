@@ -86,7 +86,7 @@ def project_records(
 
 
 def _apply_transition_ids(rec: dict, *, transition: TransitionEvent | None) -> dict:
-    """Propagate kernel call_id / parent_call_id when transform did not set them."""
+    """Propagate the kernel call ids and the request trace id when the transform did not set them."""
     out = dict(rec)
     if transition is None:
         return out
@@ -96,6 +96,9 @@ def _apply_transition_ids(rec: dict, *, transition: TransitionEvent | None) -> d
         out["parent_call_id"] = transition.parent_call_id
     if transition.upstream_correlation_id is not None:
         out.setdefault("upstream_correlation_id", transition.upstream_correlation_id)
+    if transition.trace_id:
+        # the request this step belongs to: the id that joins the records of every agent in it (docs/references/ids.md)
+        out.setdefault("trace_id", transition.trace_id)
     return out
 
 

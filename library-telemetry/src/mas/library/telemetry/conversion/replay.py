@@ -153,6 +153,7 @@ def replay_events_file(
         timestamp_offset_s=timestamp_offset_s,
         session_uuid=session_uuid,
         agent_llm_models=agent_llm_models,
+        single_session=bool(new_session_id),
     )
     # Seeded IDs make replay files stable; they must not leak into session.id
     # so live plugin export and replay stay semantically identical. Likewise
