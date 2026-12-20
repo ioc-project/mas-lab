@@ -226,3 +226,103 @@ def test_a_gateway_refusal_is_retried_and_a_refused_key_is_not() -> None:
     key = "LLM request failed: HTTP 403 (model 'm' at h): invalid key. Check the SecretRef on api_key"
     assert lab_run_error_is_retryable(gateway, status="error")
     assert not lab_run_error_is_retryable(key, status="error")
+
+
+@pytest.mark.asyncio
+async def test_gateway_403_in_output_is_marked_error_not_ok() -> None:
+    """A run with status=ok but gateway 403 in output should be marked error (fatal in-process, retried next round)."""
+    calls = {"n": 0}
+    msg = (
+        "Some agent said: LLM request failed: HTTP 403 (model 'm' at proxy): The call was gateway refused (a gateway)."
+    )
+
+    def gateway_403_flaky(_d: float = 0.0) -> dict:
+        calls["n"] += 1
+        if calls["n"] < 2:
+            return {"status": "ok", "content": msg, "session_id": "s1"}
+        return {"status": "ok", "content": "recovered", "session_id": "s1"}
+
+    out = await run_with_retrier(
+        resolve_executor("native"),
+        _retrier(max_attempts=3, backoff_s=0),
+        gateway_403_flaky,
+    )
+    # Gateway 403 is fatal for in-process retries (can't fix by retrying at same load).
+    # But it's marked as error so mas-lab benchmark runs retry will pick it up in the next round.
+    assert out.status == "error" and out.attempts == 1
+    assert "gateway refused" in out.error.lower()
+
+
+@pytest.mark.asyncio
+async def test_provider_auth_403_in_output_is_marked_error_not_retried() -> None:
+    """A run with status=ok but provider auth 403 in output should be marked error and NOT retried (fatal)."""
+    calls = {"n": 0}
+    msg = (
+        "Some agent said: LLM request failed: HTTP 403 (model 'm' at openai.com): "
+        "invalid key. Check the SecretRef on api_key"
+    )
+
+    def auth_403(_d: float = 0.0) -> dict:
+        calls["n"] += 1
+        return {"status": "ok", "content": msg, "session_id": "s1"}
+
+    out = await run_with_retrier(
+        resolve_executor("native"),
+        _retrier(max_attempts=3, backoff_s=0),
+        auth_403,
+    )
+    assert out.status == "error" and out.attempts == 1  # fatal error: no retries
+    assert calls["n"] == 1
+
+
+@pytest.mark.asyncio
+async def test_gateway_refused_in_output_marked_error_fatal() -> None:
+    """A run with 'the call was gateway refused' text in output (even if status=ok) should be marked error."""
+    calls = {"n": 0}
+
+    def gateway_refused_once(_d: float = 0.0) -> dict:
+        calls["n"] += 1
+        return {
+            "status": "ok",
+            "content": "Agent response: The call was gateway refused (a gateway in front of the endpoint answered)",
+            "session_id": "s1",
+        }
+
+    out = await run_with_retrier(
+        resolve_executor("native"),
+        _retrier(max_attempts=3, backoff_s=0),
+        gateway_refused_once,
+    )
+    # Gateway refused is fatal in-process (same load), but marked as error for next round retry.
+    assert out.status == "error" and out.attempts == 1
+    assert calls["n"] == 1
+
+
+def test_runner_outcome_detects_http_403_in_output() -> None:
+    """runner_outcome should detect HTTP 403 in output even without LLM request failed prefix."""
+    assert runner_outcome({"status": "ok", "content": "HTTP 403 Forbidden from endpoint"})[0] == "error"
+    assert runner_outcome({"status": "ok", "content": "HTTP 401 Unauthorized"})[0] == "error"
+    assert runner_outcome({"status": "ok", "content": "The call was gateway refused (a gateway)"})[0] == "error"
+
+
+def test_runner_outcome_distinguishes_error_from_ok() -> None:
+    """runner_outcome should mark errors correctly vs ok."""
+    assert runner_outcome({"status": "ok", "content": "Success"})[0] == "ok"
+    assert runner_outcome({"status": "error", "content": "Failed"})[0] == "error"
+    assert runner_outcome({"status": "ok", "content": "LLM request failed: something"})[0] == "error"
+
+
+def test_gateway_refused_error_text_is_retryable_in_lab() -> None:
+    """Lab retry layer recognizes gateway refused as retryable."""
+    from mas.lab.benchmark.execution.retry import lab_run_error_is_retryable
+
+    error = "LLM request failed: HTTP 403. The call was gateway refused (a gateway in front of the endpoint answered)"
+    assert lab_run_error_is_retryable(error, status="error") is True
+
+
+def test_provider_auth_403_error_text_is_fatal_in_lab() -> None:
+    """Lab retry layer keeps provider auth 403 as fatal."""
+    from mas.lab.benchmark.execution.retry import lab_run_error_is_retryable
+
+    error = "LLM request failed: HTTP 403. Check the SecretRef on api_key"
+    assert lab_run_error_is_retryable(error, status="error") is False

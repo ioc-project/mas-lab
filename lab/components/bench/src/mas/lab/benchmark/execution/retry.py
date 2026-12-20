@@ -46,6 +46,12 @@ def hidden_peer_failure(output: str) -> bool:
         rest = text[match.end() : match.end() + 400]
         if _CACHE_MISS not in rest:
             return True
+    # Also detect standalone 403/HTTP errors that might be caught and reported without "LLM request failed:" prefix.
+    # This catches cases where an agent catches a 403 error and reports it in its own text.
+    if is_gateway_refused_text(text):
+        return True
+    if re.search(r"\bHTTP\s+(?:403|401)\b", text, re.IGNORECASE):
+        return True
     return False
 
 

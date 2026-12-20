@@ -100,3 +100,28 @@ def test_a_failure_shows_the_status_only(echo: dict[str, Any], family: str, mode
     assert KEY not in _chain(failure) and KEY not in str(failure.code)
     if mode[0] == "status":
         assert f"HTTP {mode[1]}" in str(failure)
+
+
+def test_gateway_refusal_403_raises_for_retry() -> None:
+    """Gateway/proxy 403 (HTML body, no provider) should raise for retry."""
+    import httpx
+    from mas.library.standard.plugins.llm.http import _raise_if_retryable_status
+
+    request = httpx.Request("POST", "https://llm-proxy.prod/v1/chat/completions")
+    response = httpx.Response(403, text="<html><body>Rate limit exceeded</body></html>", request=request)
+    response.headers["server"] = "AWSELBv2"
+
+    with pytest.raises(httpx.HTTPStatusError):
+        _raise_if_retryable_status(response)
+
+
+def test_provider_auth_403_does_not_raise_for_retry() -> None:
+    """Provider's JSON 403 (bad key) should not raise; not retryable."""
+    import httpx
+    from mas.library.standard.plugins.llm.http import _raise_if_retryable_status
+
+    request = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+    response = httpx.Response(403, json={"error": {"message": "Invalid API key"}}, request=request)
+    response.headers["server"] = "openai"
+
+    assert _raise_if_retryable_status(response) is response
