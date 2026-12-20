@@ -17,6 +17,7 @@ claim; local YAML is still listed to confirm those names exist.
 
 from __future__ import annotations
 
+import fnmatch
 import inspect
 import logging
 from collections.abc import Mapping
@@ -159,12 +160,22 @@ def _as_spec_list(value: Any, handler: Any = None) -> list[dict[str, Any]]:
     return specs
 
 
+def _is_declared(name: str, declared: tuple[str, ...]) -> bool:
+    """A declared entry is an exact tool name, or a pattern with ``*`` or ``?`` (``records_search_*``, ``*``)."""
+    return any(name == d or (any(c in d for c in "*?[") and fnmatch.fnmatchcase(name, d)) for d in declared)
+
+
 class ToolProviderRegistry:
     """Registry mapping tool names to the provider plugin that owns them."""
 
-    def __init__(self) -> None:
+    def __init__(self, declared: tuple[str, ...] | None = None, required: tuple[str, ...] = ()) -> None:
+        """``declared``: the names (or ``*`` patterns) an agent lists in ``spec.tools``. When given, a tool server
+        exposes only those of the tools it offers; ``None`` keeps everything it offers. ``required`` are declared
+        names no local tool answers: some tool server must offer each one."""
         self._providers: List[Any] = []
         self._routes: dict[str, Any] | None = None
+        self._declared = tuple(declared) if declared is not None else None
+        self._required = tuple(required)
 
     def register_provider(self, provider: ToolProvider) -> None:
         """Step 1: register a plugin. Does not query tools."""
@@ -233,7 +244,13 @@ class ToolProviderRegistry:
         local = self.local_provider()
         local_specs = local.list_tools(ctx=ctx) if local is not None else []
         local_names = [n for n in _tool_names(local_specs) if n]
-        self._routes = build_tool_routes(local_names, self._provider_claims(local_names, ctx=ctx))
+        routes = build_tool_routes(local_names, self._provider_claims(local_names, ctx=ctx))
+        absent = [n for n in self._required if n != "*" and not any(_is_declared(r, (n,)) for r in routes)]
+        if absent:
+            raise ExplicitToolUnavailableError(
+                f"spec.tools lists {absent}, which no local tool and no tool server offers"
+            )
+        self._routes = routes
 
     def _discover_advertised(self, provider: Any, name: str, *, ctx: Any = None) -> tuple[str, ...]:
         discover = getattr(provider, "discover_tools", None) or provider.list_tools
@@ -269,16 +286,18 @@ class ToolProviderRegistry:
                 continue
             name = provider_name(provider)
             claim = getattr(provider, "tools_claim", "*")
-            if getattr(provider, "has_tool_selection", False):
-                advertised = self._discover_advertised(provider, name, ctx=ctx)
-                claim = advertised
-            elif is_star_claim(claim):
+            if is_star_claim(claim):
                 advertised = self._discover_advertised(provider, name, ctx=ctx)
             else:
                 advertised = tuple(
                     str(n) for n in (claim if not isinstance(claim, str) else (claim,)) if n and n != "*"
                 )
                 self._verify_explicit(provider, name, advertised, ctx=ctx)
+            if self._declared is not None:
+                # The agent declared what it uses: the server may offer more, the agent gets only those. A call to any
+                # other name has no route, so it is refused before it reaches the transport.
+                advertised = tuple(n for n in advertised if _is_declared(n, self._declared))
+                claim = advertised
             external_claims.append(
                 ProviderClaim(
                     name=name,
@@ -480,8 +499,6 @@ def providers_from_manifest(
     index (id → item) or a ToolServerRegistry manifest.
     """
     specs = iter_provider_specs(manifest_content)
-    if specs and "mcp_tools" in ((manifest_content or {}).get("spec") or {}):
-        raise ValueError("spec.mcp_tools cannot be combined with legacy providers; use ToolServerRegistry")
     if specs:
         providers: list[Any] = []
         for spec in specs:
@@ -500,37 +517,6 @@ def providers_from_manifest(
         server_items = list(tool_servers.values())
     else:
         server_items = list(tool_servers or [])
-
-    agent_spec = (manifest_content or {}).get("spec") or {}
-    if "mcp_tools" in agent_spec:
-        selections = agent_spec["mcp_tools"]
-        if not isinstance(selections, list):
-            raise ValueError("spec.mcp_tools must be a list")
-        indexed = index_tool_servers(server_items)
-        selected = [
-            item for item in server_items if isinstance(item, dict) and str(item.get("protocol") or "").lower() != "mcp"
-        ]
-        seen: set[str] = set()
-        for selection in selections:
-            if not isinstance(selection, dict):
-                raise ValueError("spec.mcp_tools entries must be objects")
-            name = str(selection.get("server_ref") or "")
-            server = indexed.get(name)
-            if server is None or str(server.get("protocol") or "").lower() != "mcp":
-                raise ValueError(f"Unknown MCP server reference: {name!r}")
-            if not usage_connects(server.get("usage")):
-                raise ValueError(f"MCP server {name!r} is not configured for connections")
-            if name in seen:
-                raise ValueError(f"Duplicate MCP server selection: {name!r}")
-            seen.add(name)
-            include = selection.get("include")
-            if not isinstance(include, dict) or set(include) - {"names", "prefixes"}:
-                raise ValueError(f"MCP server {name!r} requires an include selection")
-            for key, values in include.items():
-                if not isinstance(values, list) or any(not isinstance(value, str) or not value for value in values):
-                    raise ValueError(f"MCP include.{key} must contain nonempty strings")
-            selected.append({**server, "tool_selection": include})
-        server_items = selected
 
     from mas.runtime.registry import get_registry
 

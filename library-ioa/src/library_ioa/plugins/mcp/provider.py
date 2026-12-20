@@ -9,7 +9,6 @@ from typing import Any, Dict, List
 
 from mas.library.standard.lib.comm.text import safe_text
 from mas.runtime.boundary.agentcomm.protocol import LayerRefusal
-from mas.runtime.engine.tool_routing import UnclaimedToolError
 from mas.runtime.registry.provider_protocol import ToolProvider
 from mas.runtime.spec.endpoint_usage import usage_connects
 
@@ -141,23 +140,17 @@ class MCPToolProvider(ToolProvider):
         tools_claim: str | list[str] | tuple[str, ...] | None = "*",
         timeout: float | None = None,
         inner: Any = None,
-        tool_selection: dict[str, list[str]] | None = None,
     ) -> None:
         self._client = client_wrapper
         self.inner = inner
         self.provider_name = provider_name
         self.timeout = timeout
-        self._selection = tool_selection
         if tools_claim is None or tools_claim == "*":
             self.tools_claim: str | tuple[str, ...] = "*"
         elif isinstance(tools_claim, str):
             self.tools_claim = (tools_claim,)
         else:
             self.tools_claim = tuple(str(n) for n in tools_claim)
-
-    @property
-    def has_tool_selection(self) -> bool:
-        return self._selection is not None
 
     @classmethod
     def protocol_layers(cls, spec: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -201,7 +194,6 @@ class MCPToolProvider(ToolProvider):
             provider_name=binding.name,
             tools_claim=binding.tools,
             timeout=binding.timeout,
-            tool_selection=spec.get("tool_selection"),
         )
 
     @classmethod
@@ -263,34 +255,13 @@ class MCPToolProvider(ToolProvider):
         """MCP ``tools/list`` advertisement. Called at runtime init for ``*`` claims."""
         try:
             tools = self._run(self._list_coro(ctx))
-            specs = [as_mas_tool_spec(item) for item in (tools or []) if isinstance(item, dict)]
-            if self._selection is None:
-                return specs
-            if self.tools_claim != "*":
-                specs = [spec for spec in specs if spec["name"] in self.tools_claim]
-            available = {spec["name"] for spec in specs}
-            names = set(self._selection.get("names", []))
-            prefixes = self._selection.get("prefixes", [])
-            missing = names - available
-            unmatched = [prefix for prefix in prefixes if not any(name.startswith(prefix) for name in available)]
-            if missing or unmatched:
-                raise ValueError(
-                    f"MCP selection for {self.provider_name!r} did not resolve: "
-                    f"names={sorted(missing)}, prefixes={unmatched}"
-                )
-            return [
-                spec
-                for spec in specs
-                if spec["name"] in names or any(spec["name"].startswith(prefix) for prefix in prefixes)
-            ]
+            return [as_mas_tool_spec(item) for item in (tools or []) if isinstance(item, dict)]
         except Exception as exc:
             logger.error("Failed to list tools from MCP client: %s", mcp_error_text(exc))
             raise
 
     def list_tools(self, *, ctx: Any = None) -> List[Dict[str, Any]]:
         """Advertise claimed names. Explicit lists skip ``tools/list``."""
-        if self._selection is not None:
-            return self.discover_tools(ctx=ctx)
         if self.tools_claim != "*":
             return [{"name": n, "parameters": {"type": "object", "properties": {}}} for n in self.tools_claim]
         return self.discover_tools(ctx=ctx)
@@ -313,8 +284,6 @@ class MCPToolProvider(ToolProvider):
         options = dict(kwargs)
         if self.timeout is not None:
             options.setdefault("timeout_seconds", self.timeout)
-        if self._selection is not None and tool_name not in {spec["name"] for spec in self.discover_tools(ctx=ctx)}:
-            raise UnclaimedToolError(f"Tool {tool_name!r} is outside the MCP selection for {self.provider_name!r}")
         try:
             call = self._client.call_tool(tool_name, arguments, **options)
             arun = getattr(self._client, "arun", None)

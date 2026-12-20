@@ -52,17 +52,3 @@ def test_granted_system_plugins_enable_llm_tool_catalog():
     manifest = {"spec": {"system_plugins": ["inform_user"]}}
     kernel = kernel_config_from_manifest(manifest)
     assert engine_use_tool_loop(manifest, kernel) is True
-
-
-def test_mcp_selection_enables_llm_tool_catalog():
-    manifest = {"spec": {"mcp_tools": [{"server_ref": "records", "include": {"prefixes": ["read_"]}}]}}
-    assert engine_use_tool_loop(manifest, kernel_config_from_manifest(manifest)) is True
-    assert (
-        engine_use_tool_loop(manifest, kernel_config_from_manifest(manifest, pattern_plugin_id="plan_execute@v1"))
-        is False
-    )
-
-
-def test_empty_mcp_selection_does_not_enable_llm_tool_catalog():
-    manifest = {"spec": {"mcp_tools": []}}
-    assert engine_use_tool_loop(manifest, kernel_config_from_manifest(manifest)) is False

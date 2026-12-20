@@ -43,8 +43,14 @@ class ManifestToolProvider:
 
     seals_own_ctx = True  # the registry seals per provider; each tool gets the same ctx anywhere
 
-    def __init__(self, overlay_providers: Optional[list[ToolProvider]] = None) -> None:
-        self._registry = ToolProviderRegistry()
+    def __init__(
+        self,
+        overlay_providers: Optional[list[ToolProvider]] = None,
+        *,
+        declared: tuple[str, ...] | None = None,
+        required: tuple[str, ...] = (),
+    ) -> None:
+        self._registry = ToolProviderRegistry(declared=declared, required=required)
         providers = [_default_local_provider()] if overlay_providers is None else list(overlay_providers)
         for provider in providers:
             self._registry.register_provider(provider)
@@ -181,10 +187,12 @@ def build_manifest_tool_provider(
         local = _default_local_provider()
         overlay.append(local)
     load = getattr(local, "load_spec_tools", None)
+    has_remote = any(provider_origin(p) == "external" for p in overlay)
     if callable(load):
         load(
             tools_spec,
             manifest_dir,
+            remote_names_ok=has_remote,
             app_root=app_root,
             system_plugins=system_plugins,
             spec=spec,
@@ -194,7 +202,19 @@ def build_manifest_tool_provider(
             user_io_contract=user_io_contract,
             **containment_kw,
         )
-    return ManifestToolProvider(overlay_providers=overlay)
+    from mas.runtime.engine.tools import tool_entry_name
+
+    declared = tuple(
+        name
+        for item in tools_spec
+        if not (isinstance(item, dict) and item.get("kind") == "system")
+        and (name := tool_entry_name(item, base_dir=manifest_dir))
+    )
+    return ManifestToolProvider(
+        overlay_providers=overlay,
+        declared=declared,
+        required=tuple(getattr(local, "deferred_tool_names", ()) or ()),
+    )
 
 
 def attach_manifest_tools(

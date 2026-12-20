@@ -49,6 +49,25 @@ Canonical sample: [`library-samples/infra/mcp-localhost.yaml`](https://github.co
 
 Attach it with `--infra-ref` (or workspace `infra_refs`). For the tutorial agent under `docs/tutorials/01-building-an-agent/`, the relative ref is `../../../library-samples/infra/mcp-localhost.yaml`. The preferred demo needs no MCP provider overlay on the agent.
 
+## Choose what each agent takes from a shared server
+
+Agents share one server row, which offers its tools (`tools: "*"` discovers them). Each agent says in `spec.tools`
+which of them it uses:
+
+```yaml
+# reader                              # editor
+spec:                                 spec:
+  tools:                                tools:
+    - records_get                         - records_get
+    - records_search_*                    - records_search_*
+                                          - records_update
+```
+
+The reader gets `records_get` and every `records_search_*` tool; the editor also gets `records_update`. Schemas are the
+server's own. A call to a tool the agent did not list has no route and is refused before it reaches the server. A listed
+name that no tool server offers is an error. An agent that lists no `tools` takes none from the server, and `"*"`
+among its `tools` lists them all. The server row's own `tools` claim is still the upper bound for every agent.
+
 ## Field reference
 
 `id` and `protocol` are required. Other fields are optional. Omitted keys take the defaults below.
@@ -132,18 +151,3 @@ The registry requires `id` and `protocol`. URL and other connection fields depen
 - [tool-contract.md](tool-contract.md): `call_tool`.
 - [Tutorial 4: MCP tools](../tutorials/04-mcp-tools/README.md)
 - Schema: [`infra.schema.yaml`](../schemas/runtime/infra.schema.yaml)
-
-## Per-agent MCP selections
-
-An agent may select a subset of tools from shared MCP server definitions:
-
-```yaml
-spec:
-  mcp_tools:
-    - server_ref: records
-      include:
-        names: [records_get]
-        prefixes: [records_search_]
-```
-
-Names and prefixes form a union within the server's existing tool claim. Connection settings remain in the infra `ToolServerRegistry`. Discovery supplies the complete schemas for selected tools, and the same selection rejects excluded calls before transport. Unknown servers and unresolved names or prefixes are errors. Use `mcp_tools: []` for no MCP tools. Omitting the field preserves existing behavior. Non-MCP providers are unaffected.

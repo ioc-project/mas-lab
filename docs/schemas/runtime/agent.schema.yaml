@@ -62,29 +62,6 @@ properties:
     required: [description]
     additionalProperties: false
     properties:
-      mcp_tools:
-        type: array
-        description: Positive MCP tool selections from shared infra servers. Omit for existing behavior, or use an empty list for no MCP tools.
-        x-merge:
-          strategy: replace
-        items:
-          type: object
-          additionalProperties: false
-          required: [server_ref, include]
-          properties:
-            server_ref: {type: string, minLength: 1}
-            include:
-              type: object
-              additionalProperties: false
-              properties:
-                names:
-                  type: array
-                  items: {type: string, minLength: 1}
-                  uniqueItems: true
-                prefixes:
-                  type: array
-                  items: {type: string, minLength: 1}
-                  uniqueItems: true
       context:
         type: object
         description: >
@@ -902,7 +879,9 @@ properties:
             - type: string
               description: >
                 Semantic tool name resolved by the active infra/local tool catalog.
-                E.g. web-search, calculator, memory-search.
+                E.g. web-search, calculator, memory-search. With a tool server attached, a name no local
+                catalog knows (or a pattern with * or ?, e.g. records_search_*) names tools the server offers:
+                the agent gets only those. Listing no tools takes none from the server; "*" takes them all.
 
             # ── Form A: ref —————————————————————————————————————————————
             - type: object

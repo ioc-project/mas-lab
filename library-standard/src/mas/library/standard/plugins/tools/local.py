@@ -395,9 +395,14 @@ def load_local_tool_provider(
     hitl_contract: HITLContract | None = None,
     user_io_contract: UserIOContract | None = None,
     provider: LocalToolProvider | None = None,
+    remote_names_ok: bool = False,
     **containment_kw: Any,
 ) -> LocalToolProvider:
     """Load ``spec.tools`` Python implementations into the local plugin.
+
+    With ``remote_names_ok`` (a tool server is attached), a bare name no local catalog knows, and a pattern such as
+    ``records_search_*``, are declarations of tools a server offers: they are kept in ``deferred_tool_names`` for
+    the registry to check, not loaded here.
 
     Enabled system plugins = ``spec.system_plugins`` + host-requested
     ``system_plugins`` + implicit skill plugins (``activate_skill`` when
@@ -457,9 +462,13 @@ def load_local_tool_provider(
         tools_dir=tools_dir,
         **containment_kw,
     )
+    deferred: list[str] = []
     for index, raw in enumerate(tools_spec):
         if isinstance(raw, dict) and raw.get("kind") == "system":
             continue  # the deprecated spelling of a system plugin grant; load_system_plugins read it
+        if remote_names_ok and isinstance(raw, str) and not _is_local_tool_name(raw, tools_dir):
+            deferred.append(raw)
+            continue
         tool_def, mdir, manifest_contract = _normalize_tool_entry(
             raw,
             manifest_dir,
@@ -480,6 +489,7 @@ def load_local_tool_provider(
             containment_roots=roots,
         )
         local._add_instance(instance, manifest_contract)
+    local.deferred_tool_names = tuple(deferred)
     system_names = local.system_plugins.tool_names() if local.system_plugins is not None else frozenset()
     if system_names:
         names = {str(spec.get("name") or "") for spec in local._application_specs()}
@@ -487,6 +497,15 @@ def load_local_tool_provider(
         if overlap:
             raise ManifestToolLoadError(f"application tools collide with system plugin tools {sorted(overlap)}")
     return local
+
+
+def _is_local_tool_name(name: str, tools_dir: Path | None) -> bool:
+    """Whether a bare name is a tool of a local catalog (a pattern never is)."""
+    from mas.library_catalog import find_tool_manifest
+
+    if any(c in name for c in "*?["):
+        return False
+    return (_find_tool_manifest_in_dir(name, tools_dir) or find_tool_manifest(name)) is not None
 
 
 def _normalize_tool_entry(
