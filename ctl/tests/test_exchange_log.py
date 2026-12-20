@@ -419,4 +419,17 @@ def test_an_anthropic_usage_after_the_provider_normalizes_it_splits_right():
         "completion_tokens": 3,
     }
     out = format_exchange("a", _llm_response(usage), fmt=TraceFormatOptions(summary_only=True))
-    assert "prompt=75 (cached=60 uncached=15) completion=3" in out
+    assert "prompt=75 (cached=60 uncached=15 written=5) completion=3" in out
+
+
+def test_cache_write_tokens_show_only_when_reported_and_stay_inside_uncached():
+    def line(usage):
+        return format_exchange("a", _llm_response(usage), fmt=TraceFormatOptions(summary_only=True))
+
+    assert "written" not in line({"prompt_tokens": 100})
+    assert "written" not in line({"prompt_tokens": 100, "cache_write_tokens": 0})
+    assert "(cached=0 uncached=100 written=40)" in line({"prompt_tokens": 100, "cache_creation_input_tokens": 40})
+    assert "(cached=90 uncached=10 written=10)" in line(
+        {"prompt_tokens": 100, "cached_tokens": 90, "cache_write_tokens": 50}
+    )  # never more than uncached
+    assert "(cached=0 uncached=100)" in line({"prompt_tokens": 100, "cache_write_tokens": "x"})
