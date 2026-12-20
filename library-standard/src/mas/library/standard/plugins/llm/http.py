@@ -11,15 +11,23 @@ from __future__ import annotations
 import inspect
 from typing import Any
 
-from mas.runtime.reliability.classify import is_retryable_status
+from mas.runtime.reliability.classify import is_gateway_refusal, is_retryable_status
 
 
 def _raise_if_retryable_status(resp: Any) -> Any:
     import httpx
 
-    if is_retryable_status(getattr(resp, "status_code", 0)):
+    status = getattr(resp, "status_code", 0)
+    if is_retryable_status(status):
         raise httpx.HTTPStatusError(
-            f"LLM HTTP {resp.status_code}",
+            f"LLM HTTP {status}",
+            request=resp.request,
+            response=resp,
+        )
+    # Also raise for transient gateway/rate-limit 403s (not provider auth 403s).
+    if status == 403 and is_gateway_refusal(resp):
+        raise httpx.HTTPStatusError(
+            f"LLM HTTP {status}",
             request=resp.request,
             response=resp,
         )
