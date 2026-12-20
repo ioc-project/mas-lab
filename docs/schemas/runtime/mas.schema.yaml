@@ -401,7 +401,7 @@ properties:
               params:
                 type: object
                 description: >
-                  Parameters of the shape (members, hub, directed, order, links). The shape's plugin refuses an
+                  Parameters of the shape (members, hub, group, directed, order, links). The shape's plugin refuses an
                   unknown key. An agent or group name is a string; a list names several.
                 default: {}
                 properties:
@@ -412,6 +412,7 @@ properties:
                         minItems: 1
                         items: {type: string}
                   hub: *topology_names
+                  group: *topology_names
                   order: *topology_names
                   directed: {type: boolean}
                   links:
