@@ -416,3 +416,69 @@ The model does not choose a send's `context_id`: the session's own ids are used.
 receiver sees the bridge as sender and the second hop's message id; the original sender, id and intent are not
 carried. `test_bridges_re_send_as_the_bridge_and_lose_the_original_sender` records this.
 
+## Every message is an exchange
+
+A protocol does more than run the agent. It answers from its own state (read, list or cancel a task) and sends on its
+own (a push). **Every message that crosses a protocol layer, in either direction, passes through the layers above it**,
+as an exchange: a request envelope and the reply the chain returns. A layer acts on the request (before it calls the
+handler), on the reply (after), on both or on neither: the default `Layer.serve` passes both through. One mechanism
+serves a layer that verifies callers (it acts on the request) and one that judges what leaves (it acts on the reply).
+
+```mermaid
+sequenceDiagram
+  participant W as wire
+  participant P as protocol layer (a2a)
+  participant I as identity layer
+  participant L as another layer
+  participant T as terminal (agent, task store, or wire)
+  W->>P: request
+  P->>I: Envelope (operation, direction in, ids)
+  I->>L: verified request (owner)
+  L->>T: request
+  T-->>L: reply
+  L-->>I: reply, or a refusal
+  I-->>P: reply
+  P-->>W: reply, or the protocol's error
+```
+
+The protocol layer writes these `meta` keys on the envelope, so a layer reads the same names whatever the protocol
+(`mas.library.standard.lib.stack.exchange`):
+
+| Key | Meaning |
+| --- | --- |
+| `operation` | `task` (the agent's turn), `get`, `list`, `cancel`, `manage` (the protocol's own configuration), `notify` |
+| `direction` | `in` (a caller asked) or `out` (this side sends on its own, such as a push) |
+| `context_id`, `task_id`, `message_id` | The ids the protocol parsed from the request, never what a layer wrote |
+| `owner`, `sender` | The caller a layer below or the transport verified: the recipient of the reply |
+| `destination` | Where an `out` message goes |
+| `stream` | True when the reply is a stream, which has no single payload to judge |
+
+For an `out` exchange there is no reply: what leaves is the envelope's own payload. The reply is whatever the terminal
+returns; a protocol with a typed answer a layer can read (the bytes an HTTP response will carry) returns a `Reply`,
+and a layer that changes its payload changes what the caller receives. The identity layer passes an `out` exchange
+through: a push has no caller to verify.
+
+What the A2A server sends through the layers:
+
+| A2A | Operation | Notes |
+| --- | --- | --- |
+| `SendMessage`, `message:send` | `task` | On HTTP and on SLIM |
+| `GetTask`, `ListTasks`, `CancelTask` | `get`, `list`, `cancel` | On HTTP, gRPC and SLIM |
+| Push configuration, the extended card | `manage` | On HTTP, gRPC and SLIM |
+| Push notification | `notify`, `out` | Through the layers before it is posted |
+| `SendStreamingMessage`, `SubscribeToTask` | `task`, `get` with `stream` | The reply is not a `Reply` |
+
+Every door is the same rule:
+
+- **HTTP**: the server puts the chain in front of every route but the public agent card.
+- **gRPC**: each call goes through the chain with the metadata of the call as headers. A refusal is the call's error
+  (`PERMISSION_DENIED` for a release refusal, `UNAUTHENTICATED` for a challenge).
+- **SLIM** (`a2a-rpc`): each RPC goes through the layers above. When a layer above verifies callers, the RPCs that carry
+  no message (reads, cancel, subscribe, push configuration, the extended card) are refused instead: no evidence
+  travelled with them, so nothing can say who asks.
+- **A listen row**: a row of `protocol: a2a` may name layers built from their own params (`release`) in its `pipeline`;
+  the exposure builds them, starts them and stops them with the listener. A layer that needs a wallet or a scope
+  (`identity`) is refused on a row: the program that builds the exposure passes it the chain
+  (`A2AExposure(inbound=stack.serve)`).
+- **The card**: a layer that judges one answer (`REFUSES_STREAMING`) makes the card of a row say `streaming: false`.
+

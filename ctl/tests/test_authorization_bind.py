@@ -203,3 +203,25 @@ def test_a_session_with_no_authorization_loads_no_authorization_library() -> Non
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_a_release_layer_on_a_listen_row_names_the_policy_that_decides_who_may_receive() -> None:
+    """A listen row is bound like a chain: ``authorize: <id>`` becomes the table, whatever the provider is."""
+    row = {
+        "protocol": "a2a",
+        "usage": "listen",
+        "url": "http://127.0.0.1:9100",
+        "pipeline": [{"layer": "release", "params": {"authorize": "team", "policy": {"plugin": "deny-pattern"}}}],
+    }
+    resolved = ResolvedInfra(applications={"desk": row}, authorizations=dict(ROWS))
+    assert uses_authorization(resolved)
+    assert policy_uses(resolved) == {}  # named by id: not yet inlined
+    bound = inline_authorizations(resolved)
+    assert bound is not None
+    named = bound.applications["desk"]["pipeline"][0]["params"]["authorize"]
+    assert named["policy"] == "team" and named["policies"]["team"]["provider"] == "static"
+    assert bound.applications["desk"]["pipeline"][0]["params"]["policy"] == {"plugin": "deny-pattern"}
+    with pytest.raises(AuthorizationBindError, match="no Authorization row declares"):
+        inline_authorizations(
+            ResolvedInfra(applications={"desk": {**row, "pipeline": [step("nope")]}}, authorizations=dict(ROWS))
+        )

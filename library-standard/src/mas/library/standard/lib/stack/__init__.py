@@ -6,7 +6,13 @@ from mas.library.standard.lib.stack.call import AuthorizableTransport, CallLayer
 from mas.library.standard.lib.stack.carrier import NO_CARRIER, Carrier
 from mas.library.standard.lib.stack.core import Stack
 from mas.library.standard.lib.stack.envelope import Envelope
-from mas.library.standard.lib.stack.errors import PeerChallenge, StackError, StackSendError, Unauthenticated
+from mas.library.standard.lib.stack.errors import (
+    PeerChallenge,
+    ReleaseRefused,
+    StackError,
+    StackSendError,
+    Unauthenticated,
+)
 from mas.library.standard.lib.stack.handle import StackHandle
 from mas.library.standard.lib.stack.layer import Handler, Layer, admission_of
 from mas.library.standard.lib.stack.owner import caller_owner, conversation_id
@@ -21,6 +27,7 @@ __all__ = [
     "AuthorizableTransport",
     "CallLayer",
     "PeerChallenge",
+    "ReleaseRefused",
     "Unauthenticated",
     "SESSION_HOOK_META",
     "SESSION_TOKEN",

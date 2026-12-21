@@ -12,6 +12,7 @@ from typing import Any
 
 from mas.library.standard.lib.comm.send_context import align_send
 from mas.library.standard.lib.stack.envelope import Envelope
+from mas.library.standard.lib.stack.exchange import DIRECTION, IN, OPERATION, TASK
 from mas.library.standard.lib.stack.layer import Handler
 from mas.library.standard.lib.stack.session import SESSION_HOOK_META
 from mas.runtime.aio import acall
@@ -68,6 +69,8 @@ def inbound_envelope(
         payload=task,
         headers=dict(headers or {}),
         meta={
+            OPERATION: TASK,
+            DIRECTION: IN,
             "sender": sender,
             "intent": intent,
             "correlation_id": correlation_id,

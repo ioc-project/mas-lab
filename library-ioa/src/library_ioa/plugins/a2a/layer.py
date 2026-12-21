@@ -16,14 +16,14 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import Awaitable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, ClassVar
 
 from a2a.helpers import new_text_message
 from a2a.server.agent_execution import RequestContext
 from a2a.server.context import ServerCallContext
 from a2a.types.a2a_pb2 import AgentCard, Role, SendMessageRequest, StreamResponse
-from google.protobuf.json_format import MessageToDict
+from google.protobuf.json_format import MessageToDict, MessageToJson, Parse
 from mas.library.standard.lib.comm.headers import HOP_HEADERS, bound_headers, validate_headers
 from mas.library.standard.lib.comm.names import parse_name
 from mas.library.standard.lib.comm.payload import normalize_send_intent
@@ -35,10 +35,12 @@ from mas.library.standard.lib.stack import (
     Handler,
     Layer,
     PeerChallenge,
+    ReleaseRefused,
     StackError,
     Unauthenticated,
 )
 from mas.library.standard.lib.stack.agent_comm import inbound_envelope
+from mas.library.standard.lib.stack.exchange import CANCEL, DIRECTION, GET, IN, LIST, MANAGE, OPERATION, Reply
 from mas.library.standard.lib.stack.legacy import LinkLayer
 from mas.runtime.aio import acall
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError, bound_inbound
@@ -270,7 +272,14 @@ class A2ALayer(Layer):
             card = self._served_card(link, url)
             self._request_handler = build_request_handler(card, MasLabAgentExecutor(self._turn))
             server = sb.Server.new_with_connection(app, name, conn_id)
-            handler = _gated_handler(SRPCHandler, card, self._request_handler, self._refused, gated=self.verified_above)
+            handler = _gated_handler(
+                SRPCHandler,
+                card,
+                self._request_handler,
+                self._refused,
+                gated=self.verified_above,
+                chain=None if self.headers_in_metadata_above else self.above_chain,
+            )
             add_A2AServiceServicer_to_server(handler, server)
             self._server = server
             serving = asyncio.get_running_loop().create_task(server.serve_async())
@@ -674,16 +683,35 @@ _OTHER_RPCS = (
 )
 
 
-def _gated_handler(base: Any, card: AgentCard, request_handler: Any, refused: _Refusals, *, gated: bool = False) -> Any:
+_RPC_OPERATIONS = {
+    "CancelTask": CANCEL,
+    "SubscribeToTask": GET,
+    "GetTask": GET,
+    "ListTasks": LIST,
+}
+
+
+def _gated_handler(
+    base: Any,
+    card: AgentCard,
+    request_handler: Any,
+    refused: _Refusals,
+    *,
+    gated: bool = False,
+    chain: Callable[[Handler], Handler] | None = None,
+) -> Any:
     """The slimrpc servicer, answering an unauthenticated caller with the RPC's UNAUTHENTICATED error.
 
     The layers above decide inside the turn (the executor); a refusal the turn raised is found here by the
     message id, so the handler of the agent never ran and the caller learns only that it is unauthenticated,
     plus the challenge, which is meant for it.
 
-    With ``gated`` (a layer above verifies callers) every other RPC is refused too: task reads, cancel, subscribe, the
-    push-notification config calls and the extended card carry no message, so no evidence has travelled with them
-    and nothing here can say who is asking. Without ``gated`` they are the SDK's, as before.
+    With ``chain`` (the layers above, none of which verifies callers) every other RPC is an exchange through it: the
+    layers see the read, cancel or subscribe as they see a send, and a layer that judges what leaves judges its reply.
+
+    With ``gated`` and no ``chain`` (a layer above verifies callers) every other RPC is refused too: task reads,
+    cancel, subscribe, the push-notification config calls and the extended card carry no message, so no evidence has
+    travelled with them and nothing here can say who is asking. Without ``gated`` they are the SDK's, as before.
     """
     import slim_bindings as sb
 
@@ -727,7 +755,65 @@ def _gated_handler(base: Any, card: AgentCard, request_handler: Any, refused: _R
             if found is not None:
                 raise unauthenticated(found)
 
-    if gated:
+    def exchanged(name: str) -> Any:
+        stream = name in _STREAMING_RPCS
+
+        def envelope_of(request: Any) -> Envelope:
+            return Envelope(
+                payload="",
+                headers={},
+                meta={
+                    OPERATION: _RPC_OPERATIONS.get(name, MANAGE),
+                    DIRECTION: IN,
+                    "stream": stream,
+                    "carrier": A2A_CARRIER,
+                    "context_id": "",
+                    "message_id": "",
+                    "task_id": str(getattr(request, "id", "") or ""),
+                    "metadata": {},
+                },
+            )
+
+        def refusal(error: BaseException) -> Exception:
+            if isinstance(error, PeerChallenge):
+                return unauthenticated(error)
+            return sb.RpcError.Rpc(code=sb.RpcCode.PERMISSION_DENIED, message=f"refused:{error.code}", details=None)  # type: ignore[attr-defined]
+
+        if stream:
+
+            async def one_stream(self: Any, request: Any, context: Any) -> Any:
+                async def proceed(_: Envelope) -> Any:
+                    return getattr(base, name)(self, request, context)
+
+                try:
+                    answer = await chain(proceed)(envelope_of(request))  # type: ignore[misc]
+                except (PeerChallenge, ReleaseRefused) as error:
+                    raise refusal(error) from None
+                async for item in answer:
+                    yield item
+
+            return one_stream
+
+        async def one(self: Any, request: Any, context: Any) -> Any:
+            async def proceed(_: Envelope) -> Any:
+                result = await getattr(base, name)(self, request, context)
+                return Reply(MessageToJson(result).encode("utf-8"), {"result": result})
+
+            try:
+                answer = await chain(proceed)(envelope_of(request))  # type: ignore[misc]
+            except (PeerChallenge, ReleaseRefused) as error:
+                raise refusal(error) from None
+            kept = answer.meta["result"]
+            if answer.payload == MessageToJson(kept).encode("utf-8"):
+                return kept
+            return Parse(answer.payload, type(kept)())  # a layer changed the answer: that is what leaves
+
+        return one
+
+    if gated and chain is not None:
+        for name in _OTHER_RPCS:
+            setattr(Gated, name, exchanged(name))
+    elif gated:
         for name in _OTHER_RPCS:
 
             async def refuse(self: Any, request: Any, context: Any) -> Any:

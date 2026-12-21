@@ -184,3 +184,10 @@ def test_build_record_leaves_taxonomy_to_the_caller():
 
 class TestDirectoryRegisterConformance(LifecycleHookConformance):
     plugin_class = DirectoryRegisterHook
+
+    @pytest.fixture(autouse=True)
+    def _registry_loaded_first(self):
+        """The first lookup loads the plugin registry, which reads the home folder: do it before the kit watches."""
+        from mas.ctl.directory import directory_class
+
+        directory_class("agntcy-dir")

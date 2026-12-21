@@ -226,6 +226,7 @@ practical examples.
 | `OpenAILLMProvider`        | `mas.library.standard.plugins.llm.openai`             | `library-standard` |
 | `OpenResponsesLLMProvider` | `mas.library.standard.plugins.llm.openresponses`      | `library-standard` |
 | `OpenRouterLLMProvider`    | `mas.library.standard.plugins.llm.compatible`         | `library-standard` |
+| `ReleaseLayer`             | `mas.library.standard.plugins.release.layer`          | `library-standard` |
 | `RemoteCallLayer`          | `library_ioa.plugins.remote_call.layer`               | `library-ioa`      |
 | `ReplayLayer`              | `mas.library.standard.plugins.stack.impair`           | `library-standard` |
 | `RetryLayer`               | `mas.library.standard.plugins.layers.retry`           | `library-standard` |
@@ -303,6 +304,12 @@ practical examples.
 | Class                 | Full module path                                      | Library            |
 | --------------------- | ----------------------------------------------------- | ------------------ |
 | `CopyDirRelatedState` | `mas.library.standard.plugins.related_state.copy_dir` | `library-standard` |
+
+### Release_Policy
+
+| Class         | Full module path                                    | Library            |
+| ------------- | --------------------------------------------------- | ------------------ |
+| `DenyPattern` | `mas.library.standard.plugins.release.deny_pattern` | `library-standard` |
 
 ### Sandbox_Policy
 
@@ -526,6 +533,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `DefaultCall`                           | turn_end             | `library-standard`  |
 | `DelayLayer`                            | layer                | `library-standard`  |
 | `DelegateTo`                            | send_api             | `library-standard`  |
+| `DenyPattern`                           | release_policy       | `library-standard`  |
 | `DeterministicAdversarialDebatePlugin`  | design_pattern       | `library-standard`  |
 | `DeterministicLinearPlugin`             | design_pattern       | `library-standard`  |
 | `DeterministicOrchestratedRoundsPlugin` | design_pattern       | `library-standard`  |
@@ -621,6 +629,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `ReactPlugin`                           | design_pattern       | `library-standard`  |
 | `RegistryHitlContract`                  | hitl_contract        | `library-standard`  |
 | `RegistryUserIOContract`                | user_io_contract     | `library-standard`  |
+| `ReleaseLayer`                          | layer                | `library-standard`  |
 | `RemoteCallLayer`                       | layer                | `library-ioa`       |
 | `RemoteHook`                            | lifecycle_hook       | `library-ioa`       |
 | `ReplayLayer`                           | layer                | `library-standard`  |

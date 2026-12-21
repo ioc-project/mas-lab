@@ -107,12 +107,20 @@ class Layer(ChainMember):
     the reply. A transport keeps the handler it is given and calls it for every
     request it receives. A layer that overrides ``serve`` ``wraps_inbound``.
 
+    ``serve`` is one mechanism for both directions. The handler it wraps takes the request and returns the reply, so
+    a layer acts on the request before it calls the handler and on the reply after, either part or neither (see
+    :mod:`mas.library.standard.lib.stack.exchange`). A protocol layer passes every exchange it takes part in through
+    the layers above it, not only the agent's turn: a read of its own state, and a message it originates (a push),
+    reach them with ``meta["operation"]`` and ``meta["direction"]`` set.
+
     ``honoured_send_intents`` is ``None`` for a layer that does not limit the intents
     of a send; a layer that does returns the set it honours.
     """
 
     needs_lower: ClassVar[bool] = True
     CAPABILITIES: ClassVar[dict[str, bool]] = capability_set()
+    #: True for a layer that judges one answer, so a stream (which has none) must not be served below it.
+    REFUSES_STREAMING: ClassVar[bool] = False
 
     def __init__(self, **_params: Any) -> None:
         self._lower: Layer | None = None
@@ -139,6 +147,15 @@ class Layer(ChainMember):
         """True when a layer above wraps what this one receives (it overrides ``serve``), so it may read more of the
         request than the text."""
         return any(layer.wraps_inbound for layer in self._above)
+
+    def above_chain(self, terminal: Handler) -> Handler:
+        """The layers above this one, around ``terminal``: what ``Stack.serve`` builds, for a step that is not the
+        agent's turn. A protocol layer that answers a read of its own state runs it as ``terminal``, so the same
+        layers see that exchange as they see a turn."""
+        chain = terminal
+        for layer in reversed(self._above):
+            chain = layer.serve(chain)
+        return chain
 
     @property
     def wire_headers_below(self) -> bool:

@@ -37,7 +37,7 @@ def uses_authorization(resolved: ResolvedInfra | None) -> bool:
         return step
 
     if resolved is not None:
-        walk_steps(resolved, visit, definitions=True)
+        walk_steps(resolved, visit, definitions=True, applications=True)
     return any(found)
 
 
@@ -51,7 +51,7 @@ def policy_uses(resolved: ResolvedInfra) -> dict[str, list[dict[str, str]]]:
             found.setdefault(str(named["policy"]), []).append({"agent": agent or "(every agent)", "where": where})
         return step
 
-    walk_steps(resolved, visit)
+    walk_steps(resolved, visit, applications=True)
     return found
 
 
@@ -127,7 +127,7 @@ def inline_authorizations(resolved: ResolvedInfra | None) -> ResolvedInfra | Non
             },
         }
 
-    return walk_steps(resolved, fill, definitions=True)
+    return walk_steps(resolved, fill, definitions=True, applications=True)
 
 
 def policy_problems(table: dict[str, dict[str, Any]]) -> list[str]:

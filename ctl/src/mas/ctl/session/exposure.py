@@ -518,16 +518,23 @@ def _served_card(exposure: Any, manifest: dict[str, Any]) -> dict[str, Any] | No
 def _refuse_unenforced_pipeline(endpoint: dict[str, Any]) -> None:
     """A listen row that names a protocol layer (an identity verifier) the host cannot put in front of its handler.
 
-    The A2A and MCP hosts take their inbound chain from the program that builds them; this host builds the endpoint
-    only, so a verifier named here would never run and the listener would serve unverified. Refused, not skipped.
+    The A2A exposure builds the layers its row names itself and puts them above its server, when each is built from
+    its own params (``release``). A verifier needs the wallet of the session, which only the program that builds the
+    host has, and the MCP host takes its inbound chain from that program too: a verifier named here would never run
+    and the listener would serve unverified. Refused, not skipped.
     """
     steps = [step for step in endpoint.get("pipeline") or [] if isinstance(step, dict)]
     if not steps:
         return
-    from mas.runtime.layers.compose import layer_id, layer_role
+    from mas.runtime.layers.compose import layer_id, layer_is_self_contained, layer_role
 
+    hosted = str(endpoint.get("protocol") or "").strip() == "a2a"
     carried = [
-        layer_id(step) for step in steps if layer_role(step) == "protocol" and layer_id(step) not in {"a2a", "mcp"}
+        layer_id(step)
+        for step in steps
+        if layer_role(step) == "protocol"
+        and layer_id(step) not in {"a2a", "mcp"}
+        and not (hosted and layer_is_self_contained(step))
     ]
     if carried:
         raise ValueError(
