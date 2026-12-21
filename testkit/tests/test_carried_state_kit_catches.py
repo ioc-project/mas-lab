@@ -83,7 +83,7 @@ def mutant(*skip: str, **attrs: Any) -> type:
 
 def test_the_reference_halves_pass_every_invariant() -> None:
     assert verdicts() == {inv: "ok" for inv in INVARIANTS}
-    assert sorted(INVARIANTS) == [f"CS-{n}" for n in range(1, 9)]
+    assert sorted(INVARIANTS) == [f"CS-{n}" for n in range(1, 10)]
 
 
 def test_a_loose_receiver_with_nothing_switched_off_still_passes() -> None:
@@ -131,3 +131,20 @@ def test_a_receiver_that_logs_the_value_fails_value_free() -> None:
             return admitted
 
     assert verdicts(Subject(Chatty))["CS-8"] in ("fail", "error")
+
+
+def test_a_receiver_that_leaves_no_row_for_the_chain_fails_chain_followed() -> None:
+    class Silent(Receiver):
+        def admit(self, sender, packet):
+            admitted = super().admit(sender, packet)
+            self.provenance.clear()
+            return admitted
+
+    class Forgetful(Receiver):
+        def admit(self, sender, packet):
+            admitted = super().admit(sender, packet)
+            self.provenance[:] = [{k: v for k, v in row.items() if k != "parent_span_id"} for row in self.provenance]
+            return admitted
+
+    assert verdicts(Subject(Silent))["CS-9"] in ("fail", "error")
+    assert verdicts(Subject(Forgetful))["CS-9"] in ("fail", "error")

@@ -3,6 +3,7 @@
 spec:
   kinds:
     execute_sandbox:
+      references: [mas.testkit.reference.sandbox:Sandbox]
       category: execute_sandbox
       resource: the host's directory and environment while a tool body runs after governance said ALLOW
       contract: mas.runtime.boundary.sandbox:ExecuteSandbox

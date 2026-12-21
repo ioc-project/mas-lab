@@ -321,39 +321,64 @@ def test_unknown_override_is_refused() -> None:
         install_overrides({"rpmm": 1})
 
 
-def _release_times(policy: SchedulerPolicy, threads: int, each: int) -> list[float]:
+class _Clock:
+    """A clock the scheduler reads instead of the machine's: ``sleep`` moves it, nothing else does."""
+
+    def __init__(self) -> None:
+        self.now = 1_000_000.0
+
+    def time(self) -> float:
+        return self.now
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
+    from mas.library.standard.lib import llm_scheduler
+
+    fake = _Clock()
+    monkeypatch.setattr(llm_scheduler, "time", fake)
+    return fake
+
+
+def _release_times(policy: SchedulerPolicy, clock: _Clock, calls: int) -> list[float]:
     stamps: list[float] = []
-    guard = threading.Lock()
+    for _ in range(calls):
+        with llm_slot(model="m", provider="p", policy=policy):
+            stamps.append(clock.now)
+    return stamps
+
+
+def test_burst_one_spaces_calls_evenly(clock: _Clock) -> None:
+    policy = SchedulerPolicy.from_params({"max_in_flight": 0, "requests_per_minute": 1800, "burst": 1})  # 30/s
+    stamps = _release_times(policy, clock, 16)
+    gaps = [b - a for a, b in zip(stamps, stamps[1:], strict=False)]
+    assert gaps == pytest.approx([1 / 30] * 15, abs=0.006)  # one token every 1/30 s: the sleep is capped at 5 ms steps
+
+
+def test_without_burst_the_bucket_holds_a_minute_of_calls_and_lets_them_through_at_once(clock: _Clock) -> None:
+    policy = SchedulerPolicy.from_params({"max_in_flight": 0, "requests_per_minute": 1800})
+    assert _release_times(policy, clock, 16) == [clock.now] * 16  # the clock never moved: no call waited
+
+
+def test_the_callers_do_not_change_what_the_bucket_hands_out(clock: _Clock) -> None:
+    policy = SchedulerPolicy.from_params({"max_in_flight": 0, "requests_per_minute": 1800})
+    granted: list[int] = []
 
     def worker() -> None:
-        for _ in range(each):
+        for _ in range(4):
             with llm_slot(model="m", provider="p", policy=policy):
-                with guard:
-                    stamps.append(time.monotonic())
+                granted.append(1)
 
-    pool = [threading.Thread(target=worker) for _ in range(threads)]
+    pool = [threading.Thread(target=worker) for _ in range(4)]
     [t.start() for t in pool]
     [t.join() for t in pool]
-    return sorted(stamps)
-
-
-def test_burst_one_spaces_calls_evenly_whatever_the_callers() -> None:
-    policy = SchedulerPolicy.from_params({"max_in_flight": 0, "requests_per_minute": 1800, "burst": 1})  # 30/s
-    stamps = _release_times(policy, threads=4, each=4)
-    gaps = [b - a for a, b in zip(stamps, stamps[1:], strict=False)]
-    # a burst would put calls about 0 s apart. A thread can be stamped late by a busy machine, which shrinks the gap
-    # before it and stretches the next, so the typical gap is held to the spacing, not the smallest one.
-    assert sorted(gaps)[len(gaps) // 2] >= 0.5 / 30
-    assert stamps[-1] - stamps[0] >= 15 / 30 * 0.9  # and the rate is the configured one, not slower or faster
-
-
-def test_without_burst_the_bucket_holds_a_minute_of_calls_and_lets_them_through_at_once(tmp_path: Path) -> None:
-    policy = SchedulerPolicy.from_params({"max_in_flight": 0, "requests_per_minute": 1800})
-    _release_times(policy, threads=4, each=4)
-    # 16 calls, each taking one token of the 1800 the bucket holds: none had to wait for a refill. The state says it
-    # without a clock, so a busy machine cannot fail it (paced at burst 1, the bucket would be empty).
-    bucket = json.loads((tmp_path / "sched.json").read_text())["buckets"]["provider=p|model=m"]
-    assert bucket["tokens"] > 1700
+    assert len(granted) == 16 and clock.now == 1_000_000.0
 
 
 def test_what_pacing_cost_the_calls_is_counted_across_processes(tmp_path: Path) -> None:

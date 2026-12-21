@@ -82,6 +82,8 @@ class CompiledManifest:
     agent_dirs: dict[str, Path] = field(default_factory=dict)
     # per agent: the run-time settings the file does not carry, under the spec that owns each (compile_settings)
     settings: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
+    # the merged RuntimeEngine settings (``engine:``) of the infra the compile resolved; ``verify`` reads its own here
+    runtime_engine: dict[str, Any] = field(default_factory=dict)
     # the rows a Flavour's bind.identity / bind.authorize (by name) expands to, in words (infra.by_name)
     identity_lines: list[str] = field(default_factory=list)
     document: dict[str, Any] | None = None
@@ -371,6 +373,7 @@ def compile_manifest(
             agent=_sanitize_doc(agent),
             agent_dirs={aid: manifest.parent},
             settings=settings,
+            runtime_engine=dict(getattr(infra, "runtime_engine", None) or {}),
             harness_lines=_harness_lines([aid], infra, flavour_spec),
         )
 
@@ -431,6 +434,7 @@ def compile_manifest(
         agent_relpaths=relpaths,
         agent_dirs=agent_dirs,
         settings=settings,
+        runtime_engine=dict(getattr(infra, "runtime_engine", None) or {}),
         identity_lines=identity_lines,
         advice=chain_advice(infra),
         harness_lines=_harness_lines(

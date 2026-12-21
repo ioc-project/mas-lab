@@ -36,6 +36,10 @@ def boundary_dict_from_transition(event: TransitionEvent) -> dict:
         out["call_id"] = event.call_id
     if event.parent_call_id is not None:
         out["parent_call_id"] = event.parent_call_id
+    if event.trace_id:
+        out["trace_id"] = event.trace_id
+        if event.parent_span_id:
+            out["parent_span_id"] = event.parent_span_id  # the message that caused this step (its span)
     return out
 
 

@@ -494,15 +494,23 @@ def stub_mcp(claim: Any = "*") -> Any:
 
 def subject_for(cls: type, plugin_name: str, params: dict) -> ToolProviderSubject:
     """The subject of a registered provider: the local one over a stub tool, the MCP one over a stub client."""
-    makers: dict[str, Callable[[], Any]] = {"local": stub_local, "mcp": stub_mcp}
+    makers: dict[str, Callable[[], Any]] = {
+        "local": stub_local,
+        "mcp": stub_mcp,
+        "ClaimedMcp": lambda: stub_mcp(("echo",)),  # the reference provider that claims its tools by name
+    }
 
     def make() -> Any:
         if plugin_name not in makers:
             raise AssertionError(f"{plugin_name} is not built by the kit: it has no stub tool or server")
         return makers[plugin_name]()
 
-    hang = {"local": stub_local_hang, "mcp": lambda: (stub_mcp(), "stall", {})}.get(plugin_name)
-    held = {"mcp": lambda p: int(p._client.open)}.get(plugin_name)
+    hang = {
+        "local": stub_local_hang,
+        "mcp": lambda: (stub_mcp(), "stall", {}),
+        "ClaimedMcp": lambda: (stub_mcp(("echo", "stall")), "stall", {}),
+    }.get(plugin_name)
+    held = {"mcp": lambda p: int(p._client.open), "ClaimedMcp": lambda p: int(p._client.open)}.get(plugin_name)
     return ToolProviderSubject(make, plugin_name, STUB_CALLS, hang, held)
 
 

@@ -18,14 +18,13 @@ NAMES = ("timer_inbox", "host_flow", "activation", "dp_scheduler")
 # an answer begins a turn like any other, and nothing but the end of that turn frees it (kernel-invariants#46). The
 # operator's steer on an idle kernel is fed like the rest: the coupling routes it to ``host_flow.msg``
 # (kernel-invariants#7).
-NOT_FED: set[tuple[str, str]] = set()
 QUEUE_CAP = 3
 
 
 def _product() -> tuple[Network, list[tuple[str, str]]]:
     coupling = replace(load_coupling("host").assemble(), machines=NAMES)
     tables = {n: m.bounded() if any(v.domain is None for v in m.vars) else m for n, m in coupling.tables().items()}
-    outside = [(m, i) for m, inputs in coupling.external.items() if m in NAMES for i in inputs if (m, i) not in NOT_FED]
+    outside = [(m, i) for m, inputs in coupling.external.items() if m in NAMES for i in inputs]
     return Network(coupling, tables), outside
 
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from mas.testkit import transport, verify
+from mas.testkit.mocks.carried_signing import HmacKeyStore
 
 BUDGET = (Path(__file__).resolve().parents[2] / "docs" / "examples" / "budget" / "budget.machine.yaml").read_text()
 CARRY = "slice: {type: nat, max: 1000, on_send: delegate, from: sent, on_receive: granted}"
@@ -27,10 +28,12 @@ def _agent(tmp_path, monkeypatch, module: str, text: str) -> dict:
 
 
 def _team(tmp_path, monkeypatch, *, peer=None, receiver: str = BUDGET, link=None):
-    """``peer`` is what the planner's ``communication.peers`` says of the researcher."""
+    """``peer`` is what the planner's ``communication.peers`` says of the researcher. The module names are unique to the
+    test: a module of the same name another test already imported would be found in ``sys.modules`` instead."""
+    unique = "".join(c if c.isalnum() else "_" for c in tmp_path.name)
     agents = {
-        "planner": _agent(tmp_path, monkeypatch, "planner_budget", BUDGET),
-        "researcher": _agent(tmp_path, monkeypatch, "researcher_budget", receiver),
+        "planner": _agent(tmp_path, monkeypatch, f"planner_budget_{unique}", BUDGET),
+        "researcher": _agent(tmp_path, monkeypatch, f"researcher_budget_{unique}", receiver),
     }
     specs = {"planner": {"communication": {"peers": [peer or "researcher"]}}, "researcher": {}}
     return agents, specs, ({"planner": link} if link else {})
@@ -126,7 +129,7 @@ def test_the_default_link_of_an_agent_still_comes_from_links(tmp_path, monkeypat
 def test_the_contract_is_proved_on_the_halves_the_runtime_ships_only_when_asked_to_run(tmp_path, monkeypatch) -> None:
     agents, specs, links = _team(tmp_path, monkeypatch)
     skipped = verify.carried_report(agents, specs, links, run=False)["contract"]
-    assert [r["id"] for r in skipped] == [f"CS-{n}" for n in range(1, 9)] and {r["state"] for r in skipped} == {
+    assert [r["id"] for r in skipped] == [f"CS-{n}" for n in range(1, 10)] and {r["state"] for r in skipped} == {
         "not_checked"
     }
     proved = verify.carried_report(agents, specs, links, run=True)["contract"]
@@ -158,3 +161,25 @@ def test_verify_carries_the_transport_report_and_fails_on_a_failed_edge(monkeypa
     monkeypatch.setattr(verify, "carried_report", lambda *a, **k: {**failing, "limits": []})
     out = verify.verify({"a": {"spec": {}}})
     assert out["ok"] is False and out["carried"] == ["edge a -> b: CS-2 no"]
+
+
+def test_given_a_key_store_the_key_an_edge_names_must_resolve_in_it(tmp_path, monkeypatch) -> None:
+    peer = {"id": "researcher", "link": A2A, "signing": {"required": True, "key": "planner-signing"}}
+    agents, specs, links = _team(tmp_path, monkeypatch, peer=peer)
+    held = HmacKeyStore({"planner-signing": ("k1", b"key")})
+    report = verify.carried_report(agents, specs, links, keys=held)
+    (cs4,) = [r for r in report["edges"][0]["checks"] if r["id"] == "CS-4"]
+    assert cs4["state"] == "ok" and "held by the key store" in cs4["why"]
+    assert not any("key store" in why for why in report["limits"])  # the limit is lifted: the key was resolved
+    empty = verify.carried_report(agents, specs, links, keys=HmacKeyStore({}))
+    (cs4,) = [r for r in empty["edges"][0]["checks"] if r["id"] == "CS-4"]
+    assert cs4["state"] == "fail" and "`planner-signing` cannot be resolved" in cs4["why"]
+
+
+def test_without_a_key_store_the_key_is_only_checked_to_be_named_and_the_limit_is_listed(tmp_path, monkeypatch) -> None:
+    peer = {"id": "researcher", "link": A2A, "signing": {"required": True, "key": "planner-signing"}}
+    agents, specs, links = _team(tmp_path, monkeypatch, peer=peer)
+    report = verify.carried_report(agents, specs, links)
+    assert any("key store" in why for why in report["limits"])
+    (cs4,) = [r for r in report["edges"][0]["checks"] if r["id"] == "CS-4"]
+    assert cs4["state"] == "ok" and "held by" not in cs4["why"]

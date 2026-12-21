@@ -5,6 +5,7 @@ spec:
       resource: the identity an agent presents, verifies and delegates (wallet, verifier, evidence)
       contract: mas.library.standard.lib.identity.contract:IdentityScheme
       machine: state
+      references: [mas.testkit.reference.identity:Wallet, mas.testkit.reference.identity:Exchange, mas.testkit.reference.identity:Signer, mas.testkit.reference.identity:Advisory]
       slots: []
       checks: identity_scheme
       kit: {module: identity_scheme, subject: IdentitySchemeSubject, kernel: [identity]}

@@ -194,7 +194,7 @@ def _terminates(s: RetrierSubject) -> None:
 
 def _params_of(s: RetrierSubject) -> frozenset[str]:
     """The settings the retrier class declares (``PARAMS``): read from the class, not found by trying them."""
-    return frozenset(getattr(s.make, "PARAMS", ()))
+    return frozenset(getattr(getattr(s.make, "__wrapped__", s.make), "PARAMS", ()))
 
 
 def declared(s: RetrierSubject) -> set[str]:

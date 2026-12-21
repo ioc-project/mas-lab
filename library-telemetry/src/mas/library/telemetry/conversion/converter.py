@@ -274,6 +274,7 @@ class MasOtelConverter:
         self._timestamp_offset_s = float(timestamp_offset_s or 0.0)
         self._shared_trace_id: int | None = None
         self._request_trace: str = ""  # the comm trace id of the event being converted, for the spans it opens
+        self._request_cause: str = ""  # the span of the message that caused the event being converted
         # the session the event being converted names (its spans carry it; the run's bookends carry the pinned one)
         self._event_session: str = ""
         self._task_id: str = ""  # the task of the event being converted, for the spans it opens
@@ -344,6 +345,7 @@ class MasOtelConverter:
             self._maybe_end_session(kind)
             return
         self._request_trace = str(event.get("trace_id") or "")
+        self._request_cause = str(event.get("parent_span_id") or "")
         self._task_id = str(event.get("task_id") or "")
         run_id = event.get("run_id") or (event.get("context") or {}).get("run_id", "")
         if run_id and run_id not in self._SENTINEL_RUN_IDS:
@@ -602,6 +604,8 @@ class MasOtelConverter:
                 )
         if self._request_trace:
             overlay["mas.trace_id"] = self._request_trace  # joins the span to the request's records and A2A events
+            if self._request_cause:
+                overlay["mas.parent_span_id"] = self._request_cause  # the message that caused it (an A2A event's span)
         if self._task_id:
             overlay["mas.task.id"] = self._task_id  # the task the event belongs to
         attrs = {**attrs, **overlay}

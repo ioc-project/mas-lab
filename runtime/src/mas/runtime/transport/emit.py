@@ -8,13 +8,23 @@ hooks. The native observability plugin binds a sink that writes JSONL.
 
 from __future__ import annotations
 
+import secrets
+from dataclasses import replace
 from threading import Lock
 from typing import Protocol as TypingProtocol
 
+from mas.runtime.boundary.agentcomm.protocol import (
+    current_send_traceparent,
+    current_span,
+    current_trace,
+    span_of,
+    trace_of,
+)
 from mas.runtime.schema.transport import (
     DISCOVERY,
     ERROR,
     INTERNAL,
+    MESSAGE_SENT,
     SESSION,
     SOURCE_HOOK,
     TransportEvent,
@@ -115,6 +125,36 @@ def dropped_count() -> int:
     return _dropped
 
 
+def with_provenance(event: TransportEvent) -> TransportEvent:
+    """The event with the ids that tie it to the one that caused it (``trace_id``, ``span_id``, ``parent_span_id``).
+
+    A send is the span its stack stamped on the message (``span_id``), caused by the span of the turn it is made in
+    (``parent_span_id``). Any other event of a hop names, as its cause, the span the message arrived with (a
+    ``traceparent`` its emitter read off the wire), else that of the turn it is in. Ids an emitter set stay. An
+    event that belongs to no trace is left as it was."""
+    attrs = dict(event.attributes)
+    wire = str(attrs.get("traceparent") or "")
+    trace = str(attrs.get("trace_id") or "") or trace_of(wire) or current_trace()
+    if not trace:
+        return event
+    attrs["trace_id"] = trace
+    if event.kind == MESSAGE_SENT:
+        sent = current_send_traceparent() or wire
+        cause = current_span()
+        span = str(attrs.get("span_id") or "") or span_of(sent)
+        if not span or span == cause:  # a link that forwards the sender's own span: this send is a span of its own
+            span = secrets.token_hex(8)
+        if cause:
+            attrs.setdefault("parent_span_id", cause)
+    else:
+        span = str(attrs.get("span_id") or "") or secrets.token_hex(8)
+        cause = span_of(wire) or current_span()
+        if cause and cause != span:
+            attrs.setdefault("parent_span_id", cause)
+    attrs["span_id"] = span
+    return replace(event, attributes=attrs)
+
+
 def emit_transport(event: TransportEvent) -> None:
     """Hand one event to bound sinks. No-op when transport observability is off."""
     if not _enabled:
@@ -127,7 +167,7 @@ def emit_transport(event: TransportEvent) -> None:
             return
     if not cfg.internals and event.kind in {SESSION, INTERNAL}:
         return
-    _fanout.emit(event)
+    _fanout.emit(with_provenance(event))
 
 
 __all__ = [
@@ -140,4 +180,5 @@ __all__ = [
     "protocol_config",
     "reset",
     "unbind_sink",
+    "with_provenance",
 ]

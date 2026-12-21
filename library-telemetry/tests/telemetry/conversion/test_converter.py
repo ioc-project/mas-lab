@@ -91,6 +91,14 @@ def test_spans_carry_the_comm_trace_id_of_the_request(tmp_path, events_path):
     spans = [json.loads(line) for line in out.read_text().splitlines() if line.strip()]
     assert any(s["attributes"].get("mas.trace_id") == trace for s in spans)
 
+    cause = "b7ad6b7169203331"
+    caused = tmp_path / "caused.jsonl"
+    caused.write_text("\n".join(json.dumps({**row, "trace_id": trace, "parent_span_id": cause}) for row in rows))
+    out2 = tmp_path / "out2.jsonl"
+    replay_events_file(caused, out2, service_name="s", app_name="a", converter_profile="raw")
+    spans = [json.loads(line) for line in out2.read_text().splitlines() if line.strip()]
+    assert any(s["attributes"].get("mas.parent_span_id") == cause for s in spans)
+
 
 def test_an_event_without_a_call_id_gets_one_from_its_correlation_id():
     from mas.library.telemetry.conversion.converter import MasOtelConverter as C

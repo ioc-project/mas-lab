@@ -65,7 +65,9 @@ def _scrub_value(key: str, value: Any) -> Any:
 def _normalize_event(event: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key in sorted(event.keys()):
-        if key in {"context_usage", "cache_status", "cache_layer", "cache_events"}:
+        # ``parent_span_id`` names the span that caused a step: it exists only when a trace was minted, and its value is
+        # an id, so it is left out as ``trace_id`` and ``span_id`` are stripped
+        if key in {"context_usage", "cache_status", "cache_layer", "cache_events", "parent_span_id"}:
             continue
         out[key] = _scrub_value(key, event[key])
     return out

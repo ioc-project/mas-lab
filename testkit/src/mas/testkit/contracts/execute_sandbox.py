@@ -41,6 +41,7 @@ import functools
 import os
 import shutil
 import tempfile
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -460,8 +461,17 @@ def _network_confined(s: ExecuteSandboxSubject) -> None:
                 got = "refused"
             assert "connected" not in got, f"{door}: a body connected to a server on this machine ({got})"
         assert server.accepted == 0, f"the server was reached {server.accepted} time(s) from inside the sandbox"
-        with socket.create_connection(("127.0.0.1", server.port), timeout=1):
-            pass  # the host itself still reaches it: the sandbox leaves nothing patched behind
+        # the host itself still reaches it: the sandbox leaves nothing patched behind. On a busy machine one
+        # connection can wait longer than a second, so the host is given a few tries; a sandbox that really left the
+        # host cut off never gets through.
+        deadline = time.monotonic() + 15
+        while True:
+            try:
+                with socket.create_connection(("127.0.0.1", server.port), timeout=1):
+                    break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise
 
 
 @invariant(

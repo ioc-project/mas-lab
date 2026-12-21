@@ -130,9 +130,13 @@ def peer_label(url: str) -> str:
 def current_traceparent() -> str:
     """The W3C ``traceparent`` of the request this call belongs to (empty outside one): the id that joins the
     transport events of every hop of one request."""
-    from mas.library.standard.lib.comm.headers import get_headers
+    from mas.library.standard.lib.comm import (
+        headers as _headers,  # noqa: F401  (it tells the runtime where the turn's trace is)
+    )
+    from mas.runtime.boundary.agentcomm.protocol import ambient_traceparent, current_send_traceparent
 
-    return get_headers().get("traceparent", "")
+    # a send leaves with the child its stack stamped (the span that names this send); any other call, the turn's own
+    return current_send_traceparent() or ambient_traceparent()
 
 
 def observe_metadata(

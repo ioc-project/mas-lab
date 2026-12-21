@@ -42,3 +42,14 @@ class HmacVerifier:
             return None
         identity, key = owner
         return identity if hmac.compare_digest(_tag(key, payload), signature) else None
+
+
+class HmacKeyStore:
+    """An in-process key store: key references mapped to the ``(kid, key)`` of the signer they name."""
+
+    def __init__(self, keys: dict[str, tuple[str, bytes]]) -> None:
+        self._keys = dict(keys)
+
+    def signer(self, ref: str) -> HmacSigner | None:
+        held = self._keys.get(ref)
+        return HmacSigner(*held) if held else None

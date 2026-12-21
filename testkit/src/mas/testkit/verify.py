@@ -89,6 +89,8 @@ def check_plugin(entry: dict, *, run: bool) -> dict:
         summary=cert["summary"],
         properties=props,
         rating=rating.rate(props),
+        verdicts={i: v for i, (v, _) in verdicts.items()},
+        outside=sorted(cert.get("outside_contract") or {}),
     )
     return out
 
@@ -394,6 +396,87 @@ def spec_properties(
     return out
 
 
+def mas_properties(agent: dict) -> list[dict]:
+    """The properties of a whole machine or MAS of ``mas_properties.yaml`` for one agent.
+
+    Each names, per kind of plugin on its path, the invariants it needs. It is ``guaranteed`` only when at least one
+    plugin of the spec is on its path and every such plugin (a machine of the agent counts for ``machine_conformance``)
+    has a valid certificate in which each needed invariant holds; ``violated`` when one fails; ``not_checked`` when a
+    plugin on the path has no valid certificate or an invariant was skipped; ``off_path`` when no plugin of the spec
+    is on it (only the kernel's defaults are: nothing is claimed); ``gap`` when no invariant covers it, with the
+    reason. Each row says which kernel assumptions it rests on and how they are known."""
+    data = catalog.mas_map()
+    mach = agent.get("machines") or {"parts": []}
+    out = []
+    for pid, prop in data["properties"].items():
+        needs = prop.get("needs") or []
+        row: dict[str, Any] = {"id": pid, "level": prop["level"], "statement": prop["statement"]}
+        if not needs:
+            out.append({**row, "state": "gap", "why": prop["gap"], "gap_kind": prop["gap_kind"], "path": []})
+            continue
+        bad: list[str] = []
+        unknown: list[str] = []
+        path: list[str] = []
+        for need in needs:
+            if need["kind"] == "machine_conformance":
+                members = [(f"machine {m['name']}", m) for m in mach["parts"]]
+            else:
+                members = [
+                    (f"{p['kind']} {p['name'] or p['ref']}", p) for p in agent["plugins"] if p["kind"] == need["kind"]
+                ]
+            for who, member in members:
+                path.append(who)
+                if "verdicts" not in member:
+                    unknown.append(f"{who}: {member.get('why') or member['state']}")
+                    continue
+                for inv in need["invariants"]:
+                    if inv in member["outside"]:
+                        continue  # not in this plugin's contract
+                    verdict = member["verdicts"].get(inv, "missing")
+                    if verdict in ("fail", "error"):
+                        bad.append(f"{who}: {inv} fails")
+                    elif verdict != "ok":
+                        unknown.append(f"{who}: {inv} {verdict}")
+        together = _composed(prop, mach, path, bad, unknown)
+        used = sorted({n["assumes"] for n in needs})
+        row |= {
+            "path": path,
+            "invariants": sorted({i for n in needs for i in n["invariants"]}),
+            "assumes": [{"id": a, "level": data["assumptions"][a]["level"]} for a in used],
+            **({"composed": together} if together else {}),
+        }
+        if bad:
+            out.append({**row, "state": "violated", "why": "; ".join(bad)})
+        elif unknown:
+            out.append({**row, "state": "not_checked", "why": "; ".join(unknown)})
+        elif not path:
+            out.append({**row, "state": "off_path", "why": "no plugin of this spec is on its path"})
+        else:
+            out.append({**row, "state": "guaranteed", "why": f"{len(path)} plugin(s) on its path"})
+    return out
+
+
+def _composed(prop: dict, mach: dict, path: list[str], bad: list[str], unknown: list[str]) -> dict[str, str]:
+    """The properties a table carries (``machine_properties``) on the machines of the agent run together: ``bad`` and
+    ``unknown`` take what fails or was not walked to its end. Only the machines the agent brings count."""
+    seen: dict[str, str] = {}
+    for item in prop.get("machine_properties") or []:
+        machine = item.split(".", 1)[0]
+        for group in mach.get("composed") or []:
+            if machine not in group["machines"]:
+                continue
+            verdict = group["properties"].get(item, "not_checked: it is not a property of the machine the agent brings")
+            seen[item] = verdict
+            where = f"composition of {', '.join(group['machines'])}"
+            if where not in path:
+                path.append(where)
+            if verdict.startswith("fails"):
+                bad.append(f"{where}: {item} {verdict}")
+            elif verdict != "holds":
+                unknown.append(f"{where}: {item} {verdict}")
+    return seen
+
+
 def composition(agent: dict) -> dict:
     """What the agent guarantees as a whole, by class of property, from the properties of the plugins it names.
 
@@ -426,7 +509,7 @@ def composition(agent: dict) -> dict:
     return {"classes": classes, "not_composing": apart, "unknown_plugins": unknown}
 
 
-def machines(agent: dict, *, run: bool) -> dict:
+def machines(agent: dict, *, run: bool, keys: Any = None) -> dict:
     """The Mealy machines the plugins of this agent bring, each with its certificate, and how they plug together.
 
     ``state`` is the worst state of a machine (``violated`` fails the spec); ``links`` are the wires of the coupling
@@ -446,68 +529,100 @@ def machines(agent: dict, *, run: bool) -> dict:
     present = {n: t for n, t in coupling.tables().items() if n in {*names, *own}}
     bad = [*coupling.problems(present), *coupling.api_problems(present)] if present else []
     bad += shipped_machine_problems(agent)
+    from mas.testkit.machines.compose import composed
+
+    together = composed(coupling, dict(present), catalog.stop_properties()) if present else []
     return {
-        "parts": [{"name": p["name"], "state": p["state"], **({"why": p["why"]} if "why" in p else {})} for p in parts],
+        "parts": [
+            {
+                "name": p["name"],
+                "state": p["state"],
+                **({"why": p["why"]} if "why" in p else {}),
+                **({"verdicts": p["verdicts"], "outside": p["outside"]} if "verdicts" in p else {}),
+            }
+            for p in parts
+        ],
         "links": coupling.links_among([*names, *own]),
         "problems": bad,
+        "composed": together,
+        "core_missing": {n: why for n, why in catalog.core_machines().items() if n not in {*names, *own}},
+        "proofs": proofs_of(present, keys=keys),
     }
 
 
-def shipped_machines(agent: dict) -> list[tuple[Any, str]]:
-    """The machines the plugins of this agent ship (a ``module.machine.yaml`` next to the module, or a package's
-    ``machine.yaml``) that read and pass the rules of a spec, with the plugin that ships each. One that does not is
-    reported by :func:`shipped_machine_problems`."""
+def proofs_of(tables: dict[str, Any], *, keys: Any = None) -> dict[str, dict]:
+    """The state of each built-in table's proof file (``<machine>.proof.json`` beside it): ``proven``, ``bounded``,
+    ``unproven`` (no file: the default, nothing is asked), ``changed`` (the table was edited after it was checked) or
+    ``invalid``. A table a plugin ships has no directory here, so it reads ``unproven``. ``keys`` is
+    ``key_id -> public key`` (default: ``trusted-keys.yaml`` of the config directory)."""
+    from mas.runtime.machines import proof, spec
+    from mas.runtime.xdg import mas_config_dir
+
+    if keys is None:
+        keys = proof.trusted_keys(mas_config_dir() / "trusted-keys.yaml")
+    builtin = {p.name.removesuffix(".yaml") for p in spec.SPECS.glob("*.yaml")}
+    return {
+        name: {"state": got.state, "detail": got.detail, "bounds": dict(got.bounds)}
+        for name, table in sorted(tables.items())
+        for got in [proof.check(table, proof.certificate_path(table, spec.SPECS) if name in builtin else None, keys)]
+    }
+
+
+def proof_failures(proofs: dict[str, dict], require: str = "off") -> list[str]:
+    """The tables whose proof state fails the run: a ``changed`` or ``invalid`` file always, a table with no file
+    (``unproven``) only when ``require`` is ``refuse``."""
+    fails = {"changed", "invalid"} | ({"unproven"} if require == "refuse" else set())
+    return [f"{n}: {p['state']}" for n, p in proofs.items() if p["state"] in fails]
+
+
+def _shipped_file(plugin: dict) -> Any:
+    """The ``machine.yaml`` a plugin ships (``module.machine.yaml`` next to its module, or a package's), or ``None``."""
     import importlib.util
 
     from mas.runtime.machines.coupling import plugin_machine_file
+
+    module = str(plugin.get("ref") or "").split(":", 1)[0]
+    try:
+        found = importlib.util.find_spec(module) if module else None
+    except (ImportError, ValueError):
+        found = None
+    return plugin_machine_file(found.origin) if found and found.origin else None
+
+
+def _who(plugin: dict) -> str:
+    return f"{plugin['kind']} {plugin['name'] or plugin.get('ref') or ''}"
+
+
+def shipped_machines(agent: dict) -> list[tuple[Any, str]]:
+    """The machines the plugins of this agent ship that read and pass the rules of a spec, with the plugin that ships
+    each. One that does not is reported by :func:`shipped_machine_problems`."""
     from mas.runtime.machines.spec import load_file
 
     out: list[tuple[Any, str]] = []
     for plugin in agent["plugins"]:
-        ref = plugin.get("ref") or ""
-        module = str(ref).split(":", 1)[0]
-        try:
-            found = importlib.util.find_spec(module) if module else None
-        except (ImportError, ValueError):
-            found = None
-        path = plugin_machine_file(found.origin) if found and found.origin else None
-        if path is None:
+        if (path := _shipped_file(plugin)) is None:
             continue
         try:
-            out.append((load_file(path), f"{plugin['kind']} {plugin['name'] or ref}"))
+            out.append((load_file(path), _who(plugin)))
         except ValueError:
             continue
     return out
 
 
 def shipped_machine_problems(agent: dict) -> list[str]:
-    """What a plugin's own ``machine.yaml`` gets wrong: a machine that breaks a rule of the spec fails the plugin.
-
-    A plugin ``module.py`` ships ``module.machine.yaml`` next to it (or a package ``machine.yaml``)."""
-    import importlib.util
-
-    from mas.runtime.machines.coupling import plugin_machine_file
+    """What a plugin's own ``machine.yaml`` gets wrong: a machine that breaks a rule of the spec fails the plugin."""
+    from mas.runtime.machines.effects import problems as effect_problems
     from mas.runtime.machines.spec import check_properties, load_file
 
     out: list[str] = []
     for plugin in agent["plugins"]:
-        ref = plugin.get("ref") or ""
-        module = str(ref).split(":", 1)[0]
-        try:
-            found = importlib.util.find_spec(module) if module else None
-        except (ImportError, ValueError):
-            found = None
-        path = plugin_machine_file(found.origin) if found and found.origin else None
-        if path is None:
+        if (path := _shipped_file(plugin)) is None:
             continue
         try:
-            from mas.runtime.machines.effects import problems as effect_problems
-
             machine = load_file(path)
-            out += [f"{plugin['kind']} {plugin['name'] or ref}: {p}" for p in check_properties(machine)]
-            out += [f"{plugin['kind']} {plugin['name'] or ref}: {p}" for p in effect_problems(machine)]
+            out += [f"{_who(plugin)}: {p}" for p in (*check_properties(machine), *effect_problems(machine))]
         except ValueError as exc:
-            out.append(f"{plugin['kind']} {plugin['name'] or ref}: {exc}")
+            out.append(f"{_who(plugin)}: {exc}")
     return out
 
 
@@ -519,11 +634,12 @@ def carried_problems(agents: dict[str, dict], specs: dict[str, dict], links: dic
 
 
 def carried_report(
-    agents: dict[str, dict], specs: dict[str, dict], links: dict[str, Any], *, run: bool = False
+    agents: dict[str, dict], specs: dict[str, dict], links: dict[str, Any], *, run: bool = False, keys: Any = None
 ) -> dict[str, Any]:
-    """The verdict of every edge that carries state, per property, with the contract's own verdicts and the limits."""
+    """The verdict of every edge that carries state, per property, with the contract's own verdicts and the limits.
+    With ``keys`` (a key store) the key an edge names must also resolve in it."""
     shipped = {a: [m for m, _who in shipped_machines(item)] for a, item in agents.items()}
-    return transport.transport_report(agents, specs, links, shipped, run=run)
+    return transport.transport_report(agents, specs, links, shipped, run=run, keys=keys)
 
 
 def required(agent: dict, wanted: list[str]) -> list[dict]:
@@ -539,6 +655,7 @@ def required(agent: dict, wanted: list[str]) -> list[dict]:
         for prop in agent["spec_properties"]:
             if want in (prop["id"], prop["class"]):
                 carriers.append(("the spec", prop))
+        carriers += [("the MAS", p) for p in agent.get("mas_properties", []) if want == f"mas.{p['id']}"]
         bad = [f"{who}: {p['id']} {p['state'].replace('_', ' ')}" for who, p in carriers if p["state"] != "guaranteed"]
         if not carriers:
             rows.append({"wanted": want, "state": "absent", "why": "nothing in this spec carries it"})
@@ -558,21 +675,36 @@ def verify(
     require: list[str] | None = None,
     infra: Any = None,
     links: dict[str, Any] | None = None,
+    keys: Any = None,
+    core_machines: bool = False,
+    require_proofs: str = "off",
+    proof_keys: Any = None,
 ) -> dict:
     """``agents`` maps an agent id to ``{"spec": {...}, "findings": [str]}`` (findings the caller already made on
     the spec, such as a need a design pattern's card states and the agent does not meet).
 
     ``ok`` is false when a plugin or the spec violates a property; ``strict`` also when a plugin is not known to hold;
     ``complete`` also when a property of a plugin or of the spec is not guaranteed; ``require`` (property ids,
-    ``kind.id`` or classes) also when one of them is not guaranteed everywhere it applies, or applies nowhere."""
-    report: dict[str, Any] = {"agents": {}, "ok": True, "catalog": catalog.digest()}
+    ``kind.id`` or classes) also when one of them is not guaranteed everywhere it applies, or applies nowhere. ``keys``
+    (optional, off by default) is the key store that must hold the signing key of each edge that requires one.
+    ``core_machines`` (off by default; ``engine.require_core_machines`` of the RuntimeEngine spec) also fails an agent
+    that does not bring a core machine of the runtime (``core: true`` in the catalogue).
+    ``require_proofs`` (``off``, ``warn``, ``refuse``; ``engine.require_proofs``) is what a table with no proof file
+    means: nothing (``off``, the default), a line (``warn``) or a failure (``refuse``); a proof file that is ``changed``
+    or ``invalid`` always fails. ``proof_keys`` is the trusted keys (default: the config directory's)."""
+    if require_proofs not in ("off", "warn", "refuse"):
+        raise ValueError(f"require_proofs is one of off, warn, refuse, not {require_proofs!r}")
+    report: dict[str, Any] = {"agents": {}, "ok": True, "catalog": catalog.digest(), "require_proofs": require_proofs}
+    if core_machines:
+        report["core_machines"] = True
     specs = {agent_id: _agent_spec(item) for agent_id, item in agents.items()}
     for agent_id, item in agents.items():
         plugins = [check_plugin(e, run=run) for e in plugins_of(item.get("spec") or {})]
         agent = {"plugins": plugins, "findings": list(item.get("findings") or [])}
         agent["spec_properties"] = spec_properties(agent, agent_id=agent_id, specs=specs, infra=infra, run=run)
         agent["composition"] = composition(agent)
-        agent["machines"] = machines(agent, run=run)
+        agent["machines"] = machines(agent, run=run, keys=proof_keys)
+        agent["mas_properties"] = mas_properties(agent)
         agent["rating"] = rating.rate_spec(plugins)
         report["agents"][agent_id] = agent
         if require:
@@ -585,7 +717,13 @@ def verify(
             pl["state"] in ("violated", "unloadable") for pl in plugins
         ):
             report["ok"] = False
+        if any(p["state"] == "violated" for p in agent["mas_properties"]):
+            report["ok"] = False
         if agent["machines"]["problems"] or any(m["state"] == "violated" for m in agent["machines"]["parts"]):
+            report["ok"] = False
+        if core_machines and agent["machines"]["core_missing"]:
+            report["ok"] = False
+        if proof_failures(agent["machines"]["proofs"], require_proofs):
             report["ok"] = False
         if strict and any(m["state"] in unknown for m in agent["machines"]["parts"]):
             report["ok"] = False
@@ -593,7 +731,9 @@ def verify(
             report["ok"] = False
         if complete and any(p["state"] != "guaranteed" for p in props):
             report["ok"] = False
-    report["transport"] = carried_report(report["agents"], specs, links or {}, run=run)
+        if complete and any(p["state"] not in ("guaranteed", "off_path") for p in agent["mas_properties"]):
+            report["ok"] = False
+    report["transport"] = carried_report(report["agents"], specs, links or {}, run=run, keys=keys)
     report["carried"] = transport.problems_of(report["transport"])
     if report["carried"]:
         report["ok"] = False
@@ -618,6 +758,17 @@ _SEVERITY = ("high", "medium", "low")
 def _label(prop: dict) -> str:
     kind = prop.get("gap_kind")
     return f"gap/{kind}" if kind else prop["state"].replace("_", " ")
+
+
+def _mas_line(prop: dict, verbose: bool) -> list[str]:
+    """The lines of a property of the whole machine or MAS: a gap is always named, with its reason; a guarantee in
+    words, and the kernel assumptions it rests on, when ``verbose``."""
+    label = _label(prop)
+    head = f"  mas {label:12} {prop['id']}: {prop['why'] if prop['state'] != 'guaranteed' else prop['statement']}"
+    if prop["state"] != "guaranteed" and not verbose or not prop.get("assumes"):
+        return [head]
+    rests = ", ".join(f"{a['id']} ({a['level']})" for a in prop["assumes"])
+    return [head, f"      rests on: {rests}"]
 
 
 def render(
@@ -689,9 +840,23 @@ def render(
                 lines += [f"      open: {o}" for o in row["open"]]
             if comp["not_composing"]:
                 lines.append(f"  not composed (need a check of the whole): {', '.join(comp['not_composing'])}")
+        for prop in agent.get("mas_properties", []):
+            line = _mas_line(prop, verbose)
+            if line and (prop["state"] in ("violated", "gap") or gaps or verbose):
+                lines += line
         mach = agent.get("machines") or {"parts": [], "links": [], "problems": []}
         lines += [f"  machine port problem: {b}" for b in mach["problems"]]
         lines += [f"  machine {m['name']} violated" for m in mach["parts"] if m["state"] == "violated"]
+        if report.get("core_machines"):
+            lines += [f"  core machine missing: {n}: {why}" for n, why in (mach.get("core_missing") or {}).items()]
+        for name, got in (mach.get("proofs") or {}).items():
+            if got["state"] in ("proven", "bounded") and verbose:
+                within = f" within {got['bounds']}" if got["state"] == "bounded" and got["bounds"] else ""
+                lines.append(f"  proof {name}: {got['state']}{within}")
+            elif got["state"] == "unproven" and (verbose or report.get("require_proofs") != "off"):
+                lines.append(f"  proof {name}: unproven (no proof file)")
+            elif got["state"] in ("changed", "invalid"):
+                lines.append(f"  proof {name}: {got['state']} PROBLEM: {got['detail']}")
         if verbose and mach["parts"]:
             lines.append("  machines: " + ", ".join(f"{m['name']} ({m['state']})" for m in mach["parts"]))
             lines += [f"      {k['from']} -> {k['to']}" for k in mach["links"]]

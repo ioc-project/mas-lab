@@ -4,6 +4,19 @@ spec:
       category: machine
       plugins: [activation, checkpoint, children, dp_batch, dp_batch_retry, dp_scheduler, host_flow, timer_inbox, wallet]
       resource: the Mealy machines of MAS Lab (the scheduler phases, a parallel batch of tool calls, the activation slot, the timer inbox, the host flow that couples a timer, the inbox queue and the slot, the children an agent spawns, and the wallet behind the identity API) as specs (YAML, schema machine/v1) that the runtime runs as they are written and the code is checked against
+      # `core: true` marks a machine the runtime cannot run without (every agent that receives and thinks has it); the
+      # others come with an optional feature (a parallel batch, spawned children, a wallet). `engine.require_core_machines`
+      # of a RuntimeEngine spec (off by default) makes `mas-ctl verify` fail an agent that does not bring a core machine.
+      machines:
+        activation: {core: true, why: "the slot that holds a turn: with no slot there is no turn to start or end"}
+        host_flow: {core: true, why: "couples the inbox, the timer and the slot: a message that arrives is queued or begins a turn"}
+        timer_inbox: {core: true, why: "the inbox every arriving message goes through, a timer's message included"}
+        dp_scheduler: {core: true, why: "the phases of every turn of a design pattern: model call, tool calls, answer"}
+        dp_batch: {core: false, why: "only when a pattern sends several tool calls at once"}
+        dp_batch_retry: {core: false, why: "only when a parallel batch retries a call"}
+        children: {core: false, why: "only when the agent spawns sub-agents"}
+        wallet: {core: false, why: "only when the agent holds an identity"}
+        checkpoint: {core: false, why: "only when a run is saved and restored: what a restore must not lose"}
       contract: mas.runtime.machines.spec:Machine
       machine: mealy
       slots: []

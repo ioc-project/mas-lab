@@ -1,0 +1,230 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# What the invariants of the kit are for: the properties of a whole machine or of a whole MAS, and what each one takes
+# on trust from the kernel.
+#
+# A property names, per kind of plugin on its path, the invariants that must hold (`needs`) and the assumption that
+# invariant makes of the kernel (`assumes`, an id of `assumptions`). `mas-ctl verify` reads this file: a property is
+# `guaranteed` for a spec only when every plugin of the spec that is on its path certifies the invariants it needs, and
+# it is printed with the assumptions it rests on and the level of each (tested: a test drives the real code;
+# reviewed: a person read it; assumed: we rely on it and say so). A property that no invariant covers is a `gap` with
+# its reason and is listed by name, never left out.
+#
+# machine_properties  (level machine) the properties written in the specs of the machines that carry it. `verify` checks them
+#                 on the machines of the agent run together, wired by the coupling (testkit/machines/compose.py), and
+#                 the property is guaranteed only if they hold there; a machine the agent does not bring is not on its path.
+#
+# with_stops: true  the properties are held on a second walk that is also fed the inputs that stop the run (an abort, a
+#                 human's terminate, a session ended by governance); every other machine property is held on a walk
+#                 that is not, or "a turn can end" would hold by stopping the run.
+#
+# level: machine  carried by a table of the kernel (a Mealy machine of mas/runtime/machines/specs): it also names a
+#                 `mutant` of the kernel that the invariants must turn red (tests/test_property_mutants.py)
+#        mas      about the whole MAS, carried by plugins and the kernel together
+#
+# The invariants that no property names are checks of one kind's own contract (they say what the kernel relies on that
+# kind to do); `catalog.supports` lists the property an invariant supports, if any. tests/test_catalog.py keeps this
+# file equal to the kits.
+apiVersion: mas/v1
+kind: ContractMap
+metadata:
+  name: mas-lab-properties
+  revision: 1
+spec:
+  assumptions:
+    kernel_runs_its_tables: {level: tested, statement: "The kernel carries out the rows of its own tables (kernel.yaml and peers.yaml: the lifecycle, the egress and ingress gates, the human holds) and the objects of the machines it hosts (the activation slot, the timer inbox, the host flow, a parallel batch, the scheduler of a pattern) step as the tables of mas/runtime/machines/specs say.", where: "machine_conformance drives the real objects against their tables; runtime/tests/test_kernel_control.py (test_lifecycle_rows) and test_kernel_proofs.py drive the kernel's rows; what a plugin does inside itself is not a row"}
+    kernel_ceiling: {level: tested, statement: "The kernel ends a turn at its dispatch ceiling and bounds, whatever a plugin asks for.", where: "the kernel's own tests and the kernel limits kit"}
+    kernel_applies_pause: {level: tested, statement: "A pause, a resume or an abort of a session reaches every table and plugin that holds a turn.", where: "the lifecycle is a table of the kernel (kernel.yaml, events pause, resume, abort): runtime/tests/test_kernel_control.py (test_lifecycle_rows, test_a_pause_keeps_the_holds_and_an_abort_does_not) and kernel-invariants rows 27, 34 to 37; no product table of the lifecycle with the other machines"}
+    kernel_serves_arrivals: {level: tested, statement: "The kernel gives every arriving message to the receive API and does what it answers.", where: "runtime/tests/test_kernel_arrivals_and_secrets.py (test_every_arrival_is_served_in_every_state, test_the_probe_names_every_symbol_the_kernel_takes, mutants that swallow an arrival) and kernel-invariants row 40: every symbol, in every state, fires a row or asks the pattern"}
+    kernel_judges_every_call: {level: tested, statement: "The kernel passes every call through the governance chain before it runs, and every result through the ingress chain before it is kept.", where: "runtime/tests/test_kernel_proofs.py (test_no_call_is_sent_unjudged_in_any_scenario, test_no_call_is_sent_unjudged_on_the_direct_paths, test_no_result_enters_the_ledger_unjudged, test_a_sent_call_has_one_constructor_and_it_is_the_sender, the mutants that skip the judgement) and kernel-invariants row 39"}
+    kernel_snapshots_plugins: {level: tested, statement: "The kernel's snapshot holds the state of every plugin and a restore gives it back before the next step.", where: "CS-10 drives a real session through a store, saves, restores and continues"}
+    kernel_gates_apis: {level: tested, statement: "The host refuses a plugin API the plugin did not declare, before the plugin is reached.", where: "each apis_gated invariant probes the host's door of its kind"}
+    kernel_keeps_secrets_out: {level: tested, statement: "A secret value reaches a plugin only as a SecretValue and never an event, a snapshot or a message.", where: "runtime/tests/test_kernel_arrivals_and_secrets.py (test_the_kernel_never_reveals_a_secret_and_no_output_holds_its_value and the mutants that reveal it) and kernel-invariants row 41, for what a tool call carries through the kernel; CS-11 for checkpoints; a plugin's own use of the value is its own"}
+    kernel_observes_every_row: {level: tested, statement: "Every row of the kernel's tables that fires is exactly one machine_step event, in the order the rows fired, when engine.machine_events is on.", where: "runtime/tests/test_kernel_proofs.py (test_every_row_that_fires_is_exactly_one_event_in_order, test_a_row_fired_outside_the_carrier_is_not_possible, the dropped, doubled and wrong-row emission mutants) and kernel-invariants row 38; a step a plugin takes inside itself is not a row"}
+    transport_names_the_sender: {level: assumed, statement: "The protocol or the host authenticates the sender id it hands to a plugin.", where: "outside the kit: it depends on the deployment"}
+    transport_carries_the_trace: {level: assumed, statement: "The transport hands the receiver the headers or request metadata the sender put on a message, as they were (it does not rewrite a traceparent on the way).", where: "outside the kit: a transport that lies about what it carried breaks the chain at that hop, and nothing in the lab can tell"}
+    kernel_runs_a_turn_in_the_hosts_context: {level: reviewed, statement: "The kernel records the events of a turn from the context the receive host bound for it (its trace, its cause and its headers), also in the tasks it starts for the turn.", where: "the composed test of provenance across delegation records a kernel event from inside a turn; a task the kernel starts outside that context is not covered"}
+    transport_adds_no_message: {level: assumed, statement: "A transport does not make a second message by itself; a repeat comes only from a retry the sender asked for.", where: "outside the kit: it depends on the network"}
+
+  properties:
+    turn_ends:
+      level: machine
+      statement: "A turn can always end: the activation slot, the scheduler and every plugin that bounds a turn lead to idle."
+      mutant: finish_never_ends_the_turn
+      machine_properties: [timer_inbox.a_turn_can_end, host_flow.a_turn_can_end, activation.a_turn_can_end, dp_scheduler.a_turn_can_end, dp_batch.a_turn_can_end, dp_batch_retry.a_turn_can_end]
+      needs:
+        - {kind: machine_conformance, invariants: [MC-01, MC-02, MC-15], assumes: kernel_runs_its_tables}
+        - {kind: design_pattern, invariants: [DP-15, DP-22], assumes: kernel_ceiling}
+        - {kind: turn_end, invariants: [TE-04, TE-06, TE-10], assumes: kernel_ceiling}
+        - {kind: retrier, invariants: [RT-07, RT-08], assumes: kernel_ceiling}
+    no_message_lost:
+      level: machine
+      statement: "A message that arrives is queued or begins a turn, the end of a turn serves the whole queue, and nothing leaves the queue otherwise."
+      mutant: end_of_turn_forgets_the_queue
+      machine_properties: [host_flow.no_message_waits_at_an_idle_slot, host_flow.a_message_begins_a_turn_or_waits, host_flow.the_end_of_a_turn_takes_the_whole_queue, host_flow.no_message_is_dropped]
+      needs:
+        - {kind: machine_conformance, invariants: [MC-01, MC-02, MC-15], assumes: kernel_runs_its_tables}
+        - {kind: receive_api, invariants: [RC-09, RC-13], assumes: kernel_serves_arrivals}
+        - {kind: timer, invariants: [TM-14], assumes: kernel_serves_arrivals}
+    paused_sends_nothing:
+      level: machine
+      statement: "A machine that is paused and stays paused sends nothing, and a pause answers every call that was running."
+      mutant: pause_is_ignored
+      machine_properties: [dp_scheduler.a_paused_machine_sends_nothing, dp_batch.a_paused_machine_sends_nothing, dp_batch_retry.a_paused_machine_sends_nothing]
+      needs:
+        - {kind: machine_conformance, invariants: [MC-01, MC-15], assumes: kernel_runs_its_tables}
+        - {kind: design_pattern, invariants: [DP-27, DP-33], assumes: kernel_applies_pause}
+        - {kind: receive_api, invariants: [RC-14], assumes: kernel_applies_pause}
+        - {kind: agent_comm, invariants: [AC-15], assumes: kernel_applies_pause}
+    stop_is_reached:
+      level: machine
+      with_stops: true
+      statement: "With the inputs that stop the run (an abort, a human's terminate, a session ended by governance) fed too: from every state of the machines run together the stop state can be reached."
+      mutant: abort_is_ignored
+      machine_properties: [dp_scheduler.the_run_can_be_stopped]
+      needs:
+        - {kind: machine_conformance, invariants: [MC-01, MC-15], assumes: kernel_runs_its_tables}
+    stop_is_final:
+      level: machine
+      with_stops: true
+      statement: "With the same inputs fed: a stopped run takes nothing further and stays stopped, and nothing is sent after the stop."
+      mutant: stopped_run_resumes
+      machine_properties: [dp_scheduler.a_stopped_run_stays_stopped, dp_scheduler.nothing_is_sent_after_stop]
+      needs:
+        - {kind: machine_conformance, invariants: [MC-01, MC-15], assumes: kernel_applies_pause}
+    restore_equals_uninterrupted:
+      level: mas
+      statement: "A session saved at any step and restored in a new kernel continues as the run that was never interrupted."
+      needs:
+        - {kind: design_pattern, invariants: [DP-07, DP-17], assumes: kernel_snapshots_plugins}
+        - {kind: checkpoint_store, invariants: [CS-01, CS-10], assumes: kernel_snapshots_plugins}
+        - {kind: timer, invariants: [TM-07], assumes: kernel_snapshots_plugins}
+        - {kind: memory, invariants: [ME-11, ME-12], assumes: kernel_snapshots_plugins}
+        - {kind: governance, invariants: [GV-09], assumes: kernel_snapshots_plugins}
+        - {kind: call_layer, invariants: [CL-09], assumes: kernel_snapshots_plugins}
+        - {kind: related_state, invariants: [RL-02], assumes: kernel_snapshots_plugins}
+    every_call_judged:
+      level: mas
+      statement: "Every call an agent makes is judged by governance, and a blocked tool is never run."
+      needs:
+        - {kind: design_pattern, invariants: [DP-10, DP-36], assumes: kernel_judges_every_call}
+        - {kind: system_plugin, invariants: [SP-08, SP-09], assumes: kernel_judges_every_call}
+        - {kind: governance, invariants: [GV-01, GV-14, GV-18], assumes: kernel_judges_every_call}
+    only_declared_apis:
+      level: mas
+      statement: "A plugin reaches only the APIs of the kernel it declared; any other is refused with a typed, value-free error and nothing behind it moves."
+      needs:
+        - {kind: design_pattern, invariants: [DP-36], assumes: kernel_gates_apis}
+        - {kind: checkpoint_store, invariants: [CS-12], assumes: kernel_gates_apis}
+        - {kind: receive_api, invariants: [RC-15], assumes: kernel_gates_apis}
+        - {kind: send_api, invariants: [SN-12], assumes: kernel_gates_apis}
+        - {kind: memory, invariants: [ME-17], assumes: kernel_gates_apis}
+        - {kind: timer, invariants: [TM-16], assumes: kernel_gates_apis}
+        - {kind: agent_comm, invariants: [AC-18], assumes: kernel_gates_apis}
+        - {kind: identity_scheme, invariants: [IS-58], assumes: kernel_gates_apis}
+    no_secret_in_state:
+      level: mas
+      statement: "No secret value is in a checkpoint, an event, an error or a snapshot a plugin adds."
+      needs:
+        - {kind: checkpoint_store, invariants: [CS-09, CS-11], assumes: kernel_keeps_secrets_out}
+        - {kind: secret_store, invariants: [SS-04], assumes: kernel_keeps_secrets_out}
+        - {kind: observability, invariants: [OB-13], assumes: kernel_keeps_secrets_out}
+        - {kind: governance, invariants: [GV-03], assumes: kernel_keeps_secrets_out}
+    sender_is_authenticated:
+      level: mas
+      statement: "A message is attributed to the sender the transport authenticated, and an identity that does not verify is refused."
+      needs:
+        - {kind: agent_comm, invariants: [AC-04], assumes: transport_names_the_sender}
+        - {kind: identity_scheme, invariants: [IS-11, IS-13], assumes: transport_names_the_sender}
+    delivered_once:
+      level: mas
+      statement: "A message sent once is delivered once."
+      needs:
+        - {kind: agent_comm, invariants: [AC-12], assumes: transport_adds_no_message}
+        - {kind: agent_expose, invariants: [AE-03], assumes: transport_adds_no_message}
+    provenance_across_delegation:
+      level: mas
+      statement: "Every event a child agent emits (a sub-agent, an agent over A2A, SLIM or MCP) can be traced to the parent event that caused it: the message carries the sender's trace, each hop names the span of the message that caused it, a hop that cannot carry the trace is refused or reported and never dropped in silence, and the sink keeps the ids it was given."
+      needs:
+        - {kind: agent_comm, invariants: [AC-07, AC-22, AC-23], assumes: transport_carries_the_trace}
+        - {kind: observability, invariants: [OB-17], assumes: kernel_runs_a_turn_in_the_hosts_context}
+    every_step_observed:
+      level: mas
+      statement: "Every step a table of an agent takes (a row of the kernel's own tables or of a machine it hosts) is exactly one value-free machine_step event, in the order it fired, so a run can be judged from its events alone."
+      needs:
+        - {kind: machine_conformance, invariants: [MC-16], assumes: kernel_observes_every_row}
+    delegated_budget_conserved:
+      level: mas
+      statement: "What a parent grants a child it no longer holds, so the total over the agents of a team is conserved."
+      gap: "Each table states its own conservation (children, wallet: MC-15) and `mas-ctl verify` proves it on the edge (CS-7 of the transport report); no invariant of a kit states the total across agents."
+      gap_kind: open
+
+  # Every invariant names a property above or is local: it checks the contract of its own kind, which the kernel and
+  # the other plugins rely on, and no property of a machine or of the MAS rests on it yet. A kind is local by default,
+  # with the number of invariants the default covers: adding an invariant to a kit fails until a person names a property
+  # for it or marks it local on purpose (here, by `kinds` or one by one in `invariants`).
+  local:
+    kinds:
+      design_pattern: {count: 28, reason: "the contract of the design pattern kind itself (the agent's control loop, which decides what to ask next): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      system_plugin: {count: 11, reason: "the contract of the system plugin kind itself (the tools the kernel runs for the agent (timer, inbox, human question, sub-agents)): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      receive_api: {count: 11, reason: "the contract of the receive api kind itself (what happens to a message that reaches the agent (queue, start a turn, steer, forward)): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      governance: {count: 15, reason: "the contract of the governance kind itself (what is allowed, judged at every call and every engine return): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      context_manager: {count: 8, reason: "the contract of the context manager kind itself (the conversation history the model is shown): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      call_layer: {count: 11, reason: "the contract of the call layer kind itself (the next call of the pipeline (model call, tool call), wrapped): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      comm_pattern: {count: 7, reason: "the contract of the comm pattern kind itself (who a send goes to (the members of a group)): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      checkpoint_store: {count: 7, reason: "the contract of the checkpoint store kind itself (the snapshots a session can be restored or backtracked to): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      admission: {count: 12, reason: "the contract of the admission kind itself (when a run of an experiment may start, so that the runs in flight stay within what the endpoint accepts): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      agent_comm: {count: 16, reason: "the contract of the agent comm kind itself (the link an agent uses to send a message to another agent and get its answer): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      agent_directory: {count: 11, reason: "the contract of the agent directory kind itself (a registry mas-ctl lists agent records in (search, publish and withdraw a record)): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      agent_expose: {count: 9, reason: "the contract of the agent expose kind itself (the face an agent shows to its callers, an application that serves its card and takes its messages): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      agent_loop: {count: 14, reason: "the contract of the agent loop kind itself (the seam between a task a host hands over and the loop that runs it (the kernel, or an external harness)): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      analyzer: {count: 10, reason: "the contract of the analyzer kind itself (the report on a merged results tree, produced after the runs by any process that has the tree): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      artifact: {count: 13, reason: "the contract of the artifact kind itself (a thing a run leaves behind, with its place, its format and its live stream): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      assembler: {count: 14, reason: "the contract of the assembler kind itself (the prompt an agent sends to its model, assembled from the history, the memory and the skills within the token budget): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      authorizer: {count: 11, reason: "the contract of the authorizer kind itself (who may talk to an agent once the identity scheme has verified who they are): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      codec: {count: 14, reason: "the contract of the codec kind itself (the artifacts (events, traces) a pipeline writes to and reads from a store): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      control_protocol: {count: 10, reason: "the contract of the control protocol kind itself (the wire on which an outside client drives a running agent system through its control object): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      engine_tool_provider: {count: 14, reason: "the contract of the engine tool provider kind itself (the tools that run another agent (delegate to a peer, spawn a child), and the children they start): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      eval_metric: {count: 10, reason: "the contract of the eval metric kind itself (the score of one run, written next to the other metrics of an evaluation): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      execute_sandbox: {count: 14, reason: "the contract of the execute sandbox kind itself (the host's directory and environment while a tool body runs after governance said ALLOW): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      executor: {count: 12, reason: "the contract of the executor kind itself (one attempt at a run, its deadline, and the verdict the retrier and the result file are built from): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      framing_layer: {count: 11, reason: "the contract of the framing layer kind itself (the frame a protocol puts round the text of a message above the identity layer, written on send and read on receive): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      hitl_contract: {count: 12, reason: "the contract of the hitl contract kind itself (the question a tool asks a human and the answer that resumes the agent): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      hitl_responder: {count: 9, reason: "the contract of the hitl responder kind itself (the answer to a question the kernel asked a human): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      identity_scheme: {count: 51, reason: "the contract of the identity scheme kind itself (the identity an agent presents, verifies and delegates (wallet, verifier, evidence)): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      lifecycle_hook: {count: 9, reason: "the contract of the lifecycle hook kind itself (what mas-ctl calls when an exposure or a run opens or closes (a record, a route), built from a row of the infra): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      llm_provider: {count: 15, reason: "the contract of the llm provider kind itself (the model a turn asks, an answer to a conversation in the shape the engine reads): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      machine_conformance: {count: 12, reason: "the contract of the machine conformance kind itself (the Mealy machines of MAS Lab (the scheduler phases, a parallel batch of tool calls, the activation slot, the timer inbox, the host flow that couples a timer, the inbox queue and the slot, the children an agent spawns, and the wallet behind the identity API) as specs (YAML, schema machine/v1) that the runtime runs as they are written and the code is checked against): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      memory: {count: 14, reason: "the contract of the memory kind itself (what an agent remembers between turns and sessions (episodic, semantic, procedural)): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      observability: {count: 15, reason: "the contract of the observability kind itself (a sink that records what the run does, beside the kernel log): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      policy_importer: {count: 10, reason: "the contract of the policy importer kind itself (a customer's policy or workflow document, read once and turned into the tables the runtime runs as vetoes on the scheduler's hooks): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      related_state: {count: 11, reason: "the contract of the related state kind itself (the workspace files a session works in, kept beside the checkpoint by a pointer and put back on restore): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      retrier: {count: 9, reason: "the contract of the retrier kind itself (whether a failed run runs again and after how long, in-process and across rounds rebuilt from result files): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      run_selector: {count: 10, reason: "the contract of the run selector kind itself (which planned runs a pipeline runs next, from the pool the host hands over and the scores of the scenarios): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      sandbox_policy: {count: 8, reason: "the contract of the sandbox policy kind itself (a sandbox policy file of one format, read as what a sandbox here can enforce): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      scenario_generator: {count: 10, reason: "the contract of the scenario generator kind itself (the runs an experiment plans, which every result row, resume and retry is keyed by): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      scheduler: {count: 9, reason: "the contract of the scheduler kind itself (the order an experiment's planned runs are started in, and so which runs a resumed experiment runs): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      secret_generator: {count: 7, reason: "the contract of the secret generator kind itself (the value of a secret that mas-ctl writes into the file store when it is missing): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      secret_store: {count: 12, reason: "the contract of the secret store kind itself (the values behind the secret refs of a manifest): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      send_api: {count: 11, reason: "the contract of the send api kind itself (the tools an agent is given to send and delegate to other agents, restricted to the peers and groups it may reach): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      service: {count: 8, reason: "the contract of the service kind itself (one kind of service the ctl service engine runs (a process, a compose project), started, probed and stopped): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      skill_catalog: {count: 10, reason: "the contract of the skill catalog kind itself (the list of skills the model is told it may activate (name and when-to-use only)): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      skill_impl: {count: 17, reason: "the contract of the skill impl kind itself (the engine that finds, activates, reads and runs the skills): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      skill_shell: {count: 13, reason: "the contract of the skill shell kind itself (the tool that runs a script or a command launcher of a skill): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      skill_tools: {count: 12, reason: "the contract of the skill tools kind itself (the tools the model uses to activate a skill and read its files): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      step: {count: 15, reason: "the contract of the step kind itself (one stage of an experiment pipeline, built from a name and a config): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      summarizer: {count: 13, reason: "the contract of the summarizer kind itself (the older turns of a history, compressed into text or dropped): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      team_source: {count: 7, reason: "the contract of the team source kind itself (who is in a team, read by the team authorization provider at every decision): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      timer: {count: 13, reason: "the contract of the timer kind itself (the timers an agent arms to hear from itself later (a message to itself when one is due)): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      tool_provider: {count: 17, reason: "the contract of the tool provider kind itself (the tools an agent may call, advertised to the model and run by name): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      topology: {count: 11, reason: "the contract of the topology kind itself (which agents of a system may reach which, expanded from a named shape at deploy time): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      transport_classifier: {count: 9, reason: "the contract of the transport classifier kind itself (the native transport events made from the SDK spans of a protocol): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      turn_end: {count: 10, reason: "the contract of the turn end kind itself (the call a turn with no termination makes, and the bound of a request): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      user_io_contract: {count: 10, reason: "the contract of the user io contract kind itself (the progress updates shown to whoever watches a session): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      webserver: {count: 11, reason: "the contract of the webserver kind itself (the server that serves an agent's ASGI application on a host and a port): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+    invariants:
+      identity_scheme:
+        IS-52: "binds a scheme into the send stack of an agent: it checks the identity layer over a recording lower layer, and no property of the MAS rests on it yet"
+        IS-53: "binds a scheme into the send stack of an agent: it checks the identity layer over a recording lower layer, and no property of the MAS rests on it yet"
+        IS-54: "binds a scheme into the send stack of an agent: it checks the identity layer over a recording lower layer, and no property of the MAS rests on it yet"
+        IS-57: "binds a scheme into the send stack of an agent: it checks the identity layer over a recording lower layer, and no property of the MAS rests on it yet"

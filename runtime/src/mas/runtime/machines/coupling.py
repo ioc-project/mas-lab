@@ -27,7 +27,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from mas.runtime.machines.spec import SPECS, Machine, State, load, load_file
+from mas.runtime.machines.spec import SPECS, Machine, State, evaluate, load, load_file, names_in
 
 COUPLINGS = SPECS / "couplings"
 HOP_LIMIT = 1000  # a loop of links that never ends is an error, not a hang
@@ -67,6 +67,10 @@ class Coupling:
     # operator's steer on an idle agent is a message to the host (``dp_scheduler.steer`` -> ``host_flow.msg``), whose
     # slot begins the turn and tells the scheduler; the machine at the end says what follows and the links deliver it.
     routes: Mapping[Port, Port] = field(default_factory=dict)
+    # What the outside may do, by input: ``machine.input`` -> an expression over the state of every machine, each
+    # variable written ``<machine>_<variable>`` (``dp_scheduler_hold != 'none'``). An input with a rule is fed only in
+    # the states where it holds; one without is fed whenever the machine's own ``where`` allows it.
+    environment: Mapping[str, str] = field(default_factory=dict)
     base: Path | None = None  # where the coupling file is: a machine named ``x.yaml`` is read from there
     # Machines a plugin brings (not in the library of MAS Lab): by name, already read and checked.
     extra: Mapping[str, Machine] = field(default_factory=dict, compare=False)
@@ -133,7 +137,35 @@ class Coupling:
                 bad.append(f"{name}.{stale}: declared external but is not an input")
             bad += [f"{name}: {p}" for p in table.problems()]
         bad += self._loop_problems(tables)
+        bad += self.environment_problems(tables)
         return bad
+
+    def environment_problems(self, tables: Mapping[str, Machine]) -> list[str]:
+        """What is wrong with the environment rules: an input that is not one of the machines', an expression that
+        does not read, or a name that is not ``<machine>_<variable>`` of a machine of the coupling."""
+        known = {f"{n}_{v}" for n, t in tables.items() for v in (*t.names, *t.derived)} | {"True", "False"}
+        bad: list[str] = []
+        for key, expr in self.environment.items():
+            machine, _, inp = key.partition(".")
+            if machine not in tables or inp not in {i.name for i in tables[machine].inputs}:
+                bad.append(f"environment {key}: not an input of a machine of the coupling")
+                continue
+            try:
+                bad += [f"environment {key}: {n} in {expr!r} is not a variable" for n in sorted(names_in(expr) - known)]
+            except (SyntaxError, ValueError) as exc:
+                bad.append(f"environment {key}: {exc}")
+        return bad
+
+    def allows(self, machine: str, inp: str, states: Mapping[str, State], tables: Mapping[str, Machine]) -> bool:
+        """Whether the outside may give ``machine`` the input ``inp`` when the machines are in ``states``."""
+        expr = self.environment.get(f"{machine}.{inp}")
+        if expr is None:
+            return True
+        env = {f"{n}_{k}": v for n, t in tables.items() if n in states for k, v in t.env(states[n]).items()}
+        try:
+            return bool(evaluate(expr, env))
+        except (KeyError, ValueError):  # it names a machine that is not here: the rule has nothing to say
+            return True
 
     def needs(self, tables: Mapping[str, Machine] | None = None) -> dict[str, tuple[str, ...]]:
         """What each machine needs, derived from the syncs it joins: the output side of a link (or the machine that
@@ -319,6 +351,7 @@ def from_dict(data: Mapping[str, Any]) -> Coupling:
         "variant_of",
         "no_input",
         "routes",
+        "environment",
     }
     if extra:
         raise ValueError(f"unknown keys {sorted(extra)}")
@@ -345,6 +378,7 @@ def from_dict(data: Mapping[str, Any]) -> Coupling:
         variant_of={str(k): str(v) for k, v in dict(data.get("variant_of") or {}).items()},
         no_input={str(k): str(v) for k, v in dict(data.get("no_input") or {}).items()},
         routes=routes,
+        environment={str(k): str(v) for k, v in dict(data.get("environment") or {}).items()},
     )
 
 

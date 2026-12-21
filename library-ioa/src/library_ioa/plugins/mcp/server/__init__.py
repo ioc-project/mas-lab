@@ -6,13 +6,16 @@ import argparse
 import importlib.util
 import logging
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from functools import wraps
 from inspect import Parameter, Signature, iscoroutinefunction, signature
 from pathlib import Path
 from typing import Any, Dict, List
 
+from mas.library.standard.lib.comm.headers import bound_headers, hop_headers
 from mas.library.standard.lib.stack import Handler
+from mas.runtime.boundary.agentcomm.protocol import bound_span, bound_trace, span_of, trace_of
 from mas.runtime.entrypoint import install_host_environment
 from mas.runtime.manifest.schema.tool import ToolDocument
 from mas.runtime.secrets.errors import SecretRefError
@@ -74,6 +77,33 @@ def _declares_context(fn: Any) -> bool:
         return False
 
 
+def _inbound_traceparent(ctx: Any) -> str:
+    """The caller's ``traceparent`` as the request's ``_meta`` carries it, or ``""``: checked as a header is, and a
+    value that is not a W3C trace context is not a trace."""
+    try:
+        meta = ctx.request_context.meta
+        raw = meta.get("traceparent") if isinstance(meta, dict) else getattr(meta, "traceparent", None)
+        if not (isinstance(raw, str) and trace_of(raw)):
+            return ""
+        return hop_headers({"traceparent": raw}).get("traceparent", "")
+    except Exception:
+        return ""
+
+
+@contextmanager
+def _bound_caller_trace(traceparent: str) -> Iterator[None]:
+    """The tool runs in the caller's trace: its comm headers, trace and cause are those the call arrived with."""
+    if not traceparent:
+        yield
+        return
+    with (
+        bound_headers({"traceparent": traceparent}),
+        bound_trace(trace_of(traceparent)),
+        bound_span(span_of(traceparent)),
+    ):
+        yield
+
+
 def _invoke_tool(
     tool_instance: Any,
     tool_name: str,
@@ -108,9 +138,10 @@ def _wrapped_tool_fn(
 
     tool_callable = _tool_callable(tool_instance)
     accepts_context = _declares_context(tool_callable)
-    if accepts_context:
-        sig_params.append(Parameter("ctx", Parameter.KEYWORD_ONLY, annotation=Context))
-        annotations["ctx"] = Context
+    # the context is always asked for: the request's ``_meta`` carries the caller's trace (handed to the tool only
+    # when the tool declares it)
+    sig_params.append(Parameter("ctx", Parameter.KEYWORD_ONLY, annotation=Context))
+    annotations["ctx"] = Context
 
     if iscoroutinefunction(tool_callable):
 
@@ -128,17 +159,21 @@ def _wrapped_tool_fn(
 
             announce = hooks_enabled()
             key = new_call_key(tool_name) if announce else ""
-            if announce:
-                emit_call_received(tool=tool_name, source="", target="", key=key)
-            try:
-                result = await _invoke_tool(tool_instance, tool_name, kwargs, ctx=ctx, accepts_context=accepts_context)
-            except BaseException as exc:
+            traceparent = _inbound_traceparent(ctx)
+            with _bound_caller_trace(traceparent):
                 if announce:
-                    emit_call_error(side="server", tool=tool_name, key=key, error_type=type(exc).__name__)
-                raise
-            if announce:
-                emit_call_completed(side="server", tool=tool_name, source="", target="", key=key)
-            return as_mcp_tool_result(result)
+                    emit_call_received(tool=tool_name, source="", target="", key=key, traceparent=traceparent)
+                try:
+                    result = await _invoke_tool(
+                        tool_instance, tool_name, kwargs, ctx=ctx, accepts_context=accepts_context
+                    )
+                except BaseException as exc:
+                    if announce:
+                        emit_call_error(side="server", tool=tool_name, key=key, error_type=type(exc).__name__)
+                    raise
+                if announce:
+                    emit_call_completed(side="server", tool=tool_name, source="", target="", key=key)
+                return as_mcp_tool_result(result)
 
     else:
 
@@ -156,17 +191,19 @@ def _wrapped_tool_fn(
 
             announce = hooks_enabled()
             key = new_call_key(tool_name) if announce else ""
-            if announce:
-                emit_call_received(tool=tool_name, source="", target="", key=key)
-            try:
-                result = _invoke_tool(tool_instance, tool_name, kwargs, ctx=ctx, accepts_context=accepts_context)
-            except BaseException as exc:
+            traceparent = _inbound_traceparent(ctx)
+            with _bound_caller_trace(traceparent):
                 if announce:
-                    emit_call_error(side="server", tool=tool_name, key=key, error_type=type(exc).__name__)
-                raise
-            if announce:
-                emit_call_completed(side="server", tool=tool_name, source="", target="", key=key)
-            return as_mcp_tool_result(result)
+                    emit_call_received(tool=tool_name, source="", target="", key=key, traceparent=traceparent)
+                try:
+                    result = _invoke_tool(tool_instance, tool_name, kwargs, ctx=ctx, accepts_context=accepts_context)
+                except BaseException as exc:
+                    if announce:
+                        emit_call_error(side="server", tool=tool_name, key=key, error_type=type(exc).__name__)
+                    raise
+                if announce:
+                    emit_call_completed(side="server", tool=tool_name, source="", target="", key=key)
+                return as_mcp_tool_result(result)
 
     wrapped.__name__ = tool_name
     wrapped.__doc__ = description

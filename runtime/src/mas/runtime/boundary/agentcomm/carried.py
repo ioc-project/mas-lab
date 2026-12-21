@@ -5,7 +5,8 @@
 This module is the transport-neutral contract (the spec's sections 3 to 7). It knows no protocol: a binding (A2A or
 another) maps :class:`Offer`, :class:`Profile` and :class:`Packet` to what its protocol carries, and a link claims the
 capabilities ``negotiate`` and ``carries`` only when its binding does. Nothing here imports a protocol or a crypto
-library: signing is behind :class:`Signer` and :class:`Verifier`.
+library: signing is behind :class:`Signer` and :class:`Verifier`, and an edge's key reference is resolved at run time by
+an optional :class:`KeyStore` (off by default: with none, a required key refuses the send).
 
 The flow of one exchange::
 
@@ -22,13 +23,14 @@ receiving side. Events name the field and the outcome, never a value (:attr:`Rec
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.boundary.agentcomm.protocol import AgentCommError, current_span, current_trace
 
 PROFILE = "mas-carried/1"
 #: The one reserved key of a carried bag: the sealed proof of the other keys (a JSON text). It is not a field name.
@@ -41,7 +43,8 @@ MISSING = "carried.missing"
 REJECTED = "carried.rejected"
 UNSUPPORTED = "carried.unsupported"
 UNNEGOTIATED = "carried.unnegotiated"
-CODES = (UNKNOWN_FIELD, OUT_OF_RANGE, UNTRUSTED, MISSING, REJECTED, UNSUPPORTED, UNNEGOTIATED)
+KEY_MISSING = "carried.key_missing"
+CODES = (UNKNOWN_FIELD, OUT_OF_RANGE, UNTRUSTED, MISSING, REJECTED, UNSUPPORTED, UNNEGOTIATED, KEY_MISSING)
 
 
 class CarriedRefusal(AgentCommError):
@@ -229,6 +232,52 @@ class Verifier(Protocol):
     def verify(self, kid: str, alg: str, payload: bytes, signature: str) -> str | None: ...
 
 
+@runtime_checkable
+class KeyStore(Protocol):
+    """Resolves the key reference an edge names (``signing.key`` of a peer) to the signer of that key, at run time.
+
+    The reference is a name, never key material; the store belongs to the deployment and is optional: an edge that
+    names a key and has no store is checked to name one, not to resolve (see :func:`edge_signer`)."""
+
+    def signer(self, ref: str) -> Signer | None:
+        """The signer of ``ref``, or ``None`` when the store does not hold it."""
+
+
+def edge_signer(store: KeyStore | None, signing: Mapping[str, Any] | None) -> Signer | None:
+    """The signer an edge needs, from its ``signing`` declaration: ``None`` when the edge does not require signing.
+
+    A key that is required and cannot be resolved (no store, no key named, a name the store does not hold) refuses the
+    send with ``carried.key_missing`` before anything leaves, naming the reference and never a value."""
+    if not signing or signing.get("required") is not True:
+        return None
+    ref = str(signing.get("key") or "").strip()
+    if not ref:
+        raise CarriedRefusal(KEY_MISSING, "signing is required and the edge names no key")
+    found = store.signer(ref) if store is not None else None
+    if found is None:
+        why = "no key store was given" if store is None else "the key store does not hold it"
+        raise CarriedRefusal(KEY_MISSING, f"the key `{ref}` cannot be resolved: {why}")
+    return found
+
+
+def provenance_row(event: str, packet: Packet) -> dict[str, Any]:
+    """What a hop of carried state leaves for the chain: the trace and the cause span of the message that carries it,
+    and the digest of the packet's signature (never a field value, never the signature itself), so the packets of a
+    chain of delegations can be followed from one file: the digest a sender sealed is the digest a receiver admitted."""
+    row: dict[str, Any] = {
+        "event": event,
+        "message_id": packet.message_id,
+        "names": sorted(packet.fields),
+        "signature": hashlib.sha256(packet.signature.encode("utf-8")).hexdigest()[:16] if packet.signature else "",
+    }
+    trace = current_trace()
+    if trace:
+        row["trace_id"] = trace
+        if current_span():
+            row["parent_span_id"] = current_span()
+    return row
+
+
 class ReplayGuard:
     """A message id is taken at most once within its expiry (CS-5)."""
 
@@ -258,6 +307,15 @@ class Sender:
         ttl_s: int = 60,
     ) -> None:
         self.agent_id, self.signer, self._clock, self.ttl_s = agent_id, signer, clock, ttl_s
+        self.provenance: list[dict[str, Any]] = []  # one row for each packet sealed (see :func:`provenance_row`)
+
+    @classmethod
+    def for_edge(
+        cls, agent_id: str, signing: Mapping[str, Any] | None, store: KeyStore | None = None, **kwargs: Any
+    ) -> Sender:
+        """A sender whose signer is the key the edge names, resolved now: a send that needs a key it cannot resolve is
+        refused here, not part-way (:func:`edge_signer`)."""
+        return cls(agent_id, edge_signer(store, signing), **kwargs)
 
     def offer(self, names: Iterable[str]) -> Offer:
         return Offer(tuple(sorted(set(names))), self.signer.alg if self.signer else "")
@@ -287,11 +345,12 @@ class Sender:
         if outside:
             raise CarriedRefusal(UNSUPPORTED, f"{outside} are not in the negotiated profile")
         packet = Packet(dict(fields), profile, message_id, recipient, int(self._clock()) + self.ttl_s, context_id)
-        if not profile.signed:
-            return packet
-        assert self.signer is not None  # settle() refused a profile this sender cannot sign
-        signature = self.signer.sign(signing_input(packet, self.agent_id))
-        return Packet(**{**packet.__dict__, "kid": self.signer.kid, "signature": signature})
+        if profile.signed:
+            assert self.signer is not None  # settle() refused a profile this sender cannot sign
+            signature = self.signer.sign(signing_input(packet, self.agent_id))
+            packet = Packet(**{**packet.__dict__, "kid": self.signer.kid, "signature": signature})
+        self.provenance.append(provenance_row("sealed", packet))
+        return packet
 
 
 @dataclass(frozen=True)
@@ -317,6 +376,7 @@ class Receiver:
     trusted: bool = False
     clock: Callable[[], float] = time.time
     events: list[tuple[str, tuple[str, ...]]] = field(default_factory=list)
+    provenance: list[dict[str, Any]] = field(default_factory=list)  # one row for each packet (:func:`provenance_row`)
     _profiles: dict[str, Profile] = field(default_factory=dict)
     _guard: ReplayGuard | None = None
 
@@ -348,8 +408,10 @@ class Receiver:
             admitted = self._admit(sender, packet)
         except CarriedRefusal as exc:
             self.events.append((exc.code, tuple(sorted(packet.fields))))
+            self.provenance.append(provenance_row(exc.code, packet))
             raise
         self.events.append(("admitted", tuple(sorted(packet.fields))))
+        self.provenance.append(provenance_row("admitted", packet))
         return admitted
 
     def _admit(self, sender: str, packet: Packet) -> Admitted:

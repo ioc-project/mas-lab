@@ -247,6 +247,12 @@ REGISTERED_HOOKS: dict[str, dict[str, Any]] = {
 }
 
 
+def _reference_hooks() -> dict[str, dict[str, Any]]:
+    from mas.testkit.reference.identity import HOOKS
+
+    return HOOKS
+
+
 def subject_for(cls: type, name: str, params: dict) -> IdentitySchemeSubject:
     """A registered scheme is made as the runtime makes it, with ``from_spec`` when the class has one."""
     from mas.runtime.secrets import SecretRef
@@ -254,7 +260,7 @@ def subject_for(cls: type, name: str, params: dict) -> IdentitySchemeSubject:
     settings = dict(params or REGISTERED_PARAMS.get(name, {}))
     if isinstance(settings.get("key"), dict):
         settings["key"] = SecretRef(name=settings["key"]["secret"])
-    hooks = REGISTERED_HOOKS.get(name, {})
+    hooks = REGISTERED_HOOKS.get(name) or _reference_hooks().get(cls.__qualname__, {})
     if hasattr(cls, "from_spec") and settings:
         return IdentitySchemeSubject(lambda **kw: cls.from_spec({**settings, **kw}), name, hooks)
     return IdentitySchemeSubject(lambda **kw: cls(**{**params, **kw}), name, hooks)

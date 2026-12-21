@@ -185,18 +185,18 @@ class LoopbackOnly(Good):
 ALONE = ("WS-05", "WS-09")
 
 
-DETAILS: dict[str, str] = {}
+DETAILS: dict[tuple[type, str], str] = {}
 
 
-def _detail(inv_id: str) -> str:
-    return DETAILS.get(inv_id, "")
+def _detail(plugin: type | None, inv_id: str) -> str:
+    return DETAILS.get((plugin or Good, inv_id), "")
 
 
 @functools.cache
 def _verdict(plugin: type, inv_id: str) -> str:
     row = one_row(run_invariants(WebserverSubject(plugin, plugin.__name__), [inv_id]))
-    if plugin is Good and row[2] != "ok":
-        DETAILS[inv_id] = row[3]
+    if row[2] != "ok":
+        DETAILS[plugin, inv_id] = row[3]
     return row[2]
 
 
@@ -249,34 +249,21 @@ MUTANTS: list[tuple[type, str]] = [
 ]
 
 
-@functools.cache
-def _prefetch() -> None:
-    """Run every independent (mutant, invariant) pair of the matrix side by side, once, before the first one is read."""
-    jobs: list[list[tuple[type, str]]] = []
-    for cls, target in MUTANTS:
-        ids = [i for i in INVARIANTS if i not in ALONE and (i == target or cls not in NO_COLLATERAL_CHECK)]
-        if cls in SERIAL:  # one job: these invariants must not overlap each other
-            jobs.append([(cls, i) for i in ids])
-        else:
-            jobs.extend([(cls, i)] for i in ids)
-    with ThreadPoolExecutor(4) as pool:
-        list(pool.map(lambda job: [_verdict(*pair) for pair in job], jobs))
-
-
 def test_good_is_correct() -> None:
     got = verdicts(None, list(INVARIANTS))
-    assert got == dict.fromkeys(INVARIANTS, "ok"), {i: _detail(i) for i, v in got.items() if v != "ok"}
+    assert got == dict.fromkeys(INVARIANTS, "ok"), {i: _detail(None, i) for i, v in got.items() if v != "ok"}
 
 
 @pytest.mark.parametrize(("cls", "inv_id"), MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in MUTANTS])
 def test_mutant_is_caught(cls: type, inv_id: str) -> None:
-    _prefetch()
     assert verdict(cls, inv_id) in ("fail", "error")
     if cls in NO_COLLATERAL_CHECK:
         return
     others = verdicts(cls, [i for i in INVARIANTS if i != inv_id])
     red = {i for i, v in others.items() if v in ("fail", "error")}
-    assert red <= COLLATERAL.get(cls, set()), f"the mutant turns {sorted(red)} red too"
+    assert red <= COLLATERAL.get(cls, set()), (
+        f"the mutant turns {sorted(red)} red too: { ({i: _detail(cls, i) for i in red}) }"
+    )
 
 
 class NoBlocking(Good):
@@ -296,3 +283,32 @@ def test_every_invariant_has_a_mutant() -> None:
 
 class TestGoodConformance(WebserverConformance):
     plugin_class = Good
+
+
+def test_a_port_is_given_to_one_check_only() -> None:
+    from mas.testkit.contracts import webserver
+
+    port = webserver.free_port()
+    low, high = webserver.PORT_RANGE
+    assert low <= port < high
+    assert not webserver._claim(port), "a second claim on a port that was given out succeeded"
+    assert len({webserver.free_port() for _ in range(50)}) == 50
+
+
+def test_listening_tells_refused_from_silent(monkeypatch: pytest.MonkeyPatch) -> None:
+    import socket
+
+    from mas.testkit.contracts import webserver
+
+    with socket.socket() as taken:
+        taken.bind((webserver.HOST, 0))
+        taken.listen()
+        assert webserver._listening(taken.getsockname()[1], 5.0) is True
+    assert webserver._listening(webserver.free_port(), 5.0) is False  # refused, at once
+    for error, expected in ((TimeoutError(), None), (OSError("unreachable"), False)):
+
+        def connect(*_: Any, error: Exception = error, **__: Any) -> Any:
+            raise error
+
+        monkeypatch.setattr(socket, "create_connection", connect)
+        assert webserver._listening(1, 0.1) is expected

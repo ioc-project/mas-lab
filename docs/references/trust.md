@@ -44,6 +44,9 @@ The machines are specs (YAML, schema `machine/v1`) in `mas/runtime/machines/spec
 | **A run can be judged offline.** `mas-ctl trace judge events.jsonl --machine dp_scheduler` reads the `machine_step` events and says whether each step is one the table allows from the state before it, or the first line where it is not; it refuses a run that loaded another version of the table. A run of another harness is judged through a mapping file, and `cannot judge` is said when the events the mapping needs are missing. | `testkit/tests/test_machine_judge.py` |
 | **A table may be certified.** A certificate beside a table (`<machine>.proof.json`, made outside this repository) is read, never trusted blindly: digest equal to the table's, signature of a trusted key. `engine.require_proofs: warn \| refuse` (off by default) acts on a table that is not `proven` or `bounded`. | `runtime/tests/test_machine_proof.py` |
 | The engine is as fast as a hand-written step. | `testkit/tests/test_machine_bench.py`: a step and a turn are held to a ratio of the hand-written one |
+| **Invariants plug onto properties.** Each property of a whole machine or MAS (`mas_properties.yaml`) names the invariants it needs of each kind on its path and what each assumes of the kernel, with how that assumption is known (tested, reviewed, assumed). `mas-ctl verify` reports it guaranteed only when every plugin on its path certifies them, and names a property no invariant covers. | `catalog.map_problems()` (every named kind, invariant and assumption exists; a property with no invariant is a gap with its reason); `testkit/tests/test_mas_properties.py` |
+| **Invariants are themselves tested.** A property of a table names a mutant of the kernel (a slot that never ends a turn, one that forgets its queue, a kernel that ignores a pause) that the invariants it needs must turn red, and the real kernel must pass; a mutant changes the kernel only through the seam `mas.testkit.machines.seam`. `certify-all` fails on an invariant that no plugin runs (the kit's reference plugins run each optional one). | `testkit/tests/test_property_mutants.py`, `testkit/tests/test_vacuity.py`, `testkit/tests/test_reference_plugins.py` |
+| **A machine property holds on the machines run together.** The properties written in the spec of each machine are held to every state and step of the machines of an agent wired by the host coupling; a property of a table is guaranteed only if it holds there. Every invariant names a property or is marked `local`. | `testkit/machines/compose.py`; `testkit/tests/test_composed_machines.py`, `testkit/tests/test_mas_properties.py` |
 
 ### The machine stack
 
@@ -67,6 +70,26 @@ The layers of the machines of `host`, derived from the syncs the machines join (
 
 ## What the checks do not reach
 
+* **Which invariants carry a property.** The map names 51 invariants; the 695 others are marked `local`: checks of one
+  kind's own contract that no property of a machine or of the MAS rests on yet.
+* **The composition is a walk of a model.** Machine properties are held to the machines of an agent run together from the
+  tables, not to the kernel's code (that is MC-01..MC-09). What the host can do is written in the coupling as
+  `environment` rules (a steer only when a turn began, a human's answer only when a call is held, a resume only after a
+  pause), an approximation of the host: a rule that is too wide hides a missing link, one that is too narrow hides a
+  state. A steer that starts an idle run is never fed, because it does not go through the host's flow. The three inputs
+  that stop the run (an abort, a terminate, a session ended by governance) are fed only to the walk of the stop
+  properties (`stop_is_reached`, `stop_is_final`), which prove that a stopped run reaches the stop state and takes
+  nothing further and that nothing is sent after it; the other properties are held without them, or "a turn can end"
+  would hold by stopping the run. The walk gives up (`not_checked`) past 30,000 states. In the coupling, both the
+  scheduler's `answer` and its `error` end the turn (the kernel does: `ReceiveHost` ends the turn and leaves the slot of
+  a failed turn).
+* **Reference plugins.** An optional invariant runs on a reference plugin that the kit ships beside the tests, not on a
+  plugin a user runs: it shows the invariant can run and hold, not that the plugins in use declare the feature. The
+  declared-features check (`testkit/declared.py`) closes part of this: it fails a shipped identity scheme, retrier or
+  executor whose class does not declare what its code keeps (today none). Other kinds are not decided from the class.
+  The reference sandbox is the OS-backed `confined` one where the machine has it (Seatbelt on macOS, Landlock on a recent
+  Linux) and the portable jail otherwise; `certify-all` prints a `NOTE` line naming which one ran, and the jail is
+  certified on its own as well. The Landlock case is not exercised in this repository's local runs.
 * **Depth.** Sequences are driven to six inputs (eight with `MAS_KIT_DEEP=1`) and by random walks; a fault that needs a
   longer or rarer sequence is not found. Counters have no bound in the spec; the walk of the graph caps them (two turns, two queued messages).
 * **The table is a description.** MC-01..MC-09 show the code equals the table. MC-14 and MC-15 show the table equals the
@@ -74,9 +97,9 @@ The layers of the machines of `host`, derived from the syncs the machines join (
 * **Rows left out.** `testkit/machines/spec.py` lists the rows of `kernel-invariants.md` that are not a machine row, each with its reason
   (a code property, a data property, checked by another kit).
 * **The kernel does not run from the scheduler spec.** The spec is the `react` pattern with one tool call at a time; another pattern decides its next phase itself, the batch specs model three calls where the kernel handles any number, and the phase of a step is only known after governance has been asked in the middle of it. The shadow run ties the kernel to the spec; it does not replace the kernel's code.
-* **Lifecycle across the host.** `host_flow` couples a timer, the queue and the slot. The kernel's pause, resume and abort
-  are coupled to the scheduler and the batch tables. A product of the scheduler, the slot and the inbox under a pause
-  or an abort is not built: how a pause of the session reaches the inbox is checked by the control tests (level 2), not by a table.
+* **Lifecycle across the host.** `host_flow` couples a timer, the queue and the slot. The kernel's pause and resume are
+  walked in the product of the scheduler, the slot and the inbox; an abort, a terminate and a session ended by governance
+  are not (see above). How a pause of the session reaches the inbox is checked by the control tests (level 2), not by a table.
 * **Documents are not hashed.** A certificate goes stale when code changes, not when a document does; a changed document is found the next time the check runs (CI runs it on every change).
 * **Single process.** A host serving several agents, or a crash between two inputs, is not driven.
 * **Real clock.** The tables say what a due timer does, not when; MC-11 checks timing in hundreds of milliseconds.

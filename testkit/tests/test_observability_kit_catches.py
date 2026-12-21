@@ -82,6 +82,7 @@ class Good(ObservabilityPlugin):
             "step": step,
             "timestamp": event.timestamp,
             "attributes": plain(event.attributes),
+            **({"trace_id": event.trace_id, "parent_span_id": event.parent_span_id} if event.trace_id else {}),
         }
 
     def on_transition(self, event) -> None:
@@ -284,6 +285,16 @@ class WritesSecret(Good):
         return rec
 
 
+class LosesProvenance(Good):
+    """Writes the record without the ids that tie it to the event that caused it."""
+
+    def _record(self, event) -> dict:
+        rec = super()._record(event)
+        rec.pop("trace_id", None)
+        rec.pop("parent_span_id", None)
+        return rec
+
+
 def verdict(cls: type, inv_id: str) -> str:
     exporting = (lambda ep: cls(endpoint=ep)) if issubclass(cls, Exporting) else None
     sub = ObservabilitySubject(cls, cls.__name__, make_exporting=exporting)
@@ -317,6 +328,7 @@ MUTANTS = [
     (RawRecord, "OB-11"),
     (Swallows, "OB-12"),
     (WritesSecret, "OB-13"),
+    (LosesProvenance, "OB-17"),
     (IgnoresExclude, "OB-14"),
     (FilterDropsMore, "OB-14"),
     (ExportsNothing, "OB-15"),
@@ -379,6 +391,9 @@ class SpanSink:
         out = {"mas.call.id": start.call_id, "mas.agent.id": start.agent_id, "session.id": f"kit_{start.session_id}"}
         if self.task:
             out["mas.task.id"] = start.task_id
+        if start.trace_id:
+            out["mas.trace_id"] = start.trace_id
+            out["mas.parent_span_id"] = start.parent_span_id
         return out
 
     def on_transition(self, event: Any) -> None:
@@ -446,6 +461,13 @@ class SpanWritesSecret(SpanSink):
         return out
 
 
+class SpanLosesProvenance(SpanSink):
+    def _attrs(self, start: Any) -> dict:
+        out = super()._attrs(start)
+        out.pop("mas.parent_span_id", None)
+        return out
+
+
 def span_subject(cls: type) -> ObservabilitySubject:
     from mas.testkit.contracts.observability import SpanReader
 
@@ -457,6 +479,7 @@ SPAN_MUTANTS = [
     (SpanDropsRecordFields, "OB-08"),
     (SpanReordered, "OB-03"),
     (SpanWritesSecret, "OB-13"),
+    (SpanLosesProvenance, "OB-17"),
 ]
 
 

@@ -884,6 +884,24 @@ class MCPClient:
             return copy.deepcopy(collected)
 
     async def call_tool(self, tool_name: str, arguments: dict[str, Any], **options: Any) -> dict[str, Any]:
+        """One tool call. A call made in a trace leaves with a child ``traceparent`` of it in the request's ``_meta``
+        (the span of this call), so what the tool's server does is tied to the call that caused it."""
+        from mas.library.standard.lib.comm import (
+            headers as _headers,  # noqa: F401  (it tells the runtime where the turn's trace is)
+        )
+        from mas.library.standard.lib.stack.trace import child_traceparent
+        from mas.runtime.boundary.agentcomm.protocol import ambient_traceparent, bound_send_traceparent
+
+        parent = ambient_traceparent()
+        if not parent:
+            return await self._call_tool_traced(tool_name, arguments, **options)
+        traceparent = child_traceparent(parent)
+        caller_meta = options.get("meta") or {}
+        options = {**options, "meta": {**caller_meta, "traceparent": traceparent}}
+        with bound_send_traceparent(traceparent):
+            return await self._call_tool_traced(tool_name, arguments, **options)
+
+    async def _call_tool_traced(self, tool_name: str, arguments: dict[str, Any], **options: Any) -> dict[str, Any]:
         from library_ioa.plugins.mcp.hooks import (
             emit_call_completed,
             emit_call_error,

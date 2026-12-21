@@ -30,7 +30,7 @@ def summary(report: dict) -> str:
     lines.append(
         f"{len(report.get('certified', []))} certified, {len(report.get('skipped', []))} skipped, "
         f"{len(report.get('failed', []))} violated invariants, {len(report.get('unchecked', []))} not checked, "
-        f"{len(report.get('uncertifiable', []))} not certifiable."
+        f"{len(report.get('vacuous', []))} vacuous, {len(report.get('uncertifiable', []))} not certifiable."
     )
     sections = (
         (
@@ -42,6 +42,11 @@ def summary(report: dict) -> str:
             "unchecked",
             "Invariants of the contract that did not run (fail the run)",
             [("Kind", "kind"), ("Plugin", "plugin"), ("Invariant", "invariant"), ("Why", "detail")],
+        ),
+        (
+            "vacuous",
+            "Invariants no registered plugin runs (fail the run)",
+            [("Kind", "kind"), ("Invariant", "invariant"), ("Why", "detail")],
         ),
         ("uncertifiable", "Not certifiable (fail the run)", [("Kind", "kind"), ("Plugin", "plugin"), ("Why", "why")]),
     )

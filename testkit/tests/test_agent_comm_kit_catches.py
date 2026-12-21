@@ -515,7 +515,7 @@ COLLATERAL = {
     RemoteTakesLateAnswer: {"AC-16"},
     Remembers: set(),
     DropsSender: {"AC-19", "AC-20"},  # no sender, so no minted context: the peer is given none
-    DropsHeaders: set(),
+    DropsHeaders: {"AC-07", "AC-22"},
 }
 
 MUTANTS = [
@@ -525,6 +525,7 @@ MUTANTS = [
     (TrustsCaller, "AC-04"),
     (DropsSender, "AC-04"),
     (DropsHeaders, "AC-07"),
+    (DropsHeaders, "AC-22"),
     (Truncates, "AC-05"),
     (SharedCell, "AC-06"),
     (LeaksAmbient, "AC-07"),
@@ -554,9 +555,9 @@ MUTANTS = [
 
 
 def test_good_is_correct() -> None:
-    assert {i: verdict(GoodGroupLink, i) for i in INVARIANTS if i not in {"AC-16", "AC-17"}} == dict.fromkeys(
-        (i for i in INVARIANTS if i not in {"AC-16", "AC-17"}), "ok"
-    )
+    asked = [i for i in INVARIANTS if i not in {"AC-16", "AC-17", "AC-23"}]
+    assert {i: verdict(GoodGroupLink, i) for i in asked} == dict.fromkeys(asked, "ok")
+    assert verdict(GoodGroupLink, "AC-23") == OUTSIDE  # a link that is not a stack is not asked about a stack's refusal
     assert verdict(GoodLink, "AC-14") == OUTSIDE  # a link that declares no group is not asked about groups
     assert {verdict(FakeRemote, i) for i in ("AC-16", "AC-17")} == {"ok"}
     assert {verdict(GoodLink, i) for i in ("AC-16", "AC-17")} == {OUTSIDE}  # in-process: no remote peer to ask about
@@ -590,7 +591,8 @@ def test_mutant_is_caught(cls: type, inv_id: str) -> None:
 
 def test_every_invariant_has_a_mutant() -> None:
     # AC-18 (the delegation gate) is mutated in test_api_gate_delegation_inbox_state_catches.py
-    assert {i for _, i in MUTANTS} | {"AC-18"} == set(INVARIANTS)
+    # AC-23 (a stack that cannot carry the trace) is mutated in test_a_stack_that_drops_the_trace_in_silence_is_caught
+    assert {i for _, i in MUTANTS} | {"AC-18", "AC-23"} == set(INVARIANTS)
 
 
 class _Wrapped:
@@ -632,6 +634,16 @@ def test_the_a2a_mesh_holds_and_a_broken_one_is_caught() -> None:
     for inv_id, breaks in A2A_MUTANTS.items():
         (row,) = run_invariants(AgentCommSubject(lambda: None, "a2a", _broken_a2a(**breaks)), [inv_id])
         assert row[2] in ("fail", "error"), f"{inv_id}: a broken a2a mesh was not caught ({row[2]})"
+
+
+def test_a_stack_that_drops_the_trace_in_silence_is_caught(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mutation: the stack sends over a link that carries no headers as if it did, and says nothing."""
+    from mas.library.standard.lib.stack.core import Stack
+
+    stack = AgentCommSubject(lambda: None, "stack")
+    assert one_row(run_invariants(stack, ["AC-23"]))[2] == "ok"
+    monkeypatch.setattr(Stack, "_carries_headers", lambda self: True)
+    assert one_row(run_invariants(stack, ["AC-23"]))[2] in ("fail", "error")
 
 
 def test_a_link_that_declares_it_carries_no_sender_or_no_headers_is_not_asked_about_them() -> None:

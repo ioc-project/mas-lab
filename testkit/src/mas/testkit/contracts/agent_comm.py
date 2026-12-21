@@ -1097,6 +1097,84 @@ def _undeclared_delegation_refused(s: AgentCommSubject) -> None:
         )
 
 
+@invariant(
+    "AC-22",
+    "A send made in a trace arrives in that trace: the receiver sees the sender's trace id, two traces sent at once "
+    "do not mix, and a send that belongs to no trace is not put in one of the others.",
+)
+def _trace_arrives(s: AgentCommSubject) -> None:
+    from mas.runtime.boundary.agentcomm.protocol import trace_of
+
+    async def body(peers: Peers, links: list[Any]) -> None:
+        a = links[0]
+        one, two = "1" * 32, "2" * 32
+
+        async def send(trace: str, task: str) -> None:
+            with bound_headers({"traceparent": f"00-{trace}-{'a' * 16}-01"}):
+                await a.asend("b", task)
+
+        await asyncio.gather(send(one, "in-one"), send(two, "in-two"))
+        await a.asend("b", "in-none")
+        arrived = {m["task"]: trace_of(m["headers"].get("traceparent")) for m in peers.received("b")}
+        assert arrived.get("in-one") == one, f"a send made in trace {one[:4]}.. arrived in {arrived.get('in-one')!r}"
+        assert arrived.get("in-two") == two, f"a send made in trace {two[:4]}.. arrived in {arrived.get('in-two')!r}"
+        assert arrived.get("in-none") not in (one, two), "a send made in no trace arrived in the trace of another"
+
+    _with_mesh(s, body)
+
+
+@invariant(
+    "AC-23",
+    "A stack over a link that carries no headers does not drop the trace in silence: a send that belongs to a trace "
+    "is refused (provenance.not_carried) or, when the stack is told to report, goes without it and leaves one "
+    "provenance_not_carried event; a send that belongs to no trace goes through either way.",
+)
+def _untraceable_hop(s: AgentCommSubject) -> None:
+    from unittest import mock
+
+    from mas.runtime.transport import emit
+
+    peers, links = _links_of(s)
+    _stop(links)
+    stack_class = type(links[0])
+    no_headers = frozenset({"delegation.send", "delegation.send_wait", "delegation.sender"})
+    in_trace = {"traceparent": "00-" + "3" * 32 + "-" + "b" * 16 + "-01"}
+
+    class _Headerless(_Bare):
+        agent_id = "a"
+
+        def capabilities(self) -> dict[str, bool]:
+            return {}
+
+    refusing = _Headerless(no_headers)
+    stack = stack_class(layers=[refusing])
+    asyncio.run(stack.asend("b", "no-trace"))
+    assert [g[1] for g in refusing.got] == ["no-trace"], "a send that belongs to no trace was refused"
+
+    async def traced(link: Any, task: str) -> Any:
+        with bound_headers(in_trace):
+            return await link.asend("b", task)
+
+    try:
+        asyncio.run(traced(stack, "traced"))
+    except AgentCommError as exc:
+        assert "provenance.not_carried" in str(exc), f"the refusal does not say why: {exc}"
+    else:
+        raise AssertionError("a send in a trace went over a link that carries no headers, and nothing said so")
+    assert [g[1] for g in refusing.got] == ["no-trace"], "the refused send reached the link"
+
+    reporting = _Headerless(no_headers)
+    events: list[Any] = []
+    with (
+        mock.patch.object(emit, "is_enabled", lambda: True),
+        mock.patch.object(emit, "emit_transport", events.append),
+    ):
+        asyncio.run(traced(stack_class(layers=[reporting], untraced="report"), "reported"))
+    assert [g[1] for g in reporting.got] == ["reported"], "a reported send did not go"
+    named = [e for e in events if e.attributes.get("event") == "provenance_not_carried"]
+    assert len(named) == 1, f"{len(named)} provenance_not_carried events for one send that lost its trace"
+
+
 def declared(subject: AgentCommSubject) -> set[str]:
     """The optional features the link declares, read from what its class says (``USES`` and capabilities), not tried.
 
@@ -1125,6 +1203,10 @@ def declared(subject: AgentCommSubject) -> set[str]:
         found.add("group")
     if not _declares_in_process(links):
         found.add("remote")
+    from mas.library.standard.plugins.agentcomm.stack import StackAgentComm
+
+    if all(isinstance(link, StackAgentComm) for link in links):
+        found.add("stacks")
     return found
 
 

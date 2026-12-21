@@ -1,6 +1,7 @@
 spec:
   kinds:
     retrier:
+      references: [mas.testkit.reference.retrier:Retrier]
       category: retrier
       resource: whether a failed run runs again and after how long, in-process and across rounds rebuilt from result files
       contract: mas.lab.benchmark.execution.roles:Retrier

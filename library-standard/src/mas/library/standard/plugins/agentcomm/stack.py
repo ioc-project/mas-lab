@@ -60,7 +60,9 @@ class StackAgentComm(LinkIdentity):
     ``send`` and ``asend`` raise ``AgentCommError`` for every failure, as the
     agent-call contract says: a layer's ``StackError`` comes out as
     ``StackSendError`` (an ``AgentCommError``), with the layer's error as the
-    cause. A send intent is honoured when the bottom link
+    cause. A send that belongs to a trace over a link that declares no headers cannot carry the trace:
+    ``untraced`` ``refuse`` (the default) refuses it, ``report`` sends it without the trace and records a
+    ``provenance_not_carried`` transport event. A send intent is honoured when the bottom link
     and every layer that declares intents honour it.
     """
 
@@ -71,6 +73,7 @@ class StackAgentComm(LinkIdentity):
         run_turn: Any = None,
         registry: Any = None,
         inbox_of: Any = None,
+        untraced: str = "refuse",
         **params: Any,
     ) -> None:
         self._inbox_of = inbox_of  # agent id -> the inbox that agent owns
@@ -83,7 +86,9 @@ class StackAgentComm(LinkIdentity):
         if not raw:
             raise ValueError("agent_comm/stack requires at least one layer")
         built = instantiate_layers("agent_comm", raw, extra)
-        self._stack = Stack([adapt_legacy(item, bottom=index == 0) for index, item in enumerate(built)])
+        self._stack = Stack(
+            [adapt_legacy(item, bottom=index == 0) for index, item in enumerate(built)], untraced=untraced
+        )
 
     def inbox(self, agent_id: str) -> Any:
         """The inbox ``agent_id`` owns, or None when the stack has no inbox directory."""

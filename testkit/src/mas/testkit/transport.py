@@ -34,7 +34,7 @@ from typing import Any
 
 LIMITS = (
     "the key reference of an edge is checked to be named, not to resolve in a key store: that store is the "
-    "deployment's",
+    "deployment's (given a key store, `verify(keys=store)`, it is resolved too, and this limit is not listed)",
     "CS-7 holds when every table on an edge states a conservation property that the kit proves; it does not check "
     "that two tables count in the same unit",
     "CS-1, CS-3, CS-5 and CS-8 are proved on the halves the runtime ships (the contract kit), not on a plugin's own "
@@ -77,7 +77,9 @@ def _conserved(machine: Any) -> tuple[bool, str]:
     return (not broken), (broken[0] if broken else f"{machine.name} keeps its conservation property")
 
 
-def _signing(edge: Mapping[str, Any], trusted: bool | None, names: list[str], takes: dict[str, Any]) -> dict[str, str]:
+def _signing(
+    edge: Mapping[str, Any], trusted: bool | None, names: list[str], takes: dict[str, Any], keys: Any = None
+) -> dict[str, str]:
     if trusted is None:
         return _row("CS-4", FAIL, "the link plugin is unknown: whether the hop is a trusted channel cannot be told")
     if trusted:
@@ -85,6 +87,14 @@ def _signing(edge: Mapping[str, Any], trusted: bool | None, names: list[str], ta
     signing = edge.get("signing") or {}
     if signing.get("required") is True:
         key = str(signing.get("key") or "").strip()
+        if key and keys is not None:
+            from mas.runtime.boundary.agentcomm.carried import CarriedRefusal, edge_signer
+
+            try:
+                edge_signer(keys, signing)
+            except CarriedRefusal as refusal:
+                return _row("CS-4", FAIL, refusal.why)
+            return _row("CS-4", OK, f"signed on a hop that leaves the process, with key `{key}`, held by the key store")
         if key:
             return _row("CS-4", OK, f"signed on a hop that leaves the process, with key `{key}`")
         return _row("CS-4", FAIL, "signing is required on a hop that leaves the process and no key is named")
@@ -97,7 +107,13 @@ def _signing(edge: Mapping[str, Any], trusted: bool | None, names: list[str], ta
 
 
 def edge_report(
-    a: str, b: str, sender: list[Any], receiver: list[Any] | None, edge: Mapping[str, Any], binding: Any
+    a: str,
+    b: str,
+    sender: list[Any],
+    receiver: list[Any] | None,
+    edge: Mapping[str, Any],
+    binding: Any,
+    keys: Any = None,
 ) -> dict[str, Any]:
     """The verdicts of one edge, one row per property."""
     from mas.library.standard.lib.comm.capabilities import binding_type, declared_capabilities, declared_in_process
@@ -115,7 +131,7 @@ def edge_report(
         rows += [_row("CS-4", NOT_CHECKED, why), _row("CS-6", FAIL, why), _row("CS-7", FAIL, why)]
     else:
         takes = {f"{m.name}.{c.name}": c for m in receiver for c in m.carries if c.on_receive}
-        rows.append(_signing(edge, trusted, names, takes))
+        rows.append(_signing(edge, trusted, names, takes, keys))
         bad = owner_problems(sender, receiver, where)
         rows.append(
             _row(
@@ -165,6 +181,7 @@ def transport_report(
     shipped: dict[str, list[Any]],
     *,
     run: bool = False,
+    keys: Any = None,
 ) -> dict[str, Any]:
     """The verdict of every edge that carries state, per property, the contract's own verdicts, and the limits."""
     edges: list[dict[str, Any]] = []
@@ -176,9 +193,10 @@ def transport_report(
             if not edge["enabled"]:
                 continue
             binding = edge["link"] or links.get(a) or "local"
-            edges.append(edge_report(a, b, sends, shipped.get(b) if b in agents else None, edge, binding))
+            edges.append(edge_report(a, b, sends, shipped.get(b) if b in agents else None, edge, binding, keys))
     contract = contract_rows(run=run) if edges else []
-    return {"edges": edges, "contract": contract, "limits": list(LIMITS) if edges else []}
+    limits = [why for why in LIMITS if keys is None or why is not LIMITS[0]] if edges else []
+    return {"edges": edges, "contract": contract, "limits": limits}
 
 
 def problems_of(report: Mapping[str, Any]) -> list[str]:

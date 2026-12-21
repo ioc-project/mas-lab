@@ -9,8 +9,10 @@ from typing import Any
 
 from mas.library.standard.lib.comm.capabilities import merge_capabilities
 from mas.library.standard.lib.stack.envelope import Envelope
+from mas.library.standard.lib.stack.errors import StackError
 from mas.library.standard.lib.stack.layer import Handler, Layer
 from mas.library.standard.lib.stack.trace import child_traceparent
+from mas.runtime.boundary.agentcomm.protocol import ambient_traceparent, bound_send_traceparent, current_span
 
 
 class Stack:
@@ -25,7 +27,10 @@ class Stack:
       and gives the result to the bottom layer.
     """
 
-    def __init__(self, layers: Sequence[Layer]) -> None:
+    def __init__(self, layers: Sequence[Layer], *, untraced: str = "refuse") -> None:
+        if untraced not in ("refuse", "report"):
+            raise ValueError("untraced is 'refuse' or 'report'")
+        self._untraced = untraced
         self._layers = list(layers)
         if not self._layers:
             raise ValueError("a stack requires at least one layer")
@@ -112,5 +117,60 @@ class Stack:
     def _stamped(envelope: Envelope) -> Envelope:
         return envelope.with_(headers={"traceparent": child_traceparent(envelope.headers.get("traceparent"))})
 
+    def _carries_headers(self) -> bool:
+        """Whether the transport at the bottom declares that it carries headers (the trace rides in them)."""
+        try:
+            return "delegation.headers" in self._layers[0].uses()
+        except Exception:  # a bottom that cannot say is read as carrying what it was always allowed to
+            return True
+
+    def _untraceable(self, envelope: Envelope) -> Envelope:
+        """A transport that cannot carry the trace: the send is refused, or reported and sent without it.
+
+        Only a send that belongs to a trace is concerned: a message with no context loses nothing."""
+        if not (ambient_traceparent() or envelope.headers.get("traceparent")):
+            return envelope
+        if self._untraced == "refuse":
+            raise StackError(
+                f"provenance.not_carried: the link to {envelope.meta.get('target')!r} carries no headers, so the trace "
+                "of this send cannot reach the receiver; the send is refused (untraced: report sends it, and says so)"
+            )
+        _report_untraced(envelope)
+        return envelope.with_(drop_headers=("traceparent",))
+
     async def asend(self, envelope: Envelope) -> Any:
-        return await self._top.asend(self._stamped(envelope))
+        if not self._carries_headers():
+            return await self._top.asend(self._untraceable(envelope))
+        stamped = self._stamped(envelope)
+        with bound_send_traceparent(stamped.headers["traceparent"]):
+            return await self._top.asend(stamped)
+
+
+def _report_untraced(envelope: Envelope) -> None:
+    """A transport event that says a send left without its trace: the break is visible, never silent."""
+    import time
+
+    from mas.runtime.schema.transport import INTERNAL, SOURCE_HOOK, TransportEvent
+    from mas.runtime.transport.emit import emit_transport, is_enabled
+
+    if not is_enabled():
+        return
+    emit_transport(
+        TransportEvent(
+            kind=INTERNAL,
+            protocol="local",
+            side="client",
+            correlation_key=f"untraced:{envelope.meta.get('target')}",
+            source=SOURCE_HOOK,
+            timestamp=time.time(),
+            session_id=str(envelope.meta.get("session") or ""),
+            agent_id=str(envelope.meta.get("sender") or ""),
+            attributes={
+                "event": "provenance_not_carried",
+                "target": str(envelope.meta.get("target") or ""),
+                "reason": "the link declares no delegation.headers",
+                "traceparent": ambient_traceparent(),
+                "caused_by_span": current_span(),
+            },
+        )
+    )
