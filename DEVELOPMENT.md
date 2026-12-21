@@ -84,6 +84,42 @@ The merge proof is the GitHub check named **ci-summary** (the repository ruleset
 
 Before you push, run `task verify-lint` (`task install-hooks` installs that as a pre-push hook). GitHub Actions runs the individual `verify-*` tasks as parallel jobs. `task ci` is optional and sequential; there is no local stamp that substitutes for the GitHub run.
 
+## Running a gate and parallel lanes
+
+`scripts/gate.sh` runs the checks a diff needs, one gate at a time:
+
+```bash
+scripts/gate.sh --plan   # what runs for this diff against origin/main, and what is skipped and why
+scripts/gate.sh          # run it: literals, Ruff on changed files, the selected tests, no coverage
+scripts/gate.sh --full   # every job and every test, once, before handing a unit over
+```
+
+- **One gate at a time.** A machine-wide lock (`/tmp/mas-lab-gate.lock.d`) makes a second gate wait and say who holds
+  it; a holder that died is taken over. xdist is capped at 2 workers (`--workers` never goes above 2) with
+  `--dist worksteal`. Do not start `-n auto` next to another lane: tests with wall-clock limits turn flaky under load.
+- **Selection.** It reuses `scripts/ci_paths.py` (which jobs), `scripts/ci_testkit_tests.py` (which testkit tests) and
+  `scripts/ci_certify_scope.py` (which plugins to certify), and prints every job it leaves out. A runtime change starts
+  nearly every job, as in CI. HITL, dry-run, the demo UI and the compliance suites keep their own tasks.
+- **Timings.** Every pytest step prints `--durations=25`, and the gate prints the seconds of each step.
+- **Ceiling.** Every test fails after 300 s (`timeout` in `pyproject.toml`). A test that needs longer carries
+  `@pytest.mark.timeout(n)`.
+- **RAM disk.** When `/Volumes/MASRAM` exists, `.envrc`, `scripts/gate.sh` and the Taskfile put temp folders, bytecode
+  and the Ruff and pytest caches there (`scripts/fast_env.sh`); without it nothing changes. These are developer
+  settings, not product settings.
+- **Certify.** `task certify-all` (`scripts/certify_all.py`) runs two kinds at once (`JOBS=n`
+  overrides, with care on a shared machine) and prints the seconds of each kind.
+
+Lanes that run side by side:
+
+- **Changelog.** Do not edit `CHANGELOG.md` in a lane. Add `changelog.d/<lane>-<slug>.md` with one entry;
+  `python3 scripts/changelog_merge.py` folds the fragments into `## Unreleased` and deletes them when notes are cut.
+- **Ownership.** Keep a `LANES.md` in the coordinating checkout: one line per lane naming the paths it owns. Shared
+  append-only files (the changelog above) go through fragments; two lanes that own the same path run one after the
+  other.
+- **Rebases.** Turn on `git config rerere.enabled true` once per clone, so a conflict resolved in one rebase is
+  replayed in the next. A generated file is never merged by hand: take either side and run
+  `task docs-gen`.
+
 ## Code style
 
 - Use Python 3.11+ with type hints where practical.

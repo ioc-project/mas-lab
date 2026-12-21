@@ -13,6 +13,16 @@ vars:
   # One pytest worker per core (pytest-xdist, in install-dev). Tests use per-test tmp paths and ports.
   XDIST: "-n auto"
 
+# Developer tooling only: temp dirs, bytecode and tool caches go to the RAM disk when /Volumes/MASRAM exists and fall
+# back to the usual places otherwise (same values as scripts/fast_env.sh, which .envrc and scripts/gate.sh source).
+env:
+  TMPDIR:
+    sh: 'if [ -w /Volumes/MASRAM ] && mkdir -p /Volumes/MASRAM/mas/tmp 2>/dev/null; then echo /Volumes/MASRAM/mas/tmp; else echo "${TMPDIR:-/tmp}"; fi'
+  PYTHONPYCACHEPREFIX:
+    sh: 'if [ -w /Volumes/MASRAM ] && mkdir -p /Volumes/MASRAM/mas/pycache 2>/dev/null; then echo /Volumes/MASRAM/mas/pycache; fi'
+  RUFF_CACHE_DIR:
+    sh: 'if [ -w /Volumes/MASRAM ] && mkdir -p /Volumes/MASRAM/mas/ruff 2>/dev/null; then echo /Volumes/MASRAM/mas/ruff; else echo "{{.ROOT_DIR}}/.ruff_cache"; fi'
+
 tasks:
   default:
     desc: List available tasks
@@ -117,10 +127,15 @@ tasks:
       - python3 scripts/ruff_changed.py format-check
 
   certify-all:
-    desc: "Certify every registered plugin against its contract (OUT=dir to keep the certificates; CHANGED=file, a list of changed paths, to certify only the plugins they can affect; REPORT=file to keep the JSON report; JOBS=n to certify n kinds at once)"
+    desc: "Certify every registered plugin against its contract (OUT=dir to keep the certificates; CHANGED=file, a list of changed paths, to certify only the plugins they can affect; REPORT=file to keep the JSON report; JOBS=n to certify n kinds at once, half the cores by default; prints seconds per kind)"
     deps: [install-dev]
     cmds:
-      - "{{.VENV}}/python -m mas.testkit.validate certify-all {{if .OUT}}--out {{.OUT}}{{end}} {{if .CHANGED}}--changed {{.CHANGED}}{{end}} {{if .REPORT}}--report {{.REPORT}}{{end}} {{if .JOBS}}--jobs {{.JOBS}}{{end}}"
+      - "{{.VENV}}/python scripts/certify_all.py {{if .OUT}}--out {{.OUT}}{{end}} {{if .CHANGED}}--changed {{.CHANGED}}{{end}} {{if .REPORT}}--report {{.REPORT}}{{end}} {{if .JOBS}}--jobs {{.JOBS}}{{end}}"
+
+  gate:
+    desc: "One gate at a time: lock, xdist cap, ruff on changed files and the tests the diff can affect (ARGS='--plan' to only print them, '--full' for the whole matrix, '--durations')"
+    cmds:
+      - "scripts/gate.sh {{.ARGS}}"
 
   verify-testkit:
     desc: "The testkit's own tests: each kit turns its broken plugins red (TESTS='paths' to run only those, as the testkit-tests CI job does for a pull request; the processes follow XDIST, '-n logical' in CI: one per vCPU, where '-n auto' counts physical cores; a test that runs over 300 s fails alone instead of holding the job)"
