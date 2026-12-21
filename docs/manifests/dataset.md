@@ -437,6 +437,32 @@ class GetMetrics(ToolContract):
 
 Overlay `spec.patch.params` reach tools the same way, as `ctx.runtime_params`.
 
+#### Writable tool fixtures
+
+A fixture is read-only: each call gets a copy. A mock tool that stands in for a service agents also write to (tickets, issues, documents) extends `FixtureRecordsTool` (`mas.library.standard.lib.fixture_records`). It keeps records in its own state: a write is seen by the next read, two runs never share them, and a checkpoint carries them.
+
+The dataset item seeds the records, under the tool's `plugin_id` (or `*`):
+
+```yaml
+tool_fixtures:
+  by_tool:
+    notes:
+      records:
+        note: {n1: {text: first}, n2: {text: second}}   # table: {id: record}
+```
+
+```python
+class Notes(FixtureRecordsTool):
+    plugin_id = "notes"
+
+    def list_tools(self, **_): ...
+
+    def call_tool(self, tool_name, arguments, *, ctx=None, **_):
+        self.record(ctx, "note", arguments["id"])["text"] = arguments["text"]   # LookupError when there is none
+```
+
+A record is flat: its fields are strings, numbers, booleans or null. The seed is applied once, so a restored checkpoint is not seeded again. A scorer reads the writes from the tool calls in the trace.
+
 A dataset version is a folder next to the agents and tools of the app version it evaluates:
 
 ```text

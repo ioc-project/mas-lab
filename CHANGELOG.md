@@ -230,6 +230,7 @@ reconciling the release notes with the code and docs currently on that branch.
 
 ### Added
 
+- `FixtureRecordsTool` (`mas.library.standard.lib.fixture_records`): a base for mock tools whose backend is a set of records. The dataset item seeds them through `inputs.tool_fixtures`; a write is seen by the next read, runs do not share them, and a checkpoint carries them.
 - A stream ends with a record whose `complete` is true: the controller publishes `<stream>.sealed` for any `custom.*` or `series.*` stream, not only the built-in ones. `fold_records` in `mas.lab.live_folds` reads a finished stream with the same fold a live view uses.
 - `seed:` in an experiment: run `r` calls the model with `seed + r`. Without it no seed is set and earlier cache keys stay valid.
 - `mas-ctl run-mas --seed N`: one seed for every model call of a run. It is sent where the provider takes one (OpenAI-style `seed`, Gemini `generationConfig.seed`, Mistral `random_seed`; Anthropic has none) and is part of the LLM cache key.
