@@ -18,6 +18,7 @@ from mas.library.standard.lib.authorize import AuthorizeError, Authorizer, Conte
 from mas.library.standard.lib.identity import holders, observe
 from mas.library.standard.lib.identity.contract import IdentityError, Verified
 from mas.library.standard.lib.stack import Envelope, Layer, PeerChallenge
+from mas.library.standard.lib.stack.exchange import DIRECTION, OUT
 from mas.library.standard.plugins.identity.layer import IdentityLayer, reset_shared
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError
 from mas.testkit.mocks.scripted import MockScripted
@@ -520,3 +521,19 @@ def test_a_layer_carries_what_it_declares_else_what_is_below_it() -> None:
     headers: dict[str, str] = {}
     _extensions_header(headers, {"advertise": {"x": ["u"]}}, NO_CARRIER)  # type: ignore[typeddict-item]
     assert headers == {}
+
+
+def test_a_message_this_side_sends_on_its_own_has_no_caller_to_verify(events: list[dict[str, Any]]) -> None:
+    layer, handler, ran = serving(authorize=policy(allow=["nobody"]))
+    sent = Envelope(payload=b"push", meta={DIRECTION: OUT})
+    assert asyncio.run(layer.serve(handler)(sent)) == "handled" and len(ran) == 1
+    assert authorized(events) == []
+    assert not isinstance(call_denied(layer, handler), str)
+
+
+def call_denied(layer: IdentityLayer, handler: Any) -> Any:
+    """The same layer still refuses a request a caller sent."""
+    try:
+        return call(layer, handler)
+    except PeerChallenge as refused:
+        return refused

@@ -372,6 +372,18 @@ def layer_role(spec: dict[str, Any] | None) -> str:
     return "wrap"
 
 
+def layer_is_self_contained(spec: dict[str, Any] | None) -> bool:
+    """Whether a layer is built from its own params alone, so a host that serves a protocol can put it on a row.
+
+    A layer that needs more (a wallet the session holds, an identity scope) is not: the program that builds the host
+    gives it that, and a row cannot.
+    """
+    cls = _layer_class(layer_id(spec))
+    if cls is not None and bool(getattr(cls, "self_contained", False)):
+        return True
+    return bool(_layer_entry_attributes(layer_id(spec)).get("self_contained"))
+
+
 def declared_protocol_layers(plugin_type: str, kind: str, spec: dict[str, Any] | None) -> list[dict[str, Any]]:
     """Steps a protocol plugin lists as sugar for ``protocol: <kind>`` plus a url."""
     if not kind:

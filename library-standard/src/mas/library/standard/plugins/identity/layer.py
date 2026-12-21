@@ -99,6 +99,7 @@ from mas.library.standard.lib.stack import (
     Unauthenticated,
     conversation_id,
 )
+from mas.library.standard.lib.stack.exchange import DIRECTION, OUT
 from mas.library.standard.plugins.identity.http_auth import IdentityAuth
 from mas.runtime.boundary.agentcomm.protocol import AgentCommError
 
@@ -668,6 +669,9 @@ class IdentityLayer(Layer):
             )
 
         async def verified(envelope: Envelope) -> Any:
+            if envelope.meta.get(DIRECTION) == OUT:
+                # a message this side sends on its own (a push) has no caller to verify
+                return await handler(envelope)
             principal, text, owner, credential_keys = await self._verify(envelope)
             if text is not None and text != envelope.payload:
                 replace = envelope.meta.get("replace_text")

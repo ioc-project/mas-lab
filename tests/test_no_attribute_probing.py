@@ -117,6 +117,18 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
         2,
         "a link may have no actor, or an actor that has stopped: the server reconnects only a link still running",
     ),
+    (f"{IOA}/a2a/layer.py", "_gated_handler.exchanged.envelope_of", "getattr"): (
+        1,
+        "a slimrpc request is one of several protobuf messages: only some name a task id",
+    ),
+    (f"{IOA}/a2a/layer.py", "_gated_handler.exchanged.one.proceed", "getattr"): (
+        1,
+        "the SDK method of an RPC is chosen by the RPC's name: the same dispatch for each of the A2A service's calls",
+    ),
+    (f"{IOA}/a2a/layer.py", "_gated_handler.exchanged.one_stream.proceed", "getattr"): (
+        1,
+        "the SDK method of a streaming RPC is chosen by the RPC's name",
+    ),
     (f"{IOA}/a2a/layer.py", "A2ALayer._turn", "getattr"): (
         3,
         "the SDK call context may carry no user (or an unauthenticated one): the sender is then empty",

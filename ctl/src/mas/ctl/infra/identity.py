@@ -52,12 +52,17 @@ def _is_identity_step(step: Any, *, chain: bool) -> bool:
 
 
 def walk_steps(
-    resolved: ResolvedInfra, fn: Callable[[str, str, dict[str, Any], bool], Any], *, definitions: bool = False
+    resolved: ResolvedInfra,
+    fn: Callable[[str, str, dict[str, Any], bool], Any],
+    *,
+    definitions: bool = False,
+    applications: bool = False,
 ) -> ResolvedInfra:
     """``resolved`` with ``fn(where, agent, step, chain)`` in place of every step of every pipeline and chain.
 
     ``definitions`` also visits the named ``Stack`` rows themselves (a shared stack the agents' chains are built from);
-    the rows an agent's Flavour picked are in the pipelines already.
+    the rows an agent's Flavour picked are in the pipelines already. ``applications`` also visits the ``pipeline`` of
+    each Application row (the layers a listen row names).
     """
 
     def pipeline(steps: list[Any], where: str, agent: str = "", *, chain: bool = False) -> list[Any]:
@@ -93,6 +98,13 @@ def walk_steps(
         agent: pipeline(chain, f"the chain of agent {agent!r}", agent, chain=True)
         for agent, chain in (resolved.agent_chains or {}).items()
     }
+    if applications:
+        updates["applications"] = {
+            name: {**row, "pipeline": pipeline(row["pipeline"], f"Application {name!r}")}
+            if row.get("pipeline")
+            else row
+            for name, row in (resolved.applications or {}).items()
+        }
     if definitions:
         updates["stacks"] = {
             name: pipeline(steps, f"stack {name!r}") for name, steps in (resolved.stacks or {}).items()

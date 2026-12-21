@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -16,11 +17,11 @@ from a2a.server.tasks import (
     InMemoryPushNotificationConfigStore,
 )
 from a2a.types.a2a_pb2 import TaskPushNotificationConfig
-from a2a.utils.errors import InvalidAgentResponseError
 from a2a.utils.proto_utils import to_stream_response
 from google.protobuf.json_format import MessageToDict
 from mas.library.standard.lib.comm.receive_host import run_once
-from mas.library.standard.lib.stack import Handler, caller_owner, conversation_id
+from mas.library.standard.lib.stack import Envelope, Handler, ReleaseRefused, caller_owner, conversation_id
+from mas.library.standard.lib.stack.exchange import DIRECTION, NOTIFY, OPERATION, OUT
 from mas.runtime.boundary.webserver import WebServerContract, WebServerHandle
 from mas.runtime.spec.endpoint_usage import usage_listens
 
@@ -34,11 +35,17 @@ class A2APushNotificationSender(BasePushNotificationSender):
 
     The token and credentials are the peer's own strings from its push config (protobuf text
     fields), sent back to the peer's URL as given. They are never read as secret references.
+
+    A push is a message this side sends on its own: with ``route_through`` it passes through the layers of the stack
+    as an exchange (``operation`` notify, ``direction`` out) before it leaves, so a layer that judges what leaves
+    sees it, as it sees a reply.
     """
 
-    def __init__(self, *args: Any, delivery: DeliveryController | None = None, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self.delivery = delivery
+    _outbound: Callable[[Envelope], Awaitable[Any]] | None = None
+
+    def route_through(self, inbound: Callable[[Handler], Handler]) -> None:
+        """Send every push through the layers ``inbound`` builds (``Stack.serve``) with the post as its last step."""
+        self._outbound = inbound(self._post_envelope)
 
     async def _dispatch_notification(
         self,
@@ -46,17 +53,6 @@ class A2APushNotificationSender(BasePushNotificationSender):
         push_info: TaskPushNotificationConfig,
         task_id: str,
     ) -> bool:
-        payload = to_stream_response(event)
-        if self.delivery is not None:
-            try:
-                payload = await self.delivery.release(
-                    payload,
-                    kind="push",
-                    destination=push_info.url,
-                    task_id=task_id,
-                )
-            except InvalidAgentResponseError:
-                return False
         headers: dict[str, str] = {}
         credentials = push_info.authentication.credentials
         token = push_info.token
@@ -64,12 +60,32 @@ class A2APushNotificationSender(BasePushNotificationSender):
             headers["Authorization"] = f"{push_info.authentication.scheme} {credentials}"
         elif token:
             headers["X-A2A-Notification-Token"] = token
+        data = MessageToDict(to_stream_response(event))
+        if self._outbound is None:
+            return await self._post(push_info.url, data, headers, task_id)
+        envelope = Envelope(
+            payload=json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"),
+            meta={
+                OPERATION: NOTIFY,
+                DIRECTION: OUT,
+                "destination": push_info.url,
+                "task_id": task_id,
+                "post": (data, headers),
+            },
+        )
         try:
-            response = await self._client.post(
-                push_info.url,
-                json=MessageToDict(payload),
-                headers=headers,
-            )
+            return bool(await self._outbound(envelope))
+        except ReleaseRefused as refused:
+            logger.warning("A2A push notification for task %s was refused (%s)", task_id, refused.code)
+            return False
+
+    async def _post_envelope(self, envelope: Envelope) -> bool:
+        data, headers = envelope.meta["post"]
+        return await self._post(str(envelope.meta["destination"]), data, headers, str(envelope.meta["task_id"]))
+
+    async def _post(self, url: str, data: Any, headers: dict[str, str], task_id: str) -> bool:
+        try:
+            response = await self._client.post(url, json=data, headers=headers)
             response.raise_for_status()
         except httpx.HTTPError:
             logger.exception("A2A push notification failed for task %s", task_id)
@@ -85,10 +101,39 @@ class A2AExposureHandle:
     host: str
     port: int
     server: WebServerHandle
-    delivery: DeliveryController | None = None
+    stack: Any = None
 
     def close(self) -> None:
-        self.server.close()
+        try:
+            self.server.close()
+        finally:
+            if self.stack is not None:
+                self.stack.stop()
+
+
+def _layers_of(endpoint: dict[str, Any]) -> list[dict[str, Any]]:
+    """The protocol layers a listen row names above ``a2a``, bottom first, as ``{type, params}`` bindings."""
+    from mas.runtime.layers.compose import layer_id, layer_is_self_contained, layer_role, order_steps
+
+    steps = [
+        step
+        for step in order_steps(endpoint.get("pipeline"))
+        if layer_role(step) == "protocol" and layer_id(step) not in {"a2a", "mcp"}
+    ]
+    for step in steps:
+        if not layer_is_self_contained(step):
+            raise ValueError(
+                f"layer {layer_id(step)!r} needs more than its params (a wallet, a scope): the program that builds "
+                "this exposure gives it the chain (inbound=), a listen row cannot"
+            )
+    return [{"type": layer_id(step), "params": dict(step.get("params") or {})} for step in reversed(steps)]
+
+
+def _refuses_streaming(layers: list[dict[str, Any]]) -> bool:
+    """Whether a layer of the row judges one answer, so the card must not offer a stream."""
+    from mas.library.standard.lib.comm.compose import resolve_layer_class
+
+    return any(resolve_layer_class("layer", dict(item)).REFUSES_STREAMING for item in layers)
 
 
 def _media(value: Any) -> str:
@@ -137,6 +182,9 @@ class A2AExposure:
         protocols: dict[str, Callable[[list[str], str, str], str]] | None = None,
     ) -> None:
         self.inbound = inbound
+        self._layers: list[dict[str, Any]] = []  # the layers the listen row names, bottom first
+        self._streaming_off = False
+        self._stack: Any = None
         # media type -> handler(texts, session_id, caller) -> reply text. A message whose parts carry one of these
         # types goes to its handler and never starts an agent turn.
         self.protocols = {_media(name): handler for name, handler in (protocols or {}).items()}
@@ -176,10 +224,6 @@ class A2AExposure:
             raise ValueError("A2A Application url cannot include a path prefix")
 
         a2a_config = endpoint.get("a2a") or {}
-        self._delivery_binding = a2a_config.get("delivery_policy")
-        self.delivery_timeout = float(a2a_config.get("delivery_timeout", self.delivery_timeout))
-        if self._delivery_binding is not None and self.delivery_policy is not None:
-            raise ValueError("Configure an A2A delivery policy either directly or through the endpoint")
         listen = a2a_config.get("listen") or {}
         if parsed_url.scheme == "https" and not listen:
             raise ValueError("An HTTPS advertised url requires a2a.listen settings for the local HTTP server")
@@ -196,6 +240,8 @@ class A2AExposure:
             else None
         )
         self.capabilities = dict(a2a_config.get("capabilities") or {})
+        self._layers = _layers_of(endpoint)
+        self._streaming_off = _refuses_streaming(self._layers)
         if "admission" in a2a_config:
             from .server.app import checked_admission
 
@@ -215,7 +261,7 @@ class A2AExposure:
             manifest,
             url=url,
             grpc_url=grpc_url,
-            capabilities=self.capabilities,
+            capabilities={**self.capabilities, "streaming": False} if self._streaming_off else self.capabilities,
             media_types=list(self.protocols),
         )
 
@@ -227,21 +273,41 @@ class A2AExposure:
             raise ValueError("A2A exposure requires agentCard=true")
         push_config_store = None
         push_sender = None
+        inbound = self._inbound_for(manifest)
         if self.capabilities.get("pushNotifications"):
             push_config_store = InMemoryPushNotificationConfigStore(owner_resolver=resolve_user_scope)
             push_sender = A2APushNotificationSender(
                 httpx.AsyncClient(timeout=10),
                 push_config_store,
-                delivery=delivery,
             )
+            if inbound is not None:
+                push_sender.route_through(inbound)
         return build_app(
             self._card(manifest),
             MasLabAgentExecutor(self._adapt_runtime_handler(handler, self.protocols)),
             push_config_store=push_config_store,
             push_sender=push_sender,
             admission=self.admission,
-            inbound=self.inbound,
+            inbound=inbound,
         )
+
+    def _inbound_for(self, manifest: dict[str, Any]) -> Callable[[Handler], Handler] | None:
+        """The chain of the layers above this endpoint: the one the embedder passed, else the one the listen row names.
+
+        The layers the row names are built here, started, and stopped when the listener closes.
+        """
+        if self.inbound is not None or not self._layers:
+            return self.inbound
+        from mas.library.standard.lib.comm.compose import instantiate_layer
+        from mas.library.standard.lib.stack.hosted import hosted_stack
+
+        agent_id = str((manifest.get("metadata") or {}).get("name") or "")
+        built = [instantiate_layer("layer", dict(item), {"agent_id": agent_id}) for item in self._layers]
+        stack = hosted_stack(built)
+        stack.start()
+        self._stack = stack
+        self.inbound = stack.serve
+        return self.inbound
 
     @staticmethod
     def _adapt_runtime_handler(
@@ -352,6 +418,7 @@ class A2AExposure:
                     app.state.a2a_request_handler,
                     host=self.host,
                     port=self.grpc_port,
+                    inbound=self.inbound,
                 )
                 try:
                     serve_async = getattr(self._webserver, "serve_async", None)
@@ -361,13 +428,24 @@ class A2AExposure:
                 finally:
                     await grpc_server.stop(grace=5)
 
-            asyncio.run(serve_all())
+            try:
+                asyncio.run(serve_all())
+            finally:
+                self._stop_stack()
             return
-        self._webserver.serve_blocking(
-            app,
-            host=self.host,
-            port=self.port,
-        )
+        try:
+            self._webserver.serve_blocking(
+                app,
+                host=self.host,
+                port=self.port,
+            )
+        finally:
+            self._stop_stack()
+
+    def _stop_stack(self) -> None:
+        stack, self._stack = self._stack, None
+        if stack is not None:
+            stack.stop()
 
     def serve_background(self, manifest: dict[str, Any], handler: Callable[..., Any]) -> A2AExposureHandle:
         if self.grpc_port is not None:
@@ -378,4 +456,4 @@ class A2AExposure:
             host=self.host,
             port=self.port,
         )
-        return A2AExposureHandle(self.host, self.port, server, app.state.a2a_delivery)
+        return A2AExposureHandle(self.host, self.port, server, self._stack)

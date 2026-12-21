@@ -197,3 +197,5 @@ spec:
   uncovered:
     model_router:
       reason: no kit yet; the contract is one method, route(request, candidates), and the shipped routers are tested by their own tests
+    release_policy:
+      reason: no kit yet; the contract is one method, decide(candidate), and the shipped policy is tested by the release layer tests

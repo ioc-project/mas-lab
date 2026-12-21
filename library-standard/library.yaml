@@ -50,6 +50,7 @@ types:
   - identity_scheme
   - model_router
   - authorizer
+  - release_policy
   - topology
   - comm_pattern
   - send_api
@@ -1291,6 +1292,30 @@ plugins:
       - identity_gate
     attributes:
       identity_gate: true
+  - type: layer
+    name: release
+    urn: mas.layer.release
+    module: mas.library.standard.plugins.release.layer
+    class: ReleaseLayer
+    description: >
+      Asks a release policy whether a reply, or a message this side sends on its own, may leave. Above the identity
+      layer, so the policy sees the verified recipient. Not in the chain: nothing is asked.
+    shortcuts:
+      - release
+    attributes:
+      protocol_layer: true
+      self_contained: true
+      priority: 15
+      recommends_below: [identity]
+      why: the policy then sees who the reply goes to; without an identity layer the recipient is empty
+  - type: release_policy
+    name: deny-pattern
+    urn: mas.release_policy.deny_pattern
+    module: mas.library.standard.plugins.release.deny_pattern
+    class: DenyPattern
+    description: Refuses what leaves when it matches a regular expression, unless it goes to a listed recipient.
+    shortcuts:
+      - deny-pattern
   - type: governance
     name: identity_guard
     urn: mas.gov.identity_guard

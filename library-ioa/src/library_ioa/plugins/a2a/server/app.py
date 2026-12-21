@@ -33,6 +33,7 @@ from a2a.utils.error_handlers import build_rest_error_payload
 from a2a.utils.errors import (
     ContentTypeNotSupportedError,
     ExtensionSupportRequiredError,
+    InvalidAgentResponseError,
     InvalidParamsError,
     UnsupportedOperationError,
 )
@@ -40,15 +41,14 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from google.protobuf.descriptor import FieldDescriptor
 from google.protobuf.json_format import MessageToDict, ParseDict, ParseError
-from mas.library.standard.lib.stack import Envelope, Handler, PeerChallenge
+from mas.library.standard.lib.stack import Envelope, Handler, PeerChallenge, ReleaseRefused
+from mas.library.standard.lib.stack.exchange import CANCEL, DIRECTION, GET, IN, LIST, MANAGE, OPERATION, TASK, Reply
 from starlette.authentication import SimpleUser
 
 from library_ioa.plugins.a2a.carrier import A2A_CARRIER
 from library_ioa.plugins.a2a.data_parts import DATA_PARTS_KEY, DataPartError, inbound_metadata
 from library_ioa.plugins.a2a.server.owner import VerifiedOwner, VerifiedOwnerContextBuilder
 from library_ioa.utils.http_challenge import challenge_headers
-
-from ..delivery import DeliveryController, DeliveryKind
 
 _DYNAMIC_PROTO_MESSAGES = {
     "google.protobuf.Any",
@@ -181,8 +181,6 @@ class _A2ARequestHandler(DefaultRequestHandler):
             _logger.debug("a2a error hook failed", exc_info=True)
 
     async def on_subscribe_to_task(self, params: Any, context: Any):
-        if self.delivery is not None:
-            raise UnsupportedOperationError("Streaming is disabled when a delivery policy is configured")
         try:
             async for event in super().on_subscribe_to_task(params, context):
                 yield event
@@ -193,13 +191,6 @@ class _A2ARequestHandler(DefaultRequestHandler):
             raise UnsupportedOperationError("Cannot subscribe to a terminal task") from error
 
     async def aclose(self) -> None:
-        try:
-            if self.delivery is not None:
-                await self.delivery.aclose()
-        finally:
-            await self._close_handler()
-
-    async def _close_handler(self) -> None:
         try:
             await super().aclose()
         finally:
@@ -522,6 +513,60 @@ def _ids_of(path: str, body: Any, *, rest: bool) -> _Ids:
         raise ValueError("request does not parse") from exc
 
 
+#: The operation of each JSON-RPC method, and whether its reply is a stream.
+_JSONRPC_OPERATIONS: dict[str, tuple[str, bool]] = {
+    "SendMessage": (TASK, False),
+    "SendStreamingMessage": (TASK, True),
+    "GetTask": (GET, False),
+    "ListTasks": (LIST, False),
+    "CancelTask": (CANCEL, False),
+    "SubscribeToTask": (GET, True),
+}
+
+
+def _operation_of(http_method: str, path: str, body: Any, *, rest: bool) -> tuple[str, bool]:
+    """What a request asks, in the words of an exchange (``stack.exchange``), and whether its reply is a stream.
+
+    Whatever is not the agent's turn or a read of a task (push configuration, the extended card, a method this server
+    does not know) is ``manage``.
+    """
+    if not rest:
+        method = body.get("method") if isinstance(body, dict) else None
+        return _JSONRPC_OPERATIONS.get(method, (MANAGE, False)) if isinstance(method, str) else (MANAGE, False)
+    tail = path[len(_REST_PREFIX) :]
+    if tail.endswith("/message:send"):
+        return TASK, False
+    if tail.endswith("/message:stream"):
+        return TASK, True
+    if "pushNotificationConfigs" in tail or tail.endswith("/extendedAgentCard"):
+        return MANAGE, False
+    if tail.endswith(":cancel"):
+        return CANCEL, False
+    if tail.endswith(":subscribe"):
+        return GET, True
+    if http_method == "GET" and _TASK_IN_PATH.search(tail):
+        return GET, False
+    if http_method == "GET" and tail.rstrip("/").endswith("/tasks"):
+        return LIST, False
+    return MANAGE, False
+
+
+def _http_response(reply: Reply) -> Response:
+    """The HTTP answer a :class:`Reply` stands for (the status and headers the answer had when it was read)."""
+    headers = {k: v for k, v in dict(reply.meta.get("headers") or {}).items() if k.lower() != "content-length"}
+    payload = reply.payload if isinstance(reply.payload, bytes) else str(reply.payload).encode("utf-8")
+    return Response(content=payload, status_code=int(reply.meta.get("status") or 200), headers=headers)
+
+
+def _release_refused(refused: ReleaseRefused, body: Any, *, rest: bool) -> JSONResponse:
+    """A release policy refused the reply: the A2A error answer, with the code and none of the content."""
+    error = InvalidAgentResponseError(message=f"A2A response refused by release policy: {refused.code}")
+    if rest:
+        payload = build_rest_error_payload(error)
+        return JSONResponse(status_code=int(payload["error"]["code"]), content=payload, media_type=A2A_JSON)
+    return JSONResponse(build_error_response(body.get("id") if isinstance(body, dict) else None, error))
+
+
 def message_text(message: Mapping[str, Any]) -> str:
     """The text parts of a message, joined."""
     return "".join(
@@ -617,7 +662,6 @@ def build_app(
 
     app = FastAPI(title=card.name, version=card.version, lifespan=lifespan)
     app.state.a2a_request_handler = request_handler
-    app.state.a2a_delivery = delivery
     app.state.a2a_agent_card = card
     card_etag = f'"{sha256(card.SerializeToString(deterministic=True)).hexdigest()}"'
     card_last_modified = format_datetime(datetime.now(timezone.utc), usegmt=True)
@@ -693,7 +737,12 @@ def build_app(
                 # the SDK keeps tasks per user: each verified owner gets its own, never the shared anonymous one, and
                 # the executor makes the conversation a handler sees from this user (never from a caller's word)
                 request.scope["user"] = VerifiedOwner(owner)
-            return await call_next(request)
+            response = await call_next(request)
+            media = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+            if envelope.meta.get("stream") or media == "text/event-stream":
+                return response  # a stream has no single answer for a layer to judge
+            body_bytes = b"".join([chunk async for chunk in response.body_iterator])
+            return Reply(body_bytes, {"status": response.status_code, "headers": dict(response.headers)})
 
         chain = inbound(proceed)
 
@@ -719,10 +768,14 @@ def build_app(
                 # a part that breaks the limits is refused before any verifier reads it; nothing of it is echoed
                 return JSONResponse(status_code=400, content={"error": {"code": "invalid_data_part"}})
             # headers are what the caller sent; ids come from the request the transport parsed, never from the layer
+            operation, stream = _operation_of(request.method, request.url.path, body, rest=rest)
             envelope = Envelope(
                 payload=ids.text,
                 headers={key.lower(): value for key, value in request.headers.items()},
                 meta={
+                    OPERATION: operation,
+                    DIRECTION: IN,
+                    "stream": stream,
                     "carrier": A2A_CARRIER,
                     "context_id": ids.context_id,
                     "message_id": ids.message_id,
@@ -741,7 +794,9 @@ def build_app(
                     headers=challenge_headers(refused, "Challenge"),
                     content={"error": _challenge_body(refused)},
                 )
-            return response
+            except ReleaseRefused as refused:
+                return _release_refused(refused, body, rest=rest)
+            return _http_response(response) if isinstance(response, Reply) else response
 
     if admission is not None:
         _add_admission(app, admission)

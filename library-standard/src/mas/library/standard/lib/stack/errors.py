@@ -57,6 +57,19 @@ class PeerChallenge(Exception):
         return (_rebuild_challenge, (self.challenge, self.code, self.carry, self.wire))
 
 
+class ReleaseRefused(Exception):
+    """A reply or a message this side was about to send was refused by a release policy.
+
+    ``code`` is a short value-free slug (``denied``, ``timeout``, ``error``, ``closed``, ``streaming``). It never holds
+    the content that was judged. A layer raises it from its handler instead of returning the reply; the protocol
+    that took the exchange turns it into its own error.
+    """
+
+    def __init__(self, code: str = "denied") -> None:
+        super().__init__(code)
+        self.code = code
+
+
 class Unauthenticated(AgentCommError):
     """The peer answered a send as unauthenticated (HTTP 401, the RPC's UNAUTHENTICATED) and said what it wants.
 
