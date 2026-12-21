@@ -401,6 +401,31 @@ class ToolContract(CapabilityContract):
         """Optional per-tool default timeout. ``None`` = caller/provider default."""
         return None
 
+    def cache_key(self, **arguments: Any) -> Optional[Dict[str, Any]]:
+        """Arguments as they enter a ``tool_cache`` key. ``None``: never cache this call.
+
+        Default: the call arguments unchanged. Override to replace volatile arguments with their content
+        (a per-run handle with the hash of what it points to), so equivalent calls share one entry.
+        """
+        return dict(arguments)
+
+    #: A tool opts in to ``tool_cache`` by declaring a version here: the version of its result contract, part of
+    #: every cache key. Bump it only when the meaning of the result changes (not on a refactor): an entry
+    #: recorded under another version is never served. ``None`` (the default) means the tool is never cached,
+    #: because nothing says its answer is a pure function of its arguments.
+    cache_version: Optional[str] = None
+
+    def cache_fingerprint(self) -> str:
+        """``v:<cache_version>``, or ``""`` when the tool is unversioned (never cached)."""
+        return f"v:{self.cache_version}" if self.cache_version else ""
+
+    def may_cache_result(self, result: str, **arguments: Any) -> bool:
+        """Whether ``tool_cache`` may store this result. A call that raised is never stored.
+
+        Override to reject error or transient answers ("backend unavailable") so they are never served later.
+        """
+        return True
+
     def execute(self, **kwargs: Any) -> Dict[str, Any]:
         raise NotImplementedError(f"{self.__class__.__name__} must implement execute()")
 

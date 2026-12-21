@@ -11,15 +11,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from mas.library.standard.lib.call_cache import CallCacheLayer
 from mas.library.standard.lib.llm.cache import (
     load_cache,
     middleware_cache_deserialize,
     middleware_cache_serialize,
     persist_cache,
 )
-from mas.library.standard.lib.stack.call import LayerLifecycle
-from mas.runtime.contracts.engine import ainvoke_call, apreview_call
-from mas.runtime.layers.call_kinds import call_kind_matches
+from mas.runtime.contracts.engine import apreview_call
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn
@@ -61,7 +60,7 @@ def _cache_for_path(path: Path | None) -> dict[str, Any]:
 
 
 @dataclass
-class LlmCacheMiddleware(LayerLifecycle):
+class LlmCacheMiddleware(CallCacheLayer):
     """Cache LLM_CALL results on disk — sits in front of live infra.
 
     allow_read / allow_write are independent (both default True, like a
@@ -74,6 +73,7 @@ class LlmCacheMiddleware(LayerLifecycle):
     call_kinds = ("llm",)
     priority = 100
     stores_llm_responses = True
+    layer = "infra_llm_cache"
     # Replay-only (``raise_on_miss``): a call it holds no answer for is refused, not sent on.
     refusal = {"params": {"raise_on_miss": True}, "ops": ("LLM_CALL",)}
 
@@ -135,55 +135,46 @@ class LlmCacheMiddleware(LayerLifecycle):
         label = "[llm_cache middleware]"
         return f"{label}\n{head}".strip() if head else label
 
-    async def ainvoke(self, io: InvokeEngineIo) -> EngineIoReturn:
-        if not (self.allow_read or self.allow_write) or not call_kind_matches(io.op, self.call_kinds):
-            return await ainvoke_call(self.inner, io)
+    # ----- CallCacheLayer hooks ---------------------------------------------
+
+    async def _afind(self, io: InvokeEngineIo) -> tuple[str, Any, Any | None] | None:
         preview = await self._apreview(io)
         key, cached = self._lookup(preview)
-        if self.allow_read and cached is not None:
-            await self._asimulate_replay_delay()
-            if self.allow_write and key not in self._cache:
-                self._cache[key] = cached
-                self._persist()
-            ret = middleware_cache_deserialize(cached, io.correlation_id)
-            return ret.model_copy(
-                update={
-                    "cache_status": "hit",
-                    "cache_layer": "infra_llm_cache",
-                    "cache_events": [{"layer": "infra_llm_cache", "status": "hit"}],
-                }
-            )
-        if self.allow_read and self.raise_on_miss:
-            self._log_miss(key, preview)
-            self._record_strict_miss(io)
-            shown = preview if len(preview) <= 4000 else preview[:4000] + "\n…"
-            raise ClassifiedFailure(
-                f"llm_cache miss (raise_on_miss=true) for key {key}\n{shown}",
-                failure_class=FailureClass.FATAL,
-                code="CACHE_MISS",
-            )
-        ret = await ainvoke_call(self.inner, io)
-        if self.allow_read:
-            events = [*ret.cache_events, {"layer": "infra_llm_cache", "status": "miss"}]
-            ret = ret.model_copy(
-                update={
-                    "cache_status": "miss",
-                    "cache_layer": "infra_llm_cache",
-                    "cache_events": events,
-                }
-            )
-        if (
-            self.allow_write
-            and ret.response_kind == "MODEL_TEXT"
-            and ret.next_step in {"STOP", "TOOL_CALL", "PARALLEL_TOOL_CALLS"}
-        ):
-            self._cache[key] = middleware_cache_serialize(
-                ret,
-                include_preview=self.include_preview,
-                preview=preview,
-            )
+        return key, preview, cached
+
+    async def _on_hit(self, key: str, value: Any, material: Any) -> None:
+        await self._asimulate_replay_delay()
+        if self.allow_write and key not in self._cache:
+            self._cache[key] = value
             self._persist()
-        return ret
+
+    def _on_strict_miss(self, key: str, material: Any, io: InvokeEngineIo) -> None:
+        self._log_miss(key, material)
+        self._record_strict_miss(io)
+
+    def _miss_error(self, key: str, material: Any, io: InvokeEngineIo) -> ClassifiedFailure:
+        shown = material if len(material) <= 4000 else material[:4000] + "\n…"
+        return ClassifiedFailure(
+            f"llm_cache miss (raise_on_miss=true) for key {key}\n{shown}",
+            failure_class=FailureClass.FATAL,
+            code="CACHE_MISS",
+        )
+
+    def _cacheable(self, io: InvokeEngineIo, ret: EngineIoReturn, material: Any) -> bool:
+        return ret.response_kind == "MODEL_TEXT" and ret.next_step in {"STOP", "TOOL_CALL", "PARALLEL_TOOL_CALLS"}
+
+    def _serialize(self, ret: EngineIoReturn, material: Any, timing: dict[str, float]) -> Any:
+        from mas.library.standard.lib.llm.cache import cache_route_from_engine
+
+        model, _leaves = cache_route_from_engine(self.inner)
+        return middleware_cache_serialize(ret, include_preview=self.include_preview, preview=material, model=model)
+
+    def _deserialize(self, value: Any, io: InvokeEngineIo, material: Any) -> EngineIoReturn:
+        return middleware_cache_deserialize(value, io.correlation_id)
+
+    def _put(self, key: str, value: Any, material: Any) -> None:
+        self._cache[key] = value
+        self._persist()
 
     async def _asimulate_replay_delay(self) -> None:
         lo = max(0.0, self.replay_delay_min_s)

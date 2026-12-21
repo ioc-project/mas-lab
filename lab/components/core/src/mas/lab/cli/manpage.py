@@ -208,6 +208,21 @@ CLI_MAN_PAGES: tuple[ManPage, ...] = (
         "Print a stored trace as plain JSONL",
         "lab",
     ),
+    ManPage("mas-lab cache", "lab/docs/cli/cache.md", "Inspect, clear and seed call caches", "lab"),
+    ManPage("mas-lab cache list", "lab/docs/cli/cache-list.md", "Count or list cache entries per name", "lab"),
+    ManPage("mas-lab cache clear", "lab/docs/cli/cache-clear.md", "Remove cache entries by name or all", "lab"),
+    ManPage("mas-lab cache llm", "lab/docs/cli/cache-llm.md", "LLM-call cache helpers", "lab"),
+    ManPage("mas-lab cache llm import", "lab/docs/cli/cache-llm-import.md", "Seed an LLM cache from run traces", "lab"),
+    ManPage("mas-lab cache tool", "lab/docs/cli/cache-tool.md", "Tool-call cache helpers", "lab"),
+    ManPage(
+        "mas-lab cache tool import", "lab/docs/cli/cache-tool-import.md", "Seed a tool cache from run traces", "lab"
+    ),
+    ManPage(
+        "mas-lab cache tool hits",
+        "lab/docs/cli/cache-tool-hits.md",
+        "List a run's tool calls that have a cache entry",
+        "lab",
+    ),
     ManPage(
         "mas-lab telemetry show",
         "lab/docs/cli/telemetry-show.md",

@@ -1,0 +1,71 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+$schema: "https://json-schema.org/draft-07/schema#"
+$id: "infra/v1#tool-cache-params"
+title: ToolCacheMiddlewareParams
+description: >
+  Constructor kwargs for the ``tool_cache`` layer (``for: [tool]``). Same flags as ``llm_cache``. Covers every
+  tool except the ``exclude`` patterns.
+type: object
+additionalProperties: false
+properties:
+  tools:
+    description: >
+      Tools to cache, as a list of tool names or "*" (default) for every tool not excluded.
+    oneOf:
+      - type: array
+        items:
+          type: string
+          minLength: 1
+      - type: string
+        enum: ["*"]
+  exclude:
+    type: array
+    items:
+      type: string
+    description: >
+      Name patterns (fnmatch) never cached. Default delegate_to_* and send*, whose results depend on state and
+      side effects. Giving the list replaces the default.
+  enabled:
+    type: boolean
+  allow_read:
+    type: boolean
+  allow_write:
+    type: boolean
+  raise_on_miss:
+    type: boolean
+    description: Replay-only. A call with no stored answer is refused; nothing reaches the tool.
+  uncacheable_patterns:
+    type: array
+    description: Regexes; a result text matching any of them is never stored.
+    items:
+      type: string
+  repeat_note:
+    description: >
+      Words added to a hit that repeats a call the same session already made. A string is the template; an
+      object gives template and field. The template may use {tool} and {count}.
+    oneOf:
+      - type: string
+      - type: object
+        additionalProperties: false
+        required: [template]
+        properties:
+          template:
+            type: string
+          field:
+            type: string
+            description: For a JSON-object result, the field that gets the note. Default note.
+  cache_dir:
+    type: [string, "null"]
+    x-filesystem-path: true
+    description: >
+      Content-addressed directory store (one file per entry, atomic writes, safe for parallel worker
+      processes). Recommended.
+  cache_path:
+    type: [string, "null"]
+    x-filesystem-path: true
+    description: Single JSON file store (one process at a time).
+  path:
+    type: string
+    x-filesystem-path: true
+    description: Alias for cache_path.

@@ -55,6 +55,7 @@ def app(ctx: click.Context, verbose: int, secrets_dir: str | None, secret_store:
       config        Show resolved paths and environment configuration
       serve         Start the benchmark UI server
       telemetry     Convert, verify, push, and dump traces (library-telemetry)
+      cache         Inspect, clear and seed call caches
       kg            Normalize, validate, push, and dump graphs (library-kg)
       eval          Score traces with MCE metrics (library-eval)
       validate      Validate YAML manifests
@@ -131,6 +132,7 @@ _add_if_importable("benchmark", "mas.lab.cli.commands.benchmark", "group")
 _add_if_importable("plot", "mas.lab.cli.commands.plot", "plot_group")
 _add_if_importable("telemetry", "mas.lab.cli.commands.telemetry", "telemetry_group")
 _add_if_importable("trace", "mas.lab.cli.commands.trace", "trace_group")
+_add_if_importable("cache", "mas.lab.cli.commands.cache", "cache_group")
 _add_if_importable("run", "mas.lab.cli.commands.run", "run_group")
 _add_if_importable("pipe", "mas.lab.cli.commands.pipe", "pipe_group")
 

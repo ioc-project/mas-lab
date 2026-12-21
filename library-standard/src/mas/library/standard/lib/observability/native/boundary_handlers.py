@@ -238,6 +238,19 @@ def _boundary_engine_io_return(
         }
         if payload.get("response_kind") == "ERROR":
             rec["status"] = "error"
+        # The tool cache and scheduler: the verdict, what a trace needs to seed the cache, and the time
+        # waiting for a slot apart from the time running.
+        for field in (
+            "cache_status",
+            "cache_layer",
+            "cache_events",
+            "failure_code",
+            "tool_fingerprint",
+            "queue_wait_ms",
+            "exec_ms",
+        ):
+            if payload.get(field) not in (None, "", []):
+                rec[field] = payload[field]
         rec.update(_state_close(ctx, rec["call_id"], str(rec["output"] or "")))
         out.append(_with_parent(rec, record, ctx))
     if op == "MEMORY_OP" and key not in ctx._seen_engine_returns:

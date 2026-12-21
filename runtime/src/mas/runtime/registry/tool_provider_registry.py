@@ -239,6 +239,12 @@ class ToolProviderRegistry:
                 buckets.setdefault(sid, []).append(token)
         return {sid: tuple(names) for sid, names in buckets.items()}
 
+    def handler_for(self, tool_name: str, *, ctx: Any = None) -> Any | None:
+        """The provider plugin that owns *tool_name*, or ``None``."""
+        self.initialize(ctx=ctx)
+        route = (self._routes or {}).get(tool_name)
+        return None if route is None else route.handler
+
     def local_provider(self) -> Any | None:
         for provider in self._providers:
             if provider_origin(provider) == "local":

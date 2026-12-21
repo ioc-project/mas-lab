@@ -250,6 +250,8 @@ nav:
           - Agent directory: references/agent-directory.md
           - Harness: references/harness.md
           - LLM cache: references/llm-cache.md
+          - Tool cache: references/tool-cache.md
+          - Tool scheduler: references/tool-scheduler.md
           - Contracts: references/contracts.md
           - Snapshots vs checkpoints: references/snapshots.md
           - State maps: references/state-maps.md
