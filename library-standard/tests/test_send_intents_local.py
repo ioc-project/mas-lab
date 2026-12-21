@@ -85,7 +85,7 @@ async def test_task_payload_is_not_labelled() -> None:
     comm = LocalAgentComm(run, agent_id="moderator")
     assert (await comm.asend("worker", "hello")) == "ok:worker:hello"
     # a delegation opens a context of its own for the worker
-    assert run.calls == [("worker", "hello", 0, "", mint_context("", "moderator", "worker"))]
+    assert run.calls == [("worker", "hello", 0, "", mint_context("", "", "moderator", "worker"))]
     assert run.notify_calls == []
 
 

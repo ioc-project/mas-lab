@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from typing import Any, ClassVar
 
 from mas.library.standard.lib.comm.capabilities import capability_set
+from mas.library.standard.lib.comm.context import outgoing_context
 from mas.library.standard.lib.comm.headers import merge_headers
 from mas.library.standard.lib.stack import Carrier, Unauthenticated
 from mas.library.standard.lib.stack.layer import LinkIdentity
@@ -151,6 +152,7 @@ class A2AAgentComm(LinkIdentity, AgentCommContract):
             raise AgentCommError(f"intent {kind!r} is not supported")
         # The sender is what the link says it speaks for. ``context.sender`` is caller supplied and not trusted.
         sender = str(self.agent_id or "")
+        context_id = outgoing_context(context_id, sender, str(target_agent_id), kind)
         explicit = headers if headers is not None else (dict(context.headers) if context is not None else None)
         # Hop-safe ambient keys, then this send's headers. A framing header raises before anything is sent.
         call_headers = sendable(merge_headers(explicit))

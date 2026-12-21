@@ -5,13 +5,21 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from typing import Any
 
 import pytest
 from kit_rows import OUTSIDE, one_row
 from mas.library.standard.lib.comm.capabilities import capability_set
+from mas.library.standard.lib.comm.context import mint_context, outgoing_context
 from mas.library.standard.lib.comm.headers import bound_headers, get_headers, merge_headers
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext, bound_inbound
+from mas.runtime.boundary.agentcomm.protocol import (
+    AgentCommError,
+    SendContext,
+    bound_context,
+    bound_inbound,
+    current_context,
+)
 from mas.runtime.registry import get_registry
 from mas.testkit.contracts.agent_comm import (
     INVARIANTS,
@@ -89,11 +97,19 @@ class GoodLink:
         if mid and (self.agent_id, mid) in self._answers:
             return self._answers[(self.agent_id, mid)]
         sender = self._sender(context)
-        with bound_headers(self._ambient(headers, context)), bound_inbound(sender=sender, intent=intent or "task"):
+        served_in = self._context(context_id, sender, target, intent or "task")
+        with (
+            bound_headers(self._ambient(headers, context)),
+            bound_inbound(sender=sender, intent=intent or "task"),
+            bound_context(served_in),
+        ):
             reply = await self._reply(target, task, sender, intent)
         if mid:
             self._answers[(self.agent_id, mid)] = reply
         return reply
+
+    def _context(self, explicit: str, sender: str, target: str, intent: str) -> str:
+        return outgoing_context(explicit, sender, target, intent)
 
     def _check_intent(self, intent: str) -> None:
         if intent not in INTENTS:
@@ -106,6 +122,27 @@ def good_mesh(cls: type = GoodLink) -> Any:
         return [cls(n, peers, directory) for n in NAMES]
 
     return build
+
+
+class ForgetsSession(GoodLink):
+    """Mints a peer's context without the session: two sessions meet in one context."""
+
+    def _context(self, explicit: str, sender: str, target: str, intent: str) -> str:
+        return explicit or mint_context(current_context(), "", sender, target)
+
+
+class NewContextEachTime(GoodLink):
+    """Opens a new context for every ask: the peer never continues a conversation."""
+
+    def _context(self, explicit: str, sender: str, target: str, intent: str) -> str:
+        return explicit or f"ctx-{uuid.uuid4().hex}"
+
+
+class RewritesContext(GoodLink):
+    """Puts its own context where the caller named one."""
+
+    def _context(self, explicit: str, sender: str, target: str, intent: str) -> str:
+        return outgoing_context("", sender, target, intent)
 
 
 class Misroutes(GoodLink):
@@ -477,7 +514,7 @@ COLLATERAL = {
     RemoteWaitsForever: {"AC-16"},
     RemoteTakesLateAnswer: {"AC-16"},
     Remembers: set(),
-    DropsSender: set(),
+    DropsSender: {"AC-19", "AC-20"},  # no sender, so no minted context: the peer is given none
     DropsHeaders: set(),
 }
 
@@ -494,6 +531,9 @@ MUTANTS = [
     (EditsHeaders, "AC-08"),
     (AnyIntent, "AC-09"),
     (NoFlags, "AC-10"),
+    (NewContextEachTime, "AC-19"),
+    (ForgetsSession, "AC-20"),
+    (RewritesContext, "AC-21"),
     (Remembers, "AC-11"),
     (Redelivers, "AC-12"),
     (GivesUp, "AC-13"),
@@ -556,13 +596,16 @@ def test_every_invariant_has_a_mutant() -> None:
 class _Wrapped:
     """An endpoint of the real a2a mesh with one thing broken on the way out."""
 
-    def __init__(self, inner, route=lambda t: t, headers=lambda h: h, reply=lambda r: r) -> None:
+    def __init__(self, inner, route=lambda t: t, headers=lambda h: h, reply=lambda r: r, context=None) -> None:
         self._inner, self._route, self._headers, self._reply = inner, route, headers, reply
+        self._context = context
 
     def __getattr__(self, name):
         return getattr(self._inner, name)
 
     async def asend(self, target, task, *, headers=None, **kw):
+        if self._context is not None:
+            kw["context_id"] = self._context(kw.get("context_id", ""))
         return self._reply(await self._inner.asend(self._route(target), task, headers=self._headers(headers), **kw))
 
 
@@ -576,6 +619,8 @@ A2A_MUTANTS = {
     "AC-01": {"route": lambda t: {"b": "c"}.get(t, t)},
     "AC-05": {"reply": lambda r: r[:20]},
     "AC-07": {"headers": lambda h: None},
+    "AC-19": {"context": lambda explicit: explicit or uuid.uuid4().hex},
+    "AC-21": {"context": lambda explicit: ""},
 }
 
 
