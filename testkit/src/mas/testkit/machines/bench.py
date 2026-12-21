@@ -26,7 +26,7 @@ _EVENTS = ("start", "delegate", "answer", "finish")
 def hand_step(turns: int, open_: int, event: str, limit: int | None = None) -> tuple[int, int, str]:
     """The activation machine written by hand: ``(turns, open, event, limit) -> (turns, open, output)``."""
     if event == "start":
-        return turns + 1, open_, "begin" if not turns and not open_ else "count"
+        return turns + 1, open_, "begin" if not turns else "count"
     if event == "finish":
         if not turns:
             return turns, open_, "refuse"
@@ -101,21 +101,41 @@ def turn_cost(turns: int = 2_000) -> dict[str, float]:
     }
 
 
+def _turn_events(kernel):  # noqa: ANN001, ANN202  (the three events of a turn; the id is the one the kernel handed out)
+    from mas.runtime.schema.ingress import CtxAssemblyComplete, EngineIoReturn, UserInputReceived
+
+    yield UserInputReceived(user_turn_id="t1", text="hi")
+    yield CtxAssemblyComplete()
+    yield EngineIoReturn(
+        correlation_id=kernel.run.allocated_high, response_kind="MODEL_TEXT", next_step="STOP", text="ok"
+    )
+
+
 def kernel_turn_cost(turns: int = 300) -> dict[str, float]:
     """Microseconds for one whole react turn through the kernel with no model: the user's message, the context, and the
     model's answer (three events, a kernel built for each turn). This is the number a change of the kernel must not
-    raise by more than a few microseconds; a real model call is milliseconds."""
+    raise by more than a few microseconds; a real model call is milliseconds. ``react_turn_construct`` and
+    ``react_turn_steps`` split it: building the kernel (the registry lookup of the pattern) and the three steps."""
     from mas.runtime.kernel.orchestrator import RuntimeKernel
-    from mas.runtime.schema.ingress import CtxAssemblyComplete, EngineIoReturn, UserInputReceived
 
     def turn() -> None:
         kernel = RuntimeKernel()
-        kernel.transition(UserInputReceived(user_turn_id="t1", text="hi"))
-        kernel.transition(CtxAssemblyComplete())
-        cid = kernel.q.outbound_waits[0].correlation_id
-        kernel.transition(EngineIoReturn(correlation_id=cid, response_kind="MODEL_TEXT", next_step="STOP", text="ok"))
+        for event in _turn_events(kernel):
+            kernel.transition(event)
 
-    return {"react_turn_fake_model": _best(turn, turns)}
+    def steps() -> float:
+        kernels = [RuntimeKernel() for _ in range(turns)]
+        start = timeit.default_timer()
+        for kernel in kernels:
+            for event in _turn_events(kernel):
+                kernel.transition(event)
+        return (timeit.default_timer() - start) / turns * 1e6
+
+    return {
+        "react_turn_fake_model": _best(turn, turns),
+        "react_turn_construct": _best(RuntimeKernel, turns),
+        "react_turn_steps": min(steps() for _ in range(5)),
+    }
 
 
 def report() -> dict[str, dict[str, float]]:

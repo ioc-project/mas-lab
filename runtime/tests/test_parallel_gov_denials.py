@@ -120,7 +120,7 @@ def test_parallel_off_runs_every_call_one_at_a_time_and_asks_the_model_once() ->
     assert len(engine.tool_calls) == 3
     assert engine.llm_calls == 2  # the request, then one answer after all three results
     assert "adapted after denial" in (trace.client_responses[-1].content or "")
-    assert inst.kernel.q.queued_tools == []
+    assert inst.kernel.q.queued_tools == ()
 
 
 def test_parallel_off_denial_is_that_calls_result_and_the_rest_still_run() -> None:
@@ -185,7 +185,7 @@ def test_parallel_off_hitl_pause_keeps_the_rest_queued_and_resumes() -> None:
     plugin.asking = False
     after = inst.feed(HitlResolve(request_id=request.request_id, resolution=HitlResolveChoice.ALLOW))
     assert len(engine.tool_calls) == 3
-    assert inst.kernel.q.queued_tools == []
+    assert inst.kernel.q.queued_tools == ()
     assert after.client_responses
 
 

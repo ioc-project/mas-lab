@@ -544,7 +544,9 @@ def _blacklist_scope(s: GovernanceSubject) -> None:
     others = ["b", "c", "read"]
     alone = _kernel_run(s.make(), [others])[1].ran  # what the plugin lets through, with no blacklist in play
     inst, engine = _kernel_run(GovernancePluginChain([plugin, mate]), [["a"], others, ["a"], others])
-    assert inst.kernel.q.tool_blacklist == ["a"], f"the session's blacklist is {inst.kernel.q.tool_blacklist}, not [a]"
+    assert list(inst.kernel.q.tool_blacklist) == ["a"], (
+        f"the session's blacklist is {list(inst.kernel.q.tool_blacklist)}, not [a]"
+    )
     assert engine.ran.count("a") == 0, "the tool `a`, blacklisted, ran"
     assert mate.asked.count("a") == 1, "the chain was asked again about a tool the session had blacklisted"
     assert engine.ran == alone * 2, (

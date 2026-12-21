@@ -21,7 +21,7 @@ from mas.runtime.driver.instance import RuntimeInstance
 from mas.runtime.engine.simulated import SimulatedEngine
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
-from mas.runtime.kernel.state import LifecycleState, QProduct
+from mas.runtime.kernel.state import STORE_FIELDS, LifecycleState, Peers, QProduct
 from mas.runtime.kernel.state_serialize import q_product_from_dict, q_product_to_dict, run_from_dict, run_to_dict
 from mas.runtime.machines.gov import gov_first_hold_id
 from mas.runtime.registry import get_registry
@@ -446,9 +446,8 @@ def test_ingress_block_ends_the_turn_in_the_step_itself() -> None:
     q = QProduct()
     q.pending_engine_correlation_id = 1
     q.outbound_waits = []
-    from mas.runtime.kernel.inflight import register_inflight
 
-    register_inflight(q, 1, kind="MODEL", op="LLM_CALL")
+    q.apply("calls", "register", cid=1, kind="MODEL", op="LLM_CALL")
     q.pending_engine_correlation_id = 1
     event = EngineIoReturn(correlation_id=1, response_kind="ERROR", next_step="STOP", text="down")
     apply_engine_io_return(
@@ -458,7 +457,7 @@ def test_ingress_block_ends_the_turn_in_the_step_itself() -> None:
         config=KernelConfig(gov_ingress_profile=GovIngressProfile.BLOCK_ON_ERROR),
         evaluate=lambda *a, **k: [],
     )
-    assert (q.outbound_waits, q.dp.value) == ([], "IDLE")
+    assert (q.outbound_waits, q.dp.value) == ((), "IDLE")
 
 
 def _ledger_state(run) -> tuple:
@@ -485,7 +484,11 @@ def test_a_checkpoint_restores_every_field_at_every_step(name: str, scenario: st
 def test_a_checkpoint_holds_every_field_of_the_state() -> None:
     # Kills: adding a field to the state without deciding whether a checkpoint carries it.
     carried = set(q_product_to_dict(QProduct()))
-    assert {f.name for f in fields(QProduct)} - carried == {"running_spec"}
+    # the peer states are one cell of the state and ten keys of a checkpoint; the three stores are one value each and
+    # a key per field
+    assert {f.name for f in fields(QProduct)} - carried == {"running_spec", "peers", "calls", "holds", "facts"}
+    assert set(Peers._fields) <= carried
+    assert set(STORE_FIELDS) <= carried
 
 
 def test_a_restored_kernel_does_not_reuse_the_id_of_a_pending_hold() -> None:

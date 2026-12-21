@@ -18,6 +18,7 @@ from mas.runtime.machines.spec import Property, Rule, check_properties, from_dic
 # so a rule of the spec that is changed shows up as a row that no longer holds.
 ACTIVATION_ROWS = {
     (0, 0, "start", None): (1, 0, "begin"),
+    (0, 1, "start", None): (1, 1, "begin"),
     (1, 0, "start", None): (2, 0, "count"),
     (1, 1, "start", None): (2, 1, "count"),
     (0, 0, "finish", None): (0, 0, "refuse"),

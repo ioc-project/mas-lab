@@ -6,8 +6,20 @@ from __future__ import annotations
 
 import copy
 from dataclasses import MISSING, dataclass, field, fields
-from typing import Literal
+from operator import attrgetter
+from typing import Any
 
+from mas.runtime.kernel import calls as calls_store
+from mas.runtime.kernel import facts as facts_store
+from mas.runtime.kernel import holds as holds_store
+from mas.runtime.kernel.calls import Calls
+from mas.runtime.kernel.facts import Facts
+from mas.runtime.kernel.holds import Holds
+from mas.runtime.kernel.ledger import Ledger, ResultOutcome, RunEvent, latest
+from mas.runtime.kernel.ledger import step as ledger_step
+from mas.runtime.kernel.peers import Peers
+from mas.runtime.kernel.peers import step as peers_step
+from mas.runtime.kernel.store import FrozenDict
 from mas.runtime.kernel.types import (
     CtxState,
     DpState,
@@ -26,8 +38,6 @@ from mas.runtime.kernel.types import (
 
 # Formal docs use τ for the shared tape; in code we call it the run ledger.
 
-ResultOutcome = Literal["answer", "failure", "refusal"]
-
 __all__ = [
     "CtxState",
     "DpState",
@@ -37,7 +47,12 @@ __all__ = [
     "LifecycleState",
     "MemoryState",
     "ModelState",
+    "Calls",
+    "Facts",
+    "Holds",
+    "Ledger",
     "OutboundWait",
+    "Peers",
     "QProduct",
     "ResultOutcome",
     "RunEvent",
@@ -50,136 +65,73 @@ __all__ = [
 
 
 @dataclass
-class RunEvent:
-    """One accepted engine fact on the run log (correlation id + payload).
+class RunLedger:
+    """Ordered accepted facts for the current run: a handle on one :class:`~mas.runtime.kernel.ledger.Ledger` value.
 
-    The chat transcript is a copy of these rows, not a second store.
-    Tool-call name and arguments live here so the copier does not read
-    the engine return before governance has accepted it.
+    The value is replaced by every operation and never changed, so a step that is not committed is undone by putting
+    the value it started from back (``mark`` and ``rewind``): no row is ever removed.
     """
 
-    correlation_id: int
-    response_kind: str
-    next_step: str
-    text: str = ""
-    tool_name: str = ""
-    tool_arguments: dict = field(default_factory=dict)
-    parallel_tools: tuple[tuple[str, dict], ...] = ()
-    finish_reason: str = ""
-    # Opaque protocol-layer state of the completion (EngineIoReturn.provider_state).
-    provider_state: dict = field(default_factory=dict)
-    seq: int = 0
-    # True for a row the kernel wrote for a call that did not run (skipped, blocked,
-    # blacklisted); its text is a note for the model, not a reply.
-    placeholder: bool = False
-    # The declared tool call of the reply this row answers (``call_<reply id>_<index>`` for a batch, "" otherwise).
-    call_id: str = ""
-    # The engine's failure class for a call that ran and failed (``EngineIoReturn.failure_class``), "" otherwise.
-    failure_class: str = ""
-
-    @property
-    def outcome(self) -> ResultOutcome:
-        """What this row is as the result of a call: an answer, a failure or a refusal.
-
-        ``failure``: the call ran (or may have run) and failed: an ``ERROR`` row, or a result with a failure class.
-        ``refusal``: the call did not run, the kernel wrote the row (skipped, blocked, blacklisted).
-        ``answer``: anything else.
-        """
-        if self.response_kind == "ERROR" or self.failure_class:
-            return "failure"
-        if self.placeholder:
-            return "refusal"
-        return "answer"
-
-
-@dataclass
-class RunLedger:
-    """Ordered accepted facts for the current run."""
-
-    events: list[RunEvent] = field(default_factory=list)
-    _allocated_high: int = 0
-    _next_seq: int = 0
+    state: Ledger = Ledger()
 
     @classmethod
     def restore(cls, events: list[RunEvent], *, allocated_high: int, next_seq: int) -> RunLedger:
-        """A ledger as a checkpoint held it, ids and sequence numbers included.
-
-        A checkpoint older than the allocator carries neither counter: they are rebuilt from the rows, and a
-        row without a ``seq`` is numbered in order.
-        """
-        ledger = cls(events=list(events))
-        for position, row in enumerate(ledger.events, start=1):
-            if row.seq <= 0:
-                row.seq = position
-        ledger._next_seq = max(next_seq, max((row.seq for row in ledger.events), default=0))
-        ledger._allocated_high = max(allocated_high, max((row.correlation_id for row in ledger.events), default=0))
+        """A ledger as a checkpoint held it, ids and sequence numbers included."""
+        ledger = cls()
+        ledger.state, _ = ledger_step(
+            ledger.state, "restore", rows=tuple(events), allocated_high=allocated_high, next_seq=next_seq
+        )
         return ledger
 
-    def mark(self) -> tuple[int, int]:
-        """The ledger's position (sequence number, id allocator): rows are only ever added after it."""
-        return self._next_seq, self._allocated_high
+    def mark(self) -> Ledger:
+        """The ledger as it is now: a value, which later operations do not change."""
+        return self.state
 
-    def rewind(self, mark: tuple[int, int]) -> None:
-        """Drop every row added since ``mark`` and give the counters back."""
-        next_seq, allocated_high = mark
-        self.events[:] = [row for row in self.events if row.seq <= next_seq]
-        self._next_seq, self._allocated_high = next_seq, allocated_high
+    def rewind(self, mark: Ledger) -> None:
+        """Put the ledger back to ``mark`` (what ``mark`` returned)."""
+        self.state = mark
+
+    @property
+    def events(self) -> tuple[RunEvent, ...]:
+        """The rows, in id order (a tuple: it is a value of the ledger, not a list to edit)."""
+        return self.state.rows
 
     @property
     def allocated_high(self) -> int:
         """Highest correlation id handed out so far (0 if none)."""
-        return self._allocated_high
+        return self.state.allocated_high
 
     @property
-    def records(self) -> list[RunEvent]:
+    def records(self) -> tuple[RunEvent, ...]:
         """Alias for tests and trace replay."""
-        return self.events
-
-    def next_correlation_id(self) -> int:
-        if self._allocated_high > 0:
-            return self._allocated_high + 1
-        return (self.events[-1].correlation_id + 1) if self.events else 1
+        return self.state.rows
 
     def allocate_correlation_id(self) -> int:
-        cid = self.next_correlation_id()
-        self._allocated_high = cid
+        self.state, cid = ledger_step(self.state, "alloc")
         return cid
-
-    def _sync_allocated(self, correlation_id: int) -> None:
-        self._allocated_high = max(self._allocated_high, correlation_id)
-
-    def _stamp(self, record: RunEvent) -> None:
-        self._next_seq += 1
-        record.seq = self._next_seq
 
     def max_seq(self) -> int:
         """Highest seq stamped so far (0 if the log is empty)."""
-        return self._next_seq
+        return self.state.next_seq
 
     def since(self, seen_seq: int) -> list[RunEvent]:
         """Rows stamped after ``seen_seq``. Inflight sort does not hide them."""
-        return [row for row in self.events if row.seq > seen_seq]
+        return [row for row in self.state.rows if row.seq > seen_seq]
 
     def latest(self) -> RunEvent | None:
         """Newest row by ``seq``, not list tail (inflight sort moves the tail)."""
-        if not self.events:
-            return None
-        return max(self.events, key=lambda row: row.seq)
+        return latest(self.state)
 
     def append(self, record: RunEvent) -> None:
-        if self.events and record.correlation_id < self.events[-1].correlation_id:
-            raise ValueError("run ledger correlation ids must be monotonic")
-        self._stamp(record)
-        self.events.append(record)
-        self._sync_allocated(record.correlation_id)
+        self.state, _ = ledger_step(self.state, "append", row=record)
 
     def append_inflight(self, record: RunEvent) -> None:
-        if any(r.correlation_id == record.correlation_id for r in self.events):
-            raise ValueError("duplicate run ledger correlation id")
-        self._stamp(record)
-        self.events.append(record)
-        self.events.sort(key=lambda row: row.correlation_id)
-        self._sync_allocated(record.correlation_id)
+        self.state, _ = ledger_step(self.state, "append_inflight", row=record)
+
+    def interrupted(self, **args: Any) -> tuple[int, ...]:
+        """The error rows of the calls a pause, an abort or an abandoned turn cut off; the ids it answered."""
+        self.state, done = ledger_step(self.state, "interrupted", **args)
+        return done
 
     def append_placeholder(
         self,
@@ -193,93 +145,146 @@ class RunLedger:
         response_kind: str = "TOOL_RESULT",
     ) -> RunEvent:
         """Tool result for a call that did not run (skip, block, blacklist)."""
-        if cid is None:
-            cid = self.next_correlation_id()
-        record = RunEvent(
-            correlation_id=cid,
-            response_kind=response_kind,
-            next_step=next_step,
+        self.state, row = ledger_step(
+            self.state,
+            "placeholder",
             text=text,
-            call_id=call_id,
+            next_step=next_step,
+            cid=cid,
             tool_name=tool_name,
-            tool_arguments=dict(tool_arguments or {}),
-            placeholder=True,
+            tool_arguments=tool_arguments,
+            call_id=call_id,
+            response_kind=response_kind,
         )
-        if self.events and cid < self.events[-1].correlation_id:
-            self.append_inflight(record)  # the answer to an earlier call of a batch goes in by id
-        else:
-            self.append(record)
-        return record
+        return row
 
 
 # Where a field of the product state lives, declared per field (``metadata["scope"]``):
 #   turn    - cleared by ``reset_turn_scope`` when a user input starts a turn, for every design pattern;
 #   session - kept across turns;
 #   flow    - machine and in-flight progress, moved only by transitions (idle between turns);
-#   pattern - owned by the design pattern plugin, which sets it itself when a turn starts.
+#   pattern - owned by the design pattern plugin, which sets it itself when a turn starts;
+#   store   - a value of one of the stores (calls, holds, facts); each of its fields declares its own scope in the
+#             store (``SCOPES``) and is moved by an operation of the store.
 # A new field must name one: tests/test_state_scope.py fails otherwise.
 _TURN = {"scope": "turn"}
 _SESSION = {"scope": "session"}
 _FLOW = {"scope": "flow"}
 _PATTERN = {"scope": "pattern"}
+_STORE = {"scope": "store"}
+
+#: The name of every store field of the product state, and where it lives: (store field of ``QProduct``, field of the
+#: store value). The names are the ones a design pattern of the first plugin API and a checkpoint know.
+STORE_FIELDS: dict[str, tuple[str, str]] = {
+    **{name: ("calls", at) for name, at in calls_store.FIELDS.items()},
+    **{name: ("holds", at) for name, at in holds_store.FIELDS.items()},
+    **{name: ("facts", at) for name, at in facts_store.FIELDS.items()},
+}
+#: The scope of each of them.
+STORE_SCOPES: dict[str, str] = {**calls_store.SCOPES, **holds_store.SCOPES, **facts_store.SCOPES}
+_STORES = {"calls": calls_store.CALLS, "holds": holds_store.HOLDS, "facts": facts_store.FACTS}
+
+
+def scopes() -> dict[str, str]:
+    """The scope of every field of the product state by the name it is known under (the store fields one by one)."""
+    out = {f.name: str(f.metadata.get("scope")) for f in fields(QProduct) if f.metadata.get("scope") != "store"}
+    return {**out, **STORE_SCOPES}
+
+
+def _peer_property(name: str) -> property:
+    """Read one peer state; it moves by an event (:meth:`QProduct.peer`), never by assignment."""
+    return property(attrgetter(f"peers.{name}"), doc=f"The {name} peer state.")
+
+
+def _store_property(name: str) -> property:
+    """Read and write one field of a store under its old name (for a design pattern of the first plugin API).
+
+    What is read cannot be changed in place (a tuple, a FrozenDict): a write goes through an operation of the store,
+    here as ``set``; the kernel itself names the operation it means.
+    """
+    store, at = STORE_FIELDS[name]
+    op = _STORES[store].step
+
+    def write(self: Any, value: Any) -> None:
+        setattr(self, store, op(getattr(self, store), "set", field=at, value=value)[0])
+
+    return property(attrgetter(f"{store}.{at}"), write, doc=f"The {name} of the {store} store.")
 
 
 @dataclass
 class QProduct:
     ctrl: LifecycleState = field(default=LifecycleState.RUNNING, metadata=_SESSION)
     dp: DpState = field(default=DpState.IDLE, metadata=_FLOW)
-    model: ModelState = field(default=ModelState.IDLE, metadata=_FLOW)
-    tool: ToolState = field(default=ToolState.IDLE, metadata=_FLOW)
-    ctx: CtxState = field(default=CtxState.IDLE, metadata=_FLOW)
-    memory: MemoryState = field(default=MemoryState.IDLE, metadata=_FLOW)
-    session: SessionState = field(default=SessionState.IDLE, metadata=_FLOW)
-    transport: TransportState = field(default=TransportState.IDLE, metadata=_FLOW)
+    # The peer states (model, tool, ctx, memory, session, transport, control_phase, inflight_kind, obs_state,
+    # gov_state): one value, moved by ``peer(event)`` through the table ``peers.yaml``. A checkpoint writes the ten
+    # as keys of their own (``state_serialize``); the properties below read and write them one by one.
+    peers: Peers = field(default=Peers(), metadata=_FLOW)
     scheduled_egress: ScheduledEgress = field(default="NONE", metadata=_FLOW)
-    inflight_kind: InflightKind = field(default="NONE", metadata=_FLOW)
-    # Human answers pending, by request id: concurrent holds coexist and each resolves on its own.
-    hitl_holds: dict[int, HitlHold] = field(default_factory=dict, metadata=_FLOW)
-    hitl_gov_override: bool = field(default=False, metadata=_FLOW)
-    # The id a call is judged under when it is judged again (after a human answer, or a retry): 0 = a new call.
-    call_cid: int = field(default=0, metadata=_FLOW)
-    cot_pass: int = field(default=0, metadata=_TURN)
-    gov_retry_count: int = field(default=0, metadata=_TURN)
-    # Tools skipped for the rest of the session by a BLACKLIST verdict, by name: other tools are unaffected.
-    tool_blacklist: list[str] = field(default_factory=list, metadata=_SESSION)
-    gov_state: str = field(default="IDLE", metadata=_FLOW)
-    obs_state: str = field(default="IDLE", metadata=_FLOW)
-    hitl_skip_committed: bool = field(default=False, metadata=_TURN)
-    hitl_block_committed: bool = field(default=False, metadata=_TURN)
-    hitl_tools_approved_turn: bool = field(default=False, metadata=_TURN)
-    hitl_results_approved_turn: bool = field(default=False, metadata=_TURN)
-    control_phase: str = field(default="IDLE", metadata=_FLOW)
-    pending_engine_correlation_id: int = field(default=0, metadata=_FLOW)
-    outbound_waits: list[OutboundWait] = field(default_factory=list, metadata=_FLOW)
-    inflight_correlation_ids: list[int] = field(default_factory=list, metadata=_FLOW)
-    pending_tool_name: str = field(default="", metadata=_FLOW)
-    pending_tool_args: dict = field(default_factory=dict, metadata=_FLOW)
-    pending_tools_by_cid: dict[int, tuple[str, dict]] = field(default_factory=dict, metadata=_FLOW)
-    # Engine call id -> the declared tool call it runs, for the calls of a batch: a result is bound to its call by this.
-    call_slots: dict[int, str] = field(default_factory=dict, metadata=_FLOW)
-    # The declared call about to be judged (set before a batch call is judged, taken by the chokepoint).
-    pending_call_id: str = field(default="", metadata=_FLOW)
-    parallel_tool_batch: list[dict] = field(default_factory=list, metadata=_FLOW)
-    # Calls from one model reply still to run, one at a time, when parallel is off.
-    queued_tools: list[dict] = field(default_factory=list, metadata=_FLOW)
-    # Last LLM call's OpenAI ``tools`` names (EngineIoReturn.offered_tools).
-    # None until an LLM return records them; kept across tool results so
-    # egress governance can compare the pending tool to what the model saw.
-    offered_tools: tuple[str, ...] | None = field(default=None, metadata=_SESSION)
+    # The three stores. Each is a value moved by an operation of its table (``apply``); a checkpoint writes their
+    # fields as keys of their own, under the names below (``state_serialize``).
+    #   holds: the human answers pending, by request id: concurrent holds coexist and each resolves on its own.
+    #   calls: the calls in flight and the tool calls of the reply being run.
+    #   facts: what was offered, what is blacklisted, what a human already approved, the turn counters.
+    holds: Holds = field(default=Holds(), metadata=_STORE)
+    calls: Calls = field(default=Calls(), metadata=_STORE)
+    facts: Facts = field(default=Facts(), metadata=_STORE)
     # The session's running spec as of the last step (not part of the snapshot: the session keeps it).
     # Governance reads it to tell a tool or peer that was never declared from one that is declared but unavailable.
     running_spec: dict | None = field(default=None, repr=False, compare=False, metadata=_SESSION)
     dp_data: dict = field(default_factory=dict, metadata=_PATTERN)
 
+    model = _peer_property("model")
+    tool = _peer_property("tool")
+    ctx = _peer_property("ctx")
+    memory = _peer_property("memory")
+    session = _peer_property("session")
+    transport = _peer_property("transport")
+    control_phase = _peer_property("control_phase")
+    inflight_kind = _peer_property("inflight_kind")
+    obs_state = _peer_property("obs_state")
+    gov_state = _peer_property("gov_state")
+
+    def mark(self, *, deep: bool = False) -> QProduct:
+        """The state as it is now. Every field is a value that nothing changes, so a mark shares them.
+
+        ``deep`` also copies the data of the pattern (the running spec is shared: it is large and read-only): a
+        pattern of the first plugin API changes it in place, one that ``decide`` returns a new value.
+        """
+        new = object.__new__(QProduct)
+        new.__dict__.update(self.__dict__)
+        if deep and self.dp_data:
+            new.dp_data = copy.deepcopy(self.dp_data, memo={id(self.running_spec): self.running_spec})
+        return new
+
+    def rewind(self, mark: QProduct) -> None:
+        """Put the state back to ``mark`` (what :meth:`mark` returned), in place: holders of it see the rollback."""
+        self.__dict__.update(mark.__dict__)
+
+    def peer(self, event: str, **args: Any) -> None:
+        """Move the peer states by an event of the table ``peers.yaml`` (the one way the kernel changes them)."""
+        self.peers = peers_step(self.peers, event, **args)
+
+    def apply(self, store: str, op: str, /, **args: Any) -> Any:
+        """Move a store by an operation of its table (the one way the kernel changes it); returns its answer."""
+        value, answer = _STORES[store].ops[op].run(getattr(self, store), **args)
+        setattr(self, store, value)
+        return answer
+
+
+for _name in STORE_FIELDS:
+    setattr(QProduct, _name, _store_property(_name))
+del _name
+
 
 def reset_turn_scope(q: QProduct) -> None:
     """Put every turn-scoped field of ``q`` back to its initial value."""
-    for f in fields(QProduct):
-        if f.metadata.get("scope") == "turn":
-            setattr(q, f.name, f.default_factory() if f.default_factory is not MISSING else f.default)
+    for f in _TURN_FIELDS:
+        setattr(q, f.name, f.default_factory() if f.default_factory is not MISSING else f.default)
+    q.apply("facts", "turn_started")
+
+
+_TURN_FIELDS = [f for f in fields(QProduct) if f.metadata.get("scope") == "turn"]
+_FLOW_FIELDS = [f for f in fields(QProduct) if f.metadata.get("scope") == "flow" and f.name != "peers"]
 
 
 def end_turn(q: QProduct, *, keep_holds: bool = False) -> None:
@@ -290,48 +295,27 @@ def end_turn(q: QProduct, *, keep_holds: bool = False) -> None:
     The governance machine's ERROR is the one thing kept, so the failure of a plugin that raised stays visible
     after the turn it ended. It is not a latch: the next turn starts from IDLE and evaluates the plugins again.
 
-    ``keep_holds`` is for a pause: the human answers still pending survive it (see ``restore_holds``).
+    ``keep_holds`` is for a pause: the human answers still pending survive it (see ``restore_holds``). The rest of
+    a batch whose call is held belongs to the held state: it runs after the held call.
     """
-    holds = dict(q.hitl_holds) if keep_holds else {}
-    # The rest of a batch whose call is held belongs to the held state: it runs after the held call.
-    queued = list(q.queued_tools) if holds else []
-    by_cid = dict(q.pending_tools_by_cid) if holds else {}
-    slots = dict(q.call_slots) if holds else {}
-    gov_failed = q.gov_state == "ERROR"
-    for f in fields(QProduct):
-        if f.metadata.get("scope") == "flow" and not (gov_failed and f.name == "gov_state"):
-            setattr(q, f.name, f.default_factory() if f.default_factory is not MISSING else f.default)
-    if holds:
-        restore_holds(q, holds)
-        q.queued_tools = queued
-        q.pending_tools_by_cid = by_cid
-        q.call_slots = slots
+    held = q.holds.by_id if keep_holds else FrozenDict()
+    for f in _FLOW_FIELDS:
+        setattr(q, f.name, f.default_factory() if f.default_factory is not MISSING else f.default)
+    q.apply("holds", "ended", keep=bool(held))
+    q.apply("calls", "ended", held=tuple((h.request_id, h.pending_schedule) for h in held.values()))
+    q.apply("facts", "turn_ended")
+    q.peer("turn_ended")  # every peer at rest; a governance that failed stays failed
+    if held:
+        restore_holds(q, held)
 
 
 def restore_holds(q: QProduct, holds: dict[int, HitlHold]) -> None:
     """Put pending human answers back on an otherwise idle state, coherent with their kind.
 
-    A hold is a gov-machine wait: gov is HITL_PENDING, each hold has its HITL wait, the dp waits on ingress and a
-    held tool call keeps the tool machine in WAIT_GOV with the control pipeline at AUTHZ.
+    A hold is a gov-machine wait: gov is HITL_PENDING, each hold has its HITL wait (the ``calls`` store made them
+    when the turn ended), the dp waits on ingress and a held tool call keeps the tool machine in WAIT_GOV with the
+    control pipeline at AUTHZ.
     """
-    q.hitl_holds = holds
-    q.gov_state = "HITL_PENDING"
-    for hold in holds.values():
-        q.outbound_waits.append(OutboundWait(correlation_id=hold.request_id, kind="HITL", op=hold.pending_schedule))
-    q.inflight_correlation_ids = [w.correlation_id for w in q.outbound_waits]
+    q.apply("holds", "set", field="by_id", value=holds)
     q.dp = DpState.AWAITING_INGRESS
-    q.inflight_kind = "TOOL"
-    if any(not hold.is_ingress for hold in holds.values()):
-        q.tool = ToolState.WAIT_GOV
-        q.control_phase = "AUTHZ"
-
-
-def copy_state(q: QProduct) -> QProduct:
-    """A deep copy of the product state for a rollback. The running spec is shared: it is large and read-only."""
-    return copy.deepcopy(q, memo={id(q.running_spec): q.running_spec})
-
-
-def restore_state(q: QProduct, saved: QProduct) -> None:
-    """Put ``q`` back to ``saved`` in place, so holders of ``q`` see the rollback."""
-    for f in fields(QProduct):
-        setattr(q, f.name, getattr(saved, f.name))
+    q.peer("holds_restored", egress=any(not hold.is_ingress for hold in holds.values()))

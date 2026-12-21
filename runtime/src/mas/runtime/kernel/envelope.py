@@ -8,10 +8,10 @@ import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Protocol
 
-from mas.runtime.boundary.gov.ingress_chain import evaluate_ingress_chain
 from mas.runtime.boundary.gov.ingress_plugin import IngressGovDecision, IngressIntentView
-from mas.runtime.boundary.gov.plugin import count_if_admitted, evaluate_egress_at_chokepoint
+from mas.runtime.boundary.gov.plugin import count_if_admitted
 from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.runtime.kernel.bus import Failed, JudgeEgress, JudgeIngress
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.schema.envelope import (
     ContractKind,
@@ -87,61 +87,6 @@ class EnvelopeContext:
     llm_request: LlmCallRequest | None = None
 
 
-def execute_contract_call(
-    contract: ContractKind,
-    operation: str,
-    ctx: EnvelopeContext,
-    *,
-    execute_fn: Callable[[], Any] | None = None,
-) -> Any:
-    """Full seven-symbol envelope: authorize → pre → execute → post → validate.
-
-    ``execute_fn`` runs only between OBSERVABILITY_PRE_EXECUTE and POST (impure I/O).
-    When omitted, caller performs I/O across the kernel/driver boundary.
-
-    If ``execute_fn`` raises, the ingress close (including ENGINE_IO_RETURN)
-    still runs, then the exception is re-raised.
-    """
-    composer = get_product_composer(ctx.config)
-    egress, _ingress = _envelope_symbol_lists(ctx)
-    result: Any = None
-    execute_error: BaseException | None = None
-
-    def _on_egress(symbol: EnvelopeSymbol) -> None:
-        if symbol == EnvelopeSymbol.GOVERNANCE_AUTHORIZE:
-            ctx.gov_decision = _evaluate_egress(ctx).value
-
-    _run_envelope_symbols(composer, egress, ctx, on_symbol=_on_egress)
-
-    if execute_fn is not None:
-        try:
-            composer.step(EnvelopeSymbol.CONTRACT_EXECUTE, ctx)
-        except Exception as exc:
-            _logger.debug("CONTRACT_EXECUTE step failed", exc_info=True)
-            execute_error = exc
-        try:
-            result = execute_fn()
-            ctx.ingress_event = EngineIoReturn(
-                correlation_id=ctx.correlation_id,
-                response_kind="TOOL_RESULT" if ctx.scheduled_op == "TOOL_CALL" else "MODEL_TEXT",
-                next_step="STOP",
-                text=str(result) if result is not None else "",
-            )
-        except Exception as exc:
-            execute_error = execute_error or exc
-            ctx.ingress_event = EngineIoReturn(
-                correlation_id=ctx.correlation_id,
-                response_kind="ERROR",
-                next_step="STOP",
-                text=str(exc),
-            )
-        finally:
-            close_envelope(ctx)
-        if execute_error is not None:
-            raise execute_error
-    return result
-
-
 def close_envelope(
     ctx: EnvelopeContext,
     *,
@@ -171,28 +116,43 @@ def close_envelope(
         return IngressGovDecision(action=GovernanceAction.ALLOW)
 
 
+def _sequence(
+    ctx: EnvelopeContext,
+    symbols: tuple[EnvelopeSymbol, ...],
+    judged: EnvelopeSymbol,
+    judge: Callable[[EnvelopeContext], Any],
+) -> Any:
+    """Step every envelope symbol, asking governance (``judge``) just before the symbol that stands for its answer.
+
+    A failure of the judge does not skip the rest of the envelope (the records of the call stay paired): it is raised
+    after the last symbol. Returns what the judge answered.
+    """
+    composer = get_product_composer(ctx.config)
+    answer: Any = None
+    failed: BaseException | None = None
+    for symbol in symbols:
+        if symbol is judged:
+            try:
+                answer = judge(ctx)
+            except Exception as exc:
+                _logger.debug("envelope judgement failed for %s", symbol.value, exc_info=True)
+                failed = failed or exc
+        composer.step(symbol, ctx)
+    if failed is not None:
+        raise failed
+    return answer
+
+
 def run_egress_authorize_envelope(ctx: EnvelopeContext) -> GovDecision:
     """Kernel egress chokepoint: obs⊗gov wrap + contract start + obs pre."""
-    composer = get_product_composer(ctx.config)
-    decision = GovDecision.ALLOW
-
-    def _on_symbol(symbol: EnvelopeSymbol) -> None:
-        nonlocal decision
-        if symbol == EnvelopeSymbol.GOVERNANCE_AUTHORIZE:
-            decision = _evaluate_egress(ctx)
-            ctx.gov_decision = decision.value
-
-    _run_envelope_symbols(
-        composer,
-        resolve_egress_symbols(**_envelope_flags(ctx)),
-        ctx,
-        on_symbol=_on_symbol,
+    decision = _sequence(
+        ctx, resolve_egress_symbols(**_envelope_flags(ctx)), EnvelopeSymbol.GOVERNANCE_AUTHORIZE, _evaluate_egress
     )
     if ctx.config is not None and not ctx.config.enable_governance:
         # No governance step ran, but the call is made: the kernel still counts it, and a ceiling of
         # the agent's own (spec.budget) is still asked.
         count_if_admitted(_egress_view(ctx), ctx.config)
-    return decision
+    return GovDecision.ALLOW if decision is None else decision
 
 
 def run_ingress_validate_envelope(
@@ -201,25 +161,11 @@ def run_ingress_validate_envelope(
     enable_governance: bool | None = None,
 ) -> IngressGovDecision:
     """Kernel ingress chokepoint: obs post + contract end + obs⊗gov validate wrap."""
-    composer = get_product_composer(ctx.config)
-    decision = IngressGovDecision(action=GovernanceAction.ALLOW)
     flags = _envelope_flags(ctx)
     if enable_governance is not None:
         flags["enable_governance"] = enable_governance
-
-    def _on_symbol(symbol: EnvelopeSymbol) -> None:
-        nonlocal decision
-        if symbol == EnvelopeSymbol.GOVERNANCE_VALIDATE:
-            decision = _evaluate_ingress(ctx)
-            ctx.gov_decision = decision.action.value
-
-    _run_envelope_symbols(
-        composer,
-        resolve_ingress_symbols(**flags),
-        ctx,
-        on_symbol=_on_symbol,
-    )
-    return decision
+    decision = _sequence(ctx, resolve_ingress_symbols(**flags), EnvelopeSymbol.GOVERNANCE_VALIDATE, _evaluate_ingress)
+    return IngressGovDecision(action=GovernanceAction.ALLOW) if decision is None else decision
 
 
 def run_contract_execute_obs(ctx: EnvelopeContext) -> None:
@@ -230,47 +176,12 @@ def run_contract_execute_obs(ctx: EnvelopeContext) -> None:
         _logger.debug("CONTRACT_EXECUTE step failed", exc_info=True)
 
 
-def _run_envelope_symbols(
-    composer: GuardedProductComposer,
-    symbols: tuple[EnvelopeSymbol, ...],
-    ctx: EnvelopeContext,
-    *,
-    on_symbol: Callable[[EnvelopeSymbol], None] | None = None,
-) -> None:
-    """Step every envelope σ. A failure on one symbol does not skip the rest."""
-    first_error: BaseException | None = None
-    for symbol in symbols:
-        if on_symbol is not None:
-            try:
-                on_symbol(symbol)
-            except Exception as exc:
-                _logger.debug("envelope on_symbol failed for %s", symbol.value, exc_info=True)
-                if first_error is None:
-                    first_error = exc
-        try:
-            composer.step(symbol, ctx)
-        except Exception:
-            _logger.debug("envelope step failed for %s", symbol.value, exc_info=True)
-    if first_error is not None:
-        raise first_error
-
-
 def _envelope_flags(ctx: EnvelopeContext) -> dict[str, bool]:
     cfg = ctx.config
     return {
         "enable_governance": True if cfg is None else cfg.enable_governance,
         "enable_envelope_observability": True if cfg is None else cfg.enable_envelope_observability,
     }
-
-
-def _envelope_symbol_lists(
-    ctx: EnvelopeContext,
-) -> tuple[tuple[EnvelopeSymbol, ...], tuple[EnvelopeSymbol, ...]]:
-    flags = _envelope_flags(ctx)
-    return (
-        resolve_egress_symbols(**flags),
-        resolve_ingress_symbols(**flags),
-    )
 
 
 def _egress_view(ctx: EnvelopeContext) -> EgressIntentView:
@@ -289,13 +200,13 @@ def _evaluate_egress(ctx: EnvelopeContext) -> GovDecision:
     assert ctx.config is not None
     if not ctx.config.enable_governance:
         ctx.gov_reason = "governance disabled for this run"
+        ctx.gov_decision = GovDecision.ALLOW.value
         return GovDecision.ALLOW
-    view = _egress_view(ctx)
-    decision, ctx.policy_name, ctx.gov_reason = evaluate_egress_at_chokepoint(
-        view,
-        config=ctx.config,
-        hitl_gov_override=ctx.hitl_gov_override,
-    )
+    answer = ctx.config.bus.ask(JudgeEgress(_egress_view(ctx), ctx.hitl_gov_override))
+    if isinstance(answer, Failed):
+        raise answer.error
+    decision, ctx.policy_name, ctx.gov_reason = answer
+    ctx.gov_decision = decision.value
     _notify_decision_snapshot(ctx, hook="egress", decision=decision.value)
     return decision
 
@@ -304,25 +215,26 @@ def _evaluate_ingress(ctx: EnvelopeContext) -> IngressGovDecision:
     assert ctx.config is not None
     if not ctx.config.enable_governance:
         ctx.gov_reason = "governance disabled for this run"
+        ctx.gov_decision = GovernanceAction.ALLOW.value
         return IngressGovDecision(action=GovernanceAction.ALLOW)
     assert ctx.ingress_event is not None
     ev = ctx.ingress_event
-    decision = evaluate_ingress_chain(
-        IngressIntentView(
-            response_kind=ev.response_kind,
-            error_text=ev.text,
-            profile=ctx.config.gov_ingress_profile,
-            retry_count=ctx.q.gov_retry_count,
-            max_retries=ctx.config.max_gov_retries,
-            failure_class=getattr(ev, "failure_class", "") or "",
-            failure_code=getattr(ev, "failure_code", "") or "",
-        ),
-        config=ctx.config,
-        skip_hitl=ctx.skip_hitl,
+    view = IngressIntentView(
+        response_kind=ev.response_kind,
+        error_text=ev.text,
+        profile=ctx.config.gov_ingress_profile,
+        retry_count=ctx.q.gov_retry_count,
+        max_retries=ctx.config.max_gov_retries,
+        failure_class=getattr(ev, "failure_class", "") or "",
+        failure_code=getattr(ev, "failure_code", "") or "",
     )
+    decision = ctx.config.bus.ask(JudgeIngress(view, ctx.skip_hitl))
+    if isinstance(decision, Failed):
+        raise decision.error
     # Every ingress plugin always populates message; this generic fallback
     # only matters for a custom third-party plugin that doesn't.
     ctx.gov_reason = decision.message or f"{decision.action.value} (no reason supplied by ingress plugin)"
+    ctx.gov_decision = decision.action.value
     _notify_decision_snapshot(ctx, hook="ingress", decision=decision.action.value)
     return decision
 
@@ -362,6 +274,7 @@ def contract_kind_for_op(op: str) -> ContractKind:
 
 class MealyEnvelopeMachine(Protocol):
     machine_id: str
+    reacts: frozenset[EnvelopeSymbol] | None  # the symbols it steps on (None: every one)
 
     def step(self, symbol: EnvelopeSymbol, ctx: EnvelopeContext) -> None: ...
 
@@ -371,9 +284,18 @@ class GuardedProductComposer:
     """Synchronous product: every machine steps on the same input symbol (or holds)."""
 
     machines: list[MealyEnvelopeMachine] = field(default_factory=list)
+    _by_symbol: dict[EnvelopeSymbol, tuple[MealyEnvelopeMachine, ...]] = field(default_factory=dict, repr=False)
 
     def step(self, symbol: EnvelopeSymbol, ctx: EnvelopeContext) -> None:
-        for machine in self.machines:
+        """Every machine that reacts to ``symbol`` (its ``reacts``; none named: all) steps on it, in order.
+
+        The machines of a symbol are picked once (the first time it is stepped): the list is not changed after."""
+        machines = self._by_symbol.get(symbol)
+        if machines is None:
+            machines = self._by_symbol[symbol] = tuple(
+                m for m in self.machines if (reacts := getattr(m, "reacts", None)) is None or symbol in reacts
+            )
+        for machine in machines:
             try:
                 machine.step(symbol, ctx)
             except Exception:

@@ -8,7 +8,12 @@ import copy
 from dataclasses import asdict, fields
 from enum import Enum
 
+from mas.runtime.kernel.calls import Calls
+from mas.runtime.kernel.facts import Facts
+from mas.runtime.kernel.holds import Holds
+from mas.runtime.kernel.peers import Peers
 from mas.runtime.kernel.state import (
+    STORE_FIELDS,
     CtxState,
     DpState,
     LifecycleState,
@@ -21,10 +26,8 @@ from mas.runtime.kernel.state import (
     ToolState,
     TransportState,
 )
+from mas.runtime.kernel.store import FrozenDict
 from mas.runtime.kernel.types import HitlHold, OutboundWait
-
-# Not part of a checkpoint: the session keeps the running spec and hands it to the kernel on every step.
-_NOT_CHECKPOINTED = frozenset({"running_spec"})
 
 
 def _encode(name: str, value):
@@ -36,16 +39,82 @@ def _encode(name: str, value):
         return {str(rid): asdict(hold) for rid, hold in value.items()}
     if name == "pending_tools_by_cid":
         return {str(k): {"tool_name": v[0], "tool_arguments": dict(v[1])} for k, v in value.items()}
+    if isinstance(value, FrozenDict):
+        return copy.deepcopy(dict(value))
     if isinstance(value, tuple):
-        return list(value)
+        return copy.deepcopy(list(value))
     if isinstance(value, (dict, list)):
         return copy.deepcopy(value)
     return value
 
 
+# The peer states are one cell in the state and ten keys in a checkpoint, where they have always been written:
+# after the field named here, in this order (the format is not changed by how the state is laid out).
+_PEERS_AFTER = {
+    "dp": ("model", "tool", "ctx", "memory", "session", "transport"),
+    "scheduled_egress": ("inflight_kind",),
+    "tool_blacklist": ("gov_state", "obs_state"),
+    "hitl_results_approved_turn": ("control_phase",),
+}
+assert {k for keys in _PEERS_AFTER.values() for k in keys} == set(Peers._fields)
+
+
+# The keys of a checkpoint, in the order they have always been written (the order of the fields of the state when the
+# format was made). ``inflight_correlation_ids`` is no field of the state any more: it is the ids of the waits.
+_KEYS = (
+    "ctrl",
+    "dp",
+    "model",
+    "tool",
+    "ctx",
+    "memory",
+    "session",
+    "transport",
+    "scheduled_egress",
+    "inflight_kind",
+    "hitl_holds",
+    "hitl_gov_override",
+    "call_cid",
+    "cot_pass",
+    "gov_retry_count",
+    "tool_blacklist",
+    "gov_state",
+    "obs_state",
+    "hitl_skip_committed",
+    "hitl_block_committed",
+    "hitl_tools_approved_turn",
+    "hitl_results_approved_turn",
+    "control_phase",
+    "pending_engine_correlation_id",
+    "outbound_waits",
+    "inflight_correlation_ids",
+    "pending_tool_name",
+    "pending_tool_args",
+    "pending_tools_by_cid",
+    "call_slots",
+    "pending_call_id",
+    "parallel_tool_batch",
+    "queued_tools",
+    "offered_tools",
+    "dp_data",
+)
+_PLAIN = ("ctrl", "dp", "scheduled_egress", "dp_data")
+assert set(_KEYS) == set(_PLAIN) | set(Peers._fields) | set(STORE_FIELDS) | {"inflight_correlation_ids"}
+assert len(set(_KEYS)) == len(_KEYS)
+
+
 def q_product_to_dict(q: QProduct) -> dict:
     """Every field of the product state, so a restore cannot lose one that a later turn depends on."""
-    return {f.name: _encode(f.name, getattr(q, f.name)) for f in fields(QProduct) if f.name not in _NOT_CHECKPOINTED}
+    out: dict = {}
+    for name in _KEYS:
+        if name in Peers._fields:
+            value = getattr(q.peers, name)
+        elif name == "inflight_correlation_ids":
+            value = [w.correlation_id for w in q.calls.waits]
+        else:
+            value = getattr(q, name)
+        out[name] = _encode(name, value)
+    return out
 
 
 _ENUMS = {
@@ -89,8 +158,8 @@ def _decode(name: str, raw):
         }
     if name == "offered_tools":
         return tuple(raw) if raw is not None else None
-    if name == "inflight_correlation_ids":
-        return [int(x) for x in raw]
+    if name == "tool_blacklist":
+        return tuple(raw)
     return copy.deepcopy(raw)
 
 
@@ -144,18 +213,38 @@ def _migrate_legacy(data: dict) -> dict:
 
 def q_product_from_dict(data: dict) -> QProduct:
     data = _migrate_legacy(data)
-    if unknown := sorted(set(data) - {f.name for f in fields(QProduct)}):
+    known = set(_KEYS)
+    if unknown := sorted(set(data) - known):
         raise CheckpointVersionError(f"this checkpoint has fields this version does not know: {unknown}")
     # Legacy checkpoints: HITL lived on M_dp; migrate to gov/tool chain.
     if data["dp"] == "AWAITING_HITL":
         data["dp"] = "AWAITING_INGRESS"
         data["tool"] = "WAIT_GOV"
-    values = {}
-    for f in fields(QProduct):
-        if f.name in _NOT_CHECKPOINTED or f.name not in data:
-            continue  # a checkpoint older than the field: the field keeps its default
-        values[f.name] = _decode(f.name, data[f.name])
-    return QProduct(**values)
+    values = {name: _decode(name, data[name]) for name in _PLAIN if name in data}  # an older checkpoint: the default
+    # a checkpoint older than a peer state: that peer keeps its default
+    values["peers"] = Peers(**{name: _decode(name, data[name]) for name in Peers._fields if name in data})
+    stores: dict[str, dict] = {"calls": {}, "holds": {}, "facts": {}}
+    for name, (store, at) in STORE_FIELDS.items():
+        if name in data:
+            stores[store][at] = _frozen(_decode(name, data[name]))
+    waits = stores["calls"].get("waits", ())
+    if not waits and data.get("inflight_correlation_ids"):
+        # A checkpoint older than the wait ledger names the calls in flight by id alone: each is a tool call.
+        stores["calls"]["waits"] = tuple(
+            OutboundWait(correlation_id=int(i), kind="TOOL") for i in data["inflight_correlation_ids"]
+        )
+    return QProduct(
+        **values, calls=Calls(**stores["calls"]), holds=Holds(**stores["holds"]), facts=Facts(**stores["facts"])
+    )
+
+
+def _frozen(value):
+    """A decoded field as the value a store holds."""
+    if isinstance(value, dict):
+        return FrozenDict(value)
+    if isinstance(value, list):
+        return tuple(value)
+    return value
 
 
 def run_to_dict(run: RunLedger) -> dict:

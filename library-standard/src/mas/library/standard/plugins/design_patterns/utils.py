@@ -6,44 +6,26 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from mas.runtime.kernel.config import KernelConfig
-from mas.runtime.kernel.egress_gate import schedule_tool_egress
-from mas.runtime.kernel.parallel_tools import schedule_parallel_tools_egress
-from mas.runtime.kernel.state import QProduct, RunLedger
-from mas.runtime.schema.egress import EgressSymbol
+from mas.runtime.machines.design_pattern.decision import CallTool, CallTools, Decision
 from mas.runtime.schema.ingress import ToolCallSpec
 
 if TYPE_CHECKING:
     from .base import _DeterministicBase
 
 
-def dispatch_single(
-    pattern: _DeterministicBase,
-    q: QProduct,
-    run: RunLedger,
-    config: KernelConfig,
-    task: str,
-    participant: str,
-) -> list[EgressSymbol]:
-    """Dispatch task to a single agent."""
-    q.pending_tool_name = pattern._delegate_tool_name(participant)
-    q.pending_tool_args = {"task": task}
-    return schedule_tool_egress(q, run, config)
+def dispatch_single(pattern: _DeterministicBase, task: str, participant: str) -> Decision:
+    """Send ``task`` to a single agent."""
+    return CallTool(pattern._delegate_tool_name(participant), {"task": task})
 
 
-def dispatch_parallel(
-    pattern: _DeterministicBase,
-    q: QProduct,
-    run: RunLedger,
-    config: KernelConfig,
-    tasks: dict[str, str],
-) -> list[EgressSymbol]:
+def dispatch_parallel(pattern: _DeterministicBase, tasks: dict[str, str]) -> Decision:
     """Send each agent of ``tasks`` its own task, in one batch (in the mapping's order)."""
-    specs = [
-        ToolCallSpec(tool_name=pattern._delegate_tool_name(agent), tool_arguments={"task": task})
-        for agent, task in tasks.items()
-    ]
-    return schedule_parallel_tools_egress(q, run, config, specs)
+    return CallTools(
+        tuple(
+            ToolCallSpec(tool_name=pattern._delegate_tool_name(agent), tool_arguments={"task": task})
+            for agent, task in tasks.items()
+        )
+    )
 
 
 def normalize_answer(text: str) -> str:

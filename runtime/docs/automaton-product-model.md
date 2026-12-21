@@ -873,7 +873,7 @@ Plugin classes, manifests, `DPFactory`, `CMFactory`, lab pipeline YAML, and over
 | Plan-Execute | Text-only plan, runtime tool execution | Shipped: `PlanExecutePlugin`; kernel integration tests |
 | Context assembler | Collect, filter, assemble, provenance | Shipped: hot path before each `LLM_CALL` |
 | Tool catalog facet | `collect_tools` to prompt facet | Partial: manifest tools; auto-bridge varies by flavour |
-| Seven-symbol envelope | `execute_contract_call` / chokepoints | Shipped: TOOL and LLM hot paths via `egress_gate.py` |
+| Seven-symbol envelope | the chokepoints (`run_egress_authorize_envelope`, `run_ingress_validate_envelope`) | Shipped: TOOL and LLM hot paths via `egress_gate.py` |
 | Provenance | `ContextProvenance` to obs | Shipped: `context_assembled` events |
 | Session persistence | Policy-selected turn log | Partial: final turn in session; full trace in `events.jsonl` |
 | Post-tool ctx pass | Post-tool `collect_context` | Partial: kernel supports it; not all labs enable it |

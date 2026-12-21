@@ -14,8 +14,8 @@ from mas.library.standard.plugins.design_patterns.base import (
 )
 from mas.library.standard.plugins.design_patterns.utils import dispatch_parallel, majority_vote
 from mas.runtime.kernel.config import KernelConfig
-from mas.runtime.kernel.state import QProduct, RunLedger
-from mas.runtime.schema.egress import EgressSymbol
+from mas.runtime.kernel.state import RunLedger
+from mas.runtime.machines.design_pattern.decision import Decision
 
 DEFAULT_ROUNDS = 2
 # gsm/gen_gsm.py construct_message(), with "question" for "math problem" and without the boxed-number sentence
@@ -97,14 +97,14 @@ class DeterministicStagedDebatePlugin(_DeterministicBase):
         fmt = str(params["answer_format"])
         return f"{prompt} {fmt}" if fmt else prompt
 
-    def _advance(self, st: _TurnState, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
+    def _advance(self, st: _TurnState, data: dict, run: RunLedger, config: KernelConfig) -> Decision:
         params = st.params
         rounds = int(params["rounds"])
         if st.next_idx == 0:
             st.next_idx = 1
             st.round_mark = run.max_seq()
             first = self._with_format(str(params["first_prompt"]).format(task=st.original_task, rounds=rounds), params)
-            return dispatch_parallel(self, q, run, config, {p: first for p in st.participants})
+            return dispatch_parallel(self, {p: first for p in st.participants})
         replies = self._replies(run, st.round_mark)
         ordered = [replies[p] for p in st.participants if p in replies]
         if st.round_num >= rounds:
@@ -112,8 +112,8 @@ class DeterministicStagedDebatePlugin(_DeterministicBase):
             voted = [self._extracted(r, pattern) for r in ordered if r.answered]
             winner = majority_vote([v for v in voted if v])
             if winner is not None:
-                return self._finish(q, winner)
-            return self._finish(q, self._labelled(ordered) or "Deterministic run complete (no outputs).")
+                return self._finish(winner)
+            return self._finish(self._labelled(ordered) or "Deterministic run complete (no outputs).")
         st.round_num += 1
         tasks = {}
         for agent in st.participants:
@@ -131,4 +131,4 @@ class DeterministicStagedDebatePlugin(_DeterministicBase):
                 params,
             )
         st.round_mark = run.max_seq()
-        return dispatch_parallel(self, q, run, config, tasks)
+        return dispatch_parallel(self, tasks)

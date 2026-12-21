@@ -33,10 +33,12 @@ This module imports nothing of the testkit.
 from __future__ import annotations
 
 import ast
+import hashlib
+import json
 import math
 import operator
 from collections import deque
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -292,6 +294,10 @@ class Rule:
     via: tuple[str, ...] = ()
     spec: tuple[str, ...] = ()
     do: tuple[str, ...] = ()  # the effects (names declared in ``effects``) the host runs after this rule, in order
+    # What the rule says besides its output, written like ``out`` (``'a+b'``, or ``''`` for nothing), for the links of a
+    # coupling only: a link may start from one of its words, and a driver never compares it to what the real object
+    # sent. A turn that ends without an answer says ``turn_over`` this way.
+    signals: str = "''"
 
 
 @dataclass(frozen=True)
@@ -371,6 +377,10 @@ def _plan_rule(rule: Rule, names: dict[str, int], scope: Scope, cache: dict[str,
     return (None if gc is True else guard, _update(updates) if rule.accepted else None, out, rule.accepted, rule)
 
 
+def _signals_of(rule: Rule, scope: Scope, cache: dict[str, Fn]) -> Fn | None:
+    return None if rule.signals.strip() == "''" else compile_expr(rule.signals, scope, cache)
+
+
 def _update(updates: tuple[tuple[int, Fn], ...]) -> Fn | None:
     """One closure that gives the next state tuple (every value is read from the state before the step)."""
     if not updates:
@@ -425,7 +435,10 @@ class Machine:
     # The effects the table may call: ``(local name, effect name, (answers,))``. An effect is shared Python registered
     # by name (``mas.runtime.machines.effects``); the answer it returns is fed back as an internal input.
     effects: tuple[tuple[str, str, tuple[str, ...]], ...] = ()
+    version: str = ""  # optional ``version:`` of the file, free text, carried in ``machines_loaded``
+    sha256: str = ""  # of the canonical form of the file (parsed, keys sorted): reformatting does not change it
     _plan: dict[str, tuple] = field(init=False, repr=False, compare=False, default_factory=dict)
+    _said: dict[int, Fn] = field(init=False, repr=False, compare=False, default_factory=dict)
     _scope: Scope = field(init=False, repr=False, compare=False, default=None)  # type: ignore[assignment]
     _defaults: tuple = field(init=False, repr=False, compare=False, default=())
     _where: dict[str, Fn] = field(init=False, repr=False, compare=False, default_factory=dict)
@@ -439,6 +452,7 @@ class Machine:
         scope = Scope(names, dict(self.derived), {p: i for i, p in enumerate(self.params)}, consts)
         cache: dict[str, Fn] = {}
         plan: dict[str, list[tuple]] = {i.name: [] for i in self.inputs}
+        said: dict[int, Fn] = {}
         for r in self.rules:
             if r.input not in plan:
                 raise ValueError(f"{self.name}: a rule is for the input {r.input}, which is not declared")
@@ -446,6 +460,8 @@ class Machine:
                 if v not in names:
                     raise ValueError(f"{self.name}: {r.input} sets {v}, which is not a variable")
             plan[r.input].append(_plan_rule(r, names, scope, cache))
+            if (fn := _signals_of(r, scope, cache)) is not None:
+                said[id(r)] = fn
         known = scope.known() | {"bound"}
         for n in self.observe:
             if n not in known:
@@ -459,6 +475,7 @@ class Machine:
         defaults = tuple(self.bound if self.bound is not None else UNBOUNDED for _ in self.params)
         derived_fns = tuple((n, compile_expr(n, scope, cache)) for n, _ in self.derived)
         object.__setattr__(self, "_plan", {k: tuple(v) for k, v in plan.items()})
+        object.__setattr__(self, "_said", said)
         object.__setattr__(self, "_scope", scope)
         object.__setattr__(self, "_defaults", defaults)
         object.__setattr__(self, "_where", where)
@@ -532,6 +549,15 @@ class Machine:
                 return nxt, said, accepted
         raise Refusal(f"{self.name}: no rule for {inp} in {self.env(state)}")
 
+    def signals(self, state: State, inp: str, params: tuple | None = None) -> tuple[str, ...]:
+        """What the rule :meth:`run` takes for ``inp`` in ``state`` says besides its output (mostly nothing)."""
+        p = self._defaults if params is None else params
+        for guard, _update, _out, _accepted, rule in self._plan[inp]:
+            if guard is None or guard(state, p):
+                fn = self._said.get(id(rule))
+                return tuple(w for w in str(fn(state, p)).split("+") if w) if fn is not None else ()
+        return ()
+
     def fire(self, state: State, inp: str, params: tuple | None = None) -> tuple[State, str, bool, tuple[str, ...]]:
         """:meth:`run`, and the effects (``do``) of the rule taken: what an interpreter that runs effects reads."""
         p = self._defaults if params is None else params
@@ -580,14 +606,6 @@ class Machine:
         vars_ = tuple(Var(v.name, tuple(range(n + 1)), v.init) if v.domain is None else v for v in self.vars)
         return replace(self, vars=vars_, bound=n)
 
-    def all_states(self) -> list[State]:
-        out: list[State] = [()]
-        for v in self.vars:
-            if v.domain is None:
-                raise ValueError(f"{self.name}: {v.name} is a nat; bound the machine to list its states")
-            out = [s + (x,) for s in out for x in v.domain]
-        return out
-
     def reachable(self, depth: int | None = None, *, driven_only: bool = False) -> Graph:
         """The states reachable from the initial one in at most ``depth`` steps, and the edges between them."""
         if any(v.domain is None for v in self.vars):
@@ -619,6 +637,27 @@ class Machine:
                 edges.append((at, inp, index[move.state], move.out, move.accepted))
         return Graph(states, dist, edges)
 
+    def dead_rules(self) -> list[str]:
+        """The rules that can never fire: no state the machine reaches, with the input in scope, enables them.
+
+        A rule nobody can reach is a statement nobody can test, so it is either wrong or leftover. Each is named by
+        its input, its place among the rules of that input and its guard. Read on the walk ``problems`` reads (a
+        counter capped at the bound), so a rule that only a counter above the bound enables is dead for the walk too.
+        """
+        walk = self.bounded() if any(v.domain is None for v in self.vars) else self
+        live: set[int] = set()
+        for state in walk.reachable().states:
+            for inp in walk.inputs:
+                if walk.in_scope(state, inp.name):
+                    live.update(id(rule) for rule in walk.enabled(state, inp.name))
+        placed: dict[str, int] = {}
+        dead = []
+        for rule in walk.rules:
+            placed[rule.input] = placed.get(rule.input, 0) + 1
+            if id(rule) not in live:
+                dead.append(f"{rule.input} (rule {placed[rule.input]}): {rule.guard or 'always'}")
+        return dead
+
     # ---- the spec itself ----
     def problems(self) -> list[str]:
         """What is wrong with the spec, whatever the code: empty when it is well formed, total and deterministic."""
@@ -634,7 +673,7 @@ class Machine:
                 out.append(f"{v.name}: a nat starts at a whole number >= 0, not {v.init!r}")
         for r in self.rules:
             try:
-                for expr in (r.guard, r.out, *r.set.values()):
+                for expr in (r.guard, r.out, r.signals, *r.set.values()):
                     for n in names_in(expr) - known:
                         out.append(f"{r.input}: {n} in {expr!r} is not a variable")
             except (SyntaxError, ValueError) as exc:
@@ -864,6 +903,7 @@ def check_properties(machine: Machine, depth: int | None = None) -> list[str]:
 _TOP = {
     "schema",
     "name",
+    "version",
     "doc",
     "params",
     "check_bound",
@@ -886,6 +926,12 @@ def _strs(value: Any) -> tuple[str, ...]:
     if value in (None, ""):
         return ()
     return (str(value),) if isinstance(value, str) else tuple(str(v) for v in value)
+
+
+def canonical_sha256(data: Mapping[str, Any]) -> str:
+    """The digest of a machine file as parsed: sorted keys, no layout, so a comment or a reflow keeps it."""
+    text = json.dumps(data, sort_keys=True, separators=(",", ":"), default=str, ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def from_dict(data: Mapping[str, Any]) -> Machine:
@@ -929,6 +975,7 @@ def from_dict(data: Mapping[str, Any]) -> Machine:
             _strs(r.get("via")),
             _strs(r.get("spec")),
             _strs(r.get("do")),
+            str(r.get("signals", "''")),
         )
         for r in data.get("rules") or ()
     )
@@ -978,6 +1025,8 @@ def from_dict(data: Mapping[str, Any]) -> Machine:
             (str(local), str(body["effect"]), _strs(body.get("answers")))
             for local, body in dict(data.get("effects") or {}).items()
         ),
+        version=str(data.get("version", "")),
+        sha256=canonical_sha256(data),
     )
 
 
@@ -1045,6 +1094,7 @@ def set_observer(fn: Callable[[Any, str, tuple, tuple, Any, bool], None] | None)
 SPECS = Path(__file__).with_name("specs")
 NAMES = (
     "activation",
+    "checkpoint",
     "children",
     "dp_batch",
     "dp_batch_retry",
@@ -1065,7 +1115,3 @@ def load(name: str) -> Machine:
             raise KeyError(f"no machine {name!r}; there are {', '.join(NAMES)}")
         _loaded[name] = load_file(SPECS / f"{name}.yaml")
     return _loaded[name]
-
-
-def names_of(items: Sequence[Any]) -> list[str]:
-    return [getattr(i, "name", str(i)) for i in items]

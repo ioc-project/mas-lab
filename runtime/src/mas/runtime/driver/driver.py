@@ -31,7 +31,6 @@ from mas.runtime.engine.exchange_preview import ExchangeSnapshot, tool_def_names
 from mas.runtime.engine.simulated import SimulatedEngine
 from mas.runtime.engine.tools import current_spec_for_advertise
 from mas.runtime.kernel.envelope import LlmCallRequest
-from mas.runtime.kernel.inflight import is_inflight, pending_for_validate
 from mas.runtime.kernel.orchestrator import RuntimeKernel
 from mas.runtime.kernel.run_event import max_event_seq, new_run_events
 from mas.runtime.kernel.runtime_context import runtime_binding
@@ -435,8 +434,8 @@ class KernelDriver(Lifecycle):
             if not validate_ingress(
                 ingress,
                 last_correlation_id=(self.kernel.run.records[-1].correlation_id if self.kernel.run.records else 0),
-                pending_correlation_id=self.kernel.q.pending_engine_correlation_id,
-                inflight_correlation_ids=pending_for_validate(self.kernel.q),
+                pending_correlation_id=self.kernel.q.calls.pending_cid,
+                inflight_correlation_ids=self.kernel.q.calls.ids(),
             ):
                 trace.rejected_ingress.append(ingress)
                 continue
@@ -682,7 +681,7 @@ class KernelDriver(Lifecycle):
         move M_gov to ERROR and return ``RaiseBoundaryError(code="GOV_PLUGIN_ERROR")``.
         """
         from mas.runtime.boundary.gov.transition import build_gov_transition
-        from mas.runtime.kernel.coupling import apply_gov_error, gov_plugin_boundary_error
+        from mas.runtime.kernel.egress_gate import fail_governance, gov_plugin_error
 
         gov = getattr(getattr(self.kernel, "config", None), "egress_governance_plugin", None)
         on_transition = getattr(gov, "on_transition", None)
@@ -705,8 +704,8 @@ class KernelDriver(Lifecycle):
                 else:
                     on_transition(transition)
             except Exception as exc:
-                apply_gov_error(self.kernel.q)
-                return gov_plugin_boundary_error(exc)
+                fail_governance(self.kernel.q)
+                return gov_plugin_error(exc)
         return None
 
     async def _ainvoke_engine(self, io: InvokeEngineIo) -> EngineIoReturn:
@@ -817,7 +816,7 @@ class KernelDriver(Lifecycle):
                 elif q.pending_tool_name:
                     setter = getattr(engine, "set_scheduled_tool", None)
                     if callable(setter):
-                        setter(q.pending_tool_name, q.pending_tool_args)
+                        setter(q.pending_tool_name, dict(q.pending_tool_args))
             from mas.runtime.boundary.gov.telemetry import get_bound_observability
             from mas.runtime.kernel.envelope import (
                 EnvelopeContext,
@@ -827,7 +826,7 @@ class KernelDriver(Lifecycle):
 
             by_cid_obs = q.pending_tools_by_cid.get(orig.correlation_id)
             obs_tool_name, obs_tool_args = (
-                by_cid_obs if by_cid_obs is not None else (q.pending_tool_name, q.pending_tool_args)
+                by_cid_obs if by_cid_obs is not None else (q.pending_tool_name, dict(q.pending_tool_args))
             )
             llm_request = llm_request_for(engine, record, orig.op)
             env_ctx = EnvelopeContext(
@@ -858,7 +857,7 @@ class KernelDriver(Lifecycle):
         for start in range(0, len(prepared), depth):
             # The kernel registered each call's wait when it authorized it. A pause or abort that landed while
             # this coroutine was awaiting dropped the wait: that call is not sent (it is answered as interrupted).
-            chunk = [sym for sym in prepared[start : start + depth] if is_inflight(q, sym.correlation_id)]
+            chunk = [sym for sym in prepared[start : start + depth] if q.calls.is_waiting(sym.correlation_id)]
             dispatched.extend(chunk)
             results.extend(await asyncio.gather(*(self._ainvoke_engine(sym) for sym in chunk)))
         out: list[IngressSymbol] = []

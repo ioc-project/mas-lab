@@ -36,12 +36,13 @@ Port = tuple[str, str]  # (machine, output or input)
 
 
 def outputs(machine: Machine) -> set[str]:
-    """Every output name a machine can say (the parts of ``a+b`` apart)."""
+    """Every output name a machine can say (the parts of ``a+b`` apart), and every signal of its rules."""
     out: set[str] = set()
     for rule in machine.rules:
-        for node in ast.walk(ast.parse(rule.out.strip(), mode="eval")):
-            if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                out.update(w for w in node.value.split("+") if w)
+        for text in (rule.out, rule.signals):
+            for node in ast.walk(ast.parse(text.strip(), mode="eval")):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    out.update(w for w in node.value.split("+") if w)
     return out
 
 
@@ -62,6 +63,10 @@ class Coupling:
     vetoes: tuple[tuple[Port, Port], ...] = ()  # (from machine.offer, to machine.input): an offered transition's veto
     feedback: frozenset[tuple[Port, Port]] = frozenset()  # the links and vetoes that close a loop (left out of needs)
     pools: frozenset[tuple[Port, Port]] = frozenset()  # the links that draw on a counter their owner conserves
+    # An outside source that feeds an input of one machine is, in this coupling, feeding an input of another: the
+    # operator's steer on an idle agent is a message to the host (``dp_scheduler.steer`` -> ``host_flow.msg``), whose
+    # slot begins the turn and tells the scheduler; the machine at the end says what follows and the links deliver it.
+    routes: Mapping[Port, Port] = field(default_factory=dict)
     base: Path | None = None  # where the coupling file is: a machine named ``x.yaml`` is read from there
     # Machines a plugin brings (not in the library of MAS Lab): by name, already read and checked.
     extra: Mapping[str, Machine] = field(default_factory=dict, compare=False)
@@ -106,6 +111,14 @@ class Coupling:
                         f"veto {src}.{offer} -> {dst}.{inp}: {dst} may answer {sorted(given - taken)}, "
                         f"which {src} does not take for {offer!r}"
                     )
+        for (src, inp), (dst, to) in self.routes.items():
+            if src not in tables or dst not in tables:
+                bad.append(f"route {src}.{inp} -> {dst}.{to}: both machines must be in the coupling")
+                continue
+            if inp not in self.external.get(src, {}):
+                bad.append(f"route {src}.{inp} -> {dst}.{to}: {src}.{inp} is not an external input")
+            if to not in {i.name for i in tables[dst].inputs}:
+                bad.append(f"route {src}.{inp} -> {dst}.{to}: {dst} has no input {to!r}")
         for (src, out), (dst, inp) in self.pools:
             if src in tables and not any(p.kind == "conservation" for p in tables[src].properties):
                 bad.append(f"pool {src}.{out} -> {dst}.{inp}: {src} states no conservation property for its counter")
@@ -295,7 +308,18 @@ class Coupling:
 def from_dict(data: Mapping[str, Any]) -> Coupling:
     if data.get("schema") != "coupling/v1":
         raise ValueError(f"schema must be 'coupling/v1', not {data.get('schema')!r}")
-    extra = set(data) - {"schema", "name", "doc", "machines", "links", "external", "of_kind", "variant_of", "no_input"}
+    extra = set(data) - {
+        "schema",
+        "name",
+        "doc",
+        "machines",
+        "links",
+        "external",
+        "of_kind",
+        "variant_of",
+        "no_input",
+        "routes",
+    }
     if extra:
         raise ValueError(f"unknown keys {sorted(extra)}")
     links = []
@@ -307,6 +331,10 @@ def from_dict(data: Mapping[str, Any]) -> Coupling:
         for source, names in dict(who).items():
             for n in names:
                 ext.setdefault(str(machine), {})[str(n)] = str(source)
+    routes = {}
+    for src, dst in dict(data.get("routes") or {}).items():
+        (sm, si), (dm, di) = str(src).split(".", 1), str(dst).split(".", 1)
+        routes[(sm, si)] = (dm, di)
     return Coupling(
         name=str(data["name"]),
         machines=tuple(str(m) for m in data.get("machines") or ()),
@@ -316,6 +344,7 @@ def from_dict(data: Mapping[str, Any]) -> Coupling:
         doc=str(data.get("doc", "")).strip(),
         variant_of={str(k): str(v) for k, v in dict(data.get("variant_of") or {}).items()},
         no_input={str(k): str(v) for k, v in dict(data.get("no_input") or {}).items()},
+        routes=routes,
     )
 
 
@@ -344,12 +373,6 @@ def plugin_machine_file(module_file: str | Path) -> Path | None:
     return next((c for c in candidates if c.is_file()), None)
 
 
-def plugin_machine(module_file: str | Path) -> Machine | None:
-    """The machine a plugin ships, refused when it breaks a rule of a machine spec; ``None`` when it ships none."""
-    path = plugin_machine_file(module_file)
-    return load_file(path) if path else None
-
-
 @dataclass(frozen=True)
 class Delivery:
     """One input delivered to one machine and what it said."""
@@ -372,18 +395,22 @@ class Network:
             self._out.setdefault(src, []).append(dst)
 
     def feed(self, machine: str, inp: str, **params: Any) -> list[Delivery]:
-        """Give ``machine`` an input from outside, then deliver what it says; the whole trace, first to last."""
+        """Give ``machine`` an input from outside (or the input it is routed to), then deliver what it says; the whole
+        trace, first to last."""
         trace: list[Delivery] = []
+        machine, inp = self.coupling.routes.get((machine, inp), (machine, inp))
         todo: deque[tuple[str, str, dict[str, Any]]] = deque([(machine, inp, params)])
         while todo:
             if len(trace) >= HOP_LIMIT:
                 raise RuntimeError(f"{self.coupling.name}: more than {HOP_LIMIT} deliveries; the links form a loop")
             name, i, p = todo.popleft()
             table = self.tables[name]
-            nxt, out, accepted = table.run(self.states[name], i, table.params_for(**p) if p else None)
+            params = table.params_for(**p) if p else None
+            before = self.states[name]
+            nxt, out, accepted = table.run(before, i, params)
             self.states[name] = nxt
             trace.append(Delivery(name, i, str(out), accepted))
-            for part in str(out).split("+"):
+            for part in (*str(out).split("+"), *table.signals(before, i, params)):
                 todo.extend((dst, di, {}) for dst, di in self._out.get((name, part), ()))
         return trace
 

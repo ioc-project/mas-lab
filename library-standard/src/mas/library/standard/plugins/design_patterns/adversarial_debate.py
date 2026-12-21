@@ -9,8 +9,8 @@ import json
 from mas.library.standard.plugins.design_patterns.base import _DeterministicBase, _TurnState, check_template
 from mas.library.standard.plugins.design_patterns.utils import dispatch_single
 from mas.runtime.kernel.config import KernelConfig
-from mas.runtime.kernel.state import QProduct, RunLedger
-from mas.runtime.schema.egress import EgressSymbol
+from mas.runtime.kernel.state import RunLedger
+from mas.runtime.machines.design_pattern.decision import Decision
 
 # Prompts: Multi-Agents-Debate code/utils/config4tran.json, with the translation task made task-neutral.
 DEFAULT_ROUNDS = 3  # Debate(max_round=3)
@@ -162,12 +162,12 @@ class DeterministicAdversarialDebatePlugin(_DeterministicBase):
         for name, allowed in _PROMPTS.items():
             check_template(name, str(params[name]), allowed)
 
-    def _advance(self, st: _TurnState, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
+    def _advance(self, st: _TurnState, data: dict, run: RunLedger, config: KernelConfig) -> Decision:
         p = st.params
         replies = self._transcript(run, st.ledger_mark)
         failed = next((r for r in replies if not r.answered), None)
         if failed is not None:
-            return self._finish(q, self._labelled([failed]))
+            return self._finish(self._labelled([failed]))
         text = [r.text for r in replies]
         debaters, judge = p["debaters"], p["judge"]
         d = len(debaters)
@@ -176,18 +176,18 @@ class DeterministicAdversarialDebatePlugin(_DeterministicBase):
         if n > m and (n - 1) % m == 0 and n - 1 <= m * rounds:  # a moderator reply has just come in
             answer = _answer_of(text[-1])
             if answer:
-                return self._finish(q, answer)
+                return self._finish(answer)
         if n == m * rounds + 3:  # the final judge reply
-            return self._finish(q, _answer_of(text[-1]) or text[-1])
+            return self._finish(_answer_of(text[-1]) or text[-1])
         if n == 0:
-            return self._ask(st, q, run, config, debaters[0], str(p["base_prompt"]).format(task=task))
+            return self._ask(st, run, config, debaters[0], str(p["base_prompt"]).format(task=task))
         if n == m * rounds + 1:
             last1 = str(p["judge_prompt_last1"]).format(
                 task=task, aff_answer=text[1], neg_answer="\n\n".join(text[2 : 1 + d])
             )
-            return self._ask(st, q, run, config, judge, last1)
+            return self._ask(st, run, config, judge, last1)
         if n == m * rounds + 2:
-            return self._ask(st, q, run, config, judge, str(p["judge_prompt_last2"]).format(task=task))
+            return self._ask(st, run, config, judge, str(p["judge_prompt_last2"]).format(task=task))
         k, j = divmod(n - 1, m)  # k rounds are over; this call is the j-th of round k + 1
         first = k == 0
         if j == 0:
@@ -196,18 +196,18 @@ class DeterministicAdversarialDebatePlugin(_DeterministicBase):
                 if first
                 else str(p["debate_prompt"]).format(task=task, oppo_answer=text[n - 2])
             )
-            return self._ask(st, q, run, config, debaters[0], self._with_meta(p, "player", task, first, prompt))
+            return self._ask(st, run, config, debaters[0], self._with_meta(p, "player", task, first, prompt))
         if j < d:
             prompt = (
                 str(p["negative_prompt"]).format(task=task, aff_answer=text[n - 1])
                 if first
                 else str(p["debate_prompt"]).format(task=task, oppo_answer=text[n - 1])
             )
-            return self._ask(st, q, run, config, debaters[j], self._with_meta(p, "player", task, first, prompt))
+            return self._ask(st, run, config, debaters[j], self._with_meta(p, "player", task, first, prompt))
         prompt = str(p["moderator_prompt"]).format(
             task=task, round=_ROUND_NAMES[k], aff_answer=text[n - d], neg_answer="\n\n".join(text[n - d + 1 : n])
         )
-        return self._ask(st, q, run, config, judge, self._with_meta(p, "moderator", task, first, prompt, d))
+        return self._ask(st, run, config, judge, self._with_meta(p, "moderator", task, first, prompt, d))
 
     @staticmethod
     def _with_meta(params: dict, who: str, task: str, first: bool, prompt: str, debaters: int = 2) -> str:
@@ -218,8 +218,6 @@ class DeterministicAdversarialDebatePlugin(_DeterministicBase):
         meta = meta.format(task=task, debaters=_count_word(debaters)) if who == "moderator" else meta.format(task=task)
         return f"{meta}\n\n{prompt}"
 
-    def _ask(
-        self, st: _TurnState, q: QProduct, run: RunLedger, config: KernelConfig, agent: str, prompt: str
-    ) -> list[EgressSymbol]:
+    def _ask(self, st: _TurnState, run: RunLedger, config: KernelConfig, agent: str, prompt: str) -> Decision:
         st.next_idx += 1
-        return dispatch_single(self, q, run, config, prompt, agent)
+        return dispatch_single(self, prompt, agent)

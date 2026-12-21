@@ -1,0 +1,228 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The peer states of the kernel: what the model, the tool, the context, the memory, the session, the transport, the
+# control pipeline, the in-flight kind, the observer and the governance are doing, in one cell with one table.
+#
+# A peer never moves on its own. Something happens (an event below, with the arguments it names) and every row of
+# that event whose ``when`` holds is applied. A ``when`` is read on the state BEFORE the event, so the rows of one
+# event never see each other; two rows that set the same field are applied in the order written (the last wins). A
+# ``when`` key is a field (the state before) or an argument of the event; a value is one name, a list of names (any
+# of them), or ``{not: ...}``. An event with no row that holds leaves the cell as it was.
+#
+# The kernel code names the event and passes the arguments; it never writes a peer field itself.
+schema: peers/v1
+fields:
+  model: {init: IDLE, domain: [IDLE, VALIDATING, CALLING, DONE, ERROR]}
+  tool: {init: IDLE, domain: [IDLE, VALIDATING, WAIT_GOV, EXECUTING, DONE, ERROR]}
+  ctx: {init: IDLE, domain: [IDLE, COLLECTING, COMMITTED]}
+  memory: {init: IDLE, domain: [IDLE, QUERYING, WRITING, DONE]}
+  # ``session`` is read by nothing and no event moves it out of IDLE: it stays one key of the checkpoint, whose bytes
+  # do not change.
+  session: {init: IDLE, domain: [IDLE, ACTIVE, CHECKPOINTING]}
+  transport: {init: IDLE, domain: [IDLE, SENDING, AWAITING_ACK]}
+  control_phase: {init: IDLE, domain: [IDLE, REQUEST, INGRESS, AUTHZ, EXECUTE, RESULT, EGRESS, VALID]}
+  inflight_kind: {init: NONE, domain: [NONE, MODEL, TOOL, HITL]}
+  obs_state: {init: IDLE, domain: [IDLE, RECORDING, FLUSHING]}
+  gov_state: {init: IDLE, domain: [IDLE, AUTHZ_EGRESS, AUTHZ_INGRESS, HITL_PENDING, VALIDATING, BLOCKED, ERROR]}
+events:
+  # ---- the contract envelope (one call: start, then end) ----
+  start:
+    doc: "a contract call starts: the peer it names is busy"
+    args: [contract]
+    rows:
+      - {when: {contract: tool}, set: {tool: EXECUTING}}
+      - {when: {contract: model}, set: {model: CALLING}}
+      - {when: {contract: memory}, set: {memory: QUERYING}}
+      - {when: {contract: transport}, set: {transport: SENDING}}
+  end:
+    doc: "a contract call ends: the peer it names is done (or failed), by the kind of the return"
+    args: [contract, op, kind]
+    rows:
+      - {when: {contract: tool, op: TOOL_CALL, tool: EXECUTING, kind: ERROR}, set: {tool: ERROR}}
+      - {when: {contract: tool, op: TOOL_CALL, tool: EXECUTING, kind: {not: ERROR}}, set: {tool: DONE}}
+      - {when: {contract: model, op: LLM_CALL, model: CALLING, kind: ERROR}, set: {model: ERROR}}
+      - {when: {contract: model, op: LLM_CALL, model: CALLING, kind: {not: ERROR}}, set: {model: DONE}}
+      - {when: {contract: memory, op: MEMORY_OP, memory: [QUERYING, WRITING]}, set: {memory: DONE}}
+      - {when: {contract: transport, op: TRANSPORT_MSG, transport: SENDING, kind: TRANSPORT_ACK}, set: {transport: IDLE}}
+      - {when: {contract: transport, op: TRANSPORT_MSG, transport: SENDING, kind: {not: TRANSPORT_ACK}}, set: {transport: AWAITING_ACK}}
+      - {when: {contract: transport, op: TRANSPORT_MSG, transport: AWAITING_ACK, kind: TRANSPORT_ACK}, set: {transport: IDLE}}
+  # ---- the governance envelope ----
+  authz_egress:
+    doc: "the egress chokepoint starts judging (a failed governance stays failed)"
+    rows:
+      - {when: {gov_state: {not: ERROR}}, set: {gov_state: AUTHZ_EGRESS}}
+  authorized:
+    doc: "the egress chokepoint ended: a call that goes on is being validated"
+    args: [decision]
+    rows:
+      - {when: {gov_state: {not: ERROR}, decision: {not: [BLOCK, TERMINATE, HITL]}}, set: {gov_state: VALIDATING}}
+  authz_ingress:
+    doc: "the ingress chokepoint starts judging (a human answer pending keeps governance where it is, a failed governance stays failed)"
+    args: [held]
+    rows:
+      - {when: {gov_state: {not: ERROR}, held: false}, set: {gov_state: AUTHZ_INGRESS}}
+  validated:
+    doc: "the ingress chokepoint ended (a failure or a human answer pending stays)"
+    args: [held]
+    rows:
+      - {when: {gov_state: {not: ERROR}, held: false}, set: {gov_state: IDLE}}
+  gov_allowed:
+    doc: "governance let the call go"
+    rows:
+      - {set: {gov_state: VALIDATING}}
+  gov_error:
+    doc: "governance failed"
+    rows:
+      - {set: {gov_state: ERROR}}
+  gov_idle:
+    doc: "governance is at rest"
+    rows:
+      - {set: {gov_state: IDLE}}
+  # ---- a call leaves ----
+  tool_requested:
+    doc: "the pattern asks for a tool: the control pipeline has a request"
+    rows:
+      - {set: {control_phase: REQUEST}}
+  chokepoint:
+    doc: "the call reaches the governance chokepoint"
+    rows:
+      - {set: {control_phase: AUTHZ}}
+  call_sent:
+    doc: "governance allowed the call and it leaves for the engine"
+    args: [op]
+    rows:
+      - {when: {op: TOOL_CALL}, set: {inflight_kind: TOOL, tool: EXECUTING, control_phase: EXECUTE}}
+      - {when: {op: LLM_CALL}, set: {inflight_kind: MODEL, tool: IDLE, control_phase: IDLE, model: CALLING}}
+      - {when: {op: {not: [TOOL_CALL, LLM_CALL]}}, set: {inflight_kind: NONE, tool: IDLE, control_phase: IDLE}}
+      - {when: {op: MEMORY_OP}, set: {memory: QUERYING}}
+      - {when: {op: TRANSPORT_MSG}, set: {transport: SENDING}}
+  call_skipped:
+    doc: "a call that did not run is answered by a placeholder (skipped, blacklisted)"
+    rows:
+      - {set: {model: IDLE, tool: IDLE, inflight_kind: NONE, control_phase: IDLE}}
+  call_denied:
+    doc: "a tool call governance blocked is answered by a placeholder"
+    rows:
+      - {set: {inflight_kind: NONE, tool: IDLE, control_phase: IDLE}}
+  # ---- a human is asked ----
+  hold_opened:
+    doc: "a call or a result is held for a human answer"
+    rows:
+      - {set: {gov_state: HITL_PENDING}}
+  egress_held:
+    doc: "a tool call is held: the tool waits on governance"
+    rows:
+      - {set: {tool: WAIT_GOV, inflight_kind: TOOL, control_phase: AUTHZ}}
+  hold_cleared:
+    doc: "a hold is answered; governance leaves HITL_PENDING with the last one"
+    args: [holds_left]
+    rows:
+      - {when: {holds_left: false, gov_state: HITL_PENDING}, set: {gov_state: IDLE}}
+  hold_scheduled:
+    doc: "the held call is judged again"
+    args: [holds_left]
+    rows:
+      - {when: {holds_left: false}, set: {gov_state: AUTHZ_EGRESS}}
+  hold_denied:
+    doc: "a human blocked or skipped the held call"
+    rows:
+      - {set: {inflight_kind: NONE, tool: IDLE}}
+  holds_restored:
+    doc: "holds that survived a pause are put back on an idle state"
+    args: [egress]
+    rows:
+      - {set: {gov_state: HITL_PENDING, inflight_kind: TOOL}}
+      - {when: {egress: true}, set: {tool: WAIT_GOV, control_phase: AUTHZ}}
+  terminated:
+    doc: "a human ended the session at a hold"
+    rows:
+      - {set: {ctx: IDLE, inflight_kind: NONE, model: IDLE, tool: IDLE, memory: IDLE, transport: IDLE, session: IDLE}}
+  # ---- a return arrives ----
+  ingress:
+    doc: "an engine return is accepted into the ledger: the peers that waited for it are done (or failed)"
+    args: [kind, preempt]
+    rows:
+      - {when: {memory: [QUERYING, WRITING]}, set: {memory: DONE}}
+      - {when: {transport: SENDING, kind: TRANSPORT_ACK}, set: {transport: IDLE}}
+      - {when: {transport: SENDING, kind: {not: TRANSPORT_ACK}}, set: {transport: AWAITING_ACK}}
+      - {when: {transport: AWAITING_ACK, kind: TRANSPORT_ACK}, set: {transport: IDLE}}
+      - {when: {preempt: true}, set: {model: IDLE}}
+      - {when: {preempt: false, model: CALLING, kind: ERROR}, set: {model: ERROR}}
+      - {when: {preempt: false, model: CALLING, kind: {not: ERROR}}, set: {model: DONE}}
+      - {when: {tool: EXECUTING, kind: ERROR}, set: {tool: ERROR}}
+      - {when: {tool: EXECUTING, kind: {not: ERROR}}, set: {tool: DONE}}
+  waiting_tool:
+    doc: "calls of a batch are still to answer"
+    rows:
+      - {set: {inflight_kind: TOOL}}
+  none_in_flight:
+    doc: "nothing is outstanding"
+    rows:
+      - {set: {inflight_kind: NONE}}
+  result_checked:
+    doc: "the result passed the ingress chokepoint: the control pipeline is at its governance step"
+    rows:
+      - {set: {control_phase: EGRESS}}
+  valid:
+    doc: "the control pipeline is complete"
+    rows:
+      - {set: {control_phase: IDLE}}
+  retried:
+    doc: "governance asks again for a call that failed: a failed peer is at rest"
+    rows:
+      - {set: {inflight_kind: NONE}}
+      - {when: {model: ERROR}, set: {model: IDLE}}
+      - {when: {tool: ERROR}, set: {tool: IDLE}}
+  # ---- governance ends something ----
+  gov_block:
+    doc: "governance blocked a call that is not a tool call: every peer of the call is at rest"
+    rows:
+      - {set: {tool: IDLE, inflight_kind: NONE, ctx: IDLE, model: IDLE, control_phase: IDLE}}
+  gov_failed:
+    doc: "a governance plugin raised: fail closed; a model or tool call in flight is lost (ERROR), the rest is at rest"
+    rows:
+      - {set: {gov_state: ERROR, inflight_kind: NONE, control_phase: IDLE, ctx: IDLE}}
+      - {when: {model: CALLING}, set: {model: ERROR}}
+      - {when: {model: {not: CALLING}}, set: {model: IDLE}}
+      - {when: {tool: EXECUTING}, set: {tool: ERROR}}
+      - {when: {tool: {not: EXECUTING}}, set: {tool: IDLE}}
+  ingress_denied:
+    doc: "the return was refused before governance judged it"
+    rows:
+      - {set: {inflight_kind: NONE, control_phase: IDLE, ctx: IDLE, memory: IDLE, transport: IDLE}}
+  turn_ended:
+    doc: "a turn ended (answer, block, terminate, pause, abort): every peer is at rest; a failed governance stays failed"
+    rows:
+      - {set: {model: IDLE, tool: IDLE, ctx: IDLE, memory: IDLE, session: IDLE, transport: IDLE, control_phase: IDLE, inflight_kind: NONE, obs_state: IDLE}}
+      - {when: {gov_state: {not: ERROR}}, set: {gov_state: IDLE}}
+  # ---- the design pattern ----
+  ctx_collecting:
+    doc: "a user input or a steer starts a context assembly (a governance that failed in the turn before is asked afresh)"
+    rows:
+      - {set: {ctx: COLLECTING}}
+      - {when: {gov_state: ERROR}, set: {gov_state: IDLE}}
+  ctx_assembled:
+    doc: "the context is assembled"
+    rows:
+      - {when: {ctx: COLLECTING}, set: {ctx: COMMITTED}}
+  ctx_aborted:
+    doc: "the context is dropped"
+    rows:
+      - {set: {ctx: IDLE}}
+  evaluated:
+    doc: "a pattern with a model loop evaluates: what is done is at rest, the context cycle is over"
+    rows:
+      - {when: {model: DONE}, set: {model: IDLE}}
+      - {when: {tool: DONE}, set: {tool: IDLE}}
+      - {when: {memory: DONE}, set: {memory: IDLE}}
+      - {when: {ctx: COMMITTED}, set: {ctx: IDLE}}
+  cot_evaluated:
+    doc: "the chain-of-thought pattern evaluates: model and tool are at rest, the context is dropped"
+    rows:
+      - {when: {model: DONE}, set: {model: IDLE}}
+      - {when: {tool: DONE}, set: {tool: IDLE}}
+      - {set: {ctx: IDLE}}
+  settled:
+    doc: "a single-pass pattern answers: nothing is outstanding"
+    rows:
+      - {set: {model: IDLE, tool: IDLE, inflight_kind: NONE, ctx: IDLE}}

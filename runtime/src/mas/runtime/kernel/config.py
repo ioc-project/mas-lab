@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
 from mas.runtime.agent_defaults import default_pattern_plugin_id
@@ -14,6 +15,7 @@ from mas.runtime.state.registry import StateRegistry
 
 if TYPE_CHECKING:
     from mas.runtime.boundary.gov.policy_engine import GovernancePolicyEngine
+    from mas.runtime.kernel.bus import Bus
 
 
 @dataclass(frozen=True)
@@ -47,12 +49,14 @@ class KernelConfig:
     # Off: only ``engine.timeout`` bounds a tool call. On (``engine.enforce_tool_timeouts``): the tool's own
     # ``timeout_seconds`` (manifest or ``get_timeout_seconds()``) bounds it too. Those were only advertised before.
     enforce_tool_timeouts: bool = False
-    # engine.machine_events: observe the steps of the machines (``True``: all, or their names); engine.verify_machines:
-    # put each kernel step to the spec of its design pattern. Both off by default; they only watch.
+    # engine.machine_events: observe the steps of the machines (``True``: all, or their names); off by default, it
+    # only watches. A run is judged from its events, offline (``mas-ctl trace judge``).
     # The policy and workflow tables standing on the hooks of this kernel (set by ``with_policies``).
     policies: Any = field(default=None, compare=False, repr=False)
     machine_events: bool | tuple[str, ...] = False
-    verify_machines: bool = False
+    # engine.require_proofs: what a kernel does with a table nobody has checked (``machines/proof.py``): ``off``
+    # (default) says nothing, ``warn`` logs it, ``refuse`` does not start. Each table's state is in machines_loaded.
+    require_proofs: str = "off"
     engine_queue_depth: int = DEFAULT_ENGINE_QUEUE_DEPTH
     max_auto_steps: int | None = DEFAULT_MAX_AUTO_STEPS
     policy_engine: GovernancePolicyEngine | None = field(default=None, compare=False)
@@ -72,8 +76,18 @@ class KernelConfig:
     # Optional sink: Session.on_governance_decision. compare=False so tests
     # constructing KernelConfig() still match. Called after authorize/validate.
     on_decision_snapshot: Any | None = field(default=None, compare=False, repr=False)
+    # Executors that answer a command of the kernel's bus in place of the default one, by command type (a stub in a
+    # test, another judge in a harness). Each is ``(command, config) -> answer``; the answer is checked as any other.
+    executors: Any | None = field(default=None, compare=False, repr=False)
     # Named maps for this session. The kernel owns them; plugins read through view().
     state: StateRegistry = field(default_factory=StateRegistry, compare=False, repr=False)
+
+    @cached_property
+    def bus(self) -> Bus:
+        """The inner edge of a kernel running under this configuration (see :mod:`mas.runtime.kernel.bus`)."""
+        from mas.runtime.kernel.bus import Bus
+
+        return Bus(self)
 
     def __post_init__(self) -> None:
         from mas.runtime.boundary.gov.ingress_chain import RegisteredIngressPlugin

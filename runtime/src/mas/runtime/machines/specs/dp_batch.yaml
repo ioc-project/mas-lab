@@ -9,6 +9,12 @@
 # pause answers it with, is in the ledger) or ``gone`` (the turn ended without it). A human's answer given while paused
 # is kept in the hold (``allowed``, ``skipped``, ``blocked``) and acted on at the resume; the stricter answer wins.
 # When every call is done the kernel asks the model (``turn`` is ``model``); a block ends the turn (``idle``).
+#
+# Every rule can fire (the kit checks it). A row that could not was removed, for these reasons: ``c`` is queued until
+# the held call returns (the kernel runs the queue after it), so ``c`` is never in flight, nor done, while ``h`` is
+# held or in flight: nothing releases ``c`` at the return of ``c`` itself, ``h`` does not return to find ``a`` and ``c``
+# done, and a human's skip finds ``c`` queued. A call in flight is in flight only while the turn runs: a pause or an
+# abort answers it, so a result of a stopped turn is not an input of the table (``where``).
 schema: machine/v1
 name: dp_batch
 doc: "A parallel batch of tool calls with one held for a human: what runs, what waits, what a pause and an answer do."
@@ -40,21 +46,14 @@ rules:
   - {input: "a_result", guard: "ctrl == 'running' and turn == 'open' and a == 'inflight' and c == 'queued' and h != 'inflight' and h != 'held' and c != 'inflight' and c != 'held'", set: {a: "'done'", c: "'inflight'"}, out: "'call_tool'"}
   - {input: "a_result", guard: "ctrl == 'running' and turn == 'open' and a == 'inflight' and h == 'done' and c == 'done'", set: {a: "'done'", turn: "'model'"}, out: "'call_llm'"}
   - {input: "a_result", guard: "ctrl == 'running' and turn == 'open' and a == 'inflight' and not (c == 'queued' and h != 'inflight' and h != 'held' and c != 'inflight' and c != 'held') and not (h == 'done' and c == 'done')", set: {a: "'done'"}, out: "'noop'"}
-  - {input: "a_result", guard: "not (ctrl == 'running' and turn == 'open' and a == 'inflight')", out: "'none'"}
   - {input: "h_result", guard: "ctrl == 'running' and turn == 'open' and h == 'inflight' and c == 'queued' and a != 'inflight' and a != 'held' and c != 'inflight' and c != 'held'", set: {h: "'done'", c: "'inflight'"}, out: "'call_tool'"}
-  - {input: "h_result", guard: "ctrl == 'running' and turn == 'open' and h == 'inflight' and a == 'done' and c == 'done'", set: {h: "'done'", turn: "'model'"}, out: "'call_llm'"}
   - {input: "h_result", guard: "ctrl == 'running' and turn == 'open' and h == 'inflight' and not (c == 'queued' and a != 'inflight' and a != 'held' and c != 'inflight' and c != 'held') and not (a == 'done' and c == 'done')", set: {h: "'done'"}, out: "'noop'"}
-  - {input: "h_result", guard: "not (ctrl == 'running' and turn == 'open' and h == 'inflight')", out: "'none'"}
-  - {input: "c_result", guard: "ctrl == 'running' and turn == 'open' and c == 'inflight' and c == 'queued' and a != 'inflight' and a != 'held' and h != 'inflight' and h != 'held'", set: {c: "'inflight'"}, out: "'call_tool'"}
   - {input: "c_result", guard: "ctrl == 'running' and turn == 'open' and c == 'inflight' and a == 'done' and h == 'done'", set: {c: "'done'", turn: "'model'"}, out: "'call_llm'"}
   - {input: "c_result", guard: "ctrl == 'running' and turn == 'open' and c == 'inflight' and not (c == 'queued' and a != 'inflight' and a != 'held' and h != 'inflight' and h != 'held') and not (a == 'done' and h == 'done')", set: {c: "'done'"}, out: "'noop'"}
-  - {input: "c_result", guard: "not (ctrl == 'running' and turn == 'open' and c == 'inflight')", out: "'none'"}
   - {input: "allow", guard: "ctrl == 'running' and turn == 'open' and h == 'held'", set: {h: "'inflight'"}, out: "'call_tool'"}
   - {input: "allow", guard: "ctrl == 'paused' and turn == 'open' and rank < 2", set: {h: "'allowed'"}, out: "'none'"}
   - {input: "allow", guard: "not (ctrl == 'running' and turn == 'open' and h == 'held') and not (ctrl == 'paused' and turn == 'open' and rank < 2)", out: "'none'"}
   - {input: "skip", guard: "ctrl == 'running' and turn == 'open' and h == 'held' and c == 'queued'", set: {h: "'done'", c: "'inflight'"}, out: "'call_tool'"}
-  - {input: "skip", guard: "ctrl == 'running' and turn == 'open' and h == 'held' and c != 'queued' and a == 'inflight'", set: {h: "'done'"}, out: "'noop'"}
-  - {input: "skip", guard: "ctrl == 'running' and turn == 'open' and h == 'held' and c != 'queued' and a != 'inflight'", set: {h: "'done'", turn: "'model'"}, out: "'call_llm'"}
   - {input: "skip", guard: "ctrl == 'paused' and turn == 'open' and rank < 3", set: {h: "'skipped'"}, out: "'none'"}
   - {input: "skip", guard: "not (ctrl == 'running' and turn == 'open' and h == 'held') and not (ctrl == 'paused' and turn == 'open' and rank < 3)", out: "'none'"}
   - {input: "block", guard: "ctrl == 'running' and turn == 'open' and h == 'held'", set: {a: "'gone'", h: "'gone'", c: "'gone'", turn: "'idle'"}, out: "'answer'"}

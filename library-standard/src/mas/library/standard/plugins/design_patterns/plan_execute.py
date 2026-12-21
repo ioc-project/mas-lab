@@ -6,15 +6,14 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from typing import Any
 
 from mas.library.standard.plugins.design_patterns.react import ReactPlugin
-from mas.runtime.kernel.config import KernelConfig
-from mas.runtime.kernel.egress_gate import emit_scheduled_egress
 from mas.runtime.kernel.response_text import response_text_from_run
-from mas.runtime.kernel.state import DpState, QProduct, RunLedger
-from mas.runtime.schema.egress import EgressSymbol, EmitClientResponse, NoOp
-from mas.runtime.schema.ingress import IngressSymbol, UserInputReceived
+from mas.runtime.kernel.state import QProduct
+from mas.runtime.machines.design_pattern.decision import Answer, CallModel, CallTool, Decision, Quietly, Turn, Wait
+from mas.runtime.schema.egress import EmitClientResponse
 
 _PHASE_PLAN = "PLAN"
 _PHASE_ACT = "ACT"
@@ -71,91 +70,58 @@ class PlanExecutePlugin(ReactPlugin):
             ]
         return []
 
-    def handle_event(
-        self,
-        q: QProduct,
-        run: RunLedger,
-        event: IngressSymbol,
-        *,
-        config: KernelConfig,
-    ) -> list[EgressSymbol]:
-        if isinstance(event, UserInputReceived) and q.dp == DpState.IDLE:
-            self.reset_turn(q)
-        return super().handle_event(q, run, event, config=config)
+    def start(self, turn: Turn, event: object) -> Mapping[str, Any]:
+        return self._fresh(turn.data)
 
-    def on_steer(self, ctx: QProduct, event: object, *, config: KernelConfig) -> DpState:
-        if ctx.dp == DpState.IDLE:  # a steer from idle starts a turn, which plans again
-            self.reset_turn(ctx)
-        return super().on_steer(ctx, event, config=config)
+    def steer(self, turn: Turn, event: object) -> Mapping[str, Any]:
+        """A steer from idle starts a turn, which plans again."""
+        return self._fresh(turn.data) if turn.idle else turn.data
 
-    def reset_turn(self, q: QProduct) -> None:
-        """Start a turn from the plan phase. Only this pattern's keys: a parent state machine keeps its own."""
-        q.dp_data.update({"phase": _PHASE_PLAN, "plan": [], "executed_idx": 0, "failures": 0})
+    @staticmethod
+    def _fresh(data: Mapping[str, Any]) -> dict[str, Any]:
+        """The data of a turn that starts in the plan phase. Only this pattern's keys: a parent state machine keeps
+        its own."""
+        return {**data, "phase": _PHASE_PLAN, "plan": [], "executed_idx": 0, "failures": 0}
 
-    def _evaluate(self, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
-        if q.dp != DpState.EVALUATING or not run.events:
-            return [NoOp()]
-        last = run.latest()
+    def _evaluate(self, turn: Turn) -> tuple[Mapping[str, Any], Decision]:
+        last = turn.run.latest()
         if last is None:
-            return [NoOp()]
-        phase = str(q.dp_data.get("phase") or _PHASE_PLAN)
+            return turn.data, Wait()
+        data = turn.data
+        phase = str(data.get("phase") or _PHASE_PLAN)
 
         if phase == _PHASE_PLAN and last.response_kind in ("MODEL_TEXT", "ERROR"):
             plan = _parse_plan(last.text)
             if not plan:
                 prose = last.text.strip() or "No plan generated."
-                q.dp = DpState.IDLE
-                return [EmitClientResponse(content=prose, finish_reason="stop")]
-            q.dp_data["plan"] = plan
-            q.dp_data["phase"] = _PHASE_ACT
-            q.dp_data["executed_idx"] = 0
-            return self._schedule_plan_step(q, run, config, index=0)
+                return data, Quietly(Answer(EmitClientResponse(content=prose, finish_reason="stop")))
+            return self._step({**data, "plan": plan, "phase": _PHASE_ACT, "executed_idx": 0}, 0)
 
         if phase == _PHASE_REPLAN and last.response_kind in ("MODEL_TEXT", "ERROR"):
             plan = _parse_plan(last.text)
             if plan:
-                q.dp_data["plan"] = plan
-                q.dp_data["phase"] = _PHASE_ACT
-                q.dp_data["executed_idx"] = 0
-                return self._schedule_plan_step(q, run, config, index=0)
-            q.dp_data["phase"] = _PHASE_SYNTH
-            return self._schedule_llm(q, run, config)
+                return self._step({**data, "plan": plan, "phase": _PHASE_ACT, "executed_idx": 0}, 0)
+            return {**data, "phase": _PHASE_SYNTH}, Quietly(CallModel())
 
         if phase == _PHASE_ACT and last.response_kind == "TOOL_RESULT":
-            idx = int(q.dp_data.get("executed_idx") or 0) + 1
-            q.dp_data["executed_idx"] = idx
-            plan = q.dp_data.get("plan") or []
-            if idx < len(plan):
-                return self._schedule_plan_step(q, run, config, index=idx)
-            q.dp_data["phase"] = _PHASE_SYNTH
-            return self._schedule_llm(q, run, config)
+            idx = int(data.get("executed_idx") or 0) + 1
+            data = {**data, "executed_idx": idx}
+            if idx < len(data.get("plan") or []):
+                return self._step(data, idx)
+            return {**data, "phase": _PHASE_SYNTH}, Quietly(CallModel())
 
         if phase == _PHASE_SYNTH and last.response_kind in ("MODEL_TEXT", "ERROR"):
-            q.dp = DpState.IDLE
-            content = last.text.strip() or response_text_from_run(run, fallback="Done.")
+            content = last.text.strip() or response_text_from_run(turn.run, fallback="Done.")
             finish = "error" if last.response_kind == "ERROR" else "stop"
-            return [EmitClientResponse(content=content, finish_reason=finish)]  # type: ignore[arg-type]
+            return data, Quietly(Answer(EmitClientResponse(content=content, finish_reason=finish)))  # type: ignore[arg-type]
 
-        if last.next_step == "TOOL_CALL" and config.hitl_on_tool:
-            return super()._evaluate(q, run, config)
+        return super()._evaluate(turn)
 
-        return super()._evaluate(q, run, config)
-
-    def _schedule_plan_step(
-        self, q: QProduct, run: RunLedger, config: KernelConfig, *, index: int
-    ) -> list[EgressSymbol]:
-        plan = q.dp_data.get("plan") or []
+    @staticmethod
+    def _step(data: dict[str, Any], index: int) -> tuple[Mapping[str, Any], Decision]:
+        """Call the tool of step ``index`` of the plan; when the plan is done, ask the model for the synthesis."""
+        plan = data.get("plan") or []
         if index >= len(plan):
-            q.dp_data["phase"] = _PHASE_SYNTH
-            return self._schedule_llm(q, run, config)
+            return {**data, "phase": _PHASE_SYNTH}, Quietly(CallModel())
         step = plan[index]
-        q.pending_tool_name = str(step.get("tool") or "tool")
-        q.pending_tool_args = dict(step.get("arguments") or {})
-        q.scheduled_egress = "TOOL_CALL"
-        q.dp = DpState.EGRESS_PENDING
-        return emit_scheduled_egress(q, run, config)
-
-    def _schedule_llm(self, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
-        q.scheduled_egress = "LLM_CALL"
-        q.dp = DpState.EGRESS_PENDING
-        return emit_scheduled_egress(q, run, config)
+        return data, Quietly(CallTool(str(step.get("tool") or "tool"), dict(step.get("arguments") or {})))

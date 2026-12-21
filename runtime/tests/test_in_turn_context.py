@@ -254,7 +254,7 @@ def test_kernel_skip_of_tool_result_copies_empty_line() -> None:
     ctx.working_memory.record_assistant_tool_call(call_id="call_7", tool_name="web-search", arguments={})
     q = QProduct()
     q.pending_engine_correlation_id = 7
-    q.tool = ToolState.EXECUTING
+    q.peers = q.peers._replace(tool=ToolState.EXECUTING)
     run = RunLedger()
     event = EngineIoReturn(
         correlation_id=7,

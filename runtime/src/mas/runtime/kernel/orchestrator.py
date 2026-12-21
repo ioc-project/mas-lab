@@ -4,34 +4,34 @@
 
 from __future__ import annotations
 
+import itertools
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from mas.runtime.boundary.pattern_gate import PatternGate
-from mas.runtime.kernel import shadow
+from mas.runtime.kernel.bus import AccountTurn, Failed, PatternEvaluate, PatternHandle, PatternSteer
 from mas.runtime.kernel.config import KernelConfig
-from mas.runtime.kernel.dp_step import step_design_pattern
-from mas.runtime.kernel.hitl_step import apply_hitl_resolve, log_unanswerable_hitl
+from mas.runtime.kernel.control import Carrier
+from mas.runtime.kernel.hitl_step import apply_hitl_resolve, defer_hitl_answer
 from mas.runtime.kernel.ingress_step import stop_if_passed
+from mas.runtime.kernel.ledger import Ledger
 from mas.runtime.kernel.state import (
     DpState,
     LifecycleState,
     QProduct,
     RunLedger,
-    copy_state,
     end_turn,
     reset_turn_scope,
-    restore_state,
 )
-from mas.runtime.kernel.steer_step import step_steer
+from mas.runtime.machines import steps
 from mas.runtime.machines import trace as machine_trace
-from mas.runtime.machines.design_pattern.protocol import DesignPatternPlugin
+from mas.runtime.machines.design_pattern.protocol import DesignPatternPlugin, uses_first_api, warn_if_first_api
 from mas.runtime.machines.gov import gov_first_hold_id, gov_is_hitl_pending
 from mas.runtime.machines.policy import PolicySet
 from mas.runtime.registry import get_registry
-from mas.runtime.schema.egress import EgressSymbol, RaiseBoundaryError
+from mas.runtime.schema.egress import EgressSymbol, RaiseBoundaryError, RequestCtxAssembly
 from mas.runtime.schema.hitl import HitlResolveChoice
 from mas.runtime.schema.ingress import (
     HitlApprove,
@@ -43,14 +43,21 @@ from mas.runtime.schema.ingress import (
     OperatorSteerReceived,
     UserInputReceived,
 )
-from mas.runtime.state.accounting import rewind_accounting, start_turn_accounting
+from mas.runtime.state.accounting import rewind_accounting
 
 #: The layout of ``snapshot()``. 1: ``q``, ``run``, ``pattern_plugin_id``. 2: adds ``format`` and ``machines`` (the
 #: state of each policy or workflow table). ``restore`` reads both and refuses a later one, never drops parts of it.
 CHECKPOINT_FORMAT = 2
 
 logger = logging.getLogger(__name__)
+_instances = itertools.count(1)
 
+_CONTROL_EVENTS = {
+    LifecyclePause: "pause",
+    LifecycleResume: "resume",
+    LifecycleAbort: "abort",
+    OperatorSteerReceived: "steer",
+}
 INTERRUPTED_BY_PAUSE = (
     "This call was interrupted by a pause. It may have executed; its outcome is unknown. "
     "Do not repeat it unless you have checked that it did not run."
@@ -66,14 +73,6 @@ INTERRUPTED_BY_ABANDON = (
 NOT_RUN_BY_INTERRUPTION = "This call did not run: the turn was interrupted before it was started."
 
 
-def _strictness(answer: HitlResolve) -> int:
-    """How much an answer refuses: an approval 0, a skip 1 (the call does not run, the turn goes on), the others 2
-    (a block ends the turn, a terminate stops the session)."""
-    if answer.resolution in {HitlResolveChoice.ALLOW, HitlResolveChoice.SCHEDULE}:
-        return 0
-    return 1 if answer.resolution == HitlResolveChoice.SKIP else 2
-
-
 # Upper bound on evaluate_next iterations per transition to prevent runaway loops.
 MAX_EVALUATE_STEPS = 8
 
@@ -85,6 +84,127 @@ def _load_design_pattern_plugin(pattern_plugin_id: str | None) -> DesignPatternP
     if info is None:
         raise KeyError(f"unknown design pattern plugin: {key!r}")
     return info.load_class()()
+
+
+_HOLD = {True: "pending", False: "none"}
+
+
+class _Control(Carrier, events=("pause", "resume", "abort", "steer", "abandon", "fault", "halted", "ambiguous")):
+    """Carries out the rows of the lifecycle events, a steer, a turn given up and a pattern that raised.
+
+    A step reads the kernel as the steps before it left it: ``survey_*`` runs before the turn ends, ``answer_*``
+    after, so what an interrupted call needs is read once, in the row's order.
+    """
+
+    def __init__(self, kernel: RuntimeKernel, event: IngressSymbol | None, error: BaseException | None = None) -> None:
+        super().__init__(kernel.q, kernel.run, kernel.config)
+        self.kernel, self.event, self.error = kernel, event, error
+        self.cancelled: list[int] = []
+        self.held: dict[int, Any] = {}
+        self.calls: dict[int, tuple[str, dict]] = {}
+        self.slots: dict[int, str] = {}
+        self.queued: tuple[dict, ...] = ()
+
+    def _survey(self, *, aborting: bool) -> None:
+        # A result parked in an ingress hold is answered already (its hold releases it); an abort drops the holds,
+        # so it answers the parked results and the calls held before they ran as well.
+        q = self.q
+        parked = {int(h.ingress_return.get("correlation_id", 0)) for h in q.holds.by_id.values() if h.is_ingress}
+        self.cancelled = [
+            w.correlation_id for w in q.calls.waits if w.kind == "TOOL" and (aborting or w.correlation_id not in parked)
+        ]
+        if aborting:
+            self.held = {h.request_id: h for h in q.holds.by_id.values() if not h.is_ingress and h.tool_name}
+        self.calls, self.slots, self.queued = q.calls.by_cid, q.calls.slots, q.calls.queued
+
+    def do_survey_pause(self) -> None:
+        self._survey(aborting=False)
+
+    def do_survey_abort(self) -> None:
+        self._survey(aborting=True)
+
+    def do_end_turn(self) -> None:
+        end_turn(self.q)
+
+    def do_end_turn_keep_holds(self) -> None:
+        end_turn(self.q, keep_holds=True)
+
+    def _answer(self, text: str) -> None:
+        """Give every call a pause, an abort or an abandoned turn interrupted its answer (``ledger.interrupted``).
+
+        Such a call may have executed, so the answer is an error row that says its outcome is unknown, never a normal
+        result: a tool call without a result makes the next model prompt invalid. A real result arriving later is
+        dropped (see ``apply_engine_io_return``). A call held for a human answer survives a pause (its hold is kept)
+        but not an abort, which answers it the same way.
+        """
+        done = self.run.interrupted(
+            cancelled=tuple(self.cancelled),
+            held=tuple((c, h.tool_name, h.tool_arguments, h.call_id) for c, h in self.held.items()),
+            calls=self.calls,
+            slots=self.slots,
+            queued=self.queued,
+            still_queued=bool(self.q.calls.queued),
+            text=text,
+            not_run=NOT_RUN_BY_INTERRUPTION,
+        )
+        for cid in done:
+            self.q.apply("calls", "forget", cid=cid)
+
+    def do_answer_pause(self) -> None:
+        self._answer(INTERRUPTED_BY_PAUSE)
+
+    def do_answer_abort(self) -> None:
+        self._answer(INTERRUPTED_BY_ABORT)
+
+    def do_answer_abandon(self) -> None:
+        self._answer(INTERRUPTED_BY_ABANDON)
+
+    def do_ack(self) -> None:
+        self.say_noop()
+
+    def do_release_deferred(self) -> None:
+        # The held operations whose answer came while paused are released now, in request order, once.
+        for request_id in sorted(self.q.holds.by_id):
+            deferred = self.q.apply("holds", "undefer", request_id=request_id)
+            if deferred:
+                self.out.extend(self.kernel._resolve_hitl(HitlResolve.model_validate(deferred)))
+
+    def do_reset_turn(self) -> None:
+        reset_turn_scope(self.q)
+
+    def do_pattern_steer(self) -> None:
+        nxt = self.config.bus.ask(PatternSteer(self.kernel.plugin, self.q, self.event))
+        self.q.dp = nxt if nxt is not None else DpState.CTX_BUILD
+
+    def do_ctx_collecting(self) -> None:
+        self.q.peer("ctx_collecting")
+
+    def say_steer_refused(self) -> None:
+        self.out.append(
+            RaiseBoundaryError(
+                code="STEER_REFUSED",
+                recoverable=True,
+                message="a human answer is pending; answer it before steering",
+            )
+        )
+
+    def say_request_ctx(self) -> None:
+        self.out.append(RequestCtxAssembly(collect_id=self.event.steer_id, operator_context=self.event.context_text))
+
+    def say_approve_ambiguous(self) -> None:
+        self.out.append(
+            RaiseBoundaryError(
+                code="HITL_APPROVE_AMBIGUOUS",
+                recoverable=True,
+                message="an approval without a request id is refused unless exactly one request is pending",
+            )
+        )
+
+    def say_plugin_error(self) -> None:
+        exc = self.error
+        self.out.append(
+            RaiseBoundaryError(code="PLUGIN_ERROR", message=str(exc) or exc.__class__.__name__, recoverable=True)
+        )
 
 
 @dataclass
@@ -103,6 +223,8 @@ class RuntimeKernel:
     # The policy and workflow tables standing on the hooks of this agent, and the state of each. Saved in the
     # checkpoint (format 2) and put back with the rest of the state when a step is undone.
     policies: PolicySet = field(default_factory=PolicySet, compare=False, repr=False)
+    # Which kernel a ``machine_step`` event belongs to (``<agent id>:<number>``); a session may name it itself.
+    instance: str = field(default="", compare=False)
     _copy_warned: bool = field(default=False, init=False, repr=False, compare=False)
     _policy_chained: bool = field(default=False, init=False, repr=False, compare=False)
     _gate: PatternGate | None = field(default=None, init=False, repr=False, compare=False)
@@ -112,10 +234,32 @@ class RuntimeKernel:
             self.plugin = _load_design_pattern_plugin(self.config.pattern_plugin_id)
         if self.policies.tables:
             self._stand_policies()
+        if not self.instance:
+            self.instance = f"{self.config.agent_id}:{next(_instances)}"
         if self.config.machine_events:
             machine_trace.enable(self.config.machine_events)
+        if self.config.machine_events or self.config.require_proofs != "off":
+            self._say_machines_loaded()
+        warn_if_first_api(self.plugin)
         if (validate := getattr(self.plugin, "validate_params", None)) is not None:  # optional on a plugin
             validate(self.config)  # a pattern that cannot run with its params is refused here, not mid-turn
+
+    def _say_machines_loaded(self) -> None:
+        """The event ``machines_loaded`` (the tables this kernel runs, the digest and the proof state of each), and
+        what ``engine.require_proofs`` says about a table nobody has checked."""
+        from mas.runtime.machines import proof, spec
+        from mas.runtime.xdg import mas_config_dir
+
+        scheduler = spec.load("dp_scheduler")
+        tables = [scheduler, *self.policies.tables.values()]
+        keys = proof.trusted_keys(mas_config_dir() / "trusted-keys.yaml")
+        states = {scheduler.name: proof.check(scheduler, proof.certificate_path(scheduler, spec.SPECS), keys)}
+        states.update({m.name: proof.check(m, None, keys) for m in tables[1:]})
+        for problem in proof.enforce(states, self.config.require_proofs):
+            if self.config.require_proofs == "refuse":
+                raise ValueError(f"engine.require_proofs is refuse and a table is not proven: {problem}")
+            logger.warning("a table of this kernel is not proven (engine.require_proofs: warn): %s", problem)
+        machine_trace.loaded(self.instance, tables, proofs={name: p.state for name, p in states.items()})
 
     def _stand_policies(self) -> None:
         """Put the policy tables on the hooks of the governance chain (once; the chain reads the set as it is)."""
@@ -133,91 +277,39 @@ class RuntimeKernel:
         self.policies.services = {**self.policies.services, **services}
         self.policies.add(machine)
         self._stand_policies()
+        if self.config.machine_events:
+            self._say_machines_loaded()  # the tables on the hooks changed: the event says the new set
 
     def abandon_turn(self) -> None:
         """The driver gave up on the turn (its dispatch ceiling ran out): nothing of it stays open, human answers do.
 
         Every call it leaves unanswered gets an error row in the ledger, as an abort does, and a late result of
-        one is dropped. Copy-on-write like a step: a snapshot that froze the state is not changed.
+        one is dropped (the row ``abandon`` of ``kernel.yaml``). A snapshot taken before holds values this changes by
+        making new ones.
         """
-        from mas.runtime.session.cow import writable
+        with machine_trace.in_instance(self.instance):
+            self._carry(None, "abandon")
 
-        self.q = writable(self.q)
-        self.run = writable(self.run)
-        parked = {int(h.ingress_return.get("correlation_id", 0)) for h in self.q.hitl_holds.values() if h.is_ingress}
-        cancelled = [
-            w.correlation_id for w in self.q.outbound_waits if w.kind == "TOOL" and w.correlation_id not in parked
-        ]
-        calls, slots, queued = dict(self.q.pending_tools_by_cid), dict(self.q.call_slots), list(self.q.queued_tools)
-        end_turn(self.q, keep_holds=True)
-        self._answer_interrupted(cancelled, {}, calls, slots, queued, INTERRUPTED_BY_ABANDON)
-
-    def _answer_interrupted(
-        self,
-        cancelled: list[int],
-        held: dict[int, Any],
-        calls: dict[int, tuple[str, dict]],
-        slots: dict[int, str],
-        queued: list[dict],
-        text: str,
-    ) -> None:
-        """Give every call a pause, an abort or an abandoned turn interrupted its answer in the ledger.
-
-        A call without a result row makes the next model prompt invalid. The answer is an error row that says the
-        outcome is unknown, never a normal result; if the real result arrives later it is dropped (see
-        ``apply_engine_io_return``). The calls queued behind them never started: their row says so. Calls
-        already answered are skipped, so a pause followed by an abort answers nothing twice.
-        """
-        answered = {r.correlation_id for r in self.run.events if r.response_kind in {"ERROR", "TOOL_RESULT"}}
-        for cid in [*cancelled, *(c for c in held if c not in cancelled)]:
-            if cid in answered:
-                continue
-            name, args = calls.get(cid, ("", {}))
-            call_id = slots.get(cid, "")
-            if cid in held:
-                name, args, call_id = held[cid].tool_name, held[cid].tool_arguments, held[cid].call_id
-            self.run.append_placeholder(
-                cid=cid,
-                text=text,
-                tool_name=name,
-                tool_arguments=args,
-                call_id=call_id,
-                response_kind="ERROR",
-            )
-            self.q.pending_tools_by_cid.pop(cid, None)
-            self.q.call_slots.pop(cid, None)
-        if self.q.queued_tools:
-            return  # still queued behind a kept hold: they run, or are answered, later
-        declared = {r.call_id for r in self.run.events if r.call_id and r.response_kind in {"ERROR", "TOOL_RESULT"}}
-        for item in queued:
-            if str(item.get("call_id") or "") in declared:
-                continue
-            self.run.append_placeholder(
-                text=NOT_RUN_BY_INTERRUPTION,
-                tool_name=str(item.get("tool_name") or ""),
-                tool_arguments=dict(item.get("tool_arguments") or {}),
-                call_id=str(item.get("call_id") or ""),
-                response_kind="ERROR",
-            )
-
-    def _restore(self, saved: tuple[QProduct, tuple[int, int], dict[str, tuple]] | None) -> None:
+    def _restore(self, saved: tuple[QProduct, Ledger, dict[str, tuple]] | None) -> None:
         """Put the state and the ledger back to the snapshot a ``transition`` took when it began."""
         if saved is None:
             return  # no snapshot could be taken (see ``transition``): nothing to restore
-        restore_state(self.q, saved[0])
+        self.q.rewind(saved[0])
         self.run.rewind(saved[1])
         self.policies.states.update(saved[2])
         rewind_accounting(self.config, self.run.allocated_high)
 
-    def _snapshot(self) -> tuple[QProduct, tuple[int, int], dict[str, tuple]] | None:
-        """A copy of the state and the ledger's mark, or None when the state cannot be copied.
+    def _snapshot(self) -> tuple[QProduct, Ledger, dict[str, tuple]] | None:
+        """A copy of the state and the ledger's value, or None when the state cannot be copied.
 
-        The snapshot is a deep copy, so every field of the state must be plain data. A design pattern that keeps
-        a lock, a task or a client in ``dp_data`` would otherwise fail every step of the kernel. It is warned
-        about once and the step runs without atomicity: that is worse than the rollback and better than no kernel.
+        Every field of the state is a value that nothing can change. The data of a design pattern is one too, unless
+        the pattern is of the first plugin API, which changes it in place: that data is copied deep, so it must be
+        plain data. A pattern that keeps a lock, a task or a client in ``dp_data`` would otherwise fail every step of
+        the kernel. It is warned about once and the step runs without atomicity: that is worse than the rollback
+        and better than no kernel.
         """
         try:
-            return copy_state(self.q), self.run.mark(), dict(self.policies.states)
+            return self.q.mark(deep=uses_first_api(type(self.plugin))), self.run.mark(), dict(self.policies.states)
         except Exception as exc:  # noqa: BLE001 - copy.deepcopy raises whatever the held object raises
             if not self._copy_warned:
                 self._copy_warned = True
@@ -234,13 +326,17 @@ class RuntimeKernel:
         self.q.running_spec = spec
 
     def transition(self, event: IngressSymbol) -> StepResult:
-        """One atomic step; with ``engine.verify_machines`` the scheduler spec checks it afterwards (``shadow.py``)."""
-        if not shadow.enabled(self.config):
-            return self._transition(event)
-        before = shadow.project(self.q)
-        result = self._transition(event)
-        with machine_trace.caused_by(type(event).__name__):  # the steps the spec takes for this event say so
-            shadow.check(before, event, result.egress, self.q, self.plugin)
+        """One atomic step; with ``engine.machine_events`` the scheduler specs say what step it was (``steps.py``)."""
+        if machine_trace.enabled():
+            with machine_trace.in_instance(self.instance):
+                return self._observed(event)
+        return self._transition(event)
+
+    def _observed(self, event: IngressSymbol) -> StepResult:
+        before = steps.project(self.q)
+        with machine_trace.caused_by(type(event).__name__):  # the rows and the steps of this event say so
+            result = self._transition(event)
+            steps.observe(before, event, result.egress, self.q, self.plugin)
         return result
 
     def _transition(self, event: IngressSymbol) -> StepResult:
@@ -277,7 +373,7 @@ class RuntimeKernel:
         if gate is None or gate.plugin is not self.plugin:
             gate = self._gate = PatternGate(
                 self.plugin,
-                probe=lambda: (self.q.dp, self.q.ctrl, tuple(self.q.hitl_holds), len(self.run.events)),
+                probe=lambda: (self.q.dp, self.q.ctrl, tuple(self.q.holds.by_id), len(self.run.events)),
             )
         return gate
 
@@ -285,92 +381,53 @@ class RuntimeKernel:
     def _api_refusal(refusal: Exception) -> RaiseBoundaryError:
         return RaiseBoundaryError(code="API_NOT_DECLARED", message=str(refusal), recoverable=True)
 
-    def _step(self, event: IngressSymbol, rollback: Callable[[], None]) -> StepResult:
-        from mas.runtime.machines.lifecycle import step_lifecycle
-        from mas.runtime.session.cow import writable
+    def _carry(self, event: IngressSymbol | None, *key: str, error: BaseException | None = None) -> list[EgressSymbol]:
+        """Carry out the row of ``kernel.yaml`` that ``key`` (the table, then its facts) names; return what it sends."""
+        control = _Control(self, event, error)
+        control.carry(*key)
+        return control.out
 
-        self.q = writable(self.q)
-        self.run = writable(self.run)
+    def _control(self, name: str, event: IngressSymbol) -> list[EgressSymbol]:
+        """A lifecycle event or a steer: the facts its row reads are the state before it (the table decides)."""
+        q = self.q
+        if name == "steer" and q.ctrl == LifecycleState.RUNNING and self.plugin is None:
+            raise RuntimeError("kernel has no design pattern plugin")
+        phase = "idle" if q.dp == DpState.IDLE else "busy"
+        return self._carry(event, name, q.ctrl.name.lower(), phase, _HOLD[gov_is_hitl_pending(q)])
+
+    def _step(self, event: IngressSymbol, rollback: Callable[[], None]) -> StepResult:
 
         egress: list[EgressSymbol] = []
-        pausing = isinstance(event, LifecyclePause) and self.q.ctrl == LifecycleState.RUNNING
-        aborting = isinstance(event, LifecycleAbort) and self.q.ctrl != LifecycleState.STOPPED
-        # A result parked in an ingress hold is answered already (its hold releases it); the others are cancelled.
-        # An abort drops the holds, so it answers the parked results and the calls held before they ran as well.
-        parked = {int(h.ingress_return.get("correlation_id", 0)) for h in self.q.hitl_holds.values() if h.is_ingress}
-        cancelled = (
-            [w.correlation_id for w in self.q.outbound_waits if w.kind == "TOOL" and w.correlation_id not in parked]
-            if pausing
-            else [w.correlation_id for w in self.q.outbound_waits if w.kind == "TOOL"]
-            if aborting
-            else []
-        )
-        calls = dict(self.q.pending_tools_by_cid)
-        slots = dict(self.q.call_slots)
-        held = (
-            {h.request_id: h for h in self.q.hitl_holds.values() if not h.is_ingress and h.tool_name}
-            if aborting
-            else {}
-        )
-        queued = list(self.q.queued_tools)
-        egress.extend(step_lifecycle(self.q, event))
-        if (pausing and self.q.ctrl == LifecycleState.PAUSED) or (aborting and self.q.ctrl == LifecycleState.STOPPED):
-            # A pause or an abort does not stop a tool that is already running, so the outcome of a call it
-            # interrupted is unknown. The call still gets an answer in the ledger (a tool call without a result
-            # makes the next model prompt invalid): an error row that says so, never a normal result. If the real
-            # result arrives later it is dropped (see ``apply_engine_io_return``). A call held for a human answer
-            # survives a pause (its hold is kept) but not an abort, which answers it the same way.
-            self._answer_interrupted(
-                cancelled, held, calls, slots, queued, INTERRUPTED_BY_PAUSE if pausing else INTERRUPTED_BY_ABORT
-            )
+        name = _CONTROL_EVENTS.get(type(event))
+        if name is not None:
+            egress.extend(self._control(name, event))
 
         if self.q.ctrl != LifecycleState.RUNNING:
             # Paused or stopped: only lifecycle events move the kernel. Pause cancelled every wait but
-            # kept the holds; a human answer to one is remembered and applied on resume, not now.
-            if self.q.ctrl == LifecycleState.PAUSED and isinstance(event, (HitlResolve, HitlApprove)):
-                self._defer_hitl_answer(event)
+            # kept the holds; a human answer to one is remembered and applied on resume, not now. Any other
+            # arrival is ignored, and the row ``halted`` says so.
+            if name is None and not self._defer_hitl_answer(event):
+                self._carry(event, "halted", self.q.ctrl.name.lower())
             return StepResult(egress=egress)
 
-        if isinstance(event, LifecycleResume):
-            # The held operations whose answer came while paused are released now, in request order, once.
-            for request_id in sorted(self.q.hitl_holds):
-                hold = self.q.hitl_holds.get(request_id)
-                if hold is None or not hold.deferred:
-                    continue
-                answer = HitlResolve.model_validate(hold.deferred)
-                hold.deferred = {}
-                egress.extend(self._resolve_hitl(answer))
-            return StepResult(egress=egress)
-
-        if isinstance(event, OperatorSteerReceived):
-            plugin = self.plugin
-            if plugin is None:
-                raise RuntimeError("kernel has no design pattern plugin")
-            egress.extend(step_steer(self.q, event, plugin=plugin, config=self.config))
-            if self.q.ctrl == LifecycleState.RUNNING:
-                return StepResult(egress=egress)
+        if name in ("resume", "steer"):
+            return StepResult(egress=egress)  # the table did all of it (kernel.yaml)
 
         if isinstance(event, UserInputReceived) and self.q.dp == DpState.IDLE:
             # A new turn starts clean, whichever design pattern runs it.
             reset_turn_scope(self.q)
-            start_turn_accounting(self.config)
+            self.config.bus.ask(AccountTurn())
 
         if isinstance(event, (HitlResolve, HitlApprove)):
             answer = self._as_resolve(event)
             if answer is None:
-                egress.append(
-                    RaiseBoundaryError(
-                        code="HITL_APPROVE_AMBIGUOUS",
-                        recoverable=True,
-                        message="an approval without a request id is refused unless exactly one request is pending",
-                    )
-                )
+                egress.extend(self._carry(event, "ambiguous"))
             else:
                 egress.extend(self._resolve_hitl(answer))
             return StepResult(egress=egress)
 
         assert self.plugin is not None
-        egress.extend(step_design_pattern(self.plugin, self.q, self.run, event, config=self.config, rollback=rollback))
+        egress.extend(self._pattern_step(event, rollback))
         if self.q.dp == DpState.EVALUATING:
             for _ in range(MAX_EVALUATE_STEPS):
                 extra = self._evaluate_next(self.q, self.run, self.config)
@@ -379,38 +436,34 @@ class RuntimeKernel:
                     break
         return StepResult(egress=egress)
 
+    def _pattern_step(self, event: IngressSymbol, rollback: Callable[[], None]) -> list[EgressSymbol]:
+        """The design pattern takes the event. When it fails midway the step is undone first (the waits the event
+        consumed reopen, and the engine will not answer them again), then the row ``fault`` says what ends."""
+        answer = self.config.bus.ask(PatternHandle(self.plugin, self.q, self.run, event))
+        if not isinstance(answer, Failed):
+            return answer
+        rollback()
+        return self._carry(None, "fault", "idle" if self.q.dp == DpState.IDLE else "busy", error=answer.error)
+
     def _as_resolve(self, event: HitlResolve | HitlApprove) -> HitlResolve | None:
         """The answer for a request. A bare approval names no request, so it is taken only when exactly one is
         pending: with several, approving "the oldest" could approve a call nobody looked at."""
         if not isinstance(event, HitlApprove):
             return event
-        if len(self.q.hitl_holds) != 1:
-            logger.warning("HitlApprove names no request and %d are pending; refused", len(self.q.hitl_holds))
+        if len(self.q.holds.by_id) != 1:
+            logger.warning("HitlApprove names no request and %d are pending; refused", len(self.q.holds.by_id))
             return None
         return HitlResolve(request_id=gov_first_hold_id(self.q), resolution=HitlResolveChoice.SCHEDULE)
 
-    def _defer_hitl_answer(self, event: HitlResolve | HitlApprove) -> None:
+    def _defer_hitl_answer(self, event: IngressSymbol) -> bool:
+        """A human answer to a paused kernel is kept on its hold (the table ``deferred``); False if it is not one."""
+        if self.q.ctrl != LifecycleState.PAUSED or not isinstance(event, (HitlResolve, HitlApprove)):
+            return False
         answer = self._as_resolve(event)
-        hold = self.q.hitl_holds.get(answer.request_id) if answer is not None else None
-        if hold is None:
-            if answer is not None:
-                log_unanswerable_hitl(self.run, answer.request_id, "while paused")
-            return
-        if hold.deferred:
-            # One answer per hold, as when running. The stricter answer wins, in either order (block over skip
-            # over approval), so a refusal given during the pause cannot be undone by a later, milder answer.
-            kept = HitlResolve.model_validate(hold.deferred)
-            if _strictness(answer) > _strictness(kept):
-                hold.deferred = answer.model_dump(mode="json")
-                return
-            logger.warning(
-                "HITL request %s already has an answer (%s) while paused; ignoring %s",
-                hold.request_id,
-                kept.resolution.value,
-                answer.resolution.value,
-            )
-            return
-        hold.deferred = answer.model_dump(mode="json")
+        if answer is None:
+            return False
+        defer_hitl_answer(self.q, self.run, answer)
+        return True
 
     def _resolve_hitl(self, event: HitlResolve) -> list[EgressSymbol]:
         egress = apply_hitl_resolve(
@@ -432,7 +485,7 @@ class RuntimeKernel:
     def _evaluate_next(self, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
         assert self.plugin is not None
         stopped = stop_if_passed(q, run, config)
-        return stopped if stopped is not None else self.plugin.evaluate_next(q, run, config=config)
+        return stopped if stopped is not None else config.bus.ask(PatternEvaluate(self.plugin, q, run))
 
     def _evaluate_loop(self, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
         assert self.plugin is not None
@@ -456,9 +509,9 @@ class RuntimeKernel:
         }
 
     def freeze_cow(self):
-        from mas.runtime.session.cow import freeze_kernel
+        from mas.runtime.session.cow import capture_kernel
 
-        return freeze_kernel(self)
+        return capture_kernel(self)
 
     def restore(self, data: dict) -> None:
         from mas.runtime.kernel.state_serialize import (

@@ -88,13 +88,14 @@ class OutboundWait:
     op: ScheduledEgress | str = "NONE"
 
 
-@dataclass
+@dataclass(frozen=True)
 class HitlHold:
     """One human answer the kernel is waiting for, kept in ``QProduct.hitl_holds`` under its request id.
 
     An egress hold keeps the call it stopped (``tool_name``, ``tool_arguments``). An ingress hold parks the
     engine return it stopped (``ingress_return``, a dumped ``EngineIoReturn``). ``deferred`` is an answer
     that arrived while the lifecycle was paused: it is applied on resume, once.
+    A hold cannot change: a deferred answer makes a new one (see ``holds``).
     """
 
     request_id: int

@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from mas.runtime.machines import journal as _journal  # noqa: F401  (registers the effect journal.append)
-from mas.runtime.machines.effects import Interpreter
+from mas.runtime.machines.runner import Interpreter
 from mas.runtime.machines.spec import Machine
 
 #: From the most permissive answer to the strictest; the answer of a set is the strictest one given.

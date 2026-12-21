@@ -6,7 +6,12 @@
 schema: coupling/v1
 name: host
 doc: "The inbox host: the timer, the host flow, the activation slot and the design pattern scheduler."
-machines: [timer_inbox, host_flow, activation, dp_scheduler, dp_batch, dp_batch_retry, children, wallet]
+machines: [timer_inbox, host_flow, activation, dp_scheduler, dp_batch, dp_batch_retry, children, wallet, checkpoint]
+# An operator's steer on an idle agent is a message to it (kernel-invariants#7): the host's slot begins the turn and tells
+# the scheduler, which is then given the steer in place of the user's text. In the middle of a turn the steer is the
+# scheduler's own input (steer_mid, steer_held).
+routes:
+  dp_scheduler.steer: host_flow.msg
 variant_of:
   children.spawn_deep: children.spawn
 no_input:

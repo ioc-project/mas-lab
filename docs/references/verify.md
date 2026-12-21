@@ -153,7 +153,7 @@ properties a spec can be guaranteed (checked by an invariant) and gaps (named, w
 | `identity_scheme` | 57 (IS-01 to IS-57) | 10 | 0 | the identity an agent presents, verifies and delegates (wallet, verifier, evidence) |
 | `lifecycle_hook` | 9 (LH-01 to LH-09) | 8 | 0 | what mas-ctl calls when an exposure or a run opens or closes (a record, a route), built from a row o |
 | `llm_provider` | 15 (LP-01 to LP-15) | 11 | 0 | the model a turn asks, an answer to a conversation in the shape the engine reads |
-| `machine_conformance` | 15 (MC-01 to MC-16) | 13 | 0 | the Mealy machines of MAS Lab (the scheduler phases, a parallel batch, the activation slot, the timer inbox, the host flow) |
+| `machine_conformance` | 16 (MC-01 to MC-17) | 14 | 0 | the Mealy machines of MAS Lab (the scheduler phases, a parallel batch, the activation slot, the timer inbox, the host flow, what a checkpoint and a restore keep) |
 | `memory` | 16 (ME-01 to ME-16) | 13 | 0 | what an agent remembers between turns and sessions (episodic, semantic, procedural) |
 | `observability` | 15 (OB-01 to OB-15) | 13 | 0 | a sink that records what the run does, beside the kernel log |
 | `policy_importer` | 10 (PI-01 to PI-10) | 8 | 0 | a customer's policy or workflow document, read once and turned into the tables (machine/v1 |

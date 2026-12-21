@@ -4,10 +4,8 @@
 
 from __future__ import annotations
 
-from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.orchestrator import RuntimeKernel
 from mas.runtime.kernel.state import CtxState, DpState, LifecycleState, QProduct, RunLedger
-from mas.runtime.kernel.steer_step import step_steer
 from mas.runtime.machines.design_pattern.protocol import DesignPatternPlugin
 from mas.runtime.schema.egress import EgressSymbol, RequestCtxAssembly
 from mas.runtime.schema.ingress import IngressSymbol, LifecyclePause, OperatorSteerReceived
@@ -58,13 +56,12 @@ def _steer() -> OperatorSteerReceived:
     )
 
 
-def test_step_steer_resets_context_to_collecting() -> None:
+def test_steer_makes_the_context_peer_collect() -> None:
     plugin = _RecordingPattern()
-    q = QProduct()
-    q.ctrl = LifecycleState.RUNNING
-    q.ctx = CtxState.COMMITTED
-    step_steer(q, _steer(), plugin=plugin, config=KernelConfig())
-    assert q.ctx is CtxState.COLLECTING
+    kernel = RuntimeKernel(plugin=plugin)
+    kernel.q.peers = kernel.q.peers._replace(ctx=CtxState.COMMITTED)
+    kernel.transition(_steer())
+    assert kernel.q.ctx is CtxState.COLLECTING
     assert plugin.steers
 
 

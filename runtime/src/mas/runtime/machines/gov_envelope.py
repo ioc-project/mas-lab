@@ -14,13 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from mas.runtime.kernel.envelope import EnvelopeContext
-from mas.runtime.machines.gov import GovState, gov_on_egress_allowed, gov_on_idle
 from mas.runtime.schema.envelope import EnvelopeSymbol
-
-
-def _holds_a_question(q) -> bool:
-    """A human answer is pending: closing another call's envelope must not clear it."""
-    return bool(q.hitl_holds)
 
 
 @dataclass
@@ -28,34 +22,32 @@ class GovEnvelopeMachine:
     """M_gov — local state transitions + governance.decision on authorize/validate σ."""
 
     machine_id: str = "M_gov"
+    reacts = frozenset(
+        {
+            EnvelopeSymbol.GOV_AUTHORIZE_START,
+            EnvelopeSymbol.GOV_AUTHORIZE_END,
+            EnvelopeSymbol.GOV_VALIDATE_START,
+            EnvelopeSymbol.GOV_VALIDATE_END,
+        }
+    )
 
     def step(self, symbol: EnvelopeSymbol, ctx: EnvelopeContext) -> None:
         q = ctx.q
         if symbol == EnvelopeSymbol.GOV_AUTHORIZE_START:
-            if q.gov_state == GovState.ERROR.value:
-                return
-            q.gov_state = GovState.AUTHZ_EGRESS.value
+            if q.gov_state == "ERROR":
+                return  # a failed governance stays failed, and is not asked about again this turn
+            q.peer("authz_egress")
             self._record(ctx, hook="egress", checkpoint="before")
-        elif symbol == EnvelopeSymbol.GOVERNANCE_AUTHORIZE:
-            pass
         elif symbol == EnvelopeSymbol.GOV_AUTHORIZE_END:
             self._record(ctx, hook="egress", checkpoint="after")
-            if q.gov_state == GovState.ERROR.value:
-                return
-            if ctx.gov_decision not in ("BLOCK", "TERMINATE", "HITL"):
-                gov_on_egress_allowed(q)
+            q.peer("authorized", decision=ctx.gov_decision)
         elif symbol == EnvelopeSymbol.GOV_VALIDATE_START:
-            if _holds_a_question(q):
-                self._record(ctx, hook="ingress", checkpoint="before")
-                return
-            q.gov_state = GovState.AUTHZ_INGRESS.value
+            # A human answer pending: closing another call's envelope must not clear it.
+            q.peer("authz_ingress", held=bool(q.holds.by_id))
             self._record(ctx, hook="ingress", checkpoint="before")
-        elif symbol == EnvelopeSymbol.GOVERNANCE_VALIDATE:
-            pass
         elif symbol == EnvelopeSymbol.GOV_VALIDATE_END:
             self._record(ctx, hook="ingress", checkpoint="after")
-            if q.gov_state != GovState.ERROR.value and not _holds_a_question(q):
-                gov_on_idle(q)
+            q.peer("validated", held=bool(q.holds.by_id))
 
     def _record(self, ctx: EnvelopeContext, *, hook: str, checkpoint: str) -> None:
         obs = ctx.observability

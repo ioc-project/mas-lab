@@ -34,15 +34,18 @@ DOCS = {
 #: Rows no table cites, with why: a property that is not about the order of events, or that waits for the table to
 #: grow. A row written here that a table later cites is reported, so the list cannot go stale.
 NOT_A_MACHINE_ROW: dict[str, str] = {
-    "kernel-invariants#3": "an ingress retry targets its call: needs the ids of calls, not a phase; kernel test",
+    "kernel-invariants#3": (
+        "an ingress retry targets its call: needs the ids of calls, not a phase; a claim of kernel.yaml"
+        " (a_retry_is_bound_to_the_call_that_failed), checked when the table loads, and the kernel tests"
+    ),
     "kernel-invariants#9": (
         "who writes the state: a code property, checked by test_kernel_invariants (no writer outside the kernel)"
     ),
     "kernel-invariants#11": "a turn reads its own results: data of the turn, not its phase",
-    "kernel-invariants#12": (
-        "a checkpoint restores every field: checked by MC-09 and the checkpoint tests, not by the order of events"
+    "kernel-invariants#13": (
+        "a blacklist is per tool: data of the governance state; the claims of kernel.yaml state it"
+        " (the fact `listed` and the rows of egress and verdict), checked when the table loads"
     ),
-    "kernel-invariants#13": "a blacklist is per tool: data of the governance state",
     "kernel-invariants#15": "an egress RETRY is driven: governance retry, a bounded loop inside one step",
     "kernel-invariants#16": "intent hygiene: fields of an intent, not a phase",
     "kernel-invariants#17": "one interruptible task per session: the in-flight store",
@@ -60,6 +63,23 @@ NOT_A_MACHINE_ROW: dict[str, str] = {
         "an input is applied or refused, never lost: the refusal of an input to a paused or aborted run, held by RC-14,"
         " the kernel tests and docs/references/run-lifecycle.md; the tables have no pause or abort input yet"
     ),
+    "kernel-invariants#38": (
+        "every row that fires is observed: a property of the carrier of the tables, not a phase;"
+        " proved over the cassette scenarios and every pattern by runtime/tests/test_kernel_proofs.py"
+    ),
+    "kernel-invariants#39": (
+        "every call is judged before it is sent: a property of the code that builds the calls, not a phase;"
+        " proved by runtime/tests/test_kernel_proofs.py"
+    ),
+    "kernel-invariants#40": (
+        "every arrival is served: a property of the kernel over its tables in every state, not a row;"
+        " proved by runtime/tests/test_kernel_arrivals_and_secrets.py"
+    ),
+    "kernel-invariants#41": (
+        "a secret stays out: data of a call, not a phase; proved by runtime/tests/test_kernel_arrivals_and_secrets.py"
+    ),
+    "kernel-invariants#44": "a human terminate stops the session whatever is held: a row of kernel.yaml, not a machine",
+    "kernel-invariants#45": "a failed governance stays failed: a row of peers.yaml, not of a machine",
     "timer-events#the-kernel-reads-no-clock": (
         "the kernel has no clock: absence of an input; the table says what happens when due"
     ),

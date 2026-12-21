@@ -30,7 +30,7 @@ def test_the_next_input_starts_a_turn_after_the_ceiling_was_hit() -> None:
     first = inst.run_user_text("one")
     assert [e.code for e in first.boundary_errors] == ["STEP_BUDGET_EXHAUSTED"]
     q = inst.kernel.q
-    assert q.dp == DpState.IDLE and q.outbound_waits == []
+    assert q.dp == DpState.IDLE and q.outbound_waits == ()
     second = inst.run_user_text("two", turn_id="u2")
     assert second.boundary_errors, "the second turn was ignored"
     assert second.boundary_errors[0].code == "STEP_BUDGET_EXHAUSTED"  # the second turn ran, and hit the ceiling too

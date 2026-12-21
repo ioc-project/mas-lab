@@ -4,34 +4,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from mas.library.standard.plugins.design_patterns.react import ReactPlugin
-from mas.runtime.kernel.config import KernelConfig
-from mas.runtime.kernel.egress_gate import emit_scheduled_egress
-from mas.runtime.kernel.state import CtxState, DpState, ModelState, QProduct, RunLedger, ToolState
-from mas.runtime.schema.egress import EgressSymbol, NoOp
+from mas.runtime.machines.design_pattern.decision import CallModel, Decision, Turn
 
 
 class CotPlugin(ReactPlugin):
     plugin_id = "cot@v1"
     TRACE_MODEL = "cot"
+    EVALUATED = "cot_evaluated"
 
-    def __init__(self) -> None:
-        self._max_cot_pass = 1
-
-    def _evaluate(self, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
-        if q.dp != DpState.EVALUATING or not run.events:
-            return [NoOp()]
-        last = run.latest()
-        if last is None:
-            return [NoOp()]
-        q.model = ModelState.IDLE if q.model == ModelState.DONE else q.model
-        q.tool = ToolState.IDLE if q.tool == ToolState.DONE else q.tool
-        q.ctx = CtxState.IDLE
-
-        max_pass = config.max_cot_pass
-        if last.next_step == "STOP" and q.cot_pass < max_pass:
-            q.cot_pass += 1
-            q.scheduled_egress = "LLM_CALL"
-            q.dp = DpState.EGRESS_PENDING
-            return emit_scheduled_egress(q, run, config)
-        return super()._evaluate(q, run, config)
+    def _evaluate(self, turn: Turn) -> tuple[Mapping[str, Any], Decision]:
+        last = turn.run.latest()
+        if last is not None and last.next_step == "STOP" and turn.cot_pass < turn.config.max_cot_pass:
+            return turn.data, CallModel(cot_pass=turn.cot_pass + 1)  # another pass over the same question
+        return super()._evaluate(turn)

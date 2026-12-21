@@ -5,9 +5,8 @@
 from __future__ import annotations
 
 from mas.runtime.kernel.config import KernelConfig
-from mas.runtime.kernel.parallel_tools import schedule_parallel_tools_egress
-from mas.runtime.kernel.state import QProduct, RunLedger
-from mas.runtime.schema.egress import EgressSymbol
+from mas.runtime.kernel.state import RunLedger
+from mas.runtime.machines.design_pattern.decision import CallTools, Decision
 from mas.runtime.schema.ingress import ToolCallSpec
 
 from .base import _DeterministicBase, _TurnState
@@ -33,24 +32,24 @@ class DeterministicParallelPlugin(_DeterministicBase):
         group = params.get("group") if isinstance(params, dict) else None
         return group.strip() if isinstance(group, str) else ""
 
-    def _participants_from_spec(self, config: KernelConfig, q: QProduct | None = None) -> list[str]:
+    def _participants_from_spec(self, config: KernelConfig, running_spec: dict | None = None) -> list[str]:
         group = self._group(config)
         if not group:
-            return super()._participants_from_spec(config, q)
+            return super()._participants_from_spec(config, running_spec)
         # the groups this agent may address are written into its own spec (``communication.groups``), by mas-ctl
         spec = getattr(config, "agent_spec", None) or {}
         communication = spec.get("communication") if isinstance(spec, dict) else None
         groups = communication.get("groups") if isinstance(communication, dict) else None
         return [group] if isinstance(groups, dict) and groups.get(group) else []
 
-    def _advance(self, st: _TurnState, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
+    def _advance(self, st: _TurnState, data: dict, run: RunLedger, config: KernelConfig) -> Decision:
         group = self._group(config)
         if st.next_idx == 0:
             st.next_idx = 1
             if group:
                 send = ToolCallSpec(tool_name="send", tool_arguments={"to": group, "message": st.original_task})
-                return schedule_parallel_tools_egress(q, run, config, [send])
-            return dispatch_parallel(self, q, run, config, {p: st.original_task for p in st.participants})
+                return CallTools((send,))
+            return dispatch_parallel(self, {p: st.original_task for p in st.participants})
         if group:
             sent = [
                 r
@@ -61,4 +60,4 @@ class DeterministicParallelPlugin(_DeterministicBase):
         else:
             replies = self._replies(run, st.ledger_mark)
             merged = self._labelled([replies[p] for p in st.participants if p in replies])
-        return self._finish(q, merged or "Deterministic parallel run complete.")
+        return self._finish(merged or "Deterministic parallel run complete.")

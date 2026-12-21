@@ -22,15 +22,15 @@ Artifact kinds
 Any runner may produce additional kinds by using arbitrary strings (e.g.
 ``"langgraph_trace"``, ``"crewai_events"``).
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-
 #: Modes in which an artifact is materialised.
-FILE_SINK   = "file"    # written to a file on disk
+FILE_SINK = "file"  # written to a file on disk
 STREAM_SINK = "stream"  # appended to the events.jsonl stream
 
 
@@ -56,11 +56,11 @@ class RunArtifact:
         Arbitrary provenance metadata (agent_id, run_id, model, …).
     """
 
-    kind:   str
-    path:   Optional[Path]           = None
-    stream: bool                     = False
-    data:   Any                      = None
-    meta:   Dict[str, Any]           = field(default_factory=dict)
+    kind: str
+    path: Optional[Path] = None
+    stream: bool = False
+    data: Any = None
+    meta: Dict[str, Any] = field(default_factory=dict)
 
     # -- convenience ----------------------------------------------------------
 
@@ -70,10 +70,10 @@ class RunArtifact:
 
     def as_dict(self) -> Dict[str, Any]:
         return {
-            "kind":   self.kind,
-            "path":   str(self.path) if self.path else None,
+            "kind": self.kind,
+            "path": str(self.path) if self.path else None,
             "stream": self.stream,
-            "meta":   self.meta,
+            "meta": self.meta,
         }
 
     def __repr__(self) -> str:
@@ -81,13 +81,15 @@ class RunArtifact:
         return f"<RunArtifact kind={self.kind!r} {loc} stream={self.stream}>"
 
 
-def make_events_artifact(run_output_dir: Path, agent_id: str = "") -> RunArtifact:
+def make_events_artifact(
+    run_output_dir: Path, agent_id: str = "", machines: Optional[List[Dict[str, Any]]] = None
+) -> RunArtifact:
     """Build the standard ``events`` artifact pointing to events.jsonl."""
     return RunArtifact(
         kind="events",
         path=run_output_dir / "traces" / "events.jsonl",
         stream=True,  # EventRecorder writes live to this file
-        meta={"agent_id": agent_id},
+        meta={"agent_id": agent_id, **({"machines": machines} if machines else {})},
     )
 
 

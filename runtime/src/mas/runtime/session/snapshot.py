@@ -75,10 +75,6 @@ class SnapshotRef:
         maps: Any = None,
     ) -> SnapshotRef:
         taken_at = datetime.now(UTC).isoformat()
-        from mas.runtime.session.cow import CowKernel
-
-        if isinstance(kernel, CowKernel):
-            kernel_version = kernel.version
         digest_fields: dict[str, Any] = {
             "kernel_version": kernel_version,
             "wm_version": wm_version,

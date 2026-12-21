@@ -9,6 +9,12 @@
 # because the retried call was dropped, never four because it ran again). The calls then return, a pause or an abort
 # answers those still in flight, and the model is asked once all are done. The retry count stays until the next
 # turn starts.
+#
+# A result of a call that is not in flight is not an input of this table (``where``), and a pause or an abort answers
+# every call in flight, so there is no row for a result that arrives to a stopped turn. Whether a call carries another
+# call's arguments (``args``) is not a property of the table: nothing in it can change the arguments, so a property
+# on it could never fail. It is a variable the real kernel reports at every step, and the conformance check fails the
+# kernel as soon as it is ``mixed``.
 schema: machine/v1
 name: dp_batch_retry
 doc: "A parallel batch in which governance asks for a retry of one call: the retry is part of the batch."
@@ -36,13 +42,10 @@ inputs:
 rules:
   - {input: "a_result", guard: "ctrl == 'running' and turn == 'open' and a == 'inflight' and b == 'done' and c == 'done'", set: {a: "'done'", turn: "'model'"}, out: "'call_llm'"}
   - {input: "a_result", guard: "ctrl == 'running' and turn == 'open' and a == 'inflight' and not (b == 'done' and c == 'done')", set: {a: "'done'"}, out: "'noop'"}
-  - {input: "a_result", guard: "not (ctrl == 'running' and turn == 'open' and a == 'inflight')", out: "'none'"}
   - {input: "b_result", guard: "ctrl == 'running' and turn == 'open' and b == 'inflight' and a == 'done' and c == 'done'", set: {b: "'done'", turn: "'model'"}, out: "'call_llm'"}
   - {input: "b_result", guard: "ctrl == 'running' and turn == 'open' and b == 'inflight' and not (a == 'done' and c == 'done')", set: {b: "'done'"}, out: "'noop'"}
-  - {input: "b_result", guard: "not (ctrl == 'running' and turn == 'open' and b == 'inflight')", out: "'none'"}
   - {input: "c_result", guard: "ctrl == 'running' and turn == 'open' and c == 'inflight' and a == 'done' and b == 'done'", set: {c: "'done'", turn: "'model'"}, out: "'call_llm'"}
   - {input: "c_result", guard: "ctrl == 'running' and turn == 'open' and c == 'inflight' and not (a == 'done' and b == 'done')", set: {c: "'done'"}, out: "'noop'"}
-  - {input: "c_result", guard: "not (ctrl == 'running' and turn == 'open' and c == 'inflight')", out: "'none'"}
   - {input: "pause", guard: "ctrl == 'running'", set: {ctrl: "'paused'", a: "'gone'", b: "'gone'", c: "'gone'", turn: "'idle'", sent: "0"}, out: "'noop'"}
   - {input: "pause", guard: "ctrl != 'running'", out: "'none'"}
   - {input: "resume", guard: "ctrl == 'paused'", set: {ctrl: "'running'"}, out: "'noop'"}
@@ -52,5 +55,4 @@ rules:
 properties:
   a_turn_can_end: {kind: "reaches", expr: "turn == 'idle'", doc: "from every state the turn can end"}
   a_paused_machine_sends_nothing: {kind: "transition", expr: "out == 'none' or out == 'noop'", when: "ctrl == 'paused' and next_ctrl == 'paused'", doc: "a machine that is paused and stays paused sends nothing (an answer, a call, a message)"}
-  a_call_keeps_its_own_arguments: {kind: "invariant", expr: "args == 'own'", doc: "a call of the batch never carries another call's arguments"}
   a_retried_call_is_sent_once: {kind: "invariant", expr: "((sent == 0) == (turn == 'idle')) and (sent == 0 or sent == 3)", doc: "three engine calls for three tools: none dropped because it was retried, none sent again"}

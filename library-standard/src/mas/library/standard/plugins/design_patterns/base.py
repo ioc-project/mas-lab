@@ -4,7 +4,8 @@
 
 The turn state of a pattern (who takes part, the task, how far the turn got, its params) is plain data in
 ``q.dp_data``, not on the plugin: a checkpoint carries it, a kernel restored with a new plugin instance continues
-the turn, and the kernel's rollback of a failed step undoes it with the rest of the product state.
+the turn, and a step the kernel does not commit leaves it as it was, because :meth:`_DeterministicBase.decide` works
+on a copy and returns the new data.
 
 A pattern reads the replies of its delegates by agent (:meth:`_DeterministicBase._replies`), each with the
 outcome the kernel recorded: an answer, a failure (the call ran and failed) or a refusal (the call did not run).
@@ -12,8 +13,11 @@ outcome the kernel recorded: an answer, a failure (the call ran and failed) or a
 
 from __future__ import annotations
 
+import copy
+import dataclasses
 import logging
 import string
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any, ClassVar
 
@@ -25,17 +29,10 @@ from mas.runtime.boundary.delegation.policy import (
     unavailable_peers,
 )
 from mas.runtime.kernel.config import KernelConfig
-from mas.runtime.kernel.ingress_step import apply_engine_io_return
-from mas.runtime.kernel.state import DpState, QProduct, ResultOutcome, RunLedger
-from mas.runtime.machines.context import ctx_on_assembly_complete, ctx_on_user_input
+from mas.runtime.kernel.state import ResultOutcome, RunLedger
+from mas.runtime.machines.design_pattern.decision import Answer, Decision, Turn
 from mas.runtime.machines.design_pattern.protocol import DesignPatternPlugin
-from mas.runtime.schema.egress import EgressSymbol, EmitClientResponse, NoOp, RequestCtxAssembly
-from mas.runtime.schema.ingress import (
-    CtxAssemblyComplete,
-    EngineIoReturn,
-    IngressSymbol,
-    UserInputReceived,
-)
+from mas.runtime.schema.egress import EgressSymbol, EmitClientResponse, NoOp
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +119,7 @@ class _DeterministicBase(DesignPatternPlugin):
     plugin_id = "deterministic_base@v1"
     mode: str = "single"
     STEER_MODES = frozenset({"after"})
+    ASKED_BY_EVALUATE = True
     #: It sends calls to its participants (a participant that runs its own loop asks the model), and takes a steer
     #: that starts a turn, not one in the middle of a turn.
     USES = frozenset({"model.call", "tools.call", "steer.interrupt"})
@@ -140,19 +138,20 @@ class _DeterministicBase(DesignPatternPlugin):
     def _state_key(self) -> str:
         return "turn" + (f"_{self._depth}" if self._depth else "")
 
-    def _state(self, q: QProduct) -> _TurnState:
-        data = q.dp_data.get(self._state_key())
-        return self.State(**data) if isinstance(data, dict) else self.State()
+    def _state(self, data: Mapping[str, Any]) -> _TurnState:
+        """The turn state stored in ``data``, as a copy of its own: changing it changes nothing until it is saved."""
+        stored = data.get(self._state_key())
+        return self.State(**copy.deepcopy(stored)) if isinstance(stored, dict) else self.State()
 
-    def _save(self, q: QProduct, st: _TurnState) -> None:
-        q.dp_data[self._state_key()] = asdict(st)
+    def _save(self, data: dict[str, Any], st: _TurnState) -> None:
+        data[self._state_key()] = asdict(st)
 
     def _start(
-        self, q: QProduct, participants: list[str], task: str, params: dict[str, Any] | None = None
+        self, data: dict[str, Any], participants: list[str], task: str, params: dict[str, Any] | None = None
     ) -> _TurnState:
-        """A fresh turn state on ``q``."""
+        """A fresh turn state in ``data``."""
         st = self.State(participants=list(participants), original_task=task, params=dict(params or {}))
-        self._save(q, st)
+        self._save(data, st)
         return st
 
     # --- Params ---
@@ -237,86 +236,71 @@ class _DeterministicBase(DesignPatternPlugin):
 
     # --- Ending a turn ---
 
-    def _no_participants(self, q: QProduct) -> list[EgressSymbol]:
-        """Return an early-exit response when no participants are configured."""
+    def _no_participants(self) -> Decision:
+        """The answer when no participants are configured: an early end."""
         logger.warning(
             "%s has no participants: this agent declares no available peers (spec.communication.peers).",
             self.plugin_id,
         )
-        return self._finish(q, "Deterministic run complete (no participants).")
+        return self._finish("Deterministic run complete (no participants).")
 
-    def _finish(self, q: QProduct, txt: str) -> list[EgressSymbol]:
-        """Mark the turn complete and emit the final response to the client."""
-        q.dp = DpState.IDLE
-        q.scheduled_egress = "NONE"
-        return [EmitClientResponse(content=txt, finish_reason="stop")]
+    @staticmethod
+    def _finish(txt: str) -> Decision:
+        """The turn is complete: the final response to the client."""
+        return Answer(EmitClientResponse(content=txt, finish_reason="stop"))
 
-    # --- Protocol implementation (identical for all deterministic patterns) ---
+    # --- The design pattern API (identical for all deterministic patterns) ---
 
-    def handle_event(
-        self,
-        q: QProduct,
-        run: RunLedger,
-        event: IngressSymbol,
-        *,
-        config: KernelConfig,
-    ) -> list[EgressSymbol]:
-        if isinstance(event, UserInputReceived) and q.dp == DpState.IDLE:
-            self._start(q, self._participants_from_spec(config, q), str(event.text or ""))
-            q.dp = DpState.CTX_BUILD
-            q.ctx = ctx_on_user_input(q.ctx)
-            return [RequestCtxAssembly(collect_id=event.user_turn_id)]
+    def ignored(self) -> list[EgressSymbol]:
+        return [NoOp()]
 
-        if isinstance(event, CtxAssemblyComplete) and q.dp == DpState.CTX_BUILD:
-            q.ctx = ctx_on_assembly_complete(q.ctx)
-            st = self._state(q)
-            st.ledger_mark = run.max_seq()
+    def start(self, turn: Turn, event: object) -> Mapping[str, Any]:
+        return self._restart(turn, str(getattr(event, "text", "") or ""))
+
+    def steer(self, turn: Turn, event: object) -> Mapping[str, Any]:
+        return self._restart(turn, str(getattr(event, "context_text", "") or ""))
+
+    def _restart(self, turn: Turn, task: str) -> dict[str, Any]:
+        data = dict(turn.data)
+        self._start(data, self._participants_from_spec(turn.config, turn.running_spec), task)
+        return data
+
+    def decide(self, turn: Turn) -> tuple[Mapping[str, Any], Decision]:
+        """Load the turn state, advance it, store it back; ``data`` is a copy, so the turn data is never changed."""
+        data = dict(turn.data)
+        if turn.cause == "context":
+            st = self._state(data)
+            st.ledger_mark = turn.run.max_seq()
             # Read here, not when the turn starts: a refused param ends the turn with a plugin error, for a
             # user input and a steer alike. Without participants the turn ends at once (no params to check).
             if st.participants:
-                st.params = self._params(config, st.participants)
-            self._save(q, st)
-            q.dp = DpState.EVALUATING
-            return self.evaluate_next(q, run, config=config)
+                st.params = self._params(turn.config, st.participants)
+            self._save(data, st)
+        return data, self._evaluate(data, dataclasses.replace(turn, data=data))
 
-        if isinstance(event, EngineIoReturn) and q.dp == DpState.AWAITING_INGRESS:
-            return apply_engine_io_return(q, run, event, config=config, evaluate=self.evaluate_next)
-
-        return [NoOp()]
-
-    def on_user_input(self, ctx: QProduct, event: object) -> DpState:
-        return DpState.CTX_BUILD
-
-    def on_steer(self, ctx: QProduct, event: object, *, config: KernelConfig) -> DpState:
-        self._start(ctx, self._participants_from_spec(config, ctx), str(getattr(event, "context_text", "") or ""))
-        return DpState.CTX_BUILD
-
-    def on_context_complete(self, ctx: QProduct):
-        return DpState.EVALUATING, None
-
-    def on_evaluate(self, ctx: QProduct):
-        return DpState.EVALUATING, None
-
-    def evaluate_next(self, q: QProduct, run: RunLedger, *, config: KernelConfig) -> list[EgressSymbol]:
-        """Load the turn state, advance it, store it back (a failed step is rolled back by the kernel)."""
-        st = self._state(q)
+    def _evaluate(self, data: dict[str, Any], turn: Turn) -> Decision:
+        """The next move of the turn whose state is in ``data`` (changed in place: the caller owns it)."""
+        st = self._state(data)
         try:
             if not st.participants:
-                return self._no_participants(q)
-            return self._advance(st, q, run, config)
+                return self._no_participants()
+            return self._advance_turn(st, data, turn)
         finally:
-            self._save(q, st)
+            self._save(data, st)
 
-    def _advance(self, st: _TurnState, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
+    def _advance_turn(self, st: _TurnState, data: dict, turn: Turn) -> Decision:
+        return self._advance(st, data, turn.run, turn.config)
+
+    def _advance(self, st: _TurnState, data: dict, run: RunLedger, config: KernelConfig) -> Decision:
         raise NotImplementedError
 
     # --- Participant resolution ---
 
-    def _participants_from_spec(self, config: KernelConfig, q: QProduct | None = None) -> list[str]:
+    def _participants_from_spec(self, config: KernelConfig, running_spec: dict | None = None) -> list[str]:
         """This agent's declared delegation targets (else its reachable peers), without the unavailable ones."""
         spec = config.agent_spec if isinstance(config.agent_spec, dict) else {}
         agent_id = str(config.agent_id or "").strip() or None
-        away = unavailable_peers(spec) | unavailable_peers(q.running_spec if q is not None else None)
+        away = unavailable_peers(spec) | unavailable_peers(running_spec)
         targets = delegation_targets({"spec": spec}, agent_id=agent_id)
         if not targets:  # a topology writes its neighbours as peers that are not delegation targets: they count
             targets = reachable_peers({"spec": spec}, agent_id=agent_id)

@@ -13,7 +13,6 @@ from mas.runtime.driver.instance import RuntimeInstance
 from mas.runtime.engine.simulated import SimulatedEngine
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
-from mas.runtime.kernel.inflight import pending_for_validate
 from mas.runtime.kernel.types import GovState, ModelState
 from mas.runtime.schema.ingress import EngineIoReturn
 
@@ -230,7 +229,7 @@ def test_observer_exception_after_allow_does_not_dispatch_engine_io() -> None:
     trace = inst.run_user_text("hello")
     _assert_gov_plugin_error(inst, trace, needle="boom on egress observe")
     assert inst.kernel.q.model == ModelState.ERROR
-    assert pending_for_validate(inst.kernel.q) == []
+    assert inst.kernel.q.calls.ids() == []
     assert not any(t.ingress.__class__.__name__ == "EngineIoReturn" for t in trace.steps)
     assert not trace.client_responses
 

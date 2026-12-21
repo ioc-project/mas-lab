@@ -12,8 +12,8 @@ from typing import Any
 from mas.library.standard.plugins.design_patterns.base import _DeterministicBase, _TurnState, check_template
 from mas.library.standard.plugins.design_patterns.utils import dispatch_parallel, dispatch_single
 from mas.runtime.kernel.config import KernelConfig
-from mas.runtime.kernel.state import QProduct, RunLedger
-from mas.runtime.schema.egress import EgressSymbol
+from mas.runtime.kernel.state import RunLedger
+from mas.runtime.machines.design_pattern.decision import Decision
 
 DEFAULT_MAX_ROUNDS = 5
 PLAN_ATTEMPTS = 3
@@ -255,14 +255,13 @@ class DeterministicOrchestratedRoundsPlugin(_DeterministicBase):
     def _ask_lead(
         self,
         st: _RoundsState,
-        q: QProduct,
         run: RunLedger,
         config: KernelConfig,
         template: str,
         phase: str,
         extra: str = "",
         **kw: Any,
-    ) -> list[EgressSymbol]:
+    ) -> Decision:
         """One stateless call to the lead: the lead prompt (with the task), the named template, then ``extra``."""
         params = st.params
         base = str(params["lead_prompt"]).format(task=st.original_task)
@@ -270,7 +269,7 @@ class DeterministicOrchestratedRoundsPlugin(_DeterministicBase):
         st.phase = phase
         st.round_mark = run.max_seq()
         text = "\n\n".join(part for part in (base, body, extra) if part)
-        return dispatch_single(self, q, run, config, text, str(params["lead"]))
+        return dispatch_single(self, text, str(params["lead"]))
 
     def _lead_text(self, st: _RoundsState, run: RunLedger) -> tuple[str, bool]:
         """The lead's reply to the last call and whether it answered."""
@@ -283,26 +282,24 @@ class DeterministicOrchestratedRoundsPlugin(_DeterministicBase):
 
     # --- Protocol ---
 
-    def _ask_plan(
-        self, st: _RoundsState, q: QProduct, run: RunLedger, config: KernelConfig, retry: str = ""
-    ) -> list[EgressSymbol]:
+    def _ask_plan(self, st: _RoundsState, run: RunLedger, config: KernelConfig, retry: str = "") -> Decision:
         st.attempt += 1
         n = len(self._workers(st))
-        return self._ask_lead(st, q, run, config, "plan_prompt", "plan", retry, num_agents=n)
+        return self._ask_lead(st, run, config, "plan_prompt", "plan", retry, num_agents=n)
 
-    def _read_plan(self, st: _RoundsState, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
+    def _read_plan(self, st: _RoundsState, run: RunLedger, config: KernelConfig) -> Decision:
         text, answered = self._lead_text(st, run)
         subtasks, error = _parse_plan(text) if answered else ([], "the lead did not answer")
         if error and st.attempt < PLAN_ATTEMPTS:
             retry = str(st.params["plan_retry_prompt"]).format(error=error, output=text)
-            return self._ask_plan(st, q, run, config, retry)
+            return self._ask_plan(st, run, config, retry)
         for i, _ in enumerate(self._workers(st), start=1):
             task = subtasks[i - 1] if i <= len(subtasks) else None
             st.objectives.append(task["objective"] if task else f"Work on aspect {i} of the main task")
             st.focuses.append(task["focus"] if task else f"Aspect {i}")
-        return self._next_round(st, q, run, config)
+        return self._next_round(st, run, config)
 
-    def _next_round(self, st: _RoundsState, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
+    def _next_round(self, st: _RoundsState, run: RunLedger, config: KernelConfig) -> Decision:
         """Ask the lead for the guidance of the worker ``st.next_idx``; all workers are asked in turn."""
         workers = self._workers(st)
         agent = workers[st.next_idx]
@@ -311,7 +308,6 @@ class DeterministicOrchestratedRoundsPlugin(_DeterministicBase):
         others = [f"- Agent {w}: {last[w]}" for w in workers if w != agent and last.get(w, "").strip()]
         return self._ask_lead(
             st,
-            q,
             run,
             config,
             "coordination_prompt",
@@ -326,9 +322,7 @@ class DeterministicOrchestratedRoundsPlugin(_DeterministicBase):
             team="\n".join(others),
         )
 
-    def _after_guidance(
-        self, st: _RoundsState, q: QProduct, run: RunLedger, config: KernelConfig
-    ) -> list[EgressSymbol]:
+    def _after_guidance(self, st: _RoundsState, run: RunLedger, config: KernelConfig) -> Decision:
         workers = self._workers(st)
         agent = workers[st.next_idx]
         text, answered = self._lead_text(st, run)
@@ -338,7 +332,7 @@ class DeterministicOrchestratedRoundsPlugin(_DeterministicBase):
         )
         st.next_idx += 1
         if st.next_idx < len(workers):
-            return self._next_round(st, q, run, config)
+            return self._next_round(st, run, config)
         tasks = {
             w: str(st.params["worker_prompt"]).format(
                 task=st.original_task, objective=st.objectives[i], guidance=st.guidance[w]
@@ -347,22 +341,20 @@ class DeterministicOrchestratedRoundsPlugin(_DeterministicBase):
         }
         st.phase = "work"
         st.round_mark = run.max_seq()
-        return dispatch_parallel(self, q, run, config, tasks)
+        return dispatch_parallel(self, tasks)
 
-    def _after_work(self, st: _RoundsState, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
+    def _after_work(self, st: _RoundsState, run: RunLedger, config: KernelConfig) -> Decision:
         workers = self._workers(st)
         replies = self._replies(run, st.round_mark)
         answered = {w: replies[w].text for w in workers if w in replies and replies[w].answered}
         st.findings.append(answered)
         if not answered and not any(st.findings[:-1]):
-            return self._finish(
-                q, self._labelled([replies[w] for w in workers if w in replies]) or "No worker answered."
-            )
+            return self._finish(self._labelled([replies[w] for w in workers if w in replies]) or "No worker answered.")
         if not answered or st.round_num >= int(st.params["max_rounds"]):
-            return self._synthesis(st, q, run, config)
+            return self._synthesis(st, run, config)
         recent = self._findings_lines(st, workers, cut=200)
         if st.round_num == 1 or (not recent and st.round_num <= 3):
-            return self._continue(st, q, run, config)
+            return self._continue(st, run, config)
         summary = "\n".join(
             f"Agent {w}: answered"
             if w in answered
@@ -371,7 +363,6 @@ class DeterministicOrchestratedRoundsPlugin(_DeterministicBase):
         )
         return self._ask_lead(
             st,
-            q,
             run,
             config,
             "stop_prompt",
@@ -383,33 +374,33 @@ class DeterministicOrchestratedRoundsPlugin(_DeterministicBase):
             findings="\n".join(f"- {line}" for line in recent),
         )
 
-    def _continue(self, st: _RoundsState, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
+    def _continue(self, st: _RoundsState, run: RunLedger, config: KernelConfig) -> Decision:
         st.round_num += 1
         st.next_idx = 0
-        return self._next_round(st, q, run, config)
+        return self._next_round(st, run, config)
 
-    def _synthesis(self, st: _RoundsState, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
+    def _synthesis(self, st: _RoundsState, run: RunLedger, config: KernelConfig) -> Decision:
         lines = self._findings_lines(st, self._workers(st))
         return self._ask_lead(
-            st, q, run, config, "synthesis_prompt", "synth", findings="\n".join(f"- {line}" for line in lines)
+            st, run, config, "synthesis_prompt", "synth", findings="\n".join(f"- {line}" for line in lines)
         )
 
-    def _advance(self, st: _TurnState, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
+    def _advance(self, st: _TurnState, data: dict, run: RunLedger, config: KernelConfig) -> Decision:
         assert isinstance(st, _RoundsState)
         if not st.phase:
-            return self._ask_plan(st, q, run, config)
+            return self._ask_plan(st, run, config)
         if st.phase == "plan":
-            return self._read_plan(st, q, run, config)
+            return self._read_plan(st, run, config)
         if st.phase == "coord":
-            return self._after_guidance(st, q, run, config)
+            return self._after_guidance(st, run, config)
         if st.phase == "work":
-            return self._after_work(st, q, run, config)
+            return self._after_work(st, run, config)
         if st.phase == "stop":
             text, answered = self._lead_text(st, run)
             if answered and re.match(r"\W*stop\b", text, re.IGNORECASE):
-                return self._synthesis(st, q, run, config)
-            return self._continue(st, q, run, config)
+                return self._synthesis(st, run, config)
+            return self._continue(st, run, config)
         text, answered = self._lead_text(st, run)
         if answered and text.strip():
-            return self._finish(q, text.strip())
-        return self._finish(q, "\n".join(self._findings_lines(st, self._workers(st))))
+            return self._finish(text.strip())
+        return self._finish("\n".join(self._findings_lines(st, self._workers(st))))

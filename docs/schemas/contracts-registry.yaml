@@ -50,7 +50,7 @@ spec:
         - ObservabilityOperator
 
     - id: EnvelopeProduct
-      alias: [M_envelope, execute_contract_call]
+      alias: [M_envelope]
       module: mas.runtime.kernel.envelope
       ingress: [observability_post_execute, contract_end, governance_validate]
       egress: [obs_wrap_gov_authorize, governance_authorize, contract_start, observability_pre_execute]

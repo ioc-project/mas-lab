@@ -1,0 +1,262 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# What the kernel does with the lifecycle events (pause, resume, abort), an operator steer, a pattern that raised and a
+# turn given up: the table the kernel runs, in ``control.py``. A row reads the state BEFORE the event (``ctrl``,
+# ``phase`` and ``hold``), and the first row that holds is the one that runs. A row names the next lifecycle state
+# (``ctrl``, taken first), the steps the kernel does in order (``do``) and what it sends afterwards (``out``). The
+# kernel code only carries the steps out; it decides nothing. The ORDER of the steps is part of the row: a step that
+# reads the state reads what the steps before it left.
+#
+# ``ctrl``: running, paused or stopped. ``phase``: ``idle`` when the design pattern rests, ``busy`` otherwise.
+# ``hold``: ``pending`` when a human answer is awaited. A key left out matches anything.
+#
+# steps:
+#   survey_pause        read what a pause cuts off: the waits of tools not answered by a hold, the calls and the queue
+#   survey_abort        the same for an abort: it drops the holds, so the parked results and the held calls count too
+#   end_turn            nothing of the turn stays: waits, calls, holds, the phase
+#   end_turn_keep_holds the same, but a call held for a human stays held (a pause keeps the question)
+#   answer_pause        every call the survey found gets an error row in the ledger (after the turn ended, so a queue
+#                       that a kept hold still owns is not answered)
+#   answer_abort        the same, and the calls held before they ran, with the abort's text
+#   answer_abandon      the same, with the text of a turn that ran out of steps
+#   release_deferred    the answers that came while paused are applied now, in request order (what they send follows
+#                       ``ack``)
+#   ack                 a NoOp: the event was taken
+#   reset_turn          a turn that starts from idle starts clean
+#   pattern_steer       the design pattern takes the steer
+#   ctx_collecting      the context peer is collecting
+# out: noop, steer_refused, request_ctx, plugin_error, approve_ambiguous
+#
+# The events after the steer (egress, verdict, send) are read the same way by ``egress_gate``; each has its own note.
+#
+# ``computed`` names the facts the code works out (``module:function``), and ``claims`` (at the end) says what the table
+# and those facts promise: the table is refused at load when a row breaks a claim, so a step cannot be dropped from a
+# row, nor a fact widened, without a claim saying so (``mas/runtime/machines/claims.py``).
+schema: kernel/v1
+version: 1
+computed:
+  listed: {by: "mas.runtime.kernel.facts:listed", doc: "the call is a tool call and its tool, not another one, is on the session blacklist"}
+events:
+  pause:
+    - {when: {ctrl: running}, ctrl: paused, do: [survey_pause, end_turn_keep_holds, answer_pause], out: [noop]}
+    - {out: []}
+  resume:
+    - {when: {ctrl: paused}, ctrl: running, do: [ack, release_deferred], out: []}
+    - {when: {ctrl: running}, do: [release_deferred], out: []}
+    - {out: []}
+  abort:
+    - {when: {ctrl: [running, paused]}, ctrl: stopped, do: [survey_abort, end_turn, answer_abort], out: [noop]}
+    - {out: []}
+  # A steer in a turn does not close it (``preempt``, the same turn continues; row 4): the context is collected again and
+  # the calls in flight stay waited on, so what they return is still taken. Only a steer from idle begins a turn (row 3).
+  # A hold pending refuses it (row 2). The claim ``a_steer_in_a_turn_keeps_the_turn`` says so (kernel-invariants#7).
+  steer:
+    - {when: {ctrl: [paused, stopped]}, out: []}
+    - {when: {hold: pending}, out: [steer_refused]}
+    - {when: {phase: idle}, do: [reset_turn, pattern_steer, ctx_collecting], out: [request_ctx]}
+    - {do: [pattern_steer, ctx_collecting], out: [request_ctx]}
+  # An event that is not a lifecycle event reaches a kernel that is paused or stopped: nothing moves (a human answer
+  # to a paused kernel is ``deferred`` instead). The arrival is served: the row says it was ignored.
+  halted:
+    - {out: []}
+  # An approval that names no request, when it is not the one request pending: refused.
+  ambiguous:
+    - {out: [approve_ambiguous]}
+  # The driver gave up on the turn (its dispatch ceiling ran out): nothing of it stays open, human answers do.
+  abandon:
+    - {do: [survey_pause, end_turn_keep_holds, answer_abandon]}
+  # A design pattern raised while it took an event: the step is undone first (the orchestrator), then a turn in
+  # progress ends, keeping the pending human answers, and the client gets the error.
+  fault:
+    - {when: {phase: busy}, do: [end_turn_keep_holds], out: [plugin_error]}
+    - {out: [plugin_error]}
+  # A call leaves (``egress_gate``). ``egress`` reads what is scheduled and in which state the kernel is; its last row
+  # takes the call's own facts (``claim``) and asks governance (``judge``), whose answer is read by ``verdict``.
+  # reads: scheduled (none, call), ctrl, op (llm, tool, memory, transport), listed (the tool is blacklisted),
+  # hitl_blocked (an operator blocked a tool call this turn).
+  # steps: claim (take the approval, the id and the slot this call was judged under, or give it an id), skip (the call
+  # is answered "skipped" in the ledger and does not run), skip_after_block (the same, with the operator's text),
+  # judge (governance answers: the row of ``verdict`` follows)
+  egress:
+    - {when: {scheduled: none}, out: [noop]}
+    - {when: {ctrl: [paused, stopped]}, do: [end_turn_keep_holds], out: [noop]}
+    - {when: {op: tool, listed: yes}, do: [claim, skip], out: [noop]}
+    - {when: {op: tool, hitl_blocked: yes}, do: [claim, skip_after_block], out: [noop]}
+    - {do: [claim, judge]}
+  # What the answer of governance does to a call that is about to leave. reads: decision (the answer, ``failed`` when
+  # the plugin raised), op (tool or another call), retries (left, or spent for ``retry``).
+  # The call is closed (its envelope) before anything else changes, so that the records of the call stay paired.
+  # out: authorized (the call may leave: ``send`` is the next table), the others go to the client.
+  verdict:
+    - {when: {decision: failed}, do: [close, gov_error], out: [gov_plugin_error]}
+    - {when: {decision: hitl, op: tool}, do: [open_hold], out: [ask_tool]}
+    - {when: {decision: hitl}, do: [open_hold], out: [ask_op]}
+    - {when: {decision: block, op: tool}, do: [close, coord_blocked, record_blocked], out: [noop]}
+    - {when: {decision: block}, do: [close, apply_block, coord_blocked], out: [gov_block]}
+    - {when: {decision: terminate}, do: [terminate_reason, close, stop_session], out: [gov_terminate]}
+    - {when: {decision: blacklist, op: tool}, do: [close, blacklist_tool, skip], out: [noop]}
+    - {when: {decision: [skip, blacklist]}, do: [close, skip], out: [noop]}
+    - {when: {decision: retry, retries: spent}, do: [close, apply_block], out: [retry_exhausted]}
+    - {when: {decision: retry}, do: [close, count_retry, again]}
+    - {do: [modify], out: [authorized]}
+  # An authorized call leaves: its wait is registered and the call is sent (a call that governance only logged also
+  # says so).
+  send:
+    - {when: {decision: log}, do: [send], out: [invoke, noop]}
+    - {do: [send], out: [invoke]}
+  # A result comes back (``ingress_step``). ``ingress`` drops a result the ledger already answers (a pause answered
+  # the call as interrupted: the real result comes too late); else the call's own facts are read (``prepare``) and
+  # ``check`` asks whether anybody waits for it (``checked``), then governance is asked (``judge``: ``judged`` follows).
+  ingress:
+    - {when: {late: yes}, do: [warn_late], out: [noop]}
+    - {do: [prepare, check]}
+  # reads: valid (the id is one the kernel waits for, or the newest answered one)
+  checked:
+    - {when: {valid: no}, do: [apply_deny, close], out: [ingress_denied]}
+    - {do: [judge]}
+  # What the answer of governance does to a result. reads: action (``failed`` when the plugin raised; an action that
+  # changes nothing, such as log or modify, is ``allow``), op (tool, or the call was not a tool call), retries (for
+  # ``retry``), kind (a tool result, or another return). ``commit`` puts the result in the ledger (the table ``accept``);
+  # a skipped or blacklisted result is committed as an empty result (tool result) or as a stop (any other).
+  judged:
+    - {when: {action: failed}, do: [close, gov_error], out: [gov_plugin_error]}
+    - {when: {action: hitl}, do: [open_result_hold], out: [ask_result]}
+    - {when: {action: retry, retries: spent}, do: [end_turn], out: [retry_exhausted]}
+    - {when: {action: retry, op: tool}, do: [count_retry, queue_tool, release_call, reschedule_tool, bind_tool]}
+    - {when: {action: retry}, do: [count_retry, release_call, reschedule_llm]}
+    - {when: {action: backtrack}, do: [apply_deny], out: [backtrack]}
+    - {when: {action: block}, do: [end_turn], out: [block]}
+    - {when: {action: terminate}, do: [stop_session], out: [terminate]}
+    - {when: {action: blacklist, op: tool, kind: tool_result}, do: [blacklist_tool, refuse_result, commit]}
+    - {when: {action: blacklist, op: tool}, do: [blacklist_tool, replace_reply, commit]}
+    - {when: {action: [skip, blacklist], kind: tool_result}, do: [refuse_result, commit]}
+    - {when: {action: [skip, blacklist]}, do: [replace_reply, commit]}
+    - {do: [commit]}
+  # A result goes into the ledger. reads: unnamed (the model asked for a tool and named none), inflight (a call was
+  # awaited). ``record`` writes the usage, the row and what the return carries; ``settle`` says what is next.
+  accept:
+    - {when: {unnamed: yes}, do: [idle], out: [missing_tool_name]}
+    - {when: {inflight: yes}, do: [record, dismiss, settle]}
+    - {do: [record, settle]}
+  # What follows a recorded result. reads: waiting (other calls of the batch still run), finish (the model was
+  # preempted or its prefix replaced), kind, queued (tool calls queued behind this one).
+  settle:
+    - {when: {waiting: yes}, do: [peer_waiting, await_ingress], out: [noop]}
+    - {when: {finish: preempted}, do: [none_in_flight, to_ctx_build, valid], out: [noop]}
+    - {when: {finish: replaced}, do: [none_in_flight, to_idle, valid], out: [noop]}
+    - {when: {kind: other, queued: yes}, do: [none_in_flight, clear_queue, evaluating, valid, check_passed]}
+    - {do: [none_in_flight, evaluating, valid, check_passed]}
+  # A turn that passed its token stops here (``passed``); else the queue runs the next tool, else the pattern evaluates.
+  passed:
+    - {when: {passed: yes}, do: [clear_queue], out: [passed]}
+    - {when: {queued: yes}, do: [advance]}
+    - {do: [evaluate]}
+  # The next queued tool call was asked to leave (``advance``). reads: started (a call left, or a human is asked), then (what
+  # follows when none did: a result evaluates, a batch goes back to the pattern, an answer to a hold ends).
+  started:
+    - {when: {started: yes}, out: [started]}
+    - {when: {then: pattern}, do: [to_pattern], out: [noop]}
+    - {when: {then: evaluate}, do: [evaluate]}
+    - {out: [noop]}
+  # A human answers a hold (``hitl_step``). reads: held (none: no hold has that id; call: a call or an operation held
+  # before it left; result: a result parked), resolution (allow, block, skip, terminate, or other; ``verified``: an
+  # allow that the governance plugin accepted), pending (the call held names an operation), evaluate (the pattern can
+  # evaluate: a parked result can be committed). A terminate stops the session whatever is held, a block ends the turn,
+  # a skip goes on, an allow judges the call again under its own id (a result goes into the ledger).
+  answer:
+    - {when: {held: none}, do: [log_unanswerable], out: [noop]}
+    - {when: {held: result, resolution: terminate}, do: [stop_answered, release_all], out: [noop]}
+    - {when: {held: result, evaluate: no}, out: [noop]}
+    - {when: {held: result, resolution: allow}, do: [approve_result, release, commit_parked]}
+    - {when: {held: result, resolution: block}, do: [deny_result, release_all, clear_waits, commit_parked]}
+    - {when: {held: result, resolution: skip}, do: [deny_result, release, commit_parked]}
+    - {when: {held: result}, out: [noop]}
+    - {when: {held: call, resolution: allow, pending: yes}, do: [verify]}
+    - {when: {held: call, resolution: verified}, do: [held_call, approve_call, release, rejudge]}
+    - {when: {held: call, resolution: terminate}, do: [held_call, stop_answered, release_all], out: [noop]}
+    - {when: {held: call, resolution: block}, do: [refuse_call, release, answer_block, end_turn], out: [denial]}
+    - {when: {held: call, resolution: skip}, do: [held_call, refuse_call, release, answer_skip]}
+    - {do: [held_call], out: [noop]}
+  # A held call was skipped: the rest of the batch is still to run or to answer (the model is asked after the last
+  # result), or nothing is left and the pattern decides.
+  skipped:
+    - {when: {queued: yes}, do: [advance]}
+    - {when: {waiting: yes}, do: [await_ingress], out: [noop]}
+    - {do: [to_pattern], out: [noop]}
+  # A human answer came while the kernel is paused: the hold keeps it and it is applied on resume (``release_deferred``).
+  # reads: held, kept (the hold already keeps an answer: ``milder`` when the new one is not stricter, which is ignored).
+  deferred:
+    - {when: {held: none}, do: [log_unanswerable]}
+    - {when: {kept: milder}, do: [warn_kept]}
+    - {do: [defer]}
+  # The tool calls of one reply (``parallel_tools``). reads: tools (how many the reply asks for), parallel (they may run
+  # together; else one at a time, all of them, in the order of the reply, and the model is asked once after the last).
+  # Together: every call is judged, and none is registered until all are (``member`` says what a call's outcome does).
+  batch:
+    - {when: {tools: none}, do: [schedule]}
+    - {when: {tools: one}, do: [name_first, schedule]}
+    - {when: {parallel: no}, do: [queue_all, forget_batch, advance]}
+    - {do: [forget_batch, begin_siblings, judge_all]}
+  # One call of a batch was judged. reads: outcome (error: an error that ends the turn, such as a plugin failure or the
+  # end of the session; held: the call waits for a human; next: the call may leave, or was refused and is its own
+  # result). An error abandons the calls judged before it; a hold lets them run, and the calls after it wait in the queue.
+  member:
+    - {when: {outcome: error}, do: [abandon], out: [outcome, stop]}
+    - {when: {outcome: held}, do: [commit_authorized, queue_rest, hold_posture], out: [started, outcome, stop]}
+    - {out: []}
+
+# What the rows promise. A row claim: for every state of the facts in ``when``, the row that fires does the steps ``has``
+# in that order and none of ``lacks``. A fact claim: the function of ``computed`` gives each case.
+claims:
+  a_retry_is_bound_to_the_call_that_failed:
+    doc: "an ingress retry of a tool call is queued, sent again and bound to the tool and the arguments of the call that failed, in that order: the call that leaves is the one that was answered"
+    spec: ["kernel-invariants#3"]
+    event: judged
+    when: {action: retry, op: tool, retries: left}
+    has: [count_retry, queue_tool, release_call, reschedule_tool, bind_tool]
+  a_retry_that_is_not_a_tool_call_binds_no_tool:
+    doc: "the retry of a model, memory or transport call asks for that kind of call again: no tool is queued or bound to it"
+    spec: ["kernel-invariants#3"]
+    event: judged
+    when: {action: retry, op: [llm, memory, transport], retries: left}
+    has: [count_retry, release_call, reschedule_llm]
+    lacks: [queue_tool, reschedule_tool, bind_tool]
+  a_blacklist_verdict_skips_the_tool:
+    doc: "a BLACKLIST verdict on a tool call puts the tool on the session blacklist and skips the call"
+    spec: ["kernel-invariants#13"]
+    event: verdict
+    when: {decision: blacklist, op: tool}
+    has: [close, blacklist_tool, skip]
+  a_blacklisted_tool_is_skipped_without_asking_governance:
+    doc: "a call to a tool that is on the blacklist is answered as skipped; the chain is not asked about it again"
+    spec: ["kernel-invariants#13"]
+    event: egress
+    when: {scheduled: call, ctrl: running, op: tool, listed: yes}
+    has: [claim, skip]
+    lacks: [judge]
+  a_blacklist_covers_no_other_kind_of_call:
+    doc: "the blacklist is about tools: a model, memory or transport call is judged whatever is listed"
+    spec: ["kernel-invariants#13"]
+    event: egress
+    when: {scheduled: call, ctrl: running, op: [llm, memory, transport], hitl_blocked: no}
+    has: [claim, judge]
+    lacks: [skip]
+  a_blacklist_covers_the_tool_not_the_session:
+    doc: "a call is listed when it is a tool call and its own tool is on the blacklist: another tool, another kind of call and an empty blacklist are not"
+    spec: ["kernel-invariants#13"]
+    fact: listed
+    cases:
+      - {blacklist: [], scheduled: TOOL_CALL, tool: a, is: false}
+      - {blacklist: [a], scheduled: TOOL_CALL, tool: a, is: true}
+      - {blacklist: [a], scheduled: TOOL_CALL, tool: b, is: false}
+      - {blacklist: [a, b], scheduled: TOOL_CALL, tool: b, is: true}
+      - {blacklist: [a], scheduled: LLM_CALL, tool: a, is: false}
+      - {blacklist: [a], scheduled: NONE, tool: a, is: false}
+  a_steer_in_a_turn_keeps_the_turn:
+    doc: "a steer while a turn runs and no human answer is pending builds the context again and ends nothing: the calls in flight, the holds and the turn stay (the old turn is not closed); only a steer from idle starts a turn"
+    spec: ["kernel-invariants#7"]
+    event: steer
+    when: {ctrl: running, phase: busy, hold: none}
+    has: [pattern_steer, ctx_collecting]
+    lacks: [reset_turn, end_turn, end_turn_keep_holds]
+    says: [request_ctx]

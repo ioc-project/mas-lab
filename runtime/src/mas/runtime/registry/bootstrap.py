@@ -449,6 +449,7 @@ def register_plugin(
         reg.register(entry)
     elif attributes:
         entry.attributes.update(attributes)
+        reg._touch()  # a deprecated type may have come with them
     entry.variants[variant] = VariantInfo(module=module, class_name=class_name)
     if shortcuts:
         for shortcut in shortcuts:

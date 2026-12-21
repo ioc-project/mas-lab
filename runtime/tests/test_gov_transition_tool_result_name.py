@@ -20,8 +20,8 @@ def test_ingress_tool_result_carries_tool_name() -> None:
 def test_parallel_tool_results_by_correlation_id() -> None:
     q = QProduct()
     q.pending_tool_name = "other"
-    q.pending_tools_by_cid[1] = ("pay_fare", {"n": 1})
-    q.pending_tools_by_cid[2] = ("lookup", {"n": 2})
+    q.apply("calls", "bind", cid=1, name="pay_fare", args={"n": 1})
+    q.apply("calls", "bind", cid=2, name="lookup", args={"n": 2})
     first = build_gov_transition(
         "ingress",
         EngineIoReturn(correlation_id=1, response_kind="TOOL_RESULT", next_step="LLM_CALL"),

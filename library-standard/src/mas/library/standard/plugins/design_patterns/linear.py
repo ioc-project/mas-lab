@@ -5,8 +5,8 @@
 from __future__ import annotations
 
 from mas.runtime.kernel.config import KernelConfig
-from mas.runtime.kernel.state import QProduct, RunLedger
-from mas.runtime.schema.egress import EgressSymbol
+from mas.runtime.kernel.state import RunLedger
+from mas.runtime.machines.design_pattern.decision import Decision
 
 from .base import _DeterministicBase, _TurnState, check_template
 from .utils import dispatch_single
@@ -29,15 +29,15 @@ class DeterministicLinearPlugin(_DeterministicBase):
     def _check_params(self, params: dict, participants: list[str]) -> None:
         check_template("handoff", str(params["handoff"]), frozenset({"task", "previous", "answer"}))
 
-    def _advance(self, st: _TurnState, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
+    def _advance(self, st: _TurnState, data: dict, run: RunLedger, config: KernelConfig) -> Decision:
         replies = self._replies(run, st.ledger_mark)
         if st.next_idx > 0:
             previous = replies.get(st.participants[st.next_idx - 1])
             if previous is None:
-                return self._finish(q, "Deterministic linear run complete.")
+                return self._finish("Deterministic linear run complete.")
             if not previous.answered or st.next_idx == len(st.participants):
                 done = [replies[p] for p in st.participants[: st.next_idx] if p in replies]
-                return self._finish(q, previous.text if previous.answered else self._labelled(done))
+                return self._finish(previous.text if previous.answered else self._labelled(done))
             task = str(st.params["handoff"]).format(
                 task=st.original_task, previous=previous.agent, answer=previous.text
             )
@@ -45,4 +45,4 @@ class DeterministicLinearPlugin(_DeterministicBase):
             task = st.original_task
         target = st.participants[st.next_idx]
         st.next_idx += 1
-        return dispatch_single(self, q, run, config, task, target)
+        return dispatch_single(self, task, target)

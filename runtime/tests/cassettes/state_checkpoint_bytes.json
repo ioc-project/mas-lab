@@ -1,0 +1,728 @@
+{
+"batch-retry/cot": [
+"06a897679f58",
+"9715f99049fe"
+],
+"batch-retry/deterministic_adversarial_debate": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"batch-retry/deterministic_linear": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"batch-retry/deterministic_orchestrated_rounds": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"batch-retry/deterministic_parallel": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"batch-retry/deterministic_single": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"batch-retry/deterministic_staged_debate": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"batch-retry/deterministic_supervised": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"batch-retry/deterministic_verifier": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"batch-retry/deterministic_voting": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"batch-retry/introspection": [
+"62f7bbdffa8c",
+"c49c193fe4f3"
+],
+"batch-retry/moderated_rounds": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"batch-retry/plan_execute": [
+"b70e34d622c5",
+"b70e34d622c5"
+],
+"batch-retry/react": [
+"23a831955aaf",
+"82dcbe6c0c4f"
+],
+"batch-retry/single_pass": [
+"82dcbe6c0c4f",
+"82dcbe6c0c4f"
+],
+"batch-retry/state_machine": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"batch-retry/tree_of_thoughts": [
+"cbe5fe63b790",
+"b5605a90ba74"
+],
+"error-block/cot": [
+"79551f0c111b",
+"7673cdbdb29b"
+],
+"error-block/deterministic_adversarial_debate": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"error-block/deterministic_linear": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"error-block/deterministic_orchestrated_rounds": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"error-block/deterministic_parallel": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"error-block/deterministic_single": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"error-block/deterministic_staged_debate": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"error-block/deterministic_supervised": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"error-block/deterministic_verifier": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"error-block/deterministic_voting": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"error-block/introspection": [
+"79551f0c111b",
+"b401ac6464c3"
+],
+"error-block/moderated_rounds": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"error-block/plan_execute": [
+"91f492c43045",
+"91f492c43045"
+],
+"error-block/react": [
+"79551f0c111b",
+"79551f0c111b"
+],
+"error-block/single_pass": [
+"79551f0c111b",
+"79551f0c111b"
+],
+"error-block/state_machine": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"error-block/tree_of_thoughts": [
+"a994b23cd10a",
+"c30771ea62b9"
+],
+"error-retry/cot": [
+"880bcd636e2b",
+"7673cdbdb29b"
+],
+"error-retry/deterministic_adversarial_debate": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"error-retry/deterministic_linear": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"error-retry/deterministic_orchestrated_rounds": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"error-retry/deterministic_parallel": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"error-retry/deterministic_single": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"error-retry/deterministic_staged_debate": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"error-retry/deterministic_supervised": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"error-retry/deterministic_verifier": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"error-retry/deterministic_voting": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"error-retry/introspection": [
+"9b3fa5d1d87e",
+"b401ac6464c3"
+],
+"error-retry/moderated_rounds": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"error-retry/plan_execute": [
+"be3eba4d886d",
+"91f492c43045"
+],
+"error-retry/react": [
+"d3686fb7d22d",
+"79551f0c111b"
+],
+"error-retry/single_pass": [
+"d3686fb7d22d",
+"79551f0c111b"
+],
+"error-retry/state_machine": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"error-retry/tree_of_thoughts": [
+"5aeb8b8fa9c4",
+"c30771ea62b9"
+],
+"hold-approve/cot": [
+"e57e48093892",
+"247272e99b11",
+"7673cdbdb29b"
+],
+"hold-approve/deterministic_adversarial_debate": [
+"ba8e40de984a",
+"e917802249d9",
+"524c460e1d59"
+],
+"hold-approve/deterministic_linear": [
+"ba8e40de984a",
+"e917802249d9",
+"3eb673097fc0"
+],
+"hold-approve/deterministic_orchestrated_rounds": [
+"9a0a90e0dfc6",
+"e917802249d9",
+"8e0b01c94b30"
+],
+"hold-approve/deterministic_parallel": [
+"0d2562b3dd81",
+"e917802249d9",
+"82815559ff76"
+],
+"hold-approve/deterministic_single": [
+"ba8e40de984a",
+"e917802249d9",
+"1d540771cff4"
+],
+"hold-approve/deterministic_staged_debate": [
+"0d2562b3dd81",
+"e917802249d9",
+"38356a1a5179"
+],
+"hold-approve/deterministic_supervised": [
+"ba8e40de984a",
+"e917802249d9",
+"3eb673097fc0"
+],
+"hold-approve/deterministic_verifier": [
+"ba8e40de984a",
+"e917802249d9",
+"3eb673097fc0"
+],
+"hold-approve/deterministic_voting": [
+"0d2562b3dd81",
+"e917802249d9",
+"82815559ff76"
+],
+"hold-approve/introspection": [
+"e57e48093892",
+"31d3e9862019",
+"b401ac6464c3"
+],
+"hold-approve/moderated_rounds": [
+"bb27d6311c2c",
+"e917802249d9",
+"138f704bfaaa"
+],
+"hold-approve/plan_execute": [
+"91f492c43045",
+"91f492c43045"
+],
+"hold-approve/react": [
+"e57e48093892",
+"08f89c8440ff",
+"79551f0c111b"
+],
+"hold-approve/single_pass": [
+"79551f0c111b",
+"79551f0c111b"
+],
+"hold-approve/state_machine": [
+"065eada5aeab",
+"e917802249d9",
+"96a1d4a9efb5"
+],
+"hold-approve/tree_of_thoughts": [
+"a5f1b80adf5c",
+"e2b5b63dae34",
+"c30771ea62b9"
+],
+"hold-block/cot": [
+"e57e48093892",
+"b3662e3d9ba9",
+"7673cdbdb29b"
+],
+"hold-block/deterministic_adversarial_debate": [
+"ba8e40de984a",
+"c9fa4dc13332",
+"1d540771cff4"
+],
+"hold-block/deterministic_linear": [
+"ba8e40de984a",
+"c9fa4dc13332",
+"1d540771cff4"
+],
+"hold-block/deterministic_orchestrated_rounds": [
+"9a0a90e0dfc6",
+"c9fa4dc13332",
+"2002254e9f98"
+],
+"hold-block/deterministic_parallel": [
+"0d2562b3dd81",
+"c9fa4dc13332",
+"1885488900db"
+],
+"hold-block/deterministic_single": [
+"ba8e40de984a",
+"c9fa4dc13332",
+"1d540771cff4"
+],
+"hold-block/deterministic_staged_debate": [
+"0d2562b3dd81",
+"c9fa4dc13332",
+"1885488900db"
+],
+"hold-block/deterministic_supervised": [
+"ba8e40de984a",
+"c9fa4dc13332",
+"1d540771cff4"
+],
+"hold-block/deterministic_verifier": [
+"ba8e40de984a",
+"c9fa4dc13332",
+"1d540771cff4"
+],
+"hold-block/deterministic_voting": [
+"0d2562b3dd81",
+"c9fa4dc13332",
+"1885488900db"
+],
+"hold-block/introspection": [
+"e57e48093892",
+"b3662e3d9ba9",
+"b401ac6464c3"
+],
+"hold-block/moderated_rounds": [
+"bb27d6311c2c",
+"c9fa4dc13332",
+"309825dc7c41"
+],
+"hold-block/plan_execute": [
+"91f492c43045",
+"91f492c43045"
+],
+"hold-block/react": [
+"e57e48093892",
+"b3662e3d9ba9",
+"79551f0c111b"
+],
+"hold-block/single_pass": [
+"79551f0c111b",
+"79551f0c111b"
+],
+"hold-block/state_machine": [
+"065eada5aeab",
+"c9fa4dc13332",
+"96a1d4a9efb5"
+],
+"hold-block/tree_of_thoughts": [
+"a5f1b80adf5c",
+"613bc1e4effd",
+"c30771ea62b9"
+],
+"ingress-hold/cot": [
+"3d9e22f58f34",
+"efd414e027e6",
+"7673cdbdb29b"
+],
+"ingress-hold/deterministic_adversarial_debate": [
+"45de1bfb690d",
+"6284435d55ea",
+"f79f99c424e3",
+"ac5dcde35f72",
+"10aa48a3116b",
+"1db7a28d2801",
+"8ca6837d7387",
+"cd143c447373",
+"2980adc8aa4c",
+"8d3a20e9cf07",
+"bcc827dafa6a",
+"be565bae3821",
+"2a451a66cd26",
+"1fa8293112ee"
+],
+"ingress-hold/deterministic_linear": [
+"45de1bfb690d",
+"b2887d2f528f",
+"2a451a66cd26",
+"3cb223a2700c"
+],
+"ingress-hold/deterministic_orchestrated_rounds": [
+"a96080a94ddf",
+"4a3317452556",
+"ef7bdd818748",
+"2f8199c11970",
+"0108de5effa0",
+"5e68d597c9c3",
+"731ac1c90419",
+"3d9cfcd935b9",
+"150cb6fa6c86",
+"d82dc17eb46b",
+"b6faa18b88b6",
+"0aeefdce0c8c",
+"18b2847eb649",
+"d3a2227e7d4c",
+"9372ecc33398",
+"2a451a66cd26",
+"162ea0f5eb6b"
+],
+"ingress-hold/deterministic_parallel": [
+"b30e16d1819f",
+"9540e658b017",
+"2a451a66cd26",
+"cb20d5a32e42"
+],
+"ingress-hold/deterministic_single": [
+"45de1bfb690d",
+"2a451a66cd26",
+"ecf302115ca6"
+],
+"ingress-hold/deterministic_staged_debate": [
+"b30e16d1819f",
+"9540e658b017",
+"d7909578302f",
+"fb228e2dcff1",
+"2a451a66cd26",
+"40f063cce9be"
+],
+"ingress-hold/deterministic_supervised": [
+"45de1bfb690d",
+"8cb10b5cf492",
+"2a451a66cd26",
+"3cb223a2700c"
+],
+"ingress-hold/deterministic_verifier": [
+"45de1bfb690d",
+"7e283b852c3f",
+"2a451a66cd26",
+"3cb223a2700c"
+],
+"ingress-hold/deterministic_voting": [
+"b30e16d1819f",
+"9540e658b017",
+"2a451a66cd26",
+"cb20d5a32e42"
+],
+"ingress-hold/introspection": [
+"3d9e22f58f34",
+"ce887121d82f",
+"b401ac6464c3"
+],
+"ingress-hold/moderated_rounds": [
+"7a06c24ce8fc",
+"a6479714a271",
+"36279c211324",
+"2a451a66cd26",
+"0e269d7f05b2"
+],
+"ingress-hold/plan_execute": [
+"91f492c43045",
+"91f492c43045"
+],
+"ingress-hold/react": [
+"3d9e22f58f34",
+"258cc504d1f3",
+"79551f0c111b"
+],
+"ingress-hold/single_pass": [
+"79551f0c111b",
+"79551f0c111b"
+],
+"ingress-hold/state_machine": [
+"d23801068f3e",
+"2a451a66cd26",
+"97b606116e49"
+],
+"ingress-hold/tree_of_thoughts": [
+"660fe4a593b5",
+"aead841f96bb",
+"c30771ea62b9"
+],
+"pause-resume/cot": [
+"e57e48093892",
+"ea0830b718de",
+"eceacef0f029",
+"eceacef0f029"
+],
+"pause-resume/deterministic_adversarial_debate": [
+"ba8e40de984a",
+"151a8fb55e05",
+"4f3da54b3996",
+"4f3da54b3996"
+],
+"pause-resume/deterministic_linear": [
+"ba8e40de984a",
+"151a8fb55e05",
+"4f3da54b3996",
+"4f3da54b3996"
+],
+"pause-resume/deterministic_orchestrated_rounds": [
+"9a0a90e0dfc6",
+"d0ccccb1386f",
+"cc8b16d00aa7",
+"cc8b16d00aa7"
+],
+"pause-resume/deterministic_parallel": [
+"0d2562b3dd81",
+"ac44c11d6e35",
+"3f236d1cf7d3",
+"3f236d1cf7d3"
+],
+"pause-resume/deterministic_single": [
+"ba8e40de984a",
+"151a8fb55e05",
+"4f3da54b3996",
+"4f3da54b3996"
+],
+"pause-resume/deterministic_staged_debate": [
+"0d2562b3dd81",
+"ac44c11d6e35",
+"3f236d1cf7d3",
+"3f236d1cf7d3"
+],
+"pause-resume/deterministic_supervised": [
+"ba8e40de984a",
+"151a8fb55e05",
+"4f3da54b3996",
+"4f3da54b3996"
+],
+"pause-resume/deterministic_verifier": [
+"ba8e40de984a",
+"151a8fb55e05",
+"4f3da54b3996",
+"4f3da54b3996"
+],
+"pause-resume/deterministic_voting": [
+"0d2562b3dd81",
+"ac44c11d6e35",
+"3f236d1cf7d3",
+"3f236d1cf7d3"
+],
+"pause-resume/introspection": [
+"e57e48093892",
+"ea0830b718de",
+"eceacef0f029",
+"eceacef0f029"
+],
+"pause-resume/moderated_rounds": [
+"bb27d6311c2c",
+"42840f4e9114",
+"6c5726a8e161",
+"6c5726a8e161"
+],
+"pause-resume/plan_execute": [
+"91f492c43045",
+"ada53557a1b9",
+"91f492c43045",
+"91f492c43045"
+],
+"pause-resume/react": [
+"e57e48093892",
+"ea0830b718de",
+"eceacef0f029",
+"eceacef0f029"
+],
+"pause-resume/single_pass": [
+"79551f0c111b",
+"d32f6da7745d",
+"79551f0c111b",
+"79551f0c111b"
+],
+"pause-resume/state_machine": [
+"065eada5aeab",
+"6770e8e3a13e",
+"4aaa80910d3a",
+"4aaa80910d3a"
+],
+"pause-resume/tree_of_thoughts": [
+"a5f1b80adf5c",
+"139a46d0f31f",
+"57dbd5a01879",
+"57dbd5a01879"
+],
+"plain/cot": [
+"7673cdbdb29b",
+"7673cdbdb29b"
+],
+"plain/deterministic_adversarial_debate": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"plain/deterministic_linear": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"plain/deterministic_orchestrated_rounds": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"plain/deterministic_parallel": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"plain/deterministic_single": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"plain/deterministic_staged_debate": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"plain/deterministic_supervised": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"plain/deterministic_verifier": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"plain/deterministic_voting": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"plain/introspection": [
+"b401ac6464c3",
+"b401ac6464c3"
+],
+"plain/moderated_rounds": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"plain/plan_execute": [
+"91f492c43045",
+"91f492c43045"
+],
+"plain/react": [
+"79551f0c111b",
+"79551f0c111b"
+],
+"plain/single_pass": [
+"79551f0c111b",
+"79551f0c111b"
+],
+"plain/state_machine": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"plain/tree_of_thoughts": [
+"c30771ea62b9",
+"c30771ea62b9"
+],
+"steer/cot": [
+"7673cdbdb29b",
+"7673cdbdb29b"
+],
+"steer/deterministic_adversarial_debate": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"steer/deterministic_linear": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"steer/deterministic_orchestrated_rounds": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"steer/deterministic_parallel": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"steer/deterministic_single": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"steer/deterministic_staged_debate": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"steer/deterministic_supervised": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"steer/deterministic_verifier": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"steer/deterministic_voting": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"steer/introspection": [
+"b401ac6464c3",
+"b401ac6464c3"
+],
+"steer/moderated_rounds": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"steer/plan_execute": [
+"91f492c43045",
+"91f492c43045"
+],
+"steer/react": [
+"79551f0c111b",
+"79551f0c111b"
+],
+"steer/single_pass": [
+"79551f0c111b",
+"79551f0c111b"
+],
+"steer/state_machine": [
+"dae89bfd2f2c",
+"dae89bfd2f2c"
+],
+"steer/tree_of_thoughts": [
+"c30771ea62b9",
+"c30771ea62b9"
+]
+}

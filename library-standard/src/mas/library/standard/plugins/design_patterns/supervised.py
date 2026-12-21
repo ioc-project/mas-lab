@@ -7,8 +7,8 @@ from __future__ import annotations
 from mas.library.standard.plugins.design_patterns.base import _DeterministicBase, _TurnState, check_template
 from mas.library.standard.plugins.design_patterns.utils import dispatch_parallel, dispatch_single
 from mas.runtime.kernel.config import KernelConfig
-from mas.runtime.kernel.state import QProduct, RunLedger
-from mas.runtime.schema.egress import EgressSymbol
+from mas.runtime.kernel.state import RunLedger
+from mas.runtime.machines.design_pattern.decision import Decision
 
 DEFAULT_REVIEW_PROMPT = (
     "You are reviewing the outputs of {count} worker agent(s) for the following task.\n\n"
@@ -46,23 +46,23 @@ class DeterministicSupervisedPlugin(_DeterministicBase):
             raise ValueError(f"deterministic_supervised needs at least one worker besides {supervisor!r}")
         check_template("review_prompt", str(params["review_prompt"]), frozenset({"count", "task", "outputs"}))
 
-    def _advance(self, st: _TurnState, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
+    def _advance(self, st: _TurnState, data: dict, run: RunLedger, config: KernelConfig) -> Decision:
         supervisor = str(st.params["supervisor"])
         workers = [p for p in st.participants if p != supervisor]
         replies = self._replies(run, st.ledger_mark)
         done = [replies[p] for p in workers if p in replies]
         if st.next_idx == 0:
             st.next_idx = 1
-            return dispatch_parallel(self, q, run, config, {w: st.original_task for w in workers})
+            return dispatch_parallel(self, {w: st.original_task for w in workers})
         if st.next_idx == 1:
             if not any(r.answered for r in done):
-                return self._finish(q, self._labelled(done) or "Supervised review complete.")
+                return self._finish(self._labelled(done) or "Supervised review complete.")
             st.next_idx = 2
             review = str(st.params["review_prompt"]).format(
                 count=len(workers), task=st.original_task, outputs=self._labelled(done)
             )
-            return dispatch_single(self, q, run, config, review, supervisor)
+            return dispatch_single(self, review, supervisor)
         verdict = replies.get(supervisor)
         if verdict is not None and verdict.answered:
-            return self._finish(q, verdict.text)
-        return self._finish(q, self._labelled([*done, *([verdict] if verdict else [])]))
+            return self._finish(verdict.text)
+        return self._finish(self._labelled([*done, *([verdict] if verdict else [])]))

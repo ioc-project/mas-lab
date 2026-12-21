@@ -7,8 +7,8 @@ from __future__ import annotations
 from mas.library.standard.plugins.design_patterns.base import _DeterministicBase, _TurnState
 from mas.library.standard.plugins.design_patterns.utils import dispatch_parallel, majority_vote
 from mas.runtime.kernel.config import KernelConfig
-from mas.runtime.kernel.state import QProduct, RunLedger
-from mas.runtime.schema.egress import EgressSymbol
+from mas.runtime.kernel.state import RunLedger
+from mas.runtime.machines.design_pattern.decision import Decision
 
 
 class DeterministicVotingPlugin(_DeterministicBase):
@@ -21,13 +21,13 @@ class DeterministicVotingPlugin(_DeterministicBase):
     plugin_id = "deterministic_voting@v1"
     mode = "voting"
 
-    def _advance(self, st: _TurnState, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
+    def _advance(self, st: _TurnState, data: dict, run: RunLedger, config: KernelConfig) -> Decision:
         if st.next_idx == 0:
             st.next_idx = 1
-            return dispatch_parallel(self, q, run, config, {p: st.original_task for p in st.participants})
+            return dispatch_parallel(self, {p: st.original_task for p in st.participants})
         replies = self._replies(run, st.ledger_mark)
         ordered = [replies[p] for p in st.participants if p in replies]
         winner = majority_vote([r.text for r in ordered if r.answered])
         if winner is not None:
-            return self._finish(q, winner)
-        return self._finish(q, self._labelled(ordered) or "Deterministic run complete (no outputs).")
+            return self._finish(winner)
+        return self._finish(self._labelled(ordered) or "Deterministic run complete (no outputs).")

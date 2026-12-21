@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Effects: the shared Python a rule of a table may ask for by name.
+"""Effects: the shared Python a rule of a table may ask for by name (the queue driver that runs them is ``runner.py``).
 
 A table says *what happens next*; an effect is *how a thing is done* (ask governance, write a ledger row, hold for a
 human). A rule names effects (``do: [gov]``); the host runs them after the rule, and the answer each returns, one symbol
@@ -19,9 +19,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
 
-from mas.runtime.machines.spec import Machine, State
+from mas.runtime.machines.spec import Machine
 
 HOP_LIMIT = 1000  # effects that keep asking for each other forever are an error, not a hang
 
@@ -38,6 +37,9 @@ class Effect:
     fn: Callable[..., str | None]
     reads: tuple[str, ...] = ()
     writes: tuple[str, ...] = ()
+    #: ``True``: the command is not run by an executor of this process but handed to the caller (the engine, the
+    #: client); its answer comes back later as an input of its own.
+    outer: bool = False
 
 
 REGISTRY: dict[str, Effect] = {}
@@ -50,13 +52,14 @@ def effect(
     answers: tuple[str, ...] = (),
     reads: tuple[str, ...] = (),
     writes: tuple[str, ...] = (),
+    outer: bool = False,
 ) -> Callable[[Callable[..., str | None]], Callable[..., str | None]]:
     """Register ``fn(ctx)`` as the effect ``name``; it returns one of ``answers`` (or ``None`` when it has none)."""
 
     def register(fn: Callable[..., str | None]) -> Callable[..., str | None]:
         if name in REGISTRY:
             raise ValueError(f"the effect {name} is registered twice")
-        REGISTRY[name] = Effect(name, contract, tuple(answers), fn, tuple(reads), tuple(writes))
+        REGISTRY[name] = Effect(name, contract, tuple(answers), fn, tuple(reads), tuple(writes), outer)
         return fn
 
     return register
@@ -80,45 +83,3 @@ def problems(machine: Machine, registry: dict[str, Effect] | None = None) -> lis
             if (local, a) not in taken
         ]
     return out
-
-
-class Interpreter:
-    """Run a table to completion: take the rule of an input, run its effects, take the rule of each answer."""
-
-    def __init__(self, machine: Machine, registry: dict[str, Effect] | None = None) -> None:
-        self.machine = machine
-        reg = REGISTRY if registry is None else registry
-        bad = problems(machine, reg)
-        if bad:
-            raise ValueError(f"{machine.name}: {'; '.join(bad[:5])}")
-        self._effect = {local: reg[name] for local, name, _a in machine.effects}
-        self._internal = {(i.from_effect, i.answer): i.name for i in machine.inputs if i.from_effect}
-
-    def step(
-        self, state: State, inp: str, ctx: Any = None, params: tuple | None = None
-    ) -> tuple[State, list[str], list[tuple[str, str]]]:
-        """One step. Returns ``(state, outputs, ran)``: the outputs of every rule taken, in order, and ``(effect,
-        answer)`` for each effect that ran. ``ctx`` is what the effects get."""
-        outs: list[str] = []
-        ran: list[tuple[str, str]] = []
-        todo = [inp]
-        while todo:
-            if len(ran) + len(outs) > HOP_LIMIT:
-                raise EffectAnswerError(
-                    f"{self.machine.name}: more than {HOP_LIMIT} steps; the effects feed each other"
-                )
-            name = todo.pop(0)
-            state, out, _accepted, do = self.machine.fire(state, name, params)
-            outs.append(out)
-            for local in do:
-                eff = self._effect[local]
-                answer = eff.fn(ctx)
-                ran.append((eff.name, "" if answer is None else answer))
-                if answer is None:
-                    if eff.answers:
-                        raise EffectAnswerError(f"{eff.name} gave no answer; it declares {list(eff.answers)}")
-                    continue
-                if answer not in eff.answers:
-                    raise EffectAnswerError(f"{eff.name} answered {answer!r}; it declares {list(eff.answers)}")
-                todo.append(self._internal[(local, answer)])
-        return state, outs, ran

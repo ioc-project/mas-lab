@@ -15,8 +15,6 @@ from mas.library.standard.plugins.context.conversation import StackConversation
 from mas.runtime.boundary.context.assemble import assemble_llm_messages
 from mas.runtime.boundary.context.provider_invariant import assert_provider_payload
 from mas.runtime.driver.mocks import AutoCtxAssembler
-from mas.runtime.kernel.inflight import register_inflight
-from mas.runtime.kernel.outbound_waits import pending_outbound_waits
 from mas.runtime.kernel.state import QProduct
 
 
@@ -43,14 +41,14 @@ async def test_plain_turn_history_unchanged() -> None:
 
 def test_working_memory_pinned_whole_in_turn() -> None:
     q = QProduct()
-    register_inflight(q, 7, kind="TOOL", op="TOOL_CALL")
+    q.apply("calls", "register", cid=7, kind="TOOL", op="TOOL_CALL")
     ctx = AutoCtxAssembler(last_user_text="continue")
     ctx.record_assistant_tool_call(call_id="call_7", tool_name="search", arguments={})
     ctx.record_tool_result(call_id="call_7", content="partial")
     ctx.record_assistant_tool_call(call_id="call_8", tool_name="search", arguments={})
 
     assert len(ctx.working_memory.messages) == 3
-    assert pending_outbound_waits(q)[0].kind == "TOOL"
+    assert q.outbound_waits[0].kind == "TOOL"
 
 
 async def test_assemble_pins_wm_under_budget() -> None:
@@ -286,7 +284,7 @@ async def test_concurrent_sessions_have_isolated_kernel_and_assembly() -> None:
     """Each session owns its own kernel state and context; outbound waits do not cross sessions."""
     q_a = QProduct()
     q_b = QProduct()
-    register_inflight(q_a, 1, kind="TOOL", op="TOOL_CALL")
+    q_a.apply("calls", "register", cid=1, kind="TOOL", op="TOOL_CALL")
 
     ctx_a = AutoCtxAssembler(session_id="sess-a", last_user_text="A")
     ctx_a.record_assistant_tool_call(call_id="call_a", tool_name="search", arguments={})
@@ -297,8 +295,8 @@ async def test_concurrent_sessions_have_isolated_kernel_and_assembly() -> None:
     msgs_a = await assemble_llm_messages(ctx_a)
     msgs_b = await assemble_llm_messages(ctx_b)
 
-    assert pending_outbound_waits(q_a)
-    assert not pending_outbound_waits(q_b)
+    assert q_a.outbound_waits
+    assert not q_b.outbound_waits
     assert any(m.get("role") == "tool" for m in msgs_a)
     assert msgs_b[-1]["content"] == "B"
     assert not any(m.get("role") == "tool" for m in msgs_b)

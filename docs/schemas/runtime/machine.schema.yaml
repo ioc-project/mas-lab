@@ -126,6 +126,7 @@ properties:
         accepted: {type: boolean}
         via: {type: array, items: {type: string}}
         do: {type: array, items: {type: string}, description: "The effects (local names under `effects`) the host runs after this rule, in order; the answer of each is fed back as an internal input."}
+        signals: {type: string, description: "What the rule says besides its output, written like `out`, for the links of a coupling only (a link may start from one of its words; a real object is never compared to it). A turn that ends without an answer says `turn_over`."}
         spec: {type: array, items: {type: string, pattern: "^[a-z-]+#[A-Za-z0-9_-]+$"}}
   properties:
     type: object

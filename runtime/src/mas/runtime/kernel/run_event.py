@@ -25,18 +25,29 @@ from mas.runtime.kernel.state import RunEvent
 from mas.runtime.schema.ingress import EngineIoReturn
 
 
-def from_engine_return(event: EngineIoReturn) -> RunEvent:
+def from_engine_return(
+    event: EngineIoReturn,
+    *,
+    called: tuple[str, dict] | None = None,
+    call_id: str = "",
+    placeholder: bool = False,
+) -> RunEvent:
+    """The row an engine return makes. ``called``: the tool call a result answers (name, arguments), which the row
+    names instead of what the return says; ``call_id``: the declared call it runs; ``placeholder``: the row stands
+    for a result governance dropped."""
     parallel = tuple((str(spec.tool_name), dict(spec.tool_arguments or {})) for spec in (event.parallel_tools or ()))
     return RunEvent(
         correlation_id=event.correlation_id,
         response_kind=event.response_kind,
         next_step=event.next_step,
         text=event.text or "",
-        tool_name=event.tool_name or "",
-        tool_arguments=dict(event.tool_arguments or {}),
+        tool_name=called[0] if called is not None else event.tool_name or "",
+        tool_arguments=dict(called[1]) if called is not None else dict(event.tool_arguments or {}),
         parallel_tools=parallel,
         finish_reason=event.finish_reason or "",
         provider_state=dict(event.provider_state or {}),
+        placeholder=placeholder,
+        call_id=call_id,
         failure_class=event.failure_class or "",
     )
 
