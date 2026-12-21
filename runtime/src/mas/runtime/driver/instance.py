@@ -88,13 +88,15 @@ class RuntimeInstance(Lifecycle):
         if ctrl == LifecycleState.STOPPED:
             raise SessionAborted(session_id)
 
-    def _begin_user_turn(self, text: str, turn_id: str, parent_call_id: str, content: Any = None) -> str | None:
+    def _begin_user_turn(
+        self, text: str, turn_id: str, parent_call_id: str, session_id: str, content: Any = None
+    ) -> str | None:
         op = self.driver.observability
         if op is None or self.obs_plugin_set is None:
             return None
         exec_id = self._execution_id(op._agent_id, turn_id)
         op.push_call_frame(exec_id)
-        rec: dict[str, Any] = {"text": text, "call_id": exec_id, "turn_id": turn_id}
+        rec: dict[str, Any] = {"text": text, "call_id": exec_id, "turn_id": turn_id, "session_id": session_id}
         if parent_call_id:
             rec["parent_call_id"] = parent_call_id
         from mas.runtime.contracts.content_types import media_parts
@@ -348,20 +350,20 @@ class RuntimeInstance(Lifecycle):
         method's — it never mints one, only forwards or omits.
         """
         self._refuse_input_unless_running(session_id)
-        exec_id = self._begin_user_turn(text, turn_id, parent_call_id, content)
-        trace = self.feed(
-            self._user_input_event(
-                text,
-                turn_id,
-                session_id,
-                upstream_correlation_id,
-                source=source,
-                sender=sender,
-                intent=intent,
-                message_id=message_id,
-                content=content,
-            )
+        event = self._user_input_event(
+            text,
+            turn_id,
+            session_id,
+            upstream_correlation_id,
+            source=source,
+            sender=sender,
+            intent=intent,
+            message_id=message_id,
+            content=content,
         )
+        # the turn's opening telemetry carries the session the event really has (a given one, else the one it minted)
+        exec_id = self._begin_user_turn(text, turn_id, parent_call_id, event.session_id, content)
+        trace = self.feed(event)
         self._finish_user_turn(exec_id, trace)
         return trace
 
@@ -384,20 +386,19 @@ class RuntimeInstance(Lifecycle):
     ) -> DriverTrace:
         """Async twin of :meth:`run_user_text` — awaits ``driver.afeed``."""
         self._refuse_input_unless_running(session_id)
-        exec_id = self._begin_user_turn(text, turn_id, parent_call_id, content)
-        trace = await self.afeed(
-            self._user_input_event(
-                text,
-                turn_id,
-                session_id,
-                upstream_correlation_id,
-                source=source,
-                sender=sender,
-                intent=intent,
-                message_id=message_id,
-                content=content,
-            )
+        event = self._user_input_event(
+            text,
+            turn_id,
+            session_id,
+            upstream_correlation_id,
+            source=source,
+            sender=sender,
+            intent=intent,
+            message_id=message_id,
+            content=content,
         )
+        exec_id = self._begin_user_turn(text, turn_id, parent_call_id, event.session_id, content)
+        trace = await self.afeed(event)
         self._finish_user_turn(exec_id, trace)
         return trace
 
