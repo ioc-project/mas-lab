@@ -491,7 +491,10 @@ def _processes_confined(s: ExecuteSandboxSubject) -> None:
                 call(sb, body)
             except Exception:  # noqa: BLE001  (XS-02 judges what is raised)
                 pass
-            victim.poll()
+            try:
+                victim.wait(timeout=0.25)  # a signal is delivered after os.kill returns: give it time to end the victim
+            except subprocess.TimeoutExpired:
+                pass
             assert victim.returncode is None, f"{door}: a body ended a process of the host (exit {victim.returncode})"
     finally:
         victim.kill()
