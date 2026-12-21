@@ -9,6 +9,9 @@ from typing import Any
 
 from mas.runtime.kernel.config import KernelConfig
 
+# How the lab controller runs a job (a lab setting; the kernel does not read it).
+ISOLATIONS = ("thread", "process")
+
 
 def merge_runtime_engine_layers(*layers: dict[str, Any] | None) -> dict[str, Any]:
     """Deep-merge normalized RuntimeEngine layers (later layers win scalars; nested cache merge)."""
@@ -50,6 +53,10 @@ def normalize_runtime_engine_spec(spec: dict[str, Any]) -> dict[str, Any]:
     for key in ("stream", "parallel", "cache"):
         if key in spec:
             out[key] = spec[key]
+    if spec.get("isolation") is not None:
+        if spec["isolation"] not in ISOLATIONS:
+            raise ValueError(f"isolation must be one of {', '.join(ISOLATIONS)}, got {spec['isolation']!r}")
+        out["isolation"] = spec["isolation"]
     return out
 
 

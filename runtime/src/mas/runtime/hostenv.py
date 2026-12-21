@@ -3,9 +3,9 @@
 """The environment a host hands to library and runtime code.
 
 Library and runtime code never touches ``os.environ``. The CLI entry points call :func:`install`
-once (:func:`mas.runtime.entrypoint.install_host_environment`); code here reads :func:`get`. Values
-other code exports for a run (a service's ``env:`` values) go through :func:`overlay`, never into the
-process environment.
+once (:func:`mas.runtime.entrypoint.install_host_environment`); code here reads :func:`get`.
+It is one dictionary per process, fixed at start: what changes a run (a model, a cache, a pacing rate) is a job
+setting, not a host value (:mod:`mas.runtime.settings`).
 
 Only declared keys are readable: the ``MAS_*`` configuration namespace (but not ``MAS_SECRET_*``) and
 :data:`mas.runtime.envkeys.DECLARED_KEYS`. Every other host variable, an API key among them, is dropped.
@@ -15,9 +15,7 @@ token) are kept apart, behind :func:`private` (ctl only).
 
 from __future__ import annotations
 
-import threading
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Mapping
 from types import MappingProxyType
 
 from mas.runtime.envkeys import CREDENTIAL_FREE_URLS, DECLARED_KEYS, declared_process_keep
@@ -91,9 +89,7 @@ def refuse_credentialed_urls(env: Mapping[str, str]) -> None:
             ) from None
 
 
-_LOCK = threading.Lock()
 _HOST: Mapping[str, str] = {}
-_OVERLAY: dict[str, str] = {}
 _INSTALLED = False
 
 
@@ -108,23 +104,20 @@ def install(env: Mapping[str, str] | None) -> None:
     _INSTALLED = True
 
 
+def add(values: Mapping[str, str]) -> None:
+    """Add declared values to the installed host, once at start (a daemon told its workspace on its command line)."""
+    global _HOST
+    _HOST = {**dict(_HOST), **{k: str(v) for k, v in values.items() if declared(k) or _is_private(k)}}
+
+
 def installed() -> bool:
     """True once a host (an entry point, a spawn worker, the test harness) has installed its environment."""
     return _INSTALLED
 
 
 def get(name: str, default: str | None = None) -> str | None:
-    with _LOCK:
-        if name in _OVERLAY:
-            return _OVERLAY[name]
     value = _HOST.get(name) if declared(name) else None
     return default if value is None else value
-
-
-def exported(name: str) -> str | None:
-    """A value exported for this run through the overlay (a running service's ``env:``); never a host value."""
-    with _LOCK:
-        return _OVERLAY.get(name)
 
 
 def private(name: str) -> str | None:
@@ -135,65 +128,5 @@ def private(name: str) -> str | None:
 
 
 def snapshot() -> dict[str, str]:
-    """Declared base environment plus overlay, for a child process's allowlist."""
-    with _LOCK:
-        return {**{k: v for k, v in list(_HOST.items()) if declared(k)}, **_OVERLAY}
-
-
-def overlay_snapshot() -> dict[str, str]:
-    """Only the values exported for a run (no base): what a spawned worker cannot inherit."""
-    with _LOCK:
-        return dict(_OVERLAY)
-
-
-class OverlayRefused(ValueError):
-    """A value may not be exported to the whole process: it is, or may carry, a secret."""
-
-
-def _plain(values: Mapping[str, str]) -> dict[str, str]:
-    """Only plain strings enter the overlay; a secret object, a credential name and a credentialed URL are refused."""
-    out: dict[str, str] = {}
-    for key, value in values.items():
-        name = str(key)
-        if not isinstance(value, str):
-            raise TypeError(
-                f"hostenv overlay {name}: expected a plain string, got {type(value).__name__}; "
-                "a secret is revealed into a child's own environment, never into the overlay"
-            )
-        if is_credential_name(name):
-            raise OverlayRefused(f"hostenv overlay {name}: a credential name is never exported to the process")
-        out[name] = value
-    try:
-        refuse_credentialed_urls(out)
-    except HostEnvironmentError as exc:
-        raise OverlayRefused(f"hostenv overlay: {exc}") from None
-    return out
-
-
-def set_overlay(values: Mapping[str, str]) -> None:
-    plain = _plain(values)
-    with _LOCK:
-        _OVERLAY.update(plain)
-
-
-def clear_overlay(names: list[str] | tuple[str, ...]) -> None:
-    with _LOCK:
-        for name in names:
-            _OVERLAY.pop(name, None)
-
-
-@contextmanager
-def overlay(values: Mapping[str, str]) -> Iterator[None]:
-    plain = _plain(values)
-    with _LOCK:
-        previous = {k: _OVERLAY.get(k) for k in plain}
-        _OVERLAY.update(plain)
-    try:
-        yield
-    finally:
-        with _LOCK:
-            for k, v in previous.items():
-                if v is None:
-                    _OVERLAY.pop(k, None)
-                else:
-                    _OVERLAY[k] = v
+    """The declared host environment, for a child process's allowlist."""
+    return {k: v for k, v in list(_HOST.items()) if declared(k)}

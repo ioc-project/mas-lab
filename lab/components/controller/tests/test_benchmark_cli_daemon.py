@@ -101,17 +101,21 @@ def test_benchmark_dry_run_worker_captures_stdout(temp_mas_home, sample_lab, mon
     api.manifests._libraries = {"demo": sample_lab}
     daemon_mod._api = api
 
-    async def fake_run_benchmark(**kwargs):
-        print("Configuration valid")
-        return True
+    import sys
 
-    monkeypatch.setattr("mas.lab.benchmark.engine.run_benchmark", fake_run_benchmark)
+    import mas.lab.controller.workers as workers_mod
+
+    # the job runs in a child process: a stub entry stands in for the engine
+    stub = sample_lab.parent / "stub_worker.py"
+    stub.write_text("print('Configuration valid')\n", encoding="utf-8")
+    monkeypatch.setattr(workers_mod, "ISOLATED_ENTRY", [sys.executable, str(stub)])
 
     wid = api.submit_benchmark(
         {
             "experiment_yaml": str(sample_lab / "experiments" / "smoke.yaml"),
             "dry_run": True,
             "progress": False,
+            "isolation": "process",
         }
     )["worker_id"]
 

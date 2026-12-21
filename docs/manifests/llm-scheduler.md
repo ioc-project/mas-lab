@@ -141,15 +141,15 @@ mas-ctl chat agent.yaml \
   --infra-ref standard:openai
 ```
 
-Env overrides (last resort, same as other `MAS_LLM_*` knobs). Only the `mas-ctl` and `mas-lab` entry points read these variables. They hand the values to the scheduler as explicit overrides (`mas.library.standard.lib.llm_scheduler.install_overrides`), which win over the step's `params`. The runtime and the plugin never read the environment; a host that embeds the runtime calls `install_overrides` itself:
+Env overrides (last-minute only, same as other `MAS_LLM_*` knobs; the stable form is the layer params above, and the order is setting, then params, then default). Only the `mas-ctl` and `mas-lab` entry points read these variables, once, into the job's run settings (`mas.runtime.settings`); a setting wins over the step's `params`. The runtime and the plugin never read the environment, so two jobs in one process can pace differently. A host that embeds the runtime runs each job under `settings.using({...})` with the same names:
 
 | Variable | Overrides |
 | --- | --- |
 | `MAS_LLM_MAX_IN_FLIGHT` | `max_in_flight` |
 | `MAS_LLM_RPM` | `requests_per_minute` |
-| `MAS_LLM_SCHEDULER_USER` | `user` (a lab run sets it to the experiment name when neither the CLI nor the environment gave one) |
+| `MAS_LLM_SCHEDULER_USER` | `user` (a lab run sets it to the experiment name when no setting gave one) |
 | `MAS_LLM_SCHEDULER_PROVIDER` | `provider` |
-| `MAS_LLM_SCHEDULER_STATE` | `state_path` |
+| `MAS_LLM_SCHEDULER_STATE` | `state_path` (the command-line setting overrides the spec `state_path` param) |
 | `MAS_LLM_SCHEDULER_MODEL` | model name used for the bucket when the engine reports none |
 
 ---

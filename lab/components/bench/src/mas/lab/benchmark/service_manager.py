@@ -467,15 +467,15 @@ class ServiceManager:
         return resolved
 
     def _apply_env(self, svc: ServiceDef) -> None:
-        """Export the plain env values to this process (shared by concurrent benchmarks).
+        """Export the plain env values to this job (its later services and shell steps), never to the process.
 
         A SecretRef value is never exported: only the service's own child receives it.
         """
-        export_env((id(self), svc.name), plain_env(self._resolve_env(svc)), label=svc.name)
+        export_env(plain_env(self._resolve_env(svc)))
 
     def _restore_env(self, svc: ServiceDef) -> None:
-        """Release this service's exports; the last holder restores the previous value."""
-        release_env((id(self), svc.name))
+        """Take this service's plain values back out of the job's exports."""
+        release_env(plain_env(self._resolve_env(svc)))
 
     # ------------------------------------------------------------------
     # Internal: catalogue delegation

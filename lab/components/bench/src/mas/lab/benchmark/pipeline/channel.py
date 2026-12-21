@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-from collections import defaultdict
+from collections import defaultdict, deque
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Callable, Literal, Protocol
@@ -99,10 +99,17 @@ class _StreamState:
 class InprocChannel:
     """Thread-safe in-process channel. Producers may be sync (MAS worker threads)."""
 
+    #: Sealed streams kept in memory for late readers; older ones are released
+    #: (their final digest is kept). A long-lived worker otherwise keeps every
+    #: frame of every run it ever served.
+    MAX_SEALED_STREAMS = 8
+
     def __init__(self) -> None:
         self._streams: dict[str, _StreamState] = defaultdict(_StreamState)
         self._loop: asyncio.AbstractEventLoop | None = None
         self._bound = 1 << 20
+        self._sealed_order: deque[str] = deque()
+        self._released: dict[str, str] = {}
 
     def bind_loop(self, loop: asyncio.AbstractEventLoop | None = None) -> None:
         self._loop = loop or asyncio.get_event_loop()
@@ -248,7 +255,7 @@ class InprocChannel:
     def is_sealed(self, stream_id: str) -> bool:
         state = self._streams.get(stream_id)
         if state is None:
-            return False
+            return stream_id in self._released
         with state.lock:
             return bool(state.sealed)
 
@@ -260,6 +267,7 @@ class InprocChannel:
         """
         state = self._streams.get(stream_id)
         if state is None:
+            self._released.pop(stream_id, None)
             return False
         with state.lock:
             if not state.sealed:
@@ -278,7 +286,24 @@ class InprocChannel:
             digest = state.digest
             waiters = list(state.waiters)
         self._wake(waiters)
+        self._sealed_order.append(stream_id)
+        self._release_old_streams()
         return digest
+
+    def _release_old_streams(self) -> None:
+        while len(self._sealed_order) > self.MAX_SEALED_STREAMS:
+            old = self._sealed_order.popleft()
+            state = self._streams.get(old)
+            if state is None:
+                continue
+            with state.lock:
+                if state.waiters:
+                    self._sealed_order.append(old)
+                    return
+                if not state.sealed:  # reopened for a rerun: keep it
+                    continue
+                self._released[old] = state.digest
+            self._streams.pop(old, None)
 
     async def seal(self, stream_id: str) -> str:
         return self.seal_sync(stream_id)
@@ -289,7 +314,7 @@ class InprocChannel:
     def final_digest(self, stream_id: str) -> str | None:
         state = self._streams.get(stream_id)
         if state is None:
-            return None
+            return self._released.get(stream_id)
         with state.lock:
             if not state.sealed:
                 return None

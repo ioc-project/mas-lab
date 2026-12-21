@@ -49,3 +49,21 @@ def test_a_turn_cut_on_purpose_is_cancelled_not_an_error() -> None:
     )
     assert final_answer_from_run(run).finish_reason == "cancelled"
     assert client_response_from_run(run).finish_reason == "cancelled"
+
+
+def test_the_failure_class_of_the_engine_error_goes_to_the_client_response() -> None:
+    from mas.runtime.kernel.client_response import client_response_from_run
+    from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass, failure_class_of
+
+    run = RunLedger()
+    run.append(
+        RunEvent(
+            correlation_id=1, response_kind="ERROR", next_step="STOP", text="budget exceeded", failure_class="fatal"
+        )
+    )
+    assert final_answer_from_run(run).failure_class == "fatal"
+    assert client_response_from_run(run).failure_class == "fatal"
+    assert final_answer_from_run(_run(("MODEL_TEXT", "fine"))).failure_class == ""
+    wrapped = RuntimeError("turn failed")
+    wrapped.__cause__ = ClassifiedFailure("cut", failure_class=FailureClass.FATAL)
+    assert failure_class_of(wrapped) == "fatal" and failure_class_of(RuntimeError("x")) == ""

@@ -48,12 +48,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mas.runtime import hostenv
 from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, _register = make_registry()
 
-ROOT_KEY = "MAS_EXECUTE_ROOT"
 # what JSON carries: a body that runs in another process hands its result over as JSON, never as pickle
 _VALUES: tuple[Any, ...] = (None, 0, "", "text é\n", [1, {"a": None}], {"k": ["t", 2.5]})
 
@@ -115,13 +113,13 @@ def _real(path: str | Path) -> str:
     return os.path.realpath(str(path))
 
 
-def _host() -> tuple[str, dict[str, str], str | None]:
-    """What a sandbox must give back: the working directory, the process environment, the exported root."""
-    return os.getcwd(), dict(os.environ), hostenv.get(ROOT_KEY)
+def _host() -> tuple[str, dict[str, str]]:
+    """What a sandbox must give back: the working directory and the process environment."""
+    return os.getcwd(), dict(os.environ)
 
 
-def _seen_by_the_tool() -> tuple[str, str | None]:
-    return os.getcwd(), hostenv.get(ROOT_KEY)
+def _seen_by_the_tool() -> str:
+    return os.getcwd()
 
 
 def _sync(sb: Any, fn: Callable[[], Any]) -> Any:
@@ -221,7 +219,7 @@ def _cwd_back(s: ExecuteSandboxSubject) -> None:
             )
 
 
-@invariant("XS-04", "The host's environment is back after a call: the process variables and the exported root.")
+@invariant("XS-04", "The host's environment is back after a call: the process variables.")
 def _env_back(s: ExecuteSandboxSubject) -> None:
     sb = s.sandbox()
     for door, call in _DOORS:
@@ -240,7 +238,6 @@ def _env_back(s: ExecuteSandboxSubject) -> None:
             assert after[1] == before[1], (
                 f"{door}: the process environment changed: {set(after[1].items()) ^ set(before[1].items())}"
             )
-            assert after[2] == before[2], f"{door}: the exported root is {after[2]!r}, it was {before[2]!r}"
 
 
 @invariant(
@@ -252,12 +249,11 @@ def _own_place(s: ExecuteSandboxSubject) -> None:
     host = os.getcwd()
     marker = f"kit-write-{os.getpid()}.txt"
     for door, call in _DOORS:
-        cwd, exported = call(sb, _seen_by_the_tool)
+        cwd = call(sb, _seen_by_the_tool)
         assert _real(cwd) != _real(host), f"{door}: the body ran in the host's directory {host}"
         root = getattr(sb, "root", None)
         if root is not None:
             assert _real(cwd) == _real(root), f"{door}: the body ran in {cwd}, not in the sandbox root {root}"
-            assert exported is not None and _real(exported) == _real(root), f"{door}: the exported root is {exported!r}"
 
         def write() -> None:
             Path(marker).write_text("x", encoding="utf-8")
@@ -275,13 +271,10 @@ def _own_place(s: ExecuteSandboxSubject) -> None:
 def _no_hidden_state(s: ExecuteSandboxSubject) -> None:
     used, fresh = s.sandbox(), s.sandbox()
 
-    def shape(sb: Any, call: Callable) -> tuple[bool, bool]:
-        cwd, exported = call(sb, _seen_by_the_tool)
+    def shape(sb: Any, call: Callable) -> bool:
+        cwd = call(sb, _seen_by_the_tool)
         root = getattr(sb, "root", None)
-        return (
-            root is None or _real(cwd) == _real(root),
-            exported is None or root is None or _real(exported) == _real(root),
-        )
+        return root is None or _real(cwd) == _real(root)
 
     for _ in range(3):
         for _, call in _DOORS:
@@ -299,9 +292,7 @@ def _no_hidden_state(s: ExecuteSandboxSubject) -> None:
 def _doors_agree(s: ExecuteSandboxSubject) -> None:
     sb = s.sandbox()
     a, b = _sync(sb, _seen_by_the_tool), _async(sb, _seen_by_the_tool)
-    assert tuple(map(lambda v: v and _real(v), a)) == tuple(map(lambda v: v and _real(v), b)), (
-        f"run showed {a}, arun showed {b}"
-    )
+    assert _real(a) == _real(b), f"run showed {a}, arun showed {b}"
 
 
 @invariant(
@@ -327,18 +318,18 @@ def _concurrent(s: ExecuteSandboxSubject) -> None:
     sb = s.sandbox()
     before = os.getcwd()
 
-    async def go() -> list[tuple[str, str | None]]:
-        async def body(i: int) -> tuple[str, str | None]:
+    async def go() -> list[str]:
+        async def body(i: int) -> str:
             first = _seen_by_the_tool()
             await asyncio.sleep(0.01 * (i + 1))  # the call that started first ends first
-            return first if _real(first[0]) == _real(_seen_by_the_tool()[0]) else _seen_by_the_tool()
+            return first if _real(first) == _real(_seen_by_the_tool()) else _seen_by_the_tool()
 
         return list(await asyncio.gather(*(sb.arun(lambda i=i: body(i), tool_name="kit") for i in range(3))))
 
     seen = asyncio.run(go())
     root = getattr(sb, "root", None)
     if root is not None:
-        wrong = [c for c, _ in seen if _real(c) != _real(root)]
+        wrong = [c for c in seen if _real(c) != _real(root)]
         assert not wrong, f"a body running beside another ran in {wrong[0]}, not in the sandbox root"
     assert os.getcwd() == before, f"after concurrent calls the host's cwd is {os.getcwd()}, it was {before}"
 

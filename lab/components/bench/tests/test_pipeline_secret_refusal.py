@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Pipeline files (with their ``!include`` files) and infra stores get the manifest secret checks when they load."""
+"""Pipeline files (with their ``!include`` files) get the manifest secret checks when they load."""
 
 from __future__ import annotations
 
@@ -66,16 +66,3 @@ def test_include_depth_is_capped(tmp_path: Path) -> None:
     for level in range(MAX_INCLUDE_DEPTH + 1):
         (path.parent / f"d{level}.yaml").write_text(f"next: !include d{level + 1}.yaml\n", encoding="utf-8")
     assert f"nested more than {MAX_INCLUDE_DEPTH} deep" in _refused(path, PipelineLoadError)
-
-
-@pytest.mark.parametrize("case", sorted(_LINES))
-def test_an_infra_store_file_with_a_secret_does_not_load(tmp_path: Path, case: str) -> None:
-    from mas.lab.infra.stores import resolve_datastore
-
-    (tmp_path / "config.yaml").write_text("mas_lab:\n  infra: stores.yaml\n", encoding="utf-8")
-    line = _LINES[case].replace("api_key", "password")
-    stores = f"kind: Datastore\nspec:\n  stores:\n    kg:\n      kind: neo4j\n      {line}\n"
-    (tmp_path / "stores.yaml").write_text(stores, encoding="utf-8")
-    with pytest.raises(SecretRefError) as caught:
-        resolve_datastore("kg", anchor=tmp_path)
-    assert "stores.yaml" in str(caught.value) and CANARY not in str(caught.value)

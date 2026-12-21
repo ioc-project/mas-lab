@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 import pytest
+from mas.ctl.service.env import exported_env, job_exports
 from mas.runtime import hostenv
 from mas.runtime.secrets import SecretRef, SecretRefError
 from secret_fakes import bound_secrets
@@ -47,6 +48,7 @@ def test_entry_point_scrubs_the_process_so_inheriting_spawns_see_no_secret(tmp_p
     code = f"""
 import json, multiprocessing, os, subprocess
 from mas.runtime.entrypoint import install_host_environment
+from mas.ctl.service.env import exported_env
 from mas.runtime import hostenv
 install_host_environment()
 ctx = multiprocessing.get_context("spawn")
@@ -117,7 +119,7 @@ def test_service_secret_reaches_its_child_only_and_no_log(tmp_path: Path, caplog
         _bundle(tmp_path, "{TOKEN: {secret: svc-token}, PLAIN: p}", code), {"output_dir": str(tmp_path)}
     )
     caplog.set_level(logging.DEBUG)
-    with bound_secrets({"svc-token": CANARY}):
+    with bound_secrets({"svc-token": CANARY}), job_exports():
         assert mgr.start("svc")
         try:
             for _ in range(200):
@@ -126,7 +128,7 @@ def test_service_secret_reaches_its_child_only_and_no_log(tmp_path: Path, caplog
                 time.sleep(0.02)
             assert json.loads(seen.read_text()) == {"t": CANARY, "k": None}
             assert hostenv.get("TOKEN") is None  # never exported to the run
-            assert hostenv.get("PLAIN") == "p"
+            assert exported_env().get("PLAIN") == "p"
         finally:
             mgr.stop("svc")
     assert CANARY not in caplog.text
@@ -147,7 +149,7 @@ def test_fixture_env_reveals_a_secret_into_that_fixture_only(caplog) -> None:
     assert env["TOKEN"] == CANARY and env["MODE"] == "a"
     assert "OPENAI_API_KEY" not in env
     # Not exported to the process (the overlay every later child inherits), not logged.
-    assert hostenv.get("TOKEN") is None and "TOKEN" not in hostenv.overlay_snapshot()
+    assert hostenv.get("TOKEN") is None
     assert CANARY not in repr(hostenv.snapshot())
     assert CANARY not in caplog.text
 
@@ -171,7 +173,7 @@ def test_literal_or_credential_env_is_refused_before_anything_starts(tmp_path: P
     assert value not in str(info.value) and not marker.exists()
     with pytest.raises(SecretRefError):
         compile_environment({"fixtures": [{"name": "f", "command": ["true"], "env": {name: value}}]})
-    assert hostenv.exported(name) is None
+    assert hostenv.get(name) is None
 
 
 # --------------------------------------------------------------------------- the entry point's refusals and pins

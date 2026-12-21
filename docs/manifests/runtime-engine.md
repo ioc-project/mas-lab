@@ -21,12 +21,17 @@ spec:
     queue_depth: 64
     max_auto_steps: 256
   stream: false
+  isolation: process   # lab jobs run in child processes
   cache:
     read: true
     write: true
 ```
 
 Agent and MAS manifests cannot reference a runtime engine: they have no `runtime_refs`.
+
+The same `spec` body can be written inline as `runtime:` in `config.yaml`, with no file: `runtime: {isolation: process}`.
+It is merged after the `runtime_refs` files (it wins over them) and before `--runtime-ref` (which wins over it).
+`--override workspace:runtime.isolation=process` changes one value for one run.
 The schema is [`runtime-engine.schema.yaml`](../schemas/runtime/fragments/runtime-engine.schema.yaml), the `spec` of an `apiVersion: infra/v1`, `kind: RuntimeEngine` document.
 The loader rejects unknown keys.
 
@@ -56,6 +61,7 @@ For offline CI, replay responses recorded against a live provider with [llm_cach
 | `cache.enabled` | none | `false` turns cache read and write off, even when a flag asks for them |
 | `cache.read` / `cache.write` | `false` / `false` | Turn the `llm_cache` infra step on for this deployment |
 | `stream` | `false` | Stream LLM responses |
+| `isolation` | `thread` | How the lab controller runs a job: `thread` (in a thread of the daemon) or `process` (in a child process of its own). A job with its own working directory always runs in a process. `mas-lab benchmark run --isolation` changes it for one run. Any other value is refused. Without a RuntimeEngine a lab runs in a thread |
 | `parallel` | none | Overrides the design pattern's `parallel_tool_calls` for agents on this deployment. `false` runs every call of a reply one at a time, in order, then asks the model once. |
 
 These flags do not cache anything themselves. When `cache.read` or `cache.write` is on and the infra has no `llm_cache` step, `mas-ctl` inserts one. It stores responses in `$XDG_CACHE_HOME/mas/llm_cache.json` (default `~/.cache/mas/llm_cache.json`; `cache_dir` in the user `config.yaml` moves it).

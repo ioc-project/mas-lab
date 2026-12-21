@@ -1,8 +1,8 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
 # Infra manifest — where a span set reads back from ClickHouse.
-# Shortcut: set $CLICKHOUSE_HOST (and optional $CLICKHOUSE_PORT / _USER /
-# _DATABASE) instead of passing this file. Password is `{secret: clickhouse}`.
+# Or declare a `clickhouse` row in a `kind: Datastore` infra instead of passing this file.
+# Password is `{secret: clickhouse}`.
 apiVersion: mas/v1
 kind: Infra
 metadata:

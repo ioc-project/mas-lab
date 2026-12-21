@@ -4,8 +4,8 @@
 
 from __future__ import annotations
 
-import asyncio
 import os
+from unittest import mock
 
 from mas.library.standard.lib import tls
 from mas.library.standard.plugins.sandbox.workdir import WorkdirSandbox
@@ -15,23 +15,32 @@ from mas.runtime import hostenv
 def test_ca_bundle_comes_from_the_host_environment(tmp_path) -> None:
     bundle = tmp_path / "ca.pem"
     bundle.write_text("pem", encoding="utf-8")
-    with hostenv.overlay({"SSL_CERT_FILE": str(bundle)}):
+    with mock.patch.dict(os.environ, {"SSL_CERT_FILE": str(bundle)}):
         assert tls._default_ca_bundle() == str(bundle)
 
 
-def test_workdir_sandbox_exports_its_root_only_through_the_overlay(tmp_path) -> None:
-    sandbox = WorkdirSandbox(tmp_path / "root")
+def test_two_concurrent_sandbox_calls_never_see_each_others_root(tmp_path) -> None:
+    import threading
+    import time
+
+    seen: dict[str, str] = {}
+
+    def call(name: str) -> None:
+        sandbox = WorkdirSandbox(tmp_path / name)
+
+        def probe() -> str:
+            time.sleep(0.05)  # the other thread is trying to enter meanwhile
+            return os.getcwd()
+
+        seen[name] = sandbox.run(probe)
+
+    threads = [threading.Thread(target=call, args=(n,)) for n in ("a", "b")]
     before = os.getcwd()
-
-    def probe() -> tuple[str, str | None]:
-        return os.getcwd(), hostenv.get("MAS_EXECUTE_ROOT")
-
-    async def aprobe() -> tuple[str, str | None]:
-        return probe()
-
-    expected = (os.path.realpath(sandbox.root), str(sandbox.root))
-    for got in (sandbox.run(probe), asyncio.run(sandbox.arun(aprobe))):
-        assert (os.path.realpath(got[0]), got[1]) == expected
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert {n: os.path.realpath(p) for n, p in seen.items()} == {n: os.path.realpath(tmp_path / n) for n in ("a", "b")}
     assert os.getcwd() == before
     assert hostenv.get("MAS_EXECUTE_ROOT") is None
     assert "MAS_EXECUTE_ROOT" not in os.environ

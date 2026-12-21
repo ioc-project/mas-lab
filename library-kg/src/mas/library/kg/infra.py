@@ -21,11 +21,12 @@ Manifest shape (``kind: Infra``)::
           username: neo4j
           password: {secret: neo4j}             # SecretRef — never a value
 
-Resolution precedence for connection fields: explicit call arg → manifest →
-host (``NEO4J_URI`` / ``NEO4J_USER`` / ``NEO4J_DB_AGENT``). ``$NEO4J_URI`` is a
-shortcut for shipping ``infra/local-neo4j.yaml`` — you do not need a manifest
-file when the host is set. The password is a SecretRef; the value lives in the
-secret store (``mas-ctl secrets set neo4j``).
+Resolution precedence for connection fields: explicit call arg → this manifest →
+the ``neo4j`` row of the bound ``kind: Datastore`` infra → the user connections →
+the ``NEO4J_URI`` / ``NEO4J_USER`` / ``NEO4J_DB_AGENT`` settings (the shell, read once by the
+command line) → the built-in default. This module reads no environment variable itself. The
+password is a SecretRef; the value lives in the secret store (``mas-ctl secrets
+set neo4j``).
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from mas.runtime import hostenv
+from mas.runtime import settings
 from mas.runtime.secrets import current_resolver, load_checked_document
 from mas.runtime.secrets.ref import parse_secret_ref_optional
 
@@ -45,19 +46,19 @@ NEO4J_KIND = "Neo4j"
 class Neo4jTarget:
     """A resolved Neo4j serialization target."""
 
-    uri: str = "bolt://localhost:7687"
-    database: str = "neo4j"
-    username: str = "neo4j"
+    uri: str = ""
+    database: str = ""
+    username: str = ""
     password: object = None
 
     def resolved_uri(self, override: Optional[str] = None) -> str:
-        return override or self.uri or hostenv.get("NEO4J_URI", "bolt://localhost:7687")
+        return override or self.uri or settings.get("NEO4J_URI") or "bolt://localhost:7687"
 
     def resolved_username(self, override: Optional[str] = None) -> str:
-        return override or self.username or hostenv.get("NEO4J_USER", "neo4j")
+        return override or self.username or settings.get("NEO4J_USER") or "neo4j"
 
     def resolved_database(self, override: Optional[str] = None) -> str:
-        return override or self.database or hostenv.get("NEO4J_DB_AGENT", "neo4j")
+        return override or self.database or settings.get("NEO4J_DB_AGENT") or "neo4j"
 
     def password_value(self) -> str:
         """The declared password (a SecretRef, required unless optional), or ``""``."""
@@ -89,29 +90,15 @@ def resolve_neo4j(
 ) -> Neo4jTarget:
     """Resolve Neo4j the same way a live push would.
 
-    ``$NEO4J_URI`` is a shortcut for ``infra/local-neo4j.yaml``. Precedence:
-    *uri* → *infra* → env.
+    Precedence: *uri*, *infra* manifest, bound ``neo4j`` Datastore row, user connections, default.
     """
     _check_uri(uri)
-    if infra is not None:
-        target = neo4j_target(infra)
-        return Neo4jTarget(
-            uri=target.resolved_uri(uri),
-            database=target.resolved_database(),
-            username=target.resolved_username(),
-            password=target.password,
-        )
-    resolved = (uri or hostenv.get("NEO4J_URI", "")).strip()
-    if not resolved:
-        raise ValueError(
-            "no Neo4j URI — pass infra=, uri=, or set $NEO4J_URI "
-            "(env is a shortcut for local-neo4j.yaml)"
-        )
+    conn = resolve_neo4j_conn(infra=infra, uri=uri)
     return Neo4jTarget(
-        uri=resolved,
-        database=hostenv.get("NEO4J_DB_AGENT", "neo4j"),
-        username=hostenv.get("NEO4J_USER", "neo4j"),
-        password=None,
+        uri=conn["uri"],
+        database=conn["database"],
+        username=conn["username"],
+        password=conn["password"],
     )
 
 
@@ -137,9 +124,9 @@ def neo4j_target(
         )
     t = candidates[0]
     return Neo4jTarget(
-        uri=str(t.get("uri") or "bolt://localhost:7687"),
-        database=str(t.get("database") or "neo4j"),
-        username=str(t.get("username") or "neo4j"),
+        uri=str(t.get("uri") or ""),
+        database=str(t.get("database") or ""),
+        username=str(t.get("username") or ""),
         password=t.get("password") or None,
     )
 
@@ -152,30 +139,30 @@ def resolve_neo4j_conn(
     password: object = None,
     database: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Merge explicit connection overrides with an ``--infra`` manifest, field by field.
+    """Resolve one connection, field by field: explicit value → *infra* manifest → bound ``neo4j``
+    Datastore row → user connections → built-in default.
 
-    Shared by ``lab_cli.py``'s ``neo4j-push``/``neo4j-dump`` commands and
-    ``bench.py``'s ``Neo4jPushStep``/``Neo4jDumpStep`` — both accept the same
-    four explicit overrides plus an optional infra-manifest fallback, and
-    previously duplicated this exact merge. Each field: the explicit value
-    if given, else the infra manifest's value (when *infra* is given), else
-    ``None`` (the caller's own default, e.g. ``run_neo4j_push``'s, applies).
-    ``password`` is a SecretRef object, never a literal.
+    Shared by ``lab_cli.py``'s ``neo4j-push``/``neo4j-dump`` commands and ``bench.py``'s
+    ``Neo4jPushStep``/``Neo4jDumpStep``. ``password`` is a SecretRef object, never a literal; the
+    returned one is the explicit one, else the manifest's, else the bound row's or the connections'
+    (``None`` when none is declared).
     """
+    from mas.lab.connections import declared_password
+    from mas.lab.connections import resolve_neo4j_conn as _lab_conn
+
     _check_uri(uri)
-    conn: Dict[str, Any] = {
-        "uri": uri,
-        "username": username,
-        "password": password,
-        "database": database,
+    target = neo4j_target(infra) if infra else Neo4jTarget()
+    lab = _lab_conn(
+        uri=uri or target.uri or None,
+        user=username or target.username or None,
+        database=database or target.database or None,
+    )
+    return {
+        "uri": lab["uri"],
+        "username": lab["user"],
+        "password": password or target.password or declared_password("neo4j") or None,
+        "database": lab["database"],
     }
-    if infra:
-        target = neo4j_target(infra)
-        conn["uri"] = conn["uri"] or target.uri
-        conn["username"] = conn["username"] or target.username
-        conn["password"] = conn["password"] or target.password
-        conn["database"] = conn["database"] or target.database
-    return conn
 
 
 __all__ = [

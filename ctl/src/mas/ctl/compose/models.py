@@ -99,6 +99,8 @@ class ResolvedInfra:
     agent_memory_own: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # The policies of the ``Authorization`` infra rows, by id: a provider and its params.
     authorizations: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # The ``Datastore`` rows (store name -> row; a password is a SecretRef).
+    stores: dict[str, dict[str, Any]] = field(default_factory=dict)
     # Flavour bind.llm / bind.tools default steps, and each agent's own when
     # bind.agents.<id>.llm / .tools names a stack (else the default).
     llm_stack: list[dict[str, Any]] = field(default_factory=list)

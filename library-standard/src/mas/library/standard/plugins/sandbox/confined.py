@@ -21,12 +21,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
-from mas.runtime import hostenv
 from mas.runtime.aio import new_thread
 
 T = TypeVar("T")
 
-_ROOT_KEY = "MAS_EXECUTE_ROOT"
 _IN_CHILD = False  # True in a confined child: a nested call is already confined and runs straight
 
 
@@ -207,7 +205,7 @@ def _backend() -> tuple[str, Callable[[Path], None]] | None:
 
 class ConfinedSandbox:
     """The body runs in a child process that cannot write outside ``root`` (the kernel refuses), with ``root`` as
-    its working directory, ``MAS_EXECUTE_ROOT`` and ``TMPDIR`` (``root/.tmp``) set.
+    its working directory and its temp directory ``root/.tmp``.
 
     ``confines_writes`` is True on an instance that has a backend; without one the constructor raises
     ``SandboxUnavailable``, so an unconfined run never happens under this name. Optional ``timeout_s`` kills a body
@@ -311,8 +309,7 @@ class ConfinedSandbox:
                     resource.setrlimit(resource.RLIMIT_AS, (self._memory, self._memory))
                 self._apply(self._real_root)  # a failure here means the body does not run
                 _IN_CHILD = True
-                with hostenv.overlay({_ROOT_KEY: str(self.root), "TMPDIR": tmp}):
-                    value = _run_async_in_thread(fn) if is_async else fn()
+                value = _run_async_in_thread(fn) if is_async else fn()
                 payload = _encode_ok(value)
             except BaseException as exc:  # noqa: BLE001  (every outcome goes back to the caller)
                 payload = _encode_err(exc)

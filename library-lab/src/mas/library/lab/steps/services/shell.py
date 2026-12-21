@@ -9,9 +9,8 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from mas.ctl.service.env import compile_env
+from mas.ctl.service.env import compile_env, exported_env
 from mas.lab.benchmark.pipeline import ConfigParam, PipelineStep, StepOutput
-from mas.runtime import hostenv
 from mas.runtime.secrets.process import child_env
 from mas.runtime.secrets.resolver import reveal_mapping
 
@@ -57,10 +56,10 @@ class ShellStep(PipelineStep):
             workdir = Path(getattr(ctx, "experiment_dir", None) or getattr(ctx, "lab_dir", None) or ".")
         declared = compile_env(self.config.get("env"), where=f"shell step {self.name!r}")
         extra: dict[str, str] = {}
+        exported = exported_env()
         for name in self.config.get("passthrough") or []:
-            value = hostenv.exported(str(name))
-            if value is not None:
-                extra[str(name)] = value
+            if str(name) in exported:
+                extra[str(name)] = exported[str(name)]
         extra.update(reveal_mapping(declared))
         proc = await asyncio.create_subprocess_exec(
             "/bin/sh",

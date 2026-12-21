@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
@@ -788,14 +789,21 @@ def _server(rows: list[dict] | None = None):
 
 
 def _clickhouse(rows: list[dict]):
-    """A ClickHouse on a loopback port, and the host values that point the lab at it."""
-    from mas.runtime import hostenv
+    """A ClickHouse on a loopback port, and a bound ``Datastore`` row that points the lab at it."""
 
     @contextlib.contextmanager
     def around(sandbox: "_Sandbox"):
         with _server(rows) as server:
             port = server.url.rsplit(":", 1)[1]
-            with hostenv.overlay({"CLICKHOUSE_HOST": "127.0.0.1", "CLICKHOUSE_PORT": port}):
+            row = sandbox.out / "clickhouse-store.yaml"
+            row.write_text(
+                "apiVersion: infra/v1\nkind: Datastore\nmetadata: {name: kit-stores}\n"
+                f"spec:\n  stores:\n    clickhouse: {{host: 127.0.0.1, port: {int(port)}}}\n",
+                encoding="utf-8",
+            )
+            from mas.ctl.workspace.config import bind_infra_refs
+
+            with bind_infra_refs([str(row)]):
                 yield
 
     return around
@@ -961,13 +969,11 @@ def _finished_batch(sandbox: "_Sandbox"):
 @contextlib.contextmanager
 def _offline_judge(sandbox: "_Sandbox"):
     """The judge of the metrics is the offline one the lab ships for tests: it reaches no model."""
-    from unittest import mock
-
-    from mas.runtime import hostenv
+    from mas.runtime import settings
 
     # the judge library reads its price list from the web when it is imported, unless it is told to use its own
     with (
-        hostenv.overlay({"MAS_MCE_OFFLINE": "1"}),
+        settings.using({"MAS_MCE_OFFLINE": "1"}),
         mock.patch.dict(os.environ, {"LITELLM_LOCAL_MODEL_COST_MAP": "True"}),
     ):
         yield

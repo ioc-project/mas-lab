@@ -111,3 +111,25 @@ def _restore_model_catalog_aliases() -> Any:
     catalog._alias_index.update(saved)
     catalog.models.clear()
     catalog.models.update(models)
+
+
+@pytest.fixture
+def monkeypatch(monkeypatch):
+    """``setenv`` / ``delenv`` of a run key also reach the run settings, as the CLI read would."""
+    import os
+
+    from mas.runtime import settings
+
+    monkeypatch.setattr(settings, "_DEFAULT", settings._DEFAULT)  # put back at teardown
+    set_env, del_env = monkeypatch.setenv, monkeypatch.delenv
+
+    def setenv(name, value, prepend=None):
+        set_env(name, value, prepend)
+        settings.install_default(settings.from_host(os.environ))
+
+    def delenv(name, raising=True):
+        del_env(name, raising)
+        settings.install_default(settings.from_host(os.environ))
+
+    monkeypatch.setenv, monkeypatch.delenv = setenv, delenv
+    return monkeypatch

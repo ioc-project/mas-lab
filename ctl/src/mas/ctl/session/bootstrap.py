@@ -37,7 +37,7 @@ from mas.library.standard.plugins.checkpoint import (
 from mas.library.standard.plugins.checkpoint import (
     JsonCheckpointStore as LibraryJsonCheckpointStore,
 )
-from mas.runtime import hostenv
+from mas.runtime import settings
 from mas.runtime.agent_defaults import default_pattern_plugin_id
 from mas.runtime.contracts.context_host import new_context_host
 from mas.runtime.driver.instance import RuntimeInstance
@@ -703,12 +703,12 @@ def resolve_skill_plugin_config(
 ) -> _SkillPluginConfig:
     """Resolve skill plugin implementation from overlay/manifest/env settings.
 
-    Priority: spec.context_sources (plugin list, same shape as observability)
-    > legacy manifest tool/context declarations > env var > default.
+    Priority: the ``MAS_SKILL_IMPL`` setting (command-line override) > spec.context_sources (plugin list, same
+    shape as observability) > legacy manifest tool/context declarations > default.
     """
-    env_impl = str(hostenv.get("MAS_SKILL_IMPL") or "").strip().lower() or "native"
+    env_impl = settings.get("MAS_SKILL_IMPL").strip().lower()
     supported_impls = _supported_skill_impls()
-    impl = env_impl if env_impl in supported_impls else "native"
+    impl = "native"
     rel_base: str | None = None
     auto_inject_scripts = False
     pin_activated = True
@@ -758,6 +758,12 @@ def resolve_skill_plugin_config(
         candidate_base = _entry_skill_base_dir(entry)
         if candidate_base:
             rel_base = candidate_base
+
+    if env_impl:
+        if env_impl in supported_impls:
+            impl = env_impl
+        else:
+            logger.warning("Unknown MAS_SKILL_IMPL %r; expected one of %s", env_impl, sorted(supported_impls))
 
     resolved_base = default_base_dir
     if rel_base:

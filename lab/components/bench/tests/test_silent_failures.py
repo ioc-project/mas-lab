@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -41,26 +42,55 @@ def test_missing_scenario_config_is_an_error(tmp_path: Path):
         preload_scenario_configs(loaded)
 
 
-def test_service_env_conflict_between_benchmarks_is_an_error(tmp_path: Path, monkeypatch):
-    from mas.lab.benchmark.service_manager import ServiceDef, ServiceManager
-    from mas.runtime import hostenv
+def test_two_jobs_with_the_same_service_env_key_each_see_their_own_value(tmp_path: Path):
+    import json
+    import threading
+    import time
 
-    hostenv.clear_overlay(["TEST_SVC_ENDPOINT"])
-    first = ServiceManager(tmp_path / "none.yaml")
-    second = ServiceManager(tmp_path / "none.yaml")
-    a = ServiceDef(name="a", env={"TEST_SVC_ENDPOINT": "http://a"})
-    b = ServiceDef(name="b", env={"TEST_SVC_ENDPOINT": "http://b"})
-    same = ServiceDef(name="c", env={"TEST_SVC_ENDPOINT": "http://a"})
+    from mas.ctl.service.env import exported_env, job_exports
+    from mas.lab.benchmark.service_manager import ServiceManager
 
-    first._apply_env(a)
-    second._apply_env(same)
-    with pytest.raises(RuntimeError, match="conflicts") as info:
-        second._apply_env(b)
-    assert "http://a" not in str(info.value) and "http://b" not in str(info.value)
-    first._restore_env(a)
-    assert hostenv.get("TEST_SVC_ENDPOINT") == "http://a"
-    second._restore_env(same)
-    assert hostenv.get("TEST_SVC_ENDPOINT") is None
+    def bundle(name: str) -> Path:
+        out = tmp_path / name
+        out.mkdir()
+        code = (
+            f"import json,os,time; json.dump(os.environ.get('SVC_KEY'), open({str(out / 'seen.json')!r}, 'w'));"
+            " time.sleep(30)"
+        )
+        path = out / "services.yaml"
+        path.write_text(
+            "spec:\n  services:\n    svc:\n      backend: process\n"
+            f"      command: [{sys.executable!r}, -c, {code!r}]\n      env: {{SVC_KEY: {name}}}\n",
+            encoding="utf-8",
+        )
+        return path
+
+    barrier = threading.Barrier(2)
+    exported: dict[str, str | None] = {}
+    seen: dict[str, str | None] = {}
+
+    def job(name: str) -> None:
+        mgr = ServiceManager(bundle(name), {"output_dir": str(tmp_path / name)})
+        with job_exports():
+            assert mgr.start("svc")
+            barrier.wait()  # both services are up at the same time
+            try:
+                exported[name] = exported_env().get("SVC_KEY")
+                out = tmp_path / name / "seen.json"
+                for _ in range(300):
+                    if out.exists() and out.read_text():
+                        break
+                    time.sleep(0.02)
+                seen[name] = json.loads(out.read_text())
+            finally:
+                mgr.stop("svc")
+
+    threads = [threading.Thread(target=job, args=(n,)) for n in ("one", "two")]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert exported == {"one": "one", "two": "two"}
+    assert seen == {"one": "one", "two": "two"}
+    assert exported_env().get("SVC_KEY") is None
 
 
 def test_service_env_unknown_placeholder_is_an_error(tmp_path: Path):

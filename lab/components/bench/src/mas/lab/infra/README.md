@@ -10,7 +10,6 @@ for benchmark pipelines and telemetry codecs.
 | Module | Purpose |
 |--------|---------|
 | `mas.lab.infra.datastore` | `DatastoreSpec`, `ArtifactBinding` — typed connection specs for ClickHouse, Neo4j, filesystem backends |
-| `mas.lab.infra.stores` | `resolve_datastore()` — resolve named stores from workspace infra YAML via `mas.ctl.infra.resolve` |
 
 Runtime execution uses `infra/v1` manifests and ctl resolution. Bench codecs
 (`benchmark/codecs/`) and serialize/deserialize pipeline steps need a stable,

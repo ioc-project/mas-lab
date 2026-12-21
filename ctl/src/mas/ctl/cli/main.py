@@ -13,7 +13,7 @@ from typing import Any
 import click
 from click.formatting import HelpFormatter, measure_table
 from mas.ctl.cli.errors import SecretErrorGroup
-from mas.ctl.env import load_dotenv
+from mas.ctl.env import install_run_settings, load_dotenv
 from mas.ctl.logging_setup import setup_logging
 from mas.ctl.run_progress import set_run_progress
 from mas.ctl.secrets import install_process_resolver
@@ -188,11 +188,9 @@ def app(
     ctx.obj["verbose"] = verbose
     ctx.obj["secrets_dir"] = secrets_dir
     ctx.obj["secret_store"] = secret_store
-    from mas.ctl.session.llm_scheduler_env import install_env_overrides
-
     # The host first (hostenv, then the scrub), then the .env file on top of it: its MAS_LLM_*
-    # values reach the overrides instead of being replaced by a later read of the bare host.
-    install_env_overrides()
+    # values join the run settings, the shell's winning.
+    install_run_settings()
     load_dotenv(explicit=Path(env_file) if env_file else None)
     install_process_resolver(directory=secrets_dir, store=secret_store)
     setup_logging(verbosity=verbose)

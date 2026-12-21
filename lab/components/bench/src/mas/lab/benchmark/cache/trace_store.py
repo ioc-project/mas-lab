@@ -473,6 +473,8 @@ def write_run_result(
     error: str,
     attempts: int = 1,
     output: str = "",
+    failure_class: str = "",
+    stopped: str = "",
 ) -> None:
     """Write execution results into the cache entry a live run builds.
 
@@ -494,6 +496,12 @@ def write_run_result(
         "output": output,
         "executed_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     }
+    if status == "error":
+        # Why it failed: the runtime's failure class, and why the retrier did not run it again.
+        if failure_class:
+            result["failure_class"] = failure_class
+        if stopped:
+            result["not_retried"] = stopped
     result_path.write_text(json.dumps(result, indent=2))
 
 

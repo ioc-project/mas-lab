@@ -93,11 +93,12 @@ captured copy is `library-telemetry/examples/qa-agent/otel_sdk_spans_live.jsonl`
 ### 2b — Send to an OTel collector
 
 A collector is a server that receives spans over OTLP, the OpenTelemetry wire
-protocol. Start one locally. With the env var set, you need no infra manifest.
+protocol. Start one locally. Declare it once in your workspace infra as an `otel` row of a
+`kind: Datastore` file (`stores: {otel: {endpoint: http://localhost:4318}}`, see
+[Datastores](../../manifests/infra.md#datastores)); you need no infra manifest per command.
 
 ```bash
 docker compose -f library-telemetry/docker/compose.yaml up -d
-export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
 
 mas-ctl chat docs/tutorials/01-building-an-agent/agent.yaml \
   --control library-telemetry/overlays/observability-otel-collector.yaml \
@@ -168,16 +169,14 @@ mas-ctl chat docs/tutorials/01-building-an-agent/agent.yaml \
 
 Conversion is identical everywhere. Only the destination changes.
 
-| Sink | You pass | Env shortcut |
+| Sink | You pass | Or declare once |
 | --- | --- | --- |
 | JSON file | a path (`-o`, `output_filename`) | none |
-| `OtelCollector` | `--infra library-telemetry/infra/local-otel.yaml` | `$OTEL_EXPORTER_OTLP_ENDPOINT` |
-| `ClickHouse` (read-back) | `--infra library-telemetry/infra/local-clickhouse.yaml` | `$CLICKHOUSE_HOST` |
+| `OtelCollector` | `--infra library-telemetry/infra/local-otel.yaml` | an `otel` row of a `Datastore` infra |
+| `ClickHouse` (read-back) | `--infra library-telemetry/infra/local-clickhouse.yaml` | a `clickhouse` row of a `Datastore` infra |
 
 ```bash
 docker compose -f library-telemetry/docker/compose.yaml up -d
-export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
-export CLICKHOUSE_HOST=localhost
 ```
 
 See `library-telemetry/docker/README.md` for the services this starts.

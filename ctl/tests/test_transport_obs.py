@@ -41,10 +41,8 @@ def test_explicit_env_opt_in_survives_a_default_config(monkeypatch) -> None:
     """Mutation: apply_sdk_span_env writes 'false' whenever sdk_spans is not set."""
     import os
 
-    from mas.ctl.session import transport_obs
     from mas.ctl.session.transport_obs import A2A_SDK_OTEL_FLAG, apply_sdk_span_env
 
-    transport_obs._we_set_a2a_flag = False
     monkeypatch.setenv(A2A_SDK_OTEL_FLAG, "true")
     apply_sdk_span_env(TransportObservabilityConfig.from_plugins(["native"], {}))
     assert os.environ[A2A_SDK_OTEL_FLAG] == "true"
@@ -57,7 +55,7 @@ def test_explicit_env_opt_in_survives_a_default_config(monkeypatch) -> None:
     apply_sdk_span_env(on)
     assert os.environ[A2A_SDK_OTEL_FLAG] == "true"
     apply_sdk_span_env(TransportObservabilityConfig.from_plugins(["native"], {}))
-    assert os.environ[A2A_SDK_OTEL_FLAG] == "false"
+    assert os.environ[A2A_SDK_OTEL_FLAG] == "true"  # never toggled back: the SDK reads it once, per process
     monkeypatch.delenv(A2A_SDK_OTEL_FLAG)
 
 
@@ -78,21 +76,3 @@ def test_sdk_imported_first_is_reported_when_spans_are_wanted(monkeypatch) -> No
     monkeypatch.delenv(A2A_SDK_OTEL_FLAG, raising=False)
     assert apply_sdk_span_env(TransportObservabilityConfig.from_plugins(["native"], {})) is False
     monkeypatch.delenv(A2A_SDK_OTEL_FLAG, raising=False)
-
-
-def test_no_events_clears_the_a2a_flag_this_process_set(monkeypatch) -> None:
-    """Mutation: _apply_transport(None) leaves OTEL_INSTRUMENTATION_A2A_SDK_ENABLED=true."""
-    import os
-
-    from library_ioa.plugins.a2a.otel_pin import A2A_SDK_OTEL_FLAG
-    from mas.ctl.session import transport_obs
-    from mas.ctl.session.observability import _apply_transport
-    from mas.ctl.session.transport_obs import apply_sdk_span_env
-
-    transport_obs._we_set_a2a_flag = False
-    monkeypatch.delenv(A2A_SDK_OTEL_FLAG, raising=False)
-    on = TransportObservabilityConfig.from_plugins(["native"], {"native": {"transport": {"a2a": {"sdk_spans": True}}}})
-    apply_sdk_span_env(on)
-    assert os.environ[A2A_SDK_OTEL_FLAG] == "true"
-    _apply_transport(None)
-    assert os.environ[A2A_SDK_OTEL_FLAG] == "false"

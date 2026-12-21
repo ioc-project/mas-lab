@@ -58,6 +58,7 @@ class EmitClientResponse(BaseModel):
     artifacts: tuple[dict[str, Any], ...] = ()
     task_state: Literal["working", "completed", "input_required"] | None = None
     stream_chunks: tuple[str, ...] = ()
+    failure_class: str = ""  # the class of the failure that ended the turn (``finish_reason`` ``error``), else ""
 
 
 class RaiseBoundaryError(BaseModel):

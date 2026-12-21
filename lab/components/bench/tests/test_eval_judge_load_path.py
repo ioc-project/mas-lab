@@ -58,12 +58,14 @@ async def test_per_run_under_experiment_post_fails_on_dry_run(tmp_path, caplog) 
 
 
 def test_load_experiment_env_override_sets_judge(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("MAS_CTL_MODEL", "bedrock/claude-haiku")
+    from mas.runtime import settings
+
     path = _write_experiment(
         tmp_path,
         "  post:\n    - type: eval_mce\n",
     )
-    loaded = load_experiment(path)
+    with settings.using({"MAS_CTL_MODEL": "bedrock/claude-haiku"}):
+        loaded = load_experiment(path)
     assert loaded is not None
     step = loaded.exp.levels["experiment"].pipeline[0]
     assert loaded.exp.model == "bedrock/claude-haiku"

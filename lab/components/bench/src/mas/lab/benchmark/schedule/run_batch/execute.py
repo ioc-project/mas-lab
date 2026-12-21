@@ -27,7 +27,7 @@ from mas.lab.benchmark.cache.trace_store import (
 )
 from mas.lab.benchmark.execution import build_execution_plan, plan_kwargs
 from mas.lab.benchmark.execution.completeness import result_file_is_complete, run_dir_is_complete
-from mas.lab.benchmark.execution.retry import run_with_retrier
+from mas.lab.benchmark.execution.retry import failure_class_of, run_with_retrier
 from mas.lab.benchmark.execution.roles import CallMeter, PlannedRun, resolve_executor, validated_plugin
 from mas.lab.benchmark.execution.wire import select_runs
 from mas.lab.benchmark.schedule.run_batch.load import LoadedExperiment
@@ -96,6 +96,7 @@ def _run_result_row(
     error: str,
     elapsed_ms: float,
     attempts: int,
+    failure_class: str = "",
     trace_path: str = "",
     session_id: str = "",
     checkpoint_id: str = "",
@@ -123,6 +124,7 @@ def _run_result_row(
         "trace_path": trace_path,
         "elapsed_ms": round(float(elapsed_ms), 1),
         "error": error or "",
+        "failure_class": failure_class,
         "attempts": attempts,
     }
 
@@ -646,6 +648,8 @@ async def _execute_batch(
         error: Optional[str] = None
         output = ""
         status = "ok"
+        _failure_class = ""  # what the runtime called the failure (``fatal``: governance ended the run)
+        _not_retried = ""  # why the retrier let the run stay in error
 
         run_id = f"{scenario_id}__item{item_id}__r{run_idx + 1}"
 
@@ -1172,6 +1176,7 @@ async def _execute_batch(
                             "usage": result.metadata.get("usage", {}),
                             "agent_id": result.metadata.get("agent_id", ""),
                             "session_id": result.metadata.get("session_id", ""),
+                            "failure_class": result.metadata.get("failure_class", ""),
                         }
                     finally:
                         if _scope is not None and pop_demo_ui_scope is not None:
@@ -1229,8 +1234,10 @@ async def _execute_batch(
                 )
                 result_dict, status, error = _outcome.result, _outcome.status, _outcome.error
                 output, _attempts_used = _outcome.output, _outcome.attempts
+                _failure_class, _not_retried = _outcome.failure_class, _outcome.stopped
             except Exception as exc:
                 error = str(exc)
+                _failure_class = failure_class_of(exc)
                 status = "error"
                 output = ""
                 result_dict = {}
@@ -1264,7 +1271,14 @@ async def _execute_batch(
         elapsed_ms = (_time.monotonic() - t0) * 1000
         _term = "ok" if status == "ok" else "failed"
         write_run_result(
-            _global_run_dir, status, elapsed_ms, error or "", attempts=_attempts_used, output=str(output or "")
+            _global_run_dir,
+            status,
+            elapsed_ms,
+            error or "",
+            attempts=_attempts_used,
+            output=str(output or ""),
+            failure_class=_failure_class,
+            stopped=_not_retried,
         )
         if status == "ok":
             _built_here.add(_run_hash)
@@ -1291,6 +1305,7 @@ async def _execute_batch(
                     error=error or "",
                     elapsed_ms=elapsed_ms,
                     attempts=_attempts_used,
+                    failure_class=_failure_class,
                     trace_path=trace_path,
                     session_id=result_dict.get("session_id", ""),
                     checkpoint_id=checkpoint_id,

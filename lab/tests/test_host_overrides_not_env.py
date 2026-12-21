@@ -8,24 +8,13 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 from mas.ctl.workspace.config import bind_infra_refs, bound_infra_refs
 from mas.lab.benchmark.engine import BenchmarkRunOptions
 from mas.lab.benchmark.host_overrides import apply, capture
 from mas.lab.benchmark.schedule.run_batch.execute import _infra_refs_for_scenario
 from mas.lab.benchmark.schedule.run_batch.prepare import extra_overlays_for_scenario
-from mas.lab.controller.workers import _run_spec_with_demo_ui
-from mas.library.standard.lib import llm_scheduler
-from mas.library.standard.lib.llm import cache as llm_cache
-
-
-@pytest.fixture(autouse=True)
-def _clean():
-    llm_scheduler.install_overrides(None)
-    before = llm_cache.snapshot_paths()
-    yield
-    llm_scheduler.install_overrides(None)
-    llm_cache._PATHS.update(before)
+from mas.lab.controller.jobs import run_spec_with_demo_ui as _run_spec_with_demo_ui
+from mas.runtime import settings
 
 
 def test_worker_spec_sets_no_environment_variable() -> None:
@@ -81,103 +70,65 @@ def test_scenario_mappings_are_explicit() -> None:
 
 
 def test_capture_and_apply_round_trip_for_a_spawned_worker() -> None:
-    llm_scheduler.install_overrides({"max_in_flight": 3})
-    with bind_infra_refs(["r1"]), llm_cache.bind_paths(cli="/cli.json", default="/d.json"):
+    with settings.using({"MAS_LLM_RPM": "30"}), bind_infra_refs(["r1"]):
         host = capture()
 
-    assert host.pop("overlay") == {}
-    assert host == {
-        "scheduler": {"max_in_flight": 3},
-        "workspace_infra_refs": ["r1"],
-        "llm_cache": {"cli": "/cli.json", "default": "/d.json"},
-    }
-    llm_scheduler.install_overrides(None)
+    assert host == {"settings": {"MAS_LLM_RPM": "30"}, "workspace_infra_refs": ["r1"], "llm_cache_path": None}
     assert bound_infra_refs() is None
     with apply(host):
-        assert llm_scheduler.current_overrides() == {"max_in_flight": 3}
+        assert settings.get("MAS_LLM_RPM") == "30"
         assert bound_infra_refs() == ["r1"]
-        assert llm_cache.snapshot_paths()["cli"] == "/cli.json"
-    assert llm_scheduler.current_overrides() == {}
+    assert settings.get("MAS_LLM_RPM") == ""
     assert bound_infra_refs() is None
-    assert llm_cache.snapshot_paths()["cli"] is None
     with apply(None):
         assert bound_infra_refs() is None
 
 
-def test_service_children_start_from_the_host_environment() -> None:
-    from mas.ctl.service.env import build_env
-    from mas.lab.benchmark import service_manager as sm
-    from mas.runtime import hostenv
-
-    hostenv.install({"PATH": "/bin", "KEEP": "1"})
-    try:
-        with hostenv.overlay({"EXPORTED": "x"}):
-            # Allowlist (PATH) plus declared extras. KEEP and overlay keys stay out.
-            mgr = sm.ServiceManager(Path("/nonexistent/services.yaml"))
-            svc = sm.ServiceDef(name="s", env={"A": "b"})
-            assert build_env(mgr._spec(svc), mgr.base_env) == {"PATH": "/bin", "A": "b"}
-    finally:
-        hostenv.install(os.environ)
-
-
 def test_run_scoped_bindings_do_not_leak_between_concurrent_runs() -> None:
-    """Two runs in one process (the controller daemon) each see their own bindings."""
+    """Two runs in one process (the controller daemon) each see their own settings and bindings."""
     import threading
-
-    from mas.library.standard.lib import llm_scheduler
-    from mas.library.standard.lib.llm import cache as llm_cache
 
     seen: dict[str, tuple] = {}
     both_bound = threading.Barrier(2)
 
     def run(name: str) -> None:
-        with bind_infra_refs([name]), llm_cache.bind_paths(default=f"/{name}.json"):
-            with llm_scheduler.default_user(name):
-                both_bound.wait(timeout=5)
-                seen[name] = (
-                    bound_infra_refs(),
-                    llm_cache.snapshot_paths()["default"],
-                    llm_scheduler.current_overrides().get("user"),
-                )
-                both_bound.wait(timeout=5)
+        with bind_infra_refs([name]), settings.using({"MAS_CTL_MODEL": name}):
+            both_bound.wait(timeout=5)
+            seen[name] = (bound_infra_refs(), settings.get("MAS_CTL_MODEL"))
+            both_bound.wait(timeout=5)
 
     threads = [threading.Thread(target=run, args=(n,)) for n in ("a", "b")]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
-    assert seen == {"a": (["a"], "/a.json", "a"), "b": (["b"], "/b.json", "b")}
+    assert seen == {"a": (["a"], "a"), "b": (["b"], "b")}
     assert bound_infra_refs() is None
-    assert llm_cache.snapshot_paths()["default"] is None
-    assert "user" not in llm_scheduler.current_overrides()
+    assert settings.get("MAS_CTL_MODEL") == ""
 
 
-def test_the_default_scheduler_user_does_not_stick_to_the_process() -> None:
-    from mas.library.standard.lib import llm_scheduler
-
-    with llm_scheduler.default_user("first-experiment"):
-        assert llm_scheduler.current_overrides()["user"] == "first-experiment"
-        assert "user" not in llm_scheduler.explicit_overrides()
-    assert llm_scheduler.current_overrides().get("user") is None
-
-
-def test_a_job_carries_exports_not_the_whole_environment() -> None:
-    from mas.runtime import hostenv
-
-    with hostenv.overlay({"EXPORTED_ENDPOINT": "http://x"}):
+def test_a_job_carries_its_settings_not_the_whole_environment() -> None:
+    with settings.using({"MAS_LLM_RPM": "30"}):
         host = capture()
-    assert host["overlay"] == {"EXPORTED_ENDPOINT": "http://x"}
-    assert "env" not in host
+    assert host["settings"] == {"MAS_LLM_RPM": "30"}
     assert "PATH" not in str(host)
 
 
 def test_a_run_without_the_cli_environment_gives_fixtures_the_process_allowlist() -> None:
     from mas.lab.benchmark.schedule.run_batch.prepare import fixture_base_env
-    from mas.runtime import hostenv
 
-    with hostenv.overlay({"EXPORTED": "x"}):
-        env = fixture_base_env(None)
-        assert "EXPORTED" not in env
-        assert "PATH" in env
+    assert "PATH" in fixture_base_env(None)
     assert fixture_base_env({"ONLY": "1"}) == {"ONLY": "1"}
     assert fixture_base_env({}) == {}
+
+
+def test_the_bound_llm_cache_default_path_reaches_a_worker() -> None:
+    from mas.library.standard.lib.llm.cache import bind_default_path, bound_default_path
+
+    with bind_default_path("/bound/cache.json"):
+        carried = capture()
+    assert carried["llm_cache_path"] == "/bound/cache.json"
+    assert bound_default_path() is None
+    with apply(carried):
+        assert bound_default_path() == "/bound/cache.json"
+    assert bound_default_path() is None

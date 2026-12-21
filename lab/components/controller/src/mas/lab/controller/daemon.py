@@ -29,7 +29,6 @@ _shutdown = threading.Event()
 _api: ControllerAPI | None = None
 _sessions = SessionRegistry()
 _code_fingerprint: str | None = None
-_env_fingerprint: dict[str, str] | None = None
 
 
 def _serve_http(*, host: str, port: int, settings=None) -> None:
@@ -51,7 +50,7 @@ def _handle_request(payload: dict) -> dict:
     params = payload.get("params") or {}
 
     dispatch = {
-        "ping": lambda _p: {"status": "ok", "code": _code_fingerprint, "env": _env_fingerprint},
+        "ping": lambda _p: {"status": "ok", "code": _code_fingerprint},
         "status": lambda _p: _api.status(),
         "shutdown": lambda _p: _shutdown.set() or {"status": "stopping"},
         "acquire_session": lambda p: _sessions.acquire(p["session_id"]) or {"ok": True},
@@ -107,11 +106,14 @@ def _serve_socket(path: Path) -> None:
             break
         with conn:
             data = b""
-            while b"\n" not in data:
-                chunk = conn.recv(65536)
-                if not chunk:
-                    break
-                data += chunk
+            try:
+                while b"\n" not in data:
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        break
+                    data += chunk
+            except OSError:
+                continue  # the client went away mid-request; serve the next one
             if not data:
                 continue
             line = data.split(b"\n", 1)[0]
@@ -124,15 +126,23 @@ def _serve_socket(path: Path) -> None:
                     pass
                 continue
             response = _handle_request(payload)
-            conn.sendall(json.dumps(response).encode("utf-8") + b"\n")
+            try:
+                conn.sendall(json.dumps(response).encode("utf-8") + b"\n")
+            except OSError:
+                # A client that disconnected (killed, interrupted) must not take
+                # the IPC thread, and with it every other client, down.
+                logger.debug("controller client disconnected before the reply", exc_info=True)
     server.close()
     path.unlink(missing_ok=True)
 
 
 def main(argv: list[str] | None = None) -> int:
+    from mas.runtime import settings as run_settings
     from mas.runtime.entrypoint import install_host_environment
 
-    install_host_environment()  # an entry point: snapshot into hostenv, process reduced to the allowlist
+    host = install_host_environment()  # an entry point: snapshot into hostenv, process reduced to the allowlist
+    # What a job from a client that sends no settings (the UI) gets: the shell the daemon was started from.
+    run_settings.install_default(run_settings.from_host(host))
     parser = argparse.ArgumentParser(description="MAS Lab controller daemon")
     parser.add_argument("--port", type=int, default=int(hostenv.get("MAS_CONTROLLER_PORT", DEFAULT_HTTP_PORT)))
     parser.add_argument("--host", default="127.0.0.1")
@@ -150,7 +160,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--secret-store", default=None, help="file (default) or env")
     args = parser.parse_args(argv)
     if args.workspace is not None:
-        hostenv.set_overlay({"MAS_WORKSPACE_ROOT": str(Path(args.workspace).expanduser().resolve())})
+        # ``--workspace`` is an entry-point option like the environment variable: the daemon's own host
+        # environment, installed once. It is not a per-job setting.
+        pinned = {"MAS_WORKSPACE_ROOT": str(Path(args.workspace).expanduser().resolve())}
+        hostenv.add(pinned)
     socket = args.socket or cfg.socket_path()
 
     from mas.lab.controller.settings import ControllerSettings, load_token_file
@@ -167,9 +180,8 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     ensure_mas_dirs()
 
-    global _api, _code_fingerprint, _env_fingerprint
+    global _api, _code_fingerprint
     _code_fingerprint = cfg.code_fingerprint()
-    _env_fingerprint = cfg.env_fingerprint()
     try:
         from mas.lab.workspace import WorkspaceConfig
 

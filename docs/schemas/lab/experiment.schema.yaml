@@ -959,7 +959,9 @@ $defs:
         description: >
           Retrier attributes, validated at config load. `native`: `max_attempts`
           (total tries, the first included; default 3; 1 disables retry) and
-          `backoff_s` (base delay, doubled each time; default 2.0).
+          `backoff_s` (base delay, doubled each time; default 2.0) and
+          `retry_fatal` (also retry a run that ended with the `fatal` failure
+          class; default false).
 
   experiment_admission:
     type: object

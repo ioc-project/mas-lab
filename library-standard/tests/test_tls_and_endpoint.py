@@ -14,8 +14,10 @@ from mas.library.standard.lib.comm.endpoint import AgentCommError, split_url
 
 def test_verification_off_by_env_or_proxy_setting(monkeypatch: pytest.MonkeyPatch) -> None:
     assert tls.resolve_ssl_verify({"verify_ssl": False}) is False
-    monkeypatch.setenv("MAS_LLM_VERIFY_SSL", "off")
-    assert tls.resolve_ssl_verify() is False
+    from mas.runtime import settings
+
+    with settings.using({"MAS_LLM_VERIFY_SSL": "off"}):
+        assert tls.resolve_ssl_verify() is False
 
 
 def test_a_configured_ca_bundle_wins_without_truststore(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

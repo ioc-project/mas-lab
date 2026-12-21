@@ -53,8 +53,8 @@ def dump_cmd(
     Use --by trace to match against the TraceId column directly (hex string,
     with or without the 0x prefix).
 
-    Connection parameters are resolved: CLI flags → $XDG_CONFIG_HOME/mas/connections.yaml
-    → CLICKHOUSE_* env vars → built-in defaults (localhost:8123). The password is the
+    Connection parameters are resolved: CLI flags → the bound infra's ``clickhouse`` Datastore row
+    → $XDG_CONFIG_HOME/mas/connections.yaml → built-in defaults (localhost:8123). The password is the
     ``password`` ref of the ``clickhouse`` connection (``{secret: NAME}``); none declared means empty.
 
     \b

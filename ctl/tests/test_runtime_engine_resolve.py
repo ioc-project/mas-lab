@@ -30,6 +30,13 @@ def test_normalize_runtime_engine_spec():
     }
 
 
+def test_runtime_engine_isolation_is_parsed_and_checked():
+    assert normalize_runtime_engine_spec({"isolation": "process"}) == {"isolation": "process"}
+    assert normalize_runtime_engine_spec({}) == {}
+    with pytest.raises(ValueError, match="isolation must be one of thread, process"):
+        normalize_runtime_engine_spec({"isolation": "fork"})
+
+
 def test_resolve_runtime_engine_via_runtime_refs(tmp_path: Path):
     (tmp_path / "runtime.yaml").write_text(
         """

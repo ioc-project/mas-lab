@@ -37,9 +37,9 @@ def test_a_library_declares_its_own_host_keys_for_lab_children(monkeypatch) -> N
     from mas.runtime import envkeys
 
     monkeypatch.setattr(envkeys, "_DECLARED_BY_LIBRARIES", set())
-    monkeypatch.setenv("MAS_LLM_RPM", "30")
-    assert "MAS_LLM_RPM" not in child_env(lab=True)
-    envkeys.declare_lab_keys(["MAS_LLM_RPM"])
-    assert envkeys.declared_lab_keys() == {"MAS_LLM_RPM"}
-    assert child_env(lab=True)["MAS_LLM_RPM"] == "30"
-    assert "MAS_LLM_RPM" not in child_env()
+    monkeypatch.setenv("MAS_EXAMPLE_PACING", "30")
+    assert "MAS_EXAMPLE_PACING" not in child_env(lab=True)
+    envkeys.declare_lab_keys(["MAS_EXAMPLE_PACING"])
+    assert envkeys.declared_lab_keys() == {"MAS_EXAMPLE_PACING"}
+    assert child_env(lab=True)["MAS_EXAMPLE_PACING"] == "30"
+    assert "MAS_EXAMPLE_PACING" not in child_env()

@@ -7,7 +7,6 @@ from __future__ import annotations
 import pytest
 from mas.library.standard.lib.llm.cache import (
     bind_route_cache_key,
-    install_cli_path,
     legacy_preview_cache_key,
     lookup_preview_cache,
     resolve_cache_path,
@@ -15,6 +14,7 @@ from mas.library.standard.lib.llm.cache import (
 from mas.library.standard.lib.llm.providers import wrap_llm_provider_cache
 from mas.library.standard.plugins.engine.live import LiveLlmEngine
 from mas.library.standard.plugins.infra.llm_cache import LlmCacheMiddleware
+from mas.runtime import settings
 from mas.runtime.layers.pipeline import llm_cache_key
 from mas.runtime.schema.egress import InvokeEngineIo
 
@@ -32,30 +32,30 @@ def _llm_cache_layer(provider):
 
 @pytest.fixture(autouse=True)
 def _clean_cache_paths():
-    from mas.library.standard.lib.llm import cache as llm_cache
+    from mas.runtime import settings
 
-    before = llm_cache.snapshot_paths()
     yield
-    llm_cache._PATHS.update(before)
+    settings.install_default(None)
 
 
-def test_resolve_cache_path_prefers_explicit_argument(tmp_path, monkeypatch):
-    install_cli_path(tmp_path / "cli-cache.json")
+def test_resolve_cache_path_prefers_the_command_line_override(tmp_path, monkeypatch):
     explicit = tmp_path / "explicit-cache.json"
     assert resolve_cache_path(explicit) == explicit.resolve()
+    settings.install_default({"MAS_LLM_CACHE": str(tmp_path / "cli-cache.json")})
+    assert resolve_cache_path(explicit) == (tmp_path / "cli-cache.json").resolve()
 
 
 def test_resolve_cache_path_uses_cli_path_then_host_default(tmp_path, monkeypatch):
-    from mas.library.standard.lib.llm.cache import bind_paths
+    from mas.library.standard.lib.llm.cache import bind_default_path
 
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
     host = tmp_path / "host.json"
     cli = tmp_path / "cli.json"
-    with bind_paths(default=str(host)):
+    with bind_default_path(str(host)):
         assert resolve_cache_path() == host.resolve()
-        install_cli_path(cli)
+        settings.install_default({"MAS_LLM_CACHE": str(cli)})
         assert resolve_cache_path() == cli.resolve()
-    install_cli_path(None)
+    settings.install_default(None)
     assert resolve_cache_path() == tmp_path / "xdg" / "mas" / "llm_cache.json"
 
 

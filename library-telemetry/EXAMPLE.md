@@ -104,7 +104,7 @@ mas-lab telemetry push traces/otel_sdk_spans.jsonl --infra infra/local-otel.yaml
 # {"spans": 279, "batches": 1, "status": "dry-run", "detail": "279 spans -> http://localhost:4318/v1/traces", ...}
 ```
 
-The endpoint precedence is `--endpoint`, then the manifest, then `$OTEL_EXPORTER_OTLP_ENDPOINT`. The push uses only the standard library; see [docs/otlp-collector.md](docs/otlp-collector.md).
+The endpoint precedence is `--endpoint`, then the manifest, then the `otel` row of the bound `Datastore` infra. The push uses only the standard library; see [docs/otlp-collector.md](docs/otlp-collector.md).
 
 The pipeline is [`pipelines/export-otel-collector.yaml`](pipelines/export-otel-collector.yaml) (the `export_otel` step, `steps.run_push_otlp`). Chain it after convert:
 

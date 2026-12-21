@@ -138,7 +138,6 @@ def resolve_infra_refs(
     """
     from mas.ctl.workspace.config import (
         merge_middleware_refs,
-        merge_runtime_refs,
     )
     from mas.runtime.spec.runtime_engine import merge_runtime_engine_layers
 
@@ -160,12 +159,20 @@ def resolve_infra_refs(
     errors: list[tuple[str, Exception]] = []
     implicit_refs = [] if catalog else ["standard:local-tools"]
     refs_to_load = implicit_refs + [ref for ref in effective if ref not in implicit_refs]
-    for ref in refs_to_load:
+    # The inline ``infra:`` block is the last config layer: after the workspace ``infra_refs`` files, but before
+    # refs that replace them (CLI ``--infra-ref``, ``MAS_INFRA_REFS``, a bound list), which still win.
+    layers: list[str | None] = list(refs_to_load)  # None marks the inline block
+    if not catalog and ws.inline_infra:
+        replaced = bool(refs) or ws.effective_infra_refs != ws.infra_refs
+        layers.insert(len(implicit_refs) if replaced else len(layers), None)
+    for ref in layers:
         try:
-            part = _load_ref(ref, anchor=root, workspace=ws, allow_runtime_engine=catalog)
-            merged = _merge(merged, part)
+            if ref is None:
+                merged = _merge(merged, _inline_infra_layer(ws))
+            else:
+                merged = _merge(merged, _load_ref(ref, anchor=root, workspace=ws, allow_runtime_engine=catalog))
         except Exception as exc:
-            errors.append((ref, exc))
+            errors.append(("config.yaml infra:" if ref is None else ref, exc))
 
     if catalog:
         merged_interceptors = list(interceptors or [])
@@ -176,12 +183,7 @@ def resolve_infra_refs(
             user_refs=list(usr.default_pipeline),
             cli_refs=list(interceptors or []),
         )
-        runtime_effective = merge_runtime_refs(
-            workspace_refs=ws.effective_runtime_refs,
-            user_refs=[usr.default_runtime] if usr.default_runtime else [],
-            cli_refs=list(runtime_refs or []),
-            workspace_found=ws.found,
-        )
+        runtime_effective = _effective_runtime_refs(ws, usr, runtime_refs)
     for ref in merged_interceptors:
         try:
             part = _load_ref(ref, anchor=root, workspace=ws)
@@ -189,13 +191,16 @@ def resolve_infra_refs(
         except Exception as exc:
             errors.append((ref, exc))
     runtime_engine: dict[str, Any] = dict(merged.runtime_engine)
-    for ref in runtime_effective:
+    for ref in list(runtime_effective) if catalog else _runtime_layers(ws, usr, runtime_refs):
         try:
-            part = _load_runtime_ref(ref, anchor=root, workspace=ws)
-            runtime_engine = merge_runtime_engine_layers(runtime_engine, part.runtime_engine)
+            part = (
+                _inline_runtime_layer(ws)
+                if ref is None
+                else _load_runtime_ref(ref, anchor=root, workspace=ws).runtime_engine
+            )
+            runtime_engine = merge_runtime_engine_layers(runtime_engine, part)
         except Exception as exc:
-            errors.append((ref, exc))
-
+            errors.append(("config.yaml runtime:" if ref is None else ref, exc))
     merged.runtime_engine = runtime_engine
     before_document = merged.to_document()
     if not errors:  # a ref that failed to load leaves the merged document incomplete
@@ -297,7 +302,84 @@ def resolve_infra_refs(
         memories={name: dict(row) for name, row in merged.memories.items()},
         authorizations={pid: dict(row) for pid, row in merged.authorizations.items()},
         hooks={hid: dict(row) for hid, row in merged.hooks.items()},
+        stores={name: dict(row) for name, row in merged.stores.items()},
     )
+
+
+def resolve_runtime_engine(
+    runtime_refs: list[str] | None = None,
+    *,
+    anchor: Path | None = None,
+    workspace: WorkspaceConfig | None = None,
+    user: UserConfig | None = None,
+) -> dict[str, Any]:
+    """The merged RuntimeEngine settings alone: workspace ``runtime_refs`` (or ``MAS_RUNTIME_REFS``), the user
+    default, then ``runtime_refs`` (the CLI). The same merge as ``ResolvedInfra.runtime_engine``; a bad ref raises."""
+    from mas.runtime.spec.runtime_engine import merge_runtime_engine_layers
+
+    ws = workspace or WorkspaceConfig.load(anchor)
+    usr = user or UserConfig.load()
+    layers = _runtime_layers(ws, usr, runtime_refs)
+    if not layers:
+        return {}
+    root = resolution_anchor(anchor, ws) if any(layers) else None
+    engine: dict[str, Any] = {}
+    for ref in layers:
+        part = (
+            _inline_runtime_layer(ws)
+            if ref is None
+            else _load_runtime_ref(ref, anchor=root, workspace=ws).runtime_engine
+        )
+        engine = merge_runtime_engine_layers(engine, part)
+    return engine
+
+
+def _effective_runtime_refs(ws: WorkspaceConfig, usr: UserConfig, cli_refs: list[str] | None) -> list[str]:
+    from mas.ctl.workspace.config import merge_runtime_refs
+
+    return merge_runtime_refs(
+        workspace_refs=ws.effective_runtime_refs,
+        user_refs=[usr.default_runtime] if usr.default_runtime else [],
+        cli_refs=list(cli_refs or []),
+        workspace_found=ws.found,
+    )
+
+
+def _runtime_layers(ws: WorkspaceConfig, usr: UserConfig, cli_refs: list[str] | None) -> list[str | None]:
+    """The RuntimeEngine layers in merge order, ``None`` standing for the inline ``runtime:`` block.
+
+    Order: the workspace and user refs, the inline block, then the CLI refs. A ``MAS_RUNTIME_REFS`` list replaces
+    the workspace refs and is a last-minute override, so the inline block goes under it.
+    """
+    full = _effective_runtime_refs(ws, usr, cli_refs)
+    if not ws.inline_runtime:
+        return list(full)
+    base = _effective_runtime_refs(ws, usr, [])
+    tail = [ref for ref in full if ref not in base]
+    if ws.effective_runtime_refs != ws.runtime_refs:
+        return [None, *base, *tail]
+    return [*base, None, *tail]
+
+
+def _inline_runtime_layer(ws: WorkspaceConfig) -> dict[str, Any]:
+    from mas.runtime.spec.runtime_engine import normalize_runtime_engine_spec
+
+    return normalize_runtime_engine_spec(prepare_manifest(ws.inline_runtime, source="config.yaml: runtime"))
+
+
+_INLINE_INFRA_REFUSED = ("includes", "entries", "proxy", "server", "runtime_engine")
+
+
+def _inline_infra_layer(ws: WorkspaceConfig) -> InfraManifest:
+    """The ``infra:`` block of ``config.yaml`` as one more layer of the same merge as the ``infra_refs`` files."""
+    spec = ws.inline_infra
+    refused = [key for key in _INLINE_INFRA_REFUSED if key in spec]
+    if refused:
+        raise ValueError(
+            f"{', '.join(refused)} cannot be written in config.yaml infra:; use infra_refs, `providers` or `runtime:`"
+        )
+    document = {"apiVersion": "infra/v1", "kind": "InfraBundle", "metadata": {"name": "config.yaml"}, "spec": spec}
+    return InfraManifest.from_document(prepare_manifest(document, source="config.yaml: infra"))
 
 
 def _load_runtime_ref(ref: str, *, anchor: Path, workspace: WorkspaceConfig) -> InfraManifest:
@@ -642,6 +724,7 @@ def _merge_many(parts: list[InfraManifest]) -> InfraManifest:
     memories: dict[str, dict[str, Any]] = {}
     authorizations: dict[str, dict[str, Any]] = {}
     hooks: dict[str, dict[str, Any]] = {}
+    stores: dict[str, dict[str, Any]] = {}
     name = parts[-1].name
 
     from mas.runtime.spec.runtime_engine import merge_runtime_engine_layers
@@ -678,7 +761,8 @@ def _merge_many(parts: list[InfraManifest]) -> InfraManifest:
         memories.update(m.memories)
         authorizations.update(m.authorizations)
         hooks.update(m.hooks)
-        if m.kind in {"Identity", "Sandbox", "Memory", "Authorization", "LifecycleHook"}:
+        stores.update(m.stores)  # a later row of the same name replaces the earlier one
+        if m.kind in {"Identity", "Sandbox", "Memory", "Authorization", "LifecycleHook", "Datastore"}:
             continue
         if m.kind == "Stack" or m.stacks:
             stacks.update(m.stacks or {str(m.name): list(m.pipeline)})
@@ -784,6 +868,7 @@ def _merge_many(parts: list[InfraManifest]) -> InfraManifest:
         memories=memories,
         authorizations=authorizations,
         hooks=hooks,
+        stores=stores,
     )
 
 

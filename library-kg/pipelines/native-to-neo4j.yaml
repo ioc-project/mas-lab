@@ -40,8 +40,8 @@ spec:
       per_run: true
       depends_on: [normalize-native]
       config:
-        # Connection — falls back to env vars NEO4J_URI / NEO4J_USER /
-        # NEO4J_PASSWORD / NEO4J_DB_AGENT when not set here.
+        # Connection — falls back to the `neo4j` row of the bound Datastore infra,
+        # then the user connections, when not set here.
         # uri:      bolt://localhost:7687
         # username: neo4j
         # password: {secret: neo4j}

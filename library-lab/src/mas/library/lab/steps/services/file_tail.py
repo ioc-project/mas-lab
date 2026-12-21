@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from mas.lab.benchmark.pipeline import ConfigParam, PipelineStep, StepOutput
-from mas.runtime import hostenv
+from mas.runtime import hostenv, settings
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +65,7 @@ def resolve_path_pattern(pattern: str, ctx: "Any" = None, *, owner: str = "") ->
     one-time warning (see ``FileTailStep.on_event``'s empty-token check), not
     quietly scan from filesystem root.
     """
-    skill_state_dir = hostenv.get("MAS_SKILL_STATE_DIR", "")
+    skill_state_dir = settings.get("MAS_SKILL_STATE_DIR")
     owner_env = f"MAS_{owner.upper()}_STATE_DIR" if owner else ""
     state_dir = skill_state_dir or (hostenv.get(owner_env, "") if owner_env else "")
     run_dir = ""

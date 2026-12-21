@@ -17,7 +17,7 @@ from mas.lab.benchmark.pipeline.executor import ExecutionContext
 from mas.lab.benchmark.pipeline.models import ConfigParam
 from mas.lab.benchmark.pipeline.run_artifacts import missing_run_events_message, resolve_run_events, run_dir_from_ctx
 from mas.library.lab.steps.eval.judge_infra import INFRA_REFS_PARAM
-from mas.runtime import hostenv
+from mas.runtime import settings
 
 logger = logging.getLogger(__name__)
 
@@ -139,7 +139,7 @@ def _inputs_digest(
     payload = {
         "v": _DIGEST_VERSION,
         "impl": _metric_impl_version(),
-        "offline": hostenv.get("MAS_MCE_OFFLINE", "").lower() in ("1", "true", "yes"),
+        "offline": settings.get("MAS_MCE_OFFLINE").lower() in ("1", "true", "yes"),
         "events": _file_sha256(events_path),
         "side": side,
         "metrics": sorted(str(m) for m in metric_names),
@@ -206,6 +206,12 @@ class EvalMceStep(PipelineStep):
             description="Metric ids to compute. Default: all stock MCE session ids.",
         ),
         ConfigParam("overwrite", bool, default=False, description="Recompute existing metrics.json."),
+        ConfigParam(
+            "offline",
+            bool,
+            default=None,
+            description="Stub the LLM-as-judge scores (no judge call). The MAS_MCE_OFFLINE setting overrides it.",
+        ),
         ConfigParam("validate", bool, default=True, description="Validate metrics.json against schema."),
         ConfigParam("max_workers", int, default=2, description="Parallel judge threads."),
         ConfigParam(
@@ -245,6 +251,14 @@ class EvalMceStep(PipelineStep):
     ]
 
     async def execute(self, ctx: ExecutionContext) -> StepOutput:
+        offline = self.config.get("offline")
+        if offline is not None and not settings.get("MAS_MCE_OFFLINE").strip():
+            # The step's own value, unless the command line set the override.
+            with settings.using({**settings.snapshot(), "MAS_MCE_OFFLINE": "1" if offline else "0"}):
+                return await self._score(ctx)
+        return await self._score(ctx)
+
+    async def _score(self, ctx: ExecutionContext) -> StepOutput:
         from mas.lab.benchmark.execution.completeness import (
             STAGE_LIVE,
             current_run_complete,

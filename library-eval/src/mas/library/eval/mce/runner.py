@@ -43,7 +43,7 @@ from urllib.parse import urlparse
 from mas.library.eval.errors import JudgeCallFailed, judge_error_text
 from mas.library.eval.mce.catalog import run_mce_class, session_scope
 from mas.library.standard.lib.llm.output_limits import output_token_kwargs
-from mas.runtime import hostenv
+from mas.runtime import settings
 from mas.runtime.secrets import SecretRef
 
 logger = logging.getLogger(__name__)
@@ -100,7 +100,7 @@ def _compute_deepeval_score(
     Returns ``{"value": float|None, "reasoning": str, "error": str|None}``.
     Score is natively 0.0–1.0 continuous (no BinaryGrading schema injected).
     """
-    if hostenv.get("MAS_MCE_OFFLINE", "").lower() in ("1", "true", "yes"):
+    if settings.get("MAS_MCE_OFFLINE").lower() in ("1", "true", "yes"):
         if not (input_query or "").strip():
             return {"value": None, "reasoning": "", "error": "input_query_empty"}
         if not (final_response or "").strip():

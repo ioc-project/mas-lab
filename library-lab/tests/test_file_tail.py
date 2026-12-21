@@ -16,6 +16,7 @@ from mas.library.lab.steps.services.file_tail import (
     resolve_path_pattern,
     tail_changed,
 )
+from mas.runtime import settings
 
 
 def test_tail_changed_detects_new_and_modified_files(tmp_path):
@@ -45,7 +46,7 @@ def test_resolve_path_pattern_refuses_root_glob_on_unset_skill_state_dir(monkeyp
 
 
 def test_resolve_path_pattern_substitutes_when_set(monkeypatch):
-    monkeypatch.setenv("MAS_SKILL_STATE_DIR", "/tmp/some-session")
+    monkeypatch.setattr(settings, "get", lambda n, d="": "/tmp/some-session" if n == "MAS_SKILL_STATE_DIR" else d)
     assert resolve_path_pattern("{skill_state_dir}/skill-a-state*.json") == "/tmp/some-session/skill-a-state*.json"
 
 
@@ -69,7 +70,7 @@ def test_state_dir_token_falls_back_to_per_protocol_env_var(monkeypatch):
 
 
 def test_state_dir_token_prefers_skill_state_dir_over_per_protocol_override(monkeypatch):
-    monkeypatch.setenv("MAS_SKILL_STATE_DIR", "/tmp/shared-session")
+    monkeypatch.setattr(settings, "get", lambda n, d="": "/tmp/shared-session" if n == "MAS_SKILL_STATE_DIR" else d)
     monkeypatch.setenv("MAS_ALPHA_STATE_DIR", "/tmp/alpha-only-session")
     assert (
         resolve_path_pattern("{state_dir}/alpha-state*.json", owner="alpha") == "/tmp/shared-session/alpha-state*.json"

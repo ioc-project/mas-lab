@@ -7,12 +7,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import shutil
+import sys
+import traceback
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import yaml
 from mas.runtime.spec.yaml_errors import YamlLoadError, yaml_error_text
@@ -140,6 +142,100 @@ def job_error_text(exc: BaseException) -> str:
         return str(exc)
     text = str(found) if isinstance(found, YamlLoadError) else yaml_error_text(found)
     return f"{type(exc).__name__}: {text}"
+
+
+def print_failure() -> None:
+    """Print the exception being handled to stderr, which the worker record captures.
+
+    A failure that comes from a YAML error prints its type and position only: the traceback
+    would carry the error's text, which quotes the document.
+    """
+    exc = sys.exc_info()[1]
+    if exc is not None and yaml_error_in_chain(exc) is not None:
+        print(job_error_text(exc), file=sys.stderr)
+        return
+    traceback.print_exc()
+
+
+def run_spec_with_demo_ui(spec: dict) -> dict:
+    """The run spec the benchmark engine gets: the UI's choices as explicit keys.
+
+    ``workspace_infra_refs`` is the list that replaces the workspace's (empty: ignore the
+    caller's infra refs and use the workspace list; absent: leave the CLI's override alone, see
+    ``keep_process_infra``). ``llm_cache_path`` is the default judge cache of a UI live job.
+    """
+    live = {**spec, "progress": False}
+    refs = [str(item) for item in (spec.get("infra_refs") or []) if item]
+    if refs:
+        live["workspace_infra_refs"] = refs
+    elif not spec.get("keep_process_infra"):
+        live["workspace_infra_refs"] = []
+    cwd = spec.get("cwd")
+    if cwd and not spec.get("llm_cache_path"):
+        live["llm_cache_path"] = str(Path(cwd) / "infra" / ".cache" / "eval.llm-cache.json")
+    return live
+
+
+def _run_pipeline(spec: dict) -> Any:
+    from mas.lab.benchmark.pipeline import Pipeline, PipelineExecutor
+    from mas.lab.benchmark.pipeline.channel import install_channel
+    from mas.lab.benchmark.pipeline.cli import _load_lab_custom_steps
+    from mas.lab.lab.config import discover_lab_context, inject_lab_libraries
+
+    pipeline_yaml = Path(spec["pipeline_yaml"])
+    inject_lab_libraries(discover_lab_context(pipeline_yaml.resolve()))
+    _load_lab_custom_steps(pipeline_yaml.resolve())
+    try:
+        install_channel()
+    except Exception:
+        pass
+    pipeline = Pipeline.from_yaml(pipeline_yaml)
+    executor = PipelineExecutor(
+        pipeline,
+        output_dir=Path(spec["output_dir"]) if spec.get("output_dir") else None,
+    )
+    result = asyncio.run(
+        executor.run(
+            steps=spec.get("only"),
+            force_rerun=spec.get("force"),
+            dry_run=spec.get("dry_run", False),
+            parallel=spec.get("parallel", True),
+            template_vars=spec.get("variables") or {},
+        )
+    )
+    if not result.success:
+        raise RuntimeError(f"pipeline failed — {result.summary()}")
+    return {"success": True, "summary": result.summary()}
+
+
+def run_worker_job(kind: str, spec: dict) -> Any:
+    """Run one benchmark, experiment or pipeline job to its end, inside the job's own settings.
+
+    The one body of both isolation modes: a controller thread (the default) and the isolated child process.
+    A failure prints its cause to stderr (the worker record's) and is raised; a run that ends false raises too.
+    """
+    from mas.ctl.service.env import job_exports
+    from mas.runtime import settings
+
+    with settings.using(spec.get("settings")), job_exports():
+        try:
+            if kind == "pipeline":
+                return _run_pipeline(spec)
+            from mas.lab.benchmark.engine import BenchmarkRunOptions, run_benchmark
+
+            options_spec = run_spec_with_demo_ui(spec) if kind == "experiment" else spec
+            ok = asyncio.run(
+                run_benchmark(
+                    experiment_yaml=Path(spec["experiment_yaml"]),
+                    options=BenchmarkRunOptions.from_spec(options_spec),
+                )
+            )
+        except Exception:
+            print_failure()
+            raise
+    if not ok:
+        raise RuntimeError(f"{kind} run failed — see the logged error above for the cause")
+    return True
 
 
 def now_iso() -> str:

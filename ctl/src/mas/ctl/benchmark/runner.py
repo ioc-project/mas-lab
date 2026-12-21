@@ -954,6 +954,8 @@ class MasBenchRunner:
         meta: dict[str, Any] = {"run_seed": run_seed, "turns": len(queries)}
         if topology:
             meta["topology"] = topology
+        if error and (failure_class := run_failure_class(chains, results[-1] if results else None)):
+            meta["failure_class"] = failure_class
 
         return RunResult(
             content=text,
@@ -982,8 +984,20 @@ def turn_failure(turn: Any) -> str:
 
 def run_failure(chains: ChainHandles | None) -> str:
     """Why the run failed, or ``""``: a user was told that a turn failed (a ``turn_end`` ``error`` action)."""
-    told = [text for to, _sender, text in chains.mailbox.failures if to == "user"] if chains is not None else []
+    told = [text for to, _sender, text, _cls in chains.mailbox.failures if to == "user"] if chains is not None else []
     return told[-1] if told else ""
+
+
+def run_failure_class(chains: ChainHandles | None, last_turn: Any = None) -> str:
+    """The failure class (``fatal``, ``transient``...) of what ended the run: the class a user was told of, else the
+    class of the last turn's error. ``""`` when the failure had none."""
+    told = [cls for to, _sender, _text, cls in chains.mailbox.failures if to == "user"] if chains is not None else []
+    if told and told[-1]:
+        return told[-1]
+    for resp in getattr(getattr(last_turn, "trace", None), "client_responses", ()) or ():
+        if getattr(resp, "finish_reason", "stop") == "error" and getattr(resp, "failure_class", ""):
+            return resp.failure_class
+    return ""
 
 
 def select_mas_runner(*, runtime_id: str | None = None) -> MasBenchRunner:

@@ -16,8 +16,7 @@ spec:
       per_run: true
       config:
         # One of the two, supplied via --var session_id=... / --var run_id=...
-        # (see README.md "Quickstart"). Connection falls back to env vars
-        # NEO4J_URI / NEO4J_USER / NEO4J_PASSWORD / NEO4J_DB_AGENT, same as
-        # native-to-neo4j.yaml's push-to-neo4j step.
+        # (see README.md "Quickstart"). Connection falls back to the bound
+        # `neo4j` Datastore row, same as native-to-neo4j.yaml's push-to-neo4j step.
         session_id: "{session_id}"
         run_id: "{run_id}"

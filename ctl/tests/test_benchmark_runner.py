@@ -684,6 +684,24 @@ def test_a_run_that_told_the_user_a_turn_failed_is_a_failed_run():
     assert chains.answers[-1] == ("user", "db", "db failed: model down")  # still what the run answers
 
 
+def test_a_failed_run_says_which_class_of_failure_ended_it():
+    """A fatal turn failure reaches the run result, so the lab does not retry it."""
+    from types import SimpleNamespace
+
+    from mas.ctl.benchmark.runner import run_failure_class
+    from mas.ctl.executor.stacks import ChainHandles
+
+    chains = ChainHandles()
+    assert run_failure_class(chains) == ""
+    chains.answer("user", "db", "db failed: budget exceeded", failed=True, failure_class="fatal")
+    assert run_failure_class(chains) == "fatal"
+    turn = SimpleNamespace(
+        trace=SimpleNamespace(client_responses=[SimpleNamespace(finish_reason="error", failure_class="transient")])
+    )
+    assert run_failure_class(None, turn) == "transient"
+    assert run_failure_class(None, SimpleNamespace(trace=SimpleNamespace(client_responses=[]))) == ""
+
+
 def test_a_loaded_mas_runs_whatever_its_file_is_named(tmp_path: Path):
     """The runtime dict of a loaded MAS carries no ``kind``: the file on disk says it is a MAS, not its name."""
     from mas.ctl.benchmark.runner_dispatch import mas_manifest_path

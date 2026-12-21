@@ -292,13 +292,14 @@ def _build_store(cfg: dict[str, Any]) -> DatastoreSpec:
 
 
 def _load_named_store(step_name: str, store_name: str) -> DatastoreSpec:
-    """Load a :class:`DatastoreSpec` by ID from the workspace infra manifest."""
-    from mas.lab.connections import load_infra_store
+    """A :class:`DatastoreSpec` from the bound ``Datastore`` row *store_name* (``type`` defaults to the name)."""
+    from mas.ctl.infra.lab_rows import bound_store
 
-    spec = load_infra_store(store_name)
+    row = bound_store(store_name)
+    spec = None if row is None else DatastoreSpec.from_store_dict(store_name, {"type": store_name, **row})
     if spec is None:
         raise ValueError(
-            f"Step '{step_name}': store '{store_name}' not found in workspace infra manifest (config/infra/*.yaml)."
+            f"Step '{step_name}': store '{store_name}' not found in the bound infra (a `kind: Datastore` row)."
         )
     return spec
 

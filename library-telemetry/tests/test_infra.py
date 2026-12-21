@@ -48,39 +48,64 @@ def test_shipped_yaml_manifest():
     assert t.endpoint == "http://localhost:4318"
 
 
-def test_endpoint_precedence(monkeypatch):
+def test_endpoint_precedence():
     t = OtelCollectorTarget(endpoint="http://from-manifest:4318")
     assert t.resolved_endpoint("http://override:4318") == "http://override:4318"  # arg wins
     assert t.resolved_endpoint() == "http://from-manifest:4318"  # manifest
-    empty = OtelCollectorTarget(endpoint="")
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://from-env:4318")
-    assert empty.resolved_endpoint() == "http://from-env:4318"  # env fallback
 
 
-def test_env_is_shortcut_for_otel_manifest(monkeypatch):
+def test_the_otel_endpoint_order_is_flag_then_infra_then_bound_row_then_connections(tmp_path):
+    from mas.ctl.workspace.config import bind_infra_refs
+    from mas.lab.connections import bind_user_connections, reset_user_connections
     from mas.library.telemetry.infra import resolve_otel_collector
 
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://from-env:4318")
-    t = resolve_otel_collector()
-    assert t.endpoint == "http://from-env:4318"
+    manifest = {"targets": [{"kind": "OtelCollector", "endpoint": "http://infra:4318"}]}
+    row = _store_file(tmp_path, "    otel: {endpoint: 'http://row:4318', service_name: lab}\n")
+    token = bind_user_connections({"connections": {"otel": {"endpoint": "http://conn:4318"}}})
+    try:
+        assert resolve_otel_collector(manifest, endpoint="http://flag:4318").endpoint == "http://flag:4318"
+        assert resolve_otel_collector(manifest).endpoint == "http://infra:4318"
+        assert resolve_otel_collector().endpoint == "http://conn:4318"  # nothing bound: connections
+        with bind_infra_refs([row]):
+            assert resolve_otel_collector(manifest).endpoint == "http://infra:4318"
+            bound = resolve_otel_collector()
+            assert (bound.endpoint, bound.service_name) == ("http://row:4318", "lab")
+            assert resolve_otel_collector(endpoint="http://flag:4318").endpoint == "http://flag:4318"
+    finally:
+        reset_user_connections(token)
 
 
-def test_env_is_shortcut_for_clickhouse_manifest(monkeypatch):
-    from mas.library.telemetry.infra import resolve_clickhouse
-
-    monkeypatch.setenv("CLICKHOUSE_HOST", "ch.example")
-    monkeypatch.setenv("CLICKHOUSE_PORT", "9000")
-    t = resolve_clickhouse()
-    assert t.resolved_host() == "ch.example"
-    assert t.resolved_port() == 9000
-
-
-def test_resolve_otel_collector_requires_env_or_infra(monkeypatch):
+def test_the_setting_is_the_last_endpoint_fallback():
     from mas.library.telemetry.infra import resolve_otel_collector
+    from mas.runtime import settings
 
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
-    with pytest.raises(ValueError, match="shortcut"):
+    with pytest.raises(ValueError, match="no OTLP endpoint"):
         resolve_otel_collector()
+    with settings.using({"OTEL_EXPORTER_OTLP_ENDPOINT": "http://from-shell:4318"}):
+        assert resolve_otel_collector().endpoint == "http://from-shell:4318"
+        assert resolve_otel_collector(endpoint="http://flag:4318").endpoint == "http://flag:4318"
+
+
+def test_the_clickhouse_order_is_infra_then_bound_row_then_connections_then_default(tmp_path, monkeypatch):
+    from mas.ctl.workspace.config import bind_infra_refs
+    from mas.lab.connections import bind_user_connections, reset_user_connections
+    from mas.library.telemetry.infra import resolve_clickhouse
+    from mas.runtime import settings
+
+    row = _store_file(tmp_path, "    clickhouse: {host: row.example, port: 9000}\n")
+    assert resolve_clickhouse().resolved_host() == "localhost"  # default
+    with settings.using({"CLICKHOUSE_HOST": "from-shell"}):  # the setting is the last fallback
+        assert resolve_clickhouse().resolved_host() == "from-shell"
+    token = bind_user_connections({"connections": {"clickhouse": {"host": "conn.example", "user": "conn"}}})
+    try:
+        assert resolve_clickhouse().resolved_host() == "conn.example"
+        with bind_infra_refs([row]):
+            target = resolve_clickhouse()
+            assert (target.host, target.port, target.user) == ("row.example", 9000, "conn")
+            infra = {"targets": [{"kind": "ClickHouse", "host": "infra.example"}]}
+            assert resolve_clickhouse(infra).host == "infra.example"
+    finally:
+        reset_user_connections(token)
 
 
 def test_missing_target_raises():
@@ -140,3 +165,12 @@ def test_an_endpoint_override_with_a_credential_is_refused() -> None:
         with pytest.raises(SecretRefError, match="endpoint") as caught:
             resolve_otel_collector(infra, endpoint=f"http:/ops:{_CANARY}@collector.example")
         assert _CANARY not in str(caught.value)
+
+
+def _store_file(tmp_path, stores: str) -> str:
+    path = tmp_path / "stores.yaml"
+    path.write_text(
+        f"apiVersion: infra/v1\nkind: Datastore\nmetadata: {{name: stores}}\nspec:\n  stores:\n{stores}",
+        encoding="utf-8",
+    )
+    return str(path)

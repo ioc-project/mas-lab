@@ -4,41 +4,44 @@
 
 from __future__ import annotations
 
-import asyncio
+import json
 import logging
 import os
+import signal
+import subprocess
 import sys
 import tempfile
 import threading
 import time
-import traceback
 from pathlib import Path
 from typing import Any, Callable
 
 from mas.lab.controller.io_capture import capture_worker_io
-from mas.lab.controller.jobs import job_error_text, yaml_error_in_chain
+from mas.lab.controller.jobs import job_error_text, run_worker_job, yaml_error_in_chain
 from mas.lab.controller.registry import WorkerRegistry
 from mas.lab.controller.worker_model import WorkerKind, WorkerRecord, WorkerStatus
 from mas.runtime.aio import new_thread
 
 logger = logging.getLogger(__name__)
 
+# Isolated children by worker id, so ``cancel`` can end them.
+_CHILDREN: dict[str, subprocess.Popen[bytes]] = {}
+_CHILDREN_LOCK = threading.Lock()
 
-def _print_failure() -> None:
-    """Print the exception being handled into the captured stream.
+#: The command that starts an isolated worker child (a test points it at a stub).
+ISOLATED_ENTRY: list[str] = [sys.executable, "-m", "mas.lab.controller.isolated_run"]
 
-    A failure that comes from a YAML error prints its type and position only: the traceback
-    would carry the error's text, which quotes the document.
-    """
-    exc = sys.exc_info()[1]
-    if exc is not None and yaml_error_in_chain(exc) is not None:
-        print(job_error_text(exc), file=sys.stderr)
-        return
-    traceback.print_exc()
+#: Seconds between SIGTERM and SIGKILL when a worker is cancelled.
+CANCEL_GRACE_S = 5.0
 
 
 class WorkerRunner:
-    """Runs worker callables in background threads."""
+    """Runs worker callables in background threads.
+
+    A benchmark, experiment or pipeline worker runs its job in that thread (``isolation: thread``, the default;
+    :func:`_run_job` holds the job's settings and output) or, with ``isolation: process``, in a child process
+    (:func:`_run_isolated`; the thread only pumps the child's output into the worker record).
+    """
 
     def __init__(self, registry: WorkerRegistry) -> None:
         self.registry = registry
@@ -69,14 +72,17 @@ class WorkerRunner:
                     record.result = result
             except Exception as exc:
                 text = job_error_text(exc)
-                if yaml_error_in_chain(exc) is None:
+                if cancel.is_set():
+                    record.status = WorkerStatus.CANCELLED
+                elif yaml_error_in_chain(exc) is None:
                     logger.exception("Worker %s failed", record.id)
                 else:
                     logger.error("Worker %s failed: %s", record.id, text)
-                record.status = WorkerStatus.FAILED
-                record.exit_code = 1
-                record.error = text
-                record.append_stderr(text)
+                if record.status != WorkerStatus.CANCELLED:
+                    record.status = WorkerStatus.FAILED
+                    record.exit_code = 1
+                    record.error = text
+                    record.append_stderr(text)
             finally:
                 record.finished_at = time.time()
                 self._cancel_flags.pop(record.id, None)
@@ -87,7 +93,133 @@ class WorkerRunner:
         event = self._cancel_flags.get(worker_id)
         if event is not None:
             event.set()
+        with _CHILDREN_LOCK:
+            child = _CHILDREN.get(worker_id)
+        if child is not None:
+            _kill_child(child)
         return self.registry.cancel(worker_id)
+
+
+def _kill_child(proc: subprocess.Popen[bytes]) -> None:
+    """SIGTERM the child's whole process group, SIGKILL it after :data:`CANCEL_GRACE_S`."""
+    if proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        return
+
+    def _escalate() -> None:
+        try:
+            proc.wait(timeout=CANCEL_GRACE_S)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+    new_thread(target=_escalate, daemon=True, name=f"kill-{proc.pid}").start()
+
+
+def _pump(stream: Any, append: Callable[[str], None]) -> None:
+    import codecs
+
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    while chunk := (stream.read1(65536) if hasattr(stream, "read1") else stream.read(65536)):
+        if text := decoder.decode(chunk):
+            append(text)
+    if tail := decoder.decode(b"", final=True):
+        append(tail)
+
+
+def _run_isolated(kind: str, spec: dict, record: WorkerRecord, *, cwd: str | None = None) -> Any:
+    """Run one job in a child process with its own stdout, logging, module state and working directory.
+
+    The child's environment is the daemon's allowlist; the job's settings are in ``spec["settings"]``. The secret
+    store is the daemon's. The spec goes over stdin, so a secret never shows in argv. The child is its own
+    process group, so ``cancel`` ends the whole tree, and its output streams into this worker's record only.
+    """
+    from mas.lab.secret_host import process_settings
+    from mas.runtime.secrets.process import child_env
+
+    store = process_settings()
+    payload = json.dumps(
+        {
+            "spec": spec,
+            "host_env": child_env(lab=True),
+            "secrets": spec.get("secrets") or (store.to_payload() if store is not None else None),
+        }
+    ).encode("utf-8")
+    result_fd, result_path = tempfile.mkstemp(prefix="mas-worker-", suffix=".json")
+    os.close(result_fd)
+    try:
+        proc = subprocess.Popen(
+            [*ISOLATED_ENTRY, kind, "--result", result_path],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=child_env({"PYTHONUNBUFFERED": "1"}, lab=True),
+            cwd=cwd or None,
+            start_new_session=True,
+        )
+        with _CHILDREN_LOCK:
+            _CHILDREN[record.id] = proc
+        record.pid = proc.pid
+        try:
+            assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+            err_thread = new_thread(
+                target=_pump,
+                args=(proc.stderr, record.append_stderr_chunk),
+                daemon=True,
+                name=f"worker-{record.id}-err",
+            )
+            err_thread.start()
+            try:
+                proc.stdin.write(payload)
+                proc.stdin.close()
+            except BrokenPipeError:
+                pass
+            _pump(proc.stdout, record.append_stdout_chunk)
+            code = proc.wait()
+            err_thread.join(timeout=5)
+        finally:
+            with _CHILDREN_LOCK:
+                _CHILDREN.pop(record.id, None)
+        if code != 0:
+            raise RuntimeError(f"{kind} run failed (exit {code}) — see the logged error above for the cause")
+        try:
+            text = Path(result_path).read_text(encoding="utf-8")
+            return json.loads(text) if text.strip() else True
+        except (OSError, ValueError):
+            return True
+    finally:
+        Path(result_path).unlink(missing_ok=True)
+
+
+def _workspace_isolation(spec: dict) -> str:
+    """Where a job runs when its submitter named none (the UI, the API): the workspace RuntimeEngine, else a thread."""
+    from mas.ctl.infra.resolve import resolve_runtime_engine
+    from mas.ctl.workspace.config import WorkspaceConfig
+
+    start = Path(spec["cwd"]) if spec.get("cwd") else None
+    return (
+        resolve_runtime_engine(None, anchor=start, workspace=WorkspaceConfig.load(start)).get("isolation") or "thread"
+    )
+
+
+def _run_job(kind: str, spec: dict, record: WorkerRecord) -> Any:
+    """Run one job in the worker's thread (default) or, for ``isolation: process``, in a child process.
+
+    A job that names a working directory (the UI's experiment) needs its own process: the working directory is
+    process-wide, and two jobs in one process would change it under each other.
+    """
+    isolation = spec.get("isolation") or _workspace_isolation(spec)
+    if isolation not in ("thread", "process"):
+        raise ValueError(f"isolation must be 'thread' or 'process', not {isolation!r}")
+    if isolation == "process" or spec.get("cwd"):
+        return _run_isolated(kind, spec, record, cwd=str(spec["cwd"]) if spec.get("cwd") else None)
+    with capture_worker_io(record):
+        return run_worker_job(kind, spec)
 
 
 def run_benchmark_worker(registry: WorkerRegistry, runner: "WorkerRunner", spec: dict) -> WorkerRecord:
@@ -99,61 +231,24 @@ def run_benchmark_worker(registry: WorkerRegistry, runner: "WorkerRunner", spec:
     for flag in ("force", "dry_run", "single_run", "force_lock"):
         if spec.get(flag):
             cmd_parts.append(f"--{flag.replace('_', '-')}")
-    # The CLI's environment travels in the spec for the fixtures; the record is shown to clients and must not.
+    # The CLI's environment (for the fixtures) and the job's settings travel in the spec; the record is shown to
+    # clients and must carry neither.
     record = registry.create(
         WorkerKind.BENCHMARK,
-        spec={key: value for key, value in spec.items() if key != "fixture_env"},
+        spec={key: value for key, value in spec.items() if key not in ("fixture_env", "settings")},
         command=" ".join(cmd_parts),
         endpoint="/api/benchmark/run",
     )
 
-    def _execute() -> bool:
-        from mas.lab.benchmark.engine import BenchmarkRunOptions, run_benchmark
-
-        with capture_worker_io(record):
-            try:
-                ok = asyncio.run(
-                    run_benchmark(
-                        experiment_yaml=experiment_yaml,
-                        options=BenchmarkRunOptions.from_spec(spec),
-                    )
-                )
-            except Exception:
-                # Print the full traceback into the captured stream, then re-raise
-                # so the CLI shows the real cause, not just "benchmark run failed".
-                _print_failure()
-                raise
-            if not ok:
-                raise RuntimeError("benchmark run failed — see the logged error above for the cause")
-        return ok
+    def _execute() -> Any:
+        return _run_job("benchmark", spec, record)
 
     runner.submit(record, _execute)
     return record
 
 
-def _run_spec_with_demo_ui(spec: dict) -> dict:
-    """The run spec the benchmark engine gets: the UI's choices as explicit keys.
-
-    Nothing is written to ``os.environ``. ``workspace_infra_refs`` is the list that
-    replaces the workspace's (empty: ignore the process's ``MAS_INFRA_REFS`` and
-    use the workspace list; absent: leave the CLI's override alone, see
-    ``keep_process_infra``). ``llm_cache_path`` is the default judge cache of a
-    UI live job; the CLI's own ``MAS_LLM_CACHE`` still wins over it.
-    """
-    live = {**spec, "progress": False}
-    refs = [str(item) for item in (spec.get("infra_refs") or []) if item]
-    if refs:
-        live["workspace_infra_refs"] = refs
-    elif not spec.get("keep_process_infra"):
-        live["workspace_infra_refs"] = []
-    cwd = spec.get("cwd")
-    if cwd and not spec.get("llm_cache_path"):
-        live["llm_cache_path"] = str(Path(cwd) / "infra" / ".cache" / "eval.llm-cache.json")
-    return live
-
-
 def run_experiment_worker(registry: WorkerRegistry, runner: "WorkerRunner", spec: dict) -> WorkerRecord:
-    """In-process experiment worker: same engine as a benchmark, live ingest, no stdout dump."""
+    """Experiment worker: same engine as a benchmark, live ingest, no stdout dump."""
     experiment_yaml = Path(spec["experiment_yaml"])
     record = registry.create(
         WorkerKind.EXPERIMENT,
@@ -162,30 +257,8 @@ def run_experiment_worker(registry: WorkerRegistry, runner: "WorkerRunner", spec
         endpoint=spec.get("endpoint", "/api/experiment/run"),
     )
 
-    def _execute() -> bool:
-        from mas.lab.benchmark.engine import BenchmarkRunOptions, run_benchmark
-
-        live_spec = _run_spec_with_demo_ui(spec)
-        cwd = spec.get("cwd")
-        prev_cwd = os.getcwd()
-        with capture_worker_io(record):
-            try:
-                if cwd:
-                    os.chdir(str(cwd))
-                ok = asyncio.run(
-                    run_benchmark(
-                        experiment_yaml=experiment_yaml,
-                        options=BenchmarkRunOptions.from_spec(live_spec),
-                    )
-                )
-            except Exception:
-                _print_failure()
-                raise
-            finally:
-                os.chdir(prev_cwd)
-            if not ok:
-                raise RuntimeError("experiment run failed — see the logged error above for the cause")
-        return ok
+    def _execute() -> Any:
+        return _run_job("experiment", spec, record)
 
     runner.submit(record, _execute)
     return record
@@ -240,38 +313,7 @@ def run_pipeline_worker(registry: WorkerRegistry, runner: "WorkerRunner", spec: 
     )
 
     def _execute() -> Any:
-        import asyncio
-        from pathlib import Path
-
-        from mas.lab.benchmark.pipeline import Pipeline, PipelineExecutor
-        from mas.lab.benchmark.pipeline.channel import install_channel
-        from mas.lab.benchmark.pipeline.cli import _load_lab_custom_steps
-        from mas.lab.lab.config import discover_lab_context, inject_lab_libraries
-
-        pipeline_yaml = Path(spec["pipeline_yaml"])
-        inject_lab_libraries(discover_lab_context(pipeline_yaml.resolve()))
-        _load_lab_custom_steps(pipeline_yaml.resolve())
-        try:
-            install_channel()
-        except Exception:
-            pass
-        pipeline = Pipeline.from_yaml(pipeline_yaml)
-        executor = PipelineExecutor(
-            pipeline,
-            output_dir=Path(spec["output_dir"]) if spec.get("output_dir") else None,
-        )
-        result = asyncio.run(
-            executor.run(
-                steps=spec.get("only"),
-                force_rerun=spec.get("force"),
-                dry_run=spec.get("dry_run", False),
-                parallel=spec.get("parallel", True),
-                template_vars=spec.get("variables") or {},
-            )
-        )
-        if not result.success:
-            raise RuntimeError(f"pipeline failed — {result.summary()}")
-        return {"success": True, "summary": result.summary()}
+        return _run_job("pipeline", spec, record)
 
     runner.submit(record, _execute)
     return record

@@ -7,8 +7,10 @@ from __future__ import annotations
 import asyncio
 import csv
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 from fake_openai import FakeOpenAI
@@ -20,7 +22,6 @@ from mas.library.lab.steps.data import generate_dataset as gd
 from mas.library.lab.steps.data import serialize as ser
 from mas.library.lab.steps.eval import collect_metrics as cm
 from mas.library.lab.steps.services import export_otel as eo
-from mas.runtime import hostenv
 
 
 def test_otlp_codec_pushes_a_list_through_a_file_and_refuses_other_types(monkeypatch) -> None:
@@ -101,7 +102,7 @@ def test_collect_metrics_counts_cached_events_and_filters_scenarios(tmp_path) ->
     _run_dir(out, "bad-cache", "h2")
     ctx = SimpleNamespace(output_dir=out, pipeline=SimpleNamespace(config_path=None), template_vars={})
     step = cm.CollectMetricsStep(name="c", config={"scenarios": ["keep", "bad-cache"]})
-    with hostenv.overlay({"MAS_TRACE_CACHE": str(cache)}):
+    with mock.patch.dict(os.environ, {"MAS_TRACE_CACHE": str(cache)}):
         asyncio.run(step.execute(ctx))
     rows = list(csv.DictReader((next(out.rglob("results.csv"))).open()))
     kept = next(r for r in rows if r["scenario"] == "keep")
@@ -117,15 +118,21 @@ def test_collect_metrics_dataset_problems_skip_enrichment(tmp_path) -> None:
     assert cm._load_dataset_lookup({"path": "bad.yaml"}, config_path=anchor.config_path) == {}
 
 
-def test_a_named_store_that_is_not_in_the_infra_manifest_is_refused(monkeypatch) -> None:
-    from mas.lab import connections
+def test_a_named_store_that_is_not_in_the_bound_infra_is_refused(tmp_path) -> None:
+    from mas.ctl.workspace.config import bind_infra_refs
 
-    monkeypatch.setattr(connections, "load_infra_store", lambda store_id: None)
-    with pytest.raises(ValueError, match="store 'nope' not found"):
-        ser._load_named_store("s", "nope")
-    spec = DatastoreSpec(name="x", type="sqlite", path="x.db")
-    monkeypatch.setattr(connections, "load_infra_store", lambda store_id: spec)
-    assert ser._load_named_store("s", "x") is spec
+    store = tmp_path / "stores.yaml"
+    store.write_text(
+        "apiVersion: infra/v1\nkind: Datastore\nmetadata: {name: s}\nspec:\n  stores:\n"
+        "    x: {type: sqlite, path: x.db}\n    neo4j: {uri: 'bolt://h:7687'}\n",
+        encoding="utf-8",
+    )
+    with bind_infra_refs([str(store)]):
+        with pytest.raises(ValueError, match="store 'nope' not found"):
+            ser._load_named_store("s", "nope")
+        spec = ser._load_named_store("s", "x")
+        assert (spec.name, spec.type, spec.path) == ("x", "sqlite", "x.db")
+        assert ser._load_named_store("s", "neo4j").type == "neo4j"  # the type defaults to the name
 
 
 def test_collect_metrics_resolves_a_dataset_by_name_and_skips_when_it_cannot(monkeypatch, tmp_path) -> None:

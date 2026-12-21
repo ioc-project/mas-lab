@@ -1,7 +1,7 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
 # Infra manifest — where a KG serializes.
-# Shortcut: set $NEO4J_URI instead of passing this file.
+# Or declare a `neo4j` row in a `kind: Datastore` infra instead of passing this file.
 apiVersion: mas/v1
 kind: Infra
 metadata:

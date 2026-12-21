@@ -1,7 +1,7 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
 # Infra manifest — where a span set serializes over OTLP HTTP.
-# Shortcut: set $OTEL_EXPORTER_OTLP_ENDPOINT instead of passing this file.
+# Or declare an `otel` row in a `kind: Datastore` infra instead of passing this file.
 apiVersion: mas/v1
 kind: Infra
 metadata:

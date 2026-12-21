@@ -20,7 +20,6 @@ from typing import Any
 import pytest
 from mas.library.standard.plugins.sandbox import confined
 from mas.library.standard.plugins.sandbox.confined import ConfinedSandbox, SandboxUnavailable
-from mas.runtime import hostenv
 
 
 class _Exit(BaseException):
@@ -62,11 +61,11 @@ def test_the_child_confines_itself_then_runs_the_body_in_the_root(tmp_path: Path
     # kills: a body run before the restriction, or outside root, or without the environment it is told about
     applied: list[Path] = []
     sb = _sandbox(tmp_path, monkeypatch, applied)
-    seen = lambda: (os.getcwd(), hostenv.get("MAS_EXECUTE_ROOT"), tempfile.gettempdir(), confined._IN_CHILD)  # noqa: E731
+    seen = lambda: (os.getcwd(), tempfile.gettempdir(), confined._IN_CHILD)  # noqa: E731
     code, (kind, value) = _child(sb, seen, False, monkeypatch, tmp_path)
     real_root = os.path.realpath(tmp_path / "root")
     assert (code, kind) == (0, "ok")
-    assert value == [real_root, str(tmp_path / "root"), os.path.join(real_root, ".tmp"), True]
+    assert value == [real_root, os.path.join(real_root, ".tmp"), True]
     assert applied == [Path(real_root)]
 
 

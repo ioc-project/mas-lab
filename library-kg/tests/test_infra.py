@@ -68,12 +68,44 @@ def test_shipped_yaml_manifest():
     assert neo4j_target(manifest).resolved_uri() == "bolt://localhost:7687"
 
 
-def test_env_is_shortcut_for_neo4j_manifest(monkeypatch):
-    from mas.library.kg.infra import resolve_neo4j
+def test_the_neo4j_order_flag_infra_bound_row_connections_default(tmp_path, monkeypatch):
+    from mas.ctl.workspace.config import bind_infra_refs
+    from mas.lab.connections import bind_user_connections, reset_user_connections
+    from mas.runtime import settings
 
-    monkeypatch.setenv("NEO4J_URI", "bolt://from-env:7687")
-    t = resolve_neo4j()
-    assert t.uri == "bolt://from-env:7687"
+    from mas.library.kg.infra import resolve_neo4j, resolve_neo4j_conn
+
+    store = tmp_path / "stores.yaml"
+    store.write_text(
+        "apiVersion: infra/v1\nkind: Datastore\nmetadata: {name: s}\nspec:\n  stores:\n"
+        "    neo4j: {uri: 'bolt://row:7687', user: rowuser, password: {secret: neo4j}}\n",
+        encoding="utf-8",
+    )
+    infra = {"targets": [{"kind": "Neo4j", "uri": "bolt://infra:7687"}]}
+    assert resolve_neo4j().uri == "bolt://localhost:7687"  # default
+    with settings.using(
+        {"NEO4J_URI": "bolt://from-shell:7687"}
+    ):  # the setting is the last fallback
+        assert resolve_neo4j().uri == "bolt://from-shell:7687"
+    token = bind_user_connections(
+        {"connections": {"neo4j": {"uri": "bolt://conn:7687", "database": "conndb"}}}
+    )
+    try:
+        assert resolve_neo4j().uri == "bolt://conn:7687"
+        with bind_infra_refs([str(store)]):
+            bound = resolve_neo4j()
+            assert (bound.uri, bound.username, bound.database) == (
+                "bolt://row:7687",
+                "rowuser",
+                "conndb",
+            )
+            assert bound.password is not None  # the row's SecretRef, never a value
+            assert resolve_neo4j(infra).uri == "bolt://infra:7687"
+            assert resolve_neo4j(infra, uri="bolt://flag:7687").uri == "bolt://flag:7687"
+            assert resolve_neo4j_conn(uri="bolt://flag:7687", username="u")["username"] == "u"
+            assert resolve_neo4j_conn()["uri"] == "bolt://row:7687"
+    finally:
+        reset_user_connections(token)
 
 
 def test_missing_target_raises():

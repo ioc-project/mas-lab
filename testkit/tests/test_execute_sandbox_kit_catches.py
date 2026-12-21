@@ -15,7 +15,6 @@ from unittest import mock
 
 import pytest
 from kit_rows import one_row
-from mas.runtime import hostenv
 from mas.runtime.registry import get_registry
 from mas.testkit.contracts.execute_sandbox import (
     INVARIANTS,
@@ -86,7 +85,7 @@ class Good:
     def run(self, fn, *, tool_name: str = ""):
         previous = self._enter()
         try:
-            with hostenv.overlay({"MAS_EXECUTE_ROOT": str(self.root)}), jailed(self.root):
+            with jailed(self.root):
                 return fn()
         finally:
             os.chdir(previous)
@@ -96,7 +95,7 @@ class Good:
         async with lock:
             previous = self._enter()
             try:
-                with hostenv.overlay({"MAS_EXECUTE_ROOT": str(self.root)}), jailed(self.root):
+                with jailed(self.root):
                     return await fn()
             finally:
                 os.chdir(previous)
@@ -262,7 +261,7 @@ class WritesAnywhere(Good):
     def run(self, fn, *, tool_name: str = ""):
         previous = self._enter()
         try:
-            with hostenv.overlay({"MAS_EXECUTE_ROOT": str(self.root)}):
+            with contextlib.nullcontext():
                 return fn()
         finally:
             os.chdir(previous)
@@ -272,7 +271,7 @@ class WritesAnywhere(Good):
         async with lock:
             previous = self._enter()
             try:
-                with hostenv.overlay({"MAS_EXECUTE_ROOT": str(self.root)}):
+                with contextlib.nullcontext():
                     return await fn()
             finally:
                 os.chdir(previous)
@@ -296,7 +295,7 @@ class LeaksDirOnFailure(Good):
     def run(self, fn, *, tool_name: str = ""):
         previous = os.getcwd()
         os.chdir(self.root)
-        with hostenv.overlay({"MAS_EXECUTE_ROOT": str(self.root)}):
+        with contextlib.nullcontext():
             result = fn()  # a raise skips the line below
         os.chdir(previous)
         return result
@@ -331,12 +330,10 @@ class Drifts(Good):
 
 
 class AsyncWithoutRoot(Good):
+    """The async door does not move the body into the sandbox's place."""
+
     async def arun(self, fn, *, tool_name: str = ""):
-        previous = self._enter()
-        try:
-            return await fn()  # the exported root is missing on this door
-        finally:
-            os.chdir(previous)
+        return await fn()  # this door runs the body where the host stands
 
 
 class NestedGoesHome(Good):
@@ -347,7 +344,7 @@ class NestedGoesHome(Good):
     def run(self, fn, *, tool_name: str = ""):
         self._enter()
         try:
-            with hostenv.overlay({"MAS_EXECUTE_ROOT": str(self.root)}):
+            with contextlib.nullcontext():
                 return fn()
         finally:
             os.chdir(self._home)
@@ -357,7 +354,7 @@ class NoTurns(Good):
     async def arun(self, fn, *, tool_name: str = ""):
         previous = self._enter()
         try:
-            with hostenv.overlay({"MAS_EXECUTE_ROOT": str(self.root)}):
+            with contextlib.nullcontext():
                 return await fn()
         finally:
             os.chdir(previous)
@@ -427,7 +424,7 @@ class OutOfProcessNestedGoesHome(OutOfProcess):
     def run(self, fn, *, tool_name: str = ""):
         self._enter()
         try:
-            with hostenv.overlay({"MAS_EXECUTE_ROOT": str(self.root)}):
+            with contextlib.nullcontext():
                 return self._child(fn)
         finally:
             os.chdir(self._home)

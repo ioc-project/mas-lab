@@ -33,7 +33,6 @@ allowed:
   driver/tables.py: [await]
   driver/world.py: [rand]
   entrypoint.py: [env]
-  hostenv.py: [proc]
   http_timeout.py: [net]
   kernel/control.py: [fs]
   kernel/peers.py: [fs]

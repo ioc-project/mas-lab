@@ -150,6 +150,7 @@ class RunResult:
     """``ok``, ``cached``, ``error`` or ``missing`` (no result was written)."""
     error: str = ""
     attempts: int = 0
+    failure_class: str = ""
 
     @property
     def complete(self) -> bool:
@@ -173,6 +174,7 @@ def read_results(
             str(data.get("status") or "error"),
             str(data.get("error") or ""),
             _spent(data.get("attempts"), default=1),
+            str(data.get("failure_class") or ""),
         )
     return out
 
@@ -199,7 +201,9 @@ def runs_to_retry(
             again.append(run)
             spent[ident] = 0
             continue
-        history = [AttemptRecord("error", result.error)] * max(1, min(result.attempts, MAX_SPENT_ATTEMPTS))
+        history = [AttemptRecord("error", result.error, failure_class=result.failure_class)] * max(
+            1, min(result.attempts, MAX_SPENT_ATTEMPTS)
+        )
         if retrier.decide(history).retry:
             again.append(run)
             spent[ident] = result.attempts

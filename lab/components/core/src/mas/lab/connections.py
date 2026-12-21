@@ -1,31 +1,35 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Connection resolution for lab codecs: hosts from hostenv, passwords as SecretRef.
+"""Connection resolution for lab codecs: the spec first, passwords as SecretRef.
 
-Credentials are declared in an infra Datastore manifest (committed, no secrets).
-The password is a SecretRef; the value lives in the secret store
-(``mas-ctl secrets set neo4j`` / ``mas-ctl secrets set clickhouse``).
+The stable configuration is a ``kind: Datastore`` infra row (committed, no secrets)::
 
-Resolution order for each non-secret field (highest → lowest priority):
-  1. **CLI flag**                    ``--uri``, ``--user``, ``--database``
-  2. **InfraManifest**               ``config/infra/neo4j.yaml`` / ``kind: Datastore``
-                                     discovered via the nearest ``config.yaml``
-  3. **User connections** (ctl loads ``$XDG_CONFIG_HOME/mas/connections.yaml`` and binds it)
-  4. **Host values**                 ``NEO4J_URI`` / ``NEO4J_USER`` / ``CLICKHOUSE_HOST`` (non-secret)
-  5. **Built-in default**            ``bolt://localhost:7687``, user ``neo4j``, db ``neo4j``
-
-Canonical infra manifest (committed)::
-
-    # config/infra/neo4j.yaml
-    api_version: infra/v1
+    apiVersion: infra/v1
     kind: Datastore
+    metadata: {name: stores}
     spec:
       stores:
         neo4j:
-          uri:      bolt://localhost:7687
-          user:     neo4j
-          password: {secret: neo4j}
+          uri: bolt://localhost:7687
+          user: neo4j
           database: neo4j
+          password: {secret: neo4j}
+
+The password is a SecretRef; the value lives in the secret store
+(``mas-ctl secrets set neo4j`` / ``mas-ctl secrets set clickhouse``).
+
+Resolution order for each field (highest to lowest priority):
+  1. **Explicit value**   a step parameter or a CLI flag
+  2. **Run setting**      ``NEO4J_URI`` / ``NEO4J_USER`` / ``NEO4J_DB_AGENT``, ``CLICKHOUSE_HOST`` / ``_PORT`` /
+                          ``_USER`` / ``_DATABASE`` and ``OTEL_EXPORTER_OTLP_ENDPOINT``, as the command line read
+                          them from the shell (``mas.runtime.settings``): the last-minute override
+  3. **Bound Datastore row** ``stores.neo4j`` / ``stores.clickhouse`` / ``stores.otel`` of the bound infra
+  4. **User connections**  ctl loads ``$XDG_CONFIG_HOME/mas/connections.yaml`` and binds it
+  5. **Built-in default**  ``bolt://localhost:7687``, ``localhost:8123``, ...
+
+A step's own ``infra:`` target file sits between 1 and 2 as well; the step resolvers of the telemetry and
+KG libraries handle it before they call these functions. No environment variable is read here: the shell's
+values reach this code only through the run settings.
 """
 
 from __future__ import annotations
@@ -33,7 +37,7 @@ from __future__ import annotations
 from contextvars import ContextVar, Token
 from typing import Any, Dict, Mapping, Optional
 
-from mas.runtime import hostenv
+from mas.runtime import hostenv, settings
 
 _USER_CONNECTIONS: ContextVar[Mapping[str, Any] | None] = ContextVar("mas_lab_user_connections", default=None)
 
@@ -81,36 +85,34 @@ def _load_named_connection(name: str) -> Dict[str, Any]:
     return dict(entry) if isinstance(entry, dict) else {}
 
 
-def load_infra_store(store_id: str) -> Optional[Any]:
-    """Return the ``DatastoreSpec`` for *store_id* from the nearest infra manifest.
+def bound_row(name: str) -> Dict[str, Any]:
+    """The bound ``Datastore`` row *name* (``{}`` when no infra is bound or the row is absent)."""
+    from mas.ctl.infra.lab_rows import bound_store
 
-    Discovers the infra bundle referenced by the nearest ``config.yaml``
-    (same chain used by mas-runtime and mas-ctl), loads it, and returns the
-    matching ``DatastoreSpec`` from ``infra.stores``.  Returns ``None`` on any
-    failure (missing workspace, missing infra ref, missing store entry).
-    """
-    try:
-        from mas.ctl.infra.models import InfraManifest  # noqa: F401
-        from mas.ctl.infra.resolve import resolve_infra_refs as resolve_infra_ref_to_manifest
-        from mas.lab.workspace import WorkspaceConfig
-    except ImportError:
-        return None
+    return bound_store(name) or {}
 
-    try:
-        ws = WorkspaceConfig.load()
-        if not ws.found:
-            return None
 
-        # Try mas.lab > mas_ctl sections for the infra ref (same fallback as mas-lab eval)
-        infra_ref: Optional[str] = ws.get("mas_lab", "infra") or ws.get("mas_ctl", "infra")
-        if not infra_ref:
-            return None
+def declared_password(name: str) -> Any:
+    """The raw password (a SecretRef, never a value) the bound row, else the user connections, declare."""
+    row = bound_row(name)
+    return row["password"] if row.get("password") not in (None, "") else _load_named_connection(name).get("password")
 
-        fake_flavour = ws._path / "_conn.yaml"
-        infra = resolve_infra_ref_to_manifest(infra_ref, fake_flavour)
-        return infra.stores.get(store_id)
-    except Exception:
-        return None
+
+def _pick(key: str, flag: Any, rows: list[Mapping[str, Any]], default: Any) -> Any:
+    """*flag* if given, else the first row holding *key*, else *default*."""
+    if flag is not None:
+        return flag
+    for row in rows:
+        if key in row:
+            resolved = _resolve_value(row[key])
+            if resolved:
+                return resolved
+    return default
+
+
+def _from_settings(**names: str) -> Dict[str, Any]:
+    """A row of the run settings: ``{field: value}`` for each ``field=SETTING_NAME`` that is set."""
+    return {key: value for key, name in names.items() if (value := settings.get(name).strip())}
 
 
 # ---------------------------------------------------------------------------
@@ -128,39 +130,34 @@ def resolve_clickhouse_conn(
     """Return the ClickHouse HTTP connection data, without a password.
 
     Resolution order per field:
-        CLI flag > user connections (bound by ctl) > CLICKHOUSE_* host values > built-in default
+        explicit value > ``CLICKHOUSE_*`` setting (command-line override) > bound ``clickhouse`` Datastore row
+        > user connections > built-in default
 
     Nothing here touches the secret store: a caller that authenticates asks
     :func:`resolve_clickhouse_password` for the password when it connects.
 
-    ``uri`` (``https://...`` for TLS) comes from the user connections only.
+    ``uri`` (``https://...`` for TLS) comes from the row or the user connections only.
 
     Returns:
         Dict with keys: ``host``, ``port`` (int), ``user``, ``database``, ``uri``.
     """
-    cfg = _load_named_connection("clickhouse")
-
-    def _pick_ch(key: str, cli_val, env_var: str, default: Any) -> Any:
-        if cli_val is not None:
-            return cli_val
-        if key in cfg:
-            resolved = _resolve_value(cfg[key])
-            if resolved:
-                return resolved
-        return hostenv.get(env_var) or default
-
-    raw_port = _pick_ch("port", port, "CLICKHOUSE_PORT", 8123)
+    rows = [
+        _from_settings(
+            host="CLICKHOUSE_HOST", port="CLICKHOUSE_PORT", user="CLICKHOUSE_USER", database="CLICKHOUSE_DATABASE"
+        ),
+        bound_row("clickhouse"),
+        _load_named_connection("clickhouse"),
+    ]
     try:
-        resolved_port = int(raw_port)
+        resolved_port = int(_pick("port", port, rows, 8123))
     except (TypeError, ValueError):
         resolved_port = 8123
-
     return {
-        "host": _pick_ch("host", host, "CLICKHOUSE_HOST", "localhost"),
+        "host": _pick("host", host, rows, "localhost"),
         "port": resolved_port,
-        "user": _pick_ch("user", user, "CLICKHOUSE_USER", "admin"),
-        "database": _pick_ch("database", database, "CLICKHOUSE_DATABASE", "default"),
-        "uri": cfg.get("uri") or "",
+        "user": _pick("user", user, rows, "admin"),
+        "database": _pick("database", database, rows, "default"),
+        "uri": _pick("uri", None, rows, ""),
     }
 
 
@@ -174,8 +171,13 @@ def reveal_password(raw: Any) -> str:
 
 
 def resolve_clickhouse_password() -> str:
-    """Reveal the ClickHouse password the user connections declare, at the call that connects."""
-    return reveal_password(_load_named_connection("clickhouse").get("password"))
+    """Reveal the ClickHouse password the bound row or the user connections declare, at the call that connects."""
+    return reveal_password(declared_password("clickhouse"))
+
+
+def resolve_neo4j_password() -> str:
+    """Reveal the Neo4j password the bound row or the user connections declare, at the call that connects."""
+    return reveal_password(declared_password("neo4j"))
 
 
 def resolve_neo4j_conn(
@@ -183,42 +185,37 @@ def resolve_neo4j_conn(
     uri: Optional[str] = None,
     user: Optional[str] = None,
     database: Optional[str] = None,
-    store_id: str = "neo4j",
 ) -> Dict[str, Any]:
     """Return the Neo4j Bolt connection data, without a password.
 
     Resolution order per field:
-        CLI flag > infra manifest store (store_id) > user connections (bound by ctl) > built-in default
+        explicit value > ``NEO4J_*`` setting (command-line override) > bound ``neo4j`` Datastore row > user connections
+        > built-in default
 
-    Nothing here touches the secret store: a caller that authenticates reads the password from its target.
+    Nothing here touches the secret store: see :func:`resolve_neo4j_password`.
 
     Returns:
         Dict with keys: ``uri``, ``user``, ``database``.
     """
-    store = load_infra_store(store_id) if store_id else None
-    if store is not None:
-        return {
-            "uri": uri or getattr(store, "uri", None) or "bolt://localhost:7687",
-            "user": user or getattr(store, "user", None) or "neo4j",
-            "database": database or getattr(store, "database", None) or "neo4j",
-        }
-
-    cfg = _load_named_connection("neo4j")
-
-    def _pick(key: str, cli_val, default: Any) -> Any:
-        if cli_val is not None:
-            return cli_val
-        if key in cfg:
-            resolved = _resolve_value(cfg[key])
-            if resolved:
-                return resolved
-        return default
-
+    rows = [
+        _from_settings(uri="NEO4J_URI", user="NEO4J_USER", database="NEO4J_DB_AGENT"),
+        bound_row("neo4j"),
+        _load_named_connection("neo4j"),
+    ]
     return {
-        "uri": _pick("uri", uri, "bolt://localhost:7687"),
-        "user": _pick("user", user, "neo4j"),
-        "database": _pick("database", database, "neo4j"),
+        "uri": _pick("uri", uri, rows, "bolt://localhost:7687"),
+        "user": _pick("user", user, rows, "neo4j"),
+        "database": _pick("database", database, rows, "neo4j"),
     }
+
+
+def resolve_otel_endpoint(endpoint: Optional[str] = None) -> str:
+    """The OTLP collector endpoint.
+
+    Explicit value > ``OTEL_EXPORTER_OTLP_ENDPOINT`` setting (command-line override) > bound ``otel`` row >
+    user connections, else ``""``."""
+    rows = [_from_settings(endpoint="OTEL_EXPORTER_OTLP_ENDPOINT"), bound_row("otel"), _load_named_connection("otel")]
+    return str(_pick("endpoint", endpoint, rows, ""))
 
 
 def ensure_service_running(

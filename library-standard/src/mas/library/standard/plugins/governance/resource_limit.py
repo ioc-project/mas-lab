@@ -4,12 +4,8 @@
 
 from __future__ import annotations
 
-import threading
-import weakref
-
 from mas.library.standard.lib.limits import number_limit
 from mas.library.standard.lib.resources.probe import max_rss_mb, total_cpu_s
-from mas.runtime import hostenv
 from mas.runtime.contracts.governance import EgressIntentView
 from mas.runtime.contracts.resource_probe import new_resource_probe
 from mas.runtime.kernel.config import KernelConfig
@@ -19,38 +15,9 @@ PLUGIN_ID = "resource_limit"
 REASON_RSS = "resource-limit:rss"
 REASON_CPU = "resource-limit:cpu"
 
-# The names the skill script sandbox reads (mirrors ``sandbox.runner``; this library does not import it).
-_TOOL_CPU_ENV = "MAS_TOOL_CPU_LIMIT_S"
-_TOOL_MEMORY_ENV = "MAS_TOOL_MEMORY_LIMIT_MB"
-
 
 def _limit(name: str, raw: object) -> float | None:
     return number_limit("resource_limit", name, raw, allow_zero=False)
-
-
-# The tool limits exported by the plugins that are alive: the overlay is process-wide, so what a plugin exports must
-# end with it, and with several alive the lowest value of each name wins (a limit is only ever lowered).
-_EXPORTS: dict[int, dict[str, str]] = {}
-_EXPORTED_NAMES = (_TOOL_CPU_ENV, _TOOL_MEMORY_ENV)
-_EXPORT_LOCK = threading.Lock()
-
-
-def _publish() -> None:
-    """Make the overlay hold the lowest value each live plugin exported, and nothing for a name none exports."""
-    with _EXPORT_LOCK:
-        wanted = {
-            name: str(min(float(v[name]) for v in _EXPORTS.values() if name in v))
-            for name in _EXPORTED_NAMES
-            if any(name in v for v in _EXPORTS.values())
-        }
-        hostenv.clear_overlay([n for n in _EXPORTED_NAMES if n not in wanted])
-        if wanted:
-            hostenv.set_overlay(wanted)
-
-
-def _release(key: int) -> None:
-    _EXPORTS.pop(key, None)
-    _publish()
 
 
 class ResourceLimitPlugin:
@@ -66,12 +33,10 @@ class ResourceLimitPlugin:
     * ``max_cpu_s``: CPU seconds (user plus system) used by the lab process and its ended children since this
       plugin was created.
     * ``tool_max_cpu_s``, ``tool_max_memory_mb``: limits for the subprocess of a skill script (the sandbox of the
-      skills library applies them with ``setrlimit`` before the script starts: CPU time, and address space). They
-      can lower the sandbox's fixed limits (60 s, 512 MB), never raise them. They are process-wide while exported.
-      Memory is enforced where the OS enforces address-space limits (Linux); macOS accepts the call and does not
-      enforce it.
-      The limits are exported while the plugin lives and withdrawn by ``close()`` or when it is collected; with
-      several plugins alive the lowest value of each applies.
+      skills library reads them from the running spec of the session and applies them with ``setrlimit`` before
+      the script starts: CPU time, and address space). They can lower the sandbox's fixed limits (60 s, 512 MB),
+      never raise them, and bind only the session whose spec holds them. Memory is enforced where the OS enforces
+      address-space limits (Linux); macOS accepts the call and does not enforce it.
     """
 
     plugin_id = "resource_limit@v1"
@@ -92,21 +57,6 @@ class ResourceLimitPlugin:
         self.tool_max_memory_mb = _limit("tool_max_memory_mb", tool_max_memory_mb)
         self._probe = new_resource_probe()
         self._cpu_start = total_cpu_s(self._probe.usage())
-        exported = {}
-        if self.tool_max_cpu_s is not None:
-            exported[_TOOL_CPU_ENV] = str(self.tool_max_cpu_s)
-        if self.tool_max_memory_mb is not None:
-            exported[_TOOL_MEMORY_ENV] = str(self.tool_max_memory_mb)
-        self._key = id(self)
-        if exported:
-            _EXPORTS[self._key] = exported
-            _publish()
-        # the limits end with the plugin: closed, or collected with its session
-        self._finalizer = weakref.finalize(self, _release, self._key)
-
-    def close(self) -> None:
-        """Withdraw this plugin's tool limits; those of another live plugin stay."""
-        self._finalizer()
 
     def refusal(self) -> tuple[str, str] | None:
         """``(typed reason, text)`` when a limit is exceeded, else ``None``."""

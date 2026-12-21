@@ -210,15 +210,22 @@ def test_from_binding_honours_otlp_endpoint(tmp_path: Path, monkeypatch) -> None
     plugin.close()
 
 
-def test_from_binding_defaults_to_otel_exporter_env(tmp_path: Path, monkeypatch) -> None:
-    """Spec plugin + ``$OTEL_EXPORTER_OTLP_ENDPOINT`` is enough — no infra YAML."""
+def test_from_binding_defaults_to_the_bound_otel_row(tmp_path: Path) -> None:
+    """Spec plugin + a bound ``otel`` Datastore row is enough."""
+    from mas.ctl.workspace.config import bind_infra_refs
     from mas.library.telemetry.plugins.otel_plugin import OtelObservabilityPlugin
 
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318")
+    row = tmp_path / "stores.yaml"
+    row.write_text(
+        "apiVersion: infra/v1\nkind: Datastore\nmetadata: {name: s}\nspec:\n  stores:\n"
+        "    otel: {endpoint: 'http://localhost:4318'}\n",
+        encoding="utf-8",
+    )
     binding = ObservabilityBinding(
         plugins=["otel"],
         plugin_configs={"otel": {"output_path": str(tmp_path / "out.jsonl"), "app_name": "sample-app"}},
     )
-    plugin = OtelObservabilityPlugin.from_binding(binding, base_dir=tmp_path, agent_id="a")
+    with bind_infra_refs([str(row)]):
+        plugin = OtelObservabilityPlugin.from_binding(binding, base_dir=tmp_path, agent_id="a")
     assert plugin is not None
     plugin.close()

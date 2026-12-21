@@ -17,7 +17,7 @@ from mas.ctl.session.manifest_config import engine_use_tool_loop, kernel_config_
 from mas.ctl.workspace.config import UserConfig, WorkspaceConfig, merge_infra_refs
 from mas.library.standard.lib.llm.cache import resolve_cache_path
 from mas.library.standard.lib.llm.reasoning import reasoning_settings_from_manifest
-from mas.runtime import hostenv
+from mas.runtime import settings
 from mas.runtime.agent_defaults import default_pattern_plugin_id
 from mas.runtime.contracts.context_host import ContextHost
 from mas.runtime.contracts.engine import new_engine
@@ -284,12 +284,14 @@ def build_engine(
 
     infra_base = str(llm_proxy.get("api_base") or "").strip()
     env_base = _env_llm_base()
+    # Safety exception to "the override wins": OPENAI_BASE_URL is the OpenAI SDK's ambient variable, not a MAS Lab
+    # override, and the API key follows the address. It only fills an address the spec leaves out.
     api_base = infra_base or env_base
     if not infra_base and env_base:
         from mas.ctl.env import warn_endpoint_from_env
 
         warn_endpoint_from_env(
-            "OPENAI_BASE_URL" if hostenv.get("OPENAI_BASE_URL", "").strip() else "OPENAI_API_BASE", env_base
+            "OPENAI_BASE_URL" if settings.get("OPENAI_BASE_URL").strip() else "OPENAI_API_BASE", env_base
         )
     if infra_base and env_base and infra_base.rstrip("/") != env_base.rstrip("/"):
         logger.warning(
@@ -319,7 +321,7 @@ def build_engine(
             name: ({**leaf, "api_base": env_base} if not str((leaf or {}).get("api_base") or "").strip() else leaf)
             for name, leaf in llm_proxies.items()
         }
-    cache_path = Path(str(cache_raw)) if cache_raw else resolve_cache_path()
+    cache_path = resolve_cache_path(cache_raw or None)
     _ensure_llm_cache_pipeline(
         llm_proxy,
         cache_read=cache_read,
@@ -485,8 +487,8 @@ def _ensure_llm_cache_pipeline(
 
 
 def _bool_env(name: str) -> bool | None:
-    raw = hostenv.get(name)
-    if raw is None or raw.strip() == "":
+    raw = settings.get(name)
+    if raw.strip() == "":
         return None
     return raw.strip().lower() in ("1", "true", "yes", "on")
 
@@ -494,8 +496,8 @@ def _bool_env(name: str) -> bool | None:
 def _env_llm_base() -> str:
     """OpenAI SDK ``OPENAI_BASE_URL``, then the older ``OPENAI_API_BASE`` name (refused with credentials at install)."""
     for name in ("OPENAI_BASE_URL", "OPENAI_API_BASE"):
-        raw = hostenv.get(name)
-        if raw and raw.strip():
+        raw = settings.get(name)
+        if raw.strip():
             return raw.strip()
     return ""
 
@@ -513,13 +515,13 @@ def _cache_read_enabled(
     if override is not None:
         return override
     cache = _cache_settings(runtime_engine)
+    env = _bool_env("MAS_LLM_CACHE_READ")
+    if env is not None:
+        return env
     if cache.get("enabled") is False:
         return False
     if isinstance(cache.get("read"), bool):
         return cache["read"]
-    env = _bool_env("MAS_LLM_CACHE_READ")
-    if env is not None:
-        return env
     return False
 
 
@@ -531,13 +533,13 @@ def _cache_write_enabled(
     if override is not None:
         return override
     cache = _cache_settings(runtime_engine)
+    env = _bool_env("MAS_LLM_CACHE_WRITE")
+    if env is not None:
+        return env
     if cache.get("enabled") is False:
         return False
     if isinstance(cache.get("write"), bool):
         return cache["write"]
-    env = _bool_env("MAS_LLM_CACHE_WRITE")
-    if env is not None:
-        return env
     return False
 
 
@@ -548,9 +550,9 @@ def _stream_enabled(
 ) -> bool:
     if override is not None:
         return override
-    if isinstance((runtime_engine or {}).get("stream"), bool):
-        return bool(runtime_engine["stream"])
     env = _bool_env("MAS_LLM_STREAM")
     if env is not None:
         return env
+    if isinstance((runtime_engine or {}).get("stream"), bool):
+        return bool(runtime_engine["stream"])
     return False

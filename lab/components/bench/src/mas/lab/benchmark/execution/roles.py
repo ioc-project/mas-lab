@@ -87,13 +87,18 @@ class Scheduler(Protocol):
 
 @dataclass(frozen=True)
 class AttemptResult:
-    """What one invoke produced. ``fatal`` marks a failure no retry may repair."""
+    """What one invoke produced. ``fatal`` marks a failure no retry may repair.
+
+    ``failure_class`` is the runtime's :class:`~mas.runtime.reliability.classes.FailureClass` value
+    (``transient``, ``fatal``, ...) when the failure carried one, else ``""``.
+    """
 
     result: dict
     status: str
     error: str = ""
     output: str = ""
     fatal: bool = False
+    failure_class: str = ""
 
 
 class Executor(Protocol):
@@ -124,6 +129,7 @@ class AttemptRecord:
     status: str
     error: str = ""
     fatal: bool = False
+    failure_class: str = ""
 
 
 @dataclass(frozen=True)

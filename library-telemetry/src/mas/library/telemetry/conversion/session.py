@@ -26,7 +26,6 @@ from mas.library.telemetry.conversion.profiles import (
     normalize_converter_profile,
 )
 from mas.library.telemetry.exceptions import OtelSdkUnavailableError
-from mas.runtime import hostenv
 
 
 def check_otlp_headers(headers: Any, *, path: str = "otel.headers") -> dict[str, Any]:
@@ -177,7 +176,18 @@ def create_otel_export(
     file_exporter = JSONLineFileSpanExporter(spans_path)
     exporters: list = [file_exporter]
     if not otlp_endpoint:
-        otlp_endpoint = hostenv.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip() or None
+        # no endpoint given: the ``otel`` row of the bound Datastore infra, if a job bound one, then the setting
+        try:
+            from mas.ctl.infra.lab_rows import bound_store
+        except ImportError:
+            bound_store = None
+        row = bound_store("otel") if bound_store else None
+        otlp_endpoint = str((row or {}).get("endpoint") or "").strip() or None
+        if otlp_endpoint is None:
+            from mas.runtime import settings
+
+            # last fallback, as before: the shell's OTEL_EXPORTER_OTLP_ENDPOINT the command line read
+            otlp_endpoint = settings.get("OTEL_EXPORTER_OTLP_ENDPOINT").strip() or None
     # One reveal per build; the values live in this frame and in the exporters, nowhere else.
     headers = None
     if otlp_endpoint:

@@ -25,9 +25,9 @@ def run_neo4j_dump(
 ) -> KGArtifact:
     """Fetch a session KG from Neo4j and return it as a KGArtifact.
 
-    Connection params fall back to host values
-    (``NEO4J_URI``, ``NEO4J_USER``, ``NEO4J_DB_AGENT``). The password is a
-    SecretRef (required unless optional); none declared means no password.
+    Connection params fall back to the ``neo4j`` row of the bound ``Datastore``
+    infra, then the user connections, then the built-in defaults. The password
+    is a SecretRef (required unless optional); none declared means no password.
 
     Args:
         session_id: Session ID to retrieve (preferred over run_id).

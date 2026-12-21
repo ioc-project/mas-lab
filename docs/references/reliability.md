@@ -186,14 +186,16 @@ These YAML fields are flattened from any plugin stanza. The runtime installs the
 Ingress `retry` re-issues the scheduled LLM or tool call up to
 `max_gov_retries` (default 2).
 
-### Environment (last resort, interactive sessions only)
+### Environment (last-minute override, read once by the command line)
+
+The stable way is a `retry` layer on the infra pipeline (`max_attempts`, `backoff_s`). These keys are for a one-off change from the command line.
 
 | Variable | Effect |
 |----------|--------|
 | `MAS_LLM_HTTP_RETRIES` | Extra LLM HTTP retries (`attempts = retries + 1`). Default `3`. |
 | `MAS_LLM_HTTP_RETRY_BACKOFF` | Base backoff seconds (minimum `0.05`); also disables jitter. |
 
-ctl reads these for one interactive session and passes the values down. The runtime does not read them. They fill keys the pipeline retry did not set. An explicit pipeline param wins. Do not put them in `.env` profiles or in a spec. Prefer a `retry` layer on the infra pipeline. See [user-config.md](../user-config.md).
+ctl reads these for one interactive session and passes the values down. The runtime does not read them. They fill keys the pipeline retry did not set. An explicit pipeline param wins. Do not put them in `.env` profiles. Write the same values in the `retry` layer of the spec instead. See [user-config.md](../user-config.md).
 
 ---
 

@@ -47,9 +47,10 @@ def smoke_env(tmp_path, monkeypatch):
     monkeypatch.setenv("MAS_INFRA_REFS", mas_infra_refs_for_ci())
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
     monkeypatch.setenv("MAS_LLM_CACHE", str(tmp_path / "llm_cache.json"))
-    from mas.library.standard.lib.llm import cache as _llm_cache
+    from mas.runtime import settings
 
-    monkeypatch.setitem(_llm_cache._PATHS, "cli", str(tmp_path / "llm_cache.json"))
+    monkeypatch.setattr(settings, "_DEFAULT", settings._DEFAULT)  # restored at teardown
+    settings.install_default({"MAS_LLM_CACHE": str(tmp_path / "llm_cache.json"), "MAS_MCE_OFFLINE": "1"})
     monkeypatch.setenv("MAS_WORKSPACE_ROOT", str(_SAMPLE_WS))
     # Spawn workers rebuild their store from settings, so the smoke key lives in a real file store.
     from mas.ctl.secrets import init_secrets_dir, write_file_secret

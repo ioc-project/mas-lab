@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 from mas.ctl.service.engine import ServiceEngine
-from mas.ctl.service.env import build_env, export_env, exported_env, release_env
+from mas.ctl.service.env import build_env, export_env, exported_env, job_exports
 from mas.ctl.service.pidfiles import reap_leftovers, write_pidfile
 from mas.ctl.service.procs import command_digest
 from mas.ctl.service.providers import ComposeProvider
@@ -249,14 +249,22 @@ def test_build_env_is_an_allowlist_and_a_secret_reaches_the_child_only() -> None
     assert build_env(ServiceSpec(name="a", env_mode="minimal"), base) == {"PATH": "/bin"}
 
 
-def test_exports_are_counted_and_a_conflict_is_refused() -> None:
-    export_env("a", {"SVC_X": "1"})
-    export_env("b", {"SVC_X": "1"})
-    with pytest.raises(RuntimeError, match="conflicts"):
-        export_env("c", {"SVC_X": "2"}, label="c")
-    release_env("a")
-    assert exported_env()["SVC_X"] == "1"
-    release_env("b")
+def test_exports_belong_to_one_job() -> None:
+    import threading
+
+    seen: dict[str, str] = {}
+
+    def job(name: str, value: str) -> None:
+        with job_exports():
+            export_env({"SVC_X": value})
+            barrier.wait()  # both jobs hold their export at the same time
+            seen[name] = exported_env()["SVC_X"]
+
+    barrier = threading.Barrier(2)
+    threads = [threading.Thread(target=job, args=(n, v)) for n, v in (("a", "1"), ("b", "2"))]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert seen == {"a": "1", "b": "2"}
     assert "SVC_X" not in exported_env()
 
 
@@ -347,3 +355,12 @@ def test_sigterm_group_kill_reaches_a_grandchild(tmp_path: Path) -> None:
     engine.release(spec, handle)
     time.sleep(0.2)
     assert not _alive(grandchild)  # the group, not only the leader, was signalled
+
+
+def test_a_stopped_service_takes_its_exports_back() -> None:
+    from mas.ctl.service.env import export_env, exported_env, job_exports, release_env
+
+    with job_exports():
+        export_env({"A": "1", "B": "2"})
+        release_env(["A"])
+        assert exported_env() == {"B": "2"}

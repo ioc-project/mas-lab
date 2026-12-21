@@ -16,11 +16,20 @@ experiment:
     params:
       max_attempts: 3   # total tries, the first included; 1 disables retry
       backoff_s: 2.0    # base delay, doubled each time; Retry-After lengthens it
+      retry_fatal: false  # true: also run again a run that ended with the `fatal` failure class
 ```
 
 `native` does not retry an auth, TLS or malformed-spec error, or a result an
 executor marked `fatal`. `max_attempts` counts attempts across rounds: a run a
 CI round already tried twice has one try left under `max_attempts: 3`.
+
+A run that ends with the runtime's `fatal` failure class (a governance plugin
+stopped it: a budget that blew up, a loop that never ends) is not retried
+either: running it again repeats the same disaster. A transient failure (a 503,
+a reset connection) is retried. Some labs want the endless run retried, because
+a hallucination caused it: set `retry_fatal: true`. Each failed run says why in
+its `result.json` (`error`, `failure_class`, and `not_retried` when the retrier
+stopped), and in the `failure_class` column of `results.csv`.
 
 ## Interface
 

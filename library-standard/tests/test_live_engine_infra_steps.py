@@ -8,10 +8,20 @@ import asyncio
 import threading
 
 import pytest
-from mas.library.standard.lib.llm_scheduler import install_overrides, reset_policy
+from mas.library.standard.lib.llm_scheduler import reset_policy
 from mas.library.standard.plugins.engine.live import LiveLlmEngine
 from mas.runtime.layers.pipeline import PipedLLMProvider
 from mas.runtime.schema.egress import InvokeEngineIo
+
+
+def install_overrides(overrides) -> None:
+    """Install scheduler overrides as the process's run settings (what the CLI does from the environment)."""
+    from mas.library.standard.lib.llm_scheduler import ENV_OVERRIDES
+    from mas.runtime import settings
+
+    settings.install_default(
+        {name: str(overrides[key]) for name, (key, _) in ENV_OVERRIDES.items() if key in (overrides or {})}
+    )
 
 
 class _StubProvider:

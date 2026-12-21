@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 from mas.library.standard.plugins.sandbox import confined
 from mas.library.standard.plugins.sandbox.confined import ConfinedSandbox, SandboxTimeout, SandboxUnavailable
-from mas.runtime import hostenv
 from mas.runtime.contracts.sandbox import sandbox_from_row
 
 needs_backend = pytest.mark.skipif(confined._backend() is None, reason="no OS write-confinement backend here")
@@ -62,10 +61,10 @@ class TestConfined:
     def test_write_inside_works_and_host_is_untouched(self, tmp_path: Path) -> None:
         sb = ConfinedSandbox(tmp_path / "root")
         host = os.getcwd()
-        got = sb.run(lambda: (_write(Path("in.txt")), os.getcwd(), hostenv.get("MAS_EXECUTE_ROOT"))[1:])
+        got = sb.run(lambda: (_write(Path("in.txt")), os.getcwd())[1:])
         assert Path(got[0]).resolve() == (tmp_path / "root").resolve()
         assert (tmp_path / "root" / "in.txt").read_text() == "x"
-        assert os.getcwd() == host and hostenv.get("MAS_EXECUTE_ROOT") != str(tmp_path / "root")
+        assert os.getcwd() == host
 
     def test_write_outside_is_refused(self, tmp_path: Path) -> None:
         sb = ConfinedSandbox(tmp_path / "root")

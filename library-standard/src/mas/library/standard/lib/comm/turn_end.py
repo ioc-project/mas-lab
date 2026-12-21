@@ -30,6 +30,8 @@ END_HEADER = "x-mas-end"  # on a send that is the turn's termination
 TURN_ERROR_HEADER = "x-mas-turn-error"  # on the message a default action sends for a turn that failed: the agent
 # beside it when the request reached its bound: how a ring ends, so a user told of it is not told of a failure
 BOUND_HEADER = "x-mas-turn-bound"
+# on the same message: the failure class of the turn's error (``fatal``, ``transient``...), when it had one
+FAILURE_CLASS_HEADER = "x-mas-turn-failure-class"
 
 
 class BoundReached(AgentCommError):

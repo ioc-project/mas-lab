@@ -130,6 +130,32 @@ def _models_spec(models_raw: dict[str, Any], defaults: dict[str, Any], *, where:
     )
 
 
+def _stores_from_spec(raw: Any, *, where: str) -> dict[str, dict[str, Any]]:
+    """``spec.stores`` of a ``Datastore`` row: a password is a SecretRef, a uri or endpoint holds no credentials."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"{where}: stores is a mapping of store name to row")
+    from mas.runtime.secrets.url import check_url_has_no_credentials
+
+    stores: dict[str, dict[str, Any]] = {}
+    for name, row in raw.items():
+        if not isinstance(row, dict):
+            raise ValueError(f"{where}: store {name!r} is a mapping")
+        out = dict(row)
+        label = f"{where}: store {name!r}"
+        if out.get("password") is not None:
+            out["password"] = parse_secret_ref_optional(out["password"], field=f"{label} password")
+        for key in ("uri", "endpoint"):
+            if out.get(key) is not None:
+                check_url_has_no_credentials(str(out[key]), field=f"{label} {key}")
+        port = out.get("port")
+        if port is not None and (isinstance(port, bool) or not isinstance(port, int)):
+            raise ValueError(f"{label}: port must be an integer, got {port!r}")
+        stores[str(name)] = out
+    return stores
+
+
 @dataclass
 class InfraManifest:
     name: str = ""
@@ -151,6 +177,8 @@ class InfraManifest:
     memories: dict[str, dict[str, Any]] = field(default_factory=dict)
     authorizations: dict[str, dict[str, Any]] = field(default_factory=dict)
     hooks: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # ``Datastore`` rows: store name -> row (``neo4j``, ``clickhouse``, ``otel``, any name); a password is a SecretRef.
+    stores: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: Path | str) -> InfraManifest:
@@ -235,6 +263,7 @@ class InfraManifest:
             memories=memories,
             authorizations={str(row["id"]): dict(row) for row in policies},
             hooks=hooks,
+            stores=_stores_from_spec(spec.get("stores"), where=str(name or kind or "infra")),
         )
 
     def to_document(self) -> dict[str, Any]:
@@ -291,6 +320,8 @@ class InfraManifest:
             spec["policies"] = [dict(row) for row in self.authorizations.values()]
         if self.hooks:
             spec["hooks"] = [dict(row) for row in self.hooks.values()]
+        if self.stores:
+            spec["stores"] = {str(name): dict(row) for name, row in self.stores.items()}
         return {
             "apiVersion": "infra/v1",
             "kind": self.kind or "InfraBundle",

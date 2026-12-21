@@ -18,7 +18,7 @@ from agentskills import SkillRegistry
 from mas.runtime.contracts.session_handles import ids_of
 from mas.runtime.contracts.tool_contract import ToolContract
 from sandbox import guard_path_traversal, run_command, run_script
-from sandbox.runner import DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S
+from sandbox.runner import CPU_LIMIT_ENV, DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S, MEMORY_LIMIT_ENV
 
 from .skill_plugin_base import (
     failure_reason,
@@ -36,6 +36,19 @@ logger = logging.getLogger(__name__)
 
 #: The one tool this plugin defines (``list_tools``); ``gov_skill_allowed_tools`` names it from here.
 RUN_SKILL_SCRIPT_TOOL = "run_skill_script"
+
+
+def _tool_limit_env(ctx: Any) -> dict[str, str]:
+    """The script limits of the session's ``resource_limit`` governance entry, read from its running spec."""
+    out: dict[str, str] = {}
+    spec = session_handles(ctx).current_spec or {}
+    for entry in spec.get("governance") or []:
+        params = entry.get("resource_limit") if isinstance(entry, dict) else None
+        if isinstance(params, dict):
+            for name, key in (("tool_max_cpu_s", CPU_LIMIT_ENV), ("tool_max_memory_mb", MEMORY_LIMIT_ENV)):
+                if params.get(name) is not None:
+                    out[key] = str(params[name])
+    return out
 
 
 class RunSkillScriptPlugin(ToolContract):
@@ -158,7 +171,7 @@ class RunSkillScriptPlugin(ToolContract):
                 skill=skill,
                 command=command,
                 timeout=timeout,
-                extra_env=sanitize_extra_env(env),
+                extra_env={**sanitize_extra_env(env), **_tool_limit_env(ctx)},
                 registry=registry,
                 backend_plugin=backend_plugin,
                 stdin=stdin,
@@ -169,7 +182,7 @@ class RunSkillScriptPlugin(ToolContract):
             script=script,
             args=args,
             timeout=timeout,
-            extra_env=sanitize_extra_env(env),
+            extra_env={**sanitize_extra_env(env), **_tool_limit_env(ctx)},
             registry=registry,
             backend_plugin=backend_plugin,
             stdin=stdin,

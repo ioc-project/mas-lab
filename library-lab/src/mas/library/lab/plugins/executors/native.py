@@ -9,7 +9,7 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 
 from mas.lab.benchmark.execution.completeness import invoke_is_complete
-from mas.lab.benchmark.execution.retry import runner_outcome
+from mas.lab.benchmark.execution.retry import failure_class_of, runner_outcome
 from mas.lab.benchmark.execution.roles import AttemptResult, NoParams
 from mas.runtime.reliability.classify import is_gateway_refused_text
 
@@ -62,7 +62,7 @@ class NativeExecutor(NoParams):
                 f"run timed out after {limit:g}s (executor.timeout)",
             )
         except Exception as exc:
-            return AttemptResult({}, "error", _reason(exc))
+            return AttemptResult({}, "error", _reason(exc), failure_class=failure_class_of(exc))
         if not isinstance(result, Mapping):
             return AttemptResult(
                 {},
@@ -77,4 +77,4 @@ class NativeExecutor(NoParams):
             # Final here: a retry would run at the same load and its wait would stretch the run's time.
             # The run ends in error with the reason; `mas-lab benchmark runs retry` runs it in a later round.
             return AttemptResult(result, status, error + REFUSED_NOTE, output, fatal=True)
-        return AttemptResult(result, status, error, output)
+        return AttemptResult(result, status, error, output, failure_class=failure_class_of(dict(result)))

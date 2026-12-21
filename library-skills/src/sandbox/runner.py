@@ -73,22 +73,22 @@ MAX_STREAM_BYTES = 1024 * 1024
 _POSIX_CPU_LIMIT_SECS = 60  # hard upper bound on CPU time
 _POSIX_MEM_LIMIT_BYTES = 512 * 1024 * 1024  # 512 MiB address space
 
-# A spec can lower both (never raise them): the ``resource_limit`` governance plugin sets these two host
-# variables from its ``tool_max_cpu_s`` and ``tool_max_memory_mb``. Unset, the fixed limits above apply.
+# A spec can lower both (never raise them): the skill tool passes ``tool_max_cpu_s`` and ``tool_max_memory_mb`` of the
+# session's ``resource_limit`` governance entry in the script's ``env_extra`` under these two names. Unset, the fixed
+# limits above apply.
 CPU_LIMIT_ENV = "MAS_TOOL_CPU_LIMIT_S"
 MEMORY_LIMIT_ENV = "MAS_TOOL_MEMORY_LIMIT_MB"
 
 
-def tool_limits() -> tuple[int, int]:
-    """CPU seconds and address-space bytes for a script: the fixed limits, lowered by the host variables if set."""
-    from mas.runtime import hostenv
-
+def tool_limits(env_extra: dict[str, str] | None = None) -> tuple[int, int]:
+    """CPU seconds and address-space bytes for a script: the fixed limits, lowered by ``env_extra`` if it sets them."""
+    env_extra = env_extra or {}
     cpu, mem = _POSIX_CPU_LIMIT_SECS, _POSIX_MEM_LIMIT_BYTES
     try:
-        raw = hostenv.get(CPU_LIMIT_ENV)
+        raw = env_extra.get(CPU_LIMIT_ENV)
         if raw and 1 <= float(raw) < float("inf"):  # "inf" lowers nothing: the fixed limit stays
             cpu = min(cpu, int(float(raw)))
-        raw = hostenv.get(MEMORY_LIMIT_ENV)
+        raw = env_extra.get(MEMORY_LIMIT_ENV)
         if raw and 0 < float(raw) < float("inf"):
             mem = min(mem, int(float(raw) * 1024 * 1024))
     except (ValueError, OverflowError):
@@ -248,7 +248,9 @@ def _execute(
             timeout=timeout_val,
             cwd=str(cwd),
             env=safe_env,
-            preexec_fn=functools.partial(_posix_set_limits, *tool_limits()) if sys.platform != "win32" else None,
+            preexec_fn=functools.partial(_posix_set_limits, *tool_limits(env_extra))
+            if sys.platform != "win32"
+            else None,
         )
     except subprocess.TimeoutExpired:
         return ScriptResult(

@@ -306,3 +306,8 @@ def restore_holds(q: QProduct, holds: dict[int, HitlHold]) -> None:
     q.apply("holds", "set", field="by_id", value=holds)
     q.dp = DpState.AWAITING_INGRESS
     q.peer("holds_restored", egress=any(not hold.is_ingress for hold in holds.values()))
+
+
+def ended_with(latest: Any) -> str:
+    """The failure class of the last run event when it is an engine error, else ""."""
+    return latest.failure_class if latest is not None and latest.response_kind == "ERROR" else ""

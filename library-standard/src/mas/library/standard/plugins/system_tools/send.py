@@ -24,6 +24,7 @@ from mas.library.standard.lib.comm.send_routes import SendFailure, asend_routed
 from mas.library.standard.lib.comm.turn_end import (
     BOUND_HEADER,
     END_HEADER,
+    FAILURE_CLASS_HEADER,
     TURN_ERROR_HEADER,
     check_end,
     current_turn_id,
@@ -197,7 +198,8 @@ class SendTool:
         self._descriptions: dict[str, str] = {}
         self.live: Callable[[], Mapping[str, str]] | None = None  # live subagent ids -> description, set by the host
         self.live_groups: Callable[[], Mapping[str, Sequence[str]]] | None = None  # group -> live subagent ids
-        # (to, sender, text, failed=) put in the run's user mailbox; ``failed``: it tells of a turn that failed
+        # (to, sender, text, failed=, failure_class=) put in the run's user mailbox; ``failed``: it tells of a turn
+        # that failed, ``failure_class``: of what class
         self.answers: Callable[..., None] | None = None
         self._accepted: WeakKeyDictionary[Any, dict[str, frozenset[str]]] = WeakKeyDictionary()
         self._groups = GroupSend()
@@ -531,7 +533,9 @@ class SendTool:
                 return "[send] there is no user mailbox in this run"
             marks = headers or {}  # a request at its bound is how a ring ends: not a failure of the run
             failed = TURN_ERROR_HEADER in marks and BOUND_HEADER not in marks
-            self.answers(target, view.agent_id, message, failed=failed)
+            self.answers(
+                target, view.agent_id, message, failed=failed, failure_class=marks.get(FAILURE_CLASS_HEADER, "")
+            )
             return "delivered"
         fallback = (view.manifest or {}).get("spec") if view.manifest else None
         spec = current_spec_for_advertise(ctx, fallback if isinstance(fallback, dict) else None)

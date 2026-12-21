@@ -6,12 +6,10 @@
 
 ```bash
 docker compose -f library-telemetry/docker/compose.yaml up -d
-export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
-export CLICKHOUSE_HOST=localhost
 ```
 
-`$OTEL_EXPORTER_OTLP_ENDPOINT` is a shortcut for `infra/local-otel.yaml`.
-`$CLICKHOUSE_HOST` is a shortcut for `infra/local-clickhouse.yaml`.
+Point the lab at them with `--infra infra/local-otel.yaml` and `--infra infra/local-clickhouse.yaml`, or declare the
+`otel` and `clickhouse` rows of a `kind: Datastore` infra once (see `docs/manifests/infra.md`, Datastores).
 
 Images: `otel/opentelemetry-collector-contrib` and `clickhouse/clickhouse-server`.
 The collector config is `otel-collector.yaml` in this directory (OTLP HTTP `:4318`

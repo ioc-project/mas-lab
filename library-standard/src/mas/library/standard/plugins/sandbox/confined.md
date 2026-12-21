@@ -16,8 +16,8 @@
 A first sandbox for running skill scripts and tool bodies that you do not fully trust, in the spirit of a `chroot`: it
 changes where the body may **write**, and nothing else. Each tool body runs in a child process that the operating system
 stops from writing outside `root` (default `./sandbox`): an absolute path, `..` and a symlink that leads out are refused with
-`PermissionError`; writes under `root` work. The body's working directory is `root`, `MAS_EXECUTE_ROOT` names it, and
-`TMPDIR` is `root/.tmp` (nothing else is writable: not the system temp directory). It declares `confines_writes = True`,
+`PermissionError`; writes under `root` work. The body's working directory is `root` and
+its temp directory is `root/.tmp` (nothing else is writable: not the system temp directory). It declares `confines_writes = True`,
 checked by kit invariant XS-10.
 
 | Where | Backend | Status |

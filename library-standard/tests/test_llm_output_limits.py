@@ -38,7 +38,10 @@ def test_precedence_override_manifest_env_infra() -> None:
     env = {"MAS_LLM_MAX_TOKENS": "3000"}
     assert resolve_output_limits(_manifest(), model="m", generation=generation, env=env).max_tokens == 3000
     assert (
-        resolve_output_limits(_manifest(max_tokens=2000), model="m", generation=generation, env=env).max_tokens == 2000
+        resolve_output_limits(_manifest(max_tokens=2000), model="m", generation=generation, env=env).max_tokens == 3000
+    )
+    assert (
+        resolve_output_limits(_manifest(max_tokens=2000), model="m", generation=generation, env={}).max_tokens == 2000
     )
     assert (
         resolve_output_limits(_manifest(max_tokens=2000), model="m", env=env, max_tokens_override=4000).max_tokens
@@ -130,7 +133,7 @@ def test_truncation_policy_layers_and_shorthand() -> None:
     assert limits.truncation == TruncationPolicy(action="escalate", factor=3.0, retries=2)
     env = {"MAS_LLM_ON_TRUNCATION": "error"}
     escalate = _manifest(on_truncation="escalate")
-    assert resolve_output_limits(escalate, model="m", env=env).truncation.action == "escalate"
+    assert resolve_output_limits(escalate, model="m", env=env).truncation.action == "error"
     assert (
         resolve_output_limits(_manifest(), model="m", generation={"on_truncation": "ignore"}, env=env).truncation.action
         == "error"
@@ -169,13 +172,14 @@ def test_payload_sends_at_most_one_field() -> None:
     assert from_extra["max_tokens"] == 5
 
 
-def test_output_token_kwargs_for_direct_sdk_callers(monkeypatch) -> None:
-    monkeypatch.delenv("MAS_LLM_MAX_TOKENS", raising=False)
-    monkeypatch.delenv("MAS_LLM_MAX_COMPLETION_TOKENS", raising=False)
-    assert output_token_kwargs("onprem/qwen3") == {}
-    assert output_token_kwargs("onprem/qwen3", generation={"max_tokens": 900}) == {"max_tokens": 900}
-    monkeypatch.setenv("MAS_LLM_MAX_COMPLETION_TOKENS", "700")
-    assert output_token_kwargs("onprem/qwen3", generation={"max_tokens": 900}) == {"max_completion_tokens": 700}
+def test_output_token_kwargs_for_direct_sdk_callers() -> None:
+    from mas.runtime import settings
+
+    with settings.using({}):
+        assert output_token_kwargs("onprem/qwen3") == {}
+        assert output_token_kwargs("onprem/qwen3", generation={"max_tokens": 900}) == {"max_tokens": 900}
+    with settings.using({"MAS_LLM_MAX_COMPLETION_TOKENS": "700"}):
+        assert output_token_kwargs("onprem/qwen3", generation={"max_tokens": 900}) == {"max_completion_tokens": 700}
 
 
 class _ScriptedProvider:

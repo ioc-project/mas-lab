@@ -53,9 +53,11 @@ The `mas_ctl.trace*` keys, and the rest of the `mas_ctl` map used by chat and ru
 |-----|------|---------|
 | `mas_ctl` | object | Defaults for `mas-ctl chat` / `run-mas` / validate |
 | `mas_lab` | object | Defaults for `mas-lab` benchmark / demo |
-| `infra_refs` | string or list | Infra bundles, merged left to right. An *infra bundle* says where things are (LLM endpoint, tool servers). Env `MAS_INFRA_REFS` (comma- or space-separated) overrides without editing the file. CLI `--infra-ref` still wins. |
-| `runtime_refs` | string or list | `RuntimeEngine` refs. Omit for package defaults. Env `MAS_RUNTIME_REFS` (comma- or space-separated). Per-run override: `--runtime-ref`. |
+| `infra_refs` | string or list | Infra bundles, merged left to right. An *infra bundle* says where things are (LLM endpoint, tool servers). Env `MAS_INFRA_REFS` (comma- or space-separated) replaces this list without editing the file. CLI `--infra-ref` still wins. The inline `infra` block below is merged after these files. |
+| `runtime_refs` | string or list | `RuntimeEngine` refs. Omit for package defaults. Env `MAS_RUNTIME_REFS` (comma- or space-separated) replaces this list. Per-run override: `--runtime-ref`. The inline `runtime` block is merged after these files. |
 | `middleware` | string or list | Optional middleware bundle refs. |
+| `runtime` | object | A RuntimeEngine written inline: the same body as `spec` of a `kind: RuntimeEngine` file (for example `isolation: process`). Merged after the `runtime_refs` files and before `--runtime-ref`. Override: `--override workspace:runtime.isolation=process`. |
+| `infra` | object | Infra rows written inline: the same properties as `spec` of an infra bundle (`providers`, `endpoints`, `tool_servers`, `stores`, `identities`, `policies`, `hooks`, `pipeline`, `models`). Merged after the `infra_refs` files; a CLI `--infra-ref` still wins. No `includes`, `entries`, `proxy`, `server` or `runtime_engine` here. A password is `{secret: NAME}`. Override: `--override workspace:infra.stores.neo4j.uri=bolt://host:7687`. |
 | `manifest_libraries` | list of paths | Extra library search folders: a library root or a parent of sibling library folders, same scan as `lab.libraries` / `MAS_LIBRARY_PATHS` (name = directory stem). A legacy name→path map is flattened to its paths. |
 | `aliases` | map | Runtime plugin alias to canonical URN |
 | `defaults` | object | Overrides for runtime `defaults.yaml` (`model`, `design_pattern`, `context_manager`, `assembler`) |
@@ -64,14 +66,33 @@ The `mas_ctl.trace*` keys, and the rest of the `mas_ctl` map used by chat and ru
 
 ---
 
+## `runtime` and `infra`: inline layers
+
+`config.yaml` is the root of the configuration. A RuntimeEngine or some infra rows can be written in it, with no extra file, and every value can be changed by path with `--override workspace:...` (or `config:...`).
+
+```yaml
+runtime:
+  isolation: process     # same as spec.isolation of a RuntimeEngine
+infra:
+  stores:
+    neo4j:
+      uri: bolt://localhost:7687
+      user: neo4j
+      password: {secret: neo4j-password}   # never the value
+```
+
+Order, last wins: the `runtime_refs` (or `infra_refs`) files, then the inline block, then the command line (`--runtime-ref`, `--infra-ref`). A config without these keys behaves as before.
+
+---
+
 ## `mas_ctl`
 
 | Key | Type | Default | Purpose |
 |-----|------|---------|---------|
-| `flavour` | string | `local` | Flavour name. A *flavour* is the glue that links the logic spec to the infra (its `bind`). Found in `library-standard` or the workspace `flavours/` folder. |
-| `env` | string | `.env` | Gitignored dotenv filename relative to the workspace. Non-secret `MAS_LLM_*` keys only. Secrets are the file store. |
+| `flavour` | string | `local` | Flavour a session runs when `--flavour` is not given (`--flavour` wins). A *flavour* is the glue that links the logic spec to the infra (its `bind`): a bundled name or a Flavour YAML path. |
+| `env` | string | `.env` | Gitignored dotenv filename relative to the workspace, read first; `.env` next to the working directory stays the fallback. Non-secret `MAS_LLM_*` keys only. Secrets are the file store. |
 | `deployment` | string | none | Deployment manifest path, relative to the workspace |
-| `runtime_id` | string | none | Kernel or runtime id override |
+| `runtime_id` | string | none | Runtime id override |
 | `runtime_profile` | string | none | Path to a runtime-profile manifest |
 | `cache` | `read-only` | not set | `read-only` answers from the recorded answers only: no model call, no cache write, no API key, like `--cache-read-only`. Not set: call the model, replaying a recorded answer first. `--cache-write` on the command line overrides it. |
 | `drain_timeout` | number | unset (no limit) | `run-mas`: seconds the run waits for its agents' inboxes to empty after the answer, and a request waits for a busy agent's turn. Past it the run fails with `inbox did not drain`. A lab run uses `executor.drain_timeout` instead. |
@@ -112,8 +133,7 @@ The exchange log is for humans. Tools read `events.jsonl` and `mas-lab telemetry
 
 | Key | Type | Default | Purpose |
 |-----|------|---------|---------|
-| `flavour` | string | `local` | Lab / demo flavour |
-| `benchmark_flavour` | string | none | Flavour for `mas-lab benchmark run` |
+| `benchmark_flavour` | string | none | Flavour for `mas-lab benchmark run` when neither `--flavour` nor the experiment's `default_flavour` names one. Omitted: `local`. |
 | `benchmark.clean_stale_outputs` | bool | `false` | Drop output folders for scenarios no longer in `experiment.yaml` |
 | `benchmark.clean_stale_trace_cache` | bool | `true` | When cleaning stale outputs, also drop unused trace-cache entries. The trace cache stores completed run traces. |
 | `labs_search_paths` | string or list | none | Dirs (relative to the config file, or absolute) scanned for `*.lab` folders. An entry may itself be a `*.lab` directory. When this key is present (including an empty list), it is the exclusive lab catalog — installed packages and cwd-walk of the mas-lab checkout stay out. When the key is omitted, those sources stay additive. Not `paths.labs_dir` (benchmark output). `POST /api/scopes` writes a new `{name}.lab` to the first entry. |
@@ -152,7 +172,7 @@ Put OTel (OpenTelemetry) settings, governance, design patterns, and system tools
 
 ## User-file extras (`mas-lab init` / Tutorial 0)
 
-`$XDG_CONFIG_HOME/mas/config.yaml` is a hybrid. It may include the workspace keys above **and** these fields used by user-config loading. Not all are in the workspace schema.
+`$XDG_CONFIG_HOME/mas/config.yaml` is a hybrid. It may include the workspace keys above **and** these fields used by user-config loading. They are in `config.schema.yaml` too, so one schema checks both files.
 
 | Key | Purpose |
 |-----|---------|
@@ -161,7 +181,7 @@ Put OTel (OpenTelemetry) settings, governance, design patterns, and system tools
 | `default_runtime` | Default `RuntimeEngine` when no `--runtime-ref` or `runtime_refs` is set |
 | `default_pipeline` | Middleware refs (for example `standard:llm-cache`) used when the workspace lists no `middleware`. Same rule as `default_infra`. |
 | `cache_dir` | Top-level alias for `paths.cache_dir` |
-| `runs_dir` / `labs_dir` | Top-level path aliases in the Tutorial 0 user example |
+| `runs_dir` / `labs_dir` | Top-level aliases for `paths.runs_dir` / `paths.labs_dir` |
 
 Example: [`docs/tutorials/00-environment-setup/config.example.yaml`](../tutorials/00-environment-setup/config.example.yaml).
 
@@ -176,7 +196,6 @@ mas_ctl:
   trace: summary
 
 mas_lab:
-  flavour: local
   benchmark_flavour: local-benchmark
 
 # infra_refs:

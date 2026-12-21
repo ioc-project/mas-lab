@@ -461,6 +461,7 @@ def _build_parser() -> argparse.ArgumentParser:
     tools_sub = tools_p.add_subparsers(dest="tools_command", required=True)
     tools_list = tools_sub.add_parser("list", help="List tools advertised by the server.")
     tools_list.add_argument("--url", default="http://127.0.0.1:9001/mcp")
+    tools_list.add_argument("--output", type=Path, help='Write the interface document ({"tools": [...]}) to this file.')
     tools_call = tools_sub.add_parser("call", help="Call a tool by name.")
     tools_call.add_argument("--url", default="http://127.0.0.1:9001/mcp")
     tools_call.add_argument("--tool", required=True)
@@ -483,7 +484,12 @@ def main(argv: list[str] | None = None) -> int:
         client = MCPClient(url=args.url)
         if args.tools_command == "list":
             tools = asyncio.run(client.list_tools())
-            print(json.dumps(tools, indent=2))
+            if args.output:
+                args.output.parent.mkdir(parents=True, exist_ok=True)
+                args.output.write_text(json.dumps({"tools": tools}, indent=2) + "\n", encoding="utf-8")
+                print(f"{len(tools)} tools -> {args.output}")
+            else:
+                print(json.dumps(tools, indent=2))
             return 0
         payload = json.loads(args.arguments)
         if not isinstance(payload, dict):

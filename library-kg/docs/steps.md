@@ -409,10 +409,10 @@ def run_neo4j_push(
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `artifact` | required | KG to push. |
-| `uri` | `None` | Bolt URI. Falls back to `NEO4J_URI`, then `bolt://localhost:7687`. |
-| `username` | `None` | Falls back to `NEO4J_USER`. |
+| `uri` | `None` | Bolt URI. Falls back to the bound `neo4j` Datastore row, the user connections, then `bolt://localhost:7687`. |
+| `username` | `None` | Falls back to the bound row, the user connections, then `"neo4j"`. |
 | `password` | `None` | SecretRef for the password (default `{secret: neo4j}`). |
-| `database` | `None` | Falls back to `NEO4J_DB_AGENT`, then `"neo4j"`. |
+| `database` | `None` | Falls back to the bound row, the user connections, then `"neo4j"`. |
 | `batch_size` | `200` | `UNWIND` batch size for Cypher writes. |
 | `app_name` | `""` | Written as `appName` on every node and edge. |
 | `source` | `"mas-lab"` | Data-origin marker written to every element. |
@@ -436,9 +436,7 @@ Return value:
 ```
 
 ```bash
-export NEO4J_URI=bolt://neo4j.example.com:7687
-export NEO4J_USER=neo4j
-export NEO4J_DB_AGENT=mas
+# declare uri, user and database once, in the `neo4j` row of a `kind: Datastore` infra
 echo PASS | mas-ctl secrets set neo4j
 ```
 

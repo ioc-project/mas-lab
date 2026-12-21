@@ -14,12 +14,11 @@ _PROBE = """
 import importlib, json, os, sys
 m = importlib.import_module("mas.ctl.cli.main")
 from mas.runtime import hostenv
-from mas.library.standard.lib.llm import cache as llm_cache
-from mas.library.standard.lib import llm_scheduler
+from mas.runtime import settings
 
 @m.app.command("probe")
 def probe():
-    print(json.dumps({"overrides": llm_scheduler.explicit_overrides(), "cache": llm_cache._PATHS.get("cli"),
+    print(json.dumps({"settings": settings.snapshot(),
                       "key": hostenv.get("OPENAI_API_KEY"), "env": os.environ.get("OPENAI_API_KEY")}))
 
 sys.argv = ["mas-ctl", "probe"]
@@ -46,4 +45,4 @@ def test_dotenv_scheduler_values_survive_the_host_install(tmp_path: Path) -> Non
     )
     assert out.returncode == 0, out.stderr
     seen = json.loads(out.stdout.strip().splitlines()[-1])
-    assert seen == {"overrides": {"requests_per_minute": 7.0}, "cache": str(cache), "key": None, "env": None}
+    assert seen == {"settings": {"MAS_LLM_RPM": "7", "MAS_LLM_CACHE": str(cache)}, "key": None, "env": None}

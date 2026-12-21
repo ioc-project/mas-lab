@@ -7,8 +7,9 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from mas.runtime import hostenv
-from mas.runtime.envkeys import LLM_KEYS
+from mas.runtime import settings
+from mas.runtime.entrypoint import install_host_environment
+from mas.runtime.envkeys import declare_lab_keys
 from mas.runtime.workspace_config import find_project_root
 
 logger = logging.getLogger(__name__)
@@ -63,7 +64,7 @@ def env_model_override(*, replaces: str = "the declared model") -> str | None:
     Empty values are ignored. Logs once per value via :func:`warn_env_override`.
     """
     for env_name in _ENV_MODEL_VARS:
-        token = hostenv.get(env_name, "").strip()
+        token = settings.get(env_name).strip()
         if token:
             warn_env_override(env_name, token, replaces=replaces)
             return token
@@ -100,7 +101,7 @@ def load_dotenv(
 ) -> Path | None:
     """Locate a dotenv file. Does not export values into ``os.environ``.
 
-    Non-secret ``MAS_LLM_*`` keys overlay into hostenv for the scheduler.
+    Non-secret ``MAS_LLM_*`` keys join the run settings (the shell wins over the file).
     Use ``mas-ctl secrets import-env`` to copy secrets into the file store.
     """
     del override  # previously forwarded to python-dotenv; values must not enter the process env
@@ -109,6 +110,11 @@ def load_dotenv(
     if explicit:
         candidates.append(Path(explicit))
     base = cwd or Path.cwd()
+    from mas.ctl.workspace.config import WorkspaceConfig
+
+    workspace = WorkspaceConfig.load(base)
+    if workspace.dotenv_name and workspace.root is not None:  # ``mas_ctl.env`` names it; ``.env`` stays the fallback
+        candidates.append(workspace.root / workspace.dotenv_name)
     candidates.append(base / ".env")
     if manifest_dir:
         candidates.append(manifest_dir / ".env")
@@ -128,13 +134,31 @@ def load_dotenv(
 
 def _overlay_non_secret_dotenv(path: Path) -> None:
     from dotenv import dotenv_values
-    from mas.ctl.session.llm_scheduler_env import refresh_env_overrides
-    from mas.library.standard.lib.llm_scheduler import ENV_KEYS
+    from mas.library.standard.lib.llm_scheduler import ENV_OVERRIDES
 
-    parsed = dotenv_values(path)
-    # Only the non-secret LLM model, cache and pacing keys; the shell wins over the file, as with any dotenv loader.
-    overlay = {k: v for k, v in parsed.items() if k in LLM_KEYS | ENV_KEYS and v and hostenv.get(k) is None}
-    if not overlay:
-        return
-    hostenv.set_overlay(overlay)
-    refresh_env_overrides()
+    # Only the non-secret LLM model, cache, retry and pacing keys (the ones a ``.env`` could always set); the shell
+    # wins over the file, as with any dotenv loader. ``settings.snapshot()`` holds the shell's values, so they are
+    # laid over the file's.
+    keys = {
+        "MAS_CTL_MODEL",
+        "MAS_LLM_MODEL",
+        "MAS_LLM_CACHE",
+        "MAS_LLM_HTTP_RETRIES",
+        "MAS_LLM_HTTP_RETRY_BACKOFF",
+        *ENV_OVERRIDES,
+    }
+    file_values = {k: v for k, v in dotenv_values(path).items() if v and k in keys}
+    if file_values:
+        settings.install_default({**file_values, **settings.snapshot()})
+
+
+def install_run_settings() -> dict[str, str]:
+    """The one read of the host environment for the run settings, at the start of a command line.
+
+    Installs the host, then makes what it holds the process default (``mas.runtime.settings``). Everything
+    below the entry point reads the settings, never the environment.
+    """
+    values = settings.from_host(install_host_environment())
+    declare_lab_keys(key for key in values if key.startswith(settings.RUN_PREFIX))  # a lab child gets them too
+    settings.install_default(values)
+    return values

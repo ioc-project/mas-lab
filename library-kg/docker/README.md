@@ -13,13 +13,13 @@ MAS-Lab Tutorial 9 (KG & SCOPE) serializes knowledge graphs in two ways:
 
 ```bash
 docker compose -f library-kg/docker/compose.yaml up -d
-export NEO4J_URI=bolt://localhost:7687   # shortcut for infra/local-neo4j.yaml
 ```
 
 The compose file starts Neo4j 5 (Bolt on 7687, browser on 7474) with
 authentication disabled; use it on a laptop only.
 
-`$NEO4J_URI` is equivalent to passing `--infra library-kg/infra/local-neo4j.yaml`.
+`bolt://localhost:7687` is the built-in default. For another server pass `--infra library-kg/infra/local-neo4j.yaml`
+(edited), or declare a `neo4j` row in a `kind: Datastore` infra.
 
 The SCOPE `norm.normalize()` path that Tutorial 9
 uses for **OTel → KG** does not need this compose — it is an in-process Python

@@ -79,7 +79,7 @@ def plain(value: Any, path: str = "job") -> Any:
     raise ValueError(f"{path}: {type(value).__name__} is not a JSON value and cannot be sent to a worker")
 
 
-def _error_result(message: str) -> dict[str, Any]:
+def _error_result(message: str, failure_class: str = "") -> dict[str, Any]:
     return {
         "content": message,
         "status": "error",
@@ -87,6 +87,7 @@ def _error_result(message: str) -> dict[str, Any]:
         "agent_id": "",
         "session_id": "",
         "error": message,
+        "failure_class": failure_class,
     }
 
 
@@ -230,6 +231,7 @@ def _run_job(job: dict[str, Any], events: Any, batch_cache: Any | None = None) -
             "usage": result.metadata.get("usage", {}),
             "agent_id": result.metadata.get("agent_id", ""),
             "session_id": result.metadata.get("session_id", ""),
+            "failure_class": result.metadata.get("failure_class", ""),
         }
     finally:
         flush()
@@ -292,7 +294,14 @@ def worker_main(
             payload = _run_job(job, events, batch_cache=cache)
             reply = {"ok": True, "job_id": job_id, "result": payload}
         except Exception as exc:
-            reply = {"ok": False, "job_id": job_id, "result": _error_result(str(exc)), "error": str(exc)}
+            from mas.lab.benchmark.execution.retry import failure_class_of
+
+            reply = {
+                "ok": False,
+                "job_id": job_id,
+                "result": _error_result(str(exc), failure_class_of(exc)),
+                "error": str(exc),
+            }
         # The marker follows this job's last event batch on the same queue.
         events.put(("done", job_id))
         results.put(reply)

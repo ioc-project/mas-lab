@@ -1,6 +1,10 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Bounded retry with exponential backoff; auth, TLS and spec errors are final."""
+"""Bounded retry with exponential backoff; auth, TLS and spec errors are final.
+
+A run that failed with the ``fatal`` failure class (a governance plugin ended it: a budget blown, a loop with no
+end) is not retried either, unless the lab sets ``retry_fatal: true``.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +14,7 @@ from typing import Any
 
 from mas.lab.benchmark.execution.retry import lab_run_error_is_retryable, retry_after_seconds
 from mas.lab.benchmark.execution.roles import AttemptRecord, RetryDecision, reject_unknown_keys
+from mas.runtime.reliability.classes import FailureClass
 
 DEFAULT_MAX_ATTEMPTS = 3
 DEFAULT_BACKOFF_S = 2.0
@@ -19,11 +24,13 @@ MAX_DELAY_S = 24 * 3600.0
 
 class NativeRetrier:
     plugin_id = "native"
-    PARAMS = frozenset({"max_attempts", "backoff_s"})  # the settings it takes: the testkit holds each to its contract
+    # the settings it takes: the testkit holds each to its contract
+    PARAMS = frozenset({"max_attempts", "backoff_s", "retry_fatal"})
 
     def __init__(self) -> None:
         self.max_attempts = DEFAULT_MAX_ATTEMPTS
         self.backoff_s = DEFAULT_BACKOFF_S
+        self.retry_fatal = False
 
     def validate_params(self, params: dict[str, Any]) -> None:
         params = params or {}
@@ -39,8 +46,12 @@ class NativeRetrier:
             or backoff < 0
         ):
             raise ValueError("retry.backoff_s must be a finite number >= 0")
+        retry_fatal = params.get("retry_fatal", False)
+        if not isinstance(retry_fatal, bool):
+            raise ValueError("retry.retry_fatal must be true or false")
         self.max_attempts = attempts
         self.backoff_s = float(backoff)
+        self.retry_fatal = retry_fatal
 
     def decide(self, history: Sequence[AttemptRecord]) -> RetryDecision:
         if not history:
@@ -48,6 +59,8 @@ class NativeRetrier:
         last = history[-1]
         if last.status != "error":
             return RetryDecision(False, 0.0, "complete")
+        if last.failure_class == FailureClass.FATAL.value and not self.retry_fatal:
+            return RetryDecision(False, 0.0, "not retried: fatal failure (retry_fatal is off)")
         if last.fatal or not lab_run_error_is_retryable(last.error, status=last.status):
             return RetryDecision(False, 0.0, "not retryable")
         if len(history) >= self.max_attempts:
