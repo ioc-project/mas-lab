@@ -30,7 +30,14 @@ import pytest
 from mas.library.standard.lib.comm.capabilities import CAPABILITY_FLAGS, read_capabilities
 from mas.library.standard.lib.comm.delegation_api import link_uses
 from mas.library.standard.lib.comm.headers import bound_headers, get_headers
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext, inbound_send
+from mas.runtime.boundary.agentcomm.protocol import (
+    AgentCommError,
+    SendContext,
+    bound_context,
+    bound_session,
+    current_context,
+    inbound_send,
+)
 from mas.runtime.boundary.control.contract import SessionPaused
 from mas.testkit.contracts.base import Applies, make_registry, probe_undeclared, run_all
 
@@ -143,6 +150,7 @@ class Peers:
                 "headers": dict(get_headers()),
                 "sender": inbound.sender if inbound else None,
                 "intent": inbound.intent if inbound else None,
+                "context": current_context(),
             }
         )
         if self.on_request is not None:
@@ -186,7 +194,11 @@ def _group_mesh(peers: Peers) -> list[Any]:
     fabric = LocalGroupFabric()
 
     def handler(name: str) -> Callable[..., Any]:
-        return lambda task, **_kw: peers.serve(name, task)
+        async def serve(task: str, **kw: Any) -> str:
+            with bound_context(str(kw.get("context_id") or "")):
+                return await peers.serve(name, task)
+
+        return serve
 
     return [
         LocalGroupAgentComm(name=f"acme/lab/mas/{n}", fabric=fabric, on_request=handler(n), reply_timeout_s=5.0)
@@ -232,6 +244,11 @@ class Remote:
 RemoteBuilder = Callable[[Callable[[str], str], float], Remote]
 
 
+def _answer(handler: Callable[[str], str], prompt: str, context: str) -> dict[str, Any]:
+    with bound_context(context):
+        return {"artifacts": [{"text": handler(prompt)}], "text": ""}
+
+
 def _serve_a2a(name: str, handler: Callable[[str], str]) -> tuple[int, Any]:
     """An A2A server of the lab, named ``name``, on a free loopback port: its port and its handle."""
     import socket
@@ -261,7 +278,7 @@ def _serve_a2a(name: str, handler: Callable[[str], str]) -> tuple[int, Any]:
     )
     handle = exposure.serve_background(
         {"metadata": {"name": name}, "spec": {"description": "a fake peer"}},
-        lambda prompt, **_kw: {"artifacts": [{"text": handler(prompt)}], "text": ""},
+        lambda prompt, **kw: _answer(handler, prompt, str(kw.get("context_id") or "")),
     )
     deadline = time.monotonic() + 5
     while True:
@@ -369,9 +386,10 @@ class _A2AMeshHost:
 
     def _serve(self, peers: Peers, name: str, task: str) -> str:
         arrived = dict(get_headers())  # what came over the wire, bound by the server for this turn
+        context = current_context()  # the contextId the caller sent, bound by the server for this turn
 
         async def serve() -> str:
-            with bound_headers(arrived):
+            with bound_headers(arrived), bound_context(context):
                 return await peers.serve(name, task)
 
         return asyncio.run_coroutine_threadsafe(serve(), self._loop).result()
@@ -1108,6 +1126,79 @@ def declared(subject: AgentCommSubject) -> set[str]:
     if not _declares_in_process(links):
         found.add("remote")
     return found
+
+
+async def _context_seen(peers: Peers, link: Any, target: str, task: str, **kw: Any) -> str:
+    """Send one delegation and say in which context the peer served it."""
+    await link.asend(target, task, **kw)
+    served = [m["context"] for m in peers.received(target) if m["task"] == task]
+    assert len(served) == 1, f"{task!r} was served {len(served)} times"
+    return served[0]
+
+
+@invariant(
+    "AC-19",
+    "The same agent asking the same peer again from the same session, and the same parent context, carries on in the "
+    "same context of the peer: one conversation.",
+)
+def _context_continues(s: AgentCommSubject) -> None:
+    async def body(peers: Peers, links: list[Any]) -> None:
+        a = links[0]
+        with bound_session("session-1"):
+            first = await _context_seen(peers, a, "b", "first")
+            again = await _context_seen(peers, a, "b", "again")
+        assert first, "the peer was given no context to keep the conversation in"
+        assert first == again, f"the second ask went to context {again!r}, the first to {first!r}"
+        with bound_session("session-1"), bound_context("parent"):
+            inside = await _context_seen(peers, a, "b", "inside-1")
+            inside_again = await _context_seen(peers, a, "b", "inside-2")
+        assert inside == inside_again, f"inside one context, the asks went to {inside!r} and {inside_again!r}"
+
+    _with_mesh(s, body)
+
+
+@invariant(
+    "AC-20",
+    "Two delegations that differ in session, parent context, sender or recipient never reach the same context of a "
+    "peer: separate callers never share a conversation.",
+)
+def _contexts_are_isolated(s: AgentCommSubject) -> None:
+    async def body(peers: Peers, links: list[Any]) -> None:
+        a, _b, c = links[:3]
+        reached: dict[str, str] = {}
+        for label, session, parent, link, target in (
+            ("session 1, a to b", "session-1", "", a, "b"),
+            ("session 2, a to b", "session-2", "", a, "b"),
+            ("session 1, a to c", "session-1", "", a, "c"),
+            ("session 1, c to b", "session-1", "", c, "b"),
+            ("session 1 in parent 1, a to b", "session-1", "parent-1", a, "b"),
+            ("session 1 in parent 2, a to b", "session-1", "parent-2", a, "b"),
+            ("session 2 in parent 1, a to b", "session-2", "parent-1", a, "b"),
+        ):
+            with bound_session(session), bound_context(parent):
+                reached[label] = await _context_seen(peers, link, target, label)
+        by_target: dict[tuple[str, str], list[str]] = {}
+        for label, context in reached.items():
+            by_target.setdefault((label.rsplit(" ", 1)[-1], context), []).append(label)
+        shared = [labels for labels in by_target.values() if len(labels) > 1]
+        assert not shared, f"these delegations reached one context of the same peer: {shared}"
+
+    _with_mesh(s, body)
+
+
+@invariant(
+    "AC-21",
+    "A context the caller names is the context the peer serves the message in, as it was written.",
+)
+def _named_context_arrives(s: AgentCommSubject) -> None:
+    async def body(peers: Peers, links: list[Any]) -> None:
+        a = links[0]
+        with bound_session("session-1"):
+            for i, name in enumerate(("conversation-1", "id-é", "x" * 64)):
+                got = await _context_seen(peers, a, "b", f"named-{i}", context_id=name)
+                assert got == name, f"the context {name[:12]!r} reached the peer as {got[:12]!r}"
+
+    _with_mesh(s, body)
 
 
 def run_invariants(subject: AgentCommSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:

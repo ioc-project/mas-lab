@@ -558,3 +558,30 @@ def test_a2a_http_two_context_ids_keep_separate_histories() -> None:
     assert alice.instance is not bob.instance
     assert [user for user, _ in alice.instance.driver.ctx.turn_history] == ["from alice"]
     assert [user for user, _ in bob.instance.driver.ctx.turn_history] == ["from bob"]
+
+
+def test_delegations_keep_the_hosted_conversation_apart_from_other_callers() -> None:
+    from mas.runtime.boundary.agentcomm.protocol import current_context
+
+    seen: list[str] = []
+
+    def build():
+        instance = _stop_instance()
+        engine = instance.driver.engine
+        invoke = engine.ainvoke
+
+        async def watch(io):
+            if io.op == "LLM_CALL":
+                seen.append(current_context())
+            return await invoke(io)
+
+        engine.ainvoke = watch
+        return instance
+
+    handler = make_runtime_handler(_stop_instance(), conversation_factory=build)
+    try:
+        for conversation in ("alice", "bob", "alice"):
+            handler("delegate", context_id=conversation)
+        assert seen == ["alice", "bob", "alice"]
+    finally:
+        handler.close_conversations()

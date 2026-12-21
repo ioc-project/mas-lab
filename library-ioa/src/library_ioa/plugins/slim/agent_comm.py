@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, ClassVar
 
 from mas.library.standard.lib.comm.capabilities import capability_set
+from mas.library.standard.lib.comm.context import outgoing_context
 from mas.library.standard.lib.comm.delegation_api import LINK_USES
 from mas.library.standard.lib.comm.headers import merge_headers
 from mas.library.standard.lib.comm.names import instance_name, namespace_of, parse_name, require_instance_name
@@ -424,6 +425,7 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         check_message_size(task, max_size=self.max_message_size)
         headers, context = align_send(headers, context, sender=self.name, session=self.session)
         kind = require_honoured_intent(self, context.intent)
+        context_id = outgoing_context(context_id, context.sender, target_agent_id, kind)
         raw = json.dumps(
             {
                 "kind": "request",

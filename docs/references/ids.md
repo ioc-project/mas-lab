@@ -45,16 +45,24 @@ IOA = `library-ioa/src/library_ioa`, CTL = `ctl/src/mas/ctl`.
 Code: `LS/lib/comm/context.py`, `LS/lib/comm/receive_host.py`, `CTL/executor/contexts.py`.
 
 - **Created.** `outgoing_context(explicit, sender, recipient, intent)`: an explicit id stays; else a delegation
-  (intent `""` or `task`) mints `mint_context(parent, sender, recipient)`; else the sender's current context. The mint
-  is deterministic: the same agent delegating to the same peer from the same context gets the same id, so the peer
-  carries on one conversation (and keeps its memory).
+  (intent `""` or `task`) mints `mint_context(parent, session, sender, recipient)`; else the sender's current context.
+  The mint is deterministic: the same agent delegating to the same peer from the same context and session gets the
+  same id, so the peer carries on one conversation (and keeps its memory). The four names are hashed as a JSON list
+  (128 bits), so no choice of names makes two quadruples one id.
 - **Resolved.** The inbox slot is `(agent, session, context)`. `ContextPool.instance(agent, context, base)` gives one
   agent instance per (agent, context). The working memory key is `context_id or session_id`.
 - **State.** The activation state of the slot (`idle`, `active`, `waiting`; see the design note), the inbox queue,
   the instance and its memory.
 - **Carried.** `put(..., context_id=)`, `asend(context_id=)`, the contextvar `mas_envelope_context`, `Envelope.meta`
   in a stack, the A2A `contextId`, the `"context_id"` field of SLIM and LocalGroup messages.
-- **Lifetime.** The run. The same (parent, sender, recipient) always lands in the same slot.
+- **Lifetime.** The run. The same (parent, session, sender, recipient) always lands in the same slot.
+- **Isolation.** A property of the MAS, not of one transport. Two delegations that differ in session, parent context,
+  sender or recipient never reach one context of a peer, and the same four always do. A context the caller names
+  reaches the peer as it was written. The agent_comm kit asks every link: `AC-19` (the same session asking again
+  carries on), `AC-20` (sessions, parent contexts, senders and recipients never meet in one context) and `AC-21`
+  (a named context arrives unchanged), over the local, group, stack and A2A meshes. A link that breaks one is caught by
+  a mutant in the kit's own tests, and the minting is checked over every quadruple of a name grid and at random
+  (`library-standard/tests/test_context_ids.py`). A hosted conversation runs in the context of its session id.
 
 ## Session id
 

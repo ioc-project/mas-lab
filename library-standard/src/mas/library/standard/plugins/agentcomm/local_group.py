@@ -16,6 +16,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, ClassVar
 
 from mas.library.standard.lib.comm.capabilities import capability_set
+from mas.library.standard.lib.comm.context import outgoing_context
 from mas.library.standard.lib.comm.delegation_api import LINK_USES
 from mas.library.standard.lib.comm.headers import bound_headers, merge_headers
 from mas.library.standard.lib.comm.local_link import LocalLinkBase
@@ -460,6 +461,7 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
         headers, context = align_send(headers, context, sender=self.agent_id, session=self.session_id)
         kind = require_honoured_intent(self, context.intent)
         peer = self._resolve(target_agent_id)
+        context_id = outgoing_context(context_id, context.sender, peer.name, kind)
         payload = inbound_payload(task, sender=context.sender, intent=kind)
         env, _ignored = message_envelope(
             sender=context.sender,
