@@ -69,6 +69,8 @@ properties:
       properties:
         effect: {type: string, description: "The registered name of the effect, `<group>.<verb>`."}
         answers: {type: array, items: {type: string}, description: "The symbols it may answer; each is an internal input of this table (`from`/`answer`)."}
+        on_return: {type: string, description: "The input the table takes when the executor of the command returned (an outer effect, run by a plugin's executor)."}
+        on_raise: {type: string, description: "The input the table takes when the executor raised; the error is kept and raised when the run is over."}
     description: "The effects the table may call. An effect is shared Python registered by name behind a contract; it never decides a phase."
   brought_by:
     type: array

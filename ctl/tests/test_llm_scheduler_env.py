@@ -62,7 +62,7 @@ def test_mas_ctl_entry_installs_overrides(monkeypatch: pytest.MonkeyPatch) -> No
 
 def test_cache_path_and_infra_refs_binding(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     from mas.ctl.workspace.config import WorkspaceConfig, bind_infra_refs
-    from mas.runtime.engine import llm_cache
+    from mas.library.standard.lib.llm import cache as llm_cache
 
     before = llm_cache.snapshot_paths()
     try:

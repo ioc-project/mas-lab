@@ -93,7 +93,7 @@ class Stateful:
         agent_id: str = "",
         instance: str = "",
     ) -> None:
-        from mas.runtime.boundary.apis import declared_uses
+        from mas.runtime.contracts.apis import declared_uses
         from mas.runtime.state.registry import GATED_KINDS, plugin_map_name
 
         map_name = name or plugin_map_name(self.plugin_id, agent_id=agent_id, instance=instance)

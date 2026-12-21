@@ -10,7 +10,7 @@ description: >
   ``sandbox_policy`` plugin of that ``type`` (``native``, ``srt``, ``oci``). A Flavour's ``bind.sandbox`` links agents to
   the row. A policy that asks for what the plugin cannot enforce is refused when the session starts, never ignored.
 type: object
-additionalProperties: true
+additionalProperties: false
 required: [plugin]
 properties:
   plugin: { type: string, minLength: 1 }

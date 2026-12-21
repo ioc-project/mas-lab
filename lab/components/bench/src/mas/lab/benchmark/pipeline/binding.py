@@ -258,61 +258,6 @@ def datum_from_row(row: Mapping[str, Any] | None, bag: Mapping[str, Any]) -> dic
     }
 
 
-def series_parts(label: str) -> tuple[str, str]:
-    scenario, _, rest = str(label).partition("/")
-    item = rest[4:] if rest.startswith("item") and len(rest) > 4 else rest
-    return scenario, item
-
-
-def series_datum(
-    label: str,
-    bag: Mapping[str, Any],
-    rows: Sequence[Mapping[str, Any]] | None = None,
-) -> dict[str, Any]:
-    """Datum for one plotted series, keyed by ``scenario/item…`` labels."""
-    scenario_id, item_id = series_parts(label)
-    row: dict[str, Any] = {}
-    if rows:
-        first = rows[0]
-        if isinstance(first, Mapping):
-            meta = first.get("meta") or first.get("metadata") or {}
-            if isinstance(meta, Mapping):
-                row.update(meta)
-            row.update(dict(first))
-    row.setdefault("scenario", scenario_id)
-    if item_id:
-        row.setdefault("test", item_id)
-        row.setdefault("item", item_id)
-    return datum_from_row(row, bag)
-
-
-def series_legend(
-    label: str,
-    *,
-    path: str | None,
-    catalog: Mapping[str, Any] | None = None,
-    rows: Sequence[Mapping[str, Any]] | None = None,
-    ctx: Any = None,
-) -> str:
-    """Resolve a legend binding (or free text) for one series.
-
-    ``$scenario.metadata.legend`` reads that scenario's metadata. A free-text
-    value (``skill vs empty``) is used as-is for every series. Missing
-    lookups fall back to the scenario or test id.
-    """
-    bag = context_bag(ctx)
-    if catalog:
-        for key in ("experiment", "scenarios", "tests", "runs"):
-            if key in catalog:
-                bag[key] = catalog[key]
-    datum = series_datum(label, bag, rows)
-    got = resolve(path, overlay_datum(bag, datum)) if path else None
-    if got not in (None, ""):
-        return str(got)
-    scenario_id, item_id = series_parts(label)
-    return str(scenario_id or item_id or label)
-
-
 def bind_mapping(
     mapping: Mapping[str, Any] | None,
     rows: Sequence[Mapping[str, Any]],

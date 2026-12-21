@@ -11,16 +11,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from mas.library.standard.lib.system_plugin_host import load_system_plugins
+from mas.runtime.contracts.tool_provider import ManifestToolLoadError
 from mas.runtime.deprecation import reset_deprecation_warnings
 from mas.runtime.registry import register_plugin, unregister_plugin
-from mas.runtime.registry.provider_protocol import ManifestToolLoadError
 from mas.runtime.system_plugins import (
     CallContext,
     SessionContext,
     SystemPluginBase,
     ToolDefinition,
     UnknownSystemToolError,
-    load_system_plugins,
 )
 
 
@@ -250,18 +250,8 @@ async def test_two_sessions_of_one_agent_do_not_share_state_and_a_snapshot_resto
         assert (await two.acall("probe_counting", {})) == 2
 
 
-class _LegacyTool:
-    """A third-party tool registered under the deprecated ``system_tool`` type."""
-
-    def on_collect_tools(self, *, ctx=None, **_):
-        return [{"name": "legacy_probe", "description": "legacy", "parameters": {"type": "object", "properties": {}}}]
-
-    def on_execute_tool(self, tool_name, arguments, **_):
-        return "legacy-ok"
-
-
 def test_settings_for_capability_raises_on_unknown_grant() -> None:
-    from mas.runtime.system_plugins.load import settings_for_capability
+    from mas.runtime.system_plugins.grants import settings_for_capability
 
     with pytest.raises(ManifestToolLoadError, match="unknown system plugin"):
         settings_for_capability({"system_plugins": ["nope"]}, "orchestration")
@@ -285,131 +275,13 @@ def test_host_system_tools_argument_still_loads_and_warns(tmp_path: Path, caplog
     assert "system_plugins=" in warnings[0]
 
 
-async def test_deprecated_system_tool_type_still_loads_and_warns_once(caplog: pytest.LogCaptureFixture) -> None:
-    urn = "mas.system_tool.legacy_probe"
-    register_plugin(urn, _LegacyTool, shortcuts=["legacy_probe"], attributes={"plugin_type": "system_tool"})
-    try:
-        spec = {"system_plugins": ["legacy_probe"]}
-        with caplog.at_level(logging.WARNING):
-            bound = load_system_plugins(spec)
-            load_system_plugins(spec)
-        assert (await bound.acall("legacy_probe", {})) == "legacy-ok"
-        assert [d["name"] for d in bound.advertise()] == ["legacy_probe"]
-        warnings = [r.getMessage() for r in caplog.records if "plugin type system_tool" in r.getMessage()]
-        assert len(warnings) == 1
-        assert "legacy_probe" not in load_system_plugins({}).tool_names()
-    finally:
-        unregister_plugin(urn)
-
-
-class _LegacyWithSettings:
-    def __init__(self, *, tag: str = "none") -> None:
-        self.tag = tag
-
-    def on_collect_tools(self, *, ctx=None, **_):
-        return [
-            {"name": "legacy_settings", "description": "legacy", "parameters": {"type": "object", "properties": {}}}
-        ]
-
-    def on_execute_tool(self, tool_name, arguments, **_):
-        return self.tag
-
-
-async def test_deprecated_system_tool_type_applies_grant_settings() -> None:
-    urn = "mas.system_tool.legacy_settings"
-    register_plugin(urn, _LegacyWithSettings, shortcuts=["legacy_settings"], attributes={"plugin_type": "system_tool"})
-    try:
-        bound = load_system_plugins({"system_plugins": [{"legacy_settings": {"tag": "from-grant"}}]})
-        assert (await bound.acall("legacy_settings", {})) == "from-grant"
-    finally:
-        unregister_plugin(urn)
-
-
-class _LegacyHitl:
-    def on_collect_tools(self, *, ctx=None, **_):
-        return [{"name": "legacy_hitl", "description": "legacy", "parameters": {"type": "object", "properties": {}}}]
-
-    def on_execute_tool(self, tool_name, arguments, **_):
-        from mas.runtime.schema.hitl import HitlQuestionType
-        from mas.runtime.system_tools.signal import RequestHitlSignal
-
-        raise RequestHitlSignal(question="Approve?", question_type=HitlQuestionType.CONFIRM, choices=["yes"])
-
-
-async def test_deprecated_system_tool_communication_hitl_wraps() -> None:
-    from mas.library.standard.plugins.tools.local import _wrap_legacy_communication
-
-    class _Hitl:
-        def request_approval(self, **kwargs):
-            return {"choice": "yes", "question": kwargs["question"]}
-
-    urn = "mas.system_tool.legacy_hitl"
-    register_plugin(
-        urn,
-        _LegacyHitl,
-        shortcuts=["legacy_hitl"],
-        attributes={"plugin_type": "system_tool", "communication": "hitl"},
-    )
-    try:
-        bound = load_system_plugins(
-            {"system_plugins": ["legacy_hitl"]},
-            session=SessionContext(
-                wrap_system_tool=lambda tool, communication: _wrap_legacy_communication(
-                    tool, communication, hitl_contract=_Hitl(), user_io_contract=None
-                )
-            ),
-        )
-        assert (await bound.acall("legacy_hitl", {}))["choice"] == "yes"
-    finally:
-        unregister_plugin(urn)
-
-
-class _LegacyUserIo:
-    def on_collect_tools(self, *, ctx=None, **_):
-        return [{"name": "legacy_user_io", "description": "legacy", "parameters": {"type": "object", "properties": {}}}]
-
-    def on_execute_tool(self, tool_name, arguments, **_):
-        from mas.runtime.system_tools.signal import InformUserSignal
-
-        raise InformUserSignal(message="still working")
-
-
-async def test_deprecated_system_tool_communication_user_io_wraps() -> None:
-    from mas.library.standard.plugins.tools.local import _wrap_legacy_communication
-
-    class _UserIo:
-        def send_progress_update(self, **kwargs):
-            return {"ok": True}
-
-    urn = "mas.system_tool.legacy_user_io"
-    register_plugin(
-        urn,
-        _LegacyUserIo,
-        shortcuts=["legacy_user_io"],
-        attributes={"plugin_type": "system_tool", "communication": "user_io"},
-    )
-    try:
-        bound = load_system_plugins(
-            {"system_plugins": ["legacy_user_io"]},
-            session=SessionContext(
-                wrap_system_tool=lambda tool, communication: _wrap_legacy_communication(
-                    tool, communication, hitl_contract=None, user_io_contract=_UserIo()
-                )
-            ),
-        )
-        result = await bound.acall("legacy_user_io", {})
-        assert result["status"] == "sent"
-        assert result["message"] == "still working"
-    finally:
-        unregister_plugin(urn)
-
-
 def test_no_system_plugin_module_is_imported_for_a_spec_naming_none() -> None:
     code = (
         "import sys\n"
-        "from mas.runtime.system_plugins import load_system_plugins\n"
+        "from mas.library.standard.lib.system_plugin_host import load_system_plugins\n"
         "load_system_plugins({})\n"
-        "loaded = [m for m in sys.modules if m.startswith('mas.library.standard.plugins.system_tools.')]\n"
+        "prefix = 'mas.library.standard.plugins.system_tools.'\n"
+        "loaded = [m for m in sys.modules if m.startswith(prefix) and m != prefix + 'host']\n"
         "assert not loaded, loaded\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True)

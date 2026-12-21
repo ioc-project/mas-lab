@@ -50,3 +50,45 @@ def test_runtime_src_does_not_import_library_standard() -> None:
             if name == _FORBIDDEN or name.startswith(f"{_FORBIDDEN}."):
                 offenders.append(f"{rel}: {name}")
     assert offenders == []
+
+
+# What moved to the library-standard ``policy`` plugin (lib/governance): the runtime asks its governance judge and names
+# none of it. The spec keys (``gov_policy_profile`` and the others) are the spec syntax and stay in ``spec/gov.py``.
+_MOVED_POLICY = (
+    "boundary.gov.policy_engine",
+    "boundary.gov.error_recovery",
+    "boundary.gov.exceptions",
+    "GovernancePolicyEngine",
+    "ConditionEvaluator",
+    "PolicyParseError",
+    "GovPolicyProfile",
+    "GovIngressProfile",
+    "egress_from_config",
+    "ingress_from_profile",
+    "resolve_egress_governance",
+    "egress_governance_outcome",
+    "ingress_governance_outcome",
+    "ErrorRecoveryPlugin",
+    "IngressErrorContext",
+)
+
+
+def test_runtime_src_names_no_moved_governance_policy() -> None:
+    offenders = [
+        f"{path.relative_to(_RUNTIME_SRC)}: {name}"
+        for path in _RUNTIME_SRC.rglob("*.py")
+        for name in _MOVED_POLICY
+        if name in path.read_text(encoding="utf-8")
+    ]
+    assert offenders == []
+
+
+def test_kernel_config_holds_no_policy_of_the_default_governance() -> None:
+    from dataclasses import fields
+
+    from mas.runtime.contracts.governance import IngressIntentView
+    from mas.runtime.kernel.config import KernelConfig
+
+    gone = {"gov_policy_profile", "gov_block_destructive", "gov_ingress_profile", "policy_engine"}
+    assert gone.isdisjoint(f.name for f in fields(KernelConfig))
+    assert "profile" not in {f.name for f in fields(IngressIntentView)}

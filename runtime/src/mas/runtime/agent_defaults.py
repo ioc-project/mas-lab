@@ -58,14 +58,13 @@ def resolve_default_model(workspace: Any = None) -> str:
     return default_model()
 
 
-def agent_defaults(workspace: Any = None) -> dict[str, Any]:
+def agent_defaults() -> dict[str, Any]:
     """Default agent spec fragment for UI/catalog (not a full manifest).
 
     ``models[].model: any`` is the compiled sentinel — local ``config.yaml``
     ``defaults.model`` fills it at engine time. Do not bake the workspace
     model into the spec (that would hide the pin from the committed YAML).
     """
-    _ = workspace
     return {
         "design_pattern": {"type": default_pattern_plugin_id()},
         "models": [{"id": "main", "model": "any"}],

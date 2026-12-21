@@ -13,7 +13,7 @@ import itertools
 from hypothesis import given
 from hypothesis import strategies as st
 from mas.library.standard.lib.comm.context import mint_context, outgoing_context
-from mas.runtime.boundary.agentcomm.protocol import bound_context, bound_session, current_context
+from mas.runtime.contracts.agent_comm import bound_context, bound_session, current_context
 
 NAMES = ("", "a", "b", "ab", "a\x1fb", "b\x1f", "x/y", "ctx-1", " a", "é")
 

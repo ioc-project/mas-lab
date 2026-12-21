@@ -3,11 +3,11 @@ spec:
     turn_end:
       category: turn_end
       resource: the call a turn with no termination makes, and the bound of a request
-      contract: mas.runtime.boundary.turn_end:TurnEnd
+      contract: mas.runtime.contracts.turn_end:TurnEnd
       machine: function
       slots: [{path: turn_end, shape: one}]
       checks: turn_end
-      kit: {module: turn_end, subject: TurnEndSubject, kernel: [boundary/turn_end.py]}
+      kit: {module: turn_end, subject: TurnEndSubject, kernel: [contracts/turn_end.py]}
       properties:
         - {id: call_typed, class: safety, tier: sanity, severity: medium, composes: true, invariants: [TE-01], statement: "The call a turn makes names a tool and gives a mapping of arguments, or is none."}
         - {id: pure, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [TE-02, TE-08], statement: end and stop are functions of their arguments; the plugin keeps no hidden state and changes nothing it is given.}

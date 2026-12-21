@@ -8,7 +8,7 @@ spec:
       references: [mas.testkit.reference.identity:Wallet, mas.testkit.reference.identity:Exchange, mas.testkit.reference.identity:Signer, mas.testkit.reference.identity:Advisory]
       slots: []
       checks: identity_scheme
-      kit: {module: identity_scheme, subject: IdentitySchemeSubject, kernel: [identity]}
+      kit: {module: identity_scheme, subject: IdentitySchemeSubject, kernel: ["pkg:mas.library.standard.lib.identity"]}
       properties:
         - {id: declared, class: structure, tier: sanity, severity: low, composes: true, invariants: [IS-19, IS-22, IS-30, IS-47, IS-27, IS-28, IS-42, IS-07], statement: "It declares what it can do and keeps to it; bad params are refused; describe, revoke and handshake name the identity they act on."}
         - {id: evidence_valid, class: safety, tier: contract, severity: medium, composes: true, invariants: [IS-36, IS-37, IS-44, IS-45, IS-46, IS-32, IS-18, IS-24], statement: "What it presents is valid evidence for the identity and request asked, signed or handshaken honestly, and value-free where it must be."}

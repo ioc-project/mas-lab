@@ -1,0 +1,19 @@
+spec:
+  kinds:
+    object_store:
+      category: object_store
+      resource: immutable blobs under the sha256 of their bytes (the archive of a conversation, later checkpoints)
+      contract: mas.runtime.contracts.object_store:ObjectStoreContract
+      machine: function
+      slots: []
+      checks: object_store
+      kit: {module: object_store, subject: ObjectStoreSubject, kernel: [contracts/object_store.py]}
+      properties:
+        - {id: declared_params, class: structure, tier: sanity, severity: medium, composes: true, invariants: [OS-01, OS-02], statement: "It declares its parameters as a valid JSON Schema for an object, its examples fit, a parameter nothing reads is refused, and it declares the capabilities blobs, refs, cas and fencing as plain booleans with blobs true."}
+        - {id: content_addressed, class: safety, tier: contract, severity: high, composes: true, invariants: [OS-03, OS-04, OS-05, OS-11], statement: "put() answers the sha256 of the bytes, get() gives the same bytes back, the same bytes twice are one object, a key that is not their digest is refused and nothing is stored, and the store keeps its own copy."}
+        - {id: keys_are_not_paths, class: security, tier: contract, severity: high, composes: true, invariants: [OS-06], statement: "A malformed key (empty, a path, upper case, the wrong length, not a string) is refused with KeyRefused or not held, and never reaches the disk."}
+        - {id: absent_and_deleted, class: safety, tier: contract, severity: medium, composes: true, invariants: [OS-07, OS-08], statement: "get() of an absent key says ObjectMissing, delete() is idempotent and removes the object, and list() gives every object once, sorted by key."}
+        - {id: bounded, class: safety, tier: contract, severity: high, composes: true, invariants: [OS-09], statement: "A store with a cap raises StoreFull past it with the bytes held, the cap and the size asked, keeps what it held, and puts held bytes again without room."}
+        - {id: honest_capabilities, class: safety, tier: contract, severity: medium, composes: true, invariants: [OS-10], statement: "A capability the store does not declare (refs, cas, fencing) is refused with CapabilityUnsupported, never faked."}
+        - {id: references, class: safety, tier: contract, severity: medium, composes: true, invariants: [OS-12], statement: "A store that declares refs points a name at a held key, answers the last key given or None, lists the names sorted, deletes a name idempotently, refuses an unheld key with ObjectMissing and changes nothing, and a reference does not own its blob."}
+        - {id: ref_names_are_not_paths, class: security, tier: contract, severity: high, composes: true, invariants: [OS-13], statement: "A reference name that could leave the store (empty, a path, a dot segment, too long, not text) is refused with RefRefused by set_ref, get_ref and delete_ref, and nothing is stored."}

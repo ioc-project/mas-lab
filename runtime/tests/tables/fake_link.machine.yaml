@@ -1,0 +1,36 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# A table the tests own, shaped like the ones a plugin ships: it starts once and stops once, in a group of its own
+# (`fake`) that its test serves before loading it. `open` says how it ended (`on_return`, `on_raise`); `ping` says
+# nothing back.
+schema: machine/v1
+name: fake_link
+doc: "A link that opens once and closes once."
+external:
+  "the owner": [start, stop, ping]
+  "the executor": [opened, open_failed]
+effects:
+  open: {effect: fake.open, answers: [], on_return: opened, on_raise: open_failed}
+  close: {effect: fake.close, answers: []}
+  ping: {effect: fake.ping, answers: []}
+vars:
+  started: {domain: ["no", "yes"], init: "no"}
+  stopped: {domain: ["no", "yes"], init: "no"}
+observe: ["started", "stopped"]
+inputs:
+  start: {doc: "the owner starts the link"}
+  opened: {doc: "the link opened"}
+  open_failed: {doc: "the link failed to open"}
+  stop: {doc: "the owner stops the link"}
+  ping: {doc: "the owner asks for a ping"}
+rules:
+  - {input: "start", guard: "started == 'no'", out: "'run'", do: [open]}
+  - {input: "start", guard: "started == 'yes'", out: "'noop'"}
+  - {input: "opened", guard: "started == 'no'", set: {started: "'yes'"}, out: "'started'"}
+  - {input: "opened", guard: "started == 'yes'", out: "'stray'", accepted: false}
+  - {input: "open_failed", set: {stopped: "'yes'"}, out: "'unwind'", do: [close]}
+  - {input: "stop", guard: "stopped == 'no'", set: {stopped: "'yes'"}, out: "'run'", do: [close]}
+  - {input: "stop", guard: "stopped == 'yes'", out: "'noop'"}
+  - {input: "ping", out: "'pong'", do: [ping]}
+properties:
+  can_be_stopped: {kind: reaches, expr: "stopped == 'yes'"}

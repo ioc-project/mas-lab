@@ -320,10 +320,8 @@ def test_events_shortcut_does_not_read_flavour_observability() -> None:
     assert implicit.enabled is True
 
     flagged = resolve_observability_config(
-        events=True,
+        record=True,
         events_file=None,
-        events_stdout=False,
-        events_format=None,
         manifest={"spec": {}},
         flavour_spec={"observability": ["otel"]},
     )
@@ -333,28 +331,12 @@ def test_events_shortcut_does_not_read_flavour_observability() -> None:
 
 def test_events_file_adds_native_when_leftover_agent_observability_applies() -> None:
     cfg = resolve_observability_config(
-        events=None,
         events_file="traces/custom.jsonl",
-        events_stdout=False,
-        events_format=None,
         manifest={"spec": {"observability": ["otel"]}},
         flavour_spec={"observability": ["native"]},
     )
     assert cfg.plugins == ["otel", "native"]
     assert cfg.events_file == "traces/custom.jsonl"
-
-
-def test_events_stdout_adds_native_when_leftover_agent_observability_applies(capsys) -> None:
-    cfg = resolve_observability_config(
-        events=None,
-        events_file=None,
-        events_stdout=True,
-        events_format=None,
-        manifest={"spec": {"observability": ["otel"]}},
-    )
-    assert cfg.plugins == ["otel", "native"]
-    assert cfg.events_stdout is True
-    assert "CLI --events replaces" not in capsys.readouterr().err
 
 
 def test_bind_events_adds_its_plugin_when_leftover_agent_observability_applies() -> None:
@@ -368,36 +350,14 @@ def test_bind_events_adds_its_plugin_when_leftover_agent_observability_applies()
 
 def test_cli_events_true_keeps_leftover_agent_plugins(capsys) -> None:
     cfg = resolve_observability_config(
-        events=True,
+        record=True,
         events_file=None,
-        events_stdout=False,
-        events_format=None,
         manifest={"spec": {"observability": ["otel"]}},
         flavour_spec={"bind": {"events": ["native"]}},
         resolved_infra=_SINK,
     )
     assert cfg.plugins == ["otel", "native"]
     assert "CLI --events replaces" not in capsys.readouterr().err
-
-
-def test_events_format_is_final_and_ignores_the_bind_events_rows(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    flavour = _flavour_with_control(tmp_path, {"plugins": ["mas.observability.native"]})
-    flavour["bind"] = {"events": ["native"]}
-    cfg = resolve_observability_config(
-        events=None,
-        events_file=None,
-        events_stdout=False,
-        events_format="otel",
-        manifest={"spec": {}},
-        flavour_spec=flavour,
-        resolved_infra=_SINK,
-    )
-    assert cfg.plugins == ["otel"]
-    err = capsys.readouterr().err
-    assert "CLI --events-format replaces" in err
-    assert "unused" not in err
 
 
 def test_bind_events_without_an_application_row_is_not_a_plugin_id() -> None:
@@ -770,13 +730,12 @@ def test_an_empty_agents_list_is_refused(tmp_path: Path) -> None:
 
 
 def test_overlay_controls_to_manifest_do_not_treat_every_agent_as_entry(tmp_path: Path) -> None:
-    from mas.ctl.session.flavour_control import apply_overlay_controls_to_manifest
+    from mas.ctl.session.flavour_control import apply_resolved_controls, control_row_from_path
 
     path = _write_control(tmp_path, spec={"agents": "$entry", "plugins": ["sample_governance"]})
-    skipped = apply_overlay_controls_to_manifest({"spec": {}}, [path], agent_id="desk", warn=False)
-    attached = apply_overlay_controls_to_manifest({"spec": {}}, [path], agent_id="desk", entry_id="desk", warn=False)
-    from mas.ctl.session.flavour_control import control_row_from_path
-
+    rows = [control_row_from_path(path)]
+    skipped = apply_resolved_controls({"spec": {}}, rows, agent_id="desk", warn=False)
+    attached = apply_resolved_controls({"spec": {}}, rows, agent_id="desk", entry_id="desk", warn=False)
     row = control_row_from_path(path)
     assert "governance" not in skipped["spec"]
     assert "governance" not in attached["spec"]
@@ -939,21 +898,14 @@ def test_the_entry_agent_selects_a_control_observability_for_a_mas_run(tmp_path:
 @pytest.mark.parametrize(
     ("kwargs", "plugins"),
     [
-        ({"cli_events_stdout": True}, ["otel", "native"]),
-        ({"cli_events_file": "x.jsonl"}, ["otel", "native"]),
-        ({"cli_events": True}, ["otel"]),
+        ({"events_file": "x.jsonl"}, ["otel", "native"]),
+        ({"record": True}, ["otel"]),
     ],
 )
 def test_events_output_flags_keep_a_control_observability(tmp_path: Path, kwargs: dict, plugins: list[str]) -> None:
     flavour = _flavour_with_control(tmp_path, {"plugins": ["otel"]})
     config = observability_config_from_manifest({"spec": {}}, agent_id="desk", flavour_spec=flavour, **kwargs)
     assert config.plugins == plugins
-
-
-def test_no_events_turns_a_control_observability_off(tmp_path: Path) -> None:
-    flavour = _flavour_with_control(tmp_path, {"plugins": ["otel"]})
-    config = observability_config_from_manifest({"spec": {}}, agent_id="desk", flavour_spec=flavour, cli_events=False)
-    assert config.enabled is False
 
 
 def test_the_plugin_pipeline_is_in_the_hash(tmp_path: Path) -> None:
@@ -1160,14 +1112,6 @@ def test_a_bind_events_row_adds_its_plugin_to_a_control_selection(tmp_path: Path
     assert cfg.plugins == ["otel", "native"]
 
 
-def test_attach_overlay_controls_refuses_a_missing_flavour(tmp_path: Path) -> None:
-    from mas.ctl.session.flavour_control import attach_overlay_controls
-
-    path = _write_control(tmp_path)
-    with pytest.raises(ControlError, match="Flavour"):
-        attach_overlay_controls(None, [path])
-
-
 def test_a_bind_events_row_adds_its_sink_and_keeps_native() -> None:
     infra = ResolvedInfra(applications={"collector": {"protocol": "otel", "usage": ["connect"]}})
     cfg = observability_config_from_manifest(
@@ -1177,22 +1121,12 @@ def test_a_bind_events_row_adds_its_sink_and_keeps_native() -> None:
     assert cfg.enabled is True
 
 
-def test_no_events_ignores_the_bind_events_rows() -> None:
-    infra = ResolvedInfra(applications={"collector": {"protocol": "otel", "usage": ["connect"]}})
-    cfg = observability_config_from_manifest(
-        {"spec": {}}, flavour_spec={"bind": {"events": ["collector"]}}, resolved_infra=infra, cli_events=False
-    )
-    assert cfg.enabled is False
-
-
-def test_minus_o_control_attaches_observability(tmp_path: Path) -> None:
-    from mas.ctl.session.flavour_control import attach_overlay_controls
+def test_minus_o_refuses_a_control_file(tmp_path: Path) -> None:
+    from mas.ctl.session.flavour_control import apply_session_overlays
 
     path = _write_control(tmp_path, spec={"plugins": ["otel"]})
-    flavour: dict = {}
-    attach_overlay_controls(flavour, [path])
-    cfg = observability_config_from_manifest({"spec": {}}, agent_id="desk", flavour_spec=flavour)
-    assert cfg.plugins == ["otel"]
+    with pytest.raises(ControlError, match="attach it with --control"):
+        apply_session_overlays({}, [path])
 
 
 def test_control_files_from_an_experiment_stack_attach_without_a_minus_o_warning(
@@ -1389,8 +1323,8 @@ def test_the_same_control_file_on_the_same_agents_is_one_attachment(tmp_path: Pa
     assert len(spec["_controls"]) == 1
 
 
-@pytest.mark.parametrize("flag", [{"cli_events_file": "/tmp/x.jsonl"}, {"cli_events_stdout": True}])
-def test_an_events_file_or_stream_means_native_records_next_to_the_sink(flag: dict) -> None:
+@pytest.mark.parametrize("flag", [{"events_file": "/tmp/x.jsonl"}])
+def test_an_events_file_means_native_records_next_to_the_sink(flag: dict) -> None:
     infra = ResolvedInfra(applications={"collector": {"protocol": "otel", "usage": ["connect"]}})
     cfg = observability_config_from_manifest(
         {"spec": {}}, flavour_spec={"bind": {"events": ["collector"]}}, resolved_infra=infra, **flag
@@ -1402,8 +1336,8 @@ def test_the_bench_style_call_keeps_native_when_the_flavour_names_a_sink(tmp_pat
     infra = ResolvedInfra(applications={"collector": {"protocol": "otel", "usage": ["connect"]}})
     cfg = observability_config_from_manifest(
         {"spec": {}},
-        cli_events=True,
-        cli_events_file=str(tmp_path / "traces" / "events.jsonl"),
+        record=True,
+        events_file=str(tmp_path / "traces" / "events.jsonl"),
         flavour_spec={"bind": {"events": ["collector"]}},
         resolved_infra=infra,
     )
@@ -1443,9 +1377,6 @@ def test_agent_budget_and_control_keys_are_deprecated_with_a_readable_message() 
     assert any("Agent spec.budget" in m for m in messages)
     assert any("spec.control.rate_limiter" in m for m in messages)
     assert not any("{" in m for m in messages)
-    # An Overlay's spec.control is the attach list of Control refs, not a leftover.
-    overlay = {"kind": "Overlay", "spec": {"target": {"kind": "Agent"}, "control": ["gov.yaml"], "patch": {}}}
-    assert collect_agent_control_keys_deprecation(overlay) == []
 
 
 def test_a_control_list_takes_only_the_plugins_it_names_a_type_for(tmp_path: Path) -> None:

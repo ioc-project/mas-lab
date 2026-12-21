@@ -15,8 +15,8 @@ from mas.library.standard.plugins.receive_api.doubles import Lossy
 from mas.library.standard.plugins.receive_api.hybrid import Hybrid
 from mas.library.standard.plugins.receive_api.inbox import Inbox
 from mas.library.standard.plugins.receive_api.tool import Tool
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, PeerBusy
-from mas.runtime.boundary.receive_api import Decision, Envelope
+from mas.runtime.contracts.agent_comm import AgentCommError, PeerBusy
+from mas.runtime.contracts.receive_api import Decision, Envelope
 from mas.runtime.state.registry import StateRegistry
 
 
@@ -286,7 +286,7 @@ def test_a_peer_label_the_sender_wrote_is_stripped() -> None:
 
 
 def test_a_waiting_agent_declines_a_call_unless_its_plugin_queues() -> None:
-    from mas.runtime.boundary.receive_api import AgentView
+    from mas.runtime.contracts.receive_api import AgentView
 
     call, inform = _env(fields={"intent": "task"}), _env(fields={"intent": "inform"})
     waiting = AgentView(status="running", waiting=True)

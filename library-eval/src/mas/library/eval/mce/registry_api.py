@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 from mas.library.eval.errors import judge_error_text
 from mas.library.eval.mce.catalog import METRIC_REGISTRY as METRIC_REGISTRY
 from mas.library.eval.mce.catalog import run_mce_class
-from mas.runtime.trace_io import open_trace
+from mas.library.standard.lib.observability.trace_io import open_trace
 from metrics_computation_engine.entities.models.session import SessionEntity
 from metrics_computation_engine.models.eval import MetricResult
 from metrics_computation_engine.models.requests import LLMJudgeConfig

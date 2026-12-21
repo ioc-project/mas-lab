@@ -165,7 +165,7 @@ A layer plays one of two roles:
 | Role | `needs_lower` | Examples |
 | --- | --- | --- |
 | Transport | `False`: sits at the bottom and answers the send | `slim`, `local-group`, `http`, any `agent_comm` link with `send(target, task, ...)` |
-| Protocol | `True`: changes what is sent or how it is framed | `a2a-rpc`, `identity`, `agentbridge-task`, `trace_context` (deprecated), a `BoundLayer` decorator (deprecated) |
+| Protocol | `True`: changes what is sent or how it is framed | `a2a-rpc`, `identity`, `agentbridge-task` |
 
 `Stack.serve(handler)` builds the inbound chain: each layer, top first,
 wraps the handler of the layers above it, and the bottom layer gets the
@@ -209,15 +209,12 @@ first and stops them top first, OR-merges their capabilities, and stamps
 every send with a child W3C `traceparent`: the same trace id as a valid
 parent with a new span id, or a new root when there is no valid parent.
 The span id is a correlation id for this send, not an OpenTelemetry span.
-The `trace_context` layer did the same stamping; it still works and is
-deprecated.
 
 `agent_comm/stack` (`StackAgentComm`) is the agent-call adapter over a
 `Stack`: `send(target, task, ...)` becomes an `Envelope` at the top. Its
-`layers` are generic `Layer` objects, links, `BoundLayer` decorators
-(deprecated), or `{type, params}` bindings. A link or decorator written
-before layers becomes a `Layer` through one adapter
-(`mas.library.standard.lib.stack.legacy.adapt_legacy`); the rest of the stack
+`layers` are generic `Layer` objects, links, or `{type, params}` bindings.
+A link written before layers becomes a `Layer` through one adapter
+(`mas.library.standard.lib.stack.link.adapt_bottom`); the rest of the stack
 calls each layer's declared methods. A stack says who it is from its bottom
 link (`agent_id`, `plugin_id`, `endpoint`) and its `fabric_id`; it forwards no
 other attribute.
@@ -307,7 +304,7 @@ Priority orders the layers of a stack. A layer can also declare, on its library 
 
 A link plugin class declares flags once (`CAPABILITIES`). A plugin that
 declares nothing is **unknown**. Unknown cannot claim `isolation`, `e2e`,
-`reliable`, `persistent_groups`, `carries`, or `negotiate`. The stack OR-merges flags: a decorator
+`reliable`, `persistent_groups`, `carries`, or `negotiate`. The stack OR-merges flags: a layer
 cannot turn a flag off. See [Communication headers](comm-headers.md) for
 the map that rides a send. Send intents are a separate declaration
 (`honoured_send_intents`): missing means `task` only, not every intent.
@@ -317,11 +314,7 @@ the map that rides a send. Send intents are a separate declaration
 `SendContext` is the per-send envelope of the `send(target, task, ...)`
 call. It is immutable. The caller may set headers and intent. Only the link
 sets `sender`, from its `agent_id`. A caller-supplied sender is ignored.
-When a `BoundLayer` decorator passes `headers`, that map replaces
-`context.headers` whole (so it can drop a key); when it omits `headers`,
-`context.headers` is used as it is. A decorator that adds keys copies the
-map first so `headers` and `context.headers` stay in sync. A generic layer
-works on the `Envelope` instead, with `with_` as above.
+A layer works on the `Envelope`, with `with_` as above (`drop_headers` removes a key).
 
 ## Shared checks
 
@@ -379,7 +372,6 @@ stays that tool. A user tool named `delegate_to_<id>` stays that tool unless
 that peer is on the send allow list.
 Cards: [local-group](https://github.com/ioc-project/mas-lab/blob/main/library-standard/src/mas/library/standard/plugins/agentcomm/local-group.md),
 [stack](https://github.com/ioc-project/mas-lab/blob/main/library-standard/src/mas/library/standard/plugins/agentcomm/stack.md),
-[trace_context](https://github.com/ioc-project/mas-lab/blob/main/library-standard/src/mas/library/standard/plugins/agentcomm/trace-context.md),
 [a2a-rpc layer](https://github.com/ioc-project/mas-lab/blob/main/library-ioa/src/library_ioa/plugins/a2a/a2a-rpc.md),
 [http](https://github.com/ioc-project/mas-lab/blob/main/library-ioa/src/library_ioa/plugins/http_layer/http.md),
 [slim](https://github.com/ioc-project/mas-lab/blob/main/library-ioa/src/library_ioa/plugins/slim/slim.md),

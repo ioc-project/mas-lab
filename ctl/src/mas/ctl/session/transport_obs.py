@@ -20,9 +20,11 @@ import click
 from mas.runtime import hostenv
 from mas.runtime.registry import get_registry
 from mas.runtime.transport.config import PROTOCOL_KEYS, TransportObservabilityConfig
-from mas.third_party_otel import A2A_SDK_OTEL_FLAG
 
 _logger = logging.getLogger(__name__)
+
+#: The switch the A2A SDK reads (the pin is ``library_ioa.plugins.a2a.otel_pin``, which ctl does not depend on).
+A2A_SDK_OTEL_FLAG = "OTEL_INSTRUMENTATION_A2A_SDK_ENABLED"
 
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
@@ -35,7 +37,7 @@ def apply_sdk_span_env(config: TransportObservabilityConfig) -> bool:
 
     The SDK reads the flag once, when ``a2a.utils.telemetry`` is imported. An explicit
     ``OTEL_INSTRUMENTATION_A2A_SDK_ENABLED=true`` in the process environment is an opt-in that is left
-    alone (see ``mas.third_party_otel``); a resolved ``sdk_spans: true`` turns the flag on; otherwise
+    alone (see ``library_ioa.plugins.a2a.otel_pin``); a resolved ``sdk_spans: true`` turns the flag on; otherwise
     the flag keeps whatever the pin set (off).
     """
     global _we_set_a2a_flag

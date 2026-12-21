@@ -11,7 +11,7 @@ from typing import Any
 from mas.library.standard.lib.comm.headers import merge_headers
 from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 from mas.library.standard.lib.comm.message import message_envelope
-from mas.runtime.boundary.loop import LoopTask
+from mas.runtime.contracts.agent_loop import LoopTask
 
 _USER = "user"
 
@@ -34,7 +34,7 @@ class LoopInbox:
 
     def _turn(self, recipient: str, text: str, correlation_id: int, caller_call_id: str, context_id: str) -> Any:
         del recipient
-        from mas.runtime.boundary.agentcomm.protocol import inbound_send
+        from mas.runtime.contracts.agent_comm import inbound_send
 
         got = inbound_send()
         return self._loop.run(

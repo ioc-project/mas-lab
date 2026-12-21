@@ -9,9 +9,6 @@ relates to the endpoint:
 * ``listen``: this process serves it (CLI ``--listen``).
 * ``[connect, listen]``: both.
 
-The old values ``use``, ``deploy`` and ``use-and-deploy`` are deprecated
-aliases of ``connect``, ``listen`` and ``[connect, listen]``. They are still
-read; :func:`deprecated_usage` names the replacement for warnings.
 """
 
 from __future__ import annotations
@@ -22,14 +19,7 @@ CONNECT = "connect"
 LISTEN = "listen"
 USAGES = (CONNECT, LISTEN)
 
-#: Deprecated value → the modes it stands for.
-DEPRECATED_USAGES: dict[str, tuple[str, ...]] = {
-    "use": (CONNECT,),
-    "deploy": (LISTEN,),
-    "use-and-deploy": (CONNECT, LISTEN),
-}
-
-_ERROR = "usage must be 'connect', 'listen', or [connect, listen] (deprecated: 'use', 'deploy', 'use-and-deploy')"
+_ERROR = "usage must be 'connect', 'listen', or [connect, listen]"
 
 
 def usage_modes(value: Any, *, default: tuple[str, ...] = (CONNECT,)) -> frozenset[str]:
@@ -43,8 +33,6 @@ def usage_modes(value: Any, *, default: tuple[str, ...] = (CONNECT,)) -> frozens
     if isinstance(value, str):
         if value in USAGES:
             return frozenset((value,))
-        if value in DEPRECATED_USAGES:
-            return frozenset(DEPRECATED_USAGES[value])
         raise ValueError(_ERROR)
     if isinstance(value, (list, tuple)):
         items = [str(v) for v in value]
@@ -60,11 +48,3 @@ def usage_connects(value: Any, *, default: tuple[str, ...] = (CONNECT,)) -> bool
 
 def usage_listens(value: Any, *, default: tuple[str, ...] = (CONNECT,)) -> bool:
     return LISTEN in usage_modes(value, default=default)
-
-
-def deprecated_usage(value: Any) -> str | None:
-    """The replacement to suggest when ``value`` is a deprecated alias, else None."""
-    if not isinstance(value, str) or value not in DEPRECATED_USAGES:
-        return None
-    modes = DEPRECATED_USAGES[value]
-    return modes[0] if len(modes) == 1 else "[" + ", ".join(modes) + "]"

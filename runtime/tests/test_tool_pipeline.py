@@ -6,13 +6,13 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from mas.runtime.engine.infra_pipeline import (
+from mas.library.standard.plugins.engine.live import LiveLlmEngine
+from mas.runtime.layers.pipeline import (
     apply_middleware,
     filter_pipeline_for_kind,
     is_cache_middleware,
     stamp_middleware_step,
 )
-from mas.runtime.engine.llm_live import LiveLlmEngine
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn
 
@@ -115,11 +115,11 @@ async def test_star_dest_does_not_wrap_a_tool_another_server_lists() -> None:
         [],
         destinations={
             "a": {
-                "protocol": "mcp",
+                "protocol": "remote",
                 "tools": "*",
                 "pipeline": [_dest_step("A-FAULT")],
             },
-            "b": {"protocol": "mcp", "tools": ["b_tool"]},
+            "b": {"protocol": "remote", "tools": ["b_tool"]},
         },
     )
     engine.set_scheduled_tool("b_tool", {})
@@ -137,10 +137,10 @@ async def test_unlisted_dest_does_not_wrap_a_tool_another_server_lists() -> None
         [],
         destinations={
             "a": {
-                "protocol": "mcp",
+                "protocol": "remote",
                 "pipeline": [_dest_step("A-FAULT")],
             },
-            "b": {"protocol": "mcp", "tools": ["b_tool"]},
+            "b": {"protocol": "remote", "tools": ["b_tool"]},
         },
     )
     engine.set_scheduled_tool("b_tool", {})
@@ -158,11 +158,11 @@ async def test_empty_string_tools_dest_is_star_not_empty_explicit() -> None:
         [],
         destinations={
             "a": {
-                "protocol": "mcp",
+                "protocol": "remote",
                 "tools": "",
                 "pipeline": [_dest_step("A-FAULT")],
             },
-            "b": {"protocol": "mcp", "tools": ["b_tool"]},
+            "b": {"protocol": "remote", "tools": ["b_tool"]},
         },
     )
     engine.set_scheduled_tool("b_tool", {})
@@ -180,7 +180,7 @@ async def test_star_dest_does_not_wrap_system_tools() -> None:
         [],
         destinations={
             "a": {
-                "protocol": "mcp",
+                "protocol": "remote",
                 "tools": "*",
                 "pipeline": [_dest_step("A-FAULT")],
             }
@@ -202,7 +202,7 @@ async def test_star_dest_with_advertised_names_does_not_wrap_unknown() -> None:
         [],
         destinations={
             "a": {
-                "protocol": "mcp",
+                "protocol": "remote",
                 "tools": "*",
                 "advertised": ["a_tool"],
                 "pipeline": [_dest_step("A-FAULT")],
@@ -227,7 +227,7 @@ async def test_star_dest_uses_provider_advertised_names() -> None:
         [],
         destinations={
             "a": {
-                "protocol": "mcp",
+                "protocol": "remote",
                 "tools": "*",
                 "pipeline": [_dest_step("A-FAULT")],
             }
@@ -277,7 +277,7 @@ async def test_explicit_dest_still_wraps_a_listed_system_tool() -> None:
         [],
         destinations={
             "a": {
-                "protocol": "mcp",
+                "protocol": "remote",
                 "tools": ["request_human_input"],
                 "pipeline": [_dest_step("A-FAULT")],
             }
@@ -295,12 +295,12 @@ async def test_two_servers_claiming_one_tool_use_raw_dispatch() -> None:
         [],
         destinations={
             "a": {
-                "protocol": "mcp",
+                "protocol": "remote",
                 "tools": ["shared"],
                 "pipeline": [_dest_step("A-FAULT")],
             },
             "b": {
-                "protocol": "mcp",
+                "protocol": "remote",
                 "tools": ["shared"],
                 "pipeline": [_dest_step("B-FAULT")],
             },
@@ -361,7 +361,7 @@ async def test_tool_name_equal_to_server_id_is_not_a_claim() -> None:
         [],
         destinations={
             "search": {
-                "protocol": "mcp",
+                "protocol": "remote",
                 "tools": ["alpha"],
                 "pipeline": [_dest_step("A-FAULT")],
             }
@@ -377,10 +377,10 @@ async def test_several_dest_servers_wrap_the_server_that_claims_the_tool() -> No
     engine.install_tool_pipeline(
         [],
         destinations={
-            "mcp": {
-                "protocol": "mcp",
+            "remote": {
+                "protocol": "remote",
                 "tools": ["search"],
-                "pipeline": [_dest_step("mcp fault")],
+                "pipeline": [_dest_step("remote fault")],
             },
             "local": {
                 "protocol": "local",
@@ -390,20 +390,20 @@ async def test_several_dest_servers_wrap_the_server_that_claims_the_tool() -> No
         },
     )
     engine.set_scheduled_tool("search", {})
-    mcp = await engine.ainvoke(_tool_io())
-    assert mcp.response_kind == "ERROR"
-    assert "mcp fault" in (mcp.text or "")
-    assert "local fault" not in (mcp.text or "")
+    remote = await engine.ainvoke(_tool_io())
+    assert remote.response_kind == "ERROR"
+    assert "remote fault" in (remote.text or "")
+    assert "local fault" not in (remote.text or "")
 
     engine.set_scheduled_tool("fs", {})
     local = await engine.ainvoke(_tool_io())
     assert local.response_kind == "ERROR"
     assert "local fault" in (local.text or "")
-    assert "mcp fault" not in (local.text or "")
+    assert "remote fault" not in (local.text or "")
 
     engine.set_scheduled_tool("other", {})
     other = await engine.ainvoke(_tool_io())
-    assert "mcp fault" not in (other.text or "")
+    assert "remote fault" not in (other.text or "")
     assert "local fault" not in (other.text or "")
 
 

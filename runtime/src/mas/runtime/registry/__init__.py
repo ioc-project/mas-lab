@@ -229,14 +229,6 @@ class PluginRegistry:
         self._spec_defaults: dict[str, str] = {}
         self._runtime_spec_keys: set[str] = set()
         self._by_type: dict[str, list[PluginEntry]] = {}
-        # Which entries answer to a type they were registered under before (``deprecated_types``), built when a
-        # lookup needs it and built again when the catalog changed (``_touch``) or an index list changed size.
-        self._epoch = 0
-        self._legacy: tuple[tuple[int, tuple[int, ...]], dict[str, list[PluginEntry]]] | None = None
-
-    def _touch(self) -> None:
-        """The catalog, or an attribute a lookup reads, changed: the index of deprecated types is stale."""
-        self._epoch += 1
 
     # ── Snapshot ─────────────────────────────────────────────────────────
 
@@ -267,7 +259,6 @@ class PluginRegistry:
             else:
                 current.clear()
                 current.update(value)
-        self._touch()
 
     # ── Registration ─────────────────────────────────────────────────────
 
@@ -298,7 +289,6 @@ class PluginRegistry:
             typed = self._by_type.setdefault(plugin_type, [])
             if all(item.urn != entry.urn for item in typed):
                 typed.append(entry)
-        self._touch()
         # register_alias() can append to entry.shortcuts (for the entry
         # that owns the alias' target URN). Iterate a snapshot rather than
         # the live list so registering an alias mid-loop can't change what
@@ -319,22 +309,12 @@ class PluginRegistry:
                 self._by_type[plugin_type] = remaining
             else:
                 self._by_type.pop(plugin_type, None)
-        self._touch()
         for alias, target in list(self._aliases.items()):
             if target == urn:
                 del self._aliases[alias]
 
-    def register_type(self, plugin_type: str, *, layer: str | None = None) -> None:
-        from mas.runtime.harness.catalog import UnknownBoundarySlotError, classify_plugin_type
-
-        canonical = _canonical_type_name(plugin_type)
-        inferred = classify_plugin_type(canonical)
-        if layer == "boundary" and inferred != "boundary":
-            raise UnknownBoundarySlotError(
-                f"{plugin_type!r} is not a boundary slot. The envelope alphabet "
-                "is closed; a new slot is a 15th hook. Use a harness composition."
-            )
-        self._known_types.add(canonical)
+    def register_type(self, plugin_type: str) -> None:
+        self._known_types.add(_canonical_type_name(plugin_type))
 
     def register_types(self, plugin_types: set[str]) -> None:
         for plugin_type in plugin_types:
@@ -410,30 +390,9 @@ class PluginRegistry:
     def _entry_type(entry: PluginEntry) -> str:
         return _canonical_type_name(str(entry.attributes.get("plugin_type") or ""))
 
-    def _legacy_index(self) -> dict[str, list[PluginEntry]]:
-        """Per canonical type, the entries that declare it in ``deprecated_types`` (in catalog order)."""
-        signature = (self._epoch, tuple(len(items) for items in self._by_type.values()))
-        cached = self._legacy
-        if cached is not None and cached[0] == signature:
-            return cached[1]
-        index: dict[str, list[PluginEntry]] = {}
-        for entries in self._by_type.values():
-            for entry in entries:
-                for legacy in {
-                    _canonical_type_name(token) for token in (entry.attributes.get("deprecated_types") or ())
-                }:
-                    index.setdefault(legacy, []).append(entry)
-        self._legacy = (signature, index)
-        return index
-
     def _entries_for_type(self, plugin_type: str) -> list[PluginEntry]:
         canonical = _canonical_type_name(plugin_type)
-        found = list(self._by_type.get(canonical, ()))
-        legacy = self._legacy_index().get(canonical)
-        if legacy:
-            seen = {id(entry) for entry in found}
-            found.extend(entry for entry in legacy if id(entry) not in seen)
-        return found
+        return list(self._by_type.get(canonical, ()))
 
     @staticmethod
     def _matches_name(entry: PluginEntry, name: str) -> bool:
@@ -510,35 +469,13 @@ class PluginRegistry:
         urn = self.urn_for(name)
         if urn:
             entry = self._entries.get(urn)
-            if entry and self._type_matches(entry, wanted):
+            if entry and self._entry_type(entry) == wanted:
                 self._note_alias_use(name.lower())
-                self._warn_deprecated_type(entry, wanted)
                 return entry.resolve()
         for entry in self._entries_for_type(plugin_type):
             if self._matches_name(entry, name):
-                self._warn_deprecated_type(entry, wanted)
                 return entry.resolve()
         return None
-
-    @staticmethod
-    def _type_matches(entry: PluginEntry, wanted: str) -> bool:
-        if PluginRegistry._entry_type(entry) == wanted:
-            return True
-        return wanted in {_canonical_type_name(token) for token in (entry.attributes.get("deprecated_types") or ())}
-
-    def _warn_deprecated_type(self, entry: PluginEntry, wanted: str) -> None:
-        actual = self._entry_type(entry)
-        if actual == wanted:
-            return
-        key = f"deprecated-type:{wanted}:{entry.urn}"
-        if key in self._warned:
-            return
-        self._warned.add(key)
-        _logger.warning(
-            deprecation_message(
-                "plugin.type-layer", f"{entry.urn} is registered as type {wanted}, not {actual or 'layer'}."
-            )
-        )
 
     def get(
         self,

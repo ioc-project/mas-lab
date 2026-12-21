@@ -242,25 +242,6 @@ def test_dead_pid_lease_does_not_block(tmp_path: Path) -> None:
         assert key == "model=x"
 
 
-def test_install_policy_from_pipeline(tmp_path: Path) -> None:
-    from mas.library.standard.lib.llm_scheduler import current_policy, install_policy_from_pipeline
-
-    policy = install_policy_from_pipeline(
-        [
-            {
-                "layer": "llm_scheduler",
-                "params": {
-                    "max_in_flight": 2,
-                    "state_path": str(tmp_path / "sched.json"),
-                },
-            }
-        ]
-    )
-    assert policy is not None
-    assert policy.max_in_flight == 2
-    assert current_policy() is policy
-
-
 def test_multiprocess_shares_file_state(tmp_path: Path) -> None:
     state_path = tmp_path / "sched.json"
     a_out = tmp_path / "a.json"
@@ -340,9 +321,12 @@ class _Clock:
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
     from mas.library.standard.lib import llm_scheduler
+    from mas.runtime.driver.executors import clock as e_clock
 
     fake = _Clock()
     monkeypatch.setattr(llm_scheduler, "time", fake)
+    monkeypatch.setattr(e_clock, "monotonic", fake.monotonic)  # deadlines and waits go through E-CLOCK
+    monkeypatch.setattr(e_clock, "sleep", fake.sleep)
     return fake
 
 
@@ -431,7 +415,7 @@ def test_policy_from_pipeline_installs_nothing_and_an_owner_gets_its_own_buckets
 
     reset_policy()
     policy = policy_from_pipeline(
-        [{"middleware": "llm_scheduler", "params": {"max_in_flight": 3, "state_path": str(tmp_path / "s.json")}}]
+        [{"layer": "llm_scheduler", "params": {"max_in_flight": 3, "state_path": str(tmp_path / "s.json")}}]
     )
     assert policy is not None and policy.max_in_flight == 3
     assert current_policy() is None
@@ -439,3 +423,53 @@ def test_policy_from_pipeline_installs_nothing_and_an_owner_gets_its_own_buckets
     own = policy.for_owner("pipeline")
     assert own.max_in_flight == 3 and own.keys == ("provider", "model", "user")
     assert policy.bucket_key(model="m", provider="p") != own.bucket_key(model="m", provider="p")
+
+
+def _scripted_slot(
+    monkeypatch: pytest.MonkeyPatch, waits: list[float | None], timeout_s: float | None = None, late: bool = False
+):
+    """Both runners over the same scripted store answers: the sleeps each one asks for, and the end."""
+    import asyncio
+
+    from mas.library.standard.lib import llm_scheduler as ls
+
+    def run(kind: str):
+        script, napped, calls = list(waits), [], []
+
+        # the clock: the call began at 0; with ``late``, every later reading is past the deadline
+        def now() -> float:
+            calls.append(1)
+            return 5.0 if late and len(calls) > 1 else 0.0
+
+        monkeypatch.setattr(ls.clock, "monotonic", now)
+        monkeypatch.setattr(ls, "_try_take", lambda *_a, **_k: script.pop(0))
+        monkeypatch.setattr(ls.clock, "sleep", napped.append)
+
+        async def asleep(seconds: float) -> None:
+            napped.append(seconds)
+
+        monkeypatch.setattr(ls.clock, "asleep", asleep)
+        policy = SchedulerPolicy(max_in_flight=1, timeout_s=timeout_s)
+        try:
+            if kind == "sync":
+                got = ls.acquire(model="m", policy=policy)
+            else:
+                got = asyncio.run(ls.acquire_async(model="m", policy=policy))
+        except TimeoutError as exc:
+            got = f"timeout: {exc}"
+        return got, napped
+
+    return run("sync"), run("async")
+
+
+def test_acquire_twins_wait_the_same_then_hold(monkeypatch: pytest.MonkeyPatch) -> None:
+    sync, aio = _scripted_slot(monkeypatch, [0.01, 0.02, None])
+    assert sync == aio
+    assert sync[0] == "provider=default|model=m"
+    assert len(sync[1]) == 2
+
+
+def test_acquire_twins_time_out_the_same(monkeypatch: pytest.MonkeyPatch) -> None:
+    sync, aio = _scripted_slot(monkeypatch, [0.5, 0.5, 0.5], timeout_s=1.0, late=True)
+    assert sync == aio
+    assert sync[0].startswith("timeout: llm_scheduler timed out")

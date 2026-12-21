@@ -6,6 +6,7 @@ The catalog is the ``artifacts:`` maps on the experiment and on each level
 (``application``, ``scenario``, ``test``, ``run``).  Files are identified by
 those declarations — never by extension or well-known filename.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -90,14 +91,6 @@ def catalog_from_yaml(yaml_path: Path | str | None) -> list[tuple[str, ArtifactS
     return catalog_from_exp_dict(exp)
 
 
-def catalog_from_config(exp: Any) -> list[tuple[str, ArtifactSpec]]:
-    """Load the artifact catalog from a parsed experiment config."""
-    fn = getattr(exp, "declared_artifacts", None)
-    if callable(fn):
-        return list(fn())
-    return []
-
-
 def plan_artifacts(
     data_dir: Path,
     catalog: Sequence[tuple[str, ArtifactSpec]],
@@ -170,36 +163,6 @@ def locate_artifacts(
     return found
 
 
-def artifact_for_file(
-    path: Path,
-    catalog: Sequence[tuple[str, ArtifactSpec]],
-    data_dir: Path,
-) -> LocatedArtifact | None:
-    """Return the declared artifact that *path* is, or ``None``."""
-    parsed = _level_of(data_dir, path)
-    if parsed is None:
-        return None
-    dir_level, location, level_dir = parsed
-    try:
-        rel = path.resolve().relative_to(level_dir.resolve())
-    except ValueError:
-        return None
-    match_levels = _ROOT_LEVELS if dir_level == "experiment" else frozenset({dir_level})
-    for level, spec in catalog:
-        if level not in match_levels:
-            continue
-        if spec.relative_path() == rel:
-            return LocatedArtifact(
-                name=spec.name,
-                type=spec.type,
-                level=level,
-                location=location,
-                path=path,
-                spec=spec,
-            )
-    return None
-
-
 def _entries(level: str, arts: dict[str, Any]) -> list[tuple[str, ArtifactSpec]]:
     rows: list[tuple[str, ArtifactSpec]] = []
     for name, value in arts.items():
@@ -238,32 +201,4 @@ def _iter_level_dirs(data_dir: Path, level: str) -> Iterator[tuple[str, Path]]:
 
 
 def _is_level_dir(path: Path) -> bool:
-    return (
-        path.is_dir()
-        and not path.name.startswith(".")
-        and path.name not in _NON_LEVEL_DIRS
-    )
-
-
-def _level_of(data_dir: Path, path: Path) -> tuple[str, str, Path] | None:
-    try:
-        rel = path.resolve().relative_to(data_dir.resolve())
-    except ValueError:
-        return None
-    parts = rel.parts
-    if not parts or parts[0] in _NON_LEVEL_DIRS:
-        return None
-    if len(parts) == 1:
-        return "experiment", "", data_dir
-    sc = parts[0]
-    sc_dir = data_dir / sc
-    if len(parts) == 2:
-        return "scenario", sc, sc_dir
-    item = parts[1]
-    test_dir = sc_dir / item
-    if len(parts) == 3:
-        return "test", f"{sc}/{item}", test_dir
-    if parts[2].startswith("r"):
-        run = parts[2]
-        return "run", f"{sc}/{item}/{run}", test_dir / run
-    return None
+    return path.is_dir() and not path.name.startswith(".") and path.name not in _NON_LEVEL_DIRS

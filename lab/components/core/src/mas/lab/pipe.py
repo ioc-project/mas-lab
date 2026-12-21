@@ -77,6 +77,7 @@ A saved pipeline as a graph (for n8n-style GUI)::
       ]
     }
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -90,6 +91,7 @@ PIPELINE_VERSION = "1"
 # Pipeline data model
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class PipelineStep:
     """One element in a pipeline with its resolved parameters.
@@ -101,7 +103,7 @@ class PipelineStep:
     """
 
     element: str
-    params:  dict[str, Any] = field(default_factory=dict)
+    params: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {"element": self.element, "params": dict(self.params)}
@@ -115,9 +117,9 @@ class Pipeline:
     file, or a raw dict (e.g. deserialized from a GUI).
     """
 
-    steps:   list[PipelineStep]
+    steps: list[PipelineStep]
     version: str = PIPELINE_VERSION
-    name:    str = ""
+    name: str = ""
     description: str = ""
 
     # ── factory: inline token stream ─────────────────────────────────────────
@@ -180,7 +182,7 @@ class Pipeline:
         """Serialize to a dict (YAML-dumpable, GUI-friendly)."""
         d: dict = {
             "version": self.version,
-            "steps":   [s.to_dict() for s in self.steps],
+            "steps": [s.to_dict() for s in self.steps],
         }
         if self.name:
             d["name"] = self.name
@@ -197,22 +199,26 @@ class Pipeline:
         nodes = []
         edges = []
         for i, step in enumerate(self.steps):
-            nodes.append({
-                "id":      f"n{i}",
-                "element": step.element,
-                "params":  dict(step.params),
-            })
+            nodes.append(
+                {
+                    "id": f"n{i}",
+                    "element": step.element,
+                    "params": dict(step.params),
+                }
+            )
             if i > 0:
-                edges.append({
-                    "from":       f"n{i - 1}",
-                    "to":         f"n{i}",
-                    "from_slot":  "output",
-                    "to_slot":    "input",
-                })
+                edges.append(
+                    {
+                        "from": f"n{i - 1}",
+                        "to": f"n{i}",
+                        "from_slot": "output",
+                        "to_slot": "input",
+                    }
+                )
         return {
             "version": self.version,
-            "nodes":   nodes,
-            "edges":   edges,
+            "nodes": nodes,
+            "edges": edges,
         }
 
     def to_yaml(self, path: Path) -> None:
@@ -260,11 +266,10 @@ class Pipeline:
 
             # Check required params
             from mas.lab.processor import ParamDef
+
             for p in getattr(proc_cls, "params", []):
                 if isinstance(p, ParamDef) and p.required and p.name not in step.params:
-                    issues.append(
-                        f"Step {i} ({step.element}): required param {p.name!r} missing."
-                    )
+                    issues.append(f"Step {i} ({step.element}): required param {p.name!r} missing.")
 
             # Slot compatibility
             if strict and prev_output_kind is not None:
@@ -299,21 +304,18 @@ class Pipeline:
 
         if dry_run:
             import click
+
             for i, step in enumerate(self.steps):
                 try:
                     proc_cls = get_processor(step.element)
                 except KeyError:
                     proc_cls = None
-                name     = proc_cls.name if proc_cls else f"<unknown:{step.element}>"
-                desc     = proc_cls.description if proc_cls else "NOT FOUND"
-                in_kind  = getattr(proc_cls, "input_kind",  "—") if proc_cls else "—"
+                name = proc_cls.name if proc_cls else f"<unknown:{step.element}>"
+                desc = proc_cls.description if proc_cls else "NOT FOUND"
+                in_kind = getattr(proc_cls, "input_kind", "—") if proc_cls else "—"
                 out_kind = getattr(proc_cls, "output_kind", "—") if proc_cls else "—"
                 params_str = ", ".join(f"{k}={v!r}" for k, v in step.params.items()) or "(none)"
-                click.echo(
-                    f"  [{i}] {name:<30}  {in_kind} → {out_kind}\n"
-                    f"       {desc}\n"
-                    f"       params: {params_str}"
-                )
+                click.echo(f"  [{i}] {name:<30}  {in_kind} → {out_kind}\n       {desc}\n       params: {params_str}")
             return None
 
         artifact = None
@@ -321,9 +323,10 @@ class Pipeline:
             proc_cls = get_processor(step.element)
             # Merge ParamDef defaults with user params
             resolved = _resolve_params(proc_cls, step.params)
-            proc     = proc_cls()
+            proc = proc_cls()
             if verbose:
                 import click
+
                 click.echo(
                     f"  [{i}] {step.element}  params={resolved}",
                     err=True,
@@ -336,6 +339,7 @@ class Pipeline:
 # ---------------------------------------------------------------------------
 # Schema export (GUI-compatible)
 # ---------------------------------------------------------------------------
+
 
 def build_schema(element: str | None = None) -> dict:
     """Build a JSON-compatible schema dict for GUI consumers.
@@ -368,6 +372,7 @@ def build_schema(element: str | None = None) -> dict:
 # Internal helpers
 # ---------------------------------------------------------------------------
 
+
 def _split_on_bang(tokens: list[str]) -> list[list[str]]:
     """Split a flat token list on ``!`` into segments.
 
@@ -381,9 +386,7 @@ def _split_on_bang(tokens: list[str]) -> list[list[str]]:
     for t in tokens:
         if t == "!":
             if not current:
-                raise ValueError(
-                    "Empty segment before '!' — check for leading or double '!' tokens."
-                )
+                raise ValueError("Empty segment before '!' — check for leading or double '!' tokens.")
             segments.append(current)
             current = []
         else:
@@ -410,7 +413,7 @@ def _parse_segment(tokens: list[str]) -> PipelineStep:
     for tok in tokens[1:]:
         if "=" in tok:
             key, _, val = tok.partition("=")
-            params[key.strip()] = _coerce(val)
+            params[key.strip()] = coerce_scalar(val)
         else:
             # Positional: assign to the first required param with no default
             _assign_positional(element, params, tok)
@@ -422,21 +425,23 @@ def _assign_positional(element: str, params: dict, value: str) -> None:
     """Assign a positional token to the first unnamed required param."""
     try:
         from mas.lab.processor import ParamDef, get_processor
+
         proc_cls = get_processor(element)
         for p in getattr(proc_cls, "params", []):
             if isinstance(p, ParamDef) and p.name not in params:
-                params[p.name] = _coerce(value)
+                params[p.name] = coerce_scalar(value)
                 return
     except Exception:
         pass
     # Fallback: use generic key
     idx = sum(1 for k in params if k.startswith("_arg"))
-    params[f"_arg{idx}"] = _coerce(value)
+    params[f"_arg{idx}"] = coerce_scalar(value)
 
 
 def _resolve_params(proc_cls: type, user_params: dict[str, Any]) -> dict[str, Any]:
     """Merge ParamDef defaults with user-supplied params."""
     from mas.lab.processor import ParamDef
+
     resolved = {}
     for p in getattr(proc_cls, "params", []):
         if isinstance(p, ParamDef) and p.default is not None and p.name not in user_params:
@@ -445,7 +450,7 @@ def _resolve_params(proc_cls: type, user_params: dict[str, Any]) -> dict[str, An
     return resolved
 
 
-def _coerce(val: str) -> Any:
+def coerce_scalar(val: str) -> Any:
     """Parse a string token to int / float / bool / str."""
     if val.lower() in ("true", "yes"):
         return True

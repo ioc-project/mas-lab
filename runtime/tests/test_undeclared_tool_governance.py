@@ -9,15 +9,15 @@ from pathlib import Path
 
 from mas.library.standard.lib.observability.emit import JsonlFileEmitter
 from mas.library.standard.lib.observability.native.transform import NativeObservabilityTransform, TransformContext
+from mas.library.standard.lib.observability.trace_io import read_trace_text
 from mas.library.standard.plugins.governance.no_undeclared_tool import NoUndeclaredToolPlugin
 from mas.library.standard.plugins.observability.native_plugin import NativeObservabilityPlugin
-from mas.runtime.boundary.gov.plugin import GovernancePluginChain
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.runtime.contracts.governance import EgressIntentView
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
+from mas.runtime.edge.gov_chain import GovernancePluginChain
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
-from mas.runtime.trace_io import read_trace_text
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HARDENED_CONTROL = REPO_ROOT / "library-standard/src/mas/library/standard/controls/with-hardened.yaml"
@@ -186,7 +186,7 @@ def test_build_kernel_config_wires_no_undeclared_tool() -> None:
 
 def test_with_hardened_control_does_not_copy_governance_onto_the_agent() -> None:
     from mas.ctl.session.flavour_control import (
-        apply_overlay_controls_to_manifest,
+        apply_resolved_controls,
         control_lists_for_agent,
         control_row_from_path,
     )
@@ -198,7 +198,13 @@ def test_with_hardened_control_does_not_copy_governance_onto_the_agent() -> None
         "metadata": {"name": "telemetry"},
         "spec": {"governance": ["sample_governance"], "tools": ["get_metrics", "get_logs"]},
     }
-    merged = apply_overlay_controls_to_manifest(base, [control], agent_id="telemetry", entry_id="telemetry", warn=False)
+    merged = apply_resolved_controls(
+        base,
+        [control_row_from_path(control)],
+        agent_id="telemetry",
+        entry_id="telemetry",
+        warn=False,
+    )
     assert merged["spec"]["governance"] == ["sample_governance"]
     names = [
         g if isinstance(g, str) else next(iter(g))

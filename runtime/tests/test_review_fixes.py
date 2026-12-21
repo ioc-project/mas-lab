@@ -9,11 +9,11 @@ from typing import Any
 
 import pytest
 from mas.library.standard.lib.retry import RetryPolicy
-from mas.runtime.boundary.control.contract import ControlDenied, SessionPaused
-from mas.runtime.reliability.classes import FailureClass
+from mas.library.standard.lib.system_plugin_host import Bound, BoundSystemPlugins
+from mas.runtime.contracts.control import ControlDenied, SessionPaused
+from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 from mas.runtime.reliability.classify import classify_http_exception, classify_tool_exception
 from mas.runtime.system_plugins import CallContext, InstanceSystemPlugin, SessionContext
-from mas.runtime.system_plugins.load import BoundSystemPlugins, _Bound
 
 
 class _CtxTool:
@@ -38,7 +38,7 @@ class _CtxPlugin(InstanceSystemPlugin):
 def _bound(plugin: InstanceSystemPlugin, *names: str) -> BoundSystemPlugins:
     state = plugin.bind(SimpleNamespace())  # type: ignore[arg-type]
     bundle = BoundSystemPlugins()
-    row = _Bound(name="ctx", urn="mas.system_plugin.ctx", plugin=plugin, state=state, settings={})
+    row = Bound(name="ctx", urn="mas.system_plugin.ctx", plugin=plugin, state=state, settings={})
     bundle._bound.append(row)
     return bundle
 
@@ -66,7 +66,7 @@ def test_a_failed_add_binds_nothing() -> None:
             )
 
     other = _Clash()
-    row = _Bound(
+    row = Bound(
         name="other", urn="mas.system_plugin.other", plugin=other, state=other.bind(SimpleNamespace()), settings={}
     )
     before = list(bundle._bound)
@@ -96,13 +96,25 @@ def test_a_session_refusal_is_never_retried(exc: Exception) -> None:
     assert failure.code == "CONTROL"
 
 
-def test_a_retry_or_breaker_layer_cannot_sit_on_the_shared_engine_call() -> None:
-    from mas.runtime.driver.mocks import AutoCtxAssembler
-    from mas.runtime.engine.llm_live import LiveLlmEngine
+async def test_a_breaker_on_the_shared_engine_call_sees_the_provider_failure_and_the_engine_still_answers() -> None:
+    from mas.library.standard.plugins.engine.live import LiveLlmEngine
+    from mas.runtime.schema.egress import InvokeEngineIo
 
-    engine = LiveLlmEngine(ctx=AutoCtxAssembler(), api_base="http://127.0.0.1:9/v1", model="m")
-    with pytest.raises(ValueError, match="per: destination"):
-        engine.install_infra_pipeline([{"layer": "retry", "per": "all", "for": ["llm"]}])
+    class _Down:
+        calls = 0
+
+        async def achat_completion(self, **kwargs: object) -> dict[str, str]:
+            type(self).calls += 1
+            raise ClassifiedFailure("down", failure_class=FailureClass.UNAVAILABLE, code="DOWN")
+
+    engine = LiveLlmEngine(manifest=None, use_cache=False, llm_provider=_Down())
+    engine.install_infra_pipeline(
+        [{"layer": "circuit_breaker", "per": "all", "for": ["llm"], "params": {"failure_threshold": 1}}]
+    )
+    first = await engine.ainvoke(InvokeEngineIo(correlation_id=1, op="LLM_CALL"))
+    second = await engine.ainvoke(InvokeEngineIo(correlation_id=2, op="LLM_CALL"))
+    assert first.response_kind == "ERROR" and second.response_kind == "ERROR"
+    assert second.failure_code == "CIRCUIT_OPEN" and _Down.calls == 1
 
 
 def test_the_transition_loop_outlasts_a_burst_of_conflicts() -> None:

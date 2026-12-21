@@ -13,7 +13,7 @@ from a2a.types.a2a_pb2 import Role, SendMessageRequest
 from google.protobuf.json_format import MessageToDict
 from mas.library.standard.lib.identity.principal import bind, current_principal
 from mas.library.standard.lib.stack import Layer, Stack
-from mas.library.standard.lib.stack.legacy import LinkLayer
+from mas.library.standard.lib.stack.link import LinkLayer
 from mas.library.standard.plugins.identity.layer import IdentityLayer
 from mas.runtime.aio import await_on_loop, new_thread
 from mas.testkit.mocks.presentation_exchange import PRESENTATION_HEADER, MockPresentationExchange

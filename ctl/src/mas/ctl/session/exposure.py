@@ -21,9 +21,9 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Iterable, Iterator
+from typing import TYPE_CHECKING, Any, Iterable
 
 from mas.ctl.infra.resolve import application_endpoint_is_deployed
 from mas.ctl.manifest.mas_agent_merge import has_standalone_send_api
@@ -32,9 +32,8 @@ from mas.ctl.session.loop import KernelLoop, handler_result
 from mas.ctl.session.user_mailbox import UserMailbox
 from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 from mas.runtime.aio import new_thread
-from mas.runtime.boundary.delegation.policy import reachable_peers
-from mas.runtime.boundary.loop import AgentLoop
-from mas.runtime.engine.leaf import leaf_engine
+from mas.runtime.contracts.agent_loop import AgentLoop
+from mas.runtime.contracts.delegation import reachable_peers
 
 if TYPE_CHECKING:
     from mas.ctl.hooks.runner import LifecycleSession
@@ -69,7 +68,7 @@ MAX_CONVERSATIONS = 1024
 
 def _answers_by_name(manifest: Mapping[str, Any]) -> bool:
     """True when the agent lists the ``reply`` send API, which answers a caller by its name."""
-    from mas.runtime.boundary.send_api import parse_send_api
+    from mas.runtime.contracts.send_api import parse_send_api
 
     return any(kind == "reply" for kind, _ in parse_send_api(manifest.get("spec")))
 
@@ -109,7 +108,7 @@ def make_runtime_handler(
     from mas.ctl.session.control_host import ControlDirectoryHost
     from mas.ctl.session.controller import SessionController
     from mas.ctl.session.manager import SessionManager
-    from mas.runtime.boundary.control.contract import ControlCapability
+    from mas.runtime.contracts.control import ControlCapability
 
     manager = SessionManager(checkpoint_store=InMemoryCheckpointStore(), infra=infra)
     mailbox = SessionTurnMailbox(queue=manager.turn_queue)
@@ -117,7 +116,7 @@ def make_runtime_handler(
     host: ControlDirectoryHost | None = None
     exchange_hub = None
     if control_dir is not None:
-        from mas.runtime.boundary.obs.exchange_hub import ExchangeHub
+        from mas.library.standard.lib.control.exchange_hub import ExchangeHub
 
         exchange_hub = ExchangeHub()
         host = ControlDirectoryHost(
@@ -151,7 +150,7 @@ def make_runtime_handler(
                 )
             live = _instance_for_session()
             if manifest and has_standalone_send_api(manifest):  # ``reply`` lands in the user mailbox
-                delegation = leaf_engine(live.driver.engine).delegation
+                delegation = live.driver.engine.delegation
                 if delegation is not None:
                     delegation.answers = user_mailbox.say
             opened.append(live)
@@ -570,26 +569,6 @@ class _ExposureWithConversations:
             finally:
                 if self.lifecycle is not None:
                     self.lifecycle.closed(self.agent_id)
-
-
-@contextmanager
-def hosted_exposures(
-    instances: dict[str, Any],
-    applications: dict[str, dict[str, Any]],
-    *,
-    hosted_agent_ids: Iterable[str],
-    manifests: dict[str, dict[str, Any]] | None = None,
-) -> Iterator[list[Any]]:
-    handles = start_hosted_exposures(
-        instances,
-        applications,
-        hosted_agent_ids=hosted_agent_ids,
-        manifests=manifests,
-    )
-    try:
-        yield handles
-    finally:
-        close_exposures(handles)
 
 
 def close_exposures(handles: Iterable[Any]) -> None:

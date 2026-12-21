@@ -169,7 +169,7 @@ def resolve_manifest_library_package(module: str, dist_name: str | None = None) 
     Every strategy independently swallows its own failures -- this
     function itself never raises, so one library with a broken/missing
     optional dependency never prevents the *rest* of the libraries from
-    being discovered (see :func:`_installed_library_roots`).
+    being discovered (see :func:`_installed_named_libraries`).
     """
     found = _root_from_spec(module)
     if found is not None:
@@ -230,11 +230,6 @@ def _installed_named_libraries() -> dict[str, Path]:
     with _INSTALLED_LOCK:
         _INSTALLED_NAMED_CACHE = named
     return dict(named)
-
-
-def _installed_library_roots() -> list[Path]:
-    """Return roots for installed libraries (name order from :func:`_installed_named_libraries`)."""
-    return list(_installed_named_libraries().values())
 
 
 def iter_libraries_in_search_path(base: Path) -> list[Path]:
@@ -360,16 +355,7 @@ def _workspace_search_paths() -> list[Path]:
     ws = RuntimeWorkspaceConfig.load()
     if not (getattr(ws, "found", False) and getattr(ws, "root", None) is not None):
         return []
-    if hasattr(ws, "raw_manifest_libraries"):
-        # Preferred: the public accessor (real RuntimeWorkspaceConfig instances).
-        raw = ws.raw_manifest_libraries
-    else:
-        # Fallback for duck-typed workspace stand-ins (e.g. tests) that don't
-        # carry the accessor.
-        data = getattr(ws, "_data", None)
-        raw = data.get("manifest_libraries") if isinstance(data, dict) else None
-        if raw is None:
-            raw = getattr(ws, "manifest_libraries", None)
+    raw = ws.raw_manifest_libraries
     out: list[Path] = []
     for rel in library_search_paths(raw):
         path = Path(rel).expanduser()
@@ -544,7 +530,7 @@ def _read_library_manifest_silently(root: Path) -> dict:
     Memoized by resolved root: :func:`_scheme_aliases_for_root` used to
     re-read and re-parse this file on every :func:`iter_named_library_roots`
     call (itself invoked on every ref resolution), independently of
-    :func:`mas.library_catalog._load_library_manifest`, which parses the
+    :func:`mas.library_catalog.load_library_manifest`, which parses the
     same file for the same root elsewhere in the same overall resolution.
     This does not call that fail-loud loader directly — a malformed
     ``library.yaml`` must stay a silently-skipped alias source here, not an

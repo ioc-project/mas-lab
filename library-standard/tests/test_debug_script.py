@@ -7,13 +7,13 @@ from typing import Any
 
 from mas.ctl.session.controller import SessionController
 from mas.ctl.session.manager import SessionManager
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
 from mas.library.standard.plugins.governance.debug_script import (
     DebugScriptPlugin,
     parse_debug_script,
 )
-from mas.runtime.boundary.context.working_memory_registry import WorkingMemorySnapshot
-from mas.runtime.boundary.control.contract import ControlCapability
-from mas.runtime.driver.mocks import AutoCtxAssembler
+from mas.runtime.contracts.context_host import WorkingMemorySnapshot
+from mas.runtime.contracts.control import ControlCapability
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.session.snapshot import SnapshotTree
 
@@ -129,7 +129,7 @@ def test_first_web_search_result_checkpoints_and_lists(tmp_path: Path) -> None:
 
 
 def test_breakpoint_records_debug_category_on_observability() -> None:
-    from mas.runtime.boundary.obs.operator import ObservabilityOperator
+    from mas.runtime.driver.obs_tap import ObservabilityOperator
     from mas.runtime.schema.observability import ObsEventKind
 
     manager = _manager()

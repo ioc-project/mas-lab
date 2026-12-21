@@ -16,8 +16,8 @@ import os
 from pathlib import Path
 
 import pytest
+from mas.runtime.edge.state_serialize import q_product_from_dict, q_product_to_dict
 from mas.runtime.kernel.state import QProduct
-from mas.runtime.kernel.state_serialize import q_product_from_dict, q_product_to_dict
 from test_kernel_invariants import PATTERNS, SCENARIOS
 
 GOLDEN = Path(__file__).with_name("cassettes") / "state_checkpoint_bytes.json"

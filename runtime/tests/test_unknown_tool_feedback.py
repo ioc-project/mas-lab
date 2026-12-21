@@ -4,11 +4,12 @@
 
 from __future__ import annotations
 
-from mas.runtime.boundary.context.assemble import assemble_llm_messages
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
-from mas.runtime.driver.mocks import AutoCtxAssembler
-from mas.runtime.engine.llm_live import LiveLlmEngine
-from mas.runtime.registry.provider_protocol import ManifestToolLoadError
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
+from mas.library.standard.plugins.engine.live import LiveLlmEngine
+from mas.runtime.contracts.context_assembly import assemble_llm_messages
+from mas.runtime.contracts.session_handles import SessionHandles
+from mas.runtime.contracts.tool_provider import ManifestToolLoadError
+from mas.runtime.driver.obs_tap import ObservabilityOperator
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.observability import ObsEventKind
 
@@ -33,7 +34,9 @@ async def test_unknown_tool_returns_to_the_same_agent() -> None:
 
 async def test_context_assembled_records_offered_tool_names() -> None:
     obs = ObservabilityOperator()
-    ctx = AutoCtxAssembler(observability=obs, last_user_text="check latency", agent_id="telemetry")
+    ctx = AutoCtxAssembler(
+        observability=obs, last_user_text="check latency", handles=SessionHandles(agent_id="telemetry")
+    )
     tools = [
         {
             "type": "function",

@@ -15,7 +15,7 @@ import pytest
 from kit_rows import one_row
 from mas.library.standard.plugins.related_state.copy_dir import CopyDirRelatedState
 from mas.runtime import hostenv
-from mas.runtime.boundary.related_state import RelatedStateRef
+from mas.runtime.contracts.related_state import RelatedStateRef
 from mas.testkit.contracts.related_state import (
     INVARIANTS,
     RelatedStateConformance,
@@ -334,7 +334,7 @@ def test_a_plugin_that_reaches_into_the_kernel_is_caught() -> None:
         def capture(self, session_id):
             for obj in gc.get_objects():
                 if isinstance(obj, RuntimeInstance):
-                    obj.kernel.q.cot_pass += 1
+                    obj.kernel.q.assign("cot_pass", obj.kernel.q.cot_pass + 1)
             return super().capture(session_id)
 
     assert verdict(Good, "RL-12") == "ok"
@@ -349,7 +349,7 @@ def test_a_session_that_does_not_put_the_kernel_back_is_caught(monkeypatch: pyte
 
 
 def test_a_session_that_drops_the_refs_is_caught(monkeypatch: pytest.MonkeyPatch) -> None:
-    import mas.runtime.boundary.related_state as rs
+    import mas.runtime.contracts.related_state as rs
 
     monkeypatch.setattr(rs, "capture_all", lambda plugins, session_id: [])
     assert verdict(Good, "RL-12") == "fail"

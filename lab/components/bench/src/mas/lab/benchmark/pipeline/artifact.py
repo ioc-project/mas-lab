@@ -280,17 +280,6 @@ class ArtifactContext:
         return self.inputs[name]
 
 
-def plan_time_check(edges: list[tuple[ArtifactType, ArtifactType]]) -> list[str]:
-    """Warn (not error) until existing artifacts are fully typed."""
-    warnings: list[str] = []
-    for producer, consumer in edges:
-        if producer.name != consumer.name and producer.shape != consumer.shape:
-            warnings.append(f"shape mismatch {producer.name}:{producer.shape} -> {consumer.name}:{consumer.shape}")
-        if consumer.version and producer.version and consumer.version > producer.version:
-            warnings.append(f"version {producer.name} v{producer.version} not accepted by consumer v{consumer.version}")
-    return warnings
-
-
 def wrap_step_output(data: Any, files: list | None, key: RunKey, name: str = "value") -> Artifact:
     base = get_artifact_type(name)
     spec = ArtifactType(

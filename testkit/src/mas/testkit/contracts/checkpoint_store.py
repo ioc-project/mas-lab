@@ -27,8 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import pytest
-from mas.testkit.contracts.base import Applies, make_registry, probe_undeclared, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry, probe_undeclared
 
 INVARIANTS, invariant = make_registry()
 
@@ -262,7 +261,7 @@ def _session(inst: Any, turn: int, manifest: dict | None = None) -> Any:
     """A real session over the kernel instance, as the lab writes a checkpoint of it."""
     from types import SimpleNamespace
 
-    from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
+    from mas.library.standard.lib.context.working_memory_registry import WorkingMemoryRegistry
     from mas.runtime.session import ManifestRef, Session, SessionLineage
 
     return Session(
@@ -391,8 +390,8 @@ def _no_secret_in_snapshot(s: CheckpointStoreSubject) -> None:
 def _undeclared_state_api_refused(s: CheckpointStoreSubject) -> None:
     from unittest import mock
 
-    from mas.runtime.boundary import apis
-    from mas.runtime.boundary.apis import ApiNotDeclared, declared_uses
+    from mas.runtime.contracts import apis
+    from mas.runtime.contracts.apis import ApiNotDeclared, declared_uses
     from mas.runtime.state import checkpoint_api
 
     st = s.store()
@@ -444,12 +443,14 @@ def declared(subject: CheckpointStoreSubject) -> set[str]:
     return found
 
 
-def run_invariants(subject: CheckpointStoreSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("checkpoint_store", declared(subject)))
+KIT = Kit(INVARIANTS, "checkpoint_store", declared)
+run_invariants = KIT.run
 
 
-class CheckpointStoreConformance:
+class CheckpointStoreConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -457,14 +458,3 @@ class CheckpointStoreConformance:
     def _subject(self) -> CheckpointStoreSubject:
         assert self.plugin_class is not None, "set plugin_class"
         return CheckpointStoreSubject(self.plugin_class, self.plugin_name or self.plugin_class.__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        subject = self._subject()
-        if why := Applies("checkpoint_store", declared(subject)).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(subject)
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

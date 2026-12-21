@@ -21,7 +21,7 @@ jq -c 'select(.kind=="context_assembled") | {agent_id, segments, total_tokens}' 
 | **L2: Stores** | Memory, RAG, skills (via `ContextContract`) | Backend-dependent |
 | **L3: DP state** | Design-pattern phase (plan/act/synth, tool queue) | `QProduct.dp_data` |
 
-The kernel assembles L1 and L2 into the messages array for each `LLM_CALL`. L3 influences scheduling through `evaluate_next` and `handle_event`. It reaches the transcript only if the design pattern (DP) injects instruction parts.
+The kernel assembles L1 and L2 into the messages array for each `LLM_CALL`. L3 influences scheduling through the pattern's `decide`. It reaches the transcript only if the design pattern (DP) injects instruction parts.
 
 ## ContextPart and provenance
 

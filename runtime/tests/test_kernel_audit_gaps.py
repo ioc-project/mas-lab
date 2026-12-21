@@ -8,9 +8,8 @@ A test marked xfail names a defect that is still live; one that passes is a gap 
 
 from __future__ import annotations
 
-from mas.runtime.boundary.gov.ingress_chain import RegisteredIngressPlugin
-from mas.runtime.boundary.gov.ingress_plugin import IngressGovDecision
-from mas.runtime.boundary.gov.plugin import GovernancePluginChain
+from mas.runtime.contracts.governance import IngressGovDecision
+from mas.runtime.edge.gov_chain import GovernancePluginChain, RegisteredIngressPlugin
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.kernel.orchestrator import RuntimeKernel

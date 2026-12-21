@@ -13,9 +13,9 @@ import pytest
 from mas.library.standard.lib.observability.emit import JsonlFileEmitter
 from mas.library.standard.lib.observability.native.envelope import stamp_envelope_fields
 from mas.library.standard.lib.observability.native.transform import NativeObservabilityTransform, TransformContext
+from mas.library.standard.lib.observability.trace_io import read_trace_text
 from mas.library.standard.plugins.observability.native_plugin import NativeObservabilityPlugin
-from mas.runtime.boundary.obs.transition import TransitionEvent
-from mas.runtime.trace_io import read_trace_text
+from mas.runtime.contracts.observability import TransitionEvent
 
 
 def test_stamp_envelope_fields_llm_call() -> None:
@@ -187,7 +187,7 @@ def test_native_plugin_emits_tool_call(tmp_path) -> None:
 
 
 def test_native_plugin_publishes_projected_records_on_event_stream(tmp_path) -> None:
-    from mas.runtime.boundary.obs.event_stream import EventStream, reset_event_stream, set_event_stream
+    from mas.runtime.contracts.events import EventStream, reset_event_stream, set_event_stream
 
     events_path = tmp_path / "events.jsonl"
     stream = EventStream()
@@ -463,7 +463,7 @@ def test_emit_after_close_raises_through_a_fan_out(tmp_path) -> None:
 @pytest.mark.parametrize("bad", [0, -1, True, "10", 1.5])
 def test_a_max_bytes_that_is_not_a_positive_integer_is_refused_not_read_as_no_cap(tmp_path, bad) -> None:
     # Kills: `max_bytes: 0` silently turned into "no cap" while the writer itself rejects anything below 1.
-    from mas.runtime.boundary.obs.binding import ObservabilityBinding
+    from mas.runtime.spec.obs import ObservabilityBinding
 
     binding = ObservabilityBinding(
         plugins=["native"], plugin_configs={"native": {"max_bytes": bad}}, events_file=str(tmp_path / "e.jsonl")

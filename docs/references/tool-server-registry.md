@@ -80,7 +80,7 @@ among its `tools` lists them all. The server row's own `tools` claim is still th
 | `protocol` | required | `mcp` for an MCP server. `local` for an in-process source of app-local Tool manifests and skills. |
 | `name` | `id` | Display name. Also accepted as a lookup alias. |
 | `description` | omit | Human note. Not sent on the wire. |
-| `usage` | `connect` | `connect` consumes the MCP server, `listen` serves it locally, `[connect, listen]` does both. `use`, `deploy`, `use-and-deploy` are deprecated aliases. |
+| `usage` | `connect` | `connect` consumes the MCP server, `listen` serves it locally, `[connect, listen]` does both. |
 
 ### HTTP / SSE
 

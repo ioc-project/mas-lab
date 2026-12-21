@@ -1,0 +1,64 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# One call that may be tried again: how many tries it gets, when it waits and when it gives up.
+#
+# The table does not call, wait or read a clock. It says what to do (``call``, ``wait``, ``return``, ``refused``,
+# ``exhausted``, ``open``) and takes what happened as its next input: ``ok`` or one of the failures, and the ``tick``
+# that ends a wait. The executor that classifies a failure says which failure it is: ``retryable_fail`` when the policy
+# allows another try of this class (and the server's hint is not past the cap), ``final_fail`` when it does not. How
+# long a wait lasts (backoff, jitter, the server's hint) is data of the executor, not of the table.
+#
+# ``start`` gives the call ``attempts`` tries; ``cap`` is the number of tries after the first. The call is made on
+# ``start`` and again on each ``tick``, so it is made at most ``attempts`` times. A failure with no try left, or a final
+# one, ends the call: ``exhausted`` when it was tried again before, ``refused`` when it was never (the first failure
+# was not worth a retry). An open circuit is not retried and not counted.
+schema: machine/v1
+name: retry
+doc: "One call that may be tried again: how many tries it gets, when it waits and when it gives up."
+params: ["attempts"]
+check_bound: 3
+external:
+  "the retry executor": [start, ok, retryable_fail, final_fail, open, tick]
+vars:
+  phase: {domain: ["ready", "calling", "waiting", "done", "failed"], init: "ready"}
+  attempt: {domain: "nat", init: 0}
+  cap: {domain: "nat", init: 0}
+observe: ["phase", "attempt", "cap"]
+inputs:
+  start: {where: "phase == 'ready'", doc: "the call is about to be made for the first time"}
+  ok: {where: "phase == 'calling'", doc: "the call returned"}
+  retryable_fail: {where: "phase == 'calling'", doc: "the call failed in a way the policy tries again"}
+  final_fail: {where: "phase == 'calling'", doc: "the call failed in a way the policy does not try again"}
+  open: {where: "phase == 'calling'", doc: "the circuit is open: the call is refused before it goes out"}
+  tick: {where: "phase == 'waiting'", doc: "the wait is over"}
+rules:
+  - {input: start, set: {phase: "'calling'", cap: "attempts - 1"}, out: "'call'"}
+  - {input: ok, set: {phase: "'done'"}, out: "'return'"}
+  - {input: retryable_fail, guard: "attempt < cap", set: {phase: "'waiting'", attempt: "attempt + 1"}, out: "'wait'"}
+  - {input: retryable_fail, guard: "attempt >= cap", set: {phase: "'failed'"}, out: "'exhausted' if attempt > 0 else 'refused'"}
+  - {input: final_fail, set: {phase: "'failed'"}, out: "'exhausted' if attempt > 0 else 'refused'"}
+  - {input: open, set: {phase: "'failed'"}, out: "'open'"}
+  - {input: tick, set: {phase: "'calling'"}, out: "'call'"}
+properties:
+  a_call_ends:
+    kind: reaches
+    expr: "phase == 'done' or phase == 'failed'"
+    doc: "from every state the call can end"
+  tries_are_bounded:
+    kind: invariant
+    expr: "attempt <= cap"
+    doc: "a call is retried at most as many times as it was given: attempts <= max_attempts"
+  a_wait_is_a_failed_try:
+    kind: invariant
+    expr: "phase != 'waiting' or attempt >= 1"
+    doc: "a call waits only after a try that failed"
+  a_wait_needs_a_try_left:
+    kind: transition
+    expr: "attempt < cap"
+    when: "input == 'retryable_fail' and next_phase == 'waiting'"
+    doc: "a wait is said only while a try is left"
+  an_ended_call_is_not_called_again:
+    kind: transition
+    expr: "out != 'call'"
+    when: "phase == 'done' or phase == 'failed'"
+    doc: "a call that returned or failed is never called again"

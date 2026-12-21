@@ -43,8 +43,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -1195,12 +1194,14 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> StepSubject:
     return StepSubject(lambda n, c, **k: cls(n, {**base, **c}, **k), plugin_name, dict(base))
 
 
-def run_invariants(subject: StepSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("step", declared(subject)))
+KIT = Kit(INVARIANTS, "step", declared)
+run_invariants = KIT.run
 
 
-class StepConformance:
+class StepConformance(Conformance):
     """Pytest mixin: subclass it, set ``step_class``, and every invariant runs as a test."""
+
+    kit = KIT
 
     step_class: type | None = None
     step_name: str | None = None
@@ -1211,15 +1212,3 @@ class StepConformance:
 
     def _subject(self) -> StepSubject:
         return StepSubject(self.make_step, self.step_name or getattr(self.step_class, "type", "step"))
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        subject = self._subject()
-        why = Applies("step", declared(subject)).outside(inv_id)
-        if why:
-            pytest.skip(why)
-        try:
-            fn(subject)
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

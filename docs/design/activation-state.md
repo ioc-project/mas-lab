@@ -66,7 +66,7 @@ Nothing else: no tool call, no model call, no send of its own.
 | worker idle test | `ReceiveHost._serve_one` (`(*key, "") in self._inflight`) [lib] | the worker reads the busy count |
 | quiet test | `quiet`, `stats`, `_async_agents` [lib] | read `_inflight` |
 | run entry | `ReceiveHost.run_request` `_enter` [lib]; `ctl/session/controller.py:165` [ctl] | a user turn marks the agent busy |
-| receive API view | `runtime/boundary/receive_api.py` `AgentView(status, turn_count, waiting)` [runtime] | what plugins see: this is already the machine's output, as two flags |
+| receive API view | `runtime/contracts/receive_api.py` `AgentView(status, turn_count, waiting)` [runtime] | what plugins see: this is already the machine's output, as two flags |
 
 ## Design
 
@@ -87,9 +87,9 @@ class Activation:                       # one per (agent, session, context)
   built from the same record (`status` = state != idle, `waiting` = state == waiting). The plugin contract does not change.
 - `send` asks `activation.on("end")`: it replaces `check_end` / `note_end` / `turn_ended`. A refusal gives the same
   texts as today.
-- **The loop stop is made once, not per pattern.** `RuntimeKernel._evaluate_next` [runtime] is the one place every
+- **The loop stop is made once, not per pattern.** `RuntimeKernel._evaluate_loop` [runtime] is the one place every
   pattern's evaluation goes through. If the turn is idle (it passed its token), it answers `PASSED` and the loop ends.
-  The receive loop binds the fact with `bound_turn_passed` (`runtime/boundary/turn_end.py`). The `react` check is gone.
+  The receive loop binds the fact with `bound_turn_passed` (`runtime/contracts/turn_end.py`). The `react` check is gone.
 - The turn's id (trace + agent + turn number), the bounds (`max_turns`, `max_s`), the error call and the checkpoint
   data (`_routed`, `_settled`, `_requests`, `_turn_no`, the inbox checkpoint) do not change. Existing specs,
   tutorials, `turn_end` params, the `x-mas-end` header and the `mode` marker/pass keep working.

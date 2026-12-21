@@ -57,15 +57,15 @@ SCANNED_FILES = [
 
 _RELEASED = "released code, the same probe as before the layer stack"
 ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
-    (f"{STD}/lib/stack/legacy.py", "_probe", "getattr"): (
+    (f"{STD}/lib/stack/link.py", "_probe", "getattr"): (
         1,
-        "the one lookup by name: links and BoundLayer decorators released before layers declare no type",
+        "the one lookup by name: links released before layers declare no type",
     ),
     (f"{STD}/plugins/system_tools/send.py", "SendTool._inspect", "getattr"): (
         2,
         f"{_RELEASED}: SendTool reads the signature of whatever send/asend a comm offers",
     ),
-    (f"{STD}/plugins/system_tools/send.py", "SendTool.asend", "getattr"): (
+    (f"{STD}/plugins/system_tools/send.py", "SendTool._deliver", "getattr"): (
         1,
         f"{_RELEASED}: a comm without asend is sent to on a worker thread",
     ),

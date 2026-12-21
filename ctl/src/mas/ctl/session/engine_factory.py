@@ -15,16 +15,16 @@ from mas.ctl.infra.resolve import leaf_api_key_ref, resolution_anchor, resolve_i
 from mas.ctl.manifest.sampling import primary_model_entry, warn_llm_spec_fallback
 from mas.ctl.session.manifest_config import engine_use_tool_loop, kernel_config_from_manifest
 from mas.ctl.workspace.config import UserConfig, WorkspaceConfig, merge_infra_refs
+from mas.library.standard.lib.llm.cache import resolve_cache_path
+from mas.library.standard.lib.llm.reasoning import reasoning_settings_from_manifest
 from mas.runtime import hostenv
 from mas.runtime.agent_defaults import default_pattern_plugin_id
-from mas.runtime.driver.mocks import AutoCtxAssembler
-from mas.runtime.engine.infra_pipeline import filter_pipeline_for_kind, split_pipeline_layers
-from mas.runtime.engine.llm_cache import resolve_cache_path
-from mas.runtime.engine.llm_live import LiveLlmEngine
-from mas.runtime.engine.llm_reasoning import reasoning_settings_from_manifest
-from mas.runtime.engine.tool_workers import ToolPlacement
+from mas.runtime.contracts.context_host import ContextHost
+from mas.runtime.contracts.engine import new_engine
+from mas.runtime.driver.placement import ToolPlacement
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.layers.compose import response_store_layer
+from mas.runtime.layers.pipeline import filter_pipeline_for_kind, split_pipeline_layers
 from mas.runtime.spec.model_ref import concrete_model, first_concrete
 
 logger = logging.getLogger(__name__)
@@ -39,7 +39,7 @@ class EngineSelection:
 
 def _strict_replay(llm_proxy: dict[str, Any] | None) -> bool:
     """True when an llm_cache pipeline step will error on miss (offline replay)."""
-    from mas.runtime.engine.infra_pipeline import is_cache_middleware
+    from mas.runtime.layers.pipeline import is_cache_middleware
 
     for step in (llm_proxy or {}).get("pipeline") or []:
         if not isinstance(step, dict) or not is_cache_middleware(step):
@@ -152,7 +152,7 @@ def resolve_model_name(
                 declared = concrete_model(llm.get("model"))
         hinted = None
         if not declared and entry and entry.get("hint"):
-            from mas.runtime.registry.llm_provider_registry import model_for_hint
+            from mas.library.standard.lib.llm.served import model_for_hint
 
             hint_leaves = (infra.llm_proxies if infra is not None else None) or {"default": llm_proxy}
             try:
@@ -177,7 +177,7 @@ def resolve_model_name(
             )
     leaves = (infra.llm_proxies if infra is not None else None) or {}
     if leaves:
-        from mas.runtime.registry.llm_provider_registry import (
+        from mas.library.standard.lib.llm.served import (
             discover_wildcard_leaves,
             infra_model_name,
             leaf_for_model,
@@ -187,19 +187,6 @@ def resolve_model_name(
         leaf = leaf_for_model(raw, leaves, default=llm_proxy)
         return infra_model_name(raw, leaf)
     return str(mappings.get(raw, raw))
-
-
-def _resolve_model_option(manifest: dict | None, key: str, *, model: str | None = None) -> str | None:
-    """Read a string model option from the matching ``spec.models[]`` row, then ``spec.llm``."""
-    spec = (manifest or {}).get("spec") or {}
-    entry = primary_model_entry(spec, model=model)
-    value = entry.get(key) if entry else None
-    if value is None:
-        llm = spec.get("llm") or {}
-        value = llm.get(key)
-        if value is not None:
-            warn_llm_spec_fallback(key)
-    return str(value) if value else None
 
 
 def _resolve_infra_for_engine(
@@ -232,7 +219,7 @@ def _resolve_infra_for_engine(
 
 
 def build_engine(
-    ctx: AutoCtxAssembler,
+    ctx: ContextHost,
     manifest: dict | None,
     infra: ResolvedInfra | None,
     *,
@@ -246,6 +233,7 @@ def build_engine(
     cache_read_override: bool | None = None,
     cache_write_override: bool | None = None,
     cache_read_only: bool = False,
+    replay_run: Path | None = None,
     stream_override: bool | None = None,
     runtime_refs_cli: list[str] | None = None,
     model_override: str | None = None,
@@ -256,10 +244,8 @@ def build_engine(
 ) -> EngineSelection:
     pid = pattern_plugin_id or default_pattern_plugin_id()
     if not _requires_concrete_model(manifest, pattern_plugin_id):
-        from mas.runtime.engine.simulated import SimulatedEngine
-
         return EngineSelection(
-            engine=SimulatedEngine(),
+            engine=new_engine("simulated"),
             mode="scripted",
             reason="design_pattern scripted_response",
         )
@@ -367,8 +353,10 @@ def build_engine(
     )
     stream = _stream_enabled(runtime_engine, override=stream_override)
 
-    from mas.runtime.registry.llm_provider_registry import llm_provider_from_infra
+    from mas.library.standard.lib.llm.providers import llm_provider_from_infra
 
+    if replay_run is not None:
+        restore_run_routing(replay_run)  # before the providers are built: no endpoint is asked what the run knew
     reasoning = reasoning_settings_from_manifest(manifest, model=model)
     llm_provider = llm_provider_from_infra(
         llm_proxy,
@@ -386,7 +374,7 @@ def build_engine(
 
     for finding in model_setting_findings((manifest or {}).get("spec") or {}):  # the check a session change also runs
         warn_once(f"spec-finding:{finding}", finding)
-    engine = LiveLlmEngine(
+    engine = new_engine(
         media_store=media_store,
         ctx=ctx,
         manifest=manifest,
@@ -416,8 +404,26 @@ def build_engine(
     return EngineSelection(engine=engine, mode=mode, reason=reason)
 
 
+def restore_run_routing(run_dir: Path | str) -> bool:
+    """Put the model discovery of this process back on what the run folder *run_dir* recorded, asking no endpoint.
+
+    A replay routes as the run did: the models its endpoints reported are the ones in the run's snapshot, and the
+    route table built from them must have the recorded version (``RouteStateMismatch`` when it does not). A run that
+    recorded no routing (nothing was discovered) restores nothing and returns ``False``."""
+    from mas.ctl.run_record import restore_routing, routing_of
+    from mas.library.standard.lib.llm.discovery import discovery_directory
+    from mas.runtime.registry.llm_provider_registry import route_table_plugin
+    from mas.runtime.registry.route_state import RouteState
+
+    if routing_of(run_dir) is None:
+        logger.info("%s recorded no routing: nothing to restore", run_dir)
+        return False
+    restore_routing(run_dir, RouteState(discovery_directory(), route_table_plugin()))
+    return True
+
+
 def _llm_cache_step(pipeline: list[Any]) -> dict[str, Any] | None:
-    from mas.runtime.engine.infra_pipeline import is_cache_middleware
+    from mas.runtime.layers.pipeline import is_cache_middleware
 
     for step in pipeline:
         if isinstance(step, dict) and is_cache_middleware(step):

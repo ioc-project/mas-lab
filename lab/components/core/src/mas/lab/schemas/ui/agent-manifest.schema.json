@@ -239,10 +239,13 @@
       "type": "object",
       "description": "Context manager configuration for runtime prompt assembly.",
       "properties": {
-        "skills": {
-          "type": "array",
-          "description": "Skills to inject into context at runtime.",
-          "items": { "type": "string" }
+        "type": {
+          "type": "string",
+          "description": "Plugin name of the context manager."
+        },
+        "params": {
+          "type": "object",
+          "description": "Parameters of the context manager plugin."
         }
       },
       "additionalProperties": true

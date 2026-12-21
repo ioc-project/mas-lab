@@ -8,7 +8,6 @@ from mas.runtime.kernel.run_event import (
     from_engine_return,
     max_event_seq,
     new_run_events,
-    synthetic_tool_result,
 )
 from mas.runtime.kernel.state import RunEvent, RunLedger
 from mas.runtime.schema.governance import GovernanceAction
@@ -32,13 +31,6 @@ def test_from_engine_return_copies_tool_payload() -> None:
     assert event.seq == 0
 
 
-def test_synthetic_tool_result_is_empty_skip_by_default() -> None:
-    row = synthetic_tool_result(cid=9)
-    assert row.response_kind == "TOOL_RESULT"
-    assert row.text == ""
-    assert row.next_step == "LLM_CALL"
-
-
 def test_ledger_since_is_seq_not_list_tail() -> None:
     run = RunLedger()
     run.append(RunEvent(correlation_id=1, response_kind="TOOL_RESULT", next_step="LLM_CALL", text="a"))
@@ -59,7 +51,7 @@ def test_append_placeholder_stamps_seq() -> None:
     assert row.seq == 2
     assert run.since(1) == [row]
     assert row.placeholder and not run.events[0].placeholder  # a real engine row is not a placeholder
-    from mas.runtime.kernel.state_serialize import run_from_dict, run_to_dict
+    from mas.runtime.edge.state_serialize import run_from_dict, run_to_dict
 
     again = run_from_dict(run_to_dict(run))
     assert [r.placeholder for r in again.events] == [False, True]

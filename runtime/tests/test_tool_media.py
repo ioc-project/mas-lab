@@ -10,9 +10,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from mas.runtime.boundary.context.working_memory import WorkingMemoryStore
+from mas.library.standard.lib.context.working_memory_store import WorkingMemoryStore
 from mas.runtime.contracts.content_types import MediaStore, ModalityNotSupported, check_messages_modalities, media_parts
-from mas.runtime.engine.tool_dispatch import format_tool_result
+from mas.runtime.driver.executors.tool import format_tool_result
 
 _PNG = b"\x89PNG\r\n\x1a\n-fake-"
 
@@ -93,7 +93,7 @@ def test_only_images_and_pdf_are_accepted():
 
 
 def test_the_size_and_the_number_of_items_are_bounded(monkeypatch):
-    from mas.runtime.boundary.context import tool_media
+    from mas.runtime.driver.executors import tool_media
 
     data = base64.b64encode(_PNG).decode()
     monkeypatch.setattr(tool_media, "MAX_TOOL_MEDIA_BYTES", len(_PNG) - 1)

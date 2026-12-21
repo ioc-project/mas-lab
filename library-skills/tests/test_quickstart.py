@@ -25,7 +25,7 @@ from pathlib import Path
 import pytest
 import yaml
 from mas.ctl.session.bootstrap import InstantiationOptions, instantiate_runtime
-from mas.runtime.boundary.context.assemble import assemble_llm_messages
+from mas.runtime.contracts.context_assembly import assemble_llm_messages
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -84,7 +84,7 @@ def _manifest_with_skills() -> dict:
 def _build_options(manifest: dict, manifest_dir: Path) -> InstantiationOptions:
     from mas.ctl.compile import fill_agent_defaults
     from mas.runtime.agent_defaults import default_pattern_plugin_id
-    from mas.runtime.engine.simulated import SimulatedEngine
+    from mas.runtime.driver.simulated import SimulatedEngine
 
     return InstantiationOptions(
         pattern_plugin_id=default_pattern_plugin_id(),
@@ -139,7 +139,7 @@ class TestExampleStructure:
         assert "tools" not in patch
 
     def test_skill_md_frontmatter(self):
-        from mas.library.skills.lib.frontmatter import parse_skill_frontmatter
+        from agentskills.parsing import parse_skill_frontmatter
 
         text = (SKILL_DIR / "answer-expert" / "SKILL.md").read_text(encoding="utf-8")
         meta, body = parse_skill_frontmatter(text)
@@ -149,7 +149,7 @@ class TestExampleStructure:
         assert len(body.strip()) > 100, "skill body should have substantive content"
 
     def test_skill_body_contains_format_rules(self):
-        from mas.library.skills.lib.frontmatter import parse_skill_frontmatter
+        from agentskills.parsing import parse_skill_frontmatter
 
         text = (SKILL_DIR / "answer-expert" / "SKILL.md").read_text(encoding="utf-8")
         _, body = parse_skill_frontmatter(text)
@@ -184,9 +184,8 @@ class TestWithoutSkills:
         assert len(skill_parts) == 0
 
     def test_no_activate_skill_tool(self):
-        from mas.runtime.engine.leaf import leaf_engine
 
-        leaf = leaf_engine(self.instance.driver.engine)
+        leaf = self.instance.driver.engine
         provider = getattr(leaf, "tool_provider", None)
         names = set()
         if provider is not None:
@@ -233,7 +232,7 @@ class TestWithSkills:
         assert "## Format rules" not in prompt
 
     def test_skill_registry_populated(self):
-        registry = getattr(self.ctx, "skill_registry", None)
+        registry = self.ctx.handles.skill_registry
         assert registry is not None, "skill_registry must be set by bootstrap"
         record = registry.get("answer-expert")
         assert record is not None
@@ -249,12 +248,11 @@ class TestWithSkills:
 
     def test_activate_skill_is_a_system_tool(self):
         from mas.ctl.session.manifest_config import engine_use_tool_loop, kernel_config_from_manifest
-        from mas.runtime.engine.leaf import leaf_engine
 
         manifest = _manifest_with_skills()
         kernel = kernel_config_from_manifest(manifest)
         assert engine_use_tool_loop(manifest, kernel) is True
-        leaf = leaf_engine(self.instance.driver.engine)
+        leaf = self.instance.driver.engine
         names = {t["name"] for t in leaf.tool_provider.list_tools(ctx=self.ctx)}
         assert "activate_skill" in names
         assert "run_skill_script" not in names

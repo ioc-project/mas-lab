@@ -23,8 +23,8 @@ limit, so a Control that does not name the plugin changes nothing.
 | `tool_max_cpu_s` | number > 0 | unset | CPU limit of the subprocess of a skill script. |
 | `tool_max_memory_mb` | number > 0 | unset | Address-space limit of the subprocess of a skill script. |
 
-The numbers come from the operating system (`resource.getrusage`; nothing to install, see
-`mas.runtime.resource_usage`). They are checked when the run is about to make an LLM call or a tool call, so one
+The numbers come from the operating system through a `resource_probe` plugin (`standard` reads
+`resource.getrusage`; nothing to install). They are checked when the run is about to make an LLM call or a tool call, so one
 long call can pass a limit before it is noticed. A run over a limit ends with `TERMINATE`, and the reason starts
 with the typed prefix `resource-limit:rss` or `resource-limit:cpu`. A peak does not go down: a process that runs
 several runs counts the largest. Where the OS reports nothing (Windows), the limit cannot be checked and the run

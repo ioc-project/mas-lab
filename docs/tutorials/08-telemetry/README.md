@@ -83,7 +83,7 @@ small YAML file merged on top of a manifest with `-o`.
 
 ```bash
 mas-ctl chat docs/tutorials/01-building-an-agent/agent.yaml \
-  -o library-telemetry/overlays/observability-otel-json.yaml \
+  --control library-telemetry/overlays/observability-otel-json.yaml \
   -q "What is 15 * 23?" --flavour local
 ```
 
@@ -100,7 +100,7 @@ docker compose -f library-telemetry/docker/compose.yaml up -d
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
 
 mas-ctl chat docs/tutorials/01-building-an-agent/agent.yaml \
-  -o library-telemetry/overlays/observability-otel-collector.yaml \
+  --control library-telemetry/overlays/observability-otel-collector.yaml \
   -q "What is 15 * 23?" --flavour local
 ```
 
@@ -158,7 +158,7 @@ To keep native events and live spans side by side, use the overlay
 
 ```bash
 mas-ctl chat docs/tutorials/01-building-an-agent/agent.yaml \
-  -o library-telemetry/overlays/observability-native-and-otel.yaml \
+  --control library-telemetry/overlays/observability-native-and-otel.yaml \
   -q "What is 15 * 23?" --flavour local
 ```
 
@@ -230,7 +230,7 @@ variable of the real `ioa-observe-sdk`:
 
 ```bash
 mas-ctl chat docs/tutorials/01-building-an-agent/agent.yaml \
-  -o library-telemetry/overlays/observability-otel-realtime.yaml \
+  --control library-telemetry/overlays/observability-otel-realtime.yaml \
   -q "What is 15 * 23?" --flavour local
 
 # or, on top of any otel overlay:

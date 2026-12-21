@@ -993,7 +993,7 @@ def _desk_files(tmp_path: Path, *, bind: dict | None = None, two: bool = False) 
 
 def _simulated():
     from mas.ctl.session.engine_factory import EngineSelection
-    from mas.runtime.engine.simulated import SimulatedEngine
+    from mas.runtime.driver.simulated import SimulatedEngine
 
     return EngineSelection(
         engine=SimulatedEngine(llm_next_step=lambda _cid: "STOP", stop_text="hello"), mode="injected"
@@ -1685,7 +1685,7 @@ def test_a_flavour_overlay_can_patch_bind(tmp_path: Path) -> None:
 
 async def test_a_served_agent_runs_one_turn_per_context_and_waits_for_the_users_turn(fake_node) -> None:
     from mas.ctl.executor.stacks import ChainHandles, chain_links
-    from mas.runtime.boundary.agentcomm.protocol import SendContext
+    from mas.runtime.contracts.agent_comm import SendContext
 
     resolved = _bind({"agent_comm": ["desk-node"], "usage": ["connect", "listen"]}, agents=["a", "b", "c"])
     running: list[str] = []
@@ -1728,8 +1728,8 @@ async def test_a_busy_peer_raises_peer_busy_when_the_plugin_says_so() -> None:
     from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
     from mas.library.standard.lib.comm.receive_host import ReceiveHost
     from mas.library.standard.plugins.receive_api.on_delegation import OnDelegation
-    from mas.runtime.boundary.agentcomm.protocol import PeerBusy
-    from mas.runtime.boundary.receive_api import Envelope
+    from mas.runtime.contracts.agent_comm import PeerBusy
+    from mas.runtime.contracts.receive_api import Envelope
 
     busy = threading.Event()
     release = threading.Event()
@@ -1761,7 +1761,7 @@ async def test_a_busy_peer_raises_peer_busy_when_the_plugin_says_so() -> None:
 
 async def test_a_connect_only_link_answers_no_request(fake_node) -> None:
     from mas.ctl.executor.stacks import ChainHandles, chain_links
-    from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+    from mas.runtime.contracts.agent_comm import AgentCommError
 
     resolved = _bind(
         {"agent_comm": ["desk-node"], "usage": ["connect", "listen"], "agents": {"b": {"usage": "connect"}}},
@@ -1991,7 +1991,7 @@ async def test_only_a_request_on_the_input_chain_is_a_user_turn_whatever_the_sen
 ) -> None:
     from mas.ctl.executor.stacks import INPUT_FIELD, chain_links
     from mas.library.standard.lib.stack.handle import StackHandle
-    from mas.runtime.boundary.agentcomm.protocol import bound_inbound
+    from mas.runtime.contracts.agent_comm import bound_inbound
     from mas.runtime.registry import get_registry
 
     seen: list[Any] = []

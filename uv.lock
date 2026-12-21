@@ -3605,6 +3605,7 @@ dependencies = [
     { name = "ddgs" },
     { name = "httpx" },
     { name = "mas-lab-runtime" },
+    { name = "zstandard" },
 ]
 
 [package.metadata]
@@ -3612,6 +3613,7 @@ requires-dist = [
     { name = "ddgs", specifier = ">=9.14.0" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "mas-lab-runtime", editable = "runtime" },
+    { name = "zstandard", specifier = ">=0.22" },
 ]
 
 [[package]]
@@ -3696,7 +3698,6 @@ dependencies = [
     { name = "python-dotenv" },
     { name = "pyyaml" },
     { name = "truststore" },
-    { name = "zstandard" },
 ]
 
 [package.optional-dependencies]
@@ -3716,7 +3717,6 @@ requires-dist = [
     { name = "python-dotenv", specifier = ">=1.0.0" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "truststore", specifier = ">=0.10" },
-    { name = "zstandard", specifier = ">=0.22" },
 ]
 provides-extras = ["dev"]
 

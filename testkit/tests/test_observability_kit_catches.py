@@ -12,8 +12,8 @@ import time
 from typing import Any
 
 import pytest
-from mas.runtime.boundary.host_doors import api_for
-from mas.runtime.boundary.obs.observability_plugin import ObservabilityPlugin
+from mas.runtime.contracts.observability import ObservabilityPlugin
+from mas.runtime.doors import api_for
 from mas.runtime.schema.observability import ObsEventKind
 from mas.testkit.contracts.observability import (
     INVARIANTS,

@@ -66,11 +66,11 @@ import dataclasses
 import json
 import operator
 import re
-import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Literal, Optional
 
+from mas.runtime.driver.executors import clock
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.state import QProduct, RunEvent, RunLedger
 from mas.runtime.machines.design_pattern.decision import Answer, CallTool, CallTools, Decision, Quietly, Turn, Wait
@@ -678,7 +678,7 @@ def _inbound_scope(task: str) -> dict[str, Any]:
     text without its peer label: ``messages`` (one per waiting message, in order) and ``text`` (the last one). On a
     turn the user started the sender, intent, id and channel are empty and the task is the one message."""
     from mas.library.standard.lib.comm.payload import peer_messages
-    from mas.runtime.boundary.agentcomm.protocol import inbound_send
+    from mas.runtime.contracts.agent_comm import inbound_send
 
     record = inbound_send()
     if record is None:  # the user's own turn: no sender, the task is the one message
@@ -769,8 +769,11 @@ class StateMachinePlugin(_DeterministicBase):
     USES = frozenset({"model.call", "tools.call", "steer.interrupt", "steer.redirect"})
     State = _MachineState
     params_are_templates = True  # when run as a child, ``params`` is a table that fills in its own templates
+
     # Wall clock: ``started`` is kept in the checkpoint, and a restored run may continue in another process.
-    _clock = staticmethod(time.time)
+    @staticmethod
+    def _clock() -> float:
+        return clock.wall()  # E-CLOCK is the one reader of the time; a replay or a test pins it
 
     def _state(self, data: Mapping[str, Any]) -> _MachineState:  # type: ignore[override]
         return super()._state(data)  # type: ignore[return-value]

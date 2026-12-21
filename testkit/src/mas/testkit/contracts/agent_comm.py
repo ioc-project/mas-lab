@@ -26,11 +26,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-import pytest
 from mas.library.standard.lib.comm.capabilities import CAPABILITY_FLAGS, read_capabilities
 from mas.library.standard.lib.comm.delegation_api import link_uses
 from mas.library.standard.lib.comm.headers import bound_headers, get_headers
-from mas.runtime.boundary.agentcomm.protocol import (
+from mas.runtime.contracts.agent_comm import (
     AgentCommError,
     SendContext,
     bound_context,
@@ -38,8 +37,8 @@ from mas.runtime.boundary.agentcomm.protocol import (
     current_context,
     inbound_send,
 )
-from mas.runtime.boundary.control.contract import SessionPaused
-from mas.testkit.contracts.base import Applies, make_registry, probe_undeclared, run_all
+from mas.runtime.contracts.control import SessionPaused
+from mas.testkit.contracts.base import Conformance, Kit, make_registry, probe_undeclared
 
 OnRequestSetter = Callable[[int, Callable[..., str]], None]
 
@@ -212,17 +211,10 @@ def _stack_mesh(peers: Peers, *above: Callable[[], Any]) -> list[Any]:
     return [StackAgentComm(layers=[link, *(layer() for layer in above)]) for link in _local_mesh(peers)]
 
 
-def _trace_mesh(peers: Peers) -> list[Any]:
-    from mas.library.standard.plugins.agentcomm.trace_context import TraceContextLayer
-
-    return _stack_mesh(peers, TraceContextLayer)
-
-
 MESHES: dict[str, Mesh] = {
     "local": _local_mesh,
     "local_group": _group_mesh,
     "stack": _stack_mesh,
-    "trace_context": _trace_mesh,
 }
 
 
@@ -272,7 +264,7 @@ def _serve_a2a(name: str, handler: Callable[[str], str]) -> tuple[int, Any]:
         return chain
 
     exposure = A2AExposure(
-        endpoint={"protocol": "a2a", "usage": "use-and-deploy", "url": f"http://127.0.0.1:{port}"},
+        endpoint={"protocol": "a2a", "usage": ["connect", "listen"], "url": f"http://127.0.0.1:{port}"},
         webserver=UvicornWebServer(),
         inbound=inbound,
     )
@@ -348,6 +340,23 @@ class _A2AEndpoint:
 
     async def asend(self, target_agent_id: str, task: str, **kwargs: Any) -> str:
         return await self._link(str(target_agent_id)).asend(str(target_agent_id), task, **kwargs)
+
+    async def alist_agents(self) -> list[str]:
+        """The agents of the peers' cards: one a2a link per peer, each asked for its card's name."""
+        names: list[str] = []
+        for target in self._urls:
+            if target != self.agent_id:
+                names.extend(await self._link(target).alist_agents())
+        return list(dict.fromkeys(names))
+
+    async def probe(self) -> Any:
+        """Up when every peer's card answers; the first one that does not is the answer."""
+        from mas.runtime.reliability.provider_caps import Probe
+
+        for target in self._urls:
+            if target != self.agent_id and not (got := await self._link(target).probe()).ok:
+                return got
+        return Probe(ok=True)
 
     def stop(self) -> None:
         if self._stopped:
@@ -1037,7 +1046,7 @@ def _undeclared_delegation_refused(s: AgentCommSubject) -> None:
     from unittest import mock
 
     from mas.library.standard.plugins.system_tools.send import SendTool
-    from mas.runtime.boundary import apis
+    from mas.runtime.contracts import apis
 
     peers, links = _links_of(s)
     try:
@@ -1095,119 +1104,6 @@ def _undeclared_delegation_refused(s: AgentCommSubject) -> None:
         assert got == "ok" and [g[2] for g in wire.got] == [handed], (
             f"sent {wire.got}: the sender handed was not {handed!r}"
         )
-
-
-@invariant(
-    "AC-22",
-    "A send made in a trace arrives in that trace: the receiver sees the sender's trace id, two traces sent at once "
-    "do not mix, and a send that belongs to no trace is not put in one of the others.",
-)
-def _trace_arrives(s: AgentCommSubject) -> None:
-    from mas.runtime.boundary.agentcomm.protocol import trace_of
-
-    async def body(peers: Peers, links: list[Any]) -> None:
-        a = links[0]
-        one, two = "1" * 32, "2" * 32
-
-        async def send(trace: str, task: str) -> None:
-            with bound_headers({"traceparent": f"00-{trace}-{'a' * 16}-01"}):
-                await a.asend("b", task)
-
-        await asyncio.gather(send(one, "in-one"), send(two, "in-two"))
-        await a.asend("b", "in-none")
-        arrived = {m["task"]: trace_of(m["headers"].get("traceparent")) for m in peers.received("b")}
-        assert arrived.get("in-one") == one, f"a send made in trace {one[:4]}.. arrived in {arrived.get('in-one')!r}"
-        assert arrived.get("in-two") == two, f"a send made in trace {two[:4]}.. arrived in {arrived.get('in-two')!r}"
-        assert arrived.get("in-none") not in (one, two), "a send made in no trace arrived in the trace of another"
-
-    _with_mesh(s, body)
-
-
-@invariant(
-    "AC-23",
-    "A stack over a link that carries no headers does not drop the trace in silence: a send that belongs to a trace "
-    "is refused (provenance.not_carried) or, when the stack is told to report, goes without it and leaves one "
-    "provenance_not_carried event; a send that belongs to no trace goes through either way.",
-)
-def _untraceable_hop(s: AgentCommSubject) -> None:
-    from unittest import mock
-
-    from mas.runtime.transport import emit
-
-    peers, links = _links_of(s)
-    _stop(links)
-    stack_class = type(links[0])
-    no_headers = frozenset({"delegation.send", "delegation.send_wait", "delegation.sender"})
-    in_trace = {"traceparent": "00-" + "3" * 32 + "-" + "b" * 16 + "-01"}
-
-    class _Headerless(_Bare):
-        agent_id = "a"
-
-        def capabilities(self) -> dict[str, bool]:
-            return {}
-
-    refusing = _Headerless(no_headers)
-    stack = stack_class(layers=[refusing])
-    asyncio.run(stack.asend("b", "no-trace"))
-    assert [g[1] for g in refusing.got] == ["no-trace"], "a send that belongs to no trace was refused"
-
-    async def traced(link: Any, task: str) -> Any:
-        with bound_headers(in_trace):
-            return await link.asend("b", task)
-
-    try:
-        asyncio.run(traced(stack, "traced"))
-    except AgentCommError as exc:
-        assert "provenance.not_carried" in str(exc), f"the refusal does not say why: {exc}"
-    else:
-        raise AssertionError("a send in a trace went over a link that carries no headers, and nothing said so")
-    assert [g[1] for g in refusing.got] == ["no-trace"], "the refused send reached the link"
-
-    reporting = _Headerless(no_headers)
-    events: list[Any] = []
-    with (
-        mock.patch.object(emit, "is_enabled", lambda: True),
-        mock.patch.object(emit, "emit_transport", events.append),
-    ):
-        asyncio.run(traced(stack_class(layers=[reporting], untraced="report"), "reported"))
-    assert [g[1] for g in reporting.got] == ["reported"], "a reported send did not go"
-    named = [e for e in events if e.attributes.get("event") == "provenance_not_carried"]
-    assert len(named) == 1, f"{len(named)} provenance_not_carried events for one send that lost its trace"
-
-
-def declared(subject: AgentCommSubject) -> set[str]:
-    """The optional features the link declares, read from what its class says (``USES`` and capabilities), not tried.
-
-    ``sender`` and ``headers`` hold when the link declares ``delegation.sender`` / ``delegation.headers``; ``group`` is
-    the capability flag; ``remote`` holds unless the link says ``IN_PROCESS = True``. A subject with no mesh is read
-    from the link of its remote peer."""
-    if subject.has_mesh:
-        links = subject.build()[1]
-    else:
-        build = subject.remote or REMOTES.get(subject.name)
-        if build is None:
-            return {
-                "remote"
-            }  # nothing declares it in-process: the remote-peer checks apply, and report what is missing
-        remote = build(lambda task: task, 1.0)
-        try:
-            links = [remote.link]
-        finally:
-            remote.close()
-    found: set[str] = set()
-    if all("delegation.sender" in link_uses(link) for link in links):
-        found.add("sender")
-    if all("delegation.headers" in link_uses(link) for link in links):
-        found.add("headers")
-    if all((read_capabilities(link) or {}).get("group") for link in links):
-        found.add("group")
-    if not _declares_in_process(links):
-        found.add("remote")
-    from mas.library.standard.plugins.agentcomm.stack import StackAgentComm
-
-    if all(isinstance(link, StackAgentComm) for link in links):
-        found.add("stacks")
-    return found
 
 
 async def _context_seen(peers: Peers, link: Any, target: str, task: str, **kw: Any) -> str:
@@ -1283,12 +1179,180 @@ def _named_context_arrives(s: AgentCommSubject) -> None:
     _with_mesh(s, body)
 
 
-def run_invariants(subject: AgentCommSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("agent_comm", declared(subject)))
+@invariant(
+    "AC-22",
+    "A send made in a trace arrives in that trace: the receiver sees the sender's trace id, two traces sent at once "
+    "do not mix, and a send that belongs to no trace is not put in one of the others.",
+)
+def _trace_arrives(s: AgentCommSubject) -> None:
+    from mas.runtime.contracts.agent_comm import trace_of
+
+    async def body(peers: Peers, links: list[Any]) -> None:
+        a = links[0]
+        one, two = "1" * 32, "2" * 32
+
+        async def send(trace: str, task: str) -> None:
+            with bound_headers({"traceparent": f"00-{trace}-{'a' * 16}-01"}):
+                await a.asend("b", task)
+
+        await asyncio.gather(send(one, "in-one"), send(two, "in-two"))
+        await a.asend("b", "in-none")
+        arrived = {m["task"]: trace_of(m["headers"].get("traceparent")) for m in peers.received("b")}
+        assert arrived.get("in-one") == one, f"a send made in trace {one[:4]}.. arrived in {arrived.get('in-one')!r}"
+        assert arrived.get("in-two") == two, f"a send made in trace {two[:4]}.. arrived in {arrived.get('in-two')!r}"
+        assert arrived.get("in-none") not in (one, two), "a send made in no trace arrived in the trace of another"
+
+    _with_mesh(s, body)
 
 
-class AgentCommConformance:
+@invariant(
+    "AC-23",
+    "A stack over a link that carries no headers does not drop the trace in silence: a send that belongs to a trace "
+    "is refused (provenance.not_carried) or, when the stack is told to report, goes without it and leaves one "
+    "provenance_not_carried event; a send that belongs to no trace goes through either way.",
+)
+def _untraceable_hop(s: AgentCommSubject) -> None:
+    from unittest import mock
+
+    from mas.runtime.transport import emit
+
+    peers, links = _links_of(s)
+    _stop(links)
+    stack_class = type(links[0])
+    no_headers = frozenset({"delegation.send", "delegation.send_wait", "delegation.sender"})
+    in_trace = {"traceparent": "00-" + "3" * 32 + "-" + "b" * 16 + "-01"}
+
+    class _Headerless(_Bare):
+        agent_id = "a"
+
+        def capabilities(self) -> dict[str, bool]:
+            return {}
+
+    refusing = _Headerless(no_headers)
+    stack = stack_class(layers=[refusing])
+    asyncio.run(stack.asend("b", "no-trace"))
+    assert [g[1] for g in refusing.got] == ["no-trace"], "a send that belongs to no trace was refused"
+
+    async def traced(link: Any, task: str) -> Any:
+        with bound_headers(in_trace):
+            return await link.asend("b", task)
+
+    try:
+        asyncio.run(traced(stack, "traced"))
+    except AgentCommError as exc:
+        assert "provenance.not_carried" in str(exc), f"the refusal does not say why: {exc}"
+    else:
+        raise AssertionError("a send in a trace went over a link that carries no headers, and nothing said so")
+    assert [g[1] for g in refusing.got] == ["no-trace"], "the refused send reached the link"
+
+    reporting = _Headerless(no_headers)
+    events: list[Any] = []
+    with (
+        mock.patch.object(emit, "is_enabled", lambda: True),
+        mock.patch.object(emit, "emit_transport", events.append),
+    ):
+        asyncio.run(traced(stack_class(layers=[reporting], untraced="report"), "reported"))
+    assert [g[1] for g in reporting.got] == ["reported"], "a reported send did not go"
+    named = [e for e in events if e.attributes.get("event") == "provenance_not_carried"]
+    assert len(named) == 1, f"{len(named)} provenance_not_carried events for one send that lost its trace"
+
+
+def _received(peers: Peers) -> int:
+    return sum(len(peers.received(n)) for n in NAMES)
+
+
+@invariant(
+    "AC-24",
+    "alist_agents() answers the agent ids the link serves: distinct non-empty text, the same on every ask, and no "
+    "message goes to any peer to find out.",
+)
+def _lists_agents(s: AgentCommSubject) -> None:
+    async def body(peers: Peers, links: list[Any]) -> None:
+        for link in links[:3]:
+            before = _received(peers)
+            first = await link.alist_agents()
+            assert isinstance(first, (list, tuple)) and all(isinstance(n, str) and n.strip() for n in first), (
+                f"alist_agents() answered {first!r}"
+            )
+            assert len(set(first)) == len(first), f"alist_agents() names an agent twice: {list(first)}"
+            assert list(await link.alist_agents()) == list(first), "alist_agents() changed between two asks"
+            assert _received(peers) == before, "alist_agents() sent a message to a peer"
+
+    _with_mesh(s, body)
+
+
+@invariant(
+    "AC-25",
+    "probe() answers a Probe, ok for a link that is up, never raises, also when the link is stopped, and sends no "
+    "message to any peer.",
+)
+def _probes(s: AgentCommSubject) -> None:
+    from mas.runtime.reliability.provider_caps import Probe
+
+    async def body(peers: Peers, links: list[Any]) -> None:
+        before = _received(peers)
+        for link in links[:3]:
+            got = await link.probe()
+            assert isinstance(got, Probe) and got.ok is True, f"a live link probed as {got!r}"
+        assert _received(peers) == before, "probe() sent a message to a peer"
+        stopped = links[0]
+        _stop([stopped])
+        try:
+            got = await stopped.probe()
+        except Exception as exc:  # noqa: BLE001
+            raise AssertionError(f"probe() of a stopped link raised {type(exc).__name__}") from exc
+        assert isinstance(got, Probe), f"a stopped link probed as {got!r}"
+
+    _with_mesh(s, body)
+
+
+def declared(subject: AgentCommSubject) -> set[str]:
+    """The optional features the link declares, read from what its class says (``USES`` and capabilities), not tried.
+
+    ``sender`` and ``headers`` hold when the link declares ``delegation.sender`` / ``delegation.headers``; ``group`` is
+    the capability flag; ``remote`` holds unless the link says ``IN_PROCESS = True``. A subject with no mesh is read
+    from the link of its remote peer."""
+    if subject.has_mesh:
+        links = subject.build()[1]
+    else:
+        build = subject.remote or REMOTES.get(subject.name)
+        if build is None:
+            return {
+                "remote"
+            }  # nothing declares it in-process: the remote-peer checks apply, and report what is missing
+        remote = build(lambda task: task, 1.0)
+        try:
+            links = [remote.link]
+        finally:
+            remote.close()
+    found: set[str] = set()
+    if all("delegation.sender" in link_uses(link) for link in links):
+        found.add("sender")
+    if all("delegation.headers" in link_uses(link) for link in links):
+        found.add("headers")
+    if all((read_capabilities(link) or {}).get("group") for link in links):
+        found.add("group")
+    if not _declares_in_process(links):
+        found.add("remote")
+    from mas.library.standard.plugins.agentcomm.stack import StackAgentComm
+
+    if all(isinstance(link, StackAgentComm) for link in links):
+        found.add("stacks")
+    if all(callable(getattr(link, "alist_agents", None)) for link in links):
+        found.add("listing")
+    if all(callable(getattr(link, "probe", None)) for link in links):
+        found.add("probe")
+    return found
+
+
+KIT = Kit(INVARIANTS, "agent_comm", declared)
+run_invariants = KIT.run
+
+
+class AgentCommConformance(Conformance):
     """Pytest mixin: subclass it, set ``mesh`` (``Peers`` in, three links out), and every invariant runs."""
+
+    kit = KIT
 
     mesh: Mesh | None = None
     remote: RemoteBuilder | None = None
@@ -1298,11 +1362,3 @@ class AgentCommConformance:
         mesh = type(self).__dict__.get("mesh") or self.mesh
         remote = type(self).__dict__.get("remote") or self.remote
         return AgentCommSubject(lambda: None, self.plugin_name, mesh, remote)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        rows = run_invariants(self._subject(), [inv_id])
-        if not rows:
-            pytest.skip("not in this plugin's contract")
-        _, statement, verdict, detail = rows[0]
-        assert verdict == "ok", f"{inv_id}: {statement}\n{detail}"

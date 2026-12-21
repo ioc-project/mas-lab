@@ -8,7 +8,7 @@ import asyncio
 
 import pytest
 from mas.library.standard.plugins.context.summarizer import LlmSummarizer
-from mas.runtime.engine.llm_output_limits import estimate_prompt_tokens
+from mas.runtime.contracts.content_types import estimate_prompt_tokens
 
 
 class _Engine:
@@ -84,8 +84,8 @@ def _run_model(messages, **kw):
 
 
 def test_a_known_model_gives_a_cap_below_its_window() -> None:
+    from mas.library.standard.lib.llm.model_data import known_context_window
     from mas.library.standard.plugins.context.summarizer import derived_input_tokens
-    from mas.runtime.engine.llm_model_data import known_context_window
 
     window = known_context_window("gpt-4o-mini")
     cap = derived_input_tokens("gpt-4o-mini")
@@ -230,8 +230,8 @@ def test_the_context_manager_hands_over_the_summarizers_events() -> None:
 def test_the_assembler_emits_each_limit_decision_as_an_event(caplog) -> None:
     from types import SimpleNamespace
 
+    from mas.library.standard.lib.context.archive.store import ConversationChunkStore
     from mas.library.standard.plugins.context.assembler import ContextAssemblerPlugin
-    from mas.runtime.boundary.context.archive.store import ConversationChunkStore
 
     class Rec:
         def __init__(self) -> None:
@@ -446,8 +446,9 @@ def test_compaction_emits_its_events_even_when_it_stops_on_an_error() -> None:
 def test_a_chunk_refused_at_the_turn_commit_is_emitted_by_the_compaction_that_follows(tmp_path) -> None:
     from types import SimpleNamespace
 
+    from mas.library.standard.lib.context.archive.store import ConversationChunkStore
+    from mas.library.standard.lib.object_store.filesystem import FilesystemObjectStore
     from mas.library.standard.plugins.context import assembler as asm
-    from mas.runtime.boundary.context.archive.store import ConversationChunkStore
 
     class Rec:
         def __init__(self) -> None:
@@ -457,7 +458,7 @@ def test_a_chunk_refused_at_the_turn_commit_is_emitted_by_the_compaction_that_fo
             self.events.append(event)
 
     store = ConversationChunkStore()
-    store.configure(persist_dir=str(tmp_path), max_bytes=1)
+    store.configure(persist_dir=str(tmp_path), object_store=FilesystemObjectStore(tmp_path), max_bytes=1)
     store.append_turn([{"role": "user", "content": "hello " * 50}])  # the commit: the cap refuses the chunk
     assert store.limit_events, "the cap refused nothing"
     plugin = asm.ContextAssemblerPlugin.__new__(asm.ContextAssemblerPlugin)

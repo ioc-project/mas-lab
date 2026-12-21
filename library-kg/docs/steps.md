@@ -164,6 +164,7 @@ def run_validate_kg(
     checks: Optional[list[str]] = None,
     extension_layers: Optional[list[str]] = None,
     warning_verbosity: str = "full",
+    events_path: Optional[str | Path] = None,
 ) -> dict
 ```
 
@@ -179,9 +180,10 @@ the report contains errors; there is no switch to turn that off. Catch it and re
 | `checks` | `None` | Check names to run. `None` runs the default checks. An unknown name is reported as an error row. |
 | `extension_layers` | `None` | Optional extension layers; `["experiment"]` adds the `experiment_extension` check. |
 | `warning_verbosity` | `"full"` | `"full"` (one row per warning), `"summary"` (one aggregated row per check) or `"none"`. Counts are unaffected. The CLI default is `"summary"`. |
+| `events_path` | `None` | The `events.jsonl` the KG was built from. When given, the `trace_completeness` check also runs: every native event is a node of the KG, or a documented no-op. It holds for a KG normalized with `categories: all` and `all_attributes`; with fewer categories the opt-in events have no node by design. CLI: `mas-lab kg validate KG --events events.jsonl`. In a pipeline the `validate_kg` step takes `events_path`, or `completeness: true` to read the run's `events.jsonl`. |
 
 **Default checks:** `unknown_node_types`, `unknown_edge_types`, `block_vocabulary`,
-`layer_vocabulary`, `orphaned_edges`, `shacl`. Optional: `experiment_extension`.
+`layer_vocabulary`, `orphaned_edges`, `shacl`. Optional: `experiment_extension`, `trace_completeness` (with `events_path`).
 `mas-lab kg validate --list-checks` prints them. The `shacl` check needs the
 `[validation]` extra (`rdflib`, `pyshacl`).
 

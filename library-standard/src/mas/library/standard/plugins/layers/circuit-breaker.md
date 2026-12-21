@@ -75,6 +75,12 @@ pipeline:
 | `failure_threshold` | `5` |
 | `reset_timeout_s` | `30` |
 | `"on"` | `[unavailable]` — **quote the key** in YAML |
+| `probe` | `false` |
+
+With `probe: true`, the call let through after `reset_timeout_s` is held back while the provider's own health check
+(`probe()`, one cheap request) says the endpoint is down: the circuit opens again for another `reset_timeout_s` and
+no real call is sent. When the endpoint answers, the call goes through as the half-open trial. A provider with no
+`probe()` behaves as with `probe: false`.
 
 Params are checked when the layer is built, so a bad one stops the run at start.
 

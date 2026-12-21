@@ -35,7 +35,7 @@ def compress_cmd(paths: tuple[Path, ...], level: int, dry_run: bool, min_age: fl
     Files that are already compressed are skipped, so it is safe to run again
     or to stop it and start it again.
     """
-    from mas.runtime.trace_compress import compress_tree
+    from mas.library.standard.lib.observability.trace_compress import compress_tree
 
     def note(path: Path, what: str) -> None:
         if verbose or what.startswith("left"):

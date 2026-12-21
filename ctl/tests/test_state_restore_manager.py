@@ -13,8 +13,8 @@ from typing import Any
 import pytest
 from mas.ctl.adapters.checkpoint import JsonCheckpointStore
 from mas.ctl.session.manager import SessionManager
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.driver.mocks import AutoCtxAssembler
 from mas.runtime.schema.egress import RequestCtxAssembly
 from mas.runtime.session import ManifestRef, Session
 from mas.runtime.state import PluginState, StateCodecError, state_field

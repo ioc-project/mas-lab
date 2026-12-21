@@ -4,17 +4,16 @@ from types import SimpleNamespace
 
 import pytest
 from mas.ctl.executor.engine_tool_context import MaterializedEngineToolContext
-from mas.runtime.boundary.context.working_memory_registry import (
-    WorkingMemoryRegistry,
-    WorkingMemorySnapshot,
-)
-from mas.runtime.boundary.engine_tools import EngineToolBudgetExceeded
-from mas.runtime.system_plugins.spawn_ledger import SpawnLedger
+from mas.library.standard.lib.context.working_memory_registry import WorkingMemoryRegistry
+from mas.library.standard.plugins.system_tools.spawn_ledger import SpawnLedger
+from mas.runtime.contracts.context_host import WorkingMemorySnapshot
+from mas.runtime.contracts.engine_tools import EngineToolBudgetExceeded
+from mas.runtime.contracts.session_handles import SessionHandles
 
 
 def _instance():
     return SimpleNamespace(
-        driver=SimpleNamespace(agent_id="", ctx=SimpleNamespace(session_id="", agent_id="")),
+        driver=SimpleNamespace(agent_id="", ctx=SimpleNamespace(handles=SessionHandles(session_id="", agent_id=""))),
         obs_plugin_set=None,
     )
 

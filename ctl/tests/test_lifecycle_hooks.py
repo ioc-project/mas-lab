@@ -539,7 +539,7 @@ def _bg_exposure(card: Any = None):
 
 def test_a_background_exposure_fires_opened_when_it_listens_and_closed_when_closed() -> None:
     exposure, handle = _bg_exposure({"name": "solo"})
-    endpoint = {"protocol": "a2a", "usage": "deploy", "url": "http://127.0.0.1:9001"}
+    endpoint = {"protocol": "a2a", "usage": "listen", "url": "http://127.0.0.1:9001"}
     session = _session(_row("one"), _row("two"), agents=("solo",))
     with patch("mas.runtime.registry.get_registry", return_value=_registry_creating(exposure)):
         with patch("mas.ctl.session.exposure._wait_listening"):
@@ -559,7 +559,7 @@ def test_a_background_exposure_fires_opened_when_it_listens_and_closed_when_clos
 
 def test_a_failing_open_closes_the_listener_and_the_hooks_already_opened() -> None:
     exposure, handle = _bg_exposure()
-    endpoint = {"protocol": "a2a", "usage": "deploy", "url": "http://127.0.0.1:9001"}
+    endpoint = {"protocol": "a2a", "usage": "listen", "url": "http://127.0.0.1:9001"}
     session = _session(_row("one"), _row("bad", on_error="fail", params={"raise_on": AGENT_OPENED}), agents=("solo",))
     with patch("mas.runtime.registry.get_registry", return_value=_registry_creating(exposure)):
         with patch("mas.ctl.session.exposure._wait_listening"):
@@ -577,7 +577,7 @@ def test_a_failing_open_closes_the_listener_and_the_hooks_already_opened() -> No
 def test_a_blocking_exposure_opens_before_it_binds_and_closes_after() -> None:
     exposure = MagicMock()
     exposure.serve_blocking.side_effect = lambda *a: CALLS.append(("serve", "listening", ""))
-    endpoint = {"protocol": "a2a", "usage": "deploy", "url": "http://127.0.0.1:9005"}
+    endpoint = {"protocol": "a2a", "usage": "listen", "url": "http://127.0.0.1:9005"}
     session = _session(_row("one"), agents=("qa-agent",))
     with patch("mas.runtime.registry.get_registry", return_value=_registry_creating(exposure)):
         expose_agent(
@@ -596,7 +596,7 @@ def test_a_blocking_exposure_opens_before_it_binds_and_closes_after() -> None:
 
 def test_a_failing_blocking_open_stops_serve_before_it_listens() -> None:
     exposure = MagicMock()
-    endpoint = {"protocol": "a2a", "usage": "deploy", "url": "http://127.0.0.1:9005"}
+    endpoint = {"protocol": "a2a", "usage": "listen", "url": "http://127.0.0.1:9005"}
     session = _session(_row("bad", on_error="fail", params={"raise_on": AGENT_OPENED}), agents=("qa-agent",))
     with patch("mas.runtime.registry.get_registry", return_value=_registry_creating(exposure)):
         with pytest.raises(HookError):
@@ -636,7 +636,7 @@ def _project(tmp_path: Path, *rows: dict) -> Path:
 def _run_mas(root: Path) -> int:
     from mas.ctl.executor.run_mas import execute_run_mas
     from mas.ctl.session.engine_factory import EngineSelection
-    from mas.runtime.engine.simulated import SimulatedEngine
+    from mas.runtime.driver.simulated import SimulatedEngine
 
     def selection(*_a, **_k) -> EngineSelection:
         return EngineSelection(engine=SimulatedEngine(llm_next_step=lambda _c: "STOP", stop_text="hi"), mode="injected")
@@ -670,7 +670,7 @@ def test_run_mas_commits_the_run_once_it_has_started(tmp_path: Path) -> None:
 
 def test_a_background_exposure_commits_once_it_listens() -> None:
     exposure, handle = _bg_exposure({"name": "solo"})
-    endpoint = {"protocol": "a2a", "usage": "deploy", "url": "http://127.0.0.1:9001"}
+    endpoint = {"protocol": "a2a", "usage": "listen", "url": "http://127.0.0.1:9001"}
     session = _session(_row("one", "two"), agents=("solo",))
     with patch("mas.runtime.registry.get_registry", return_value=_registry_creating(exposure)):
         with patch("mas.ctl.session.exposure._wait_listening"):
@@ -707,7 +707,7 @@ def test_run_mas_stops_when_a_fail_hook_cannot_start_the_run(tmp_path: Path) -> 
 
 def test_a_hook_sees_the_card_for_a_background_and_a_blocking_exposure() -> None:
     card = {"name": "solo"}
-    endpoint = {"protocol": "a2a", "usage": "deploy", "url": "http://127.0.0.1:9001"}
+    endpoint = {"protocol": "a2a", "usage": "listen", "url": "http://127.0.0.1:9001"}
     exposure, _ = _bg_exposure(card)
     exposure.serve_blocking.side_effect = lambda *a: None
     for blocking in (False, True):  # chat, tui and run-mas bind in the background; serve blocks
@@ -764,7 +764,7 @@ def test_serve_with_a_loop_fires_the_lifecycle_events(tmp_path: Path) -> None:
     exposure.serve_blocking.side_effect = lambda *a: CALLS.append(("serve", "listening", ""))
     host = SimpleNamespace(loop=MagicMock(), shell=object(), close=lambda: None, recorder=None)
     infra = ResolvedInfra(hooks={"one": _row("one")}, active_hooks=[_row("one", "spy")])
-    endpoint = {"protocol": "a2a", "usage": "deploy", "url": "http://127.0.0.1:9005"}
+    endpoint = {"protocol": "a2a", "usage": "listen", "url": "http://127.0.0.1:9005"}
     session = SimpleNamespace(manifest_dir=tmp_path, original_cwd=tmp_path)
     with (
         patch.object(serve_cmd, "loop_from_spec", return_value=host),
@@ -777,7 +777,6 @@ def test_serve_with_a_loop_fires_the_lifecycle_events(tmp_path: Path) -> None:
             session=session,
             flavour_spec={},
             obs_config=None,
-            replaced=False,
             infra=infra,
             agent_id="solo",
         )
@@ -931,7 +930,7 @@ def test_validate_reports_an_agent_name_that_no_agent_of_the_mas_matches(tmp_pat
 
 
 def test_a_blocking_exposure_that_dies_says_agent_failed_but_a_ctrl_c_does_not() -> None:
-    endpoint = {"protocol": "a2a", "usage": "deploy", "url": "http://127.0.0.1:9005"}
+    endpoint = {"protocol": "a2a", "usage": "listen", "url": "http://127.0.0.1:9005"}
     for error, failed in (
         (OSError("port in use"), True),
         (SystemExit(1), True),  # uvicorn exits 1 when it cannot bind
@@ -958,7 +957,7 @@ def test_a_blocking_exposure_that_dies_says_agent_failed_but_a_ctrl_c_does_not()
 
 def test_a_background_listener_that_never_comes_up_says_agent_failed() -> None:
     exposure, handle = _bg_exposure()
-    endpoint = {"protocol": "a2a", "usage": "deploy", "url": "http://127.0.0.1:9001"}
+    endpoint = {"protocol": "a2a", "usage": "listen", "url": "http://127.0.0.1:9001"}
     session = _session(_row("one"), agents=("solo",))
     with patch("mas.runtime.registry.get_registry", return_value=_registry_creating(exposure)):
         with patch("mas.ctl.session.exposure._wait_listening", side_effect=RuntimeError("no listener")):

@@ -92,3 +92,64 @@ async def test_v2_ws_require_tls_non_loopback() -> None:
     ch = make_channel()
     with pytest.raises(RuntimeError, match="TLS required"):
         await serve_channel(ch, host="0.0.0.0", require_tls=True)
+
+
+@pytest.mark.asyncio
+async def test_serving_refuses_an_open_bind_and_closes_with_the_block() -> None:
+    from mas.lab.benchmark.pipeline.ws import serving
+
+    ch = make_channel()
+    with pytest.raises(RuntimeError, match="token, a certificate"):
+        async with serving(ch, host="0.0.0.0", token="t"):
+            pass
+    sid = "e/s/i/r1#1"
+    ch.publish_sync(sid, {"kind": "llm_call_end"})
+    await ch.seal(sid)
+    async with serving(ch, token="t") as endpoint:
+        host, port = endpoint.removeprefix("ws://").rsplit(":", 1)
+        frames = await consume_stream(host, int(port), sid, token="t", idle_timeout=1.0)
+    assert [f.kind for f in frames] == ["llm_call_end"]
+    with pytest.raises(OSError):
+        await consume_stream(host, int(port), sid, token="t", idle_timeout=1.0)
+
+
+def test_the_stream_command_reads_what_a_run_serves(tmp_path) -> None:
+    import json
+    import threading
+
+    from click.testing import CliRunner
+    from mas.lab.benchmark.pipeline.ws import serving
+    from mas.lab.cli.commands.benchmark.pipeline import pipeline_group
+
+    ch = make_channel()
+    sid = "e/s/i/r1#1"
+    ch.publish_sync(sid, {"kind": "tool_call_end"})
+    up, stop, where = threading.Event(), threading.Event(), {}
+
+    def serve() -> None:
+        async def main() -> None:
+            await ch.seal(sid)
+            async with serving(ch, token="t") as endpoint:
+                where["endpoint"] = endpoint
+                up.set()
+                while not stop.is_set():
+                    await asyncio.sleep(0.05)
+
+        asyncio.run(main())
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    assert up.wait(10)
+    token = tmp_path / "token"
+    token.write_text("t\n")
+    host, port = where["endpoint"].removeprefix("ws://").rsplit(":", 1)
+    runner = CliRunner()
+    shown = runner.invoke(
+        pipeline_group, ["stream", host, port, sid, "--token-file", str(token), "--idle-timeout", "1"]
+    )
+    refused = runner.invoke(pipeline_group, ["stream", host, port, sid, "--idle-timeout", "1"])
+    stop.set()
+    thread.join(10)
+    assert shown.exit_code == 0, shown.output
+    assert [json.loads(line)["kind"] for line in shown.output.splitlines()] == ["tool_call_end"]
+    assert refused.exit_code != 0 and "refused" in refused.output

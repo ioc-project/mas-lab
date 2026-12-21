@@ -11,7 +11,7 @@ import pytest
 from kit_rows import one_row
 from mas.library.standard.plugins.context.summarizer import DropSummarizer, LlmSummarizer
 from mas.library.standard.plugins.design_patterns.react import ReactPlugin
-from mas.runtime.boundary import pattern_gate
+from mas.runtime.edge import pattern_gate
 from mas.testkit.contracts import design_pattern as dp
 from mas.testkit.contracts import summarizer as sm
 from mas.testkit.contracts.design_pattern_world import Subject
@@ -71,7 +71,7 @@ def test_a_summarizer_with_no_declaration_is_caught() -> None:
 
 @pytest.mark.parametrize("how", ["no_gate", "silent"])
 def test_a_summarizer_gate_that_does_not_hold_is_caught(monkeypatch: pytest.MonkeyPatch, how: str) -> None:
-    from mas.runtime.boundary import apis
+    from mas.runtime.contracts import apis
 
     real = apis.build_api
 
@@ -86,7 +86,7 @@ def test_a_summarizer_gate_that_does_not_hold_is_caught(monkeypatch: pytest.Monk
         return api
 
     monkeypatch.setattr(apis, "build_api", build)
-    monkeypatch.setattr("mas.runtime.boundary.model_doors.build_api", build)
+    monkeypatch.setattr("mas.runtime.doors.build_api", build)
     monkeypatch.setattr("mas.testkit.contracts.base.build_api", build, raising=False)
     assert _sm(LlmSummarizer) in ("fail", "error")
 

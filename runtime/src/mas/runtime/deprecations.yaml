@@ -1,0 +1,183 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The deprecation registry: one row per spelling, flag or behaviour MAS Lab still accepts but means to drop.
+#
+# Every warning about a deprecated thing reads its text from here (mas.runtime.deprecation), and
+# docs/references/deprecations.md is generated from here. A row says what is deprecated (`what`), what replaces it
+# (`replacement`), the version that deprecated it (`since`) and the first version that no longer accepts it
+# (`removal`; null keeps the row on purpose, with no removal date). `defaults` gives the `since` and `removal` of a
+# row that names none. A test fails when the installed version reaches a `removal` whose row is still here: delete
+# the old code and the row together.
+#
+# Adding a deprecation is one row below and one `warn_deprecated_once` call at the place that still accepts the
+# old form (or `x-deprecation: <id>` on the schema property).
+apiVersion: mas/v1
+kind: DeprecationRegistry
+metadata:
+  name: runtime-deprecations
+spec:
+  defaults:
+    since: "0.3"
+    removal: "0.5"
+  rows:
+    # CLI flags
+    - id: flag.bind
+      area: flag
+      what: "--bind"
+      replacement: "use --connect"
+      docs: "cli/mas-ctl.md"
+    # Agent, MAS, Flavour and workflow manifests
+    - id: manifest.agent.control-keys
+      area: manifest
+      what: "spec.observability and spec.governance on an Agent or MAS"
+      replacement: "put them in a kind: Control document that a Flavour attaches (spec.control)"
+      docs: "manifests/control.md"
+    - id: manifest.agent.budget
+      area: manifest
+      what: "Agent spec.budget"
+      replacement: "name the budget plugin in a kind: Control spec.governance"
+      docs: "manifests/control.md"
+    - id: manifest.agent.budget-value
+      area: manifest
+      what: "a spec.budget ceiling that is not a whole number of calls"
+      replacement: "use a whole number of calls"
+      docs: "manifests/control.md"
+    - id: manifest.agent.control-unread
+      area: manifest
+      what: "spec.control.budget and spec.control.rate_limiter"
+      replacement: "remove them: no plugin reads them"
+      docs: "manifests/control.md"
+    - id: manifest.agent.control-pipeline
+      area: manifest
+      what: "spec.control.retry and spec.control.circuit_breaker"
+      replacement: "list a retry or circuit_breaker layer on the infra pipeline"
+      docs: "manifests/infra.md#deprecated-spellings"
+    - id: manifest.agent.tools-kind-system
+      area: manifest
+      what: "{kind: system, name: X} in spec.tools"
+      replacement: "list X in spec.system_plugins (its params become the plugin settings)"
+      docs: "manifests/system-plugins.md#deprecated-spellings"
+    - id: manifest.flavour.ignored-keys
+      area: manifest
+      what: "spec.agent_comm, tools, telemetry, observability and a control mapping on a Flavour"
+      replacement: "remove them: nothing reads them"
+      docs: "manifests/flavour.md"
+    - id: manifest.workflow.dispatch
+      area: manifest
+      what: "dispatch on a workflow node"
+      replacement: "remove it: the model chooses parallel tool calls"
+      docs: "manifests/mas.md"
+    - id: manifest.workflow.delegates-to
+      area: manifest
+      what: "delegates_to on a workflow node"
+      replacement: "use the send tool and peers"
+      removal: null
+      docs: "manifests/mas.md"
+    - id: models.reasoning-effort
+      area: manifest
+      what: "reasoning_effort on a model row"
+      replacement: "use reasoning.effort"
+      docs: "manifests/llm-reasoning.md"
+    # Infra manifests, pipelines and endpoints
+    - id: infra.layer-base
+      area: plugin
+      what: "a layer class that does not derive from LayerBase"
+      replacement: "derive from mas.runtime.layers.LayerBase"
+      docs: "manifests/infra.md#deprecated-spellings"
+    # Plugins
+    - id: plugin.alias
+      area: plugin
+      what: "a deprecated plugin alias"
+      replacement: "use the plugin's name or its versioned name"
+      docs: "plugins-reference.md"
+    - id: plugin.name
+      area: plugin
+      what: "a deprecated system plugin name"
+      replacement: "use the plugin's current name"
+      docs: "manifests/system-plugins.md#deprecated-spellings"
+    - id: api.system-tools-argument
+      area: api
+      what: "the system_tools= argument of the host loaders"
+      replacement: "pass system_plugins="
+      docs: "manifests/system-plugins.md#deprecated-spellings"
+    # Lab: experiment, dataset and pipeline shapes
+    - id: experiment.mas
+      area: lab
+      what: "experiment.mas"
+      replacement: "use application: {app|manifest, configs_dir}"
+      docs: "manifests/experiment.md#applications"
+    - id: lab.mas
+      area: lab
+      what: "lab.mas in lab-config.yaml"
+      replacement: "use lab.applications: [{app|manifest, configs_dir}]"
+      docs: "manifests/experiment.md#applications"
+    - id: experiment.applications
+      area: lab
+      what: "experiment.applications"
+      replacement: "use application: {app|manifest, configs_dir}"
+      docs: "manifests/experiment.md#applications"
+    - id: experiment.application_post
+      area: lab
+      what: "application.post"
+      replacement: "use the experiment-level post: (matches CLI --depth exp)"
+      docs: "manifests/experiment.md"
+    - id: experiment.test_key
+      area: lab
+      what: "experiment.test"
+      replacement: "use item: (matches CLI --item)"
+      docs: "manifests/experiment.md"
+    - id: experiment.execution
+      area: lab
+      what: "the execution key of an experiment"
+      replacement: "use experiment.design, experiment.schedule, experiment.executor, and experiment.bench_emulation"
+      docs: "manifests/experiment.md#design-vs-schedule"
+    - id: experiment.output_schema
+      area: lab
+      what: "experiment.output_schema"
+      replacement: "use the df_schema of the plot steps and the files those steps write"
+      docs: "manifests/experiment.md"
+    - id: experiment.design.one-factor-keys
+      area: lab
+      what: "top-level couplings, vary, pin_scenarios and pin_items in an experiment design"
+      replacement: "put them under design.params"
+      docs: "manifests/experiment.md#design"
+    - id: experiment.design.mode
+      area: lab
+      what: "design.mode"
+      replacement: "use design.plugin and design.params"
+      docs: "manifests/experiment.md#design"
+    - id: experiment.schedule.ordering
+      area: lab
+      what: "schedule.ordering"
+      replacement: "use schedule.plugin"
+      docs: "manifests/experiment.md#schedule"
+    - id: experiment.schedule.executor
+      area: lab
+      what: "schedule.executor"
+      replacement: "use experiment.executor for timeout, workers, and runner, and experiment.retry for max_attempts"
+      docs: "manifests/experiment.md#executor"
+    - id: dataset.legacy_item
+      area: lab
+      what: "a dataset item in the legacy shape"
+      replacement: "use inputs.user + expectations (Run Input Envelope)"
+      docs: "manifests/dataset-migration.md"
+    - id: dataset.role_list_user
+      area: lab
+      what: "inputs.user as [{role, content}]"
+      replacement: "use a string or a list of strings"
+      docs: "manifests/dataset-migration.md"
+    - id: dataset.bare_list
+      area: lab
+      what: "a dataset file that is a bare list"
+      replacement: "wrap the items in apiVersion/kind: Dataset and spec.items"
+      docs: "manifests/dataset.md#1-manifest-format"
+    - id: dataset.legacy_expectations
+      area: lab
+      what: "app- or tool-specific keys directly under expectations"
+      replacement: "put them under expectations.details"
+      docs: "manifests/dataset-migration.md"
+    - id: pipeline.output_dir_template
+      area: lab
+      what: "{output_dir}/ in a pipeline step's output path"
+      replacement: "use a relative path (results/trace_stats.csv) or omit the key for the step's default artifact"
+      docs: "manifests/pipeline.md#output-locations"

@@ -151,9 +151,9 @@ def test_a_checkpoint_is_derived_from_the_variables() -> None:
         sched.decode({**sched.encode(sched.initial()), "ctrl": "dancing"})
 
 
-@pytest.mark.parametrize("name", spec.NAMES)
+@pytest.mark.parametrize("name", [*spec.NAMES, *spec.shipped()])
 def test_every_state_of_every_machine_survives_a_checkpoint(name: str) -> None:
-    m = load(name)
+    m = spec.machine_named(name)
     m = m.bounded() if any(v.domain is None for v in m.vars) else m
     for state in m.reachable().states:
         assert m.decode(m.encode(state)) == state
@@ -162,9 +162,9 @@ def test_every_state_of_every_machine_survives_a_checkpoint(name: str) -> None:
 # ---- the checks of a spec --------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", spec.NAMES)
+@pytest.mark.parametrize("name", [*spec.NAMES, *spec.shipped()])
 def test_every_machine_is_total_deterministic_and_keeps_its_properties(name: str) -> None:
-    m = load(name)
+    m = spec.machine_named(name)
     assert m.problems() == []
     assert check_properties(m) == []
 

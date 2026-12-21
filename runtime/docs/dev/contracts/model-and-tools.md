@@ -50,7 +50,7 @@ collect_tools
 execute_tool
   -> budget@v1 (accounting map)
   -> ToolContract.call_tool()
-  -> RecorderContract.emit()
+  -> observability event
 ```
 
 ## MemoryContract
@@ -68,7 +68,7 @@ Implement `MemoryContract` for a backend. There is no shipped dummy store class.
 ## How models are reached
 
 The design pattern schedules model calls as `LLM_CALL` egress symbols, and the engine executes them
-(`EngineContract.invoke`, `mas.runtime.engine`). Providers are `llm_provider` plugins resolved by kind (default `openai`).
+(`EngineContract.invoke`, `mas.runtime.contracts.engine`). Providers are `llm_provider` plugins resolved by kind (default `openai`).
 The `llm_cache` infra middleware wraps the provider. The agent manifest's
 `spec.models` sets the model slot an agent uses. Governance and observability apply at the envelope, not inside a
 provider. See [docs/manifests/llm-cache.md](../../../../docs/manifests/llm-cache.md) and

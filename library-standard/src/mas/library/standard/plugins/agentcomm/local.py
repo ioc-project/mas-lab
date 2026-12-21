@@ -20,10 +20,10 @@ from mas.library.standard.lib.comm.payload import (
 )
 from mas.library.standard.lib.comm.receive_host import ensure_receive_host, sender_waits
 from mas.library.standard.lib.comm.send_context import align_send
-from mas.runtime.boundary.agentcomm.carried import Offer, Profile
-from mas.runtime.boundary.agentcomm.protocol import AgentCommContract, SendContext
-from mas.runtime.boundary.control.contract import ControlContract
-from mas.runtime.boundary.receive_api import InboxHost
+from mas.runtime.contracts.agent_comm import AgentCommContract, SendContext
+from mas.runtime.contracts.carried import Offer, Profile
+from mas.runtime.contracts.control import ControlContract
+from mas.runtime.contracts.receive_api import InboxHost
 
 RunTurnFn = Callable[[str, str, int, str, str], Awaitable[str]]
 

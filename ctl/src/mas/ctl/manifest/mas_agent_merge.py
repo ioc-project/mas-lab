@@ -20,20 +20,19 @@ from mas.ctl.infra.identities import (
     workflow_peers,
 )
 from mas.ctl.manifest.agency_groups import count_copy_ids, group_members, name_after_id, name_group_member
+from mas.ctl.manifest.context_chunks import routing_description_from_agent
 from mas.ctl.overlay.merge import (
     _plugin_entry_key,
     merge_agent_overlay,
     ops_dict,
 )
-from mas.runtime.boundary.agentcomm.protocol import AgentCommContract
-from mas.runtime.boundary.agentcomm.routing import AgentCommRoute
-from mas.runtime.boundary.context.manifest_context import routing_description_from_agent
-from mas.runtime.boundary.delegation.policy import reachable_peers
+from mas.runtime.contracts.agent_comm import AgentCommContract
+from mas.runtime.contracts.delegation import reachable_peers
+from mas.runtime.contracts.engine import capabilities_of
 from mas.runtime.contracts.tool_semantics import existing_attr
-from mas.runtime.engine.leaf import leaf_engine
-from mas.runtime.engine.llm_live import LiveLlmEngine
-from mas.runtime.engine.tools import resolve_manifest_tool_refs
 from mas.runtime.registry import get_registry
+from mas.runtime.registry.agent_comm_routes import AgentCommRoute
+from mas.runtime.spec.tool_refs import resolve_manifest_tool_refs
 
 logger = logging.getLogger(__name__)
 
@@ -366,7 +365,7 @@ def compile_agent_spec(
 def mas_reach(mas: dict[str, Any]) -> dict[str, Any]:
     """The address view of each agent of the MAS: the agents its workflow reaches."""
     from mas.ctl.manifest.agency_groups import group_members
-    from mas.runtime.boundary.send_api import AddressView
+    from mas.runtime.contracts.send_api import AddressView
 
     groups = group_members(mas if "spec" in mas else {"spec": mas})
     made = set(map(str, ((mas.get("spec", mas).get("agency") or {}).get("generated_groups")) or ()))  # not addresses
@@ -451,14 +450,14 @@ def _check_turn_end(spec: dict[str, Any], mas: dict[str, Any], self_id: str) -> 
     """The agent's ``turn_end`` must fit what every agent of the MAS reaches (a send with no ``to`` over several
     addresses, a cycle with no bound)."""
     if spec.get("turn_end") is not None:
-        from mas.runtime.boundary.turn_end import build_turn_end
+        from mas.runtime.contracts.turn_end import build_turn_end
 
         build_turn_end(spec["turn_end"]).check(self_id, mas_reach(mas), spec)
 
 
 def _check_send_api(spec: dict[str, Any], self_id: str) -> None:
     """``communication.send_api`` must name installed send APIs with parameters that fit them."""
-    from mas.runtime.boundary.send_api import SendApiError, build_send_api
+    from mas.runtime.contracts.send_api import SendApiError, build_send_api
 
     communication = spec.get("communication")
     if not isinstance(communication, dict) or "send_api" not in communication:
@@ -549,7 +548,7 @@ def enrich_entry_agent_for_delegation(
 
 def has_standalone_send_api(manifest: dict[str, Any]) -> bool:
     """Whether the agent has a send API that needs no peer (``reply``): it is wired without peers."""
-    from mas.runtime.boundary.send_api import build_send_api
+    from mas.runtime.contracts.send_api import build_send_api
 
     spec = manifest.get("spec") or {}
     if (spec.get("communication") or {}).get("send_api") is None:  # the default, delegate_to, needs peers
@@ -579,24 +578,25 @@ def wire_entry_engine_delegation(
     """
     if engine is None:
         return
-    leaf = leaf_engine(engine)
+    leaf = engine
     leaf.manifest = manifest
-    if isinstance(leaf, LiveLlmEngine):
+    takes_tools = "tools" in capabilities_of(leaf)
+    if takes_tools:
         leaf.manifest_dir = manifest_dir
     if peers is None:
         peers = reachable_peers(manifest, agent_id=entry_agent_id)
     peer_manifests: dict[str, dict[str, Any]] = {}
-    if isinstance(leaf, LiveLlmEngine) and peers and mas_config is not None and mas_base_dir is not None:
+    if takes_tools and peers and mas_config is not None and mas_base_dir is not None:
         peer_manifests = _peer_manifests_for_ids(mas_config, mas_base_dir=mas_base_dir, peer_ids=peers)
         leaf.delegation_peer_descriptions = {
             peer_id: desc
             for peer_id, manifest_doc in peer_manifests.items()
             if (desc := routing_description_from_agent(manifest_doc))
         }
-    elif isinstance(leaf, LiveLlmEngine):
+    elif takes_tools:
         leaf.delegation_peer_descriptions = None
-    from mas.runtime.boundary.send_api import build_send_api
-    from mas.runtime.engine.tools import spawn_subagent_params
+    from mas.runtime.contracts.send_api import build_send_api
+    from mas.runtime.system_plugins.grants import spawn_subagent_params
 
     apis = build_send_api(manifest.get("spec"))
     # a subagent is an address too, and ``reply`` needs no peer

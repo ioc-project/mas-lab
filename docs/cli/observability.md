@@ -11,7 +11,7 @@ Terms: a *manifest* is a YAML file that declares an agent or a MAS. An *overlay*
 ## The three commands most people run
 
 ```bash
-mas-ctl chat agent.yaml --events -q "hello"                 # writes traces/events.jsonl
+mas-ctl chat agent.yaml --run-dir runs/hello -q "hello"    # writes runs/hello/traces/events.jsonl
 mas-ctl chat agent.yaml -i --trace                          # prints a readable AGENT/LLM/TOOL exchange on stderr
 mas-lab telemetry show traces/events.jsonl --filter tool_call   # summarises tool calls from the log
 ```
@@ -26,7 +26,7 @@ Flag tables: [mas-ctl.md](mas-ctl.md). `config.yaml` keys: [config.yaml referenc
 | --- | --- | --- |
 | `events.jsonl` | Machine-readable run log. One JSON object per line. | Pipeline steps (`extract_trace_stats`, `eval_mce`), `mas-lab telemetry`, plots |
 | Exchange log | Human-readable AGENT, LLM, and TOOL transcript on stderr. | You, while debugging (`mas-ctl chat --trace`) |
-| OTel spans | OpenTelemetry export. An optional second sink. | External collectors (`--events-format otel`) |
+| OTel spans | OpenTelemetry export. An optional second sink. | External collectors (`--control otel`) |
 
 In experiments, check structural claims in `events.jsonl`, never in the exchange log. Structural claims are, for example, that governance fired, tool counts, or that a human-in-the-loop (HITL) gate triggered.
 
@@ -34,7 +34,7 @@ In experiments, check structural claims in `events.jsonl`, never in the exchange
 
 Native `events.jsonl` is recorded by default unless a Control named the
 observability list (including `[]`) or leftover agent `spec.observability`
-named plugins. `--no-events` turns recording off.
+named plugins. `--control off` turns recording off.
 Leftover Flavour `observability` is unread. Leftover Agent `spec.observability`
 still applies when no matching Control names that list. Flavour `bind.events`
 (or `--events-sink ROW`) names infra rows to send events to; each row adds its
@@ -85,48 +85,41 @@ mas-ctl run-mas mas.yaml --control native
 
 MAS Lab ships these Controls, so a bare name is enough. A file with that name in the working folder wins over the shipped one.
 
-| Name | Plugins | Replaces |
-| --- | --- | --- |
-| `native` | native `traces/events.jsonl` | `--events` |
-| `otel` | OpenTelemetry spans | `--events-format otel` |
-| `native-otel` | both | `--events-format both` |
-| `off` | none, nothing is recorded | `--no-events` |
+| Name | Plugins |
+| --- | --- |
+| `native` | native `traces/events.jsonl` |
+| `otel` | OpenTelemetry spans |
+| `native-otel` | both |
+| `off` | none, nothing is recorded |
 
 `with-hardened` and `openclaw` are also shipped. The full file is `pkg://mas.library.standard/controls/NAME.yaml` (for example `observability-native.yaml`); an unknown name lists the bundled names in its error.
 
 
-### Option 3: pass flags for one session (deprecated)
+### Option 3: pass flags for one session
 
-The `--events*` flags below still work and print a warning on stderr that names what replaces them: a bundled Control for the plugin set (`--control native`, `otel`, `native-otel`, `off`), `--run-dir` for the file. `--events-sink` is not deprecated.
+`--control NAME` picks the plugin set (above) and `--run-dir DIR` keeps the run, with its event log, in a folder. `--events-sink` adds a sink. The old `--events`, `--no-events`, `--events-file`, `--events-stderr`, `--events-stdout` and `--events-format` flags are gone.
 
 These flags work on `chat`, `tui`, `serve`, and `run-mas`. They override the manifest for that session.
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--events` / `--no-events` | native on when the agent declares none | `--no-events` turns recording off. `--events` keeps the agent's plugins, or records native when the agent declares none. |
-| `--events-file PATH` | `traces/events.jsonl` under the run directory | Write the native JSONL log here. Adds `native` to the plugin set when it is not in it; never replaces a plugin. |
-| `--events-stderr` | off | Also stream JSONL records on stderr. Stdout stays the conversation. `--events-stdout` is a legacy alias. Adds `native` when it is not in the plugin set; never replaces a plugin. |
-| `--events-format FORMAT` | manifest | `native`, `otel`, and `both` replace the plugin set. `boundary` is the transform chain only. |
 | `--transport-observability` | manifest | Protocol capture overlay, e.g. `a2a=off`. Repeatable. Needs native or otel. |
 
-On a silent agent, `--events` records native events for one run. For benchmarks, use the overlay or the manifest when you want every scenario to see the same settings. `--events` on an agent that already declares plugins keeps those plugins.
+For benchmarks, use the overlay or the manifest when you want every scenario to see the same settings.
 
 ```bash
-mas-ctl chat agent.yaml -i \
-  --events \
-  --events-file logs/events.jsonl \
-  --events-format native
+mas-ctl chat agent.yaml -i --control native-otel --run-dir logs/first
 ```
 
 ### Which setting does what
 
 | Goal | Manifest | Overlay | CLI |
 | --- | --- | --- | --- |
-| Native `events.jsonl` | Control `observability` | Control `observability-native.yaml` | `--events` |
+| Native `events.jsonl` | Control `observability` | Control `observability-native.yaml` | `--control native` |
 | Custom path | `events_file:` | Patch `events_file` | `--run-dir DIR` |
 | Stream JSONL to terminal | none | none | `tail -f DIR/traces/events.jsonl` with `--run-dir DIR` |
-| Boundary and native | `format: both` | none | `--events-format both` |
-| OTel spans in file | `format: otel` | none | `--events-format otel` |
+| Boundary and native | `format: both` | none | `--control native-otel` |
+| OTel spans in file | `format: otel` | none | `--control otel` |
 
 ## Read the exchange log
 
@@ -213,7 +206,7 @@ The folder holds the same files a lab run keeps:
 | File | When | What it holds |
 | --- | --- | --- |
 | `run.json` | when the agents are built | What ran: the manifest, the overlays, the paths of the overrides (not their values), the prompts, the Flavour, `--model`, the seed, the MAS Lab version and commit, and `model_data`. |
-| `traces/events.jsonl` | while it runs | The event log. It is always in the folder, unless the deprecated `--events-file PATH` names another place. |
+| `traces/events.jsonl` | while it runs | The event log. It is always in the folder. |
 | `result.json` | when it ends | `status` (`ok` or `error`), `exit_code`, `elapsed_ms`, `executed_at`. |
 
 `model_data` is what the run decided its prompt-cache markers on, for each agent and model row: the facts of the model, the data version, the markers and who decided them. See [the facts a run decided on](../manifests/llm-model-catalog.md#the-facts-a-run-decided-on). You open one folder to see them; you do not search for them.
@@ -232,7 +225,7 @@ mas-lab telemetry push     spans.jsonl --endpoint http://localhost:4318
 
 ## Benchmarks
 
-`mas-lab benchmark run experiment.yaml` does not take `--events`. Set observability in one of these places:
+`mas-lab benchmark run experiment.yaml` does not take the `mas-ctl` observability flags. Set observability in one of these places:
 
 1. The flavour (`experiment.yaml`, instrumentation preset).
 2. Overlays on scenarios, or on the whole experiment with `-x`.
@@ -262,7 +255,7 @@ flips one protocol. See
 - [Event model](../references/event-model.md): the native announced stream
 - [Transport observability](../references/transport-observability.md)
 - [OpenTelemetry](../standards/opentelemetry.md)
-- [ctl/tui.md](../ctl/tui.md): the same `--events*` flags
+- [ctl/tui.md](../ctl/tui.md): the same observability flags
 - [Web UI](../ui/index.md): browse run artifacts
 - [glossary.md](../glossary.md): manifest terms
 - [summarization.md](../manifests/summarization.md): summarizer and MCE judge models, and the summary system prompt in the log

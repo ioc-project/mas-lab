@@ -3,6 +3,8 @@
 $schema: "http://json-schema.org/draft-07/schema#"
 $id: "mas.config/config/v1"
 title: "config.yaml"
+# The name this schema answers to in the kind index (a manifest names its kind in `kind:` or by shape).
+x-kind: "config"
 description: >
   Project workspace configuration discovered by walking up from the current
   directory (or from MAS_WORKSPACE_ROOT). Secrets belong in the file store
@@ -248,15 +250,6 @@ properties:
           type: string
     description: >
       Infra middleware bundle refs merged after infra_refs.
-      infra_interceptors is a read-only alias; mixing both is an error.
-
-  infra_interceptors:
-    oneOf:
-      - type: string
-      - type: array
-        items:
-          type: string
-    description: Read-only alias of middleware.
 
   manifest_libraries:
     description: >-

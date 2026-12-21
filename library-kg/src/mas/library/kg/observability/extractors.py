@@ -17,12 +17,12 @@ from mas.library.kg.observability.helpers import ns_to_s
 from mas.library.kg.observability.vocabulary import (
     GenAIAttrs,
     IoaObserveAttrs,
-    MasBoundaryAttrs,
 )
 
 # ---------------------------------------------------------------------------
 # Generic attribute normalisation
 # ---------------------------------------------------------------------------
+
 
 def normalize_attrs(span: Any) -> Dict[str, Any]:
     """Return a flat attribute dict regardless of SDK serialisation format.
@@ -64,14 +64,10 @@ def normalize_attrs(span: Any) -> Dict[str, Any]:
     return {}
 
 
-def link_attrs(link: Dict[str, Any]) -> Dict[str, Any]:
-    """Return flattened attribute dict from a span Link object."""
-    return normalize_attrs({"attributes": link.get("attributes", {})})
-
-
 # ---------------------------------------------------------------------------
 # Stable / deterministic ID generation
 # ---------------------------------------------------------------------------
+
 
 def stable_id(namespace: str, run_id: Optional[str] = None, key: Optional[str] = None) -> str:
     """Deterministic UUID5 hex ID — idempotent across re-processing."""
@@ -122,35 +118,6 @@ def otel_ts_to_epoch(ts: Any, span_id: str = "", field: str = "Timestamp") -> fl
 # ---------------------------------------------------------------------------
 
 
-def ioa_span_id(span: Dict[str, Any]) -> str:
-    """Return the span_id from context or top-level."""
-    raw = span.get("context", {}).get("span_id") or span.get("span_id") or ""
-    if isinstance(raw, int):
-        return format(raw, "016x")
-    return str(raw)
-
-
-def ioa_trace_id(span: Dict[str, Any]) -> str:
-    """Return the trace_id from context or top-level."""
-    raw = span.get("context", {}).get("trace_id") or span.get("trace_id") or ""
-    if isinstance(raw, int):
-        return format(raw, "032x")
-    return str(raw)
-
-
-def ioa_parent_id(span: Dict[str, Any]) -> Optional[str]:
-    """Return parent span_id, or None if this is a root span."""
-    ctx = span.get("parent") or span.get("parent_id")
-    if not ctx:
-        return None
-    if isinstance(ctx, int):
-        return format(ctx, "016x")
-    if isinstance(ctx, dict):
-        raw = ctx.get("span_id", "")
-        return format(int(raw), "016x") if isinstance(raw, int) else str(raw)
-    return str(ctx)
-
-
 def _parse_span_edge_timestamp(raw: Any, sid: str, field: str, alt_field: str) -> float:
     """Shared parser for ``ioa_t_start``/``ioa_t_end``: nanosecond int/numeric
     string, or ISO-8601 string, to epoch seconds (float)."""
@@ -182,27 +149,15 @@ def ioa_t_end(span: Dict[str, Any], sid: str = "") -> float:
     return _parse_span_edge_timestamp(raw, sid, "end_time", "endTimeUnixNano")
 
 
-def ioa_duration_ms(span: Dict[str, Any], sid: str = "") -> float:
-    """Return span duration in milliseconds."""
-    return (ioa_t_end(span, sid) - ioa_t_start(span, sid)) * 1000.0
-
-
 def ioa_span_name(span: Dict[str, Any]) -> str:
     """Return span name from either 'name' or 'span_name' field."""
     return span.get("name") or span.get("span_name") or ""
 
 
-def ioa_status_ok(span: Dict[str, Any]) -> bool:
-    """Return True when the span status is not an error."""
-    status = span.get("status", {})
-    if isinstance(status, dict):
-        return status.get("status_code", "ok").lower() not in {"error", "unset"}
-    return True
-
-
 # ---------------------------------------------------------------------------
 # Semantic attribute readers
 # ---------------------------------------------------------------------------
+
 
 def ioa_span_kind(attrs: Dict[str, Any]) -> Optional[str]:
     """Return normalised ioa_observe span kind string (prefers new key)."""
@@ -210,42 +165,6 @@ def ioa_span_kind(attrs: Dict[str, Any]) -> Optional[str]:
     if raw is None or str(raw).strip() == "":
         return None
     return str(raw).lower()
-
-
-def mas_boundary(attrs: Dict[str, Any]) -> str:
-    """Return the mas.boundary value, or empty string if absent."""
-    return str(attrs.get(MasBoundaryAttrs.BOUNDARY, "") or "")
-
-
-def is_llm_span(span_name: Any, attrs: Optional[Dict[str, Any]] = None) -> bool:
-    """Return True when the span represents an LLM completion call."""
-    if attrs is None and isinstance(span_name, dict):
-        attrs = span_name
-        span_name = ""
-    attrs = attrs or {}
-    span_name = str(span_name or "")
-
-    if mas_boundary(attrs) == "LLMCall":
-        return True
-    kind = ioa_span_kind(attrs)
-    if kind == "llm":
-        return True
-    op = str(attrs.get(GenAIAttrs.OPERATION, "")).lower()
-    if op in {"chat", "text_completion", "completion"}:
-        return True
-    name_lower = span_name.lower()
-    llm_verbs = {"chat", "completion", "generate", "messages", "invoke"}
-    return any(v in name_lower for v in llm_verbs)
-
-
-def extract_model(attrs: Dict[str, Any]) -> Optional[str]:
-    """Return model name from GenAI attributes, preferring response model."""
-    model = (
-        attrs.get(GenAIAttrs.RESP_MODEL)
-        or attrs.get(GenAIAttrs.REQ_MODEL)
-        or attrs.get("mas.llm.model")
-    )
-    return str(model) if model else None
 
 
 def extract_tokens(attrs: Dict[str, Any]) -> Dict[str, Optional[int]]:

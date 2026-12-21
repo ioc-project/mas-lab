@@ -1,0 +1,41 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The read health of a SLIM link: failures in a row, and when the link drops its connection to open a new one.
+#
+# A read that gets a frame, or finds nothing before its deadline, clears the count. Any other failure adds one; the
+# failure that makes `limit` in a row drops the connection (a command) and marks the link to reconnect; more
+# failures before the new connection is up ask again to close it (a closed one stays closed) and change nothing else. A link that was lost for another reason is marked the same
+# way, and a new connection clears both. How long to wait between failures, the bindings and the sockets are not in
+# the table.
+schema: machine/v1
+name: slim_link
+doc: "The read failures in a row of a SLIM link, and when it reconnects."
+external:
+  "the link's readers": [read_ok, read_failed]
+  "the link": [link_lost, reconnected]
+params: ["limit"]
+check_bound: 2
+effects:
+  close_connection: {effect: slim.close_connection, answers: []}
+vars:
+  errors: {domain: "nat", init: 0}
+  reconnect: {domain: ["no", "yes"], init: "no"}
+observe: ["errors", "reconnect"]
+inputs:
+  read_ok: {doc: "a read got a frame, or found nothing in time"}
+  read_failed: {doc: "a read failed for another reason"}
+  link_lost: {doc: "the link is dead for a reason other than reads (an error of its own, a failed start)"}
+  reconnected: {doc: "a new connection is up"}
+rules:
+  - {input: "read_ok", set: {errors: "0"}, out: "'ok'"}
+  - {input: "read_failed", guard: "errors + 1 < limit", set: {errors: "errors + 1"}, out: "'backoff'"}
+  - {input: "read_failed", guard: "errors + 1 >= limit and reconnect == 'no'", set: {errors: "errors + 1", reconnect: "'yes'"}, out: "'drop'", do: [close_connection]}
+  - {input: "read_failed", guard: "errors + 1 >= limit and reconnect == 'yes'", out: "'dropped'", do: [close_connection]}
+  - {input: "link_lost", set: {reconnect: "'yes'"}, out: "'lost'"}
+  - {input: "reconnected", set: {errors: "0", reconnect: "'no'"}, out: "'up'"}
+properties:
+  the_limit_marks_the_link: {kind: transition, expr: "next_reconnect == 'yes'", when: "out == 'drop' or out == 'dropped'", doc: "the failure that reaches the limit, and every one after it, leave the link marked and ask to close the connection (closing a closed one does nothing)"}
+  a_drop_marks_the_link: {kind: transition, expr: "next_reconnect == 'yes'", when: "out == 'drop'"}
+  a_new_connection_clears_the_count: {kind: transition, expr: "next_errors == 0 and next_reconnect == 'no'", when: "input == 'reconnected'"}
+  a_good_read_never_marks_the_link: {kind: transition, expr: "next_reconnect == reconnect", when: "input == 'read_ok'"}
+  can_be_clean: {kind: reaches, expr: "errors == 0 and reconnect == 'no'"}

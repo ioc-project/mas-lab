@@ -9,11 +9,11 @@ from copy import deepcopy
 from functools import lru_cache
 from typing import Any
 
-import yaml
 from mas.ctl.infra.identities import agency_row_id
 from mas.ctl.manifest.agency_groups import group_members, remove_from_groups
-from mas.ctl.validate.schemas import schema_root
+from mas.ctl.validate.schemas import schema_path_for_kind
 from mas.runtime.spec.plugin_binding import normalize_plugin_binding, plugin_binding_id
+from mas.runtime.spec.source import cached_yaml_document
 
 logger = logging.getLogger(__name__)
 
@@ -26,47 +26,23 @@ _PATCH_OP_MERGE = "merge"
 _PATCH_OPS = frozenset({_PATCH_OP_REPLACE, _PATCH_OP_ADD, _PATCH_OP_REMOVE, _PATCH_OP_CLEAR, _PATCH_OP_MERGE})
 
 
-# Every kind reads merge metadata straight off its own canonical schema --
+# Every kind reads merge metadata straight off its own canonical schema (found through the kind index) --
 # every overlay-patchable field carries its own x-merge annotation inline on
 # the field it actually describes, so adding a new patchable field is a
 # single edit in a single file (docs/schemas/runtime/<kind>.schema.yaml),
 # not a second hand-maintained overlay-*-patch fragment kept in sync by hand.
-_OVERLAY_PATCH_SCHEMA_FILES: dict[str, str] = {
-    "Agent": "runtime/agent.schema.yaml",
-    "MAS": "runtime/mas.schema.yaml",
-    "Flavour": "runtime/flavour.schema.yaml",
-    "Infra": "runtime/infra.schema.yaml",
-    "Control": "runtime/control.schema.yaml",
-}
-
-# Where to start reading "properties" from, per schema file, relative to that
-# file's own root -- every canonical kind schema nests its patchable fields
-# one level deeper (properties.spec.properties.*) than the root.
-_OVERLAY_PATCH_SCHEMA_ROOT: dict[str, tuple[str, ...]] = {
-    "Agent": ("properties", "spec"),
-    "MAS": ("properties", "spec"),
-    "Flavour": ("properties", "spec"),
-    "Infra": ("properties", "spec"),
-    "Control": ("properties", "spec"),
-}
-
-
-@lru_cache(maxsize=8)
-def _load_yaml_schema(rel_path: str) -> dict[str, Any]:
-    schema_path = schema_root() / rel_path
-    data = yaml.safe_load(schema_path.read_text(encoding="utf-8"))
-    return data if isinstance(data, dict) else {}
+# Every canonical kind schema nests its patchable fields one level deeper
+# (properties.spec.properties.*) than the root.
+_OVERLAY_PATCH_KINDS = ("Agent", "MAS", "Flavour", "Infra", "Control")
 
 
 def _overlay_patch_root_schema(kind: str) -> dict[str, Any]:
     """The schema node whose ``properties`` are this kind's patchable fields."""
-    rel_path = _OVERLAY_PATCH_SCHEMA_FILES.get(kind)
-    if rel_path is None:
+    if kind not in _OVERLAY_PATCH_KINDS:
         return {}
-    schema = _load_yaml_schema(rel_path)
-    for key in _OVERLAY_PATCH_SCHEMA_ROOT.get(kind, ()):
-        schema = schema.get(key) or {}
-    return schema
+    path = schema_path_for_kind(kind)
+    schema = cached_yaml_document(path) if path else {}  # as written: a $ref is not followed
+    return ((schema.get("properties") or {}).get("spec") or {}) if isinstance(schema, dict) else {}
 
 
 def _format_semantic(meta: dict[str, Any]) -> str:
@@ -116,7 +92,7 @@ def _overlay_merge_meta(kind: str) -> dict[str, dict[str, Any]]:
 def overlay_runtime_semantics() -> dict[str, dict[str, str]]:
     """Return non-trivial overlay merge semantics derived from schema x-merge metadata."""
     out: dict[str, dict[str, str]] = {}
-    for kind in ("Agent", "MAS", "Flavour", "Infra", "Control"):
+    for kind in _OVERLAY_PATCH_KINDS:
         out[kind] = {field: _format_semantic(meta) for field, meta in _overlay_merge_meta(kind).items()}
     return out
 
@@ -619,17 +595,17 @@ def apply_merge_patch(target: Any, patch: Any) -> Any:
 
 
 def _merge_identity_list(existing: list[Any], incoming: list[Any]) -> list[Any]:
-    from mas.runtime.spec.path_model import identity_match
+    from mas.runtime.spec.path_model import identity_pair
 
     result = [deepcopy(item) for item in existing]
     index: dict[tuple[str, Any], int] = {}
     for position, item in enumerate(result):
-        ident = identity_match(item)
+        ident = identity_pair(item)
         if ident is not None:
             index[ident] = position
     for item in incoming:
         copied = deepcopy(item)
-        ident = identity_match(copied)
+        ident = identity_pair(copied)
         if ident is not None and ident in index:
             current = result[index[ident]]
             if isinstance(current, dict) and isinstance(copied, dict):
@@ -1356,7 +1332,6 @@ def merge_overlay(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, An
     overlay = deepcopy(overlay)
     overlay_spec = overlay.get("spec") or {}
     inline_overrides = list(overlay_spec.pop("overrides", []) or [])
-    overlay_spec.pop("control", None)
     overlay["spec"] = overlay_spec
     _validate_patch_fields_against_target_schema(overlay, base)
 

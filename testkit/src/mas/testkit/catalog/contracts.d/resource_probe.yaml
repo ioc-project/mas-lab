@@ -1,0 +1,15 @@
+spec:
+  kinds:
+    resource_probe:
+      category: resource_probe
+      resource: the peak memory and CPU time the host reports for the process and its ended children (the sys_stats record, the resource_limit plugin)
+      contract: mas.runtime.contracts.resource_probe:ResourceProbeContract
+      machine: function
+      slots: []
+      checks: resource_probe
+      kit: {module: resource_probe, subject: ResourceProbeSubject, kernel: [contracts/resource_probe.py]}
+      properties:
+        - {id: declared_params, class: structure, tier: sanity, severity: medium, composes: true, invariants: [RP-01, RP-02], statement: "It declares its parameters as a valid JSON Schema for an object, its examples fit, a parameter nothing reads is refused, and it declares the capabilities memory, cpu and children as plain booleans."}
+        - {id: honest_readings, class: safety, tier: contract, severity: high, composes: true, invariants: [RP-03, RP-04, RP-06], statement: "usage() answers {} or finite non-negative numbers under the four names of the contract, never raises, reports nothing a declared-False capability covers, and hands the caller its own dict."}
+        - {id: peaks_do_not_fall, class: safety, tier: contract, severity: medium, composes: true, invariants: [RP-05], statement: "A peak or a CPU total read twice never goes down."}
+        - {id: record_matches_numbers, class: safety, tier: contract, severity: high, composes: true, invariants: [RP-07], statement: "The sys_stats record is absent, not made up, where there are no numbers, and else carries the agent id asked, epoch milliseconds and the numbers of usage()."}

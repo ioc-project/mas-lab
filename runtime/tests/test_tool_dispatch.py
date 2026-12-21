@@ -8,9 +8,9 @@ import time
 
 import pytest
 from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
-from mas.library.standard.plugins.delegation.llm_delegator import LlmDelegator
-from mas.runtime.engine.manifest_tool_provider import build_manifest_tool_provider
-from mas.runtime.engine.tool_dispatch import aexecute_engine_tool
+from mas.library.standard.plugins.system_tools.send import SendTool as LlmDelegator
+from mas.runtime.driver.executors.tool import aexecute_engine_tool
+from mas.runtime.registry.tool_servers import build_manifest_tool_provider
 
 
 async def test_execute_engine_tool_routes_delegate_tools():
@@ -386,7 +386,7 @@ def _live_ctx():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("worker", ["thread", "inline"])
 async def test_a_tool_sees_the_same_sealed_ctx_wherever_it_runs(worker):
-    from mas.runtime.engine.tool_workers import ToolCallContext, ToolPlacement
+    from mas.runtime.driver.placement import ToolCallContext, ToolPlacement
 
     live = _live_ctx()
     provider = _CtxProbe()
@@ -431,7 +431,7 @@ async def test_the_sync_path_seals_the_ctx_too():
     live = _live_ctx()
     provider = _CtxProbe()
     await aexecute_engine_tool("t", tool_provider=provider, ctx=live)
-    from mas.runtime.engine.tool_workers import ToolCallContext
+    from mas.runtime.driver.placement import ToolCallContext
 
     assert isinstance(provider.seen[0], ToolCallContext)
 
@@ -439,7 +439,7 @@ async def test_the_sync_path_seals_the_ctx_too():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("worker", ["thread", "inline"])
 async def test_a_kernel_state_tool_gets_the_live_ctx_and_stays_in_the_kernel(worker):
-    from mas.runtime.engine.tool_workers import ToolPlacement
+    from mas.runtime.driver.placement import ToolPlacement
 
     live = _live_ctx()
     provider = _CtxProbe(kernel_state=True)
@@ -449,7 +449,7 @@ async def test_a_kernel_state_tool_gets_the_live_ctx_and_stays_in_the_kernel(wor
 
 @pytest.mark.asyncio
 async def test_placement_changes_timing_only_never_results_or_order():
-    from mas.runtime.engine.tool_workers import ToolPlacement
+    from mas.runtime.driver.placement import ToolPlacement
 
     async def _run(worker):
         provider = _SleepProvider(0.05)
@@ -471,7 +471,7 @@ async def test_placement_changes_timing_only_never_results_or_order():
 
 @pytest.mark.asyncio
 async def test_tool_concurrency_is_the_only_cap_and_defaults_to_none():
-    from mas.runtime.engine.tool_workers import ToolPlacement
+    from mas.runtime.driver.placement import ToolPlacement
 
     class _Rendezvous:
         def __init__(self, n: int) -> None:
@@ -505,7 +505,7 @@ async def test_tool_concurrency_is_the_only_cap_and_defaults_to_none():
 
 
 def test_an_unknown_tool_worker_is_rejected_when_the_placement_is_built():
-    from mas.runtime.engine.tool_workers import ToolPlacement
+    from mas.runtime.driver.placement import ToolPlacement
 
     with pytest.raises(ValueError, match="unknown tool_worker"):
         ToolPlacement(worker="process")
@@ -518,22 +518,22 @@ def test_an_unknown_tool_worker_is_rejected_when_the_placement_is_built():
 async def test_a_sync_tool_is_flagged_once_and_louder_when_it_blocks_the_loop(worker, level, caplog):
     import logging
 
-    from mas.runtime.engine import tool_workers
-    from mas.runtime.engine.tool_workers import ToolPlacement, arun_sync_tool
+    from mas.runtime.driver import placement
+    from mas.runtime.driver.placement import ToolPlacement, arun_sync_tool
 
     class FlaggedSyncTool:
         def run(self, *, ctx=None):
             return "ok"
 
-    tool_workers._FLAGGED_SYNC.discard(FlaggedSyncTool)
+    placement._FLAGGED_SYNC.discard(FlaggedSyncTool)
     owner = FlaggedSyncTool()
-    token = tool_workers.bind_placement(ToolPlacement(worker=worker))
+    token = placement.bind_placement(ToolPlacement(worker=worker))
     try:
-        with caplog.at_level(logging.INFO, logger=tool_workers.logger.name):
+        with caplog.at_level(logging.INFO, logger=placement.logger.name):
             for _ in range(3):
                 await arun_sync_tool(owner.run, owner=owner, ctx=_live_ctx())
     finally:
-        tool_workers.unbind_placement(token)
+        placement.unbind_placement(token)
     flagged = [r for r in caplog.records if "FlaggedSyncTool" in r.getMessage()]
     assert len(flagged) == 1
     assert flagged[0].levelname == level

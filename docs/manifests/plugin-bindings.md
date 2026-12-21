@@ -73,7 +73,7 @@ spec:
 `error_recovery_plugin` and `error_policy` may appear on any governance stanza. The parser flattens them and installs the recovery plugin on the ingress chain, not on `KernelConfig`.
 Full chain: [governance.md](governance.md). Retry defaults: [reliability.md](../references/reliability.md).
 
-Every list slot defaults to empty (no plugins). Omitting `spec.observability` attaches nothing by itself. Leftover Flavour `observability` is unread. Leftover Agent `spec.observability` still applies when no matching Control names that list. `--events*` is a shortcut on the agent or MAS. Flavour `bind.events` names infra rows to send events to; each row adds its plugin to the selection. Native still records unless a Control named the observability list (including `[]`) or leftover agent observability named plugins.
+Every list slot defaults to empty (no plugins). Omitting `spec.observability` attaches nothing by itself. Leftover Flavour `observability` is unread. Leftover Agent `spec.observability` still applies when no matching Control names that list. Flavour `bind.events` names infra rows to send events to; each row adds its plugin to the selection. Native still records unless a Control named the observability list (including `[]`) or leftover agent observability named plugins.
 
 ---
 

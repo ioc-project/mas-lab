@@ -6,11 +6,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from mas.library.standard.lib.context.working_memory_registry import WorkingMemoryRegistry
 from mas.library.standard.lib.identity import holders
 from mas.library.standard.plugins.identity.guard import IdentityGuard
 from mas.library.standard.plugins.identity.layer import IdentityLayer
-from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.runtime.contracts.governance import EgressIntentView
 from mas.runtime.driver.instance import RuntimeInstance
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision

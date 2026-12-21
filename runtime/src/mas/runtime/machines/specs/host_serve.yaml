@@ -1,0 +1,81 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# How an inbox host serves what waits in its queue: one batch at a time, until nothing is left to serve.
+#
+# A worker that was woken serves (``serve``); a host whose turn just ended settles (``settled``): ``host_flow`` says
+# whether a batch waits (``ends``: batch or drain), and ``host_admit`` whether the plugin has a worker to wake (``wakes``)
+# or the calling thread serves it. A batch is taken out of the queue and into a slot together (``take``; nothing to take
+# is where the loop stops), rendered, run as one turn, and then delivered or refused: a batch that cannot be rendered and
+# a turn that fails are refused and their senders told, a turn that works is delivered. The slot a batch took is always
+# released, and then the loop goes on: the worker takes the next batch, the host asks ``host_flow`` again.
+#
+# The queue, the plugin, the locks and the turn are the host's: each command is run by the host (the ``host`` group,
+# E-HOST) and says in one word what happened; the table says what follows.
+schema: machine/v1
+name: host_serve
+doc: "How an inbox host serves what waits: take a batch, render it, run its turn, deliver or refuse it, and go on."
+external:
+  "the worker and the host": [serve, settled]
+brought_by: [receive_api]
+effects:
+  ends: {effect: host.ends, answers: [batch, drain]}
+  wakes: {effect: host.wakes, answers: [wake, here]}
+  wake: {effect: host.wake, answers: []}
+  take: {effect: host.take, answers: [taken, nothing]}
+  render: {effect: host.render, answers: [rendered, render_failed]}
+  run: {effect: host.run, answers: [ran, run_failed]}
+  deliver: {effect: host.deliver, answers: []}
+  refuse: {effect: host.refuse, answers: []}
+  release: {effect: host.release, answers: [released]}
+vars:
+  phase: {domain: ["rest", "settling", "choosing", "taking", "rendering", "running", "closing"], init: "rest"}
+  holding: {domain: ["no", "yes"], init: "no"}
+  waited: {domain: ["no", "yes"], init: "no"}
+observe: ["phase", "holding"]
+inputs:
+  serve: {where: "phase == 'rest'", doc: "the worker was woken: serve a batch if the plugin says so"}
+  settled: {where: "phase == 'rest'", doc: "a turn of the agent ended: serve what waited behind it"}
+  batch: {from: ends, answer: batch, doc: "messages wait"}
+  drain: {from: ends, answer: drain, doc: "nothing waits"}
+  wake: {from: wakes, answer: wake, doc: "the plugin has a worker"}
+  here: {from: wakes, answer: here, doc: "the plugin has none: this thread serves"}
+  taken: {from: take, answer: taken, doc: "a batch left the queue and holds the slot"}
+  nothing: {from: take, answer: nothing, doc: "there is nothing to take now (a gate said no, nothing is due, a pause landed)"}
+  rendered: {from: render, answer: rendered, doc: "the batch is one text"}
+  render_failed: {from: render, answer: render_failed, doc: "the batch cannot be rendered"}
+  ran: {from: run, answer: ran, doc: "the turn of the batch ran"}
+  run_failed: {from: run, answer: run_failed, doc: "the turn of the batch failed"}
+  released: {from: release, answer: released, doc: "the slot of the batch is free"}
+rules:
+  - {input: "serve", guard: "phase == 'rest'", set: {phase: "'taking'", waited: "'no'"}, out: "'take'", do: [take]}
+  - {input: "settled", guard: "phase == 'rest'", set: {phase: "'settling'", waited: "'yes'"}, out: "'settle'", do: [ends]}
+  - {input: "batch", guard: "phase == 'settling'", set: {phase: "'choosing'"}, out: "'batch'", do: [wakes]}
+  - {input: "drain", guard: "phase == 'settling'", set: {phase: "'rest'"}, out: "'drain'"}
+  - {input: "wake", guard: "phase == 'choosing'", set: {phase: "'rest'"}, out: "'woke'", do: [wake]}
+  - {input: "here", guard: "phase == 'choosing'", set: {phase: "'taking'"}, out: "'take'", do: [take]}
+  - {input: "taken", guard: "phase == 'taking'", set: {phase: "'rendering'", holding: "'yes'"}, out: "'taken'", do: [render]}
+  - {input: "nothing", guard: "phase == 'taking'", set: {phase: "'rest'"}, out: "'idle'"}
+  - {input: "rendered", guard: "phase == 'rendering'", set: {phase: "'running'"}, out: "'run'", do: [run]}
+  - {input: "render_failed", guard: "phase == 'rendering'", set: {phase: "'closing'"}, out: "'refused'", do: [refuse, release]}
+  - {input: "ran", guard: "phase == 'running'", set: {phase: "'closing'"}, out: "'served'", do: [deliver, release]}
+  - {input: "run_failed", guard: "phase == 'running'", set: {phase: "'closing'"}, out: "'refused'", do: [refuse, release]}
+  - {input: "released", guard: "phase == 'closing' and waited == 'no'", set: {phase: "'taking'", holding: "'no'"}, out: "'more'", do: [take]}
+  - {input: "released", guard: "phase == 'closing' and waited == 'yes'", set: {phase: "'settling'", holding: "'no'"}, out: "'more'", do: [ends]}
+  - {input: "batch", guard: "phase != 'settling'", out: "'stray'", accepted: false}
+  - {input: "drain", guard: "phase != 'settling'", out: "'stray'", accepted: false}
+  - {input: "wake", guard: "phase != 'choosing'", out: "'stray'", accepted: false}
+  - {input: "here", guard: "phase != 'choosing'", out: "'stray'", accepted: false}
+  - {input: "taken", guard: "phase != 'taking'", out: "'stray'", accepted: false}
+  - {input: "nothing", guard: "phase != 'taking'", out: "'stray'", accepted: false}
+  - {input: "rendered", guard: "phase != 'rendering'", out: "'stray'", accepted: false}
+  - {input: "render_failed", guard: "phase != 'rendering'", out: "'stray'", accepted: false}
+  - {input: "ran", guard: "phase != 'running'", out: "'stray'", accepted: false}
+  - {input: "run_failed", guard: "phase != 'running'", out: "'stray'", accepted: false}
+  - {input: "released", guard: "phase != 'closing'", out: "'stray'", accepted: false}
+properties:
+  a_batch_is_released: {kind: invariant, expr: "holding == 'no' or phase != 'rest'", doc: "a slot a batch took is never kept once the table is at rest"}
+  a_batch_is_taken_before_it_is_run: {kind: invariant, expr: "phase != 'running' or holding == 'yes'", doc: "a turn runs only for a batch that holds the slot"}
+  only_a_turn_that_ran_is_delivered: {kind: transition, expr: "out == 'served'", when: "input == 'ran'", doc: "a batch is delivered when its turn ran"}
+  a_failure_is_refused_not_delivered: {kind: transition, expr: "out == 'refused'", when: "input == 'render_failed' or input == 'run_failed'", doc: "a batch that cannot be rendered or whose turn failed is refused"}
+  nothing_to_take_stops_the_loop: {kind: transition, expr: "out == 'idle' and next_phase == 'rest'", when: "input == 'nothing'", doc: "when nothing can be taken the loop is over"}
+  can_be_at_rest: {kind: reaches, expr: "phase == 'rest' and holding == 'no'"}

@@ -14,11 +14,14 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
+from mas.runtime.machines import spec as _machines
 from mas.runtime.secrets.errors import SecretRefError
 from mas.runtime.secrets.loopback import is_loopback_host
 from mas.runtime.secrets.ref import is_ref
 from mas.runtime.secrets.resolver import SecretResolver, reveal_mapping
 from mas.runtime.secrets.url import has_unsafe_chars, origin, origin_text
+
+_EGRESS = _machines.load("secret_egress")
 
 
 class PlainHttpRefused(SecretRefError):
@@ -29,15 +32,22 @@ def check_plain_http(url: Any, *, what: str = "secret") -> None:
     """Refuse to send ``what`` to ``url`` unless it is https (or wss) or its host is loopback, and its text
     holds no control character, white space, backslash or ``@`` in the authority."""
     scheme, host, _port = origin(url)
-    shown = origin_text(url)
-    if scheme not in ("https", "wss") and not is_loopback_host(host):
-        raise PlainHttpRefused(f"refusing to send the {what} over plain http to {shown}; use https or a loopback host")
     try:
         netloc = urlsplit(str(url or "").strip()).netloc
     except ValueError:
         netloc = "@"
-    if has_unsafe_chars(url) or "@" in netloc:
-        raise PlainHttpRefused(f"refusing to send the {what} to {shown}: write the plain host and port")
+    state = (
+        "yes" if scheme in ("https", "wss") else "no",
+        "yes" if is_loopback_host(host) else "no",
+        "no" if has_unsafe_chars(url) or "@" in netloc else "yes",
+    )
+    verdict = _machines.step(_EGRESS, state, "check")[1]
+    if verdict == "refuse_plain":
+        raise PlainHttpRefused(
+            f"refusing to send the {what} over plain http to {origin_text(url)}; use https or a loopback host"
+        )
+    if verdict == "refuse_unsafe":
+        raise PlainHttpRefused(f"refusing to send the {what} to {origin_text(url)}: write the plain host and port")
 
 
 def reveal_headers_for(

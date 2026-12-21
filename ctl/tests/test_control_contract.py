@@ -10,12 +10,12 @@ import pytest
 from mas.ctl.session.controller import SessionController
 from mas.ctl.session.manager import SessionManager
 from mas.library.standard.lib.comm.turn_queue import TurnInputQueue
-from mas.runtime.boundary.control.contract import (
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
+from mas.runtime.contracts.control import (
     ControlCapability,
     ControlDenied,
     SessionPaused,
 )
-from mas.runtime.driver.mocks import AutoCtxAssembler
 from mas.runtime.session import Session, SessionStatus
 from mas.runtime.session.snapshot import SnapshotRef, SnapshotTree
 
@@ -144,7 +144,7 @@ def test_capability_token_scopes_methods_and_sessions() -> None:
 
 
 def test_inspect_context_returns_numeric_snapshot_and_cache_rate() -> None:
-    from mas.runtime.boundary.obs.operator import ObservabilityOperator
+    from mas.runtime.driver.obs_tap import ObservabilityOperator
 
     manager = SessionManager()
     session = _session(manager)
@@ -241,7 +241,7 @@ def test_checkpoint_does_not_unpause_a_paused_session() -> None:
 
 
 def test_queue_revision_cas_and_action_change() -> None:
-    from mas.runtime.boundary.control.contract import QueueConflict, QueueItemGone
+    from mas.runtime.contracts.control import QueueConflict, QueueItemGone
 
     queue = TurnInputQueue()
     first = queue.enqueue("s1", "one", source="a")
@@ -259,43 +259,43 @@ def test_queue_revision_cas_and_action_change() -> None:
 
 
 def test_steer_preempts_an_inflight_llm() -> None:
-    from mas.runtime.engine import inflight_llm
+    from mas.runtime.driver import inflight
 
     manager = SessionManager()
     session = _session(manager)
     control = manager.control(capability=ControlCapability(actor="admin", surface="admin"))
     session.controller.inflight = True
-    inflight_llm.register("s1", type("T", (), {"done": lambda self: False, "cancel": lambda self: None})())
+    inflight.register("s1", type("T", (), {"done": lambda self: False, "cancel": lambda self: None})())
     try:
         control.steer("s1", text="use Lyon")
-        assert inflight_llm.peek_preempt("s1") == "use Lyon"
+        assert inflight.peek_preempt("s1") == "use Lyon"
         control.steer("s1", text="later", mode="after")
         queued = control.inspect_queue("s1")
         assert queued.items[0].action == "turn"
         assert queued.items[0].text == "later"
     finally:
-        inflight_llm.clear("s1")
-        inflight_llm.pop_preempt("s1")
+        inflight.clear("s1")
+        inflight.pop_preempt("s1")
 
 
 def test_steer_replace_discards_partials() -> None:
-    from mas.runtime.engine import inflight_llm
+    from mas.runtime.driver import inflight
 
     manager = SessionManager()
     session = _session(manager)
     control = manager.control(capability=ControlCapability(actor="admin", surface="admin"))
     session.controller.inflight = True
-    inflight_llm.register("s1", type("T", (), {"done": lambda self: False, "cancel": lambda self: None})())
-    inflight_llm.append_partial("s1", "Hello ")
+    inflight.register("s1", type("T", (), {"done": lambda self: False, "cancel": lambda self: None})())
+    inflight.append_partial("s1", "Hello ")
     try:
         control.steer("s1", text="start over", mode="replace")
-        assert inflight_llm.peek_replace("s1") == "start over"
-        assert inflight_llm.peek_preempt("s1") is None
-        assert inflight_llm.take_partial("s1") == ""
+        assert inflight.peek_replace("s1") == "start over"
+        assert inflight.peek_preempt("s1") is None
+        assert inflight.take_partial("s1") == ""
     finally:
-        inflight_llm.clear("s1")
-        inflight_llm.pop_replace("s1")
-        inflight_llm.take_partial("s1")
+        inflight.clear("s1")
+        inflight.pop_replace("s1")
+        inflight.take_partial("s1")
 
 
 def test_steer_while_turn_inflight_without_llm_queues_to_front() -> None:
@@ -338,25 +338,25 @@ def test_steer_after_queues_to_front() -> None:
 
 
 def test_send_message_queues_and_never_amends() -> None:
-    from mas.runtime.engine import inflight_llm
+    from mas.runtime.driver import inflight
 
     manager = SessionManager()
     session = _session(manager)
     control = manager.control(capability=ControlCapability(actor="admin", surface="admin"))
     session.controller.inflight = True
-    inflight_llm.register("s1", type("T", (), {"done": lambda self: False, "cancel": lambda self: None})())
+    inflight.register("s1", type("T", (), {"done": lambda self: False, "cancel": lambda self: None})())
     try:
         input_id = control.send_message("s1", text="also consider Lyon")
         assert input_id
         queued = control.inspect_queue("s1")
         assert queued.items[0].text == "also consider Lyon"
         assert queued.items[0].action == "turn"
-        assert inflight_llm.peek_amend("s1") is None
+        assert inflight.peek_preempt("s1") is None
         events = [e for e in manager.control_events if e.method == "send_message"]
         assert events and events[0].kind == "input_enqueued"
     finally:
-        inflight_llm.clear("s1")
-        inflight_llm.pop_preempt("s1")
+        inflight.clear("s1")
+        inflight.pop_preempt("s1")
 
 
 def test_llm_tools_cannot_send_message() -> None:

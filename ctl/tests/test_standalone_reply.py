@@ -10,8 +10,7 @@ from typing import Any
 
 import pytest
 from mas.ctl.session.bootstrap import InstantiationOptions, instantiate_runtime
-from mas.runtime.boundary.agentcomm.protocol import bound_inbound
-from mas.runtime.engine.leaf import leaf_engine
+from mas.runtime.contracts.agent_comm import bound_inbound
 
 
 def _instance(send_api: list[str] | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
@@ -32,7 +31,7 @@ def _instance(send_api: list[str] | None, tmp_path: Path, monkeypatch: pytest.Mo
             enable_observability=False,
         )
     )
-    return leaf_engine(instance.driver.engine)
+    return instance.driver.engine
 
 
 def test_a_lone_agent_with_reply_says_to_the_sender_of_its_message(tmp_path: Path, monkeypatch) -> None:

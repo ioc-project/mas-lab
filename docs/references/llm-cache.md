@@ -74,7 +74,7 @@ LLM_CALL (forward):
     - raise `RuntimeError`.
 5. Otherwise await `inner.ainvoke(io)`. On `allow_write` and `MODEL_TEXT` with `next_step` in `{STOP, TOOL_CALL, PARALLEL_TOOL_CALLS}`, persist the response.
 
-Source: `library-standard/src/mas/library/standard/plugins/infra/llm_cache.py`. The runtime dispatches by registry name from `runtime/src/mas/runtime/engine/infra_pipeline.py`.
+Source: `library-standard/src/mas/library/standard/plugins/infra/llm_cache.py`. The runtime dispatches by registry name from `runtime/src/mas/runtime/layers/pipeline.py`.
 
 ### What is cached
 
@@ -144,7 +144,7 @@ Non-cache steps keep merge order in front of each leaf.
 | `InfraBundle` `spec.entries[]` | Entry order defines merge order. In `standard:llm-proxy-cached`, the cache comes before openai. |
 
 Sources: `ctl/src/mas/ctl/workspace/config.py`, `ctl/src/mas/ctl/infra/resolve.py`,
-`runtime/src/mas/runtime/engine/infra_pipeline.py`.
+`runtime/src/mas/runtime/layers/pipeline.py`.
 
 ### `cache_path` hydration
 
@@ -182,7 +182,7 @@ spec:
     cache_path: .cache/run.llm-cache.json
 ```
 
-`_load_file` loads the manifest when `kind in {InfraMiddleware, InfraInterceptor}`. `spec.layer` becomes the pipeline entry `layer` id (`spec.middleware` is the deprecated spelling). `spec.params` becomes the `params` dict.
+`_load_file` loads the manifest when `kind: InfraMiddleware`. `spec.layer` becomes the pipeline entry `layer` id. `spec.params` becomes the `params` dict.
 
 Schema: `docs/schemas/runtime/fragments/infra-llm-cache-params.schema.yaml`.
 
@@ -302,8 +302,8 @@ Delete the JSON file to invalidate all entries, or use `write_mode: replace` on 
 | Component | Path |
 | --- | --- |
 | Middleware | `library-standard/src/mas/library/standard/plugins/infra/llm_cache.py` (`LlmCacheMiddleware`) |
-| Pipeline | `runtime/src/mas/runtime/engine/infra_pipeline.py` (`apply_middleware`, `wrap_call_stack`) |
-| Serialize / deserialize | `runtime/src/mas/runtime/engine/llm_cache.py` (`middleware_cache_serialize`, `middleware_cache_deserialize`) |
+| Pipeline | `runtime/src/mas/runtime/layers/pipeline.py` (`apply_middleware`, `wrap_call_stack`) |
+| Serialize / deserialize | `library-standard/src/mas/library/standard/lib/llm/cache.py` (`middleware_cache_serialize`, `middleware_cache_deserialize`) |
 | Tests | `runtime/tests/test_middleware_llm_cache.py`, `runtime/tests/test_infra_pipeline_bidirectional.py` |
 | Ref merge | `ctl/src/mas/ctl/infra/resolve.py` (`resolve_infra_refs`, `_merge_pipeline`, `_hydrate_pipeline_cache_paths`) |
 | Ref ordering | `ctl/src/mas/ctl/workspace/config.py` (`merge_infra_refs`) |

@@ -155,7 +155,7 @@ class RequestHumanInputTool(ToolContract):
 
         # Build HITL request payload
         # This will be caught by the tool execution layer and converted to EmitHitlRequest
-        from mas.runtime.system_tools.signal import RequestHitlSignal
+        from mas.runtime.system_plugins.signals import RequestHitlSignal
 
         raise RequestHitlSignal(
             question=args.question,

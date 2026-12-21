@@ -7,6 +7,7 @@ LIBRARY_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(LIBRARY_ROOT))
 
 from mas.runtime.kernel.config import KernelConfig  # noqa: E402
+from mas.runtime.kernel.pattern import turn_of  # noqa: E402
 from mas.runtime.kernel.state import QProduct, RunLedger  # noqa: E402
 from mas.runtime.registry import get_registry  # noqa: E402
 from mas.runtime.registry.bootstrap import register_manifest_file  # noqa: E402
@@ -28,12 +29,10 @@ def _run(params: dict, *, turn_id: str, prompt: str = "test"):
             }
         }
     )
-    return plugin.handle_event(
-        QProduct(),
-        RunLedger(),
-        UserInputReceived(user_turn_id=turn_id, text=prompt),
-        config=config,
-    )[0]
+    q, run = QProduct(), RunLedger()
+    q.dp_data = plugin.start(turn_of(q, run, config, "start"), UserInputReceived(user_turn_id=turn_id, text=prompt))
+    _data, decision = plugin.decide(turn_of(q, run, config, "context"))
+    return decision.response
 
 
 def test_matches_first_specific_rule_and_preserves_structured_response() -> None:

@@ -19,7 +19,7 @@ from typing import Hashable
 from mas.runtime.secrets import child_env
 from mas.runtime.secrets.errors import SecretDenied, SecretMissing
 from mas.runtime.secrets.ref import NAME_PATTERN, SecretRef
-from mas.runtime.secrets.store import SecretInfo
+from mas.runtime.secrets.store import SecretInfo, describe_by_get
 from mas.runtime.secrets.value import SecretValue, clean_secret_bytes
 
 DEFAULT_MAX_BYTES = 65_536
@@ -62,10 +62,7 @@ class CommandSecretStore:
         return SecretValue(clean_secret_bytes(ref, out), name=ref.name)
 
     def describe(self, ref: SecretRef) -> SecretInfo:
-        try:
-            return SecretInfo(present=True, size=len(self.get(ref)))
-        except (SecretMissing, SecretDenied) as exc:
-            return SecretInfo(present=False, size=0, reason=exc.reason)
+        return describe_by_get(self, ref)
 
     def change_token(self, ref: SecretRef) -> Hashable:
         """Never a hash of the value. A new object each call so the resolver re-reads."""

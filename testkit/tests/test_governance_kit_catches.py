@@ -9,8 +9,8 @@ from dataclasses import dataclass
 
 import pytest
 from kit_rows import one_row
-from mas.runtime.boundary.gov.ingress_plugin import IngressGovDecision
-from mas.runtime.boundary.gov.plugin import GovernancePluginChain
+from mas.runtime.contracts.governance import IngressGovDecision
+from mas.runtime.edge.gov_chain import GovernancePluginChain
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.registry import get_registry
 from mas.runtime.schema.governance import GovernanceAction
@@ -402,7 +402,7 @@ def test_a_kernel_whose_blacklist_covers_every_tool_is_caught(monkeypatch: pytes
 
     def wide(q: QProduct, run, config):
         if q.tool_blacklist:
-            q.tool_blacklist = list({*q.tool_blacklist, q.pending_tool_name})
+            q.assign("tool_blacklist", list({*q.tool_blacklist, q.pending_tool_name}))
         return real(q, run, config)
 
     monkeypatch.setattr(egress_gate, "authorize_scheduled_egress", wide)

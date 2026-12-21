@@ -48,7 +48,7 @@ Do not open `events.jsonl` with `open()` or `Path.read_text()`: a new file is co
 | --- | --- |
 | A shell | `mas-ctl trace dump FILE` or `mas-lab trace dump FILE` (the same command); pipe it to grep or jq. Nothing is kept on disk. |
 | A shell, on a run in progress | `mas-ctl trace dump -f FILE` follows the file as the run writes it (a frame at least every half second); `--from-now` skips what is there. |
-| Python | `from mas.runtime.trace_io import read_events, load_events, open_trace, read_trace_text, follow_trace` |
+| Python | `from mas.library.standard.lib.observability.trace_io import read_events, load_events, open_trace, read_trace_text, follow_trace` |
 
 `read_events(path)` yields one record at a time (a 250 MB run does not have to fit in memory), `load_events(path)` returns a list, `open_trace(path)` yields plain text lines, `read_trace_text(path)` returns all the text, `follow_trace(path)` waits for more. All of them read old plain files, compressed files, and files written with `compression: none`, so old caches keep working.
 
@@ -69,13 +69,13 @@ mas-lab trace compress ~/.cache/mas/traces             # do it
 
 ## Migrating from an older version
 
-- **Breaking:** a plain `open()` of a trace written by this version shows compressed bytes. Change such code to `mas.runtime.trace_io` (above), or set `traces: {compression: none}`.
+- **Breaking:** a plain `open()` of a trace written by this version shows compressed bytes. Change such code to `mas.library.standard.lib.observability.trace_io` (above), or set `traces: {compression: none}`.
 - Old traces stay readable as they are. Compress them when you need the space.
 - The `streams/` folder (a second copy of every run's events) and `traces.streams` are gone. Live readers get the events from memory while a run executes and from `events.jsonl` after it; delete old `streams/` folders.
 - Tools that grep `events.jsonl` directly: pipe `mas-ctl trace dump` into grep instead.
 
 ## Developers
 
-- `mas.runtime.trace_io` is the one place that knows the format: `TraceWriter` (what the native observability plugin writes through), `BlobPacker` and `BlobResolver` (write-once values), and the readers above.
+- `mas.library.standard.lib.observability.trace_io` is the one place that knows the format: `TraceWriter` (what the native observability plugin writes through), `BlobPacker` and `BlobResolver` (write-once values), and the readers above.
 - The markers in a file are `{"$mas.blob": digest, "v": value}` (first occurrence), `{"$mas.ref": digest}` (later) and `{"$mas.derive": "messages"}` (a state's content that is the JSON of the record's own messages). Digests are global to the file, so two writers on one path still resolve.
 - Zstd output is written as whole frames, so two writers on one path never interleave inside a frame.

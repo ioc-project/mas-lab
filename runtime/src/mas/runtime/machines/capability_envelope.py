@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from mas.runtime.kernel.envelope import EnvelopeContext
+from mas.runtime.edge.envelope import EnvelopeContext
 from mas.runtime.schema.envelope import ContractKind, EnvelopeSymbol
 
 # The kind a contract's end is read as when the call left no return.

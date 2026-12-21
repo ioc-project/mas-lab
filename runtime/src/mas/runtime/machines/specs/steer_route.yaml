@@ -1,0 +1,59 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# Where a steer from an operator or a peer goes: queued, injected, or swapped in for the running decode.
+#
+# ``after`` never interrupts: the text is queued. ``preempt`` keeps the streamed tokens and stops the rest of the
+# decode; ``replace`` drops them and starts a new turn. Neither touches a paused session (the call is denied). A peer
+# that finds the agent idle queues its text as a turn of its own. While a model call is in flight it is the one that
+# is stopped; with only a turn in flight (no model call to stop) the text waits at the head of the queue; with
+# nothing in flight the text runs now. The facts are the variables: ``llm`` is a model call in flight, ``ctrl`` a turn
+# in flight in the controller.
+schema: machine/v1
+name: steer_route
+doc: "Where a steer from an operator or a peer goes: queued, injected, or swapped in for the running decode."
+external:
+  "the operator and the peers": [after, preempt, replace, see_paused, see_running, see_peer, see_operator, see_llm, see_no_llm, see_turn, see_no_turn]
+brought_by: [session_control]
+vars:
+  paused: {domain: ["no", "yes"], init: "no"}
+  peer: {domain: ["no", "yes"], init: "no"}
+  llm: {domain: ["no", "yes"], init: "no"}
+  ctrl: {domain: ["no", "yes"], init: "no"}
+observe: ["paused"]
+inputs:
+  after: {doc: "steer mode after: queue, never interrupt"}
+  preempt: {doc: "steer mode preempt: stop the rest of the decode and continue with the text"}
+  replace: {doc: "steer mode replace: drop the streamed tokens and start a new turn"}
+  see_paused: {doc: "the session is paused"}
+  see_running: {doc: "the session is not paused"}
+  see_peer: {doc: "the steer comes from a peer"}
+  see_operator: {doc: "the steer comes from an operator"}
+  see_llm: {doc: "a model call is in flight"}
+  see_no_llm: {doc: "no model call is in flight"}
+  see_turn: {doc: "a turn is in flight in the controller"}
+  see_no_turn: {doc: "no turn is in flight"}
+rules:
+  - {input: "after", out: "'queue_after'"}
+  - {input: "preempt", guard: "paused == 'yes'", out: "'deny_paused'", accepted: false}
+  - {input: "replace", guard: "paused == 'yes'", out: "'deny_paused'", accepted: false}
+  - {input: "preempt", guard: "paused == 'no' and peer == 'yes' and llm == 'no' and ctrl == 'no'", out: "'queue_idle'"}
+  - {input: "replace", guard: "paused == 'no' and peer == 'yes' and llm == 'no' and ctrl == 'no'", out: "'queue_idle'"}
+  - {input: "preempt", guard: "paused == 'no' and llm == 'yes'", out: "'preempt_llm'"}
+  - {input: "preempt", guard: "paused == 'no' and llm == 'no' and ctrl == 'yes'", out: "'queue_no_llm'"}
+  - {input: "preempt", guard: "paused == 'no' and peer == 'no' and llm == 'no' and ctrl == 'no'", out: "'inject'"}
+  - {input: "replace", guard: "paused == 'no' and llm == 'yes'", out: "'replace_llm'"}
+  - {input: "replace", guard: "paused == 'no' and llm == 'no' and ctrl == 'yes'", out: "'queue_no_llm'"}
+  - {input: "replace", guard: "paused == 'no' and peer == 'no' and llm == 'no' and ctrl == 'no'", out: "'run_replace'"}
+  - {input: "see_paused", set: {paused: "'yes'"}, out: "'noted'"}
+  - {input: "see_running", set: {paused: "'no'"}, out: "'noted'"}
+  - {input: "see_peer", set: {peer: "'yes'"}, out: "'noted'"}
+  - {input: "see_operator", set: {peer: "'no'"}, out: "'noted'"}
+  - {input: "see_llm", set: {llm: "'yes'"}, out: "'noted'"}
+  - {input: "see_no_llm", set: {llm: "'no'"}, out: "'noted'"}
+  - {input: "see_turn", set: {ctrl: "'yes'"}, out: "'noted'"}
+  - {input: "see_no_turn", set: {ctrl: "'no'"}, out: "'noted'"}
+properties:
+  a_paused_session_is_not_steered: {kind: transition, expr: "out == 'deny_paused'", when: "paused == 'yes' and (input == 'preempt' or input == 'replace')", doc: "a steer that would interrupt or run is denied while the session is paused"}
+  after_never_interrupts: {kind: transition, expr: "out == 'queue_after'", when: "input == 'after'", doc: "mode after only queues"}
+  only_a_model_call_is_stopped: {kind: transition, expr: "llm == 'yes'", when: "out == 'preempt_llm' or out == 'replace_llm'", doc: "a stop reaches a model call that is in flight, never an idle agent"}
+  a_peer_never_runs_a_turn_itself: {kind: transition, expr: "out != 'inject' and out != 'run_replace'", when: "peer == 'yes'", doc: "a peer's text is queued or stops a model call; it never runs a turn from the control call"}

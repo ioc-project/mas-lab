@@ -8,14 +8,13 @@ A plugin never touches a machine: it calls an API the host built from what the p
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
 from typing import Any
 
 import pytest
 from mas.library.standard.plugins.engine_tools.subagent_spawner import SubagentSpawner
 from mas.library.standard.plugins.system_tools.timer import TimerPlugin
-from mas.runtime.boundary import apis
+from mas.runtime.contracts import apis
 from mas.testkit.contracts import engine_tool_provider as et
 from mas.testkit.contracts import identity_scheme as ident
 from mas.testkit.contracts import timer as tm
@@ -215,23 +214,10 @@ def test_the_runtime_engine_spec_turns_debug_on() -> None:
     from mas.runtime.kernel.config import KernelConfig
     from mas.runtime.spec.runtime_engine import apply_runtime_engine_to_kernel, normalize_runtime_engine_spec
 
-    old = apis.set_debug(None)
+    old = apis.set_debug(False)
     try:
         apply_runtime_engine_to_kernel(KernelConfig(), normalize_runtime_engine_spec({"engine": {"api_debug": True}}))
         assert apis.debug() is True
-    finally:
-        apis.set_debug(old)
-
-
-def test_the_old_environment_switch_still_works_for_one_release_with_a_warning() -> None:
-    from mas.runtime import hostenv
-
-    old = apis.set_debug(None)
-    try:
-        with hostenv.overlay({"MAS_API_DEBUG": "1"}), pytest.warns(DeprecationWarning, match="engine.api_debug"):
-            assert apis.debug() is True
-        with hostenv.overlay({"MAS_API_DEBUG": "no"}):
-            assert apis.debug() is False
     finally:
         apis.set_debug(old)
 
@@ -260,31 +246,18 @@ def test_a_group_opens_into_its_apis_and_a_single_api_stays_single() -> None:
     assert apis.expand(["timers.arm"]) == {"timers.arm"}
 
 
-def test_a_flag_still_counts_for_one_release_and_says_so_once(caplog: pytest.LogCaptureFixture) -> None:
+def test_an_old_class_flag_declares_nothing() -> None:
     class Old:
         STARTS_CHILDREN = True
 
-    with caplog.at_level(logging.WARNING, logger=apis.__name__):
-        assert apis.declared_uses(Old, "engine_tool_provider") == apis.expand(["children"])
-        apis.declared_uses(Old, "engine_tool_provider")
-    assert [r.getMessage() for r in caplog.records].count(caplog.records[0].getMessage()) == 1
-    assert "USES" in caplog.records[0].getMessage()
-
-
-def test_a_flag_and_a_uses_that_disagree_are_an_error() -> None:
-    class Both:
-        STARTS_CHILDREN = True
-        USES = frozenset({"children.spawn"})
-
-    with pytest.raises(ValueError, match="flags it sets"):
-        apis.declared_uses(Both, "engine_tool_provider")
+    assert apis.declared_uses(Old, "engine_tool_provider") == frozenset()
 
 
 # ---- the real doors ------------------------------------------------------------------------------------------------
 
 
 def test_a_plugin_that_declared_no_children_api_cannot_start_a_child_through_its_context() -> None:
-    from mas.runtime.boundary.engine_tools import gated_engine_tool_context
+    from mas.runtime.contracts.engine_tools import gated_engine_tool_context
 
     class Quiet:
         USES = frozenset()

@@ -11,7 +11,7 @@ import yaml
 from library_ioa.plugins.slim.cm_client import SlimctlChannelManager, assert_cm_endpoint_allowed
 from library_ioa.plugins.slim.cm_config import StaticChannelManager, channel_manager_config
 from mas.library.standard.lib.comm.group_control import reconcile
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 
 GROUPS = {"reviewers": ["critic", "verifier"], "worker": ["worker-1", "worker-2"]}
 

@@ -45,11 +45,11 @@ After install, run the trip-planner sample and inspect the trace.
 ```bash
 mas-ctl run-mas samples:apps/trip-planner/mas.yaml \
   --infra-ref standard:openai \
-  --events-file "$PWD/traces/trip-planner.jsonl" \
+  --run-dir "$PWD/runs/trip-planner" \
   -q "Plan a trip from Celestia to Verdantia"
 
-mas-lab telemetry show traces/trip-planner.jsonl
-mas-lab plot trajectory traces/trip-planner.jsonl \
+mas-lab telemetry show runs/trip-planner/traces/events.jsonl
+mas-lab plot trajectory runs/trip-planner/traces/events.jsonl \
   --format html -o traces/trip-planner-trajectory.html
 ```
 
@@ -60,7 +60,7 @@ From a source checkout you can pass
 From Docker, prefix the same commands with
 `docker compose --profile tools run --rm --no-deps cli`.
 
-`traces/trip-planner.jsonl` is one JSON event per line. The plot is a
+`runs/trip-planner/traces/events.jsonl` is one JSON event per line. The plot is a
 trajectory you can open in a browser.
 
 Check the install without an LLM:

@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from mas.library.standard.plugins.receive_api.inbox import Inbox
-from mas.runtime.boundary.receive_api import Envelope, InboxView
+from mas.runtime.contracts.receive_api import Envelope, InboxView
 
 
 class Priority(Inbox):

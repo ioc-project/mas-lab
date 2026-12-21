@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 from typing import Union
 
-from mas.runtime.trace_io import open_trace
+from mas.library.standard.lib.observability.trace_io import open_trace
 
 # ---------------------------------------------------------------------------
 # Loading helpers

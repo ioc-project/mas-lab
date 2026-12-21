@@ -12,9 +12,9 @@ from pathlib import Path
 import pytest
 import yaml
 from ci_llm import CI_REPLAY_YAML, isolated_mas_env, require_ci_cache, web_search_engine
+from mas.library.standard.lib.observability.trace_io import read_trace_text
 from mas.runtime.schema.hitl import HitlResolveChoice
 from mas.runtime.schema.observability import ObsEventKind
-from mas.runtime.trace_io import read_trace_text
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 T01 = REPO_ROOT / "docs" / "tutorials" / "01-building-an-agent"
@@ -122,7 +122,7 @@ def test_cli_batch_hitl_emits_hitl_gate(tmp_path: Path) -> None:
     if not MAS_CTL.is_file():
         pytest.skip("mas-ctl CLI not in venv")
     require_ci_cache()
-    events_file = tmp_path / "events.jsonl"
+    events_file = tmp_path / "run" / "traces" / "events.jsonl"
     proc = subprocess.run(
         [
             str(MAS_CTL),
@@ -138,9 +138,8 @@ def test_cli_batch_hitl_emits_hitl_gate(tmp_path: Path) -> None:
             "overlays/tools.yaml",
             "--control",
             "controls/governance-hitl-auto-approve.yaml",
-            "--events",
-            "--events-file",
-            str(events_file),
+            "--run-dir",
+            str(events_file.parent.parent),
         ],
         cwd=str(T01),
         env=isolated_mas_env(tmp_path),

@@ -1,0 +1,43 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The lifecycle of a session as an operator sees it: pause, resume, and the stop a control call needs.
+#
+# A session is ``created``, ``active``, ``paused``, ``checkpointing`` or ``terminated``. ``pause`` holds the session
+# from any state. ``resume`` makes a session active again and is refused for a terminated one. Some control calls (a
+# snapshot, a navigation) need a stopped session: ``stopped`` says whether it is, ``stopped_auto`` pauses it first
+# when the caller allowed an automatic stop, and refuses otherwise.
+#
+# Entering and leaving ``checkpointing`` and ``terminated`` is the checkpoint and restore table's: this table leaves
+# their place empty on purpose (no row enters or leaves them) and only reads them.
+schema: machine/v1
+name: session_status
+doc: "The lifecycle of a session as an operator sees it: pause, resume, and the stop a control call needs."
+external:
+  "the operator and the control calls": [pause, resume, stopped, stopped_auto, activate, terminate]
+brought_by: [session_control]
+vars:
+  status: {domain: ["created", "active", "paused", "checkpointing", "terminated"], init: "created"}
+observe: ["status"]
+inputs:
+  pause: {doc: "the session is paused"}
+  resume: {doc: "the session is resumed"}
+  activate: {doc: "the session starts"}
+  terminate: {doc: "the checkpoint table ends the session"}
+  stopped: {doc: "a control call needs a stopped session and may not stop it"}
+  stopped_auto: {doc: "a control call needs a stopped session and may stop it"}
+rules:
+  - {input: "activate", guard: "status == 'created'", set: {status: "'active'"}, out: "'active'"}
+  - {input: "activate", guard: "status != 'created'", out: "'unchanged'"}
+  - {input: "terminate", set: {status: "'terminated'"}, out: "'terminated'"}
+  - {input: "pause", set: {status: "'paused'"}, out: "'paused'"}
+  - {input: "resume", guard: "status == 'terminated'", out: "'refused'", accepted: false}
+  - {input: "resume", guard: "status != 'terminated'", set: {status: "'active'"}, out: "'resumed'"}
+  - {input: "stopped", guard: "status == 'paused'", out: "'stopped'"}
+  - {input: "stopped", guard: "status != 'paused'", out: "'deny'", accepted: false}
+  - {input: "stopped_auto", guard: "status == 'paused'", out: "'stopped'"}
+  - {input: "stopped_auto", guard: "status != 'paused'", set: {status: "'paused'"}, out: "'pause'"}
+properties:
+  a_terminated_session_does_not_resume: {kind: transition, expr: "out == 'refused' and next_status == 'terminated'", when: "input == 'resume' and status == 'terminated'", doc: "a terminated session stays terminated"}
+  a_pause_always_holds: {kind: transition, expr: "next_status == 'paused'", when: "input == 'pause'", doc: "pause leaves the session paused from any state"}
+  no_control_call_runs_unstopped: {kind: transition, expr: "next_status == 'paused'", when: "(input == 'stopped' and out == 'stopped') or input == 'stopped_auto'", doc: "a call that needs a stop either finds the session paused or pauses it"}
+  a_stop_is_denied_not_forced: {kind: transition, expr: "next_status == status", when: "input == 'stopped'", doc: "without the automatic stop the call changes nothing"}

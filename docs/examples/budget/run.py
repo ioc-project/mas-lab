@@ -29,7 +29,7 @@ from pathlib import Path
 from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 from mas.library.standard.lib.comm.receive_host import ReceiveHost
 from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
-from mas.runtime.boundary.agentcomm.carried import CarriedRefusal, Sender
+from mas.runtime.contracts.carried import CarriedRefusal, Sender
 from mas.runtime.machines import spec
 from mas.runtime.machines.carry import Carrier, send_carried
 from mas.testkit.mocks.carried_signing import HmacSigner, HmacVerifier

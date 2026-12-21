@@ -21,7 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from mas.lab.controller.constants import LIBRARIES_DIR, MAS_LAB_ROOT
 from mas.lab.controller.deps import _manifest_store, get_manifest_store
-from mas.lab.controller.jobs import Job, JobStatus, _jobs
+from mas.lab.controller.jobs import Job, JobStatus, _jobs, load_jobs_from_store, reconcile_jobs
 from mas.lab.controller.routes import register_routes
 from mas.lab.controller.settings import ControllerSettings
 from mas.runtime import hostenv
@@ -130,6 +130,9 @@ def create_app(settings: ControllerSettings | None = None) -> FastAPI:
         state_dir: Path = Path(settings.state_dir)
         state_dir.mkdir(parents=True, exist_ok=True)
         init_job_store(db_path=state_dir / "jobs.sqlite")
+        # a restart: the jobs the last process knew come back, and those it left in flight are marked interrupted
+        load_jobs_from_store()
+        reconcile_jobs()
         init_run_store(state_dir / "runs.sqlite")
         init_upload_store(state_dir / "uploads")
         init_workspace_library(project_root or state_dir)

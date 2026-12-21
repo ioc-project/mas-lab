@@ -12,13 +12,12 @@ from mas.ctl.compose.models import ResolvedInfra
 from mas.ctl.manifest.sampling import resolve_sampling_param
 from mas.ctl.session.engine_factory import (
     _cache_read_enabled,
-    _resolve_model_option,
     _stream_enabled,
     _strict_replay,
     build_engine,
     resolve_model_name,
 )
-from mas.runtime.driver.mocks import AutoCtxAssembler
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
 from mas.runtime.secrets import SecretMissing
 
 _CI_REPLAY = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "llm-cache" / "ci-replay.yaml"
@@ -97,8 +96,7 @@ def test_build_engine_cache_read_only_needs_no_api_key(monkeypatch, tmp_path):
     """Exclusive replay answers from the cache only, so it asks for no key."""
     from mas.ctl.infra.resolve import resolve_infra_refs
     from mas.ctl.workspace.config import UserConfig, WorkspaceConfig
-    from mas.library.standard.plugins.llm.cache import CacheLLMProvider
-    from mas.runtime.engine.infra_pipeline import is_cache_middleware
+    from mas.runtime.layers.pipeline import is_cache_middleware
 
     monkeypatch.setattr(WorkspaceConfig, "load", lambda *a, **k: WorkspaceConfig({}))
     monkeypatch.setattr(UserConfig, "load", lambda *a, **k: UserConfig({}))
@@ -119,14 +117,12 @@ def test_build_engine_cache_read_only_needs_no_api_key(monkeypatch, tmp_path):
     assert steps[0]["params"]["raise_on_miss"] is True
     assert steps[0]["params"]["allow_write"] is False
     assert sel.engine._infra_stack is not None
-    assert not isinstance(sel.engine.llm_provider, CacheLLMProvider)
 
 
 def test_build_engine_cache_read_flag_inserts_llm_cache_step(monkeypatch, tmp_path):
     from mas.ctl.infra.resolve import resolve_infra_refs
     from mas.ctl.workspace.config import UserConfig, WorkspaceConfig
-    from mas.library.standard.plugins.llm.cache import CacheLLMProvider
-    from mas.runtime.engine.infra_pipeline import is_cache_middleware
+    from mas.runtime.layers.pipeline import is_cache_middleware
 
     monkeypatch.setattr(WorkspaceConfig, "load", lambda *a, **k: WorkspaceConfig({}))
     monkeypatch.setattr(UserConfig, "load", lambda *a, **k: UserConfig({}))
@@ -146,8 +142,6 @@ def test_build_engine_cache_read_flag_inserts_llm_cache_step(monkeypatch, tmp_pa
     assert steps[0]["params"]["allow_read"] is True
     assert steps[0]["params"]["allow_write"] is False
     assert sel.engine._infra_stack is not None
-    assert any(is_cache_middleware(s) for s in sel.engine._infra_stack.pipeline_steps)
-    assert not isinstance(sel.engine.llm_provider, CacheLLMProvider)
 
 
 def test_build_engine_uses_the_agent_llm_stack(monkeypatch, tmp_path):
@@ -192,8 +186,8 @@ def test_build_engine_uses_the_agent_llm_stack(monkeypatch, tmp_path):
         cache_read_only=True,
         agent_id="other",
     )
-    desk_steps = list(getattr(desk.engine._infra_stack, "pipeline_steps", []) or [])
-    other_steps = list(getattr(other.engine._infra_stack, "pipeline_steps", []) or [])
+    desk_steps = list((desk.engine.llm_proxy or {}).get("pipeline") or [])
+    other_steps = list((other.engine.llm_proxy or {}).get("pipeline") or [])
     assert any((step.get("params") or {}).get("cache_path") == str(desk_cache) for step in desk_steps)
     assert any((step.get("params") or {}).get("cache_path") == str(other_cache) for step in other_steps)
 
@@ -236,9 +230,8 @@ def test_build_engine_rejects_a_string_api_key(tmp_path):
 def test_build_engine_replay_does_not_require_api_key(monkeypatch, tmp_path):
     from mas.ctl.infra.resolve import resolve_infra_refs
     from mas.ctl.workspace.config import UserConfig, WorkspaceConfig
+    from mas.library.standard.plugins.engine.live import LiveLlmEngine
     from mas.library.standard.plugins.llm.openai import OpenAILLMProvider
-    from mas.runtime.engine.leaf import leaf_engine
-    from mas.runtime.engine.llm_live import LiveLlmEngine
 
     monkeypatch.setattr(WorkspaceConfig, "load", lambda *a, **k: WorkspaceConfig({}))
     monkeypatch.setattr(UserConfig, "load", lambda *a, **k: UserConfig({}))
@@ -255,7 +248,7 @@ def test_build_engine_replay_does_not_require_api_key(monkeypatch, tmp_path):
     )
     assert sel.mode == "replay"
     assert isinstance(sel.engine, LiveLlmEngine)
-    leaf = leaf_engine(sel.engine)
+    leaf = sel.engine
     assert leaf is sel.engine
     provider = leaf.llm_provider
     inner = getattr(provider, "inner", provider)
@@ -312,7 +305,7 @@ def test_resolve_model_name_any_uses_workspace_then_fails(monkeypatch):
 
 def test_build_engine_scripted_response_does_not_require_model(monkeypatch, tmp_path):
     from mas.ctl.workspace.config import UserConfig, WorkspaceConfig
-    from mas.runtime.engine.simulated import SimulatedEngine
+    from mas.runtime.driver.simulated import SimulatedEngine
 
     monkeypatch.setattr(WorkspaceConfig, "load", lambda *a, **k: WorkspaceConfig({}))
     monkeypatch.setattr(UserConfig, "load", lambda *a, **k: UserConfig({}))
@@ -524,15 +517,9 @@ def test_resolve_sampling_param_falls_back_to_deprecated_spec_llm(caplog):
     assert "spec.llm is deprecated" in caplog.text
 
 
-def test_resolve_model_option_from_spec_models():
-    manifest = {"spec": {"models": [{"model": "gpt-4", "reasoning_effort": "low"}]}}
-    assert _resolve_model_option(manifest, "reasoning_effort") == "low"
-
-
 def test_build_engine_loads_nested_reasoning_from_spec_models(monkeypatch, tmp_path):
     from mas.ctl.infra.resolve import resolve_infra_refs
     from mas.ctl.workspace.config import UserConfig, WorkspaceConfig
-    from mas.runtime.engine.leaf import leaf_engine
 
     monkeypatch.setattr(WorkspaceConfig, "load", lambda *a, **k: WorkspaceConfig({}))
     monkeypatch.setattr(UserConfig, "load", lambda *a, **k: UserConfig({}))
@@ -550,7 +537,7 @@ def test_build_engine_loads_nested_reasoning_from_spec_models(monkeypatch, tmp_p
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     infra = resolve_infra_refs(["standard:openai"], anchor=tmp_path)
     sel = build_engine(ctx, manifest, infra, anchor=tmp_path)
-    leaf = leaf_engine(sel.engine)
+    leaf = sel.engine
     assert leaf.reasoning.effort == "low"
     assert leaf.reasoning.budget_tokens == 64
     assert leaf.reasoning.exclude is True
@@ -560,7 +547,6 @@ def test_build_engine_loads_nested_reasoning_from_spec_models(monkeypatch, tmp_p
 def test_build_engine_output_limits_from_infra_generation(monkeypatch, tmp_path):
     from mas.ctl.infra.resolve import resolve_infra_refs
     from mas.ctl.workspace.config import UserConfig, WorkspaceConfig
-    from mas.runtime.engine.leaf import leaf_engine
 
     monkeypatch.setattr(WorkspaceConfig, "load", lambda *a, **k: WorkspaceConfig({}))
     monkeypatch.setattr(UserConfig, "load", lambda *a, **k: UserConfig({}))
@@ -578,16 +564,16 @@ def test_build_engine_output_limits_from_infra_generation(monkeypatch, tmp_path)
     ctx = AutoCtxAssembler()
     manifest = {"spec": {"models": [{"model": "onprem/qwen3"}]}}
 
-    leaf = leaf_engine(build_engine(ctx, manifest, infra, anchor=tmp_path).engine)
+    leaf = build_engine(ctx, manifest, infra, anchor=tmp_path).engine
     assert leaf.output_limits.max_tokens == 4096
     assert leaf.output_limits.truncation.action == "escalate"
 
     capped = {"spec": {"models": [{"model": "onprem/qwen3", "max_tokens": 20000}]}}
-    leaf = leaf_engine(build_engine(ctx, capped, infra, anchor=tmp_path).engine)
+    leaf = build_engine(ctx, capped, infra, anchor=tmp_path).engine
     assert leaf.output_limits.max_tokens == 8000
 
     bare = resolve_infra_refs(["standard:openai"], anchor=tmp_path)
-    leaf = leaf_engine(build_engine(ctx, manifest, bare, anchor=tmp_path).engine)
+    leaf = build_engine(ctx, manifest, bare, anchor=tmp_path).engine
     assert leaf.output_limits.budget is None
 
 
@@ -600,7 +586,7 @@ def test_cache_and_stream_from_runtime_engine():
 def test_build_engine_installs_infra_pipeline(monkeypatch, tmp_path):
     from mas.ctl.infra.resolve import resolve_infra_refs
     from mas.ctl.workspace.config import UserConfig, WorkspaceConfig
-    from mas.runtime.engine.llm_live import LiveLlmEngine
+    from mas.library.standard.plugins.engine.live import LiveLlmEngine
 
     monkeypatch.setattr(WorkspaceConfig, "load", lambda *a, **k: WorkspaceConfig({}))
     monkeypatch.setattr(UserConfig, "load", lambda *a, **k: UserConfig({}))
@@ -622,7 +608,7 @@ def test_build_engine_installs_infra_pipeline(monkeypatch, tmp_path):
 async def test_build_engine_installs_tool_destinations(monkeypatch, tmp_path):
     from mas.ctl.infra.resolve import resolve_infra_refs
     from mas.ctl.workspace.config import UserConfig, WorkspaceConfig
-    from mas.runtime.engine.llm_live import LiveLlmEngine
+    from mas.library.standard.plugins.engine.live import LiveLlmEngine
     from mas.runtime.schema.egress import InvokeEngineIo
 
     monkeypatch.setattr(WorkspaceConfig, "load", lambda *a, **k: WorkspaceConfig({}))
@@ -664,7 +650,7 @@ async def test_build_engine_installs_tool_destinations(monkeypatch, tmp_path):
 async def test_build_engine_installs_tool_pipeline(monkeypatch, tmp_path):
     from mas.ctl.infra.resolve import resolve_infra_refs
     from mas.ctl.workspace.config import UserConfig, WorkspaceConfig
-    from mas.runtime.engine.llm_live import LiveLlmEngine
+    from mas.library.standard.plugins.engine.live import LiveLlmEngine
     from mas.runtime.schema.egress import InvokeEngineIo
 
     monkeypatch.setattr(WorkspaceConfig, "load", lambda *a, **k: WorkspaceConfig({}))
@@ -846,3 +832,28 @@ def test_build_engine_refuses_a_default_endpoint_leaf_without_its_secret(monkeyp
     with bound_secrets({"openai": "k"}), pytest.raises(SecretMissing, match="upstream/token") as caught:
         build_engine(AutoCtxAssembler(), {"spec": {"models": [{"model": "gpt-4o"}]}}, infra, anchor=tmp_path)
     assert caught.value.ref.name == "upstream"
+
+
+def test_the_engines_come_from_the_registry_not_from_a_class_named_in_the_factory() -> None:
+    import ast
+    import inspect
+
+    from mas.ctl.session import engine_factory
+    from mas.library.standard.plugins.engine.live import LiveLlmEngine
+    from mas.runtime.contracts.engine import NoEngine, new_engine
+    from mas.runtime.driver.simulated import SimulatedEngine
+
+    assert isinstance(new_engine("simulated"), SimulatedEngine)
+    from mas.runtime.registry import get_registry
+
+    assert get_registry().default_for("engine") == "live"
+    assert get_registry().resolve_by_type("engine", "live").load_class() is LiveLlmEngine
+    with pytest.raises(NoEngine):
+        new_engine("no-such-engine")
+    imported = {
+        alias.name
+        for node in ast.walk(ast.parse(inspect.getsource(engine_factory)))
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+    }
+    assert not imported & {"LiveLlmEngine", "SimulatedEngine"}

@@ -5,29 +5,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from typing import Any, ClassVar
+from typing import ClassVar
 
 from mas.library.standard.lib.comm.capabilities import capability_set
 from mas.library.standard.lib.comm.delegation_api import LINK_USES
 from mas.library.standard.lib.comm.headers import bound_headers, merge_headers
 from mas.library.standard.lib.comm.send_context import align_send
-from mas.library.standard.plugins.agentcomm.layer import BoundLayer
 from mas.runtime.aio import settle
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext
-
-
-class MockUnicastLink(BoundLayer):
-    """Decorator/test layer that advertises unicast and not group."""
-
-    CAPABILITIES: ClassVar[dict[str, bool]] = capability_set(unicast=True)
-    USES: ClassVar[frozenset[str]] = LINK_USES
-
-    def __init__(self, agent_id: str = "", **params: Any) -> None:
-        super().__init__(**params)
-        self._label = agent_id
-
-    def capabilities(self) -> dict[str, bool]:
-        return dict(self.CAPABILITIES)
+from mas.runtime.contracts.agent_comm import AgentCommError, SendContext
 
 
 class MockLink:

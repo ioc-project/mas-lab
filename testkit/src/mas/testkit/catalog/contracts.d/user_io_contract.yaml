@@ -7,7 +7,7 @@ spec:
       machine: function
       slots: []
       checks: user_io_contract
-      kit: {module: user_io_contract, subject: UserIoContractSubject, kernel: [boundary/hitl, contracts/user_communication_contract.py]}
+      kit: {module: user_io_contract, subject: UserIoContractSubject, kernel: [contracts/hitl_responder.py, contracts/user_communication_contract.py]}
       properties:
         - {id: non_blocking, class: liveness, tier: invariant, severity: medium, composes: true, invariants: [UI-01], statement: An update returns at once and never raises; a tool call does not wait for the user.}
         - {id: inputs_kept, class: mealy, tier: invariant, severity: low, composes: true, invariants: [UI-02], statement: It changes neither the involved agents nor the metadata it is given.}

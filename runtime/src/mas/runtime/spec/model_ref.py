@@ -15,7 +15,6 @@ from typing import Any
 ANY_MODEL = "any"
 SLOT_MAIN = "main"
 SLOT_SUMMARIZER = "summarizer"
-SLOT_JUDGE = "judge"
 
 
 def is_any(value: Any) -> bool:
@@ -34,7 +33,8 @@ def concrete_model(value: Any) -> str | None:
     return token
 
 
-def _spec(manifest_or_spec: dict[str, Any] | None) -> dict[str, Any]:
+def spec_of(manifest_or_spec: dict[str, Any] | None) -> dict[str, Any]:
+    """The ``spec`` of a manifest, or the document itself when it already is a bare spec."""
     raw = manifest_or_spec or {}
     if "spec" in raw or str(raw.get("kind", "")).lower() == "agent":
         spec = raw.get("spec")
@@ -43,7 +43,7 @@ def _spec(manifest_or_spec: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def _typed_models(manifest_or_spec: dict[str, Any] | None) -> list[dict[str, Any]]:
-    models = _spec(manifest_or_spec).get("models") or []
+    models = spec_of(manifest_or_spec).get("models") or []
     if not isinstance(models, list):
         return []
     return [m for m in models if isinstance(m, dict)]

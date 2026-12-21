@@ -12,7 +12,6 @@ executable (comments, blanks) are ignored when the file is in the report.
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import subprocess
 import sys
@@ -21,6 +20,9 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ci_paths import default_base  # noqa: E402,F401
 
 # Paths that correspond to pyproject.toml [tool.coverage.run] source.
 COVERED_PREFIXES = (
@@ -69,23 +71,6 @@ def is_omitted_path(git_path: str, omit: tuple[str, ...]) -> bool:
     posix = git_path.replace("\\", "/")
     # coverage matches an omit glob against the absolute path; the repo path is its tail
     return any(_coverage_glob(pattern).fullmatch("/" + posix) for pattern in omit)
-
-
-def default_base() -> str:
-    env_base = os.environ.get("GITHUB_BASE_SHA") or os.environ.get("DIFF_BASE")
-    if env_base and not set(env_base) <= {"0"}:
-        return env_base
-    for ref in ("origin/main", "main"):
-        result = subprocess.run(
-            ["git", "rev-parse", "--verify", ref],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode == 0:
-            return ref
-    return "HEAD~1"
 
 
 def parse_cobertura(xml_text: str) -> dict[str, dict[int, int]]:

@@ -4,14 +4,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 import pytest
 from mas.library.standard.lib.comm import turn_end
 from mas.library.standard.lib.comm.activation import ACTIVE, EVENTS, IDLE, WAITING, Activation, Refused
-from mas.runtime.boundary.turn_end import PASSED, bound_turn_passed
+from mas.runtime.contracts.turn_end import PASSED, bound_turn_passed
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.orchestrator import RuntimeKernel
 from mas.runtime.kernel.state import DpState, RunEvent
-from mas.runtime.schema.egress import EmitClientResponse, NoOp
+from mas.runtime.machines.design_pattern.decision import CallTool, Decision, Turn
+from mas.runtime.machines.design_pattern.protocol import DesignPatternPlugin
+from mas.runtime.schema.egress import EmitClientResponse
 
 
 def test_a_slot_moves_idle_active_waiting_active_idle() -> None:
@@ -50,11 +55,13 @@ def test_an_answer_with_no_open_call_is_refused() -> None:
         Activation().on("answer")
 
 
-class _Loop:
+class _Loop(DesignPatternPlugin):
     """A design pattern of its own: it would call a tool again whatever the turn did."""
 
-    def evaluate_next(self, q: object, run: object, *, config: object) -> list[object]:
-        return [NoOp()]
+    plugin_id = "loop@test"
+
+    def decide(self, turn: Turn) -> tuple[Mapping[str, Any], Decision]:
+        return turn.data, CallTool(name="again")
 
 
 @pytest.mark.parametrize("next_step", ["LLM_CALL", "TOOL_CALL", "PARALLEL_TOOL_CALLS"])
@@ -88,8 +95,8 @@ def test_a_turn_event_names_its_request_its_slot_and_its_hop() -> None:
     """Kills: a turn event with only the turn id, so telemetry could not join request, context and hop."""
     from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
     from mas.library.standard.lib.comm.receive_host import ReceiveHost
-    from mas.runtime.boundary.agentcomm.protocol import bound_context
-    from mas.runtime.boundary.turn_end import build_turn_end
+    from mas.runtime.contracts.agent_comm import bound_context
+    from mas.runtime.contracts.turn_end import build_turn_end
 
     host = ReceiveHost(SessionTurnMailbox(), open_sessions={"s1"})
     host.bind("a", "s1", lambda text: "done")
@@ -104,7 +111,7 @@ def test_a_turn_event_names_its_request_its_slot_and_its_hop() -> None:
 def _host_with(agent: str, **params: object) -> object:
     from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
     from mas.library.standard.lib.comm.receive_host import ReceiveHost
-    from mas.runtime.boundary.turn_end import build_turn_end
+    from mas.runtime.contracts.turn_end import build_turn_end
 
     host = ReceiveHost(SessionTurnMailbox(), open_sessions={"s1"})
     host.set_turn_end(agent, build_turn_end({"params": params}))
@@ -113,7 +120,7 @@ def _host_with(agent: str, **params: object) -> object:
 
 def test_a_turn_may_not_leave_more_delegations_open_than_max_delegations() -> None:
     """Kills: no way to bound the fan-out of a turn."""
-    from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+    from mas.runtime.contracts.agent_comm import AgentCommError
 
     host = _host_with("a", max_delegations=1)
     with host.waiting_on_call("a", "s1", delegation=True):
@@ -125,7 +132,7 @@ def test_a_turn_may_not_leave_more_delegations_open_than_max_delegations() -> No
 
 
 def test_max_delegations_zero_makes_an_agent_delegate_nothing_and_unset_bounds_nothing() -> None:
-    from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+    from mas.runtime.contracts.agent_comm import AgentCommError
 
     with pytest.raises(AgentCommError), _host_with("a", max_delegations=0).waiting_on_call("a", "s1", delegation=True):
         pass
@@ -135,7 +142,7 @@ def test_max_delegations_zero_makes_an_agent_delegate_nothing_and_unset_bounds_n
 
 
 def test_a_delegation_chain_deeper_than_max_depth_is_refused() -> None:
-    from mas.runtime.boundary.agentcomm.protocol import AgentCommError, bound_depth
+    from mas.runtime.contracts.agent_comm import AgentCommError, bound_depth
 
     host = _host_with("a", max_depth=2)
     with bound_depth(1), host.waiting_on_call("a", "s1", delegation=True):
@@ -164,7 +171,7 @@ def test_a_delegated_turn_runs_one_delegation_deeper_than_its_caller() -> None:
     from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
     from mas.library.standard.lib.comm.message import message_envelope
     from mas.library.standard.lib.comm.receive_host import ReceiveHost
-    from mas.runtime.boundary.agentcomm.protocol import bound_depth, current_depth
+    from mas.runtime.contracts.agent_comm import bound_depth, current_depth
 
     seen: list[int] = []
     host = ReceiveHost(SessionTurnMailbox(), open_sessions={"s1"})
@@ -184,7 +191,7 @@ def test_a_request_from_a_protocol_layer_enters_the_inbox_like_any_message() -> 
     from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
     from mas.library.standard.lib.comm.receive_host import ReceiveHost
     from mas.library.standard.lib.stack.agent_comm import inbound_envelope, turn_handler
-    from mas.runtime.boundary.agentcomm.protocol import current_hop
+    from mas.runtime.contracts.agent_comm import current_hop
 
     seen: list[tuple[str, str]] = []
     host = ReceiveHost(SessionTurnMailbox(), open_sessions={"s1"})
@@ -203,7 +210,7 @@ def test_observability_records_of_a_turn_carry_the_request_trace() -> None:
     from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
     from mas.library.standard.lib.comm.message import message_envelope
     from mas.library.standard.lib.comm.receive_host import ReceiveHost
-    from mas.runtime.boundary.obs.transition import TransitionEvent
+    from mas.runtime.contracts.observability import TransitionEvent
 
     seen: list[dict] = []
     host = ReceiveHost(SessionTurnMailbox(), open_sessions={"s1"})

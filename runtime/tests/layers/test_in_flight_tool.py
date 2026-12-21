@@ -7,9 +7,9 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from mas.library.standard.plugins.engine.live import LiveLlmEngine
 from mas.library.standard.plugins.layers.circuit_breaker import CircuitBreakerLayer
-from mas.runtime.engine.llm_live import LiveLlmEngine
-from mas.runtime.engine.tool_dispatch import IN_FLIGHT_TOOL, InFlightTool
+from mas.runtime.layers.call import CALL, Call, announce, tool_call, tool_call_of
 from mas.runtime.reliability.classes import CircuitOpenError, ClassifiedFailure, FailureClass
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn
@@ -29,16 +29,16 @@ async def test_a_child_engine_runs_its_own_tool_not_the_one_its_parent_is_runnin
         ran.append((tool, kwargs["arguments"]))
         return "ok"
 
-    monkeypatch.setattr("mas.runtime.engine.tool_dispatch.aexecute_engine_tool", fake_execute)
+    monkeypatch.setattr("mas.runtime.driver.executors.tool.aexecute_engine_tool", fake_execute)
     child = LiveLlmEngine(manifest=None, use_cache=False, llm_provider=_Provider())
     child._pending_tools_by_cid[9] = ("child_tool", {"x": 1})
     # the parent engine is mid-tool (delegating to this child) in the same context
-    parent = IN_FLIGHT_TOOL.set(InFlightTool(owner=id(object()), name="parent_tool", arguments={"p": 1}))
+    parent = announce(tool_call_of("parent_tool", {"p": 1}, owner=id(object()), cid=0))
     try:
         await child.ainvoke(InvokeEngineIo(correlation_id=9, op="TOOL_CALL"))
-        assert IN_FLIGHT_TOOL.get() is not None and IN_FLIGHT_TOOL.get().name == "parent_tool"  # restored after
+        assert tool_call() is not None and tool_call().name == "parent_tool"  # restored after
     finally:
-        IN_FLIGHT_TOOL.reset(parent)
+        CALL.reset(parent)
     assert ran == [("child_tool", {"x": 1})]
     assert child._pending_tools_by_cid == {}
 
@@ -47,17 +47,17 @@ async def test_the_tool_in_flight_carries_the_kernels_correlation_id_of_its_call
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A layer below the engine names the call by the id its governance decision carries."""
-    seen: list[InFlightTool | None] = []
+    seen: list[Call | None] = []
 
     async def fake_execute(tool: str, **kwargs: Any) -> str:
-        seen.append(IN_FLIGHT_TOOL.get())
+        seen.append(tool_call())
         return "ok"
 
-    monkeypatch.setattr("mas.runtime.engine.tool_dispatch.aexecute_engine_tool", fake_execute)
+    monkeypatch.setattr("mas.runtime.driver.executors.tool.aexecute_engine_tool", fake_execute)
     engine = LiveLlmEngine(manifest=None, use_cache=False, llm_provider=_Provider())
     engine._pending_tools_by_cid[17] = ("lookup", {})
     await engine.ainvoke(InvokeEngineIo(correlation_id=17, op="TOOL_CALL"))
-    assert [(t.name, t.call) for t in seen if t is not None] == [("lookup", 17)]
+    assert [(t.name, t.meta["call"]) for t in seen if t is not None] == [("lookup", 17)]
 
 
 class _FailingTool:
@@ -78,11 +78,11 @@ async def test_each_tool_has_its_own_breaker_target() -> None:
     layer = CircuitBreakerLayer.wrap(body, {"failure_threshold": 1}, call_kinds=("tool",))
 
     async def call(name: str) -> None:
-        token = IN_FLIGHT_TOOL.set(InFlightTool(owner=1, name=name, arguments={}))
+        token = announce(tool_call_of(name, {}, owner=1, cid=0))
         try:
             await layer.ainvoke(_tool_call())
         finally:
-            IN_FLIGHT_TOOL.reset(token)
+            CALL.reset(token)
 
     with pytest.raises(ClassifiedFailure):
         await call("search")

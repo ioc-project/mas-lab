@@ -12,7 +12,7 @@ from pathlib import Path
 
 from mas.library.standard.lib.observability.native.transform import TransformContext
 from mas.library.telemetry.plugins.otel_plugin import create_otel_plugin
-from mas.runtime.boundary.obs.transition import TransitionEvent
+from mas.runtime.contracts.observability import TransitionEvent
 
 AGENTS = ("planner", "worker", "critic")
 

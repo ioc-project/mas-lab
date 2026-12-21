@@ -4,9 +4,9 @@
 
 from __future__ import annotations
 
+from mas.library.standard.lib.llm.textual_tool_calls import TOOL_CALL_RECOVERY, recover_tool_calls_from_content
 from mas.runtime.contracts.content_types import content_fingerprint
-from mas.runtime.engine.exchange_preview import format_llm_messages
-from mas.runtime.engine.textual_tool_calls import TOOL_CALL_RECOVERY, recover_tool_calls_from_content
+from mas.runtime.driver.obs_tap import format_llm_messages
 
 _IMAGE = {
     "type": "image",

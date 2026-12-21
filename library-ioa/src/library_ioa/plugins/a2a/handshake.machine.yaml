@@ -1,0 +1,47 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The A2A same-task handshake of one send: answer an auth-required task once, on the task it came from.
+#
+# A send's answer either needs nothing (it is passed on as it is, also when nobody can answer) or is an auth-required
+# task and a session hook is there: the channel opens, the hook may send one reply on the task, and the peer's answer
+# to that reply is the result. A second reply, a hook that sends none, and a peer that asks for authentication again are
+# refused. The messages, the task ids and the hook are not in the table.
+schema: machine/v1
+name: a2a_handshake
+doc: "The same-task A2A handshake of one send: one reply on an auth-required task."
+external:
+  "the A2A client": [pass_through, challenge, reply_final, reply_challenged]
+  "the session hook": [request, hook_silent]
+effects:
+  send: {effect: a2a.send_reply, answers: []}
+vars:
+  phase: {domain: ["idle", "open", "done"], init: "idle"}
+  replies: {domain: "nat", init: 0}
+observe: ["phase", "replies"]
+inputs:
+  pass_through: {doc: "the answer is not an auth-required task, or no hook can answer it"}
+  challenge: {doc: "the answer is an auth-required task and a hook is given"}
+  request: {doc: "the hook sends its reply on the task"}
+  hook_silent: {doc: "the hook returned without sending a reply"}
+  reply_final: {doc: "the peer answered the reply with a result"}
+  reply_challenged: {doc: "the peer answered the reply with auth-required again"}
+rules:
+  - {input: "pass_through", guard: "phase == 'idle'", set: {phase: "'done'"}, out: "'pass'"}
+  - {input: "pass_through", guard: "phase != 'idle'", out: "'stray'", accepted: false}
+  - {input: "challenge", guard: "phase == 'idle'", set: {phase: "'open'"}, out: "'open_channel'"}
+  - {input: "challenge", guard: "phase != 'idle'", out: "'stray'", accepted: false}
+  - {input: "request", guard: "phase == 'open' and replies == 0", set: {replies: "replies + 1"}, out: "'send'", do: [send]}
+  - {input: "request", guard: "phase == 'open' and replies > 0", out: "'refuse_second'", accepted: false}
+  - {input: "request", guard: "phase != 'open'", out: "'stray'", accepted: false}
+  - {input: "hook_silent", guard: "phase == 'open' and replies == 0", out: "'refuse_no_reply'", accepted: false}
+  - {input: "hook_silent", guard: "phase == 'open' and replies > 0", out: "'wait'"}
+  - {input: "hook_silent", guard: "phase != 'open'", out: "'stray'", accepted: false}
+  - {input: "reply_final", guard: "phase == 'open' and replies > 0", set: {phase: "'done'"}, out: "'result'"}
+  - {input: "reply_final", guard: "phase != 'open' or replies == 0", out: "'stray'", accepted: false}
+  - {input: "reply_challenged", guard: "phase == 'open' and replies > 0", out: "'refuse_still_required'", accepted: false}
+  - {input: "reply_challenged", guard: "phase != 'open' or replies == 0", out: "'stray'", accepted: false}
+properties:
+  one_reply_per_send: {kind: invariant, expr: "replies <= 1"}
+  a_second_reply_is_refused: {kind: transition, expr: "out == 'refuse_second'", when: "input == 'request' and replies == 1"}
+  a_result_needs_a_reply: {kind: transition, expr: "replies == 1", when: "out == 'result'", doc: "the peer's answer is a result only to a reply this send made"}
+  can_be_done: {kind: reaches, expr: "phase == 'done'"}

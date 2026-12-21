@@ -19,7 +19,7 @@ from library_ioa.plugins.slim.agent_comm import SlimAgentComm
 from library_ioa.plugins.slim.call import SlimCallTransport, local_name, peer_of
 from library_ioa.plugins.slim.service import SlimService
 from library_ioa.plugins.slim.substrate import FrameTooLarge, SlimPeer
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 from mas.runtime.layers.compose import declared_protocol_layers
 from mcp.server.mcpserver import MCPServer
 

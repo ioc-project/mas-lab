@@ -23,8 +23,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-import pytest
-from mas.testkit.contracts.base import Applies, make_registry, probe_undeclared, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry, probe_undeclared
 
 INVARIANTS, invariant = make_registry()
 
@@ -46,7 +45,7 @@ class SendApiSubject:
 
 
 def _views() -> list[Any]:
-    from mas.runtime.boundary.send_api import AddressView
+    from mas.runtime.contracts.send_api import AddressView
 
     return [
         AddressView(),
@@ -171,7 +170,7 @@ def _argument_sets(tool: dict, address: str) -> list[dict]:
 
 @invariant("SN-04", "Whatever a model writes as arguments, resolving gives a call or a refusal text: it never raises.")
 def _resolve_total(s: SendApiSubject) -> None:
-    from mas.runtime.boundary.send_api import Call
+    from mas.runtime.contracts.send_api import Call
 
     for plugin, view, _manifest, tools in _grid(s):
         address = (view.addresses or ("a",))[0]
@@ -192,7 +191,7 @@ def _resolve_total(s: SendApiSubject) -> None:
     "SN-05", "An address of the view that the API was not given (by its peers or groups) is refused, not called."
 )
 def _target_selected(s: SendApiSubject) -> None:
-    from mas.runtime.boundary.send_api import ONLY, SENDER, Call
+    from mas.runtime.contracts.send_api import ONLY, SENDER, Call
 
     view = _views()[2]
     in_view = [*view.peers, *view.groups]
@@ -224,8 +223,8 @@ def _target_selected(s: SendApiSubject) -> None:
     "The model gets only the choices a tool declares: an undeclared intent, target or end flag changes nothing.",
 )
 def _no_invented_choice(s: SendApiSubject) -> None:
-    from mas.runtime.boundary.delegation.policy import SEND_INTENTS
-    from mas.runtime.boundary.send_api import Call
+    from mas.runtime.contracts.delegation import SEND_INTENTS
+    from mas.runtime.contracts.send_api import Call
 
     for plugin, view, _manifest, tools in _grid(s):
         address = (view.addresses or ("a",))[0]
@@ -303,7 +302,7 @@ def _answer(s: SendApiSubject) -> None:
     "SN-09", "A parameter it does not read, or one of the wrong kind, is refused with SendApiError, not ignored."
 )
 def _params(s: SendApiSubject) -> None:
-    from mas.runtime.boundary.send_api import SendApiError
+    from mas.runtime.contracts.send_api import SendApiError
 
     for params in ({"__nope__": 1}, {"peers": "alpha"}, {"peers": 5}, {"groups": 7}, {"groups": "everything"}):
         try:
@@ -345,8 +344,8 @@ def _delegation_ceiling(s: SendApiSubject) -> None:
     from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
     from mas.library.standard.lib.comm.receive_host import ReceiveHost, sender_waits
     from mas.library.standard.plugins.turn_end.default import DefaultCall
-    from mas.runtime.boundary.agentcomm.protocol import AgentCommError, bound_depth
-    from mas.runtime.boundary.send_api import Call
+    from mas.runtime.contracts.agent_comm import AgentCommError, bound_depth
+    from mas.runtime.contracts.send_api import Call
 
     counted = {"", "task", "ask"}  # the intents of a send whose caller waits for the answer: a delegation
     view = _views()[2]
@@ -437,7 +436,7 @@ def _group_needs_declaring(host: Any) -> None:
     ``delegation.group``: without it the host refuses the send, and no member is reached."""
     import asyncio
 
-    from mas.runtime.boundary.apis import build_api
+    from mas.runtime.contracts.apis import build_api
 
     for uses, reached in (
         (frozenset({"delegation.send"}), False),
@@ -465,9 +464,9 @@ def _undeclared_delegation_refused(s: SendApiSubject) -> None:
 
     from mas.library.standard.lib.comm.delegation_api import WAITING_INTENTS
     from mas.library.standard.plugins.system_tools.send import SendTool
-    from mas.runtime.boundary import apis
-    from mas.runtime.boundary.apis import declared_uses
-    from mas.runtime.boundary.send_api import Call
+    from mas.runtime.contracts import apis
+    from mas.runtime.contracts.apis import declared_uses
+    from mas.runtime.contracts.send_api import Call
 
     cls = type(s.make())
     wire = _Wire()
@@ -528,17 +527,19 @@ def _undeclared_delegation_refused(s: SendApiSubject) -> None:
 
 def declared(subject: SendApiSubject) -> set[str]:
     """The optional features the plugin class declares: ``delegates`` (it declares ``delegation.send_wait``)."""
-    from mas.runtime.boundary.apis import declared_uses
+    from mas.runtime.contracts.apis import declared_uses
 
     return {"delegates"} if "delegation.send_wait" in declared_uses(type(subject.make()), "send_api") else set()
 
 
-def run_invariants(subject: SendApiSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("send_api", declared(subject)))
+KIT = Kit(INVARIANTS, "send_api", declared)
+run_invariants = KIT.run
 
 
-class SendApiConformance:
+class SendApiConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -549,14 +550,3 @@ class SendApiConformance:
 
     def _subject(self) -> SendApiSubject:
         return SendApiSubject(self.make_plugin, self.plugin_name or self.plugin_class.__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        subject = self._subject()
-        if why := Applies("send_api", declared(subject)).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(subject)
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

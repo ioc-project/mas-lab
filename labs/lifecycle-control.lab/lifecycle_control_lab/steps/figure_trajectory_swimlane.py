@@ -19,7 +19,7 @@ def render(output_path: Path, trace_baseline_path: Path, trace_guardrail_path: P
     import json
     import pathlib
 
-    from mas.runtime.trace_io import open_trace
+    from mas.library.standard.lib.observability.trace_io import open_trace
 
     # ---------------------------------------------------------------------------
     # Trace paths

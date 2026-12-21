@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from mas.runtime import hostenv
-from mas.runtime.envkeys import CHILD_KEYS, LAB_KEYS, PROCESS_KEEP, declared_lab_keys
+from mas.runtime.envkeys import CHILD_KEYS, LAB_KEYS, PROCESS_KEEP, declared_lab_keys, declared_process_keep
 
 
 class HostNotInstalled(RuntimeError):
@@ -30,7 +30,7 @@ def child_env(extra: Mapping[str, str] | None = None, *, lab: bool = False) -> d
             "mas.runtime.entrypoint.install_host_environment() first."
         )
     host = hostenv.snapshot()
-    keys = CHILD_KEYS | LAB_KEYS | PROCESS_KEEP | declared_lab_keys() if lab else CHILD_KEYS
+    keys = CHILD_KEYS | LAB_KEYS | PROCESS_KEEP | declared_lab_keys() | declared_process_keep() if lab else CHILD_KEYS
     out = {key: host[key] for key in sorted(keys) if key in host}
     out.update({str(key): str(value) for key, value in (extra or {}).items()})
     return out

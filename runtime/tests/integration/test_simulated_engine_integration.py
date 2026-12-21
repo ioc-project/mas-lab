@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 """Simulated engine integration."""
 
-from mas.runtime.engine.simulated import SimMode, SimulatedEngine, simulated_next_step
+from mas.runtime.driver.simulated import SimMode, SimulatedEngine, simulated_next_step
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn
 

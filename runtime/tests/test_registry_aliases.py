@@ -7,8 +7,7 @@ from __future__ import annotations
 import pytest
 from mas.runtime.registry import PluginEntry, PluginRegistry, VariantInfo
 from mas.runtime.registry.aliases import (
-    _load_alias_manifest,
-    _load_alias_mapping,
+    _ALIASES,
     load_aliases,
     load_config_aliases,
     load_default_aliases,
@@ -133,9 +132,12 @@ def test_registry_create_uses_defaults_and_manifest_bindings() -> None:
 
 
 def test_alias_helpers_cover_nested_and_invalid_sources(tmp_path) -> None:
-    assert _load_alias_mapping(None) == {}
-    assert _load_alias_manifest({"aliases": {"x": "mas.dp.react"}}) == {"x": "mas.dp.react"}
-    assert _load_alias_manifest({"spec": {"aliases": {"y": "mas.dp.cot"}}}) == {"y": "mas.dp.cot"}
+    from mas.runtime.registry.manifests import clean_mapping, mapping_of
+
+    assert clean_mapping(None) == {}
+    assert clean_mapping({" X ": "mas.dp.react", "": "z", "w": " "}) == {"x": "mas.dp.react"}
+    assert mapping_of({"aliases": {"x": "mas.dp.react"}}, _ALIASES) == {"x": "mas.dp.react"}
+    assert mapping_of({"spec": {"aliases": {"y": "mas.dp.cot"}}}, _ALIASES) == {"y": "mas.dp.cot"}
 
     assert validate_alias_manifest({"react": "mas.dp.react"}, name="override") == {"react": "mas.dp.react"}
 

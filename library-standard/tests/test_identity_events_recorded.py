@@ -10,10 +10,10 @@ from pathlib import Path
 
 from mas.library.standard.lib.identity import observe
 from mas.library.standard.lib.observability.emit import JsonlFileEmitter
+from mas.library.standard.lib.observability.trace_io import read_trace_text
 from mas.library.standard.plugins.observability.native_plugin import NativeObservabilityPlugin
-from mas.runtime.boundary.obs.event_stream import EventStream, reset_event_stream, set_event_stream
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
-from mas.runtime.trace_io import read_trace_text
+from mas.runtime.contracts.events import EventStream, reset_event_stream, set_event_stream
+from mas.runtime.driver.obs_tap import ObservabilityOperator
 
 
 def _plugin(path: Path) -> tuple[NativeObservabilityPlugin, ObservabilityOperator]:

@@ -50,22 +50,6 @@ def test_dataclass_defaults_match_schema() -> None:
     assert NATIVE_ONLY.aliases_enabled() is False
 
 
-def test_schema_examples_parse() -> None:
-    root = Path(__file__).resolve().parents[2] / "docs" / "schemas" / "examples" / "controls"
-    off = parse_obs_spec(
-        yaml.safe_load((root / "observability-transport-a2a-off.yaml").read_text())["spec"]["observability"]
-    )
-    assert off.transport.present is True
-    assert off.transport.for_protocol("a2a").enabled is False
-    assert off.transport.defaults.otel_projection == "none"
-    native_only = parse_obs_spec(
-        yaml.safe_load((root / "observability-transport-native-only.yaml").read_text())["spec"]["observability"]
-    )
-    assert native_only.transport.present is True
-    assert native_only.transport.defaults.otel_projection == "none"
-    assert "native" in native_only.plugins or "mas.observability.native" in native_only.plugins
-
-
 def test_urn_native_sink_turns_capture_on() -> None:
     binding = parse_obs_spec(["mas.observability.native"])
     assert binding.transport.present is True
@@ -144,7 +128,7 @@ def test_empty_observability_is_off() -> None:
 
 def test_unknown_protocol_rejected_at_bind() -> None:
     """Mutation: unknown protocol names are stored without a load-time error."""
-    from mas.runtime.boundary.obs.plugins import _transport_plugin_defaults, bind_transport
+    from mas.runtime.driver.obs_sinks import _transport_plugin_defaults, bind_transport
 
     if not _transport_plugin_defaults():
         pytest.skip("transport classifiers not registered")
@@ -180,7 +164,7 @@ def test_bad_values_are_errors_not_defaults() -> None:
 def test_cli_patches_do_not_turn_a_sinkless_run_on() -> None:
     """Mutation: overlay_cli sets present=True, so a flag alone enables the bus."""
     off = TransportObservabilityConfig.from_plugins([], {})
-    assert off.overlay_cli({"a2a": {"enabled": False}}).present is False
+    assert off.overlay_cli({"peer": {"enabled": False}}).present is False
 
 
 def test_short_sink_name_wins_over_the_long_one() -> None:
@@ -195,7 +179,7 @@ def test_short_sink_name_wins_over_the_long_one() -> None:
 def test_metadata_propagation_is_off_by_default() -> None:
     """Mutation: propagate_metadata defaults to True, so every peer is sent the session id."""
     assert ProtocolTransportConfig().propagate_metadata is False
-    assert TransportObservabilityConfig.from_plugins(["native"], {}).for_protocol("a2a").propagate_metadata is False
+    assert TransportObservabilityConfig.from_plugins(["native"], {}).for_protocol("peer").propagate_metadata is False
 
 
 def test_defaults_propagate_metadata_reaches_a_registered_protocol() -> None:
@@ -203,6 +187,28 @@ def test_defaults_propagate_metadata_reaches_a_registered_protocol() -> None:
     cfg = TransportObservabilityConfig.from_plugins(
         ["native"],
         {"native": {"transport": {"defaults": {"propagate_metadata": True}}}},
-        plugin_defaults={"a2a": ProtocolTransportConfig(propagate_metadata=False)},
+        plugin_defaults={"peer": ProtocolTransportConfig(propagate_metadata=False)},
     )
-    assert cfg.for_protocol("a2a").propagate_metadata is True
+    assert cfg.for_protocol("peer").propagate_metadata is True
+
+
+def test_dispatch_entry_of_spec_observability_is_how_the_sinks_are_fed_not_a_sink() -> None:
+    from mas.runtime.contracts.sink_dispatcher import PARAMS_SCHEMA
+    from mas.runtime.spec.obs import parse_obs_spec
+
+    binding = parse_obs_spec(["native", {"dispatch": {"capacity": 7, "overflow": "block", "timeout_s": 1.5}}])
+    assert binding.plugins == ["native"]
+    assert binding.dispatch == {"capacity": 7, "overflow": "block", "timeout_s": 1.5}
+    assert parse_obs_spec(["native"]).dispatch == {}
+    # the schema states the parameters of the contract, no others
+    schema = yaml.safe_load(
+        (
+            Path(__file__).resolve().parents[2] / "docs/schemas/runtime/fragments/observability-binding.schema.yaml"
+        ).read_text(encoding="utf-8")
+    )
+    stated = schema["items"]["oneOf"][1]["properties"]["dispatch"]
+
+    def shape(props: dict) -> dict:
+        return {k: {a: v for a, v in d.items() if a not in {"description", "default"}} for k, d in props.items()}
+
+    assert shape(stated["properties"]) == shape(PARAMS_SCHEMA["properties"])

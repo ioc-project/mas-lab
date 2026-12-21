@@ -10,58 +10,12 @@ import pytest
 from mas.ctl.infra.resolve import (
     InfraResolveError,
     _load_file,
-    bidirectional_pipeline_for,
     resolve_infra_refs,
 )
 from mas.ctl.session.bootstrap import _resolve_skills_state_dir
 from mas.ctl.validate import validate_file
 from mas.ctl.workspace.config import UserConfig, WorkspaceConfig
-from mas.runtime.engine.infra_chain import BidirectionalInfraPipeline, InfraChainContext
-from mas.runtime.engine.infra_pipeline import middleware_id
-
-
-def test_bidirectional_pipeline_forward_short_circuit():
-    calls: list[str] = []
-
-    def cache(ctx: InfraChainContext):
-        calls.append(f"fwd:{ctx.entry_id}")
-        return {"content": "cached"}
-
-    def llm(ctx: InfraChainContext):
-        calls.append(f"fwd:{ctx.entry_id}")
-        return None
-
-    pipe = BidirectionalInfraPipeline(
-        forward_handlers=[("cache", cache), ("llm", llm)],
-    )
-    ctx = InfraChainContext(query={"messages": []})
-    reply, handled = pipe.forward_query(ctx)
-    assert handled is True
-    assert reply == {"content": "cached"}
-    assert calls == ["fwd:cache"]
-
-
-def test_bidirectional_pipeline_backward_transform():
-    def cache_reply(ctx: InfraChainContext):
-        return {**ctx.query, "cached": True}
-
-    pipe = BidirectionalInfraPipeline(
-        forward_handlers=[("cache", lambda _c: None)],
-        reply_handlers=[("cache", cache_reply)],
-    )
-    ctx = InfraChainContext(query={"messages": []}, correlation_id=3)
-    out = pipe.backward_reply(ctx, {"content": "hello"})
-    assert out == {"content": "hello", "cached": True}
-
-
-def test_bidirectional_pipeline_from_resolved_infra(tmp_path: Path):
-    infra = resolve_infra_refs(["standard:openai"], anchor=tmp_path)
-    pipe = bidirectional_pipeline_for(infra.llm_proxy)
-    assert isinstance(pipe, BidirectionalInfraPipeline)
-    ctx = InfraChainContext(query={"messages": [{"role": "user", "content": "hi"}]})
-    reply, handled = pipe.forward_query(ctx)
-    assert handled is False
-    assert reply is None
+from mas.runtime.layers.pipeline import middleware_id
 
 
 def test_infra_bundle_entries_loads_llm_proxy_cached(tmp_path: Path, monkeypatch):
@@ -134,24 +88,6 @@ def test_infra_override_creates_missing_schema_declared_param(tmp_path: Path):
     assert params["allow_read"] is True
     assert params["allow_write"] is True
     assert params["raise_on_miss"] is True
-
-
-@pytest.mark.parametrize(
-    "address",
-    [
-        "infra:spec.interceptors[middleware=llm_cache].params.allow_write=true",
-        "infra:spec.pipeline[middleware=llm_cache].params.allow_write=true",
-    ],
-)
-def test_old_step_addresses_still_reach_the_step(tmp_path: Path, address: str):
-    manifest = tmp_path / "cache.yaml"
-    manifest.write_text(
-        "apiVersion: infra/v1\nkind: InfraMiddleware\nmetadata:\n  name: cache\n"
-        "spec:\n  layer: llm_cache\n  params:\n    allow_read: true\n",
-        encoding="utf-8",
-    )
-    infra = resolve_infra_refs([str(manifest)], anchor=tmp_path, overrides=(address,))
-    assert infra.llm_proxy["pipeline"][0]["params"]["allow_write"] is True
 
 
 def test_infra_override_updates_cache_params_without_dropping_pipeline(tmp_path: Path):

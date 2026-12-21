@@ -1,0 +1,18 @@
+spec:
+  kinds:
+    library_catalog:
+      category: library_catalog
+      resource: which apps, datasets and tools the manifest libraries hold and where each one is, read when a library reference is resolved
+      contract: mas.runtime.contracts.library_catalog:LibraryCatalog
+      machine: function
+      slots: []
+      checks: library_catalog
+      kit: {module: library_catalog, subject: LibraryCatalogSubject, kernel: [contracts/library_catalog.py]}
+      properties:
+        - {id: declared_params, class: structure, tier: sanity, severity: low, composes: true, invariants: [LC-01], statement: "It declares its parameters as a valid JSON Schema for an object and refuses a parameter it does not read."}
+        - {id: answers_any_id, class: safety, tier: contract, severity: high, composes: true, invariants: [LC-02], statement: "resolve() answers an existing path or None for any id, an unknown one, an empty one or a path, and never raises."}
+        - {id: versions, class: safety, tier: contract, severity: high, composes: true, invariants: [LC-03], statement: "A bare name is the highest version, name@version is that one, and a slash is a path, never an id."}
+        - {id: first_library_wins, class: determinism, tier: contract, severity: high, composes: true, invariants: [LC-04], statement: "The first library to name an id keeps it; a later library adds only what is new."}
+        - {id: listings_are_copies, class: isolation, tier: contract, severity: medium, composes: true, invariants: [LC-05], statement: "Changing a listing the catalog gave does not change what it answers next."}
+        - {id: fresh_after_clear, class: safety, tier: contract, severity: medium, composes: true, invariants: [LC-06], statement: "After clear_cache the next answer reads the disk again, and every path it lists exists."}
+        - {id: pure, class: isolation, tier: contract, severity: medium, composes: true, invariants: [LC-07], statement: "It reads no environment variable and opens no connection."}

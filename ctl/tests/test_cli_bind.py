@@ -116,12 +116,12 @@ def test_bind_override_validates_when_model_defaults_are_unset(tmp_path: Path) -
                     "endpoints": {
                         "assistant": {
                             "protocol": "a2a",
-                            "usage": "use-and-deploy",
+                            "usage": ["connect", "listen"],
                             "url": "http://127.0.0.1:9001",
                         },
                         "greeter": {
                             "protocol": "a2a",
-                            "usage": "use-and-deploy",
+                            "usage": ["connect", "listen"],
                             "url": "http://127.0.0.1:9002",
                         },
                     }
@@ -139,7 +139,7 @@ def test_bind_override_validates_when_model_defaults_are_unset(tmp_path: Path) -
     )
 
     assert resolved.applications["assistant"]["url"] == "http://127.0.0.1:9001"
-    assert resolved.applications["assistant"]["usage"] == "use-and-deploy"
+    assert resolved.applications["assistant"]["usage"] == ["connect", "listen"]
     assert resolved.applications["greeter"] == {
         "protocol": "a2a",
         "usage": "connect",

@@ -8,7 +8,7 @@
 #     tools:
 #       - ref: pkg://skills/tools/skill-access.tool.yaml
 #
-# The SkillToolsPlugin reads ctx.skill_registry (set by SkillCatalogPlugin at
+# The SkillToolsPlugin reads ctx.handles.skill_registry (set by SkillCatalogPlugin at
 # bootstrap) at call time — no constructor arguments needed.
 
 apiVersion: mas/v1
@@ -29,7 +29,7 @@ spec:
       list_skill_files(skill)       — enumerate bundled resources
       read_skill_file(skill, path)  — read a specific resource file
 
-    Requires SkillCatalogPlugin to have populated ctx.skill_registry at session
+    Requires SkillCatalogPlugin to have populated ctx.handles.skill_registry at session
     start (done automatically by attach_skill_catalog_plugin in bootstrap).
 
     Per-call semantics (concept=skill, op=activate|list|read) are advertised

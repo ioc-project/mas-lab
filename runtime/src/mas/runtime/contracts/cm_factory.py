@@ -47,6 +47,7 @@ def _accepts_kwargs(fn: Any, *names: str) -> bool:
     declared = {p.name for p in params}
     return set(names) <= declared
 
+
 # Assembly param keys come from context-manager-assembly-params.schema.yaml
 # (generated). Strategy keys stay in params for ContextManagerContract ctors.
 # summarizer is a sub-plugin binding, not a strategy constructor kwarg.
@@ -95,9 +96,7 @@ def _instantiate_summarizer(
         if model_ref and not is_any(model_ref):
             resolved, source = resolve_model_ref(spec, model_ref, engine_model=engine_model_s)
             if source == "agent":
-                parent_val = concrete_model(
-                    model_binding_by_id(parent, model_ref).get("model")
-                )
+                parent_val = concrete_model(model_binding_by_id(parent, model_ref).get("model"))
                 exp_val = slot_model(slots, model_ref)
                 if parent_val:
                     resolved, source = parent_val, f"mas.spec.models[id={model_ref}]"
@@ -166,18 +165,10 @@ class CMFactory:
         if binding.get("params"):
             ctor_binding = {
                 **binding,
-                "params": {
-                    k: v
-                    for k, v in binding["params"].items()
-                    if k not in _NON_CTOR_PARAM_KEYS
-                },
+                "params": {k: v for k, v in binding["params"].items() if k not in _NON_CTOR_PARAM_KEYS},
             }
         instance = get_registry().create("context_manager", ctor_binding, manifest=manifest)
         if not isinstance(instance, ContextManagerContract):
             raise TypeError(f"{type(instance).__name__} is not a ContextManagerContract")
         _bind_summarizer(instance, binding, engine, manifest=manifest)
         return instance
-
-    @classmethod
-    def create_from_manifest(cls, manifest: dict | None) -> ContextManagerContract:
-        return cls.create(manifest=manifest)

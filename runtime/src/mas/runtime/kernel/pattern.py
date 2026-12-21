@@ -6,8 +6,8 @@ The pattern answers with a value (``machines/design_pattern/decision.py``); here
 go on: a model call, a tool call, a batch, a delegation, the answer. The pattern never touches the state, so the
 steps below are the same for every pattern, and a step that fails leaves the data of the pattern as it was.
 
-A pattern of the first API (it overrides ``handle_event`` and moves the state itself) does not come here: the kernel
-asks it through its three methods as it always did (``DesignPatternPlugin``).
+These three functions are the only way the kernel asks a pattern: :func:`handle` for an event of the ingress,
+:func:`evaluate` for the next move once the ledger changed, :func:`steer` for an operator's steer.
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ def turn_of(q: QProduct, run: RunLedger, config: KernelConfig, cause: str) -> Tu
 
 
 def handle(plugin: Any, q: QProduct, run: RunLedger, event: IngressSymbol, config: KernelConfig) -> list[EgressSymbol]:
-    """One event of the ingress for a pattern that decides (what ``handle_event`` is for it)."""
+    """One event of the ingress for a pattern."""
     if q.ctrl != LifecycleState.RUNNING:
         return []
     if isinstance(event, UserInputReceived) and q.dp == DpState.IDLE:
@@ -58,29 +58,21 @@ def handle(plugin: Any, q: QProduct, run: RunLedger, event: IngressSymbol, confi
     if isinstance(event, CtxAssemblyComplete) and q.dp == DpState.CTX_BUILD:
         q.peer("ctx_assembled")
         q.dp = DpState.EVALUATING
-        if plugin.ASKED_BY_EVALUATE:
-            return plugin.evaluate_next(q, run, config=config, cause="context")
         return _decide(plugin, q, run, config, "context")
     if q.dp == DpState.EGRESS_PENDING and q.scheduled_egress != "NONE":
         return emit_scheduled_egress(q, run, config)
     if isinstance(event, EngineIoReturn) and q.dp == DpState.AWAITING_INGRESS:
 
         def again(q: QProduct, run: RunLedger, *, config: KernelConfig) -> list[EgressSymbol]:
-            return evaluate(plugin, q, run, config, rest=[NoOp()])
+            return _decide(plugin, q, run, config, "return") if q.dp == DpState.EVALUATING else [NoOp()]
 
-        asked = plugin.evaluate_next if plugin.ASKED_BY_EVALUATE else again
-        return apply_engine_io_return(q, run, event, config=config, evaluate=asked)
+        return apply_engine_io_return(q, run, event, config=config, evaluate=again)
     return plugin.ignored()
 
 
-def evaluate(
-    plugin: Any, q: QProduct, run: RunLedger, config: KernelConfig, *, rest: Any = None, cause: str = "return"
-) -> list[EgressSymbol]:
-    """The pattern decides what follows the ledger as it is (an engine return was accepted). Only while the kernel
-    evaluates: ``rest`` is what answers otherwise (nothing, by default)."""
-    if q.dp != DpState.EVALUATING:
-        return [] if rest is None else rest
-    return _decide(plugin, q, run, config, cause)
+def evaluate(plugin: Any, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
+    """The pattern decides what follows the ledger as it is (the kernel is evaluating); nothing otherwise."""
+    return _decide(plugin, q, run, config, "return") if q.dp == DpState.EVALUATING else []
 
 
 def steer(plugin: Any, q: QProduct, event: object, config: KernelConfig) -> DpState:
@@ -149,5 +141,5 @@ def _reply_batch(q: QProduct) -> list[ToolCallSpec]:
         )
         for row in q.parallel_tool_batch
     ]
-    q.parallel_tool_batch = []
+    q.assign("parallel_tool_batch", [])
     return specs

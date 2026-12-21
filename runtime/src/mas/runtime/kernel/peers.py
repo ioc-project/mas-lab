@@ -7,8 +7,7 @@ the observer and the governance each have a state that the telemetry shows and a
 independent machines: what one does to another is a rule of the table, not a call in the code. :class:`Peers` is the
 value; :func:`step` is the only function that makes a new one from an old one and an event of the table.
 
-``QProduct`` keeps one property per field (read and write) so that a design pattern written for the first plugin API
-keeps working; the kernel itself names events.
+``QProduct`` keeps one read-only property per field; the kernel names events.
 """
 
 from __future__ import annotations
@@ -110,13 +109,6 @@ def _load() -> None:
     from mas.runtime.spec.yaml_errors import safe_yaml_load
 
     _table.update(_compile(safe_yaml_load(TABLE_FILE.read_text(encoding="utf-8"))))
-
-
-def events() -> frozenset[str]:
-    """The names of the events of the table."""
-    if not _table:
-        _load()
-    return frozenset(_table)
 
 
 def step(peers: Peers, event: str, **args: Any) -> Peers:

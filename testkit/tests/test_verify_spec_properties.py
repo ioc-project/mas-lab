@@ -141,7 +141,7 @@ def test_an_unknown_layer_is_violated() -> None:
 
 def test_manifests_are_read_for_their_steps() -> None:
     manifests = [
-        {"apiVersion": "infra/v1", "kind": "InfraMiddleware", "spec": {"middleware": "ghost", "for": "llm"}},
+        {"apiVersion": "infra/v1", "kind": "InfraMiddleware", "spec": {"layer": "ghost", "for": "llm"}},
         {"apiVersion": "infra/v1", "kind": "LLMProxy", "spec": {"pipeline": [{"layer": "phantom"}]}},
         {"apiVersion": "infra/v1", "kind": "Stack", "spec": {"layers": [{"layer": "wraith"}]}},
     ]

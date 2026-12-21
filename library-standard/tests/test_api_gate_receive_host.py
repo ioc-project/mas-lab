@@ -10,7 +10,7 @@ from mas.library.standard.plugins.receive_api.base import ReceiveBase
 from mas.library.standard.plugins.receive_api.doubles import Lossy
 from mas.library.standard.plugins.receive_api.inbox import Inbox
 from mas.library.standard.plugins.receive_api.tool import Tool
-from mas.runtime.boundary.receive_api import Decision, Envelope
+from mas.runtime.contracts.receive_api import Decision, Envelope
 
 
 def _env(**over: object) -> Envelope:
@@ -73,5 +73,5 @@ def test_serve_starts_a_turn_when_idle_and_queues_behind_a_running_one() -> None
     host = ReceiveHost(SessionTurnMailbox(), server=True, plugin=Tool())
     host.bind("b", "s1", lambda text: text)
     slot = ("b", "s1", "")
-    assert host._serve(_env(), slot).action in {"start", "queue"}
-    assert host._serve(_env(), slot).action == "queue"
+    assert host._serve_fallback(_env(), slot).action in {"start", "queue"}
+    assert host._serve_fallback(_env(), slot).action == "queue"

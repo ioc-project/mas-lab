@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 """What `verify` proves about the state that travels between the agents of a team.
 
-The contract (``mas.runtime.boundary.agentcomm.carried``) knows no protocol, and neither does this module: it reads
+The contract (``mas.runtime.contracts.carried``) knows no protocol, and neither does this module: it reads
 what each edge ``a -> b`` of the team says about its link and its signing, asks the link plugin what it claims, and
 checks the properties that make carried state safe across agents, edge by edge:
 
@@ -88,7 +88,7 @@ def _signing(
     if signing.get("required") is True:
         key = str(signing.get("key") or "").strip()
         if key and keys is not None:
-            from mas.runtime.boundary.agentcomm.carried import CarriedRefusal, edge_signer
+            from mas.runtime.contracts.carried import CarriedRefusal, edge_signer
 
             try:
                 edge_signer(keys, signing)

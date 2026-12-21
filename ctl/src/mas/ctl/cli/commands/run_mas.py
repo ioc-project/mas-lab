@@ -85,10 +85,6 @@ def run_mas_cmd(
     no_validate: bool,
     model: str | None,
     seed: int | None,
-    events,
-    events_file,
-    events_stdout,
-    events_format,
     transport_observability: tuple[str, ...],
     trace_mode: str | None,
     no_trace: bool,
@@ -137,7 +133,7 @@ def run_mas_cmd(
             )
 
         from mas.ctl.executor.stacks import bind_drain_timeout, reset_drain_timeout
-        from mas.runtime.engine.run_seed import bind_run_seed, reset_run_seed
+        from mas.runtime.driver.run_seed import bind_run_seed, reset_run_seed
 
         seed_token = bind_run_seed(seed)
         drain_token = bind_drain_timeout(mas_ctl.get("drain_timeout"))
@@ -158,10 +154,6 @@ def run_mas_cmd(
                 validate=not no_validate,
                 verbose=verbose,
                 manifest_dir=session.manifest_dir,
-                events=events,
-                events_file=events_file,
-                events_stdout=events_stdout,
-                events_format=events_format,
                 transport_observability=transport_observability,
                 flavour_spec=flavour_spec,
                 model_override=model,

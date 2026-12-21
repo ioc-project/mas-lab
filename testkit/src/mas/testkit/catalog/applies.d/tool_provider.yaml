@@ -4,6 +4,9 @@ features:
   close: "a close method"
   read_only_tool: "a tool that states read_only"
   claim: "a claim for named tools (a tools_claim that is a tuple of names)"
+  listing: "a listing() of the tool names it serves"
+  probe: "a probe() health check of its server"
+  typed_errors: "a typed_errors setting (a failure of the transport raised as a ClassifiedFailure, off by default)"
 requires:
   TP-09: both_doors
   TP-11: claim
@@ -11,3 +14,6 @@ requires:
   TP-13: async_door
   TP-14: read_only_tool
   TP-16: close
+  TP-18: listing
+  TP-19: probe
+  TP-20: typed_errors

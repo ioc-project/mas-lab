@@ -66,9 +66,9 @@ exported trace name an invariant by its id.
 
 | Id | A pattern... | How it is checked |
 |---|---|---|
-| DP-01 | A pattern has a plugin id and a handle_event, and steer modes within after/preempt/replace. | Static: the class and its attributes. |
+| DP-01 | A pattern has a plugin id and a decide, and steer modes within after/preempt/replace. | Static: the class and its attributes. |
 | DP-02 | Every feed ends in exactly one outcome (answer, error or question), never a raise and never busy and silent. | Every well-behaved scenario: the trace of each feed. |
-| DP-03 | A step leaves a dp state, and EGRESS_PENDING exactly when an egress is scheduled. | `handle_event` wrapped; checked after every step of every well-behaved scenario. |
+| DP-03 | A step leaves a dp state, and EGRESS_PENDING exactly when an egress is scheduled. | The kernel's ask of the pattern (`pattern_seam.around`) is wrapped; checked after every step of every well-behaved scenario. |
 | DP-04 | A pattern is deterministic: two fresh instances fed the same inputs ask for the same calls and end alike. | Two fresh instances, two turns each; the calls asked and the final state are compared. |
 | DP-05 | A pattern keeps no state on the instance: what it holds when idle after a turn equals what it held before. | `vars(plugin)` before and after two turns. |
 | DP-06 | The product state, dp_data included, round-trips through JSON at every step of every scenario. | JSON round trip of the product state after every feed of every scenario, hostile ones included. |

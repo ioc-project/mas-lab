@@ -193,7 +193,7 @@ Run-scope steps that implement `on_batch` subscribe to that run's channel while 
 
 ## Live telemetry
 
-While a MAS run is in progress, the runtime publishes native records on an in-process telemetry channel. A cached run is replayed onto the same channel from its `events.jsonl`. A second process can read the WebSocket `mas-stream/1`.
+While a MAS run is in progress, the runtime publishes native records on an in-process telemetry channel. A cached run is replayed onto the same channel from its `events.jsonl`. A second process can read the WebSocket `mas-stream/1`: `mas-lab benchmark pipeline run --stream-port PORT` serves the channel while the pipeline runs (off loopback it needs `--stream-token-file`, `--stream-cert` and `--stream-key`), and `mas-lab benchmark pipeline stream HOST PORT STREAM_ID` prints its frames as JSON lines.
 
 `extract_trace_stats` folds that stream into `kind: metric` snapshots for demo-ui.
 

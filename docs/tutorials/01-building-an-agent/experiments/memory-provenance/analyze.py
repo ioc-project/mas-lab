@@ -12,7 +12,7 @@ Extracts from events.jsonl:
 import json
 from pathlib import Path
 
-from mas.runtime.trace_io import open_trace
+from mas.library.standard.lib.observability.trace_io import open_trace
 
 
 def parse_trace(events_path: str) -> dict:

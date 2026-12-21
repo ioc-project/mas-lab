@@ -7,7 +7,7 @@
 The policy engine lets you write governance rules (guardrails, human-in-the-loop approval, blocking, blacklisting) in YAML, without writing a plugin.
 It is for agent authors who need to restrict tool calls.
 
-- **Module:** `mas.runtime.boundary.gov.policy_engine` (`GovernancePolicyEngine`)
+- **Module:** `mas.library.standard.lib.governance.policy_engine` (`GovernancePolicyEngine`)
 - **Declared in:** the `policies:` list of a `spec.governance` plugin stanza
 - **Decides at:** the egress chokepoint of the kernel envelope
 
@@ -78,28 +78,14 @@ A later Control's config for the same plugin id wins, including its `policies` l
     tool: <string>         # Optional (default "*"): tool name filter.
     condition: <string>    # Optional (default ""): condition expression.
     evaluation: <mode>     # Optional (default "deterministic").
-    threshold: <int>       # tool_failure_streak only (default 3).
-    reset_on: <string>     # tool_failure_streak only (default "success").
   action: <action>         # Required.
   params: <dict>           # Optional. Action parameters (for example message / reason).
   recovery: <dict>         # Optional.
 ```
 
-### Trigger points (`on:`)
+### Trigger point (`on:`)
 
-| Value | Meaning |
-|-------|---------|
-| `tool_input` | Before a tool executes; the condition sees `arguments.*` |
-| `tool_output` | After a tool returns |
-| `llm_output` | After the model responds |
-| `delegation_output` | After a delegated agent returns |
-| `budget_threshold` | After a model call, against cumulative usage |
-| `event` | Meta-policy on governance events |
-| `tool_failure_streak` | After `threshold` consecutive failures of a tool |
-
-`tool_failure_streak` counts consecutive failures per tool (`record_tool_failure`); a success clears the count (`record_tool_success`). `blacklist` adds the tool to `tool_blacklist`, checked by `is_blacklisted`.
-
-The parser accepts all the values above. In this release the kernel's egress gate evaluates only **`tool_input`** policies, when it authorizes a `TOOL_CALL`. Use `tool_input` for rules that must be enforced today, and use plugins from `library-standard` (budget, `retry_on_error`, circuit breaker) for the other concerns; see [docs/manifests/governance.md](../../docs/manifests/governance.md).
+`tool_input` is the one trigger point: it runs before a tool executes, and the condition sees `arguments.*`. The `policy` governance plugin of `library-standard` (installed when the spec lists no governance plugin) evaluates it when the kernel asks about a `TOOL_CALL`. For the other concerns use plugins from `library-standard` (budget, `retry_on_error`, circuit breaker); see [docs/manifests/governance.md](../../docs/manifests/governance.md).
 
 ### Condition expressions
 
@@ -136,7 +122,7 @@ Each egress decision is a `governance_decision` event in `events.jsonl`, with th
 ## 4. Testing
 
 ```python
-from mas.runtime.boundary.gov.policy_engine import ConditionEvaluator, GovernancePolicyEngine
+from mas.library.standard.lib.governance.policy_engine import ConditionEvaluator, GovernancePolicyEngine
 
 assert ConditionEvaluator.evaluate("x > 5", {"x": 10})
 assert not ConditionEvaluator.evaluate("x > 5", {"x": 3})

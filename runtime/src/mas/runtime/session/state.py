@@ -12,16 +12,19 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
-from mas.runtime.boundary.context.working_memory_registry import (
-    WorkingMemoryRegistry,
-    sync_working_memory_out,
-)
-from mas.runtime.driver.instance import RuntimeInstance
+from mas.runtime.contracts.context_host import ConversationMemory
+from mas.runtime.kernel.control import checkpoint_status
+from mas.runtime.session.memory_sync import sync_working_memory_out
+from mas.runtime.session.rules import status_step
 from mas.runtime.spec.checkpoint import CheckpointPolicy
 from mas.runtime.state.checkpoint_api import restore as restore_checkpoint
 from mas.runtime.state.checkpoint_api import save as save_checkpoint
+from mas.runtime.state.registry import StateRegistry
+
+if TYPE_CHECKING:
+    from mas.runtime.driver.instance import RuntimeInstance
 
 
 class CheckpointStore(Protocol):
@@ -105,7 +108,7 @@ class Session:
     session_id: str
     instance: RuntimeInstance
     controller: Any
-    working_memory: WorkingMemoryRegistry
+    working_memory: ConversationMemory
     lineage: SessionLineage
     status: SessionStatus = SessionStatus.CREATED
     manifest_ref: ManifestRef | None = None
@@ -127,10 +130,7 @@ class Session:
         engine = getattr(getattr(self.instance, "driver", None), "engine", None)
         if engine is None:
             return None
-        from mas.runtime.engine.leaf import leaf_engine
-
-        leaf = leaf_engine(engine)
-        provider = getattr(leaf, "tool_provider", None)
+        provider = getattr(engine, "tool_provider", None)
         getter = getattr(provider, "system_plugins", None)
         return getter() if callable(getter) else None
 
@@ -146,10 +146,8 @@ class Session:
             bound.restore(snapshot)
 
     def _state_registry(self) -> Any:
-        instance = self.instance
-        if not isinstance(instance, RuntimeInstance):
-            return None
-        return instance.kernel.config.state
+        state = getattr(getattr(getattr(self.instance, "kernel", None), "config", None), "state", None)
+        return state if isinstance(state, StateRegistry) else None
 
     def _maps_snapshot(self) -> dict[str, Any]:
         registry = self._state_registry()
@@ -171,7 +169,7 @@ class Session:
 
     def pause(self, *, reason: str = "") -> None:
         """Mark the session paused. User turns must refuse until ``resume``."""
-        self.status = SessionStatus.PAUSED
+        self.status = SessionStatus(status_step(self.status, "pause")[0])
         self.pause_reason = reason
         pause = getattr(self.instance, "pause", None)
         if callable(pause):
@@ -181,9 +179,10 @@ class Session:
                 pass
 
     def resume(self) -> None:
-        if self.status is SessionStatus.TERMINATED:
+        after, out = status_step(self.status, "resume")
+        if out == "refused":
             raise RuntimeError("cannot resume a terminated session")
-        self.status = SessionStatus.ACTIVE
+        self.status = SessionStatus(after)
         self.pause_reason = ""
         resume = getattr(self.instance, "resume", None)
         if callable(resume):
@@ -205,18 +204,15 @@ class Session:
         )
 
         previous_status = self.status
-        self.status = SessionStatus.CHECKPOINTING
+        self.status = SessionStatus(checkpoint_status("begin", previous_status))
         seal = ExitStack()
         try:
             return self._write_checkpoint(store, label, previous_status, seal)
         finally:
             seal.close()
-            if self.status is SessionStatus.CHECKPOINTING:  # building the payload failed
-                self.status = (
-                    previous_status
-                    if previous_status in {SessionStatus.PAUSED, SessionStatus.TERMINATED}
-                    else SessionStatus.ACTIVE
-                )
+            # building the payload failed: the session is not left checkpointing
+            if self.status is SessionStatus.CHECKPOINTING:
+                self.status = SessionStatus(checkpoint_status("end", previous_status))
 
     def _write_checkpoint(
         self, store: CheckpointStore, label: str, previous_status: SessionStatus, seal: ExitStack
@@ -254,10 +250,7 @@ class Session:
             path = save_checkpoint(store, payload, label=store_label)
         finally:
             seal.close()
-            if previous_status in {SessionStatus.PAUSED, SessionStatus.TERMINATED}:
-                self.status = previous_status
-            else:
-                self.status = SessionStatus.ACTIVE
+            self.status = SessionStatus(checkpoint_status("end", previous_status))
         self.checkpoint_history.append(str(path))
         retain = getattr(store, "retain", None)
         if callable(retain):
@@ -416,7 +409,7 @@ class Session:
         tree = self.snapshot_tree or SnapshotTree()
         parent = tree.live(self.session_id)
         seq = tree.next_seq(self.session_id) if hasattr(tree, "next_seq") else 0
-        from mas.runtime.boundary.related_state import capture_all
+        from mas.runtime.contracts.related_state import capture_all
 
         related = capture_all(self.related_state, self.session_id)
         ref = SnapshotRef.from_state(
@@ -529,7 +522,7 @@ class Session:
                 )
         if self.snapshot_tree is not None:
             self.snapshot_tree.set_live(self.session_id, snapshot.ref.snapshot_id)
-        from mas.runtime.boundary.related_state import restore_all
+        from mas.runtime.contracts.related_state import restore_all
 
         restore_all(self.related_state, self.session_id, getattr(snapshot, "related", None))
         self._restore_system_plugins(getattr(snapshot, "system_plugins", None))

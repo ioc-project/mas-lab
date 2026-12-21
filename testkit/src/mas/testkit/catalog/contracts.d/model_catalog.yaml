@@ -1,0 +1,18 @@
+spec:
+  kinds:
+    model_catalog:
+      category: model_catalog
+      resource: what is known of each model (window, price, modalities, settings), read at every model call
+      contract: mas.runtime.contracts.model_catalog:ModelCatalogContract
+      machine: function
+      slots: []
+      checks: model_catalog
+      kit: {module: model_catalog, subject: ModelCatalogSubject, kernel: [contracts/model_catalog.py]}
+      properties:
+        - {id: declared_params, class: structure, tier: sanity, severity: medium, composes: true, invariants: [MC-01, MC-02], statement: "It declares its parameters as a valid JSON Schema for an object, its examples fit, a parameter nothing reads is refused, and the capabilities it declares are known."}
+        - {id: answers_any_name, class: safety, tier: contract, severity: high, composes: true, invariants: [MC-03], statement: "info() answers a ModelInfo or None for any name, a known one, an unknown one, an empty one, and never raises."}
+        - {id: one_identity, class: safety, tier: contract, severity: high, composes: true, invariants: [MC-04, MC-07], statement: "Every name of a model gives one canonical id, canonical is idempotent, an unknown name is kept as it came, and a served alias resolves to the model's entry without taking over a known name."}
+        - {id: extend_atomic, class: safety, tier: contract, severity: medium, composes: true, invariants: [MC-05], statement: "A document with a bad row raises CatalogRowInvalid and adds nothing."}
+        - {id: same_digest, class: determinism, tier: invariant, severity: medium, composes: true, invariants: [MC-06], statement: "The digest is the same for two catalogs built the same way and moves when a row is added."}
+        - {id: honest_capabilities, class: safety, tier: contract, severity: medium, composes: true, invariants: [MC-08], statement: "A fact the catalog declares is a real number and a fact it does not declare is None or empty, never a guess."}
+        - {id: pure, class: isolation, tier: contract, severity: medium, composes: true, invariants: [MC-09], statement: "It reads no environment variable, opens no connection and writes no file."}

@@ -7,9 +7,6 @@ from mas.runtime.machines.gov import (
     gov_clear_hitl,
     gov_enter_hitl_pending,
     gov_is_hitl_pending,
-    gov_on_egress_allowed,
-    gov_on_error,
-    gov_on_idle,
 )
 
 
@@ -23,13 +20,13 @@ def test_gov_hitl_pending_round_trip():
 
 def test_gov_egress_allowed_to_validating():
     q = QProduct()
-    gov_on_egress_allowed(q)
+    q.peer("gov_allowed")
     assert q.gov_state == "VALIDATING"
-    gov_on_idle(q)
+    q.peer("gov_idle")
     assert q.gov_state == "IDLE"
 
 
 def test_gov_on_error():
     q = QProduct()
-    gov_on_error(q)
+    q.peer("gov_error")
     assert q.gov_state == "ERROR"

@@ -11,9 +11,9 @@ import json
 import pytest
 from mas.library.standard.lib.observability.native.transform import TransformContext
 from mas.library.telemetry.plugins.otel_plugin import create_otel_plugin
-from mas.runtime.boundary.obs.plugins import ObsPluginSet
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.obs_sinks import ObsPluginSet
+from mas.runtime.driver.simulated import SimulatedEngine
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])

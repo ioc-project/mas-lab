@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 """Ingress governance validation integration."""
 
-from mas.runtime.boundary.ingress_validate import ingress_governance_valid, validate_ingress
+from mas.runtime.edge.ingress_validate import ingress_governance_valid, validate_ingress
 from mas.runtime.schema.ingress import EngineIoReturn, UserInputReceived
 
 

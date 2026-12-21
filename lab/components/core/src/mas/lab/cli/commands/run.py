@@ -33,6 +33,7 @@ When the processor has a single input / output the names can be omitted::
 Any ``name.attribute`` pairs not matching input/output slot names are forwarded
 as ``**kwargs`` to ``Processor.process()``.
 """
+
 from __future__ import annotations
 
 import sys
@@ -40,10 +41,12 @@ from pathlib import Path
 from typing import Any, Dict, Tuple
 
 import click
+from mas.lab.pipe import coerce_scalar
 
 # ---------------------------------------------------------------------------
 # Top-level group
 # ---------------------------------------------------------------------------
+
 
 @click.group("run")
 def run_group() -> None:
@@ -54,6 +57,7 @@ def run_group() -> None:
 # ``mas-lab run processor``
 # ---------------------------------------------------------------------------
 
+
 @run_group.command(
     "processor",
     context_settings={"ignore_unknown_options": True, "allow_extra_args": True},
@@ -61,18 +65,24 @@ def run_group() -> None:
 @click.argument("processor_name", metavar="PROCESSOR", required=False, default=None)
 @click.argument("bindings", nargs=-1, type=str)
 @click.option(
-    "--list", "do_list",
-    is_flag=True, default=False,
+    "--list",
+    "do_list",
+    is_flag=True,
+    default=False,
     help="List all registered processors and exit.",
 )
 @click.option(
-    "--import", "extra_imports",
-    multiple=True, metavar="MODULE",
+    "--import",
+    "extra_imports",
+    multiple=True,
+    metavar="MODULE",
     help="Import a Python module before resolving the processor.",
 )
 @click.option(
-    "--verbose", "-v",
-    is_flag=True, default=False,
+    "--verbose",
+    "-v",
+    is_flag=True,
+    default=False,
     help="Show full tracebacks on errors.",
 )
 def processor_cmd(
@@ -104,6 +114,7 @@ def processor_cmd(
     for mod in extra_imports:
         try:
             import importlib
+
             importlib.import_module(mod)
         except ImportError as exc:
             click.echo(f"❌  Cannot import '{mod}': {exc}", err=True)
@@ -148,9 +159,9 @@ def processor_cmd(
     # Syntax A: name=value          → slot binding  or  attr (no dot, no slot match)
     # Syntax B: name.attribute=val  → attribute override for a named slot
     # Positional (no =):            → assigned left-to-right to input then output slots
-    slot_values: Dict[str, str]        = {}   # slot_name → raw value (path/run_id)
-    slot_attrs:  Dict[str, Dict[str, Any]] = {}   # slot_name → {attr: value}
-    extra_kwargs: Dict[str, Any]       = {}   # forwarded to process()
+    slot_values: Dict[str, str] = {}  # slot_name → raw value (path/run_id)
+    slot_attrs: Dict[str, Dict[str, Any]] = {}  # slot_name → {attr: value}
+    extra_kwargs: Dict[str, Any] = {}  # forwarded to process()
 
     slot_names = {s.name for s in manifest.inputs + manifest.outputs}
     positional_slots = [s.name for s in manifest.inputs] + [s.name for s in manifest.outputs]
@@ -161,11 +172,11 @@ def processor_cmd(
             key, _, val = token.partition("=")
             if "." in key:
                 slot, _, attr = key.partition(".")
-                slot_attrs.setdefault(slot, {})[attr] = _coerce(val)
+                slot_attrs.setdefault(slot, {})[attr] = coerce_scalar(val)
             elif key in slot_names:
                 slot_values[key] = val
             else:
-                extra_kwargs[key] = _coerce(val)
+                extra_kwargs[key] = coerce_scalar(val)
         else:
             # positional: assign to next unbound slot
             if positional_idx < len(positional_slots):
@@ -181,8 +192,7 @@ def processor_cmd(
 
     if not input_source:
         click.echo(
-            f"❌  Input artifact '{input_name}' is required.  "
-            f"Pass it as: {input_name}=<run_id or path>",
+            f"❌  Input artifact '{input_name}' is required.  Pass it as: {input_name}=<run_id or path>",
             err=True,
         )
         sys.exit(1)
@@ -218,6 +228,7 @@ def processor_cmd(
         click.echo(f"❌  Processor failed: {exc}", err=True)
         if verbose:
             import traceback
+
             traceback.print_exc()
         sys.exit(1)
 
@@ -233,22 +244,6 @@ def processor_cmd(
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-def _coerce(val: str) -> Any:
-    """Try to parse val as int/float/bool, else return string."""
-    if val.lower() in ("true", "yes"):
-        return True
-    if val.lower() in ("false", "no"):
-        return False
-    try:
-        return int(val)
-    except ValueError:
-        pass
-    try:
-        return float(val)
-    except ValueError:
-        pass
-    return val
 
 
 def _load_input(proc_cls, source: str):
@@ -266,6 +261,7 @@ def _load_input(proc_cls, source: str):
 
     if source.endswith(".json"):
         import json
+
         return json.loads(Path(source).read_bytes())
 
     p = Path(source)
@@ -279,6 +275,7 @@ def _load_input(proc_cls, source: str):
 # ---------------------------------------------------------------------------
 # ``mas-lab run pipeline`` sub-group
 # ---------------------------------------------------------------------------
+
 
 @run_group.group("pipeline")
 def pipeline_group() -> None:
@@ -295,18 +292,25 @@ def pipeline_group() -> None:
 @click.argument("experiment_yaml", metavar="EXPERIMENT", type=click.Path(exists=True, dir_okay=False))
 @click.argument("step_names", metavar="STEP...", nargs=-1, required=True)
 @click.option(
-    "--output-dir", "-o", "output_dir",
-    default=None, metavar="DIR",
+    "--output-dir",
+    "-o",
+    "output_dir",
+    default=None,
+    metavar="DIR",
     help="Override the output directory (default: last run for this experiment).",
 )
 @click.option(
-    "--force", "-f",
-    is_flag=True, default=False,
+    "--force",
+    "-f",
+    is_flag=True,
+    default=False,
     help="Re-run even if step outputs are already cached.",
 )
 @click.option(
-    "--set", "overrides",
-    multiple=True, metavar="step.key=value",
+    "--set",
+    "overrides",
+    multiple=True,
+    metavar="step.key=value",
     help="Override a step config value.  Format: step_name.key=value",
 )
 def pipeline_step_cmd(
@@ -352,9 +356,7 @@ def pipeline_step_cmd(
         _sys.exit(1)
 
     try:
-        exp = MASExperimentConfig.from_yaml(
-            exp_path, model_override=env_model_override()
-        )
+        exp = MASExperimentConfig.from_yaml(exp_path, model_override=env_model_override())
     except Exception as exc:
         click.echo(f"❌  Cannot load {exp_path}: {exc}", err=True)
         _sys.exit(1)
@@ -367,8 +369,7 @@ def pipeline_step_cmd(
         out = exp.output_dir
         if not out.exists():
             click.echo(
-                f"❌  Output directory does not exist: {out}\n"
-                f"    Run the benchmark first, or pass --output-dir DIR.",
+                f"❌  Output directory does not exist: {out}\n    Run the benchmark first, or pass --output-dir DIR.",
                 err=True,
             )
             _sys.exit(1)
@@ -405,8 +406,7 @@ def pipeline_step_cmd(
         if missing:
             available = ", ".join(s.name for s in all_steps_specs)
             click.echo(
-                f"❌  Step(s) not found: {', '.join(sorted(missing))}\n"
-                f"    Available: {available}",
+                f"❌  Step(s) not found: {', '.join(sorted(missing))}\n    Available: {available}",
                 err=True,
             )
             _sys.exit(1)
@@ -443,7 +443,7 @@ def pipeline_step_cmd(
             continue
         step_key, _, val = ov.partition("=")
         step_name, _, cfg_key = step_key.partition(".")
-        step_overrides.setdefault(step_name, {})[cfg_key] = _coerce(val)
+        step_overrides.setdefault(step_name, {})[cfg_key] = coerce_scalar(val)
 
     # ── build and run the pipeline ───────────────────────────────────────────
     step_dicts = materialize_selected_specs(

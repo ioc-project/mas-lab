@@ -26,9 +26,9 @@ from mas.library.standard.plugins.agentcomm import local_group
 from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
 from mas.library.standard.plugins.agentcomm.local_group import LocalGroupAgentComm, LocalGroupFabric
 from mas.library.standard.plugins.agentcomm.stack import StackAgentComm
-from mas.runtime.boundary.agentcomm.carried import CarriedRefusal, Receiver, Sender
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext, inbound_send
-from mas.runtime.boundary.receive_api import Envelope
+from mas.runtime.contracts.agent_comm import AgentCommError, SendContext, inbound_send
+from mas.runtime.contracts.carried import CarriedRefusal, Receiver, Sender
+from mas.runtime.contracts.receive_api import Envelope
 from mas.runtime.machines import spec
 from mas.runtime.machines.carry import Carrier, declaration_of
 from mas.testkit.mocks.carried_signing import HmacSigner, HmacVerifier
@@ -222,12 +222,12 @@ def test_a_message_that_carries_nothing_is_written_exactly_as_before() -> None:
 
 
 def test_a_link_that_claims_carries_must_claim_negotiate() -> None:
-    from mas.library.standard.lib.comm.capabilities import capability_problems
+    from mas.runtime.machines.carry import link_problems
 
-    assert capability_problems(capability_set(carries=True, negotiate=True)) == []
-    assert capability_problems(capability_set(unicast=True)) == []
-    assert capability_problems(None) == []
-    assert "without `negotiate`" in capability_problems(capability_set(carries=True))[0]
+    assert link_problems(capability_set(carries=True, negotiate=True), [], "a -> b") == []
+    assert link_problems(capability_set(unicast=True), [], "a -> b") == []
+    assert link_problems(None, [], "a -> b") == []
+    assert "without `negotiate`" in link_problems(capability_set(carries=True), [], "a -> b")[0]
     assert read_capabilities(LocalGroupAgentComm)["negotiate"] is True
     assert LocalLinkBase().capabilities()["negotiate"] is True
 
@@ -243,7 +243,7 @@ async def test_the_group_link_negotiates_through_the_peers_receiver_or_inbox_and
     receiver = Receiver("acme/lab/mas/b", declaration_of([carrier.machine]), None, True)
     b.bind_receiver(receiver)
     profile = await a.anegotiate("b", "acme/lab/mas/a", offer)
-    assert profile.names == ("budget.slice",) and receiver.profile_of("acme/lab/mas/a") == profile
+    assert profile.names == ("budget.slice",) and receiver._profiles["acme/lab/mas/a"] == profile
 
 
 async def test_the_group_link_negotiates_through_the_inbox_host_of_its_peer() -> None:
@@ -286,7 +286,7 @@ async def test_an_offer_that_travelled_with_the_message_is_settled_before_the_do
     """A protocol with no exchange of its own (a message carries the offer): the inbound handler records the profile."""
     from mas.library.standard.lib.stack.agent_comm import turn_handler
     from mas.library.standard.lib.stack.envelope import Envelope as StackEnvelope
-    from mas.runtime.boundary.agentcomm.carried import Offer
+    from mas.runtime.contracts.carried import Offer
 
     carrier = _researcher()
     host, seen, receiver = _host(carrier, trusted=False)

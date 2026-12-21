@@ -178,3 +178,24 @@ def test_every_kind_has_inputs_and_a_fingerprint() -> None:
         assert k is not None
         assert certify._kit_inputs(k), name
         assert _kit("certify.py") in certify._kit_inputs(k), name
+
+
+@pytest.mark.parametrize("name", certify.kinds())
+def test_every_source_a_kind_names_exists_and_holds_files(name: str) -> None:
+    # kills: a renamed or moved file left in a kind's ``kernel`` or ``checks``, whose verdict then ignores it
+    import mas.runtime
+
+    k = kind(name)
+    assert k is not None
+    runtime = Path(mas.runtime.__file__).parent
+    for part in k.kernel:
+        files = certify.tree_of(part, runtime)
+        assert files, f"{name}: kernel entry {part!r} names no source file"
+        assert all(p.is_file() and p.read_bytes() for p in files), (
+            f"{name}: kernel entry {part!r} hashes a file that is not a real one"
+        )
+        assert certify._digest(files, runtime.parents[3]) != certify._digest([], None), (
+            f"{name}: {part!r} hashes to nothing"
+        )
+    for part in k.checks:
+        assert (Path(mas.testkit.__file__).parent / part).exists(), f"{name}: check {part!r} does not exist"

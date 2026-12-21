@@ -18,9 +18,7 @@ NEUTRAL_LAYERS = frozenset({"llm_cache", "llm_scheduler", "tool_cache"})
 
 
 def _layers(pipeline: Any) -> list[str]:
-    names = [
-        str(step.get("layer") or step.get("middleware") or "") for step in pipeline or [] if isinstance(step, dict)
-    ]
+    names = [str(step.get("layer") or "") for step in pipeline or [] if isinstance(step, dict)]
     return [n for n in names if n and n not in NEUTRAL_LAYERS]
 
 

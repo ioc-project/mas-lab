@@ -7,7 +7,7 @@ from __future__ import annotations
 from typing import Any
 
 from mas.library.standard.lib.context.payload import tool_group_len
-from mas.runtime.boundary.context.chunk_meta import (
+from mas.runtime.contracts.chunk_meta import (
     SEMANTIC_INSTRUCTION,
     attach_chunk_meta,
     is_never_pin,

@@ -217,7 +217,7 @@ def attach_skill_catalog_plugin(
     if not plugin.registry:
         return None
 
-    from mas.runtime.boundary.context.plugin_collection import PluginCollection
+    from mas.library.standard.lib.context.plugin_collection import PluginCollection
 
     collection = getattr(ctx, "plugin_collection", None)
     if collection is None:
@@ -227,13 +227,14 @@ def attach_skill_catalog_plugin(
 
     activated_plugin = ActivatedSkillsContextPlugin()
     collection.register(activated_plugin)
-    ctx.activated_skills_plugin = activated_plugin
-    ctx.skill_registry = plugin.registry
+    handles = ctx.handles
+    handles.activated_skills_plugin = activated_plugin
+    handles.skill_registry = plugin.registry
     if plugin.backend_plugin is not None:
         ctx.skill_backend_plugin = plugin.backend_plugin
 
-    if not getattr(ctx, "skill_session_state", None):
-        ctx.skill_session_state = SkillSessionState()
+    if not handles.skill_session_state:
+        handles.skill_session_state = SkillSessionState()
 
     if auto_load:
         from agentskills import parse_skill_frontmatter
@@ -244,7 +245,7 @@ def attach_skill_catalog_plugin(
             except OSError:
                 continue
             _meta, body = parse_skill_frontmatter(raw)
-            ctx.skill_session_state.mark_activated(rec.name, allowed_tools=tuple(rec.allowed_tools or ()))
+            handles.skill_session_state.mark_activated(rec.name, allowed_tools=tuple(rec.allowed_tools or ()))
             if pin_activated:
                 activated_plugin.add_activated(rec.name, body)
 

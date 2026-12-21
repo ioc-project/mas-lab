@@ -28,14 +28,14 @@ from mas.ctl.manifest.mas_agent_merge import (
 from mas.ctl.session.controller import ConversationConfig, SessionController
 from mas.ctl.ui.turn_result import turn_failed, turn_failure_message
 from mas.library.standard.lib.comm.receive_host import Paused
+from mas.library.standard.lib.context.working_memory_registry import WorkingMemoryRegistry
 from mas.library.standard.lib.stack.handle import RunTurnFn as RunTurnFn
 from mas.runtime.agent_defaults import default_pattern_plugin_id
-from mas.runtime.boundary.agentcomm.protocol import inbound_send
-from mas.runtime.boundary.agentcomm.routing import AgentCommRoute, build_agent_comm_routes
-from mas.runtime.boundary.apis import declared_uses
-from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
-from mas.runtime.boundary.delegation.policy import communication_peers, reachable_peers
+from mas.runtime.contracts.agent_comm import inbound_send
+from mas.runtime.contracts.apis import declared_uses
+from mas.runtime.contracts.delegation import communication_peers, reachable_peers
 from mas.runtime.driver.instance import RuntimeInstance
+from mas.runtime.registry.agent_comm_routes import AgentCommRoute, build_agent_comm_routes
 from mas.runtime.secrets import load_checked_document
 
 logger = logging.getLogger(__name__)
@@ -108,8 +108,8 @@ def _bind_receive(
         from types import SimpleNamespace
 
         from mas.library.standard.plugins.system_tools.send import SendTool
-        from mas.runtime.boundary.send_api import build_send_api
-        from mas.runtime.boundary.turn_end import build_turn_end
+        from mas.runtime.contracts.send_api import build_send_api
+        from mas.runtime.contracts.turn_end import build_turn_end
 
         tool = SendTool(
             comm=comm,
@@ -197,25 +197,118 @@ def open_session_comm(
 
 def direct_peer_routes(
     registry: Any, resolved: ResolvedInfra, names: list[str], endpoints: dict[str, str] | None = None
-) -> dict[str, AgentCommRoute]:
+) -> dict[str, AgentCommRoute | list[AgentCommRoute]]:
     """The route to each of ``names`` that an infra Application row reaches directly (a url), by name.
 
     ``endpoints`` maps a member that has ``endpoint:`` to the row it names; any other name looks for its own row.
+    A row may list ``links``: other Application rows that reach the same agent. The agent then has several links, the
+    row's own first (``priority`` of each row, else in the order listed); a ``fallback`` moves a send to the next.
 
     A name with no used Application row is left out: it rides a Flavour chain or the in-process link.
     """
-    routes: dict[str, AgentCommRoute] = {}
+    routes: dict[str, AgentCommRoute | list[AgentCommRoute]] = {}
     for name in names:
-        binding = resolved.applications.get((endpoints or {}).get(name, name))
+        row = (endpoints or {}).get(name, name)
+        binding = resolved.applications.get(row)
         if not isinstance(binding, dict) or not application_endpoint_is_used(binding):
             continue
-        kind = str(binding.get("protocol") or binding.get("kind") or "").strip()
-        params = {key: binding[key] for key in ("url", "headers", "timeout") if key in binding}
-        if "url" not in params:
-            raise ValueError(f"infra Application endpoint for agent {name!r} requires url")
-        handler = registry.create("agent_comm", binding={"type": kind, "params": params})
-        routes[name] = AgentCommRoute(name, kind, handler)
+        links = [_peer_link(registry, name, row, binding, None)]
+        for step, other in enumerate(binding.get("links") or (), start=1):
+            extra = resolved.applications.get(str(other))
+            if not isinstance(extra, dict) or not application_endpoint_is_used(extra):
+                raise ValueError(f"infra Application {row!r} lists link {other!r}, which is not a used Application row")
+            links.append(_peer_link(registry, name, str(other), extra, 100 - step))
+        routes[name] = links if len(links) > 1 else links[0]
     return routes
+
+
+def _peer_link(registry: Any, name: str, row: str, binding: dict[str, Any], rank: int | None) -> AgentCommRoute:
+    kind = str(binding.get("protocol") or binding.get("kind") or "").strip()
+    params = {key: binding[key] for key in ("url", "headers", "timeout") if key in binding}
+    if "url" not in params:
+        raise ValueError(f"infra Application endpoint for agent {name!r} requires url")
+    handler = registry.create("agent_comm", binding={"type": kind, "params": params})
+    priority = binding.get("priority")
+    return AgentCommRoute(name, kind, handler, priority if isinstance(priority, int) else rank, f"{kind}:{row}")
+
+
+def send_fallback_params(resolved: ResolvedInfra | None) -> dict[str, Any] | None:
+    """Params of the ``fallback`` step of the infra pipeline that applies to a send (``max_routes``, ``on``,
+    ``deadline_s``), or None when the manifest has no such step (the layer's defaults then apply)."""
+    from mas.runtime.layers.compose import layer_id
+
+    for step in (resolved.send_pipeline if resolved is not None else None) or ():
+        if layer_id(step) == "fallback":
+            return dict(step.get("params") or {})
+    return None
+
+
+def discover_peer_agents(
+    registry: Any, peer_routes: dict[str, AgentCommRoute | list[AgentCommRoute]]
+) -> dict[str, tuple[AgentCommRoute, tuple[str, ...]]]:
+    """Ask each distinct peer link which agents it serves (``spec.agency.discover_peers``), once, at startup.
+
+    A link answers through ``alist_agents()``; one that cannot stays a wildcard and adds nothing. A scan that failed
+    is logged and the routes are the manifest's."""
+    from mas.library.standard.lib.comm.peer_directory import scan_peers
+    from mas.runtime.contracts.provider_directory import DiscoveryFailed
+
+    links: dict[str, AgentCommRoute] = {}
+    seen: set[int] = set()
+    for held in peer_routes.values():
+        for link in (held,) if isinstance(held, AgentCommRoute) else held:
+            if id(link.handler) not in seen:
+                seen.add(id(link.handler))
+                links[link.provider] = link
+    if not links:
+        return {}
+    directory = registry.create("provider_directory", binding=None)
+    try:
+        found = run_coroutine(scan_peers(directory, links))
+    except DiscoveryFailed as exc:
+        logger.warning("peer discovery failed, the routes are the manifest's: %s", exc)
+        return {}
+    _announce_peers(registry, directory)
+    return found
+
+
+def _announce_peers(registry: Any, directory: Any) -> None:
+    """Say what the peer scan learned to the run: its snapshot and the table version built from it (a state whose
+    listings do not build a table is not announced; the agent routes refuse the tie when they are built)."""
+    from mas.runtime.contracts.route_table import RouteConflict
+    from mas.runtime.registry.route_state import RouteState
+
+    state = RouteState(directory, registry.create("route_table", binding=None))
+    try:
+        state.build()
+    except RouteConflict:
+        return
+    state.announce()
+
+
+def run_coroutine(coro: Any) -> Any:
+    """Run *coro* to its end from synchronous code, also when a loop is already running in this thread."""
+    import asyncio
+    import concurrent.futures
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coro).result()
+
+
+def best_peer_routes(
+    peer_routes: dict[str, AgentCommRoute | list[AgentCommRoute]],
+    local: Any,
+    local_ids: list[str],
+    *,
+    fallback: dict[str, Any] | None = None,
+) -> dict[str, AgentCommRoute]:
+    """One route per peer, carrying its other links as ``alternates`` (the table orders them, a tie is refused)."""
+    routes = build_agent_comm_routes(local_ids, local, peer_routes, delegated_names=(), fallback=fallback)
+    return {name: routes[name] for name in peer_routes}
 
 
 def standalone_peer_ids(manifest: dict[str, Any] | None, agent_id: str) -> list[str]:
@@ -268,7 +361,10 @@ def open_single_agent_chains(
             instances={agent_id: instance},
             session_id=str(getattr(instance, "session_id", "") or ""),
         )
-        routes = {**direct, **(comms.chain_routes.get(agent_id) or {})}
+        routes = {
+            **best_peer_routes(direct, comms.local, [agent_id], fallback=send_fallback_params(resolved)),
+            **(comms.chain_routes.get(agent_id) or {}),
+        }
         reachable = [peer for peer in declared if peer in routes]
         for peer in declared:
             if peer not in routes:
@@ -490,8 +586,8 @@ def prepare_delegation_entry_session(
         agent_id=entry_id,
     )
     from mas.ctl.executor.subagent_spawner import ledger_from_engine
-    from mas.runtime.engine.tools import spawn_subagent_params
-    from mas.runtime.system_plugins.spawn_ledger import SpawnLedger
+    from mas.library.standard.plugins.system_tools.spawn_ledger import SpawnLedger
+    from mas.runtime.system_plugins.grants import spawn_subagent_params
 
     spawn_params = spawn_subagent_params(enriched.get("spec")) or {}
     engine = getattr(getattr(instance, "driver", None), "engine", None)
@@ -584,7 +680,7 @@ def prepare_delegation_entry_session(
         import time
         import uuid
 
-        from mas.runtime.boundary.receive_api import Envelope
+        from mas.runtime.contracts.receive_api import Envelope
 
         env = Envelope(
             uuid.uuid4().hex, resolved_session_id, sender, recipient, time.time(), text, {"intent": "publish"}
@@ -655,7 +751,7 @@ def wire_peer_delegation(
 
     Returns the list of agent_ids newly wired (for logging/testing).
     """
-    from mas.runtime.boundary.delegation.policy import reachable_peers
+    from mas.runtime.contracts.delegation import reachable_peers
 
     compose = materialized.compose
     wired: set[str] = set(already_wired or ())
@@ -704,11 +800,18 @@ def wire_peer_delegation(
     }
     # Every agent can reach the in-process agents and the peers it names; a chain route replaces the
     # local one for an agent on the chain.
+    discovered = (
+        discover_peer_agents(registry, peer_routes)
+        if (spec.get("agency") or {}).get("discover_peers") is True
+        else None
+    )
     base_routes = build_agent_comm_routes(
         local_agent_ids=local_ids,
         local_handler=comms.local,
         peer_routes=peer_routes,
         delegated_names=delegated_names - chained,
+        discovered=discovered,
+        fallback=send_fallback_params(resolved),
     )
 
     def routes_for(agent_id: str) -> dict[str, AgentCommRoute]:
@@ -721,9 +824,7 @@ def wire_peer_delegation(
         if agent_id in wired:
             if instance is not None:
                 engine = getattr(getattr(instance, "driver", None), "engine", None)
-                from mas.runtime.engine.leaf import leaf_engine
-
-                leaf = leaf_engine(engine)
+                leaf = engine
                 delegation = getattr(leaf, "delegation", None)
                 if hasattr(delegation, "set_routes"):
                     delegation.set_routes(routes_for(agent_id))

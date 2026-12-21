@@ -1,0 +1,36 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The breaker of an MCP client on session setups: a scope whose setup was refused `limit` times in a row fails closed.
+#
+# Each refused setup adds one, up to the limit (more change nothing: only reaching it matters); a setup that worked clears the count. A scope with `limit` refusals is asked about
+# (`ask`) and answers `closed`: the call fails with the refusal it got, without contacting the peer; below the limit
+# it answers `open`. After the window the clock says `expired` and the count is cleared. The refusal, the scope and
+# the window length are not in the table: the clock decides when, the table what.
+schema: machine/v1
+name: mcp_setup_breaker
+doc: "A scope of an MCP client whose session setup was refused limit times in a row fails closed."
+external:
+  "the client": [ask, refused, worked]
+  "the clock": [expired]
+params: ["limit"]
+check_bound: 3
+vars:
+  refusals: {domain: "nat", init: 0}
+observe: ["refusals"]
+inputs:
+  ask: {doc: "a call asks whether the peer may be contacted"}
+  refused: {doc: "a session setup was refused"}
+  worked: {doc: "a session setup worked"}
+  expired: {doc: "the window since the last refusal has passed"}
+rules:
+  - {input: "ask", guard: "refusals >= limit", out: "'closed'"}
+  - {input: "ask", guard: "refusals < limit", out: "'open'"}
+  - {input: "refused", guard: "refusals < limit", set: {refusals: "refusals + 1"}, out: "'noted'"}
+  - {input: "refused", guard: "refusals >= limit", out: "'noted'"}
+  - {input: "worked", set: {refusals: "0"}, out: "'cleared'"}
+  - {input: "expired", set: {refusals: "0"}, out: "'cleared'"}
+properties:
+  closed_only_after_a_refusal: {kind: transition, expr: "out != 'closed' or refusals > 0", when: "input == 'ask'", doc: "a scope that was never refused is never closed"}
+  asking_changes_nothing: {kind: transition, expr: "next_refusals == refusals", when: "input == 'ask'"}
+  a_good_setup_reopens: {kind: transition, expr: "next_refusals == 0", when: "input == 'worked' or input == 'expired'"}
+  can_be_open: {kind: reaches, expr: "refusals == 0"}

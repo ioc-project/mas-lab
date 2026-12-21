@@ -278,18 +278,14 @@ def test_compile_mas_entry_control_uses_workflow_entry(tmp_path: Path) -> None:
     assert "governance" not in (compiled.agents["bill"].get("spec") or {})
 
 
-def test_compile_minus_o_control_does_not_copy_governance() -> None:
-    compiled = compile_manifest(
-        TUTORIAL_1 / "agent.yaml",
-        [TUTORIAL_1 / "controls/governance-hitl.yaml"],
-        validate=False,
-    )
+def test_compile_with_a_control_does_not_copy_governance() -> None:
+    row = control_row_from_path(TUTORIAL_1 / "controls/governance-hitl.yaml")
+    compiled = compile_manifest(TUTORIAL_1 / "agent.yaml", [], validate=False, control_rows=[row])
     assert compiled.agent is not None
     assert "governance" not in compiled.agent["spec"]
     assert "observability" not in compiled.agent["spec"]
-    from mas.ctl.session.flavour_control import control_lists_for_agent, control_row_from_path
+    from mas.ctl.session.flavour_control import control_lists_for_agent
 
-    row = control_row_from_path(TUTORIAL_1 / "controls/governance-hitl.yaml")
     gov = control_lists_for_agent([row], agent_id="desk", entry_id="desk")["governance"]
     assert gov[0]["sample_governance"]["hitl_on_tool"] is True
 
@@ -772,9 +768,9 @@ def test_an_agent_without_a_model_gets_the_one_its_mas_names(tmp_path: Path) -> 
 
 
 def test_compile_writes_the_cache_facts_a_run_decides_on():
+    from mas.library.standard.lib.llm.model_data import default_model_data
+    from mas.library.standard.lib.llm.request import sampling_settings_from_entry
     from mas.library.standard.plugins.llm.http_protocol import cache_breakpoints
-    from mas.runtime.engine.llm_model_data import default_model_data
-    from mas.runtime.engine.llm_request import sampling_settings_from_entry
 
     row = _compiled_row({"id": "main", "model": "us.anthropic.claude-sonnet-4-5-20250929-v1:0"})
     record = row["model_data"]

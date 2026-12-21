@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 from mas.ctl.session.bootstrap import InstantiationOptions, instantiate_runtime
+from mas.runtime.doors import engine_summary_call
 
 REFUSAL = "Budget exceeded: max LLM calls reached."
 
@@ -61,7 +62,7 @@ def test_the_engines_own_calls_draw_on_the_ceiling_the_turns_used(tmp_path: Path
     assert [_answers(instance, f"t{i}") for i in range(3)] == [["ok"], ["ok"], [REFUSAL]]
     engine = instance.driver.engine
     with pytest.raises(RuntimeError, match="history summarizer: LLM call budget exceeded"):
-        asyncio.run(engine.asummarize_messages([{"role": "user", "content": "x"}]))
+        asyncio.run(engine_summary_call(engine)([{"role": "user", "content": "x"}]))
     assert llm.calls == 2
 
 
@@ -69,7 +70,7 @@ def test_the_ceiling_leaves_room_for_the_summarizer_it_has_not_used(tmp_path: Pa
     instance, llm = _instantiate({"budget": {"max_llm_calls": 2}}, tmp_path, monkeypatch)
     assert _answers(instance, "first") == ["ok"]
     engine = instance.driver.engine
-    assert asyncio.run(engine.asummarize_messages([{"role": "user", "content": "x"}])) == "ok"
+    assert asyncio.run(engine_summary_call(engine)([{"role": "user", "content": "x"}])) == "ok"
     assert _answers(instance, "second") == [REFUSAL]
     assert llm.calls == 2
 

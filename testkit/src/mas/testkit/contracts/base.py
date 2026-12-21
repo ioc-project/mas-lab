@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import traceback
 from collections.abc import Callable
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, ClassVar
 
 Invariants = dict[str, tuple[str, Callable[[Any], None]]]
 Report = list[tuple[str, str, str, str]]
@@ -108,6 +109,139 @@ def run_all(
     return report
 
 
+@dataclass(frozen=True)
+class Kit:
+    """A contract kit as its module declares it: its invariants, the kit name its ``applies.d`` table is filed under
+    and the function that reads what a plugin declares. Everything else a kit needs (running it, one test per
+    invariant) is derived from this."""
+
+    invariants: Invariants
+    checks: str | None = None
+    declared: Callable[[Any], set[str] | frozenset[str]] | None = None
+
+    def applies(self, subject: Any) -> Applies | None:
+        if self.checks is None:
+            return None
+        return Applies(self.checks, self.declared(subject) if self.declared else set())
+
+    def run(self, subject: Any = None, only: list[str] | None = None) -> Report:
+        """Run each invariant on its own: ``(id, statement, verdict, detail)``, verdict ok, skip, fail or error."""
+        return run_all(self.invariants, subject, only, self.applies(subject))
+
+    def check(self, subject: Any, inv_id: str) -> None:
+        """One invariant as a test: skipped when outside the plugin's contract, a failure carries the kit's statement
+        and the trace of the check."""
+        import pytest
+
+        rows = self.run(subject, [inv_id])
+        if not rows:
+            pytest.skip(OUTSIDE_CONTRACT.get(inv_id) or "not in this plugin's contract")
+        _, statement, verdict, detail = rows[0]
+        assert verdict == "ok", f"{inv_id}: {statement}\n{detail}\n{TRACES.get(inv_id, '')}".rstrip()
+
+
+class Conformance:
+    """Pytest mixin every kit's ``<Kind>Conformance`` extends: set ``kit`` and define ``_subject``, and each invariant
+    of the kit runs as one test."""
+
+    kit: ClassVar[Kit]
+
+    def _subject(self) -> Any:
+        raise NotImplementedError
+
+    def pytest_generate_tests(self, metafunc: Any) -> None:
+        if "inv_id" in metafunc.fixturenames:
+            metafunc.parametrize("inv_id", list(self.kit.invariants))
+
+    def test_invariant(self, inv_id: str) -> None:
+        self.kit.check(self._subject(), inv_id)
+
+
+class PluginConformance(Conformance):
+    """The mixin of a kit whose subject is a plugin built by ``make_plugin``: set ``plugin_class`` (or override
+    ``make_plugin``) and the kit's ``subject_type`` is built over it."""
+
+    subject_type: ClassVar[type]
+    plugin_class: type | None = None
+    plugin_name: str | None = None
+
+    def make_plugin(self) -> Any:
+        assert self.plugin_class is not None, "set plugin_class or override make_plugin"
+        return self.plugin_class()
+
+    def _subject(self) -> Any:
+        return self.subject_type(self.make_plugin, self.plugin_name or type(self.make_plugin()).__name__)
+
+
+def params_valid(schema: dict[str, Any], params: dict[str, Any]) -> bool:
+    """Whether ``params`` fit a plugin's ``PARAMS_SCHEMA``."""
+    import jsonschema
+
+    return jsonschema.Draft7Validator(schema).is_valid(params)
+
+
+def refuses_unknown_param(s: Any) -> None:
+    """The schema refuses a parameter the plugin does not read (``s`` has ``schema()`` and ``examples()``): the body of
+    the invariant every kit with a ``PARAMS_SCHEMA`` registers under its own id."""
+    schema = s.schema()
+    for params in s.examples():
+        assert not params_valid(schema, {**params, "__nope__": 1}), "PARAMS_SCHEMA accepts a parameter nothing reads"
+
+
+def params_examples(schema: dict[str, Any], params: dict[str, Any] | None = None, sample: Any = None) -> list[dict]:
+    """The parameter sets a kit builds a plugin with: the ones it was given, else the ``examples`` of its
+    ``PARAMS_SCHEMA`` (or the kit's ``sample`` of it), else the empty set when the schema accepts it."""
+    import jsonschema
+
+    if params is not None:
+        return [params]
+    if listed := schema.get("examples") or sample:
+        return [dict(e) for e in listed]
+    if not jsonschema.Draft7Validator(schema).is_valid({}):
+        raise AssertionError("its PARAMS_SCHEMA requires parameters and lists no example of them: add `examples` to it")
+    return [{}]
+
+
+def chat_turn(n: int, *, tools: int = 0, text: str = "x") -> list[dict]:
+    """One user turn: the question, then an assistant answer, with ``tools`` calls asked and answered in between."""
+    out: list[dict] = [{"role": "user", "content": f"question {n} {text}"}]
+    if tools:
+        ids = [f"call-{n}-{i}" for i in range(tools)]
+        out.append(
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {"id": i, "type": "function", "function": {"name": "t", "arguments": "{}"}} for i in ids
+                ],
+            }
+        )
+        out += [{"role": "tool", "tool_call_id": i, "content": f"result {i} {text}"} for i in ids]
+    out.append({"role": "assistant", "content": f"answer {n} {text}"})
+    return out
+
+
+def unwrap_factory(make: Callable[..., Any]) -> Callable[..., Any] | None:
+    """The class and params a ``lambda: cls(**params)`` closes over, so arguments can be added to the call."""
+    cells = [c.cell_contents for c in (getattr(make, "__closure__", None) or ())]
+    cls = next((c for c in cells if isinstance(c, type)), None)
+    params = next((c for c in cells if isinstance(c, dict)), {})
+    return (lambda **kw: cls(**{**params, **kw})) if cls is not None else None
+
+
+def pid_alive(pid: int) -> bool:
+    """Whether a process with this id exists (one this user may not signal still counts)."""
+    import os
+
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 _EVENT_KEYS = frozenset({"event", "kind", "plugin", "api", "reason", "agent_id", "session_id", "record"})
 
 
@@ -128,10 +262,10 @@ def probe_undeclared(
     the host builds it, once, and each undeclared API is called in turn: it must raise ``ApiNotDeclared`` naming the
     API and carrying no value, leave exactly one ``api_refused`` event (and one count on the API), and leave the
     snapshot as it was. A declared API must reach its door. The same is asked again with the per-call checks on
-    (``MAS_API_DEBUG``). Returns the problems found, one line each; empty when the gate holds."""
+    (``engine.api_debug``). Returns the problems found, one line each; empty when the gate holds."""
     import asyncio
 
-    from mas.runtime.boundary.apis import ALL, ApiNotDeclared, build_api
+    from mas.runtime.contracts.apis import ALL, ApiNotDeclared, build_api
 
     bad: list[str] = []
     for debug_on in (False, True):

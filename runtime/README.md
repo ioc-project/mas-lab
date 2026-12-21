@@ -109,7 +109,7 @@ run_session_loop(controller, scripted=["Hello"])
 |-------|----------------|
 | **Kernel** | `RuntimeKernel` + `KernelDriver` — schedules egress, runs envelopes |
 | **Envelope** | Authorize → execute → validate on every `LLM_CALL` / `TOOL_CALL` |
-| **Design patterns** | `ReactPlugin`, `PlanExecutePlugin`, … via `evaluate_next` / `handle_event` |
+| **Design patterns** | `ReactPlugin`, `PlanExecutePlugin`, … via `decide(turn)` |
 | **Contracts** | Stable plugin boundaries — see [contracts-reference.md](docs/contracts-reference.md) |
 | **Governance** | Policy at egress chokepoints — see [governance-policy-engine.md](docs/governance-policy-engine.md) |
 

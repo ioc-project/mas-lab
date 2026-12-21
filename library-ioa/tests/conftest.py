@@ -8,7 +8,7 @@ import socket
 import time
 from collections.abc import Iterator
 
-import mas.third_party_otel  # noqa: F401
+import library_ioa  # noqa: F401  # pins the A2A SDK's flag before any a2a import
 import pytest
 
 

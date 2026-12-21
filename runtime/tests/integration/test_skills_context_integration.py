@@ -3,18 +3,24 @@
 """Skills context integration — fully in library-skills; no runtime skill imports."""
 
 import pytest
+from agentskills.spec import skill_refs_from_manifest
 from mas.library.skills.lib.resolver import resolve_skill_path
-from mas.library.skills.lib.spec import skill_refs_from_manifest
 from mas.library.skills.plugins.sk_catalog import SkillCatalogPlugin, attach_skill_catalog_plugin
-from mas.runtime.boundary.context.assemble import assemble_llm_messages
-from mas.runtime.boundary.context.chunk_meta import attach_chunk_meta
-from mas.runtime.driver.mocks import AutoCtxAssembler
-from mas.runtime.engine.tool_dispatch import format_tool_result
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
+from mas.runtime.contracts.chunk_meta import attach_chunk_meta
+from mas.runtime.contracts.context_assembly import assemble_llm_messages
+from mas.runtime.contracts.session_handles import SessionHandles
+from mas.runtime.driver.executors.tool import format_tool_result
 
 
 def test_skill_refs_from_manifest():
     manifest = {"spec": {"skills": ["skills/demo"]}}
     assert skill_refs_from_manifest(manifest) == ["skills/demo"]
+
+
+def test_skills_are_read_from_spec_skills_only():
+    assert skill_refs_from_manifest({"spec": {"context_manager": {"skills": ["a"]}}}) == []
+    assert skill_refs_from_manifest({"spec": {"context_manager": "summarising", "skills": ["a"]}}) == ["a"]
 
 
 def test_resolve_and_load_skill_md(tmp_path):
@@ -103,14 +109,14 @@ def test_attach_populates_ctx_skill_registry(tmp_path):
     )
 
     class _Ctx:
-        pass
+        handles = SessionHandles()
 
     ctx = _Ctx()
     manifest = {"spec": {"skills": ["my-skill"]}}
     plugin = attach_skill_catalog_plugin(ctx, manifest, tmp_path)
     assert plugin is not None
-    assert ctx.skill_registry is plugin.registry
-    assert ctx.skill_registry.get("my-skill") is not None
+    assert ctx.handles.skill_registry is plugin.registry
+    assert ctx.handles.skill_registry.get("my-skill") is not None
     # plugin_collection has both catalog + activated-skills plugin
     assert hasattr(ctx, "plugin_collection")
     assert len(ctx.plugin_collection) == 2
@@ -126,7 +132,7 @@ async def test_active_skill_is_reported_as_pinned_context_without_body_text(tmp_
     manifest = {"spec": {"skills": ["my-skill"], "context_manager": {"type": "stack"}}}
     ctx = AutoCtxAssembler(manifest=manifest)
     attach_skill_catalog_plugin(ctx, manifest, tmp_path)
-    ctx.activated_skills_plugin.add_activated("my-skill", "# Body\nSECRET_SKILL_TEXT")
+    ctx.handles.activated_skills_plugin.add_activated("my-skill", "# Body\nSECRET_SKILL_TEXT")
 
     await assemble_llm_messages(
         ctx,
@@ -166,7 +172,7 @@ async def test_activated_skill_body_survives_compaction_once(tmp_path, pin_activ
     }
     ctx = AutoCtxAssembler(manifest=manifest)
     attach_skill_catalog_plugin(ctx, manifest, tmp_path, pin_activated=pin_activated)
-    ctx.skill_pin_activated = pin_activated
+    ctx.handles.skill_pin_activated = pin_activated
     result = SkillToolsPlugin().on_execute_tool("activate_skill", {"name": "my-skill"}, ctx=ctx)
     text = format_tool_result(result, ctx=ctx, call_id="c1")
     tool_msg = attach_chunk_meta(

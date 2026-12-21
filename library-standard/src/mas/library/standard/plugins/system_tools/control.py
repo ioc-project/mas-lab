@@ -8,7 +8,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from mas.runtime.engine.tools import CONTROL_TOOLS
+from mas.runtime.contracts.session_handles import handles_of, ids_of
 from mas.runtime.system_plugins import (
     CallContext,
     InstanceSystemPlugin,
@@ -16,6 +16,7 @@ from mas.runtime.system_plugins import (
     ToolDefinition,
     UnknownSystemToolError,
 )
+from mas.runtime.system_plugins.grants import CONTROL_TOOLS
 
 
 def control_advertise_specs() -> list[dict[str, Any]]:
@@ -86,11 +87,12 @@ class ControlTools:
 
     def _bound(self, ctx: Any | None) -> tuple[Any, str]:
         control = self.control or getattr(ctx, "control", None)
-        session_id = self.session_id or str(getattr(ctx, "session_id", "") or "")
+        session_id = self.session_id or ids_of(ctx)[0]
         return control, session_id
 
     def on_collect_tools(self, *, ctx: Any = None) -> list[dict[str, Any]]:
-        if not getattr(ctx, "allow_control_tools", False):
+        handles = handles_of(ctx)
+        if handles is None or not handles.allow_control_tools:
             return []
         control, session_id = self._bound(ctx)
         if control is None or not session_id:

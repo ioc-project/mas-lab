@@ -8,19 +8,17 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from mas.library.standard.lib.context.assembly_cache import cached_context_manager
 from mas.library.standard.plugins.context.assembler import ContextAssemblerPlugin
 from mas.library.standard.plugins.context.conversation import StackConversation
-from mas.runtime.boundary.context.assemble import assemble_llm_messages
-from mas.runtime.boundary.context.assembly_cache import (
-    cached_assembler,
-    cached_context_manager,
-)
-from mas.runtime.boundary.context.provider_invariant import (
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
+from mas.library.standard.plugins.engine.live import LiveLlmEngine
+from mas.runtime.contracts.context_assembly import (
     ProviderPayloadError,
+    assemble_llm_messages,
     assert_provider_payload,
+    cached_assembler,
 )
-from mas.runtime.driver.mocks import AutoCtxAssembler
-from mas.runtime.engine.llm_live import LiveLlmEngine
 
 
 def _tool_turn(call_id: str, *, content: str = "result") -> list[dict[str, Any]]:
@@ -56,7 +54,7 @@ def test_assembler_is_cached_per_ctx_and_manifest_identity() -> None:
 async def test_dispatcher_rejects_plugin_without_assemble_messages(monkeypatch: pytest.MonkeyPatch) -> None:
     ctx = AutoCtxAssembler(last_user_text="hi")
     monkeypatch.setattr(
-        "mas.runtime.boundary.context.assemble.cached_assembler",
+        "mas.runtime.contracts.context_assembly.cached_assembler",
         lambda _ctx, _manifest: object(),
     )
     with pytest.raises(TypeError, match="assemble_messages"):

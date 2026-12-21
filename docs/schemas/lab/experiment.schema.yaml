@@ -3,6 +3,8 @@
 $schema: "http://json-schema.org/draft-07/schema#"
 $id: "mas-lab/experiment/v1"
 title: "mas-lab experiment manifest (v1)"
+# The name this schema answers to in the kind index (a manifest names its kind in `kind:` or by shape).
+x-kind: "experiment"
 description: >
   Schema for experiment.yaml — declarative batch benchmark configuration.
   Top-level key must be 'experiment:'.  All relative paths are resolved from

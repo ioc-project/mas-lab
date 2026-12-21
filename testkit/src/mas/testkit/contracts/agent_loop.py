@@ -45,9 +45,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import pytest
-from mas.runtime.boundary.loop import LoopError, LoopReply, LoopTask
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.runtime.contracts.agent_loop import LoopError, LoopReply, LoopTask
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -404,7 +403,7 @@ class _Verdict:
 )
 def _governed_boundary(s: AgentLoopSubject) -> None:
     from mas.library.standard.plugins.loop.governed import GovernedLoop
-    from mas.runtime.boundary.loop import LoopDenied
+    from mas.runtime.contracts.agent_loop import LoopDenied
     from mas.runtime.kernel.config import KernelConfig
 
     alone = s.loop()
@@ -460,8 +459,8 @@ def _governed_boundary(s: AgentLoopSubject) -> None:
     "starts no process outside the door.",
 )
 def _process_door(s: AgentLoopSubject) -> None:
-    from mas.runtime.boundary import host_doors
-    from mas.runtime.boundary.apis import declared_uses
+    from mas.runtime import doors as host_doors
+    from mas.runtime.contracts.apis import declared_uses
     from mas.testkit.contracts.base import probe_undeclared
     from mas.testkit.contracts.host_door_probes import counted, spawn_guard
 
@@ -634,7 +633,7 @@ class _Comm:
 
     async def asend(self, target: str, text: str, **kw: Any) -> str:
         if self.fail:
-            from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+            from mas.runtime.contracts.agent_comm import AgentCommError
 
             raise AgentCommError("the remote agent failed")
         return text
@@ -700,7 +699,7 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> AgentLoopSubject:
 
 
 def _starts(cls: type) -> bool:
-    from mas.runtime.boundary.apis import declared_uses
+    from mas.runtime.contracts.apis import declared_uses
 
     return "process.start" in declared_uses(cls, "agent_loop")
 
@@ -710,12 +709,14 @@ def declared(subject: AgentLoopSubject) -> set[str]:
     return {"starts_process"} if subject.starts_process is True else set()
 
 
-def run_invariants(subject: AgentLoopSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("agent_loop", declared(subject)))
+KIT = Kit(INVARIANTS, "agent_loop", declared)
+run_invariants = KIT.run
 
 
-class AgentLoopConformance:
+class AgentLoopConformance(Conformance):
     """Pytest mixin: subclass it, override ``make_plugin`` (and ``make_failing``), and every invariant runs."""
+
+    kit = KIT
 
     plugin_name: str | None = None
 
@@ -740,14 +741,3 @@ class AgentLoopConformance:
         name = self.plugin_name or self.make_plugin().loop_id
         cls = type(self.make_plugin())
         return AgentLoopSubject(self.make_plugin, name, failing, env, hostile, self.binding, _starts(cls), cls)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        subject = self._subject()
-        if why := Applies("agent_loop", declared(subject)).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(subject)
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

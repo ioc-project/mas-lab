@@ -7,7 +7,6 @@ from __future__ import annotations
 import sys
 
 from mas.ctl.run_progress import print_answer
-from mas.ctl.ui.display import ConversationDisplay
 from mas.runtime.schema.egress import EmitHitlRequest
 
 
@@ -73,7 +72,7 @@ class StdoutConversationDisplay:
         self._out.flush()
 
     def on_hitl_request(self, request: EmitHitlRequest) -> None:
-        from mas.runtime.boundary.hitl.presentation import format_hitl_brief
+        from mas.ctl.ui.hitl_brief import format_hitl_brief
 
         self._err.write("\n── HITL ──\n")
         self._err.write(format_hitl_brief(request) + "\n")
@@ -97,7 +96,3 @@ class StdoutConversationDisplay:
 
     def on_error(self, message: str) -> None:
         self.on_turn_error(message)
-
-
-def as_display(d: StdoutConversationDisplay) -> ConversationDisplay:
-    return d

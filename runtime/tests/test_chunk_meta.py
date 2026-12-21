@@ -1,13 +1,13 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-from mas.runtime.boundary.context.archive import ConversationChunkStore
-from mas.runtime.boundary.context.chunk_meta import (
+from mas.library.standard.lib.context.archive import ConversationChunkStore
+from mas.runtime.contracts.chunk_meta import (
     attach_chunk_meta,
     pop_tool_chunk,
     strip_chunk_meta,
     strongest_pin_policy,
 )
-from mas.runtime.engine.tool_dispatch import format_tool_result
+from mas.runtime.driver.executors.tool import format_tool_result
 
 
 def test_markup_without_metadata_is_not_pinned() -> None:
@@ -28,7 +28,7 @@ def test_markup_without_metadata_is_not_pinned() -> None:
 
 
 def test_project_tool_result_attaches_pending_chunk() -> None:
-    from mas.runtime.boundary.context.working_memory import WorkingMemoryStore
+    from mas.library.standard.lib.context.working_memory_store import WorkingMemoryStore
 
     ctx = type("Ctx", (), {})()
     format_tool_result(
@@ -63,7 +63,7 @@ def test_activate_skill_chunk_is_stripped_from_model_json() -> None:
     assert "SKILL BODY" in text
     assert "pin_policy" not in text
     assert '"chunk"' not in text
-    from mas.runtime.boundary.context.chunk_meta import take_pending_chunk_meta
+    from mas.runtime.contracts.chunk_meta import take_pending_chunk_meta
 
     meta = take_pending_chunk_meta(ctx, "c1")
     assert meta["pin_policy"] == "never"

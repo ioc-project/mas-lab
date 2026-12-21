@@ -27,8 +27,7 @@ properties:
     default: connect
     description: >-
       connect (this process is a client of the MCP endpoint), listen (this
-      process serves it), or [connect, listen]. use, deploy and use-and-deploy
-      are deprecated aliases, still read.
+      process serves it), or [connect, listen].
     oneOf:
       - type: string
         enum: [connect, listen]
@@ -36,11 +35,6 @@ properties:
         items: {type: string, enum: [connect, listen]}
         minItems: 1
         uniqueItems: true
-      - type: string
-        enum: [use, deploy, use-and-deploy]
-        deprecated: true
-        x-deprecation: infra.usage
-        x-replaced-by: "connect, listen, or [connect, listen]"
   transport:
     type: string
     description: "stdio | streamable-http | sse | http | slim (implied by a slim:// url)"

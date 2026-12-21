@@ -12,8 +12,8 @@ from library_ioa.plugins.mcp.aliases import alias_table as mcp_alias_table
 from library_ioa.plugins.mcp.classifier import MCPTransportClassifier
 from library_ioa.plugins.slim.aliases import alias_table as slim_alias_table
 from library_ioa.plugins.slim.classifier import SlimTransportClassifier
+from mas.runtime.contracts.transport_classifier import Drop, Emit, Passthrough, SpanView
 from mas.runtime.schema.transport import DISCOVERY, INTERNAL, SESSION
-from mas.runtime.transport.classifier import Drop, Emit, Passthrough, SpanView
 
 FIXTURES = Path(__file__).resolve().parents[2] / "library-telemetry" / "tests" / "transport" / "fixtures"
 

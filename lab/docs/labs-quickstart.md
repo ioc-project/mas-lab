@@ -96,7 +96,7 @@ Details: [paper/index.md](../../docs/paper/index.md).
 
 ## Observability in benchmarks
 
-Benchmarks enable **`events.jsonl`** through the **flavour** and **overlays** in the experiment manifest. They do not use `mas-ctl --events`. See [cli/observability.md](../../docs/cli/observability.md).
+Benchmarks enable **`events.jsonl`** through the **flavour** and **overlays** in the experiment manifest. They do not use `mas-ctl --run-dir`. See [cli/observability.md](../../docs/cli/observability.md).
 
 ## Next
 

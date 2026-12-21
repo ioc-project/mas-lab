@@ -8,8 +8,8 @@ import threading
 from typing import Any
 
 import pytest
-from mas.runtime.engine.tool_dispatch import aexecute_engine_tool
-from mas.runtime.engine.tool_workers import ToolPlacement
+from mas.runtime.driver.executors.tool import aexecute_engine_tool
+from mas.runtime.driver.placement import ToolPlacement
 from mas.runtime.reliability.classes import ClassifiedFailure
 
 

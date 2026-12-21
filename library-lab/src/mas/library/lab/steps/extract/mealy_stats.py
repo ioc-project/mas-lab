@@ -83,17 +83,10 @@ from mas.lab.benchmark.pipeline.artifact_paths import (
     resolve_step_artifact_path,
     resolve_step_root,
 )
-from mas.runtime.trace_io import open_trace
+from mas.library.lab.steps.extract.trace_stats import item_group as group_of_item
+from mas.library.standard.lib.observability.trace_io import open_trace
 
 logger = logging.getLogger(__name__)
-
-_GROUP_MAP = [
-    ("itemn", "nominal"),
-    ("itemf", "fault"),
-    ("itemr", "recall"),
-    ("itemc", "combination"),
-    ("itemg", "guardrail"),
-]
 
 _GOV_HOOKS = [
     "pre_execution",
@@ -102,13 +95,6 @@ _GOV_HOOKS = [
     "pre_agent_communication",
     "user_output",
 ]
-
-
-def _item_group(item: str) -> str:
-    for prefix, group in _GROUP_MAP:
-        if item.startswith(prefix):
-            return group
-    return "other"
 
 
 def _run_index(run_dir: str) -> int:
@@ -131,7 +117,7 @@ def _extract_mealy_rows(
         logger.warning("Failed to read %s: %s", events_path, exc)
         return []
 
-    item_group = _item_group(item)
+    item_group = group_of_item(item)
 
     # ── Execution spans: pair execution_start/end by call_id ─────────────────
     ex_starts: Dict[str, Dict] = {}

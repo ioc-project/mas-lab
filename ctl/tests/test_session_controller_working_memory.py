@@ -8,14 +8,14 @@ docs/design/working-memory-compaction.md: one mechanism, not two."""
 from __future__ import annotations
 
 from mas.ctl.session.controller import ConversationConfig, SessionController
-from mas.runtime.boundary.context.working_memory_registry import (
-    WorkingMemoryConfig,
+from mas.library.standard.lib.context.working_memory_registry import (
     WorkingMemoryRegistry,
     get_working_memory_registry,
     reset_working_memory_registry,
 )
+from mas.runtime.contracts.context_host import WorkingMemoryConfig
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
 from mas.runtime.schema.ingress import EngineIoReturn
 
 

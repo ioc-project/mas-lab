@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from kit_rows import one_row
 from mas.library.standard.plugins.engine_tools.subagent_spawner import SubagentSpawner
-from mas.runtime.boundary.engine_tools import gated_engine_tool_context
+from mas.runtime.contracts.engine_tools import gated_engine_tool_context
 from mas.testkit.contracts.engine_tool_provider import (
     INVARIANTS,
     EngineToolProviderConformance,

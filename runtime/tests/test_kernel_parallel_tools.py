@@ -7,9 +7,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import pytest
-from mas.runtime.boundary.obs.observability_plugin import ObservabilityPlugin
-from mas.runtime.boundary.obs.transition import TransitionEvent
+from mas.runtime.contracts.observability import ObservabilityPlugin, TransitionEvent
 from mas.runtime.driver.driver import DriverTrace, KernelDriver
+from mas.runtime.driver.executors.calls import Tool
 from mas.runtime.kernel.orchestrator import RuntimeKernel
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn
@@ -60,14 +60,14 @@ async def test_dispatch_engine_batch_records_correct_tool_per_correlation_id():
         q.apply("calls", "register", cid=cid, kind="TOOL", op="TOOL_CALL")
     # Simulates the leftover state after schedule_parallel_tools_egress's loop
     # has run: these single fields hold whichever spec was set LAST.
-    q.pending_tool_name = "delegate_to_concierge_agent"
-    q.pending_tool_args = {"task": "check fares"}
+    q.assign("pending_tool_name", "delegate_to_concierge_agent")
+    q.assign("pending_tool_args", {"task": "check fares"})
 
     ios = [
         InvokeEngineIo(correlation_id=1, op="TOOL_CALL"),
         InvokeEngineIo(correlation_id=2, op="TOOL_CALL"),
     ]
-    await driver._adispatch_engine_batch(ios, DriverTrace())
+    await Tool().run(driver, DriverTrace(), ios)
 
     execs = {e.correlation_id: e for e in cap.seen if e.attributes.get("activity") == "contract_execute"}
     assert set(execs) == {1, 2}

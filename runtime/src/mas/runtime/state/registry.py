@@ -10,7 +10,7 @@ from collections.abc import Callable, Collection, Iterator, Mapping, Sequence, S
 from dataclasses import dataclass, fields, is_dataclass
 from typing import Any, Protocol, runtime_checkable
 
-from mas.runtime.boundary.apis import build_api
+from mas.runtime.contracts.apis import build_api
 from mas.runtime.state.codec import (
     StateCodecError,
     apply_state,
@@ -229,9 +229,6 @@ class StateRegistry:
     def owned(self, name: str) -> PluginState:
         return self._maps[name].state
 
-    def owner_of(self, name: str) -> str:
-        return self._maps[name].owner
-
     def view(self, name: str) -> StateView:
         return StateView(self._maps[name].state)
 
@@ -365,7 +362,7 @@ def bind_stateful(
 
     ``instance`` names the map when the same plugin class is attached more than once in an agent.
     """
-    from mas.runtime.boundary.gov.plugin import GovernancePluginChain
+    from mas.runtime.edge.gov_chain import GovernancePluginChain
     from mas.runtime.state.fields import Stateful
 
     if isinstance(plugin, GovernancePluginChain):

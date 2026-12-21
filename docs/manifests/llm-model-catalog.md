@@ -76,8 +76,8 @@ wins. A file is read once per process. Serve the model with an infra row as usua
 ([infra.md: Served models](infra.md#served-models)); the row's `model` is this id.
 
 Schema: [`llm-model-catalog.schema.yaml`](../schemas/runtime/llm-model-catalog.schema.yaml).
-Data: `runtime/src/mas/runtime/spec/llm-model-catalog.yaml` (`metadata.version`).
-Loader: `mas.runtime.engine.llm_model_catalog`.
+Data: `library-standard/src/mas/library/standard/lib/llm/data/llm-model-catalog.yaml` (`metadata.version`).
+Loader: `mas.library.standard.lib.llm.catalog`.
 
 ## Why a curated catalog
 
@@ -91,7 +91,7 @@ A sync unions `modalities` with the list already on the row, so a curated token 
 
 ## Model data: prompt-cache facts for many models
 
-The curated catalog lists a few dozen models. `runtime/src/mas/runtime/spec/llm-model-data.json` covers several thousand and says two things about each model: how it caches a prompt, and its context window (LiteLLM `max_input_tokens`, models.dev `limit.context`). The window is read only for a model the catalog does not list and the spec gives no window for. It is shipped inside `mas-runtime`, not a separate package.
+The curated catalog lists a few dozen models. `library-standard/src/mas/library/standard/lib/llm/data/llm-model-data.json` covers several thousand and says two things about each model: how it caches a prompt, and its context window (LiteLLM `max_input_tokens`, models.dev `limit.context`). The window is read only for a model the catalog does not list and the spec gives no window for. It is shipped inside `mas-runtime`, not a separate package.
 
 For each model it holds, when a source says so:
 

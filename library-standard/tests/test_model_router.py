@@ -4,15 +4,32 @@
 
 from __future__ import annotations
 
+import json
 import threading
 from typing import Any
 
 import pytest
+from mas.library.standard.lib.llm.model_routing import ModelRouting
+from mas.library.standard.lib.llm.providers import iter_model_provider_specs, routed_provider
 from mas.library.standard.plugins.model_router.rules import RulesRouter
+from mas.runtime.contracts.model_catalog import current_catalog
 from mas.runtime.contracts.model_router import RouteCandidate, RouteRequest, RoutingError
 from mas.runtime.layers.lifecycle import Lifecycle
-from mas.runtime.registry.llm_model_router import RoutedProvider, build_router, modalities_of
-from mas.runtime.registry.llm_provider_registry import iter_model_provider_specs, routed_provider
+from mas.runtime.registry.llm_model_router import build_router, modalities_of
+from mas.runtime.registry.llm_provider_registry import LLMProviderRegistry
+
+
+@pytest.fixture(autouse=True)
+def _restore_catalog_aliases() -> Any:
+    """An alias an infra registers lives in the process-wide catalog: give it back after each test."""
+    catalog = current_catalog()
+    saved, models = dict(catalog._alias_index), dict(catalog.models)
+    yield
+    catalog._alias_index.clear()
+    catalog._alias_index.update(saved)
+    catalog.models.clear()
+    catalog.models.update(models)
+
 
 _CANDIDATES = [
     RouteCandidate(model="gemma4", hints=("cheap", "local"), leaf="gw"),
@@ -27,6 +44,14 @@ _IMAGE = [
         ],
     }
 ]
+
+
+def RoutedProvider(inner: Any, router: Any, candidates: Any) -> LLMProviderRegistry:  # noqa: N802
+    registry = LLMProviderRegistry()
+    registry.register_provider(inner, models="*")
+    routing = ModelRouting(router, candidates)
+    registry.configure(alternates=routing.alternates, order=routing.order)
+    return registry
 
 
 class _Inner(Lifecycle):
@@ -134,12 +159,13 @@ def test_a_provider_is_wrapped_only_when_an_infra_declares_a_router() -> None:
     assert routed_provider(inner, {"gw": _leaf()}) is inner and routed_provider(inner, None) is inner
     router = {"type": "rules", "params": {"default": "cheap"}}
     wrapped = routed_provider(inner, {"gw": _leaf(router=router), "b": _leaf(router=dict(router))})
-    assert isinstance(wrapped, RoutedProvider)
-    assert [(c.model, c.hints, c.leaf) for c in wrapped.candidates][:2] == [
+    assert isinstance(wrapped, LLMProviderRegistry) and wrapped.routing is not None
+    candidates = wrapped.routing.candidates
+    assert [(c.model, c.hints, c.leaf) for c in candidates][:2] == [
         ("gemma4", ("cheap",), "gw"),
         ("gpt-4o", ("strong",), "gw"),
     ]
-    assert wrapped.candidates[0].info is not None and wrapped.candidates[0].info.context_window == 262144
+    assert candidates[0].info is not None and candidates[0].info.context_window == 262144
     with pytest.raises(ValueError, match="declare different models.router"):
         routed_provider(inner, {"gw": _leaf(router=router), "b": _leaf(router={"type": "rules"})})
     with pytest.raises(ValueError, match="nothing to route between"):
@@ -159,7 +185,6 @@ def test_every_served_model_of_a_routed_leaf_is_claimed_by_its_provider() -> Non
 
 @pytest.fixture
 def chat_endpoint():
-    import json
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     bodies: list[dict[str, Any]] = []
@@ -189,7 +214,7 @@ def chat_endpoint():
 
 async def test_a_routed_call_reaches_the_endpoint_under_the_alias_of_the_model_picked(chat_endpoint) -> None:
     # Kills: a router that works against a fake provider but not through the real provider stack and its aliases.
-    from mas.runtime.registry.llm_provider_registry import llm_provider_from_infra
+    from mas.library.standard.lib.llm.providers import llm_provider_from_infra
 
     base, bodies = chat_endpoint
     leaf = _leaf(
@@ -200,8 +225,39 @@ async def test_a_routed_call_reaches_the_endpoint_under_the_alias_of_the_model_p
     )
     manifest = {"spec": {"models": [{"id": "main", "model": "gemma4"}]}}
     provider = llm_provider_from_infra(leaf, llm_proxies={"gw": leaf}, manifest=manifest)
-    assert isinstance(provider, RoutedProvider)
+    assert isinstance(provider, LLMProviderRegistry) and provider.routing is not None
     await provider.achat_completion(model="gemma-worker", messages=[{"role": "user", "content": "hi"}])
     tool = {"type": "function", "function": {"name": "f", "parameters": {"type": "object"}}}
     await provider.achat_completion(model="gemma-worker", messages=[{"role": "user", "content": "hi"}], tools=[tool])
     assert [b["model"] for b in bodies] == ["gemma-worker", "gpt-4o"]
+
+
+async def test_the_response_cache_keys_on_the_model_asked_not_the_one_picked(tmp_path) -> None:
+    # Kills: a select stage above the cache (or a key with the routed model), which would miss every hit.
+    from mas.library.standard.lib.llm.providers import wrap_llm_provider_cache
+
+    class _Chat(_Inner):
+        async def achat_completion(self, **kwargs: Any) -> dict[str, Any]:
+            self.calls.append(kwargs)
+            return {"role": "assistant", "content": "ok", "model": kwargs["model"]}
+
+    inner, router = _Chat(), _Pick("gpt-4o")
+    routed = wrap_llm_provider_cache(
+        RoutedProvider(inner, router, _CANDIDATES), cache_path=tmp_path / "c.json", cache_read=True, cache_write=True
+    )
+    first = await routed.achat_completion(model="gemma4", messages=[{"role": "user", "content": "hi"}])
+    again = await routed.achat_completion(model="gemma4", messages=[{"role": "user", "content": "hi"}])
+    assert first["model"] == "gpt-4o" and again["model"] == "gpt-4o"
+    assert len(inner.calls) == 1 and again.get("_mas_cache_status")
+    keys = list(json.loads((tmp_path / "c.json").read_text()))
+    assert len(keys) == 1
+
+
+def test_order_puts_the_routes_of_the_chosen_model_first_and_keeps_the_rest_in_order() -> None:
+    from mas.runtime.contracts.route_table import Route
+
+    routes = [Route("llm", "cheap", "p1"), Route("llm", "strong", "p2"), Route("llm", "strong", "p3")]
+    router = RulesRouter.from_spec({"default": "strong"})
+    ordered = router.order(RouteRequest(model="cheap"), routes)
+    assert [r.provider for r in ordered] == ["p2", "p3", "p1"]
+    assert [r.provider for r in router.order(RouteRequest(model="cheap"), routes[:1])] == ["p1"]

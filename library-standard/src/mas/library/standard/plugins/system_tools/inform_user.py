@@ -117,7 +117,7 @@ class InformUserTool(ToolContract):
         """
         args = self.Input(**kwargs)
 
-        from mas.runtime.system_tools.signal import InformUserSignal
+        from mas.runtime.system_plugins.signals import InformUserSignal
 
         raise InformUserSignal(
             message=args.message,

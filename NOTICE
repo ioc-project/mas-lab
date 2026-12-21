@@ -13,7 +13,7 @@ API: https://models.dev/api.json
 
 A maintainer tool (`scripts/sync_model_catalog.py`) copies context windows,
 max output, modalities, and pricing from that API onto curated rows in
-`runtime/src/mas/runtime/spec/llm-model-catalog.yaml`. The runtime does not
+`library-standard/src/mas/library/standard/lib/llm/data/llm-model-catalog.yaml`. The runtime does not
 fetch models.dev. `tests/fixtures/models-dev-api-subset.json` is a truncated
 snapshot used by that tool's tests. `scripts/sync_model_data.py` reads the cache
 prices of models LiteLLM does not list from the same API.
@@ -48,7 +48,7 @@ Table: https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_win
 
 A maintainer tool (`scripts/sync_model_data.py`) copies, per model, whether prompt
 caching is supported, the shortest cacheable prefix, and the cache read and write
-prices from that table into `runtime/src/mas/runtime/spec/llm-model-data.json`.
+prices from that table into `library-standard/src/mas/library/standard/lib/llm/data/llm-model-data.json`.
 The runtime does not fetch LiteLLM. models.dev (above) fills a cache price the
 table lacks.
 

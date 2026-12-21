@@ -23,9 +23,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
+from mas.runtime.contracts.session_handles import SessionHandles, handles_of
 from sandbox.runner import DEFAULT_TIMEOUT_S, run_bounded
 
 logger = logging.getLogger(__name__)
+
+
+def session_handles(ctx: Any) -> SessionHandles:
+    """The handles of the session ``ctx`` belongs to; empty ones when it belongs to none (a plugin run on its own)."""
+    return handles_of(ctx) or SessionHandles()
+
 
 # Environment variable names a caller-supplied `env_extra` override must never
 # touch — these control interpreter/dynamic-linker behavior and can subvert

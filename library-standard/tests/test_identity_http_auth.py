@@ -25,7 +25,7 @@ from mas.library.standard.plugins.identity.http_auth import (
     parse_auth_params,
     task_of,
 )
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 from mas.testkit.mocks.scripted import MockScripted
 
 RPC = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "echo"}}).encode()

@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import pytest
-from mas.runtime.registry.llm_provider_registry import llm_providers_from_manifest
+from mas.library.standard.lib.llm.providers import llm_providers_from_manifest
 from mas.runtime.reliability.classes import ClassifiedFailure
 from mas.runtime.secrets import SecretRefError, check_plain_http
 from mas.runtime.secrets.transport import PlainHttpRefused

@@ -1,13 +1,16 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
 """Expose manifest schemas from package dependencies (no local copies in controller)."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from mas.lab.schemas.paths import bench_schema_dir, editor_schema_dir, runtime_schema_dir
+from mas.ctl.validate.schemas import schema_entries
+from mas.lab.schemas.paths import bench_schema_dir, editor_schema_dir
+from mas.runtime.spec.source import cached_yaml_document
 
 SchemaFormat = Literal["yaml", "json"]
 SchemaSource = Literal["runtime", "bench", "core", "controller"]
@@ -21,10 +24,11 @@ class SchemaEntry:
     format: SchemaFormat
     source: SchemaSource
     description: str = ""
+    path: Path | None = None
 
     def resolve_path(self) -> Path:
-        if self.source == "runtime":
-            return runtime_schema_dir() / self.filename
+        if self.path is not None:
+            return self.path
         if self.source == "bench":
             return bench_schema_dir() / self.filename
         if self.source == "core":
@@ -38,43 +42,51 @@ def _controller_schema_dir() -> Path:
     return Path(__file__).resolve().parent / "schemas"
 
 
+def _manifest_entries() -> tuple[SchemaEntry, ...]:
+    """The manifest schemas of runtime/ and lab/, from the kind index: title and description are the schema's own."""
+    out = []
+    for e in schema_entries():
+        source = {"runtime": "runtime", "lab": "bench"}.get(e.path.parent.name)
+        if source is None:
+            continue
+        doc = cached_yaml_document(e.path)
+        # The first sentence of the description is the summary; the rest is for the schema's reader.
+        summary = " ".join(str(doc.get("description") or "").split()).split(". ")[0].rstrip(".")
+        schema_id = "pipeline-post" if e.name == "pipeline" else e.name.replace("_", "-")
+        title = str(doc.get("title") or e.name)
+        out.append(SchemaEntry(schema_id, title, e.path.name, "yaml", source, summary, e.path))
+    return tuple(out)
+
+
 # Registry mirrored by GET /api/schemas — ids align with mas-lab-ui consumption.
 SCHEMA_REGISTRY: tuple[SchemaEntry, ...] = (
-    # Runtime (runtime/) — execution truth
-    SchemaEntry("agent", "Agent manifest", "agent.schema.yaml", "yaml", "runtime",
-                "kind: Agent — full runtime validation schema"),
-    SchemaEntry("mas", "MAS manifest", "mas.schema.yaml", "yaml", "runtime",
-                "kind: MAS — topology and agent references"),
-    SchemaEntry("overlay", "Overlay manifest", "overlay.schema.yaml", "yaml", "runtime",
-                "kind: Overlay — benchmark and run-mas overlays"),
-    SchemaEntry("infra", "Infra manifest", "infra.schema.yaml", "yaml", "runtime",
-                "apiVersion: infra/v1 — LLMProxy, InfraBundle, ToolRegistry, …"),
-    SchemaEntry("workflow", "Workflow topology", "workflow.schema.yaml", "yaml", "runtime",
-                "workflow/v1 topology (nodes + edges)"),
-    SchemaEntry("flavour", "Flavour", "flavour.schema.yaml", "yaml", "runtime",
-                "Runtime flavour / model routing"),
-    SchemaEntry("tool", "Tool", "tool.schema.yaml", "yaml", "runtime", "kind: Tool"),
-    SchemaEntry("tool-bundle", "Tool bundle", "tool_bundle.schema.yaml", "yaml", "runtime",
-                "kind: ToolBundle"),
-    SchemaEntry("prompt-bundle", "Prompt bundle", "prompt_bundle.schema.yaml", "yaml", "runtime",
-                "kind: PromptBundle"),
-    # Bench (lab/components/bench/) — lab library manifests
-    SchemaEntry("experiment", "Experiment", "experiment.schema.yaml", "yaml", "bench",
-                "Benchmark experiment.yaml"),
-    SchemaEntry("dataset", "Dataset", "dataset.schema.yaml", "yaml", "bench",
-                "Benchmark dataset files"),
-    SchemaEntry("lab-config", "Lab config", "lab-config.schema.yaml", "yaml", "bench",
-                "Library lab-config.yaml"),
-    SchemaEntry("pipeline-post", "Post-processing pipeline", "pipeline.schema.yaml", "yaml",
-                "bench", "pipeline: root — bench executor format"),
-    SchemaEntry("pipeline", "Pipeline manifest", "pipeline-manifest.schema.json", "json",
-                "bench", "kind: Pipeline — UI / library pipelines"),
+    *_manifest_entries(),
+    # Bench: the Pipeline manifest of the UI and library pipelines is JSON, so the kind index does not hold it
+    SchemaEntry(
+        "pipeline",
+        "Pipeline manifest",
+        "pipeline-manifest.schema.json",
+        "json",
+        "bench",
+        "kind: Pipeline — UI / library pipelines",
+    ),
     # Controller-local registry (step type catalog for PipelineBuilder)
-    SchemaEntry("pipeline-step-types-pre", "Pipeline step types (pre)", "pipeline-step-types-pre.json",
-                "json", "controller", "Pre-benchmark pipeline steps"),
-    SchemaEntry("pipeline-step-types-post", "Pipeline step types (post)",
-                "pipeline-step-types-post.json", "json", "controller",
-                "Post-benchmark pipeline steps"),
+    SchemaEntry(
+        "pipeline-step-types-pre",
+        "Pipeline step types (pre)",
+        "pipeline-step-types-pre.json",
+        "json",
+        "controller",
+        "Pre-benchmark pipeline steps",
+    ),
+    SchemaEntry(
+        "pipeline-step-types-post",
+        "Pipeline step types (post)",
+        "pipeline-step-types-post.json",
+        "json",
+        "controller",
+        "Post-benchmark pipeline steps",
+    ),
 )
 
 _REGISTRY_BY_ID = {entry.id: entry for entry in SCHEMA_REGISTRY}

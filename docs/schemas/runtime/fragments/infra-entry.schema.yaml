@@ -6,7 +6,7 @@ title: "InfraBundle entry (typed)"
 description: >
   One typed infrastructure slot inside an InfraBundle. Each entry resolves to a
   leaf infra manifest (by kind) and may run an attached serial pipeline before
-  the next entry is applied. Replaces separate ``includes`` and ``interceptors``
+  the next entry is applied. Replaces separate ``includes`` and pipeline
   lists (Phase 10 migration).
 
 type: object
@@ -48,10 +48,5 @@ properties:
   wraps:
     type: array
     description: For infra_middleware entries — which entry ids to wrap.
-    items:
-      type: string
-  applies_to:
-    type: array
-    description: Read-only alias of wraps. Mixing wraps and applies_to is an error.
     items:
       type: string

@@ -6,41 +6,17 @@ from __future__ import annotations
 
 import inspect
 
-from mas.library.standard.plugins.llm.cache import CacheLLMProvider
-from mas.runtime.registry.llm_provider_protocol import LLMProvider
-
-
-class _Recorder:
-    def __init__(self) -> None:
-        self.kwargs: dict = {}
-
-    async def achat_completion(self, **kwargs):
-        self.kwargs = kwargs
-        return {"role": "assistant", "content": "ok"}
+from mas.runtime.contracts.llm_provider import LLMProvider
 
 
 def test_no_provider_signature_hardcodes_a_cap() -> None:
     # Kills: `max_tokens: int = 2000` cutting every agent that sets no limit.
-    for fn in (LLMProvider.achat_completion, CacheLLMProvider.achat_completion):
+    for fn in (LLMProvider.achat_completion,):
         assert inspect.signature(fn).parameters["max_tokens"].default is None
 
 
-async def test_cache_wrapper_sends_no_cap_when_none_is_set(tmp_path) -> None:
-    inner = _Recorder()
-    provider = CacheLLMProvider(inner, cache_path=tmp_path / "c.json")
-    await provider.achat_completion(model="m", messages=[{"role": "user", "content": "q"}])
-    assert inner.kwargs.get("max_tokens") is None
-
-
-async def test_cache_wrapper_passes_a_configured_cap(tmp_path) -> None:
-    inner = _Recorder()
-    provider = CacheLLMProvider(inner, cache_path=tmp_path / "c.json")
-    await provider.achat_completion(model="m", messages=[{"role": "user", "content": "q"}], max_tokens=300)
-    assert inner.kwargs["max_tokens"] == 300
-
-
 def test_unset_stays_unset_and_a_ceiling_or_overlay_still_restricts() -> None:
-    from mas.runtime.engine.llm_output_limits import resolve_output_limits
+    from mas.library.standard.lib.llm.output_limits import resolve_output_limits
 
     manifest = {"spec": {"models": [{"id": "main", "name": "some-model"}]}}
     assert resolve_output_limits(manifest, model="some-model", env={}).budget is None

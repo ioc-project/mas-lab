@@ -1,0 +1,79 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# Which module of the runtime may touch the world, by family (net, proc, time, rand, fs, env, await). Read by
+# ``mas.testkit.machines.determinism`` and held by ``tests/test_determinism_lint.py``. A module that decides (the zone:
+# kernel, machines, schema, driver/loop.py) is listed only with a reason below. Rewrite the families with
+# ``python -m mas.testkit.machines.determinism --write``; the reasons are written by hand.
+allowed:
+  aio.py: [await, proc]
+  contracts/context_assembly.py: [await]
+  contracts/context_contract.py: [rand, time]
+  contracts/control.py: [time]
+  contracts/engine.py: [await]
+  contracts/governance.py: [time]
+  contracts/llm_provider.py: [await]
+  contracts/observability.py: [time]
+  contracts/sandbox.py: [await]
+  deprecation.py: [fs]
+  doors.py: [proc]
+  driver/driver.py: [await]
+  driver/executors/calls.py: [await]
+  driver/executors/clock.py: [rand, time]
+  driver/executors/ctx_calls.py: [await]
+  driver/executors/engine.py: [await]
+  driver/executors/tool.py: [await]
+  driver/instance.py: [await]
+  driver/loop.py: [await]
+  driver/obs_sinks.py: [proc, rand]
+  driver/obs_tap.py: [rand]
+  driver/placement.py: [await]
+  driver/simulated.py: [await]
+  driver/tables.py: [await]
+  driver/world.py: [rand]
+  entrypoint.py: [env]
+  hostenv.py: [proc]
+  http_timeout.py: [net]
+  kernel/control.py: [fs]
+  kernel/peers.py: [fs]
+  kernel/store.py: [fs]
+  layers/lifecycle.py: [await]
+  layers/pipeline.py: [await]
+  layers/route_stage.py: [await]
+  machines/carry.py: [await, rand]
+  machines/coupling.py: [fs]
+  machines/journal.py: [fs, proc]
+  machines/proof.py: [fs]
+  machines/spec.py: [fs]
+  registry/__init__.py: [proc]
+  registry/bootstrap.py: [fs]
+  registry/llm_provider_registry.py: [await]
+  registry/manifests.py: [fs]
+  registry/route_state.py: [proc]
+  registry/tool_provider_registry.py: [await]
+  registry/tool_servers.py: [await, fs]
+  reliability/classify.py: [net, time]
+  reliability/provider_caps.py: [await, net, time]
+  reliability/tables.py: [await, fs]
+  schema/ingress.py: [rand]
+  secrets/manifest.py: [fs]
+  secrets/resolver.py: [proc, time]
+  secrets/transport.py: [net]
+  session/snapshot.py: [time]
+  session/spec_revision.py: [time]
+  session/state.py: [time]
+  spec/batch_cache.py: [fs, proc]
+  spec/source.py: [fs]
+  spec/tool_refs.py: [fs]
+  transport/emit.py: [proc, rand]
+  workspace_config.py: [fs]
+zone_reasons:
+  driver/loop.py: "awaits the executors, the only suspension of the loop; it reads no clock, file or environment"
+  kernel/control.py: "reads its table file once, at load"
+  kernel/peers.py: "reads its table file once, at load"
+  kernel/store.py: "reads the table of the store operations once, at load"
+  machines/carry.py: "send_carried awaits a link and draws a message id; it moves under the executors of the stacks"
+  machines/coupling.py: "reads a coupling file once, at load"
+  machines/journal.py: "the journal is an executor (file, thread) kept beside its table until a command feeds it"
+  machines/proof.py: "reads a spec and a certificate for the offline proof report"
+  machines/spec.py: "reads a spec file once, at load"
+  schema/ingress.py: "the default id of a turn is drawn when the symbol is built, not when a machine steps"

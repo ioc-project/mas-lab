@@ -20,12 +20,11 @@ from mas.library.standard.lib.observability.emit import (
 from mas.library.standard.lib.observability.native.emit_transition import project_transition
 from mas.library.standard.lib.observability.native.transform import NativeObservabilityTransform, TransformContext
 from mas.library.standard.lib.observability.plain import plain_data
-from mas.runtime.boundary.obs.binding import ObservabilityBinding
-from mas.runtime.boundary.obs.event_stream import publish_event
-from mas.runtime.boundary.obs.observability_plugin import ObservabilityPlugin
-from mas.runtime.boundary.obs.transition import TransitionEvent
+from mas.library.standard.lib.observability.trace_io import DEFAULT_LEVEL
+from mas.runtime.contracts.events import publish_event
+from mas.runtime.contracts.observability import ObservabilityPlugin, TransitionEvent
 from mas.runtime.schema.transport import TransportEvent
-from mas.runtime.trace_io import DEFAULT_LEVEL
+from mas.runtime.spec.obs import ObservabilityBinding
 from mas.runtime.transport.config import NATIVE_SINK_NAMES, plugin_cfg
 from mas.runtime.transport.emit import bind_sink, unbind_sink
 
@@ -75,7 +74,7 @@ class NativeObservabilityPlugin(ObservabilityPlugin):
     _ctx_by_agent: dict[str, TransformContext] = field(default_factory=dict, init=False)
     # This plugin instance is shared across every agent in a multi-agent run
     # (see setup_shared_obs) and each agent gets its own async plugin-dispatch
-    # worker thread (ObservabilityOperator.enable_async_plugins), so
+    # worker thread (the sink dispatcher), so
     # on_transition() runs concurrently from N threads. _ctx_by_agent and
     # self.context.mas_call_id below are cross-agent shared state; guard their
     # read-modify-write with a lock so a delegate's context isn't created (and

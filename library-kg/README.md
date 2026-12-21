@@ -281,7 +281,7 @@ mas-lab kg normalize events.jsonl --run-id my-session -o kg.jsonld
 mas-lab kg normalize --otel otel_spans.jsonl --run-id my-session -o kg.jsonld
 
 # Validate a KG document (exit code 1 when there are errors)
-mas-lab kg validate kg.jsonld [--ontology-path /path/to/mas-ontology.ttl] [--strict]
+mas-lab kg validate kg.jsonld [--ontology-path /path/to/mas-ontology.ttl] [--strict] [--events events.jsonl]
 mas-lab kg validate --list-checks
 
 # Verify an events.jsonl file

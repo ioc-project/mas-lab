@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 """The agent-communication call signature of a stack: ``send(target, task, ...)`` as an ``Envelope`` and back.
 
-Links and decorators written before layers reach a stack through ``legacy.adapt_legacy``.
+A link written before layers reaches a stack through ``link.adapt_bottom``.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from mas.library.standard.lib.stack.exchange import DIRECTION, IN, OPERATION, TA
 from mas.library.standard.lib.stack.layer import Handler
 from mas.library.standard.lib.stack.session import SESSION_HOOK_META
 from mas.runtime.aio import acall
-from mas.runtime.boundary.agentcomm.protocol import SendContext, bound_hop
+from mas.runtime.contracts.agent_comm import SendContext, bound_hop
 
 _META_KEYS = ("correlation_id", "caller_call_id", "context_id")
 

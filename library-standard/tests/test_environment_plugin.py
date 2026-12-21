@@ -9,7 +9,7 @@ from mas.ctl.session.manager import SessionManager
 from mas.library.standard.lib.environment_port import reset_environment_port, set_environment_port
 from mas.library.standard.lib.triggers import compile_trigger
 from mas.library.standard.plugins.governance.environment import EnvironmentPlugin
-from mas.runtime.boundary.gov.transition import build_gov_transition
+from mas.runtime.contracts.governance import build_gov_transition
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.kernel.state import QProduct
 from mas.runtime.schema.ingress import EngineIoReturn, UserInputReceived
@@ -83,7 +83,7 @@ def test_always_allow() -> None:
 def test_no_port_is_noop() -> None:
     plugin = EnvironmentPlugin()
     q = QProduct()
-    q.pending_tool_name = "pay_fare"
+    q.assign("pending_tool_name", "pay_fare")
     plugin.on_transition(
         build_gov_transition(
             "ingress",
@@ -101,7 +101,7 @@ def test_port_raising_is_recorded() -> None:
     try:
         plugin = EnvironmentPlugin()
         q = QProduct()
-        q.pending_tool_name = "pay_fare"
+        q.assign("pending_tool_name", "pay_fare")
         plugin.on_transition(
             build_gov_transition(
                 "ingress",
@@ -210,7 +210,7 @@ def test_filters_are_not_cached_across_port_binds() -> None:
 
 def test_nobody_is_not_subscribed_at_notify_governance() -> None:
     from mas.runtime.driver.instance import RuntimeInstance
-    from mas.runtime.engine.simulated import SimulatedEngine
+    from mas.runtime.driver.simulated import SimulatedEngine
     from mas.runtime.kernel.config import KernelConfig
 
     class Counting(EnvironmentPlugin):
@@ -234,7 +234,7 @@ def test_nobody_is_not_subscribed_at_notify_governance() -> None:
 
 def test_pay_fare_tool_result_observe_through_notify_governance() -> None:
     from mas.runtime.driver.instance import RuntimeInstance
-    from mas.runtime.engine.simulated import SimulatedEngine
+    from mas.runtime.driver.simulated import SimulatedEngine
     from mas.runtime.kernel.config import KernelConfig
 
     class Recording(_Port):

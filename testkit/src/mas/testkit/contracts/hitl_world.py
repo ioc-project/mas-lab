@@ -12,10 +12,10 @@ from __future__ import annotations
 from typing import Any
 
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
+from mas.runtime.edge.state_serialize import q_product_to_dict
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
-from mas.runtime.kernel.state_serialize import q_product_to_dict
 from mas.runtime.registry import get_registry
 from mas.runtime.schema.ingress import EngineIoReturn
 

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from mas.ctl.infra.resolve import resolve_infra_refs
-from mas.runtime.registry.llm_provider_registry import leaf_for_model
+from mas.library.standard.lib.llm.served import leaf_for_model
 
 
 def _proxy(path: Path, *, name: str, api_base: str, api_key: dict, allowed: list[str]) -> Path:
@@ -208,7 +208,7 @@ def test_same_name_later_file_replaces(tmp_path: Path) -> None:
         "spec:\n  protocol: openai\n"
         "  proxy: {api_base: https://new.example/v1, api_key: {secret: new}}\n"
         "  models:\n    allowed: [new-model]\n"
-        "  interceptors:\n    - layer: llm_scheduler\n      params: {max_in_flight: 3}\n",
+        "  pipeline:\n    - layer: llm_scheduler\n      params: {max_in_flight: 3}\n",
         encoding="utf-8",
     )
     infra = resolve_infra_refs([str(first), str(later)], anchor=tmp_path)

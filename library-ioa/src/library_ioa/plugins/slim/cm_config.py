@@ -15,7 +15,7 @@ from typing import Any
 
 import yaml
 from mas.library.standard.lib.comm.group_control import GroupControl, reconcile
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 
 from library_ioa.plugins.slim.cm_client import DEFAULT_API, assert_cm_endpoint_allowed
 from library_ioa.plugins.slim.names import participant_name

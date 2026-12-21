@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from mas.runtime.registry.llm_model_discovery import normalize_allowed
+from mas.library.standard.lib.llm.discovery import normalize_allowed
 from mas.runtime.secrets import SecretRef
 from mas.runtime.secrets.ref import parse_secret_ref_optional
 
@@ -24,17 +24,16 @@ def _providers_from_document(raw: Any) -> dict[str, dict[str, Any]]:
     return out
 
 
-def _pipeline_from_spec(spec: dict[str, Any], *, where: str) -> list[dict[str, Any]]:
-    from mas.runtime.engine.call_kinds import read_aliased_field
+def _pipeline_from_spec(spec: dict[str, Any]) -> list[dict[str, Any]]:
     from mas.runtime.layers.compose import stamp_layer_step
 
-    raw = read_aliased_field(spec, "pipeline", "interceptors", where=where)
+    raw = spec.get("pipeline")
     if not isinstance(raw, list):
         return []
     out: list[dict[str, Any]] = []
     for item in raw:
         if isinstance(item, dict):
-            out.append(stamp_layer_step(item, where=where))
+            out.append(stamp_layer_step(item))
     return out
 
 
@@ -104,7 +103,7 @@ class ModelsSpec:
 
 def _models_spec(models_raw: dict[str, Any], defaults: dict[str, Any], *, where: str) -> ModelsSpec:
     """The ``models`` block: ``served`` rows checked, each giving ``mappings`` its ``model: alias`` line."""
-    from mas.runtime.registry.llm_provider_registry import parse_served
+    from mas.library.standard.lib.llm.served import parse_served
 
     served = parse_served(models_raw.get("served"), where=f"{where}: models.served")
     mappings = dict(models_raw.get("mappings") or {})
@@ -180,19 +179,17 @@ class InfraManifest:
         defaults = models_raw.get("defaults") or spec.get("defaults") or {}
         api_key = parse_secret_ref_optional(proxy_raw.get("api_key"), field="api_key")
         name = str(meta.get("name", ""))
-        pipeline = _pipeline_from_spec(spec, where=str(name or kind or "infra"))
+        pipeline = _pipeline_from_spec(spec)
         stacks: dict[str, list[dict[str, Any]]] = {}
         if str(kind) == "Stack":
             raw_layers = spec.get("layers") if spec.get("layers") is not None else spec.get("pipeline")
             from mas.runtime.layers.compose import stamp_layer_step
 
-            pipeline = [
-                stamp_layer_step(item, where=name or "stack") for item in (raw_layers or []) if isinstance(item, dict)
-            ]
+            pipeline = [stamp_layer_step(item) for item in (raw_layers or []) if isinstance(item, dict)]
             stacks = {name or "stack": list(pipeline)}
         sandboxes: dict[str, dict[str, Any]] = {}
         if str(kind) == "Sandbox":
-            from mas.runtime.boundary.sandbox import parse_sandbox_row
+            from mas.runtime.contracts.sandbox import parse_sandbox_row
 
             sandboxes = {name or "sandbox": parse_sandbox_row(spec, where=f"Sandbox {name or 'sandbox'}")}
         identities = {
@@ -295,7 +292,7 @@ class InfraManifest:
         not clone ``fault_inject`` meant for one leaf onto every leaf.
         """
         interceptors = [dict(item) for item in self.pipeline]
-        from mas.runtime.engine.infra_pipeline import is_cache_middleware
+        from mas.runtime.layers.pipeline import is_cache_middleware
 
         have_cache = any(is_cache_middleware(step) for step in interceptors)
         if have_cache:

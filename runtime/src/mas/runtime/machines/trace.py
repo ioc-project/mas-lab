@@ -35,7 +35,7 @@ Once per kernel, when it is built with the steps observed, the event ``machines_
 ``sha256`` is the digest of the canonical form of the file (``spec.canonical_sha256``); a judge of the run compares it
 with the table it is given.
 
-The event goes through the path every other event takes (:func:`mas.runtime.boundary.obs.event_stream.publish_event`
+The event goes through the path every other event takes (:func:`mas.runtime.contracts.events.publish_event`
 and the pipeline channel), so it reaches ``events.jsonl`` and the trace exporters.
 """
 
@@ -163,7 +163,7 @@ def _emit(event: dict[str, Any]) -> None:
     if _sink is not None:
         _sink(event)
         return
-    from mas.runtime.boundary.obs.event_stream import emit_to_channel, publish_event
+    from mas.runtime.contracts.events import emit_to_channel, publish_event
 
     publish_event(event)
     emit_to_channel(event)

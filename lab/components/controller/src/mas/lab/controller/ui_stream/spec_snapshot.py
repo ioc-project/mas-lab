@@ -9,7 +9,7 @@ from typing import Any
 
 import yaml
 from mas.lab.live_folds import _HUB_HINTS, _HUB_TOOLS, _SKIP_ENTRY, pick_entry
-from mas.runtime.boundary.delegation.policy import parse_delegate_tool_name
+from mas.runtime.contracts.delegation import parse_delegate_tool_name
 
 
 def _as_list(value: Any) -> list[Any]:

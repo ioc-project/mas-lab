@@ -34,19 +34,15 @@ CSP = (
 )
 
 
-def ssl_enabled() -> bool:
+def ssl_files() -> tuple[str, str] | None:
+    """The certificate and key files the serve bind is given, or ``None`` when TLS is not configured."""
     cert = str(hostenv.get("MAS_DEMO_UI_SSL_CERTFILE") or "").strip()
     key = str(hostenv.get("MAS_DEMO_UI_SSL_KEYFILE") or "").strip()
-    return bool(cert and key)
+    return (cert, key) if cert and key else None
 
 
-def ssl_uvicorn_kwargs() -> dict[str, str]:
-    if not ssl_enabled():
-        return {}
-    return {
-        "ssl_certfile": str(hostenv.get("MAS_DEMO_UI_SSL_CERTFILE") or "").strip(),
-        "ssl_keyfile": str(hostenv.get("MAS_DEMO_UI_SSL_KEYFILE") or "").strip(),
-    }
+def ssl_enabled() -> bool:
+    return ssl_files() is not None
 
 
 def assert_ui_bind(host: str) -> None:
@@ -125,13 +121,6 @@ def origin_allowed(ws: WebSocket) -> bool:
         return True
     allowed = getattr(getattr(getattr(ws.app, "state", None), "settings", None), "cors_allow_origins", None) or []
     return origin in allowed
-
-
-def path_is_protected(path: str) -> bool:
-    raw = str(path or "")
-    return any(
-        raw == prefix or raw.startswith(prefix + "/") or raw.startswith(prefix + "?") for prefix in _PROTECTED_PREFIXES
-    )
 
 
 def ingest_headers() -> dict[str, str]:

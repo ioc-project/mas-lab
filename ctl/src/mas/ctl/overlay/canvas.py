@@ -46,8 +46,6 @@ _NODE_ID_ALIASES: dict[str, str] = {
     "tools": "tools",
     "promptSkills": "promptSkills",
     "prompt_skills": "promptSkills",
-    "contextSkills": "contextSkills",
-    "context_skills": "contextSkills",
     "memory": "memory",
     "role": "role",
     "inputPrompt": "role",
@@ -69,11 +67,6 @@ def overlay_targets(doc: Any, *, kind: str, name: str, require_name: bool = Fals
     if require_name:
         return target_name == name
     return not target_name or target_name == name
-
-
-def overlay_targets_mas(doc: Any, *, mas_name: str, require_name: bool = False) -> bool:
-    """True when *doc* is an Overlay whose ``spec.target`` selects *mas_name*."""
-    return overlay_targets(doc, kind="MAS", name=mas_name, require_name=require_name)
 
 
 def overlay_has_canvas_extensions(doc: Any) -> bool:
@@ -98,12 +91,6 @@ def overlay_is_layout_only(doc: Any) -> bool:
     if spec.get("tools"):
         return False
     return True
-
-
-def is_ui_canvas_overlay(doc: Any, *, path: Path | None = None) -> bool:
-    """Layout-only canvas overlay (hidden from overlay catalogs / stacks)."""
-    del path
-    return overlay_is_layout_only(doc)
 
 
 def _load_yaml_mapping(path: Path) -> dict[str, Any] | None:
@@ -172,31 +159,6 @@ def iter_targeting_canvas_overlays(
     named = iter_layout_overlays(extra, target_kind="MAS", target_name=mas_name, require_name=True)
     folder = iter_layout_overlays(local, target_kind="MAS", target_name=mas_name, require_name=False)
     return named + folder
-
-
-def find_layout_overlay(
-    mas_dir: Path,
-    mas_name: str,
-    extra_overlay_dirs: list[Path] | None = None,
-    *,
-    target_kind: str = "MAS",
-) -> Path | None:
-    """Path of the layout-only overlay targeting *mas_name*, if any."""
-    if target_kind.upper() == "MAS":
-        matched = iter_targeting_canvas_overlays(mas_dir, mas_name, extra_overlay_dirs)
-    else:
-        dirs = [mas_dir, *(extra_overlay_dirs or [])]
-        matched = iter_layout_overlays(dirs, target_kind=target_kind, target_name=mas_name, require_name=True)
-    return matched[-1][0] if matched else None
-
-
-def find_ui_canvas_overlay(mas_dir: Path, mas_name: str | None = None) -> Path | None:
-    """Backward-compatible alias for :func:`find_layout_overlay`."""
-    if not mas_name:
-        mas_file = mas_dir / "mas.yaml"
-        loaded = _load_yaml_mapping(mas_file) if mas_file.is_file() else None
-        mas_name = str((loaded or {}).get("metadata", {}).get("name") or mas_dir.name)
-    return find_layout_overlay(mas_dir, mas_name)
 
 
 def _normalize_node_ids(raw: Any) -> dict[str, str]:
@@ -479,20 +441,6 @@ def plan_ui_canvas_overlay(
         meta.update(overlay["metadata"])
         merged["metadata"] = meta
     return CanvasLayoutWrite(dest, _dump_yaml(merged))
-
-
-def write_ui_canvas_overlay(
-    mas_dir: Path,
-    overlay: dict[str, Any],
-    *,
-    mas_name: str | None = None,
-    target_kind: str = "MAS",
-    target_name: str | None = None,
-) -> Path:
-    """Write *overlay* onto the layout-only overlay for the target document."""
-    return plan_ui_canvas_overlay(
-        mas_dir, overlay, mas_name=mas_name, target_kind=target_kind, target_name=target_name
-    ).write()
 
 
 def plan_ui_canvas_yaml(

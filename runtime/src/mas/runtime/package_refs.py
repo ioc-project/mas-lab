@@ -11,18 +11,6 @@ from pathlib import Path
 from mas.version_spec import split_library_prefix
 
 
-def _manifest_library_root(scheme: str, *anchors: Path | None) -> Path | None:
-    """On-disk root for library *scheme*, or None if that library is not present."""
-    from mas.library_roots import resolve_named_library_root
-
-    return resolve_named_library_root(scheme, *anchors)
-
-
-def resolve_library_scheme_root(scheme: str, *anchors: Path | None) -> Path | None:
-    """Public helper — root of a named manifest library, or None."""
-    return _manifest_library_root(scheme, *anchors)
-
-
 def _ctl_example_package_root(package: str) -> Path | None:
     """Resolve ctl-shipped example apps (editable ``ctl/src/<package>/`` layout)."""
     try:
@@ -66,7 +54,9 @@ def resolve_path_ref(ref: str, base_dir: Path) -> Path:
 
     scheme, rel_path = split_library_prefix(ref)
     if scheme is not None:
-        lib_root = _manifest_library_root(scheme, base_dir)
+        from mas.library_roots import resolve_named_library_root  # late: it reads the host environment
+
+        lib_root = resolve_named_library_root(scheme, base_dir)
         if lib_root is None:
             raise LookupError(f"unknown library {scheme!r}")
         return resolve_in_library(lib_root, rel_path)
@@ -143,10 +133,10 @@ def _looks_like_catalog_id(ref: str) -> bool:
 
 
 def _catalog_path_to_ref(path: Path) -> Path:
-    from mas.library_catalog import app_manifest_file
+    from mas.runtime.contracts.library_catalog import new_library_catalog
 
     if path.is_dir():
-        manifest = app_manifest_file(path)
+        manifest = new_library_catalog().app_manifest(path)
         return manifest if manifest is not None else path
     return path
 
@@ -171,13 +161,9 @@ def _resolve_catalog_relative(rel: str, *, lib_root: Path | None) -> Path | None
     head, rest = text.split("/", 1)
     if not rest or not _looks_like_catalog_id(head):
         return None
-    from mas.library_catalog import resolve_catalog_id, resolve_id_in_library
+    from mas.runtime.contracts.library_catalog import new_library_catalog
 
-    path = (
-        resolve_id_in_library(lib_root, head, kind=None)
-        if lib_root is not None
-        else resolve_catalog_id(head, kind=None)
-    )
+    path = new_library_catalog().resolve(head, root=lib_root)
     if path is None:
         return None
     anchor = _catalog_dir(path)
@@ -194,9 +180,9 @@ def _resolve_catalog_relative(rel: str, *, lib_root: Path | None) -> Path | None
 def _resolve_unqualified_catalog_id(ref: str) -> Path | None:
     """Look up a global catalog id before treating *ref* as a relative path."""
     if _looks_like_catalog_id(ref):
-        from mas.library_catalog import resolve_catalog_id
+        from mas.runtime.contracts.library_catalog import new_library_catalog
 
-        path = resolve_catalog_id(ref, kind=None)
+        path = new_library_catalog().resolve(ref)
         if path is None:
             return None
         return _catalog_path_to_ref(path)
@@ -205,9 +191,9 @@ def _resolve_unqualified_catalog_id(ref: str) -> Path | None:
 
 def _resolve_library_catalog_rel(lib_root: Path, rel: str) -> Path | None:
     """Resolve a catalog id (app or dataset) when no file path exists under *lib_root*."""
-    from mas.library_catalog import resolve_id_in_library
+    from mas.runtime.contracts.library_catalog import new_library_catalog
 
-    path = resolve_id_in_library(lib_root, rel, kind=None)
+    path = new_library_catalog().resolve(rel, root=lib_root)
     if path is None:
         return None
     return _catalog_path_to_ref(path)

@@ -1,0 +1,38 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# One held MCP client session: who is using it, and when its transport closes.
+#
+# A held session is handed to the calls of one scope, each counted as a user. A retired session is handed to no new call;
+# its transport closes now when nobody uses it, else when the last user is done, so a call never has its session closed
+# by another call. A closed one is not handed out again. The transport, the task that owns it and the loop are not in the
+# table: the client asks for the next word (`stop` says the transport closes now) and does what it says.
+schema: machine/v1
+name: mcp_session
+doc: "One held MCP session: open, retired while used, closed; the users it has."
+external:
+  "the client": [use, release, retire]
+check_bound: 3
+vars:
+  phase: {domain: ["open", "retired", "closed"], init: "open"}
+  users: {domain: "nat", init: 0}
+observe: ["phase", "users"]
+inputs:
+  use: {where: "users < bound", doc: "a call takes the session"}
+  release: {doc: "a call is done with the session"}
+  retire: {doc: "no new call gets the session (it is dead, or the client closes)"}
+rules:
+  - {input: "use", guard: "phase == 'open'", set: {users: "users + 1"}, out: "'serve'"}
+  - {input: "use", guard: "phase != 'open'", out: "'refuse'", accepted: false}
+  - {input: "release", guard: "users == 0", out: "'underflow'", accepted: false}
+  - {input: "release", guard: "users > 0 and phase == 'retired' and users == 1", set: {users: "0", phase: "'closed'"}, out: "'stop'"}
+  - {input: "release", guard: "users > 0 and (phase != 'retired' or users > 1)", set: {users: "users - 1"}, out: "'keep'"}
+  - {input: "retire", guard: "phase == 'open' and users == 0", set: {phase: "'closed'"}, out: "'stop'"}
+  - {input: "retire", guard: "phase == 'open' and users > 0", set: {phase: "'retired'"}, out: "'drain'"}
+  - {input: "retire", guard: "phase == 'retired'", out: "'drain'"}
+  - {input: "retire", guard: "phase == 'closed'", out: "'again'"}
+properties:
+  a_session_in_use_is_not_closed: {kind: invariant, expr: "phase != 'closed' or users == 0", doc: "the transport closes only when nobody uses it"}
+  a_closed_session_is_not_handed_out: {kind: transition, expr: "out == 'refuse'", when: "input == 'use' and phase != 'open'", doc: "a retired or closed session gets no new call"}
+  the_last_user_of_a_retired_session_closes_it: {kind: transition, expr: "out == 'stop'", when: "input == 'release' and phase == 'retired' and users == 1", doc: "the session a call kept alive is closed when that call is done"}
+  a_closed_session_stays_closed: {kind: transition, expr: "next_phase == 'closed'", when: "phase == 'closed'", doc: "nothing reopens a closed session"}
+  a_session_can_be_closed: {kind: reaches, expr: "phase == 'closed'"}

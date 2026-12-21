@@ -17,12 +17,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.state import RunLedger
 from mas.runtime.schema.egress import EmitClientResponse
 from mas.runtime.schema.ingress import ToolCallSpec
+
+if TYPE_CHECKING:
+    from mas.runtime.kernel.config import KernelConfig
 
 
 @dataclass(frozen=True, slots=True)

@@ -159,7 +159,7 @@ async def test_a_live_consumer_gets_a_runs_events_in_order() -> None:
 
 @pytest.mark.asyncio
 async def test_a_finished_run_is_replayed_from_its_events_file(tmp_path) -> None:
-    from mas.runtime.trace_io import TraceWriter, read_events
+    from mas.library.standard.lib.observability.trace_io import TraceWriter, read_events
 
     events = tmp_path / "events.jsonl"
     writer = TraceWriter(events)

@@ -32,8 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import pytest
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 from mas.testkit.contracts.step import _no_network
 
 INVARIANTS, invariant = make_registry()
@@ -306,12 +305,14 @@ def declared(subject: EvalMetricSubject) -> set[str]:
     return {"no_judge"} if getattr(type(subject.metric()), "requires_llm", True) is False else set()
 
 
-def run_invariants(subject: EvalMetricSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("eval_metric", declared(subject)))
+KIT = Kit(INVARIANTS, "eval_metric", declared)
+run_invariants = KIT.run
 
 
-class EvalMetricConformance:
+class EvalMetricConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class`` (and ``params`` if it needs some), and every invariant runs."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -320,14 +321,3 @@ class EvalMetricConformance:
     def _subject(self) -> EvalMetricSubject:
         assert self.plugin_class is not None, "set plugin_class"
         return subject_for(self.plugin_class, self.plugin_name or self.plugin_class.__name__, dict(self.params))
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        subject = self._subject()
-        if why := Applies("eval_metric", declared(subject)).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(subject)
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

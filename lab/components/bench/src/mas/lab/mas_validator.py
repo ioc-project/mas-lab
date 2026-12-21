@@ -7,9 +7,9 @@ Validates MAS manifests (mas.json) for completeness, correctness, and consistenc
 
 import json
 import logging
-from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Any
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -17,11 +17,12 @@ logger = logging.getLogger(__name__)
 @dataclass
 class ValidationError:
     """Validation error details."""
+
     severity: str  # "error", "warning", "info"
     category: str  # "structure", "reference", "ontology", "agent", "tool"
     message: str
     path: Optional[str] = None  # JSON path where error occurred
-    
+
     def __str__(self) -> str:
         prefix = {"error": "❌", "warning": "⚠️", "info": "ℹ️"}.get(self.severity, "•")
         location = f" [{self.path}]" if self.path else ""
@@ -31,17 +32,18 @@ class ValidationError:
 @dataclass
 class ValidationResult:
     """Result of MAS specification validation."""
+
     valid: bool
     errors: List[ValidationError]
     warnings: List[ValidationError]
     info: List[ValidationError]
-    
+
     def has_errors(self) -> bool:
         return len(self.errors) > 0
-    
+
     def has_warnings(self) -> bool:
         return len(self.warnings) > 0
-    
+
     def summary(self) -> str:
         """Generate summary string."""
         if self.valid:
@@ -56,29 +58,7 @@ class ValidationResult:
 class MASSpecValidator:
     """Validator for MAS manifest specifications."""
 
-    # Maps (api_version, kind) to the JSON Schema YAML filename found in
-    # mas.ctl.validate.schemas.  These schemas are the single source of
-    # truth for structural / type / required-field validation.  Python checks
-    # below add *semantic* constraints that JSON Schema cannot express.
-    _SCHEMA_REGISTRY: Dict[Tuple[str, str], str] = {
-        # Agent manifests use apiVersion: mas/v1 (not agent/v1)
-        ("mas/v1",      "Agent"):        "agent.schema.yaml",
-        ("mas/v1",      "MAS"):          "mas.schema.yaml",
-        # Overlay
-        ("mas/v1",      "Overlay"):      "overlay.schema.yaml",
-        ("mas/v1",      "Workflow"):     "workflow.schema.yaml",
-        ("workflow/v1", "Workflow"):     "workflow.schema.yaml",
-        # Flavour — mas/v1 canonical; flavour/v1 accepted alias (same schema)
-        ("mas/v1",      "Flavour"):      "flavour.schema.yaml",
-        ("flavour/v1",  "Flavour"):      "flavour.schema.yaml",
-        # Tool family
-        ("mas/v1",      "Tool"):         "tool.schema.yaml",
-        ("mas/v1",      "ToolBundle"):   "tool_bundle.schema.yaml",
-        ("mas/v1",      "PromptBundle"): "prompt_bundle.schema.yaml",
-    }
-
-    def __init__(self, spec_path: Path, base_dir: Optional[Path] = None,
-                 strict: bool = True):
+    def __init__(self, spec_path: Path, base_dir: Optional[Path] = None, strict: bool = True):
         """Initialize validator.
 
         Args:
@@ -145,10 +125,10 @@ class MASSpecValidator:
         self._validate_schemas()
 
         # 3. Semantic checks
-        self._validate_structure()       # cross-references only
-        self._check_file_references()    # artifact paths exist
-        self._validate_agents()          # duplicate IDs only
-        self._check_ontologies()         # informational
+        self._validate_structure()  # cross-references only
+        self._check_file_references()  # artifact paths exist
+        self._validate_agents()  # duplicate IDs only
+        self._check_ontologies()  # informational
 
         # 4. Manifest separation (model/access isolation)
         self._validate_manifest_separation()
@@ -159,24 +139,6 @@ class MASSpecValidator:
     # ------------------------------------------------------------------
     # Schema validation (single source of truth)
     # ------------------------------------------------------------------
-
-    def _load_schema(self, api_version: str, kind: str) -> Optional[Dict]:
-        """Load the JSON Schema for the given (api_version, kind) pair.
-
-        Schemas live in the ``mas.ctl.validate.schemas`` package directory.
-        Returns *None* when no schema is registered (silently skipped).
-        """
-        import mas.ctl.validate.schemas as _schema_pkg
-        from mas.runtime.spec.source import load_yaml_file
-
-        filename = self._SCHEMA_REGISTRY.get((api_version, kind))
-        if filename is None:
-            return None
-        try:
-            schema_dir = Path(_schema_pkg.__file__).parent
-            return load_yaml_file(schema_dir / filename)
-        except Exception:
-            return None
 
     def _validate_schemas(self) -> None:
         """Validate every source YAML file against its registered JSON Schema.
@@ -241,11 +203,14 @@ class MASSpecValidator:
         try:
             data = load_yaml_file(yaml_path)
         except Exception as exc:
-            self.errors.append(ValidationError(
-                "error", "schema",
-                f"Cannot read {yaml_path.name}: {exc}",
-                path=str(yaml_path),
-            ))
+            self.errors.append(
+                ValidationError(
+                    "error",
+                    "schema",
+                    f"Cannot read {yaml_path.name}: {exc}",
+                    path=str(yaml_path),
+                )
+            )
             return
 
         try:
@@ -268,18 +233,23 @@ class MASSpecValidator:
 
         for issue in result.issues:
             target = self.warnings if issue.level == "warning" else self.errors
-            target.append(ValidationError(
-                issue.level if issue.level in ("error", "warning") else "error",
-                "schema",
-                f"[{rel}] {issue.message}",
-                path=issue.path or None,
-            ))
+            target.append(
+                ValidationError(
+                    issue.level if issue.level in ("error", "warning") else "error",
+                    "schema",
+                    f"[{rel}] {issue.message}",
+                    path=issue.path or None,
+                )
+            )
 
         if result.ok and not any(i.level == "error" for i in result.issues):
-            self.info.append(ValidationError(
-                "info", "schema",
-                f"Schema OK: {rel}",
-            ))
+            self.info.append(
+                ValidationError(
+                    "info",
+                    "schema",
+                    f"Schema OK: {rel}",
+                )
+            )
 
         if self.strict and kind == "agent":
             self._check_agent_recommended(data, str(rel))
@@ -291,30 +261,39 @@ class MASSpecValidator:
         agent_id = meta.get("name", source)
 
         if not spec.get("description"):
-            self.warnings.append(ValidationError(
-                "warning", "agent",
-                f"Agent '{agent_id}' has no spec.description — "
-                "add a routing-optimised one-liner so the orchestrator LLM "
-                "knows when to delegate to this agent.",
-                path=f"{source}: $.spec.description",
-            ))
+            self.warnings.append(
+                ValidationError(
+                    "warning",
+                    "agent",
+                    f"Agent '{agent_id}' has no spec.description — "
+                    "add a routing-optimised one-liner so the orchestrator LLM "
+                    "knows when to delegate to this agent.",
+                    path=f"{source}: $.spec.description",
+                )
+            )
 
         if not spec.get("design_pattern"):
-            self.warnings.append(ValidationError(
-                "warning", "agent",
-                f"Agent '{agent_id}' does not declare spec.design_pattern — "
-                "defaulting to 'react'. Declare it explicitly for clarity.",
-                path=f"{source}: $.spec.design_pattern",
-            ))
+            self.warnings.append(
+                ValidationError(
+                    "warning",
+                    "agent",
+                    f"Agent '{agent_id}' does not declare spec.design_pattern — "
+                    "defaulting to 'react'. Declare it explicitly for clarity.",
+                    path=f"{source}: $.spec.design_pattern",
+                )
+            )
 
         if not meta.get("description"):
-            self.warnings.append(ValidationError(
-                "warning", "agent",
-                f"Agent '{agent_id}' has no metadata.description — "
-                "add one as a human-readable fallback for dashboards and logs.",
-                path=f"{source}: $.metadata.description",
-            ))
-    
+            self.warnings.append(
+                ValidationError(
+                    "warning",
+                    "agent",
+                    f"Agent '{agent_id}' has no metadata.description — "
+                    "add one as a human-readable fallback for dashboards and logs.",
+                    path=f"{source}: $.metadata.description",
+                )
+            )
+
     def _load_spec(self) -> bool:
         """Load MAS specification from a JSON or YAML file.
 
@@ -336,17 +315,10 @@ class MASSpecValidator:
             self.info.append(ValidationError("info", "structure", f"Loaded spec: {self.spec_path}"))
             return True
         except FileNotFoundError:
-            self.errors.append(ValidationError(
-                "error", "structure",
-                f"Spec file not found: {self.spec_path}"
-            ))
+            self.errors.append(ValidationError("error", "structure", f"Spec file not found: {self.spec_path}"))
             return False
         except json.JSONDecodeError as e:
-            self.errors.append(ValidationError(
-                "error", "structure",
-                f"Invalid JSON: {e}",
-                path=f"line {e.lineno}"
-            ))
+            self.errors.append(ValidationError("error", "structure", f"Invalid JSON: {e}", path=f"line {e.lineno}"))
             return False
 
     def _load_spec_yaml(self) -> bool:
@@ -364,8 +336,10 @@ class MASSpecValidator:
             self.errors.append(ValidationError("error", "structure", f"Failed to read YAML: {e}"))
             return False
 
-        def is_overlay_kind(k): return str(k or '').lower() in ('overlay', 'patch', '')
-#
+        def is_overlay_kind(k):
+            return str(k or "").lower() in ("overlay", "patch", "")
+            #
+
         if isinstance(_peek, dict) and is_overlay_kind(_peek.get("kind")):
             return self._load_spec_yaml_overlay(_peek)
 
@@ -374,12 +348,16 @@ class MASSpecValidator:
         # that _validate_manifest_separation() can report each violation individually.
         try:
             from mas.lab.manifest.load import load_mas_config
+
             manifest = load_mas_config(self.spec_path, validate=False)
             self.spec = manifest._raw
-            self.info.append(ValidationError(
-                "info", "structure",
-                f"Loaded OASF YAML spec ({len(manifest._raw.get('agents', []))} agents): {self.spec_path}"
-            ))
+            self.info.append(
+                ValidationError(
+                    "info",
+                    "structure",
+                    f"Loaded OASF YAML spec ({len(manifest._raw.get('agents', []))} agents): {self.spec_path}",
+                )
+            )
             return True
         except FileNotFoundError:
             self.errors.append(ValidationError("error", "structure", f"Spec file not found: {self.spec_path}"))
@@ -391,15 +369,15 @@ class MASSpecValidator:
     def _load_spec_yaml_overlay(self, overlay: dict) -> bool:
         """Load a ``kind: Overlay`` by delegating to the shared loader utility."""
         from mas.lab.manifest.load import load_overlay_as_spec
+
         try:
             # validate=False — separation checks happen in _validate_manifest_separation()
             self.spec = load_overlay_as_spec(self.spec_path, overlay)
             name = overlay.get("metadata", {}).get("name") or Path(self.spec_path).stem
             agent_count = len(self.spec.get("agents", []))
-            self.info.append(ValidationError(
-                "info", "structure",
-                f"Loaded overlay '{name}' over mas.yaml ({agent_count} agents)"
-            ))
+            self.info.append(
+                ValidationError("info", "structure", f"Loaded overlay '{name}' over mas.yaml ({agent_count} agents)")
+            )
             return True
         except FileNotFoundError as e:
             self.errors.append(ValidationError("error", "structure", str(e)))
@@ -408,7 +386,6 @@ class MASSpecValidator:
             self.errors.append(ValidationError("error", "structure", f"Failed to load overlay spec: {e}"))
             return False
 
-    
     def _validate_structure(self):
         """Semantic cross-reference checks for the loaded MAS spec.
 
@@ -423,69 +400,65 @@ class MASSpecValidator:
         mas = self.spec.get("mas", {})
 
         if self.strict and not mas.get("description"):
-            self.warnings.append(ValidationError(
-                "warning", "structure",
-                "mas.description is empty — consider adding a concise description "
-                "of what the MAS does and who its entry agent is.",
-                path="$.mas.description",
-            ))
+            self.warnings.append(
+                ValidationError(
+                    "warning",
+                    "structure",
+                    "mas.description is empty — consider adding a concise description "
+                    "of what the MAS does and who its entry agent is.",
+                    path="$.mas.description",
+                )
+            )
 
         # Cross-reference: entry_agent must appear in the agents list.
         entry_id = mas.get("entry_agent", "")
         if entry_id and "agents" in self.spec:
             agent_ids = {a.get("id") for a in self.spec.get("agents", [])}
             if entry_id not in agent_ids:
-                self.errors.append(ValidationError(
-                    "error", "agent",
-                    f"entry_agent '{entry_id}' not found in agents list",
-                    path="$.mas.entry_agent",
-                ))
-    
+                self.errors.append(
+                    ValidationError(
+                        "error",
+                        "agent",
+                        f"entry_agent '{entry_id}' not found in agents list",
+                        path="$.mas.entry_agent",
+                    )
+                )
+
     def _check_file_references(self):
         """Check that all file references exist."""
         if not self.spec:
             return
-        
+
         # Check memory stores
         if "memory_stores" in self.spec:
             for key, rel_path in self.spec["memory_stores"].items():
                 self._check_file_ref(rel_path, "memory", f"$.memory_stores.{key}")
-        
+
         # Check agent artifacts
         if "agents" in self.spec:
             for i, agent in enumerate(self.spec["agents"]):
-                agent_id = agent.get("id", f"agent_{i}")
-                
                 # Skills
                 if "skills_ref" in agent:
                     self._check_file_ref(agent["skills_ref"], "agent", f"$.agents[{i}].skills_ref")
-                
+
                 # tools_ref is a logical name resolved by the ToolRegistry at runtime — not a
                 # file path.  File-existence cannot be checked here without an infra manifest.
                 # Validated structurally by the agent JSON Schema (must be a plain string).
-                
+
                 # Prompts
                 if "prompt_ref" in agent:
                     self._check_file_ref(agent["prompt_ref"], "agent", f"$.agents[{i}].prompt_ref")
-    
+
     def _check_file_ref(self, rel_path: str, category: str, json_path: str):
         """Check a single file reference."""
         # Resolve relative to base_dir
         full_path = self.base_dir / rel_path
-        
+
         if not full_path.exists():
-            self.errors.append(ValidationError(
-                "error", "reference",
-                f"File not found: {rel_path}",
-                path=json_path
-            ))
+            self.errors.append(ValidationError("error", "reference", f"File not found: {rel_path}", path=json_path))
         else:
-            self.info.append(ValidationError(
-                "info", "reference",
-                f"Found: {rel_path}",
-                path=json_path
-            ))
-    
+            self.info.append(ValidationError("info", "reference", f"Found: {rel_path}", path=json_path))
+
     def _validate_agents(self):
         """Semantic agent validation — duplicate ID check only.
 
@@ -502,35 +475,38 @@ class MASSpecValidator:
             if not agent_id:
                 continue  # missing id is already reported by schema pass
             if agent_id in agent_ids:
-                self.errors.append(ValidationError(
-                    "error", "agent",
-                    f"Duplicate agent ID: '{agent_id}'",
-                    path=f"$.agents[{i}].id",
-                ))
+                self.errors.append(
+                    ValidationError(
+                        "error",
+                        "agent",
+                        f"Duplicate agent ID: '{agent_id}'",
+                        path=f"$.agents[{i}].id",
+                    )
+                )
             agent_ids.add(agent_id)
-    
+
     def _check_ontologies(self):
         """Validate ontology references."""
         if not self.spec:
             return
-        
+
         # Check global ontology negotiation
         if "ontology_negotiation" in self.spec:
             ont_neg = self.spec["ontology_negotiation"]
             if ont_neg.get("enabled") and "authority_urls" in ont_neg:
                 urls = ont_neg["authority_urls"]
                 if not urls or len(urls) == 0:
-                    self.warnings.append(ValidationError(
-                        "warning", "ontology",
-                        "Ontology negotiation enabled but no authority URLs provided",
-                        path="$.ontology_negotiation.authority_urls"
-                    ))
+                    self.warnings.append(
+                        ValidationError(
+                            "warning",
+                            "ontology",
+                            "Ontology negotiation enabled but no authority URLs provided",
+                            path="$.ontology_negotiation.authority_urls",
+                        )
+                    )
                 else:
-                    self.info.append(ValidationError(
-                        "info", "ontology",
-                        f"Found {len(urls)} ontology authority URLs"
-                    ))
-        
+                    self.info.append(ValidationError("info", "ontology", f"Found {len(urls)} ontology authority URLs"))
+
         # Check agent-specific ontologies
         if "agents" in self.spec:
             for i, agent in enumerate(self.spec["agents"]):
@@ -538,11 +514,9 @@ class MASSpecValidator:
                     agent_id = agent.get("id", f"agent_{i}")
                     onts = agent["ontologies"]
                     if isinstance(onts, list) and len(onts) > 0:
-                        self.info.append(ValidationError(
-                            "info", "ontology",
-                            f"Agent '{agent_id}' uses {len(onts)} ontologies"
-                        ))
-    
+                        self.info.append(
+                            ValidationError("info", "ontology", f"Agent '{agent_id}' uses {len(onts)} ontologies")
+                        )
 
     # ------------------------------------------------------------------
     # Manifest separation validation
@@ -572,10 +546,10 @@ class MASSpecValidator:
         root = self._app_root
 
         targets = [
-            (root.glob("mas.yaml"),              MASSeparationValidator,     "mas"),
-            (root.rglob("agents/**/agent.yaml"),  AgentSeparationValidator,   "agent"),
-            (root.glob("overlays/*.yaml"),        OverlaySeparationValidator, "overlay"),
-            (root.glob("flavours/*.yaml"),        FlavourSeparationValidator, "flavour"),
+            (root.glob("mas.yaml"), MASSeparationValidator, "mas"),
+            (root.rglob("agents/**/agent.yaml"), AgentSeparationValidator, "agent"),
+            (root.glob("overlays/*.yaml"), OverlaySeparationValidator, "overlay"),
+            (root.glob("flavours/*.yaml"), FlavourSeparationValidator, "flavour"),
         ]
 
         checked = 0
@@ -584,29 +558,41 @@ class MASSpecValidator:
                 try:
                     data = load_yaml_file(yaml_path)
                 except Exception as exc:
-                    self.warnings.append(ValidationError(
-                        "warning", "separation",
-                        f"Could not read {yaml_path.relative_to(root)}: {exc}",
-                    ))
+                    self.warnings.append(
+                        ValidationError(
+                            "warning",
+                            "separation",
+                            f"Could not read {yaml_path.relative_to(root)}: {exc}",
+                        )
+                    )
                     continue
 
                 violations = validator_cls.collect_violations(data)
                 if not violations:
                     checked += 1
-                    self.info.append(ValidationError(
-                        "info", "separation",
-                        f"{kind_label}: {yaml_path.relative_to(root)} — OK",
-                    ))
+                    self.info.append(
+                        ValidationError(
+                            "info",
+                            "separation",
+                            f"{kind_label}: {yaml_path.relative_to(root)} — OK",
+                        )
+                    )
                 else:
                     for violation in violations:
-                        self.errors.append(ValidationError(
-                            "error", "separation",
-                            violation,
-                            path=str(yaml_path.relative_to(root)),
-                        ))
+                        self.errors.append(
+                            ValidationError(
+                                "error",
+                                "separation",
+                                violation,
+                                path=str(yaml_path.relative_to(root)),
+                            )
+                        )
 
         if checked:
-            self.info.append(ValidationError(
-                "info", "separation",
-                f"Manifest separation: validated {checked} file(s) — no violations",
-            ))
+            self.info.append(
+                ValidationError(
+                    "info",
+                    "separation",
+                    f"Manifest separation: validated {checked} file(s) — no violations",
+                )
+            )

@@ -7,8 +7,8 @@ from __future__ import annotations
 import importlib
 import pkgutil
 
+from mas.runtime.hostenv import KNOWN_ENV_NAMES
 from mas.runtime.secrets import SecretRef
-from mas.runtime.secrets.env_names import KNOWN_ENV_NAMES
 
 
 def _provider_default_secrets() -> dict[str, str]:

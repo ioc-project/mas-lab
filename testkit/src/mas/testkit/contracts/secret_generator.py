@@ -29,9 +29,15 @@ from typing import Any
 from unittest import mock
 
 import jsonschema
-import pytest
 from mas.runtime.secrets.ref import SecretRef
-from mas.testkit.contracts.base import make_registry, run_all
+from mas.testkit.contracts.base import (
+    Kit,
+    PluginConformance,
+    make_registry,
+    params_examples,
+    params_valid,
+    refuses_unknown_param,
+)
 
 INVARIANTS, invariant = make_registry()
 
@@ -80,22 +86,11 @@ class SecretGeneratorSubject:
         return dict(self.make().PARAMS_SCHEMA)
 
     def examples(self) -> list[dict[str, Any]]:
-        schema = self.schema()
-        if examples := schema.get("examples") or SAMPLES.get(self.name):
-            return [dict(e) for e in examples]
-        if not jsonschema.Draft7Validator(schema).is_valid({}):
-            raise AssertionError(
-                "its PARAMS_SCHEMA requires parameters and lists no example of them: add `examples` to it"
-            )
-        return [{}]
+        return params_examples(self.schema(), sample=SAMPLES.get(self.name))
 
     def call(self, params: dict[str, Any], plugin: Any = None) -> Any:
         with WORLDS.get(self.name, contextlib.nullcontext)():
             return (plugin or self.make()).generate(REF, dict(params))
-
-
-def _valid(schema: dict[str, Any], params: dict[str, Any]) -> bool:
-    return jsonschema.Draft7Validator(schema).is_valid(params)
 
 
 @invariant("GE-01", "It declares its parameters as a valid JSON Schema (draft 7) for an object, in PARAMS_SCHEMA.")
@@ -109,14 +104,12 @@ def _declares(s: SecretGeneratorSubject) -> None:
 def _examples_valid(s: SecretGeneratorSubject) -> None:
     schema = s.schema()
     for params in s.examples():
-        assert _valid(schema, params), f"its own example {params} is refused by its PARAMS_SCHEMA"
+        assert params_valid(schema, params), f"its own example {params} is refused by its PARAMS_SCHEMA"
 
 
-@invariant("GE-03", "The schema refuses a parameter the generator does not read, so a misspelled one is never ignored.")
-def _unknown_param(s: SecretGeneratorSubject) -> None:
-    schema = s.schema()
-    for params in s.examples():
-        assert not _valid(schema, {**params, "__nope__": 1}), "PARAMS_SCHEMA accepts a parameter nothing reads"
+invariant("GE-03", "The schema refuses a parameter the generator does not read, so a misspelled one is never ignored.")(
+    refuses_unknown_param
+)
 
 
 @invariant("GE-04", "It returns non-empty bytes for every example.")
@@ -203,27 +196,13 @@ def _no_world(s: SecretGeneratorSubject) -> None:
         assert not written, f"{params}: it wrote {written[0]!r}"
 
 
-def run_invariants(subject: SecretGeneratorSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+KIT = Kit(INVARIANTS)
+run_invariants = KIT.run
 
 
-class SecretGeneratorConformance:
+class SecretGeneratorConformance(PluginConformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
 
-    plugin_class: type | None = None
-    plugin_name: str | None = None
+    kit = KIT
 
-    def make_plugin(self):
-        assert self.plugin_class is not None, "set plugin_class or override make_plugin"
-        return self.plugin_class()
-
-    def _subject(self) -> SecretGeneratorSubject:
-        return SecretGeneratorSubject(self.make_plugin, self.plugin_name or type(self.make_plugin()).__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        try:
-            fn(self._subject())
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc
+    subject_type = SecretGeneratorSubject

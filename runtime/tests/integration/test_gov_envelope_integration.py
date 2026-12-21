@@ -2,8 +2,8 @@
 #  SPDX-License-Identifier: Apache-2.0
 """GovEnvelopeMachine + observability integration."""
 
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
-from mas.runtime.kernel.envelope import EnvelopeContext
+from mas.runtime.driver.obs_tap import ObservabilityOperator
+from mas.runtime.edge.envelope import EnvelopeContext
 from mas.runtime.kernel.state import QProduct
 from mas.runtime.machines.gov_envelope import GovEnvelopeMachine
 from mas.runtime.schema.envelope import EnvelopeSymbol

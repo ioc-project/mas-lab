@@ -10,10 +10,10 @@ import logging
 from pathlib import Path
 
 import pytest
-from mas.runtime.boundary.obs.event_stream import EventStream, reset_event_stream, set_event_stream
-from mas.runtime.boundary.obs.observability_plugin import ObservabilityPlugin
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
-from mas.runtime.boundary.obs.records import publish_record, unbind_plugin
+from mas.runtime.contracts.events import EventStream, reset_event_stream, set_event_stream
+from mas.runtime.contracts.observability import ObservabilityPlugin
+from mas.runtime.driver.obs_sinks import publish_record, unbind_plugin
+from mas.runtime.driver.obs_tap import ObservabilityOperator
 
 
 class _Keeps(ObservabilityPlugin):
@@ -95,7 +95,7 @@ def test_the_default_dumps_any_record_as_one_structured_line(caplog: pytest.LogC
         pass
 
     plugin = _Plain()
-    with caplog.at_level(logging.INFO, logger="mas.runtime.boundary.obs.observability_plugin"):
+    with caplog.at_level(logging.INFO, logger="mas.runtime.contracts.observability"):
         plugin.on_record({"kind": "lib.thing", "n": 2, "odd": Path("x")})
     (line,) = [r.getMessage() for r in caplog.records]
     assert json.loads(line)["kind"] == "lib.thing"

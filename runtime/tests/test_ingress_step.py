@@ -7,8 +7,8 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 import pytest
-from mas.runtime.boundary.gov.ingress_plugin import IngressGovDecision
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
+from mas.runtime.contracts.governance import IngressGovDecision
+from mas.runtime.driver.obs_tap import ObservabilityOperator
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.ingress_step import apply_engine_io_return
 from mas.runtime.kernel.runtime_context import runtime_binding
@@ -23,8 +23,8 @@ from mas.runtime.schema.observability import ObsEventKind
 def test_apply_engine_io_return_prefers_tool_metadata_for_correlation_id():
     q = QProduct()
     q.apply("calls", "register", cid=42, kind="TOOL", op="TOOL_CALL")
-    q.pending_tool_name = "tool_a"
-    q.pending_tool_args = {"from": "fallback"}
+    q.assign("pending_tool_name", "tool_a")
+    q.assign("pending_tool_args", {"from": "fallback"})
     q.apply("calls", "bind", cid=42, name="tool_b", args={"from": "by_cid"})
 
     run = RunLedger()
@@ -65,8 +65,8 @@ def test_apply_engine_io_return_prefers_tool_metadata_for_correlation_id():
 
 def test_ingress_denied_closes_envelope() -> None:
     q = QProduct()
-    q.pending_engine_correlation_id = 2
-    q.pending_tool_name = "web-search"
+    q.assign("pending_engine_correlation_id", 2)
+    q.assign("pending_tool_name", "web-search")
     run = RunLedger()
     event = EngineIoReturn(
         correlation_id=1,
@@ -93,8 +93,8 @@ def test_ingress_denied_closes_envelope() -> None:
 
 def test_hitl_hold_answered_by_turn_approval_still_runs_the_chain() -> None:
     q = QProduct()
-    q.hitl_results_approved_turn = True
-    q.pending_tool_name = "web-search"
+    q.assign("hitl_results_approved_turn", True)
+    q.assign("pending_tool_name", "web-search")
     run = RunLedger()
     event = EngineIoReturn(
         correlation_id=1,
@@ -128,7 +128,7 @@ def test_hitl_hold_answered_by_turn_approval_still_runs_the_chain() -> None:
 
 def test_backtrack_decision_returns_session_boundary_signal_without_committing_error():
     q = QProduct()
-    q.pending_engine_correlation_id = 9
+    q.assign("pending_engine_correlation_id", 9)
     run = RunLedger()
     event = EngineIoReturn(
         correlation_id=9,
@@ -161,12 +161,12 @@ def test_backtrack_decision_returns_session_boundary_signal_without_committing_e
 def test_ingress_retry_reschedules_llm_call() -> None:
     """Typed engine ERROR + error_policy.retry → kernel re-emits LLM_CALL."""
     from mas.library.standard.plugins.governance.retry_on_error import ErrorPolicy, RetryOnErrorPlugin
-    from mas.runtime.boundary.gov.filter import GovTransitionFilter
-    from mas.runtime.boundary.gov.ingress_chain import RegisteredIngressPlugin
+    from mas.runtime.contracts.governance import GovTransitionFilter
+    from mas.runtime.edge.gov_chain import RegisteredIngressPlugin
     from mas.runtime.kernel.types import ModelState
 
     q = QProduct()
-    q.pending_engine_correlation_id = 1
+    q.assign("pending_engine_correlation_id", 1)
     q.peers = q.peers._replace(model=ModelState.CALLING)
     q.peers = q.peers._replace(inflight_kind="MODEL")
     run = RunLedger()
@@ -207,7 +207,7 @@ def test_ingress_skip_commits_under_original_cid_and_updates_tool_machine() -> N
     M_tool EXECUTING → DONE. A sidecar append under a fresh cid skipped δ.
     """
     q = QProduct()
-    q.pending_engine_correlation_id = 7
+    q.assign("pending_engine_correlation_id", 7)
     q.peers = q.peers._replace(tool=ToolState.EXECUTING)
     run = RunLedger()
     event = EngineIoReturn(
@@ -280,7 +280,7 @@ def test_ingress_skip_of_model_tool_call_does_not_schedule_the_tool() -> None:
 def test_ingress_blacklist_skips_tool_result_and_sets_flag() -> None:
     q = QProduct()
     q.peers = q.peers._replace(tool=ToolState.EXECUTING)
-    q.pending_tool_name = "secret_tool"
+    q.assign("pending_tool_name", "secret_tool")
     event = EngineIoReturn(
         correlation_id=3,
         response_kind="TOOL_RESULT",
@@ -392,7 +392,7 @@ def test_a_result_whose_queued_calls_are_all_refused_goes_to_the_pattern() -> No
 
 def test_a_turn_that_passed_its_token_clears_the_queue_it_stops_at_the_ingress() -> None:
     # Kills: the stop of a turn that passed its token leaving the queue of the batch behind it.
-    from mas.runtime.boundary.turn_end import bound_turn_passed
+    from mas.runtime.contracts.turn_end import bound_turn_passed
     from mas.runtime.kernel.ingress_step import commit_engine_io_return
 
     q = QProduct()

@@ -13,7 +13,7 @@ from library_ioa.plugins.a2a.agent_comm import A2AAgentComm
 from library_ioa.plugins.http_layer import HttpCallTransport
 from library_ioa.plugins.mcp.provider import MCPToolProvider
 from mas.library.standard.lib.stack import Envelope, Stack
-from mas.library.standard.lib.stack.legacy import LinkLayer
+from mas.library.standard.lib.stack.link import LinkLayer
 from mas.library.standard.plugins.identity.layer import IdentityLayer
 from mas.library.standard.plugins.llm.openai import OpenAILLMProvider
 from mas.runtime.secrets.ref import SecretRef

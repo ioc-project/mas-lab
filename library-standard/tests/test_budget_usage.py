@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 from mas.library.standard.plugins.governance.budget import BudgetPlugin
-from mas.runtime.boundary.gov.plugin import evaluate_egress_at_chokepoint
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.runtime.contracts.governance import EgressIntentView
+from mas.runtime.edge.gov_chain import evaluate_egress_at_chokepoint
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.state.accounting import ACCOUNTING_MAP, Accounting, record_usage

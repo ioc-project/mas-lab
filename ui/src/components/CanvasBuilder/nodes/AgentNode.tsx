@@ -231,30 +231,6 @@ export function AgentNode({ data, selected }: NodeProps<AgentNodeType>) {
           <Handle
             type="target"
             position={Position.Left}
-            id="context_skills"
-            className="agent-node__handle agent-node__handle--context-skills"
-          />
-          <span className="agent-node__slot-label">CONTEXT SKILLS</span>
-          <span
-            className="agent-node__slot-value"
-            title={
-              data.connectedContextSkills &&
-              data.connectedContextSkills.length > 0
-                ? data.connectedContextSkills.join(", ")
-                : undefined
-            }
-          >
-            {data.connectedContextSkills &&
-            data.connectedContextSkills.length > 0
-              ? data.connectedContextSkills.join(", ")
-              : "—"}
-          </span>
-        </div>
-
-        <div className="agent-node__slot">
-          <Handle
-            type="target"
-            position={Position.Left}
             id="memory"
             className="agent-node__handle agent-node__handle--memory"
           />

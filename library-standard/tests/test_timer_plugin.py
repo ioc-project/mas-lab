@@ -11,7 +11,7 @@ from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 from mas.library.standard.lib.comm.receive_host import ReceiveHost
 from mas.library.standard.plugins.receive_api.inbox import Inbox
 from mas.library.standard.plugins.system_tools.timer import TimerPlugin
-from mas.runtime.registry.provider_protocol import ManifestToolLoadError
+from mas.runtime.contracts.tool_provider import ManifestToolLoadError
 from mas.runtime.system_plugins import CallContext, SessionContext
 from mas.runtime.system_plugins.apis import system_plugin_api
 

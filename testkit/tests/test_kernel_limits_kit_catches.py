@@ -10,9 +10,10 @@ import time
 from collections.abc import Callable
 
 import pytest
-from mas.runtime import resource_usage, trace_io
-from mas.runtime.boundary.context.archive import persist, store
-from mas.runtime.engine import tool_dispatch
+from mas.library.standard.lib.context.archive import persist, store
+from mas.library.standard.lib.observability import trace_io
+from mas.library.standard.lib.resources.probe import ProcessResourceProbe
+from mas.runtime.driver.executors import tool
 from mas.testkit.contracts.kernel_limits import INVARIANTS, KernelLimitsConformance, run_invariants
 
 
@@ -25,7 +26,7 @@ def _verdicts() -> dict[str, str]:
 
 
 def _real_tool_timeout() -> Callable:
-    return tool_dispatch._tool_timeout
+    return tool._tool_timeout
 
 
 def _no_timeout(*_a, **_k):
@@ -81,14 +82,14 @@ def _keeps_writing(real_write):
     return write
 
 
-def _made_up_record(*, agent_id="mas"):
+def _made_up_record(self, agent_id="mas"):
     return {"kind": "sys_stats", "agent_id": agent_id, "ts": int(time.time() * 1000), "stats": {}}
 
 
-def _record_of_zeros(*, agent_id="mas"):
+def _record_of_zeros(self, agent_id="mas"):
     """A record even where the operating system gave no numbers: zeros that read as a run that used nothing."""
     zeros = dict.fromkeys(("rss_peak_mb", "cpu_s", "children_rss_peak_mb", "children_cpu_s"), 0.0)
-    return {"kind": "sys_stats", "agent_id": agent_id, "ts": 0, "stats": resource_usage.usage() or zeros}
+    return {"kind": "sys_stats", "agent_id": agent_id, "ts": 0, "stats": self.usage() or zeros}
 
 
 def _ignores_cap_for_zstd(real_flush):
@@ -103,15 +104,15 @@ def _ignores_cap_for_zstd(real_flush):
 
 
 def _archive_cap_ignored(real):
-    def persist_chunk(chunk, directory, *, max_bytes=None, **kw):
-        return real(chunk, directory, max_bytes=None, **kw)
+    def persist_chunk(chunk, objects, keys, *, max_bytes=None, **kw):
+        return real(chunk, objects, keys, max_bytes=None, **kw)
 
     return persist_chunk
 
 
 def _archive_default_cap(real):
-    def persist_chunk(chunk, directory, *, max_bytes=None, **kw):
-        return real(chunk, directory, max_bytes=max_bytes or 1500, **kw)
+    def persist_chunk(chunk, objects, keys, *, max_bytes=None, **kw):
+        return real(chunk, objects, keys, max_bytes=max_bytes or 1500, **kw)
 
     return persist_chunk
 
@@ -119,8 +120,8 @@ def _archive_default_cap(real):
 def _archive_drops_what_does_not_fit(real):
     """A chunk refused by the cap is dropped from memory as well: its text is lost."""
 
-    def persist_chunk(chunk, directory, *, max_bytes=None, **kw):
-        ok = real(chunk, directory, max_bytes=max_bytes, **kw)
+    def persist_chunk(chunk, objects, keys, *, max_bytes=None, **kw):
+        ok = real(chunk, objects, keys, max_bytes=max_bytes, **kw)
         if not ok and getattr(chunk, "messages", None):
             chunk.messages = []
         return ok
@@ -154,13 +155,13 @@ def _patch_persist(m: pytest.MonkeyPatch, fn: Callable) -> None:
 
 
 MUTANTS: list[tuple[str, str, Callable[[pytest.MonkeyPatch], None]]] = [
-    ("tool timeout removed", "KL-01", lambda m: m.setattr(tool_dispatch, "_tool_timeout", _no_timeout)),
-    ("engine.timeout ignored", "KL-02", lambda m: m.setattr(tool_dispatch, "_tool_timeout", _own_only)),
-    ("the larger bound applies", "KL-02", lambda m: m.setattr(tool_dispatch, "_tool_timeout", _largest)),
+    ("tool timeout removed", "KL-01", lambda m: m.setattr(tool, "_tool_timeout", _no_timeout)),
+    ("engine.timeout ignored", "KL-02", lambda m: m.setattr(tool, "_tool_timeout", _own_only)),
+    ("the larger bound applies", "KL-02", lambda m: m.setattr(tool, "_tool_timeout", _largest)),
     (
         "a default timeout cuts every call",
         "KL-03",
-        lambda m: m.setattr(tool_dispatch, "_tool_timeout", _cuts_by_default),
+        lambda m: m.setattr(tool, "_tool_timeout", _cuts_by_default),
     ),
     (
         "trace cap ignored",
@@ -208,11 +209,11 @@ MUTANTS: list[tuple[str, str, Callable[[pytest.MonkeyPatch], None]]] = [
         "KL-07",
         lambda m: m.setattr(store.ConversationChunkStore, "_refuse", _refuses_and_never_raises),
     ),
-    ("an empty resource record", "KL-06", lambda m: m.setattr(resource_usage, "sys_stats_record", _made_up_record)),
+    ("an empty resource record", "KL-06", lambda m: m.setattr(ProcessResourceProbe, "sys_stats", _made_up_record)),
     (
         "a record of zeros where there are no numbers",
         "KL-06",
-        lambda m: m.setattr(resource_usage, "sys_stats_record", _record_of_zeros),
+        lambda m: m.setattr(ProcessResourceProbe, "sys_stats", _record_of_zeros),
     ),
 ]
 
@@ -233,5 +234,5 @@ def test_every_invariant_has_a_mutant() -> None:
 
 
 def test_the_record_is_json() -> None:
-    record = resource_usage.sys_stats_record(agent_id="x")
+    record = ProcessResourceProbe().sys_stats(agent_id="x")
     assert record is None or json.loads(json.dumps(record))["stats"]

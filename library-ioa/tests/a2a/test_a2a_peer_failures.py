@@ -13,7 +13,7 @@ import pytest
 from library_ioa.plugins.a2a.agent_comm import A2AAgentComm
 from library_ioa.plugins.a2a.exposure import A2AExposure
 from library_ioa.plugins.webserver import UvicornWebServer
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 
 
 def _free_port() -> int:
@@ -41,7 +41,7 @@ def serve() -> Iterator[Callable[[Callable[..., Any]], A2AAgentComm]]:
     def start(handler: Callable[..., Any]) -> A2AAgentComm:
         port = _free_port()
         exposure = A2AExposure(
-            endpoint={"protocol": "a2a", "usage": "use-and-deploy", "url": f"http://127.0.0.1:{port}"},
+            endpoint={"protocol": "a2a", "usage": ["connect", "listen"], "url": f"http://127.0.0.1:{port}"},
             webserver=UvicornWebServer(),
         )
         handles.append(

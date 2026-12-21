@@ -8,22 +8,7 @@ import json
 from pathlib import Path
 from typing import Any, Iterator
 
-from mas.runtime.trace_io import open_trace
-
-
-def peek_jsonl(path: Path | str) -> dict[str, Any] | None:
-    """Return the first JSON object in *path*, or ``None`` if the file is empty."""
-    dest = Path(path)
-    if not dest.is_file():
-        return None
-    with open_trace(dest) as handle:
-        for line in handle:
-            text = line.strip()
-            if not text:
-                continue
-            parsed = json.loads(text)
-            return parsed if isinstance(parsed, dict) else None
-    return None
+from mas.library.standard.lib.observability.trace_io import open_trace
 
 
 def iter_jsonl_records(

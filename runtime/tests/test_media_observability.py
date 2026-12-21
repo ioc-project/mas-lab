@@ -6,8 +6,8 @@ from __future__ import annotations
 
 import json
 
-from mas.runtime.engine.exchange_preview import format_llm_messages
-from mas.runtime.engine.llm_cache import llm_cache_key
+from mas.runtime.driver.obs_tap import format_llm_messages
+from mas.runtime.layers.pipeline import llm_cache_key
 
 _CONTENT = [
     {"type": "text", "text": "What is the trend?"},

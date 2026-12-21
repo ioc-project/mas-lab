@@ -23,6 +23,8 @@ from a2a.server.events import EventQueue
 from a2a.types import Task, TaskArtifactUpdateEvent, TaskState, TaskStatus, TaskStatusUpdateEvent
 from mas.library.standard.lib.stack import PeerChallenge
 
+from library_ioa.plugins.a2a.task_mirror import TaskMirror
+
 logger = logging.getLogger(__name__)
 
 
@@ -32,6 +34,23 @@ class _ActiveExecution:
     cancel_event: Event
 
 
+class _MirroredQueue:
+    """The event queue of one call, with each state-naming event stepped through the task mirror on its way in."""
+
+    __slots__ = ("_queue", "_mirror")
+
+    def __init__(self, queue: EventQueue, mirror: TaskMirror) -> None:
+        self._queue = queue
+        self._mirror = mirror
+
+    async def enqueue_event(self, event: Any) -> None:
+        self._mirror.observe(event)
+        await self._queue.enqueue_event(event)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._queue, name)
+
+
 class MasLabAgentExecutor(AgentExecutor):
     """Minimal SDK-compatible executor implementation for local MAS Lab agents."""
 
@@ -39,6 +58,14 @@ class MasLabAgentExecutor(AgentExecutor):
         self._handler = handler or (lambda *args, **kwargs: {"text": ""})
         self._active_executions: dict[str, _ActiveExecution] = {}
         self._noted: set[str] = set()  # tasks that got a note before their result: the result is a status update
+
+    @staticmethod
+    def _mirrored(context: RequestContext, event_queue: EventQueue) -> EventQueue:
+        """``event_queue`` as the mirror of this call sees it: it starts in the state the SDK's task is in (the SDK owns
+        the task and keeps it between calls; the mirror is one call's view of it)."""
+        task = context.current_task
+        mirror = TaskMirror(task.status.state if task is not None else None)
+        return _MirroredQueue(event_queue, mirror)  # type: ignore[return-value]
 
     async def _invoke_handler(self, context: RequestContext, event_queue: EventQueue, *, message: str) -> Any:
         task_id = context.task_id or ""
@@ -94,6 +121,7 @@ class MasLabAgentExecutor(AgentExecutor):
         return self._handler(message, **kwargs)
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
+        event_queue = self._mirrored(context, event_queue)
         try:
             message = context.get_user_input()
             result = await self._invoke_handler(context, event_queue, message=message)
@@ -200,7 +228,7 @@ class MasLabAgentExecutor(AgentExecutor):
         )
 
     async def _emit_stream(self, context: RequestContext, event_queue: EventQueue, stream: Any) -> None:
-        if (context.task_id or "") not in self._noted:
+        if context.current_task is None and (context.task_id or "") not in self._noted:  # else the SDK made the task
             await event_queue.enqueue_event(
                 Task(
                     id=context.task_id or "",
@@ -363,6 +391,7 @@ class MasLabAgentExecutor(AgentExecutor):
         }.get(str(value or ""))
 
     async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
+        event_queue = self._mirrored(context, event_queue)
         if context.task_id:
             execution = self._active_executions.get(context.task_id)
             if execution is not None:

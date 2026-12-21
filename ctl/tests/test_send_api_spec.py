@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 from mas.ctl.manifest.mas_agent_merge import compile_agent_spec
+from mas.library.standard.lib.llm.tool_definitions import openai_tools
 from mas.library.standard.plugins.system_tools.send import SendTool
-from mas.runtime.engine.tools import openai_tools
 
 MAS = {
     "spec": {
@@ -26,7 +26,7 @@ def _compile(apis: Any) -> dict[str, Any]:
 
 
 def _offered(manifest: dict[str, Any]) -> list[str]:
-    from mas.runtime.boundary.send_api import build_send_api
+    from mas.runtime.contracts.send_api import build_send_api
 
     tool = SendTool(allowed_peers=["b", "c"], apis=build_send_api(manifest["spec"]))
     return [t["function"]["name"] for t in openai_tools(manifest, agent_id="a", delegation=tool)]
@@ -103,7 +103,7 @@ def _tools(apis: list[Any], peers: list[str] | None = None) -> list[str]:
             }
         },
     }
-    from mas.runtime.boundary.send_api import build_send_api
+    from mas.runtime.contracts.send_api import build_send_api
 
     tool = SendTool(allowed_peers=peers or ["b", "c", "d"], apis=build_send_api(manifest["spec"]))
     return [t["name"] for t in tool.collect_tool_specs(manifest, agent_id="a")]
@@ -132,7 +132,7 @@ def test_the_roster_lists_the_view_and_a_send_can_leave_it_out_of_its_descriptio
         "metadata": {"name": "a"},
         "spec": {"communication": {"peers": [{"id": "b"}, {"id": "c"}], "groups": {"team": ["b", "c"]}}},
     }
-    from mas.runtime.boundary.send_api import build_send_api
+    from mas.runtime.contracts.send_api import build_send_api
 
     spec = {"communication": {"send_api": [{"type": "roster", "peers": ["b"], "groups": ["team"]}]}}
     tool = SendTool(allowed_peers=["b", "c"], apis=build_send_api(spec))

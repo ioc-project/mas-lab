@@ -1,0 +1,57 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# Which transport events reach the sinks.
+#
+# The bus hands an event to its sinks only when transport observability is on for the event's protocol. A hook
+# report of traffic (a message, an error, a discovery) is dropped when the protocol turned hooks off; a session or
+# internal event is dropped unless the protocol asked for internals. ``source`` is ``hook`` for an event a protocol
+# plugin reports itself and ``sdk`` for one made from a span. The bus holds the facts (the config of the protocol, the
+# kind and the source of the event) and applies what the table outputs; it keeps no ``if`` chain over them.
+schema: machine/v1
+name: transport_filter
+doc: "Which transport events reach the sinks: on for the protocol, hook reports of traffic, internals."
+external:
+  "the transport bus": [emit, see_off, see_on, see_hook, see_sdk, see_hooks_off, see_hooks_on, see_internals_off, see_internals_on, see_traffic, see_inner, see_other]
+brought_by: [observability]
+vars:
+  enabled: {domain: ["no", "yes"], init: "no"}
+  source: {domain: ["hook", "sdk"], init: "hook"}
+  hooks: {domain: ["no", "yes"], init: "yes"}
+  internals: {domain: ["no", "yes"], init: "no"}
+  family: {domain: ["traffic", "inner", "other"], init: "traffic"}
+observe: ["enabled"]
+inputs:
+  emit: {doc: "a protocol plugin or the span intake hands one event to the bus"}
+  see_off: {doc: "transport observability is off for the protocol of the event"}
+  see_on: {doc: "transport observability is on for the protocol of the event"}
+  see_hook: {doc: "the event is a report a protocol plugin made itself"}
+  see_sdk: {doc: "the event was made from an SDK span"}
+  see_hooks_off: {doc: "the protocol turned hook reports of traffic off"}
+  see_hooks_on: {doc: "the protocol keeps hook reports of traffic"}
+  see_internals_off: {doc: "the protocol does not ask for session and internal events"}
+  see_internals_on: {doc: "the protocol asks for session and internal events"}
+  see_traffic: {doc: "the event is a message, an error or a discovery"}
+  see_inner: {doc: "the event is a session or an internal event"}
+  see_other: {doc: "the event is of no family a switch names"}
+rules:
+  - {input: "emit", guard: "enabled == 'no'", out: "'drop'"}
+  - {input: "emit", guard: "enabled == 'yes' and source == 'hook' and hooks == 'no' and family == 'traffic'", out: "'drop'"}
+  - {input: "emit", guard: "enabled == 'yes' and internals == 'no' and family == 'inner'", out: "'drop'"}
+  - {input: "emit", guard: "enabled == 'yes' and not (source == 'hook' and hooks == 'no' and family == 'traffic') and not (internals == 'no' and family == 'inner')", out: "'deliver'"}
+  - {input: "see_off", set: {enabled: "'no'"}, out: "'noted'"}
+  - {input: "see_on", set: {enabled: "'yes'"}, out: "'noted'"}
+  - {input: "see_hook", set: {source: "'hook'"}, out: "'noted'"}
+  - {input: "see_sdk", set: {source: "'sdk'"}, out: "'noted'"}
+  - {input: "see_hooks_off", set: {hooks: "'no'"}, out: "'noted'"}
+  - {input: "see_hooks_on", set: {hooks: "'yes'"}, out: "'noted'"}
+  - {input: "see_internals_off", set: {internals: "'no'"}, out: "'noted'"}
+  - {input: "see_internals_on", set: {internals: "'yes'"}, out: "'noted'"}
+  - {input: "see_traffic", set: {family: "'traffic'"}, out: "'noted'"}
+  - {input: "see_inner", set: {family: "'inner'"}, out: "'noted'"}
+  - {input: "see_other", set: {family: "'other'"}, out: "'noted'"}
+properties:
+  off_delivers_nothing: {kind: transition, expr: "out == 'drop'", when: "input == 'emit' and enabled == 'no'", doc: "with transport observability off for the protocol no event reaches a sink"}
+  hooks_off_drops_hook_traffic: {kind: transition, expr: "out == 'drop'", when: "input == 'emit' and enabled == 'yes' and source == 'hook' and hooks == 'no' and family == 'traffic'", doc: "a protocol that turned hooks off keeps no hook report of traffic"}
+  internals_are_asked_for: {kind: transition, expr: "out == 'drop'", when: "input == 'emit' and enabled == 'yes' and internals == 'no' and family == 'inner'", doc: "a session or internal event needs the protocol's internals switch"}
+  span_traffic_is_not_a_hook_report: {kind: transition, expr: "out == 'deliver'", when: "input == 'emit' and enabled == 'yes' and source == 'sdk' and family == 'traffic'", doc: "hooks=false does not drop an event made from a span"}
+  an_event_can_be_delivered: {kind: reaches, expr: "enabled == 'yes'", doc: "a protocol can be on"}

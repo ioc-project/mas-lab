@@ -10,7 +10,7 @@ import pytest
 from mas.ctl.adapters.obs.config import ObservabilityConfig
 from mas.ctl.session.observability import obs_config_to_binding
 from mas.ctl.workspace.config import WorkspaceConfig
-from mas.runtime.trace_io import is_zstd
+from mas.library.standard.lib.observability.trace_io import is_zstd
 
 
 def _workspace(tmp_path, text: str):
@@ -40,8 +40,8 @@ def test_max_bytes_reaches_the_native_sink_and_truncates_the_trace(tmp_path, mon
     binding = obs_config_to_binding(ObservabilityConfig(enabled=True, plugins=["native"]))
     assert binding.plugin_configs["native"]["max_bytes"] == 2000
 
+    from mas.library.standard.lib.observability.trace_io import load_events
     from mas.library.standard.plugins.observability.native_plugin import NativeObservabilityPlugin
-    from mas.runtime.trace_io import load_events
 
     plugin = NativeObservabilityPlugin.from_binding(binding, base_dir=tmp_path, agent_id="a")
     for i in range(100):
@@ -76,7 +76,7 @@ def test_native_sink_gets_the_setting_and_writes_it(tmp_path, monkeypatch):
 def test_mas_ctl_trace_dump_gives_back_the_plain_lines(tmp_path):
     from click.testing import CliRunner
     from mas.ctl.cli.commands.trace import trace_group
-    from mas.runtime.trace_io import TraceWriter
+    from mas.library.standard.lib.observability.trace_io import TraceWriter
 
     path = tmp_path / "events.jsonl"
     records = [{"kind": "k", "messages": [{"role": "user", "content": "x" * 500}]}] * 3
@@ -94,7 +94,7 @@ def test_follow_reads_frames_as_a_live_run_writes_them(tmp_path):
     import threading
     import time
 
-    from mas.runtime.trace_io import TraceWriter, follow_trace
+    from mas.library.standard.lib.observability.trace_io import TraceWriter, follow_trace
 
     path = tmp_path / "events.jsonl"
     w = TraceWriter(path)

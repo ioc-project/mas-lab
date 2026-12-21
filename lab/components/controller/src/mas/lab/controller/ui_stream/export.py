@@ -23,8 +23,8 @@ from mas.lab.controller.ui_stream.replay import (
     trace_metric_records,
 )
 from mas.lab.controller.ui_stream.spec_snapshot import snapshot_from_records
+from mas.library.standard.lib.observability.trace_io import read_trace_text
 from mas.runtime import hostenv
-from mas.runtime.trace_io import read_trace_text
 
 BUNDLE_VERSION = 1
 

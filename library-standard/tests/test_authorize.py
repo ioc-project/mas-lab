@@ -20,7 +20,7 @@ from mas.library.standard.lib.identity.contract import IdentityError, Verified
 from mas.library.standard.lib.stack import Envelope, Layer, PeerChallenge
 from mas.library.standard.lib.stack.exchange import DIRECTION, OUT
 from mas.library.standard.plugins.identity.layer import IdentityLayer, reset_shared
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 from mas.testkit.mocks.scripted import MockScripted
 
 ALICE, BOB, CAROL = "did:key:alice", "did:key:bob", "did:key:carol"
@@ -498,7 +498,7 @@ def test_a_policy_that_cannot_list_its_subjects_admits_nobody() -> None:
 
 def test_a_layer_carries_what_it_declares_else_what_is_below_it() -> None:
     from mas.library.standard.lib.stack import NO_CARRIER, Carrier
-    from mas.library.standard.lib.stack.legacy import LinkLayer
+    from mas.library.standard.lib.stack.link import LinkLayer
     from mas.library.standard.plugins.identity.layer import _extensions_header
     from mas.testkit.mocks.layer import MockLower
 

@@ -8,8 +8,8 @@ from pathlib import Path
 
 # Pin before any a2a import. library_ioa.plugins.a2a is not enough: other
 # packages (and GLS) import a2a-sdk first, and the SDK bakes the flag in at
-# a2a.utils.telemetry import time. Full rationale: mas.third_party_otel.
-import mas.third_party_otel  # noqa: F401
+# a2a.utils.telemetry import time. Full rationale: library_ioa.plugins.a2a.otel_pin.
+import library_ioa.plugins.a2a.otel_pin  # noqa: F401
 
 
 def package_root() -> Path:

@@ -3,11 +3,11 @@ spec:
     webserver:
       category: webserver
       resource: the server that serves an agent's ASGI application on a host and a port
-      contract: mas.runtime.boundary.webserver:WebServerContract
+      contract: mas.runtime.contracts.webserver:WebServerContract
       machine: function
       slots: []
       checks: webserver
-      kit: {module: webserver, subject: WebserverSubject, kernel: [boundary/webserver]}
+      kit: {module: webserver, subject: WebserverSubject, kernel: [contracts/webserver.py]}
       properties:
         - {id: serves, class: safety, tier: contract, severity: medium, composes: true, invariants: [WS-01], statement: "The application answers on the host and the port it was given, with the response it made."}
         - {id: close_frees, class: mealy, tier: invariant, severity: low, composes: true, invariants: [WS-02, WS-08, WS-09], statement: "Closing stops the server promptly even with a client connected, can be repeated, frees the port and leaves no thread behind."}

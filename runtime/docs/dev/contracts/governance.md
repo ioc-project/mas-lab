@@ -14,7 +14,7 @@ the user reference [governance.md](../../../../docs/manifests/governance.md), an
 [reliability.md](../../../../docs/references/reliability.md) (retries, `error_policy`, logging).
 
 Governance contracts are orthogonal to capability contracts: you can add budget or policy-engine rules without changing
-tool or model plugins. The kernel evaluates egress policy in `kernel/envelope.py` (`_evaluate_egress`,
+tool or model plugins. The kernel evaluates egress policy in `edge/envelope.py` (`_evaluate_egress`,
 `_evaluate_ingress`) at the `GOVERNANCE_AUTHORIZE` and `GOVERNANCE_VALIDATE` symbols. `GovEnvelopeMachine` records
 state and telemetry on those symbols; the envelope coordinator runs the imperative evaluation (see the
 `gov_envelope.py` module docstring).

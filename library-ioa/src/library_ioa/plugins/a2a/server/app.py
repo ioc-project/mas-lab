@@ -6,7 +6,7 @@ import inspect
 import json
 import logging
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -565,13 +565,6 @@ def _release_refused(refused: ReleaseRefused, body: Any, *, rest: bool) -> JSONR
         payload = build_rest_error_payload(error)
         return JSONResponse(status_code=int(payload["error"]["code"]), content=payload, media_type=A2A_JSON)
     return JSONResponse(build_error_response(body.get("id") if isinstance(body, dict) else None, error))
-
-
-def message_text(message: Mapping[str, Any]) -> str:
-    """The text parts of a message, joined."""
-    return "".join(
-        str(part["text"]) for part in message.get("parts") or [] if isinstance(part, dict) and "text" in part
-    )
 
 
 def _challenge_body(refused: PeerChallenge) -> dict[str, Any]:

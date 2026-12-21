@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 """M_gov envelope δ — governance telemetry and state on authorize/validate symbols.
 
-Policy evaluation runs in ``kernel.envelope`` (``_evaluate_egress`` /
+Policy evaluation runs in ``edge.envelope`` (``_evaluate_egress`` /
 ``_evaluate_ingress``) *before* ``composer.step(GOVERNANCE_*)``. This machine
 records ``gov_state`` transitions and emits ``governance.decision`` events;
 ``pass`` on authorize/validate symbols is intentional — decisions are on
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from mas.runtime.kernel.envelope import EnvelopeContext
+from mas.runtime.edge.envelope import EnvelopeContext
 from mas.runtime.schema.envelope import EnvelopeSymbol
 
 

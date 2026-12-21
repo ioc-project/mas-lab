@@ -488,3 +488,43 @@ class TestPersistenceAcrossRestart:
         assert reloaded["status"] == "interrupted"
 
         store2.close()
+
+
+class TestControllerStartup:
+    def test_a_restart_brings_the_jobs_back_and_interrupts_those_in_flight(self, tmp_path: Path):
+        from mas.lab.controller import job_store as _store_mod
+        from mas.lab.controller.fastapi_app import create_app
+        from mas.lab.controller.settings import ControllerSettings
+
+        before = _store_mod._store
+        try:
+            store = _store_mod.init_job_store(db_path=tmp_path / "jobs.sqlite")
+            store.save(
+                {
+                    "id": "done",
+                    "endpoint": "e",
+                    "command": "c",
+                    "status": "completed",
+                    "created_at": "2026-01-01T00:00:00Z",
+                }
+            )
+            store.save(
+                {
+                    "id": "live",
+                    "endpoint": "e",
+                    "command": "c",
+                    "status": "running",
+                    "created_at": "2026-01-01T00:00:00Z",
+                }
+            )
+            _jobs.clear()
+            create_app(ControllerSettings(state_dir=tmp_path))
+            assert _jobs["done"].status == JobStatus.COMPLETED
+            assert _jobs["live"].status == JobStatus.INTERRUPTED
+            assert (
+                _store_mod.get_job_store().load_all()
+                and {r["id"]: r["status"] for r in _store_mod.get_job_store().load_all()}["live"] == "interrupted"
+            )
+        finally:
+            _jobs.clear()
+            _store_mod.set_job_store(before)

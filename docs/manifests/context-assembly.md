@@ -21,7 +21,7 @@ spec:
   context_manager: summarising
 ```
 
-Code: `ContextAssemblerPlugin.assemble_messages` and kernel dispatcher `mas.runtime.boundary.context.assemble`.
+Code: `ContextAssemblerPlugin.assemble_messages` and kernel dispatcher `mas.runtime.contracts.context_assembly`.
 Schema: `agent.schema.yaml`.
 Bindings: [plugin-bindings.md](plugin-bindings.md).
 For request composition, pinning, resolved model limits, context snapshots, cache metrics, and cost accounting, see the [context-management reference](../references/context-management.md).

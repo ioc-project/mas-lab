@@ -9,9 +9,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from mas.library.standard.lib.system_plugin_host import Bound, BoundSystemPlugins, SystemPluginDispatcher
 from mas.runtime.system_plugins import CallContext, SystemPluginBase, ToolDefinition, UnknownSystemToolError
-from mas.runtime.system_plugins.dispatch import SystemPluginDispatcher
-from mas.runtime.system_plugins.load import BoundSystemPlugins, _Bound
 
 
 class _PerTurn(SystemPluginBase):
@@ -30,7 +29,7 @@ class _PerTurn(SystemPluginBase):
 def _bound() -> BoundSystemPlugins:
     bound = BoundSystemPlugins()
     plugin = _PerTurn()
-    bound.add(_Bound(name="per_turn", urn="per_turn", plugin=plugin, state=plugin.bind(None), settings={}))
+    bound.add(Bound(name="per_turn", urn="per_turn", plugin=plugin, state=plugin.bind(None), settings={}))
     return bound
 
 
@@ -58,7 +57,7 @@ def test_dispatcher_forwards_ctx_to_claims() -> None:
 
 async def test_engine_dispatch_claims_a_ctx_dependent_tool_with_the_live_ctx() -> None:
     """The engine's tool path hands the turn ctx to the contract, so the tool is claimed and run."""
-    from mas.runtime.engine.tool_dispatch import aexecute_engine_tool
+    from mas.runtime.driver.executors.tool import aexecute_engine_tool
 
     live = SimpleNamespace(enabled=True)
     result = await aexecute_engine_tool(
@@ -74,11 +73,11 @@ class _Quiet(_PerTurn):
 
 
 async def test_engine_dispatch_gives_the_model_empty_text_for_none_and_str_for_opaque_values() -> None:
-    from mas.runtime.engine.tool_dispatch import aexecute_engine_tool
+    from mas.runtime.driver.executors.tool import aexecute_engine_tool
 
     bound = BoundSystemPlugins()
     plugin = _Quiet()
-    bound.add(_Bound(name="quiet", urn="quiet", plugin=plugin, state=plugin.bind(None), settings={}))
+    bound.add(Bound(name="quiet", urn="quiet", plugin=plugin, state=plugin.bind(None), settings={}))
     live = SimpleNamespace(enabled=True)
     contracts = [SystemPluginDispatcher(bound)]
 

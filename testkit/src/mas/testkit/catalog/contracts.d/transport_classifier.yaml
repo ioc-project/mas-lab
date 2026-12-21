@@ -3,11 +3,11 @@ spec:
     transport_classifier:
       category: transport_classifier
       resource: the native transport events made from the SDK spans of a protocol
-      contract: mas.runtime.transport.classifier:TransportClassifier
+      contract: mas.runtime.contracts.transport_classifier:TransportClassifier
       machine: function
       slots: []
       checks: transport_classifier
-      kit: {module: transport_classifier, subject: TransportClassifierSubject, kernel: [transport]}
+      kit: {module: transport_classifier, subject: TransportClassifierSubject, kernel: [contracts/transport_classifier.py, transport]}
       properties:
         - {id: total, class: safety, tier: sanity, severity: medium, composes: true, invariants: [TC-01], statement: "It answers Drop, Emit or Passthrough for any span at start and end and never raises, so intake loses no event to it."}
         - {id: pure, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [TC-02], statement: The answer is a function of the span; the classifier keeps no hidden state and leaves the span as it was.}

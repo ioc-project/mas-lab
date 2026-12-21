@@ -10,8 +10,8 @@ from typing import Any
 
 import httpx
 import pytest
+from mas.library.standard.lib.llm.reasoning import ReasoningSettings
 from mas.library.standard.plugins.llm.openresponses import OpenResponsesLLMProvider
-from mas.runtime.engine.llm_reasoning import ReasoningSettings
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 
 _OK = {

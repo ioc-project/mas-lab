@@ -10,7 +10,7 @@ from typing import Any, ClassVar
 import pytest
 from kit_rows import one_row
 from mas.library.standard.lib.send_api import SendBase
-from mas.runtime.boundary.send_api import AddressView, Call
+from mas.runtime.contracts.send_api import AddressView, Call
 from mas.testkit.contracts.send_api import INVARIANTS, SendApiConformance, SendApiSubject, run_invariants
 
 ASK = "ask_"

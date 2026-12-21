@@ -47,7 +47,7 @@ def test_two_background_exposures_serve_distinct_agent_cards() -> None:
     assistant = A2AExposure(
         endpoint={
             "protocol": "a2a",
-            "usage": "use-and-deploy",
+            "usage": ["connect", "listen"],
             "url": f"http://127.0.0.1:{port_assistant}",
         },
         webserver=webserver,
@@ -55,7 +55,7 @@ def test_two_background_exposures_serve_distinct_agent_cards() -> None:
     greeter = A2AExposure(
         endpoint={
             "protocol": "a2a",
-            "usage": "use-and-deploy",
+            "usage": ["connect", "listen"],
             "url": f"http://127.0.0.1:{port_greeter}",
         },
         webserver=webserver,
@@ -93,7 +93,7 @@ async def test_a2a_agent_comm_reaches_an_in_process_peer() -> None:
     url = f"http://127.0.0.1:{port}"
     received: list[str] = []
     handle = A2AExposure(
-        endpoint={"protocol": "a2a", "usage": "deploy", "url": url},
+        endpoint={"protocol": "a2a", "usage": "listen", "url": url},
         webserver=UvicornWebServer(),
     ).serve_background(
         {"metadata": {"name": "peer"}, "spec": {"description": "peer"}},

@@ -28,8 +28,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-import pytest
-from mas.testkit.contracts.base import Applies, make_registry, probe_undeclared, run_all
+from mas.testkit.contracts.base import Kit, PluginConformance, make_registry, probe_undeclared
 
 INVARIANTS, invariant = make_registry()
 
@@ -475,8 +474,8 @@ def _persistence(s: MemorySubject) -> None:
 def _undeclared_state_api_refused(s: MemorySubject) -> None:
     from unittest import mock
 
-    from mas.runtime.boundary import apis
-    from mas.runtime.boundary.apis import ApiNotDeclared, declared_uses
+    from mas.runtime.contracts import apis
+    from mas.runtime.contracts.apis import ApiNotDeclared, declared_uses
     from mas.runtime.state.codec import encode_state
     from mas.runtime.state.registry import StateRegistry, state_doors
 
@@ -512,31 +511,13 @@ def _undeclared_state_api_refused(s: MemorySubject) -> None:
         assert encode_state(p.state) == before, f"the refusal of {refused} moved the plugin's state"
 
 
-def run_invariants(subject: MemorySubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("memory", declared(subject)))
+KIT = Kit(INVARIANTS, "memory", declared)
+run_invariants = KIT.run
 
 
-class MemoryConformance:
+class MemoryConformance(PluginConformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
 
-    plugin_class: type | None = None
-    plugin_name: str | None = None
+    kit = KIT
 
-    def make_plugin(self):
-        assert self.plugin_class is not None, "set plugin_class or override make_plugin"
-        return self.plugin_class()
-
-    def _subject(self) -> MemorySubject:
-        return MemorySubject(self.make_plugin, self.plugin_name or type(self.make_plugin()).__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        subject = self._subject()
-        why = Applies("memory", declared(subject)).outside(inv_id)
-        if why:
-            pytest.skip(why)
-        try:
-            fn(subject)
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc
+    subject_type = MemorySubject

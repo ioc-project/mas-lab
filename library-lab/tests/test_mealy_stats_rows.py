@@ -12,7 +12,8 @@ from types import SimpleNamespace
 import pytest
 from mas.lab.benchmark.pipeline.executor import ExecutionContext
 from mas.library.lab.steps.extract import mealy_stats as ms
-from mas.runtime.trace_io import TraceWriter
+from mas.library.lab.steps.extract.trace_stats import item_group
+from mas.library.standard.lib.observability.trace_io import TraceWriter
 
 
 def _events() -> list[dict]:
@@ -88,11 +89,11 @@ def test_unreadable_events_give_no_rows(tmp_path: Path) -> None:
 
 
 def test_item_group_and_run_index() -> None:
-    assert ms._item_group("itemf-budget") == "fault"
-    assert ms._item_group("itemr3") == "recall"
-    assert ms._item_group("itemc1") == "combination"
-    assert ms._item_group("itemg1") == "guardrail"
-    assert ms._item_group("other") == "other"
+    assert item_group("itemf-budget") == "fault"
+    assert item_group("itemr3") == "recall"
+    assert item_group("itemc1") == "combination"
+    assert item_group("itemg1") == "guardrail"
+    assert item_group("other") == "other"
     assert ms._run_index("r12") == 12
     assert ms._run_index("none") == 0
 

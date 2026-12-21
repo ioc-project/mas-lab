@@ -35,7 +35,7 @@ class InvokeEngineIo(BaseModel):
     # as the delegate's own `caller_call_id`, the same way a W3C
     # traceparent threads a parent-span id across a call boundary — no
     # closure capture, no timestamp heuristics, and it survives a future
-    # out-of-process transport (MCP/A2A/gRPC) since it's part of the
+    # out-of-process transport (HTTP, RPC, stdio) since it's part of the
     # wire-level contract, not in-process Python state.
     call_id: str = ""
     # This op's own resolved parent_call_id, attached alongside call_id by

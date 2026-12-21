@@ -22,8 +22,14 @@ from typing import Any
 from unittest import mock
 
 import jsonschema
-import pytest
-from mas.testkit.contracts.base import make_registry, run_all
+from mas.testkit.contracts.base import (
+    Conformance,
+    Kit,
+    make_registry,
+    params_examples,
+    params_valid,
+    refuses_unknown_param,
+)
 
 INVARIANTS, invariant = make_registry()
 
@@ -40,23 +46,10 @@ class TeamSourceSubject:
         return dict(self.cls().PARAMS_SCHEMA)
 
     def examples(self) -> list[dict[str, Any]]:
-        if self.params is not None:
-            return [self.params]
-        schema = self.schema()
-        if examples := schema.get("examples"):
-            return [dict(e) for e in examples]
-        if not jsonschema.Draft7Validator(schema).is_valid({}):
-            raise AssertionError(
-                "its PARAMS_SCHEMA requires parameters and lists no example of them: add `examples` to it"
-            )
-        return [{}]
+        return params_examples(self.schema(), self.params)
 
     def build(self, params: dict[str, Any]) -> Any:
         return self.cls().from_spec(dict(params))
-
-
-def _valid(schema: dict[str, Any], params: dict[str, Any]) -> bool:
-    return jsonschema.Draft7Validator(schema).is_valid(params)
 
 
 @invariant("TS-01", "It declares a valid JSON Schema (draft 7) for an object in PARAMS_SCHEMA; its examples fit it.")
@@ -65,14 +58,12 @@ def _declares(s: TeamSourceSubject) -> None:
     jsonschema.Draft7Validator.check_schema(schema)
     assert schema.get("type") == "object", f"PARAMS_SCHEMA describes {schema.get('type')!r}, not an object"
     for params in s.examples():
-        assert _valid(schema, params), f"its own example {params} is refused by its PARAMS_SCHEMA"
+        assert params_valid(schema, params), f"its own example {params} is refused by its PARAMS_SCHEMA"
 
 
-@invariant("TS-02", "The schema refuses a parameter the source does not read, so a misspelled one is never ignored.")
-def _unknown_param(s: TeamSourceSubject) -> None:
-    schema = s.schema()
-    for params in s.examples():
-        assert not _valid(schema, {**params, "__nope__": 1}), "PARAMS_SCHEMA accepts a parameter nothing reads"
+invariant("TS-02", "The schema refuses a parameter the source does not read, so a misspelled one is never ignored.")(
+    refuses_unknown_param
+)
 
 
 @invariant("TS-03", "members() answers a list of non-empty strings, for a team it has and for one it has not.")
@@ -148,12 +139,14 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> TeamSourceSubject:
     return TeamSourceSubject(lambda: cls, plugin_name, params or None)
 
 
-def run_invariants(subject: TeamSourceSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+KIT = Kit(INVARIANTS)
+run_invariants = KIT.run
 
 
-class TeamSourceConformance:
+class TeamSourceConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -162,11 +155,3 @@ class TeamSourceConformance:
         assert self.plugin_class is not None, "set plugin_class"
         cls = self.plugin_class
         return TeamSourceSubject(lambda: cls, self.plugin_name or cls.__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        try:
-            fn(self._subject())
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

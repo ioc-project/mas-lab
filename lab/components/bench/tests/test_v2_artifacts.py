@@ -151,23 +151,6 @@ def test_artifact_persist_policy(tmp_path) -> None:
     assert path is not None and path.is_file()
 
 
-def test_artifact_spill_over_bound(tmp_path) -> None:
-    from mas.lab.benchmark.pipeline.persist import spill_over_bound
-
-    art = Artifact(
-        name="events",
-        key=_key(),
-        spec=ArtifactType(name="events", shape="records"),
-    )
-    art.append([{"i": i} for i in range(5)])
-    art.seal()
-    digest = art.digest
-    assert spill_over_bound(art, bound=10, dest=tmp_path / "no.jsonl") is None
-    spilled = spill_over_bound(art, bound=2, dest=tmp_path / "spill.jsonl")
-    assert spilled is not None and spilled.is_file()
-    assert art.digest == digest
-
-
 def test_artifact_live_vs_sealed_same_consumer() -> None:
     live = Artifact(name="data", key=_key(), spec=ArtifactType(name="data", shape="records"))
     live.append([{"x": 1}, {"x": 2}])

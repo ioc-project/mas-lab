@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import Any, Iterator
 
-from mas.runtime.trace_io import read_trace_text
+from mas.library.standard.lib.observability.trace_io import read_trace_text
 
 # Fields that vary run-to-run but carry no semantic signal for parity tests.
 _STRIP_KEYS = frozenset(

@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 """What a table promises, checked when it loads: a table that breaks a claim is refused.
 
-A claim is written beside the rows it is about (``claims`` of ``kernel.yaml``) and is one of two kinds.
+A claim is written beside the rows it is about (``claims`` of ``kernel.yaml``) and is one of three kinds.
 
 * A **row claim** names an event and the facts it holds for (``when``, a value or a list of values; a fact left out is
   any value). In every state of those facts, the row that fires must do the steps ``has`` in that order (other steps
@@ -10,6 +10,9 @@ A claim is written beside the rows it is about (``claims`` of ``kernel.yaml``) a
 * A **fact claim** names a fact the code computes (``computed``: a function the table names) and lists cases
   (``given`` the arguments, ``is`` the value): the function must give each one. This is how a fact that is not a
   plain input of the table, such as "this tool is blacklisted", is stated.
+
+* A **step claim** names a step the table writes itself (``step``) and lists what it may write (``writes``): the
+  state fields, peer events and store operations its actions name. It is checked by ``mas.runtime.kernel.actions``.
 
 The check has no state of its own: it reads the compiled table it is given, so a test can hand it an edited one.
 """
@@ -91,6 +94,6 @@ def problems(data: Mapping[str, Any], table: Mapping, reads: Mapping, domains: M
     for name, claim in (data.get("claims") or {}).items():
         if "fact" in claim:
             out += _fact_problems(name, claim, computed)
-        else:
+        elif "step" not in claim:  # a claim about what a step writes is read by ``kernel.actions``
             out += _row_problems(name, claim, table, reads, domains)
     return out

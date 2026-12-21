@@ -13,8 +13,8 @@ import logging
 import re
 from typing import Any, ClassVar
 
-from mas.runtime.boundary.engine_tools import EngineToolBudgetExceeded, SubagentContract
-from mas.runtime.engine.tools import CREATE_SUBAGENT_TOOL, SPAWN_SUBAGENT_NAMES, STOP_SUBAGENT_TOOL
+from mas.runtime.contracts.engine_tools import EngineToolBudgetExceeded, SubagentContract
+from mas.runtime.system_plugins.grants import CREATE_SUBAGENT_TOOL, SPAWN_SUBAGENT_NAMES, STOP_SUBAGENT_TOOL
 
 logger = logging.getLogger(__name__)
 _NAME = re.compile(r"[A-Za-z0-9_-]+")

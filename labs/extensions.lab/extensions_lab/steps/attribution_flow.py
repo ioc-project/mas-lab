@@ -50,7 +50,7 @@ from mas.lab.benchmark.pipeline.artifact_paths import (
     resolve_step_artifact_path,
     resolve_step_input_path,
 )
-from mas.runtime.trace_io import read_trace_text
+from mas.library.standard.lib.observability.trace_io import read_trace_text
 
 if TYPE_CHECKING:
     from mas.lab.benchmark.pipeline import ExecutionContext

@@ -27,15 +27,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-from mas.runtime.boundary.gov.plugin import GovernancePluginChain, evaluate_egress_at_chokepoint
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.runtime.contracts.governance import EgressIntentView
+from mas.runtime.edge.gov_chain import GovernancePluginChain, evaluate_egress_at_chokepoint
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.state.fields import PluginState, Stateful, state_field
 from mas.runtime.state.registry import bind_stateful
 from mas.testkit.contracts import skill_world as w
-from mas.testkit.contracts.base import make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -79,9 +78,10 @@ def context(root: Path, *, allow_unload: bool = False, session: str = "s1") -> S
     """What one session of an agent hands the plugin: the registry of its skills, its state, its pins."""
     from agentskills import Discovery
     from mas.library.skills.lib.session import SkillSessionState
+    from mas.runtime.contracts.session_handles import SessionHandles
 
     registry = Discovery(manifest_skills=list(w.DECLARED), base_dir=root, client_name="kit").discover()
-    return SimpleNamespace(
+    handles = SessionHandles(
         skill_registry=registry,
         skill_session_state=SkillSessionState(),
         activated_skills_plugin=_Pins(),
@@ -89,8 +89,8 @@ def context(root: Path, *, allow_unload: bool = False, session: str = "s1") -> S
         skill_pin_activated=True,
         session_id=session,
         agent_id="kit-agent",
-        turn_index=0,
     )
+    return SimpleNamespace(handles=handles, turn_index=0)
 
 
 @dataclass
@@ -205,7 +205,7 @@ def _dedup(s: SkillToolsSubject) -> None:
         again = _call(p, "activate_skill", {"name": "alpha-skill"}, one)
         assert "content" in first and "content" not in again, "the second activation loaded the body again"
         assert again.get("already_activated") is True, f"the second activation says nothing of the first: {again}"
-        assert one.activated_skills_plugin.names == ["alpha-skill"], "the body was pinned more than once"
+        assert one.handles.activated_skills_plugin.names == ["alpha-skill"], "the body was pinned more than once"
         fresh = _call(p, "activate_skill", {"name": "alpha-skill"}, other)
         assert "content" in fresh, "another session was told the skill was already active"
 
@@ -270,12 +270,14 @@ def _unload(s: SkillToolsSubject) -> None:
         assert _is_error(refused) or refused.get("deactivated") is False, (
             f"an unload was accepted without permission: {refused}"
         )
-        assert closed.activated_skills_plugin.names == ["alpha-skill"], "the skill was unpinned without permission"
+        assert closed.handles.activated_skills_plugin.names == ["alpha-skill"], (
+            "the skill was unpinned without permission"
+        )
         opened = context(root, allow_unload=True)
         _call(p, "activate_skill", {"name": "alpha-skill"}, opened)
         done = _call(p, "activate_skill", {"name": "alpha-skill", "unload": True}, opened)
         assert isinstance(done, dict) and done.get("deactivated") is True, f"an allowed unload answered {done}"
-        assert opened.activated_skills_plugin.names == [], "an allowed unload left the skill pinned"
+        assert opened.handles.activated_skills_plugin.names == [], "an allowed unload left the skill pinned"
         assert "unload" in str(p.on_collect_tools(ctx=opened)), (
             "the plugin unloads a skill when the agent allowed it, and does not advertise the unload parameter"
         )
@@ -447,12 +449,14 @@ def _allowed_tools_enforced(s: SkillToolsSubject) -> None:
     _refused(fresh, ("other",), "in a session restored from a snapshot")
 
 
-def run_invariants(subject: SkillToolsSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+KIT = Kit(INVARIANTS)
+run_invariants = KIT.run
 
 
-class SkillToolsConformance:
+class SkillToolsConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -466,11 +470,3 @@ class SkillToolsConformance:
         return SkillToolsSubject(
             self.make_plugin, self.plugin_name or type(self.make_plugin()).__name__, gate=self.gate_class
         )
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        try:
-            fn(self._subject())
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

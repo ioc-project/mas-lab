@@ -344,7 +344,7 @@ def test_normalize_usage_maps_every_wire_spelling_and_keeps_the_original_keys() 
 
 
 def _data(monkeypatch: pytest.MonkeyPatch, tmp_path: Any, models: dict[str, Any]) -> None:
-    from mas.runtime.engine import llm_model_data
+    from mas.library.standard.lib.llm import model_data as llm_model_data
 
     path = tmp_path / "data.json"
     path.write_text(json.dumps({"metadata": {"version": "t"}, "spec": {"models": models}}), encoding="utf-8")

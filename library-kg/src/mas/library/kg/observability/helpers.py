@@ -70,28 +70,6 @@ class GapReporter:
                 )
 
 
-def gap_key_for_exception(exc: Exception) -> Any:
-    """Best-effort stable dedup key grouping occurrences of the same gap.
-
-    Exception ``str()`` output for this codebase's KGNormalizationError
-    subclasses embeds the offending ``span_id`` (e.g. ``"[span=abc123]
-    Unknown SpanName=..."``), so keying a :class:`GapReporter` by
-    ``str(exc)`` never dedupes — every occurrence gets a "unique" key even
-    when they share the same root cause (the exact spam scenario dedup
-    exists to prevent: an SDK bump makes every span in a trace carry the
-    same unmapped name/boundary). This instead keys by the exception type
-    plus whichever identifying attribute it carries (``span_name``,
-    ``boundary``, ``field``, ``kind``, ``attribute``) — deliberately
-    excluding ``span_id`` — falling back to just the exception type for
-    plain ``ValueError``/``TypeError`` that carry no such attribute.
-    """
-    for attr in ("span_name", "boundary", "field", "kind", "attribute"):
-        val = getattr(exc, attr, None)
-        if val is not None:
-            return (type(exc).__name__, attr, val)
-    return (type(exc).__name__,)
-
-
 def ns_to_s(ns: Union[int, str, None]) -> float:
     """Convert a nanosecond value (integer *or* numeric string) to seconds.
 

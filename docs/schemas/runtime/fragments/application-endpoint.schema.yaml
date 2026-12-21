@@ -42,6 +42,19 @@ properties:
   url:
     type: string
     format: uri
+  priority:
+    type: integer
+    description: >-
+      Of an agent-keyed row: its rank among the links that reach the same agent (higher is tried first; default 100).
+  links:
+    type: array
+    items:
+      type: string
+    description: >-
+      Of an agent-keyed row: names of other used Application rows that reach the same agent, in the order to try after
+      this one (each ranked below the last unless it has a ``priority``). A ``fallback`` layer moves a send to the next
+      link when this one failed; a message that may not repeat moves only if it never left. Two links at one priority
+      are a conflict ``ctl validate`` reports.
   identity:
     type: string
     description: >-
@@ -59,8 +72,7 @@ properties:
     default: connect
     description: >-
       connect (route to this agent as a client), listen (serve it from this
-      process), or [connect, listen]. use, deploy and use-and-deploy are
-      deprecated aliases, still read. On an agent-keyed row: what this
+      process), or [connect, listen]. On an agent-keyed row: what this
       deployment does with that agent. On an endpoint row: what the row can
       do; a Flavour's bind.agents.<id>.usage must stay within it.
     oneOf:
@@ -70,11 +82,6 @@ properties:
         items: {type: string, enum: [connect, listen]}
         minItems: 1
         uniqueItems: true
-      - type: string
-        enum: [use, deploy, use-and-deploy]
-        deprecated: true
-        x-deprecation: infra.usage
-        x-replaced-by: "connect, listen, or [connect, listen]"
   expose:
     type: boolean
     default: false

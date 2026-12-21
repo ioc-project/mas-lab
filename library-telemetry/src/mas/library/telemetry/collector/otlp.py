@@ -34,7 +34,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from mas.runtime.trace_io import load_events as _load_trace_events
+from mas.library.standard.lib.observability.trace_io import load_events as _load_trace_events
 
 # ---------------------------------------------------------------------------
 # Data model

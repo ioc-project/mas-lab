@@ -8,15 +8,16 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from mas.runtime.engine.tools import CREATE_SUBAGENT_TOOL, SPAWN_SUBAGENT_NAMES, STOP_SUBAGENT_TOOL
+from mas.library.standard.plugins.system_tools.spawn_ledger import SpawnLedger
+from mas.runtime.contracts.session_handles import handles_of
 from mas.runtime.system_plugins import (
     CallContext,
     InstanceSystemPlugin,
     SessionContext,
-    SpawnLedger,
     ToolDefinition,
     UnknownSystemToolError,
 )
+from mas.runtime.system_plugins.grants import CREATE_SUBAGENT_TOOL, SPAWN_SUBAGENT_NAMES, STOP_SUBAGENT_TOOL
 
 _KEPT_PROPERTIES: dict[str, Any] = {
     "name": {
@@ -105,9 +106,10 @@ class SpawnSubagentTool:
         self.keep = keep
 
     def on_collect_tools(self, *, ctx: Any = None) -> list[dict[str, Any]]:
-        if not getattr(ctx, "allow_subagent_spawning", False):
+        handles = handles_of(ctx)
+        if handles is None or not handles.allow_subagent_spawning:
             return []
-        return advertise_create_subagent(list(getattr(ctx, "subagent_templates", []) or []), self.keep)
+        return advertise_create_subagent(list(handles.subagent_templates), self.keep)
 
     def on_execute_tool(self, tool_name: str, arguments: dict[str, Any], **_: Any) -> str:
         """Fail closed if engine-tool dispatch did not claim the call."""
@@ -183,7 +185,10 @@ class SubagentsPlugin(InstanceSystemPlugin):
         return self._state
 
     def tools(self, ctx: Any | None = None):
-        templates = list(getattr(ctx, "subagent_templates", None) or self.settings.get("templates") or [])
+        handles = handles_of(ctx)
+        templates = list(
+            (handles.subagent_templates if handles is not None else None) or self.settings.get("templates") or []
+        )
         return tuple(
             ToolDefinition.from_advertise(spec)
             for spec in advertise_create_subagent(templates, bool(self.settings.get("keep")))

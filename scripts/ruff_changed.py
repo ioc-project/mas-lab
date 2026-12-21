@@ -14,22 +14,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-
-def default_base() -> str:
-    env_base = os.environ.get("GITHUB_BASE_SHA") or os.environ.get("DIFF_BASE")
-    if env_base and not set(env_base) <= {"0"}:
-        return env_base
-    for ref in ("origin/main", "main"):
-        result = subprocess.run(
-            ["git", "rev-parse", "--verify", ref],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode == 0:
-            return ref
-    return "HEAD~1"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ci_paths import default_base  # noqa: E402,F401
 
 
 def _git_name_only(args: list[str]) -> list[str]:

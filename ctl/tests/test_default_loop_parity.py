@@ -17,7 +17,7 @@ from pathlib import Path
 
 from mas.ctl.session.exposure import make_runtime_handler
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
 from mas.runtime.kernel.config import KernelConfig
 
 GOLDEN = Path(__file__).parent / "golden" / "default_loop.json"

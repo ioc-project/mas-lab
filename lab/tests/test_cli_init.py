@@ -91,7 +91,7 @@ def test_init_interactive_custom_provider(monkeypatch, tmp_path: Path):
     assert "mas-ctl run-mas library-samples/apps/trip-planner/mas.yaml" in result.output
     assert "mas-ctl secrets set openai" in result.output
     assert "trip-model -> openai/gpt-4o-mini" in result.output
-    assert "--events-file" in result.output
+    assert "--run-dir" in result.output
     assert "--trace full" in result.output
     assert "mas-lab telemetry show library-samples/apps/trip-planner/traces/events.jsonl" in result.output
     assert "mas-lab plot trajectory library-samples/apps/trip-planner/traces/events.jsonl" in result.output

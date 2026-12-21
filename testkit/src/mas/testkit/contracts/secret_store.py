@@ -34,31 +34,22 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import pytest
 from mas.runtime.secrets.errors import SecretDenied, SecretError, SecretMissing
 from mas.runtime.secrets.ref import SecretRef
 from mas.runtime.secrets.store import SecretInfo
 from mas.runtime.secrets.value import SecretValue
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry, unwrap_factory
 
 INVARIANTS, invariant = make_registry()
 
 VALUE = b"S3cr3t-V4lue-9f2c"
 
 
-def _unwrap(make: Callable[..., Any]) -> Callable[..., Any] | None:
-    """The class and params a ``lambda: cls(**params)`` closes over, so arguments can be added to the call."""
-    cells = [c.cell_contents for c in (getattr(make, "__closure__", None) or ())]
-    cls = next((c for c in cells if isinstance(c, type)), None)
-    params = next((c for c in cells if isinstance(c, dict)), {})
-    return (lambda **kw: cls(**{**params, **kw})) if cls is not None else None
-
-
 def _construct(make: Callable[..., Any], **kw: Any) -> Any:
     try:
         return make(**kw)
     except TypeError:
-        base = _unwrap(make)
+        base = unwrap_factory(make)
         if base is None or not kw:
             raise
         return base(**kw)
@@ -751,12 +742,14 @@ def declared(subject: SecretStoreSubject) -> set[str]:
         probe.close()
 
 
-def run_invariants(subject: SecretStoreSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("secret_store", declared(subject)))
+KIT = Kit(INVARIANTS, "secret_store", declared)
+run_invariants = KIT.run
 
 
-class SecretStoreConformance:
+class SecretStoreConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -764,14 +757,3 @@ class SecretStoreConformance:
     def _subject(self) -> SecretStoreSubject:
         assert self.plugin_class is not None, "set plugin_class"
         return SecretStoreSubject(self.plugin_class, self.plugin_name or self.plugin_class.__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        subject = self._subject()
-        if why := Applies("secret_store", declared(subject)).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(subject)
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

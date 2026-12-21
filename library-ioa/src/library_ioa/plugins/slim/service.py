@@ -13,7 +13,7 @@ from mas._dist import extra_hint
 from mas.library.standard.lib.comm.names import parse_name
 from mas.library.standard.lib.identity.contract import IdentityError
 from mas.library.standard.lib.identity.registry import lookup_scheme
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 from mas.runtime.secrets import SecretRef, current_resolver
 from mas.runtime.secrets.ref import is_ref, parse_secret_ref
 

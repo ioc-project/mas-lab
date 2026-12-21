@@ -20,22 +20,24 @@ class SubagentSpawner:
     # USES = frozenset({"children.spawn"})    # or one API
 ```
 
-The vocabulary is closed: a name outside it, or an API of a group that the plugin's kind may not declare, is an error at registration (`mas.runtime.boundary.apis`, the `GROUPS` table). `mas-ctl verify` and the test kit read the same table.
+The vocabulary is closed: a name outside it, or an API of a group that the plugin's kind may not declare, is an error at registration (`mas.runtime.contracts.apis`, the `GROUPS` table). `mas-ctl verify` and the test kit read the same table.
 
+<!-- api-groups -->
 | Group | APIs | Drives (machine input) | Kinds that may declare it |
 |---|---|---|---|
-| `timers` | `arm`, `cancel`, `list` | `timer_inbox.arm_*`, `timer_inbox.cancel_*`, `host_flow.arm`, `host_flow.cancel` | system plugin, design pattern, engine tool, tool provider |
-| `inbox` | `enqueue`, `wake`, `refuse` | the receive API's own queue and turn start | receive API |
-| `delegation` | `send`, `send_wait`, `answer`, `sender`, `headers`, `group` | `activation.delegate`, `activation.answer` | send API, agent comm, engine tool |
-| `model` | `call` | `dp_scheduler.llm_*` | summarizer, design pattern, assembler |
-| `tools` | `call` | `dp_scheduler.tool_*`, the batch results | design pattern, tool provider, engine tool |
-| `steer` | `interrupt`, `redirect` | `dp_scheduler.steer`, `steer_mid` | design pattern |
-| `hitl` | `ask`, `answer_by_itself` | a question to a person | HITL contract, governance |
-| `children` | `spawn`, `run`, `stop` | the spawn ledger and the children alive | engine tool |
-| `identity` | `describe`, `verify`, `sign`, `handshake`, `revoke`, `delegate`, `issue` | the wallet | identity scheme |
-| `export` | `emit` | events leaving the process | observability |
-| `process` | `start` | an operating-system process | agent loop |
-| `state` | `save`, `restore` | a checkpoint | memory, checkpoint store |
+| `timers` | `arm`, `cancel`, `list` | `timer_inbox.arm_a`, `timer_inbox.arm_b`, `host_flow.arm`, `timer_inbox.cancel_a`, `timer_inbox.cancel_b`, `host_flow.cancel` | `design_pattern`, `engine_tool_provider`, `system_plugin`, `tool_provider` |
+| `inbox` | `enqueue`, `wake`, `refuse` | no machine input (a guard checks it) | `receive_api` |
+| `delegation` | `send`, `send_wait`, `answer`, `group`, `sender`, `headers` | `activation.delegate`, `activation.answer` | `agent_comm`, `engine_tool_provider`, `send_api` |
+| `model` | `call` | `dp_scheduler.llm_stop`, `dp_scheduler.llm_tool`, `dp_scheduler.llm_tool_held`, `dp_scheduler.llm_error` | `assembler`, `design_pattern`, `summarizer` |
+| `tools` | `call` | `dp_scheduler.tool_result`, `dp_scheduler.tool_error`, `dp_batch.a_result`, `dp_batch.h_result`, `dp_batch.c_result`, `dp_batch_retry.a_result`, `dp_batch_retry.b_result`, `dp_batch_retry.c_result` | `design_pattern`, `engine_tool_provider`, `tool_provider` |
+| `steer` | `interrupt`, `redirect` | `dp_scheduler.steer`, `dp_scheduler.steer_mid`, `dp_scheduler.steer_held` | `design_pattern` |
+| `hitl` | `ask`, `answer_by_itself` | no machine input (a guard checks it) | `governance`, `hitl_contract` |
+| `children` | `spawn`, `run`, `stop` | `children.spawn`, `children.run`, `children.stop` | `engine_tool_provider` |
+| `identity` | `describe`, `verify`, `sign`, `handshake`, `revoke`, `delegate`, `issue` | `wallet.describe`, `wallet.verify`, `wallet.sign`, `wallet.handshake`, `wallet.revoke`, `wallet.delegate`, `wallet.issue` | `identity_scheme` |
+| `export` | `emit` | no machine input (a guard checks it) | `observability` |
+| `process` | `start` | no machine input (a guard checks it) | `agent_loop` |
+| `state` | `save`, `restore` | no machine input (a guard checks it) | `checkpoint_store`, `memory` |
+<!-- /api-groups -->
 
 Some inputs have no API at all. The host alone feeds them: the clock (`fire`, `stale`), the lifecycle (`pause`, `resume`, `abort`) and a person's answer (`hitl_allow`, `hitl_skip`, ...). No plugin kind can declare them, and the test kit checks every external input of a machine has exactly one owner, a plugin API or the host (`Coupling.api_problems`, written from `couplings/host.yaml`).
 
@@ -48,14 +50,14 @@ Every API a plugin declares is the host's own bound function. The plugin has no 
 | `timers` | `system_plugins/apis.py` | `context.apis.timers.arm / cancel / listing`; the host finds the inbox |
 | `inbox` | `ReceiveHost._door` (`receive_host.py`) | `enqueue` and `refuse` decide a message's fate; an undeclared refusal is not honoured, the host serves the message itself, and `api_refused` is emitted. `wake` is read by the receive host |
 | `delegation` | `SendTool._send_door`, `_link_door` | `send`, `send_wait`, `answer`, `headers`, `group` on the send API and the link. An undeclared `headers` or `group` is refused, never stripped. `sender` is the one exception: the host always names the agent as the sender and a2a never puts it on the wire, so a link that did not declare `sender` is handed an empty one |
-| `model` | `boundary/model_doors.py` (summarizer), `boundary/pattern_gate.py` (design pattern) | a summarizer holds only `api.model.call`, no engine; the kernel gate undoes a step in which a pattern asks for the model undeclared |
+| `model` | `doors.py` (summarizer), `edge/pattern_gate.py` (design pattern) | a summarizer holds only `api.model.call`, no engine; the kernel gate undoes a step in which a pattern asks for the model undeclared |
 | `tools` | `PatternGate` | the same gate, for the tool calls a pattern asks for |
 | `steer` | `PatternGate` | a steer from idle needs `steer.interrupt`, one mid-turn needs `steer.redirect`; an undeclared steer is refused before the pattern sees it |
-| `hitl` | `boundary/host_doors.py` | `ask` registers the question and waits; `answer_by_itself` returns and logs the answer |
+| `hitl` | `doors.py` | `ask` registers the question and waits; `answer_by_itself` returns and logs the answer |
 | `children` | `ApiEngineToolContext` | `spawn`, `run`, `stop` over the spawn ledger |
 | `identity` | `Caller` | an undeclared operation is replaced by a refuser; the refusal is still the typed `unsatisfiable` error callers read (`IdentityApiNotDeclared`) |
-| `export` | `host_doors.export_session` | the HTTP session an exporter sends through; a sink that did not declare it opens no socket (kit socket guard) |
-| `process` | `host_doors.start_process` | the only `Popen` of the host; the stdio loop starts its child through it |
+| `export` | `doors.export_session` | the HTTP session an exporter sends through; a sink that did not declare it opens no socket (kit socket guard) |
+| `process` | `doors.start_process` | the only `Popen` of the host; the stdio loop starts its child through it |
 | `state` | `state/registry.py`, `state/checkpoint_api.py` | memory and checkpoint stores save and restore only through these doors; a read-only store is refused |
 
 Two things in the old vocabulary are not APIs, and are listed as host-only: the context an assembler or a context manager hands the turn (`dp_scheduler.ctx`, `ctx_blocked`) and a tool a provider serves (`tools.serve`). In both the host calls the plugin and uses what it returns; the plugin calls nothing, so there is nothing to gate. What a pattern or provider may do, ask for the model or a tool, is gated where it asks.
@@ -94,11 +96,7 @@ The gate is passed once, at wiring. A declared API is the host's own bound funct
 
 The kernel's gate is a few tens of nanoseconds a step against model calls that take milliseconds or more.
 
-Debug mode is off by default. `engine.api_debug: true` in the RuntimeEngine spec (or `apis.set_debug(True)` before an API is built; the old `MAS_API_DEBUG=1` works for one release with a warning) checks the declaration again on every call, and checks after each refusal that the state behind the API did not move. Use it in tests and when a host wires an API wrongly.
-
-## Old flags
-
-A class that still sets a flag (`STARTS_CHILDREN`, `wakes_on_enqueue`, ...) counts for one release as if it declared the matching APIs, and a warning says so once. A flag and a `USES` that disagree are an error. An identity scheme's `capabilities` is its declaration and needs no change.
+Debug mode is off by default. `engine.api_debug: true` in the RuntimeEngine spec (or `apis.set_debug(True)` before an API is built) checks the declaration again on every call, and checks after each refusal that the state behind the API did not move. Use it in tests and when a host wires an API wrongly.
 
 ## What this is not
 

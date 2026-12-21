@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 from mas.lab.benchmark.schedule.run_batch import run_mas_benchmark
-from mas.runtime.trace_io import read_trace_text
+from mas.library.standard.lib.observability.trace_io import read_trace_text
 
 
 @pytest.fixture(autouse=True)

@@ -16,7 +16,7 @@ from mas.lab.benchmark.schedule.run_batch.execute import _infra_refs_for_scenari
 from mas.lab.benchmark.schedule.run_batch.prepare import extra_overlays_for_scenario
 from mas.lab.controller.workers import _run_spec_with_demo_ui
 from mas.library.standard.lib import llm_scheduler
-from mas.runtime.engine import llm_cache
+from mas.library.standard.lib.llm import cache as llm_cache
 
 
 @pytest.fixture(autouse=True)
@@ -125,7 +125,7 @@ def test_run_scoped_bindings_do_not_leak_between_concurrent_runs() -> None:
     import threading
 
     from mas.library.standard.lib import llm_scheduler
-    from mas.runtime.engine import llm_cache
+    from mas.library.standard.lib.llm import cache as llm_cache
 
     seen: dict[str, tuple] = {}
     both_bound = threading.Barrier(2)

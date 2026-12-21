@@ -99,7 +99,7 @@ def test_classify_http_status_and_timeout() -> None:
 
 
 def test_classify_unknown_tool_is_application() -> None:
-    from mas.runtime.engine.manifest_tool_provider import ManifestToolLoadError
+    from mas.runtime.registry.tool_servers import ManifestToolLoadError
 
     classified = classify_tool_exception(ManifestToolLoadError("nope"))
     assert classified.failure_class is FailureClass.APPLICATION
@@ -107,7 +107,7 @@ def test_classify_unknown_tool_is_application() -> None:
 
 
 def test_classify_explicit_unavailable() -> None:
-    from mas.runtime.engine.tool_routing import ExplicitToolUnavailableError
+    from mas.runtime.registry.tool_routes import ExplicitToolUnavailableError
 
     classified = classify_tool_exception(ExplicitToolUnavailableError("down"))
     assert classified.failure_class is FailureClass.UNAVAILABLE
@@ -127,7 +127,7 @@ def test_call_with_retry_respects_require_idempotent() -> None:
 
 
 def test_call_with_retry_retries_transient_when_idempotent(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("mas.library.standard.lib.retry.loop.time.sleep", lambda _s: None)
+    monkeypatch.setattr("mas.runtime.driver.executors.clock.time.sleep", lambda _s: None)
     attempts = {"n": 0}
 
     def flaky() -> str:
@@ -198,11 +198,10 @@ def test_build_kernel_config_wires_error_policy_and_plugin() -> None:
 
 def test_ingress_error_policy_retry_then_allow() -> None:
     from mas.library.standard.plugins.governance.retry_on_error import ErrorPolicy, RetryOnErrorPlugin
-    from mas.runtime.boundary.gov.filter import GovTransitionFilter
-    from mas.runtime.boundary.gov.ingress_chain import RegisteredIngressPlugin, evaluate_ingress_chain
-    from mas.runtime.boundary.gov.ingress_plugin import IngressIntentView
+    from mas.runtime.contracts.governance import GovTransitionFilter, IngressIntentView
+    from mas.runtime.edge.gov_chain import RegisteredIngressPlugin, evaluate_ingress_chain
     from mas.runtime.kernel.config import KernelConfig
-    from mas.runtime.schema.governance import GovernanceAction, GovIngressProfile
+    from mas.runtime.schema.governance import GovernanceAction
 
     config = KernelConfig(
         ingress_governance_plugins=(
@@ -220,7 +219,6 @@ def test_ingress_error_policy_retry_then_allow() -> None:
             failure_class="transient",
             retry_count=0,
             max_retries=2,
-            profile=GovIngressProfile.PERMISSIVE,
         ),
         config=config,
     )
@@ -231,7 +229,6 @@ def test_ingress_error_policy_retry_then_allow() -> None:
             failure_class="transient",
             retry_count=2,
             max_retries=2,
-            profile=GovIngressProfile.PERMISSIVE,
         ),
         config=config,
     )
@@ -242,46 +239,16 @@ def test_ingress_error_policy_retry_then_allow() -> None:
             failure_class="fatal",
             retry_count=0,
             max_retries=2,
-            profile=GovIngressProfile.PERMISSIVE,
         ),
         config=config,
     )
     assert blocked.action == GovernanceAction.BLOCK
 
 
-def test_application_tool_failure_stays_allow_by_default() -> None:
-    from mas.runtime.boundary.gov.ingress_plugin import IngressIntentView, ingress_from_profile
-    from mas.runtime.schema.governance import GovernanceAction, GovIngressProfile
-
-    decision = ingress_from_profile(
-        IngressIntentView(
-            response_kind="TOOL_RESULT",
-            failure_class="application",
-            failure_code="TOOL_ERROR",
-            profile=GovIngressProfile.PERMISSIVE,
-        ),
-    )
-    assert decision.action == GovernanceAction.ALLOW
-
-
-def test_typed_error_without_plugin_follows_ingress_profile() -> None:
-    from mas.runtime.boundary.gov.ingress_plugin import IngressIntentView, ingress_from_profile
-    from mas.runtime.schema.governance import GovernanceAction, GovIngressProfile
-
-    decision = ingress_from_profile(
-        IngressIntentView(
-            response_kind="ERROR",
-            failure_class="fatal",
-            profile=GovIngressProfile.PERMISSIVE,
-        ),
-    )
-    assert decision.action == GovernanceAction.ALLOW
-
-
 def test_retry_logs_reattempt_then_recovery(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     import logging
 
-    monkeypatch.setattr("mas.library.standard.lib.retry.loop.time.sleep", lambda _s: None)
+    monkeypatch.setattr("mas.runtime.driver.executors.clock.time.sleep", lambda _s: None)
     attempts = {"n": 0}
 
     def flaky() -> str:
@@ -304,7 +271,7 @@ def test_retry_logs_reattempt_then_recovery(monkeypatch: pytest.MonkeyPatch, cap
 def test_exhausted_retry_logs_error(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     import logging
 
-    monkeypatch.setattr("mas.library.standard.lib.retry.loop.time.sleep", lambda _s: None)
+    monkeypatch.setattr("mas.runtime.driver.executors.clock.time.sleep", lambda _s: None)
 
     def boom() -> None:
         raise ClassifiedFailure("x", failure_class=FailureClass.TRANSIENT, code="TIMEOUT")

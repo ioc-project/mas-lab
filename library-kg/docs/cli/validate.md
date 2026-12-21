@@ -27,6 +27,7 @@ Validate `kg.json` (structural + optional SHACL).
 | `--strict` | — |
 | `--warning-verbosity` | Control warning detail level in validate output. |
 | `--enable-extension-layer` | Enable optional extension-layer validation checks. |
+| `--events` | The events.jsonl the KG was built from: also check that every event is a node of the KG (a KG normalized with all categories and attributes). |
 | `--list-checks` | List available checks and show which ones run by default. |
 | `--check` | Run only this check. Repeat to run a subset. |
 | `--skip-check` | Disable one default check. Repeat to skip multiple checks. |

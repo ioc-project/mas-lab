@@ -4,46 +4,35 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 import pytest
-from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.orchestrator import RuntimeKernel
-from mas.runtime.kernel.state import DpState, LifecycleState, QProduct, RunLedger
+from mas.runtime.kernel.state import DpState, LifecycleState
+from mas.runtime.machines.design_pattern.decision import CallModel, CallTool, Decision, Turn
 from mas.runtime.machines.design_pattern.protocol import DesignPatternPlugin
-from mas.runtime.schema.egress import EgressSymbol, InvokeEngineIo, RaiseBoundaryError
-from mas.runtime.schema.ingress import IngressSymbol, OperatorSteerReceived, UserInputReceived
+from mas.runtime.schema.egress import InvokeEngineIo, RaiseBoundaryError
+from mas.runtime.schema.ingress import CtxAssemblyComplete, OperatorSteerReceived, UserInputReceived
 
 
 class _Pattern(DesignPatternPlugin):
     plugin_id = "gate-test"
     USES = frozenset({"model.call", "tools.call", "steer.interrupt", "steer.redirect"})
-    asks = "LLM_CALL"
+    asks: Any = CallModel()
 
     def __init__(self) -> None:
         self.steers: list[object] = []
 
-    def handle_event(
-        self, ctx: QProduct, run: RunLedger, event: IngressSymbol, *, config: KernelConfig
-    ) -> list[EgressSymbol]:
-        del run, event, config
-        ctx.dp = DpState.EVALUATING
-        return [InvokeEngineIo(op=self.asks, correlation_id=1)]
+    def start(self, turn: Turn, event: object) -> Mapping[str, Any]:
+        return turn.data
 
-    def on_user_input(self, ctx: QProduct, event: object) -> DpState:
-        del ctx, event
-        return DpState.CTX_BUILD
+    def decide(self, turn: Turn) -> tuple[Mapping[str, Any], Decision]:
+        return turn.data, self.asks
 
-    def on_context_complete(self, ctx: QProduct) -> tuple[DpState, None]:
-        del ctx
-        return DpState.EVALUATING, None
-
-    def on_evaluate(self, ctx: QProduct) -> tuple[DpState, None]:
-        del ctx
-        return DpState.EVALUATING, None
-
-    def on_steer(self, ctx: QProduct, event: object, *, config: object) -> DpState:
-        del ctx, config
+    def steer(self, turn: Turn, event: object) -> Mapping[str, Any]:
         self.steers.append(event)
-        return DpState.CTX_BUILD
+        return turn.data
 
 
 def _kernel(**uses: object) -> tuple[RuntimeKernel, _Pattern]:
@@ -61,24 +50,31 @@ def _input() -> UserInputReceived:
     return UserInputReceived(user_turn_id="u1", text="hi")
 
 
+def _asks(kernel: RuntimeKernel) -> Any:
+    """A user input and its context: the step in which the pattern decides."""
+    kernel.transition(_input())
+    return kernel.transition(CtxAssemblyComplete())
+
+
 def _refused(result: object) -> bool:
     egress = result.egress  # type: ignore[attr-defined]
     return len(egress) == 1 and isinstance(egress[0], RaiseBoundaryError) and egress[0].code == "API_NOT_DECLARED"
 
 
-@pytest.mark.parametrize("op, drop", [("LLM_CALL", "model.call"), ("TOOL_CALL", "tools.call")])
-def test_a_call_the_pattern_did_not_declare_is_refused_and_the_step_is_undone(op: str, drop: str) -> None:
-    kernel, plugin = _kernel(asks=op, USES=_Pattern.USES - {drop})
-    before = kernel.q.dp
-    result = kernel.transition(_input())
+@pytest.mark.parametrize(
+    "ask, drop", [(CallModel(), "model.call"), (CallTool(name="t"), "tools.call")], ids=["model", "tool"]
+)
+def test_a_call_the_pattern_did_not_declare_is_refused_and_the_step_is_undone(ask: Any, drop: str) -> None:
+    kernel, plugin = _kernel(asks=ask, USES=_Pattern.USES - {drop})
+    result = _asks(kernel)
     assert _refused(result)
-    assert kernel.q.dp is DpState.IDLE and before is DpState.IDLE
+    assert kernel.q.dp is DpState.IDLE
     assert plugin.steers == []
 
 
 def test_a_declared_call_goes_through() -> None:
     kernel, _ = _kernel()
-    result = kernel.transition(_input())
+    result = _asks(kernel)
     assert not _refused(result)
     assert isinstance(result.egress[0], InvokeEngineIo)
 

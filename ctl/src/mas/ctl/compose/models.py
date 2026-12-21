@@ -56,6 +56,9 @@ class ResolvedInfra:
     tool_registry: dict[str, Any] = field(default_factory=dict)
     tool_server_registry: dict[str, Any] = field(default_factory=dict)
     tool_pipeline: list[dict[str, Any]] = field(default_factory=list)
+    #: The pipeline steps that apply to a send to a peer (``for`` names ``send``): where a ``fallback`` step's params
+    #: come from.
+    send_pipeline: list[dict[str, Any]] = field(default_factory=list)
     observability: dict[str, Any] = field(default_factory=dict)
     runtime_engine: dict[str, Any] = field(default_factory=dict)
     runtime_refs: list[str] = field(default_factory=list)

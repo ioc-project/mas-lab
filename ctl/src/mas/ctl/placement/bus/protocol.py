@@ -27,6 +27,3 @@ class CommBus(Protocol):
 
     async def asend(self, *, from_agent: str, to_agent: str, intent: InvokeEngineIo) -> EngineIoReturn | None:
         """Route TRANSPORT_MSG; returns synthetic ack for the local bus."""
-
-    def resolve_address(self, agent_id: str) -> str:
-        """Return bind address (inproc://, unix://, host:port) for placement introspection."""

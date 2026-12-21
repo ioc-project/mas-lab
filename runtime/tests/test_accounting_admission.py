@@ -5,17 +5,15 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from mas.runtime.boundary.gov.plugin import (
-    GovernancePluginChain,
-    admit_internal_llm,
-    evaluate_egress_at_chokepoint,
-)
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.library.standard.plugins.engine.live import LiveLlmEngine
+from mas.runtime.contracts.governance import EgressIntentView
+from mas.runtime.doors import engine_summary_call
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.llm_live import LiveLlmEngine
+from mas.runtime.edge.gov_chain import GovernancePluginChain, admit_internal_llm, evaluate_egress_at_chokepoint
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.schema.egress import InvokeEngineIo
@@ -135,24 +133,35 @@ def test_a_ceiling_is_refused_at_construction_by_an_engine_that_cannot_enforce_i
         RuntimeInstance.from_parts(config=config, enable_observability=False)
 
 
-class _Wrapper:
-    def __init__(self, inner: Any) -> None:
-        self.inner = inner
-
-
 class _Subclassed(LiveLlmEngine):
     pass
 
 
+class _Declaring:
+    """An engine that says it enforces a budget gets the registry the kernel counts on."""
+
+    capabilities = frozenset({"budget"})
+    kernel_config = None
+
+
 @pytest.mark.parametrize("engine_class", [LiveLlmEngine, _Subclassed])
-@pytest.mark.parametrize("wrapped", [False, True])
-def test_a_wrapped_or_subclassed_engine_still_enforces_the_ceiling(engine_class: type, wrapped: bool) -> None:
-    """Kills: the respond-mode ceiling lost (fail open) when the live engine is wrapped or subclassed."""
+def test_a_subclassed_engine_still_enforces_the_ceiling(engine_class: type) -> None:
+    """Kills: the respond-mode ceiling lost (fail open) when the live engine is subclassed."""
     config = KernelConfig(admission_plugins=(_Over("stop here"),))
     llm = _Llm()
     live = engine_class(llm_provider=llm, use_cache=False, model="stub")
-    RuntimeInstance.from_parts(config=config, engine=_Wrapper(live) if wrapped else live, enable_observability=False)
+    RuntimeInstance.from_parts(config=config, engine=live, enable_observability=False)
     assert live.kernel_config is config
+
+
+def test_the_budget_belongs_to_the_engine_that_declares_it() -> None:
+    """Kills: an engine that does not declare `budget` silently handed a ceiling it does not enforce."""
+    config = KernelConfig(admission_plugins=(_Over("stop here"),))
+    declaring = _Declaring()
+    RuntimeInstance.from_parts(config=config, engine=declaring, enable_observability=False)
+    assert declaring.kernel_config is config
+    with pytest.raises(ValueError, match="cannot enforce"):
+        RuntimeInstance.from_parts(config=config, engine=SimpleNamespace(), enable_observability=False)
 
 
 @pytest.mark.parametrize("governance", [True, False])
@@ -220,7 +229,7 @@ def test_the_engine_answers_a_call_over_a_ceiling_with_the_ceilings_text() -> No
 def test_the_summarizer_is_refused_by_a_ceiling_and_says_why() -> None:
     engine, llm = _engine(KernelConfig(admission_plugins=(_Over("stop here"),)))
     with pytest.raises(RuntimeError) as refused:
-        asyncio.run(engine.asummarize_messages([{"role": "user", "content": "x"}]))
+        asyncio.run(engine_summary_call(engine)([{"role": "user", "content": "x"}]))
     assert str(refused.value) == "history summarizer: stop here"
     assert llm.calls == 0
 
@@ -228,6 +237,16 @@ def test_the_summarizer_is_refused_by_a_ceiling_and_says_why() -> None:
 def test_the_engine_counts_a_summarizer_call_on_the_kernels_registry() -> None:
     config = KernelConfig()
     engine, llm = _engine(config)
-    asyncio.run(engine.asummarize_messages([{"role": "user", "content": "x"}]))
+    asyncio.run(engine_summary_call(engine)([{"role": "user", "content": "x"}]))
     assert llm.calls == 1
     assert _accounting(config).count("LLM_CALL") == 1
+
+
+def test_a_refused_summary_never_reaches_the_engine_which_asks_no_ceiling_of_its_own() -> None:
+    engine, llm = _engine(KernelConfig(admission_plugins=(_Over("stop here"),)))
+    # the engine's own method has no check: only the host's door admits
+    assert asyncio.run(engine.asummarize_messages([{"role": "user", "content": "x"}])) == "ok"
+    assert llm.calls == 1
+    with pytest.raises(RuntimeError, match="history summarizer: stop here"):
+        asyncio.run(engine_summary_call(engine)([{"role": "user", "content": "x"}]))
+    assert llm.calls == 1

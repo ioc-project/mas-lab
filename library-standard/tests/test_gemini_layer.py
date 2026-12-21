@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 import pytest
 from mas.library.standard.plugins.llm.gemini import GeminiLLMProvider
-from mas.runtime.engine.infra_pipeline import PROVIDER_CALL
+from mas.runtime.layers.call import CALL, Call, announce
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 
 _OK = {
@@ -204,11 +204,11 @@ def test_invoke_needs_a_chat_in_flight(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(RuntimeError, match="in flight"):
         asyncio.run(provider.ainvoke(SimpleNamespace(correlation_id=1)))
     payload = {"model": "m", "messages": [{"role": "user", "content": "q"}]}
-    token = PROVIDER_CALL.set(payload)
+    token = announce(Call("llm", payload))
     try:
         assert asyncio.run(provider.ainvoke(SimpleNamespace(correlation_id=2))).text
     finally:
-        PROVIDER_CALL.reset(token)
+        CALL.reset(token)
 
 
 def test_tool_choice_none(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -278,7 +278,7 @@ def test_empty_assistant_merges_users_and_list_args(monkeypatch: pytest.MonkeyPa
 
 
 def test_empty_candidates() -> None:
-    from mas.runtime.engine.llm_reasoning import coerce_reasoning_settings
+    from mas.library.standard.lib.llm.reasoning import coerce_reasoning_settings
 
     message = GeminiLLMProvider()._message_from_completion({}, coerce_reasoning_settings(None))
     assert message == {} or message.get("content") in {None, ""}
@@ -325,8 +325,8 @@ def test_sampling_top_k_and_async_stream_failure(monkeypatch: pytest.MonkeyPatch
 
 
 def test_non_dict_parts_nameless_tool_choice_and_usage_without_total() -> None:
+    from mas.library.standard.lib.llm.reasoning import coerce_reasoning_settings
     from mas.library.standard.plugins.llm.gemini import _StreamAcc, _tool_config, _usage
-    from mas.runtime.engine.llm_reasoning import coerce_reasoning_settings
 
     assert _tool_config({"function": {}}) is None
     usage = _usage({"promptTokenCount": 2, "candidatesTokenCount": 3})

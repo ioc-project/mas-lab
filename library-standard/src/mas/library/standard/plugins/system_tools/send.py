@@ -20,6 +20,7 @@ from mas.library.standard.lib.comm.group_send import GroupSend
 from mas.library.standard.lib.comm.headers import merge_headers
 from mas.library.standard.lib.comm.payload import intents_honoured_by, services_honoured_by
 from mas.library.standard.lib.comm.send_async import asend_via
+from mas.library.standard.lib.comm.send_routes import SendFailure, asend_routed
 from mas.library.standard.lib.comm.turn_end import (
     BOUND_HEADER,
     END_HEADER,
@@ -37,7 +38,7 @@ from mas.library.standard.plugins.send_api.builtin import (
     Send,
     is_user_address,
 )
-from mas.runtime.boundary.agentcomm.protocol import (
+from mas.runtime.contracts.agent_comm import (
     AgentCommContract,
     AgentCommError,
     Declined,
@@ -45,16 +46,15 @@ from mas.runtime.boundary.agentcomm.protocol import (
     SendContext,
     inbound_send,
 )
-from mas.runtime.boundary.agentcomm.routing import AgentCommRoute
-from mas.runtime.boundary.apis import Api, ApiNotDeclared, build_api
-from mas.runtime.boundary.delegation.policy import (
+from mas.runtime.contracts.apis import Api, ApiNotDeclared, build_api
+from mas.runtime.contracts.delegation import (
     SEND_INTENTS,
     SEND_TOOL_NAME,
     parse_delegate_tool_name,
     reachable_peers,
     unavailable_peers,
 )
-from mas.runtime.boundary.send_api import (
+from mas.runtime.contracts.send_api import (
     ONLY,
     SENDER,
     AddressView,
@@ -63,7 +63,8 @@ from mas.runtime.boundary.send_api import (
     build_send_api,
     neighbors,
 )
-from mas.runtime.engine.tools import current_spec_for_advertise
+from mas.runtime.contracts.session_handles import current_spec_for_advertise
+from mas.runtime.registry.agent_comm_routes import AgentCommRoute
 from mas.runtime.system_plugins import CallContext, InstanceSystemPlugin, SessionContext, UnknownSystemToolError
 
 _Prepare = tuple[AgentCommContract, str, str, str]
@@ -202,6 +203,9 @@ class SendTool:
         self._groups = GroupSend()
         self._doors: dict[tuple[int, str], tuple[Any, Any]] = {}  # (id of a plugin, its kind) -> (it, its door)
         self._patterns: tuple[SendApi, ...] | None = None
+        #: Params of the ``fallback`` layer for a peer reached by several links (max_routes, on, deadline_s); None
+        #: takes the ones the route carries (the manifest's ``fallback`` step).
+        self.fallback: Mapping[str, Any] | None = None
 
     def set_routes(self, routes: dict[str, AgentCommRoute]) -> None:
         self._routes = dict(routes)
@@ -568,12 +572,103 @@ class SendTool:
         if isinstance(prepared, str):
             return prepared
         communication, protocol, payload, kind = prepared
-        link = self._link_door(communication)
-        try:  # what this message carries must be what the link declared it carries: refused, never left out
-            if headers:
-                headers = link.api.delegation.headers(headers)
-        except ApiNotDeclared as exc:
+        deliver = dict(
+            target_agent_id=target_agent_id,
+            payload=payload,
+            kind=kind,
+            headers=headers,
+            service=service,
+            mode=mode,
+            correlation_id=correlation_id,
+            caller_call_id=caller_call_id,
+            context_id=context_id,
+            message_id=message_id,
+            sender_id=view.agent_id,
+        )
+        route = self._route_of(target, ctx=ctx)
+        if route is not None and route.alternates:
+            return await self._asend_routed(route, deliver)
+        try:
+            return await self._deliver(communication, **deliver)
+        except Exception as exc:  # noqa: BLE001 - a link's refusal is the answer; anything else is not ours
+            text = self._refusal(exc, target_agent_id, protocol)
+            if text is None:
+                raise
+            return text
+
+    def _route_of(self, target: str, *, ctx: SendToolContext | None = None) -> AgentCommRoute | None:
+        view = _SendCtx.of(ctx)
+        return (view.routes or self._routes).get(target)
+
+    @staticmethod
+    def _refusal(exc: Exception, target_agent_id: str, protocol: str) -> str | None:
+        """The text the model reads for a send that a link refused or could not carry; ``None`` for any other error."""
+        if isinstance(exc, ApiNotDeclared):
             return f"[send] {exc}"
+        if isinstance(exc, Declined):
+            if isinstance(exc, PeerBusy):  # the text a busy peer always had
+                return f"[send] agent {target_agent_id!r} via {protocol} failed: {exc}"
+            return f"[send] declined: {exc.reason}"
+        if isinstance(exc, AgentCommError):
+            return f"[send] agent {target_agent_id!r} via {protocol} failed: {exc}"
+        if isinstance(exc, KeyError):
+            return f"[send] agent {target_agent_id!r} not available on bus"
+        if isinstance(exc, RuntimeError):
+            return f"[send] agent {target_agent_id!r} failed: {exc}"
+        return None
+
+    async def _asend_routed(self, route: AgentCommRoute, deliver: dict[str, Any]) -> str:
+        """Send through the links of a peer that has several, the best first and a fallback to the next."""
+        target = str(deliver["target_agent_id"])
+        protocols = {link.provider: link.kind for link in route.chain()}
+
+        async def hop(link: AgentCommRoute) -> str:
+            self._inspect(link.handler)
+            try:
+                return await self._deliver(link.handler, **deliver)
+            except (ApiNotDeclared, Declined) as exc:  # the peer's answer: no other link is asked
+                text = self._refusal(exc, target, link.kind)
+                assert text is not None
+                return text
+
+        try:
+            return await asend_routed(
+                route,
+                hop,
+                payload=deliver["payload"],
+                correlation_id=int(deliver["correlation_id"] or 0),
+                idempotent=bool(deliver["message_id"]),  # a repeated id is dropped by the receiver
+                fallback=self.fallback if self.fallback is not None else route.fallback,
+            )
+        except SendFailure as failed:
+            cause = failed.cause
+            text = (
+                self._refusal(cause, target, protocols.get(failed.route, route.kind))
+                if isinstance(cause, Exception)
+                else None
+            )
+            return text or f"[send] agent {target!r} via {protocols.get(failed.route, route.kind)} failed: {cause}"
+
+    async def _deliver(
+        self,
+        communication: Any,
+        *,
+        target_agent_id: str,
+        payload: str,
+        kind: str,
+        headers: dict[str, str] | None,
+        service: str,
+        mode: str,
+        correlation_id: int,
+        caller_call_id: str,
+        context_id: str,
+        message_id: str,
+        sender_id: str,
+    ) -> str:
+        """The message through one link. What the link refuses or fails at is raised."""
+        link = self._link_door(communication)
+        if headers:  # what this message carries must be what the link declared it carries: refused, never left out
+            headers = link.api.delegation.headers(headers)
         method = "asend" if callable(getattr(communication, "asend", None)) else "send"
         extra = self._send_kwargs(
             communication,
@@ -585,25 +680,11 @@ class SendTool:
             intent=kind,
             service=service,
             mode=mode,
-            sender=link.sender(view.agent_id),
+            sender=link.sender(sender_id),
             message_id=message_id,
         )
         door = link.api.delegation.send_wait if kind in WAITING_INTENTS else link.api.delegation.send
-        try:
-            result = await door(communication, target_agent_id, payload, **extra)
-        except ApiNotDeclared as exc:
-            return f"[send] {exc}"
-        except Declined as exc:
-            if isinstance(exc, PeerBusy):  # the text a busy peer always had
-                return f"[send] agent {target_agent_id!r} via {protocol} failed: {exc}"
-            return f"[send] declined: {exc.reason}"
-        except AgentCommError as exc:
-            return f"[send] agent {target_agent_id!r} via {protocol} failed: {exc}"
-        except KeyError:
-            return f"[send] agent {target_agent_id!r} not available on bus"
-        except RuntimeError as exc:
-            return f"[send] agent {target_agent_id!r} failed: {exc}"
-        return result
+        return await door(communication, target_agent_id, payload, **extra)
 
     async def aprobe(self, peer: str, *, ctx: SendToolContext | None = None) -> bool | None:
         """Check that *peer* answers, through its link. Raises when it does not; ``None`` when its link has no probe."""

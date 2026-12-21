@@ -323,7 +323,7 @@ Set log level to **INFO** (`mas-ctl -v` / the lab runner) to see the models.
 | Logger | When | What |
 |--------|------|------|
 | `mas.library.standard.plugins.context.summarizer` | CM bind | `summarizer llm: model=… source=… agent_model=… instructions=default|override` |
-| `mas.runtime.engine.llm_live` | each summary HTTP call | `history summarizer: completing N message(s) model=… (override)` |
+| `mas.library.standard.plugins.engine.live` | each summary HTTP call | `history summarizer: completing N message(s) model=… (override)` |
 | `mas.library.standard.plugins.context.conversation` | compaction fires | `compacted N exchange(s) model=… source=… estimated_tokens=… threshold=… keep_turns=…` |
 | `mas.library.eval.mce.runner` | MCE jury install | `MCE Jury configured (model=…, source=…, …)` |
 | `mas.library.lab.steps.eval.mce` | `eval_mce` step | `judge model=… source=…` |

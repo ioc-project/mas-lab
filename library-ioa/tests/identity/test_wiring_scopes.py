@@ -123,7 +123,7 @@ async def test_a_session_the_server_forgot_closes_that_scopes_session_only() -> 
 async def test_events_of_a_held_session_are_not_attributed_to_the_call_that_opened_it(monkeypatch) -> None:
     """Kills: the session's task inheriting the opening tool call, so later calls' events carry its id."""
     from mas.library.standard.lib.identity import observe
-    from mas.runtime.engine.tool_dispatch import IN_FLIGHT_TOOL, InFlightTool
+    from mas.runtime.layers.call import CALL, announce, tool_call_of
 
     seen: list[dict[str, Any]] = []
     monkeypatch.setattr(observe, "publish_record", seen.append)
@@ -132,11 +132,11 @@ async def test_events_of_a_held_session_are_not_attributed_to_the_call_that_open
         await client.connect()
         try:
             for call in (11, 12):
-                token = IN_FLIGHT_TOOL.set(InFlightTool(name="echo", call=call, owner=0, arguments={}))
+                token = announce(tool_call_of("echo", {}, owner=0, cid=call))
                 try:
                     await _call(client, "alice")
                 finally:
-                    IN_FLIGHT_TOOL.reset(token)
+                    CALL.reset(token)
         finally:
             await client.disconnect()
             transport.stop()

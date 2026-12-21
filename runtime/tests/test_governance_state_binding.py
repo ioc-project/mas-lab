@@ -7,7 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Any
 
-from mas.runtime.boundary.gov.plugin import GovernancePluginChain
+from mas.runtime.edge.gov_chain import GovernancePluginChain
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.state import PluginState, Stateful, state_field

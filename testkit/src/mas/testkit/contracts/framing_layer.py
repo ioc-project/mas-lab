@@ -26,10 +26,9 @@ from dataclasses import dataclass
 from typing import Any
 
 import jsonschema
-import pytest
 from mas.library.standard.lib.stack import Envelope, Layer, StackError
-from mas.runtime.boundary.receive_api import split_fields
-from mas.testkit.contracts.base import make_registry, run_all
+from mas.runtime.contracts.receive_api import split_fields
+from mas.testkit.contracts.base import Conformance, Kit, make_registry, params_examples
 from mas.testkit.contracts.layer import check_layer
 from mas.testkit.mocks.layer import MockLower
 
@@ -51,14 +50,7 @@ class FramingLayerSubject:
         return dict(self.make().PARAMS_SCHEMA)
 
     def examples(self) -> list[dict[str, Any]]:
-        schema = self.schema()
-        if examples := schema.get("examples"):
-            return [dict(e) for e in examples]
-        if not jsonschema.Draft7Validator(schema).is_valid({}):
-            raise AssertionError(
-                "its PARAMS_SCHEMA requires parameters and lists no example of them: add `examples` to it"
-            )
-        return [{}]
+        return params_examples(self.schema())
 
     def down(self, params: dict[str, Any], text: Any, meta: Mapping[str, Any] | None = None) -> tuple[Layer, Any]:
         """A layer built from ``params`` that sent ``text``: the layer and what the layer below received."""
@@ -249,12 +241,14 @@ def _layer_contract(s: FramingLayerSubject) -> None:
         asyncio.run(check_layer(lambda params=params: s.make(**params), meta={"context_id": "kit-context"}))
 
 
-def run_invariants(subject: FramingLayerSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+KIT = Kit(INVARIANTS)
+run_invariants = KIT.run
 
 
-class FramingLayerConformance:
+class FramingLayerConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -265,11 +259,3 @@ class FramingLayerConformance:
 
     def _subject(self) -> FramingLayerSubject:
         return FramingLayerSubject(self.make_plugin, self.plugin_name or type(self.make_plugin()).__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        try:
-            fn(self._subject())
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

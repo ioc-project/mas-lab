@@ -29,17 +29,17 @@ def test_missing_session_id_mints_distinct_sessions() -> None:
 
 
 def test_mailbox_submit_does_not_amend_inflight() -> None:
-    from mas.runtime.engine import inflight_llm
+    from mas.runtime.driver import inflight
 
     mailbox = SessionTurnMailbox()
-    inflight_llm.register("s1", type("T", (), {"done": lambda self: False, "cancel": lambda self: None})())
+    inflight.register("s1", type("T", (), {"done": lambda self: False, "cancel": lambda self: None})())
     try:
         assert mailbox.submit("s1", "extra", source="a2a", run=lambda text: text) == "extra"
-        assert inflight_llm.peek_amend("s1") is None
+        assert inflight.peek_preempt("s1") is None
         assert mailbox.queue.peek("s1") == []
     finally:
-        inflight_llm.clear("s1")
-        inflight_llm.pop_preempt("s1")
+        inflight.clear("s1")
+        inflight.pop_preempt("s1")
 
 
 def test_the_user_mailbox_hands_an_answer_to_its_listener_and_keeps_the_rest() -> None:

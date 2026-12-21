@@ -6,9 +6,6 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
-from mas.lab.benchmark.pipeline.artifact import Artifact
-from mas.lab.benchmark.pipeline.keys import RunKey
-
 
 def gather_records(
     children: Iterable[Iterable[dict[str, Any]]],
@@ -28,18 +25,3 @@ def gather_records(
                     item[key] = value
             out.append(item)
     return out
-
-
-def gather_artifacts(
-    artifacts: Iterable[Artifact],
-    *,
-    name: str = "data",
-    key: RunKey | None = None,
-    annotate: dict[str, Any] | None = None,
-) -> Artifact:
-    from mas.lab.benchmark.pipeline.types import DATA
-
-    dest = Artifact(name=name, key=key or RunKey("e", "s", "item", "r1"), spec=DATA)
-    dest.append(gather_records((art.records() for art in artifacts), annotate=annotate))
-    dest.seal()
-    return dest

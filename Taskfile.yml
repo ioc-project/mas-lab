@@ -97,6 +97,12 @@ tasks:
       # gen_doc_paths imports mas.runtime — needs the repo venv, not system python
       - "{{.VENV}}/python scripts/gen_docs.py --check"
 
+  verify-generated:
+    desc: "Every generated file is in sync with its source (scripts/gen_all.py; --write rewrites them)"
+    deps: [install-dev]
+    cmds:
+      - "{{.VENV}}/python scripts/gen_all.py"
+
   verify:literals:
     desc: "Forbidden path/id literal gate (scripts/check_literals.py)"
     cmds:
@@ -259,6 +265,7 @@ tasks:
           tests/test_no_raw_threads.py \
           tests/test_docker_smoke.py \
           tests/test_dependency_watch.py \
+          tests/test_docs_commands_exist.py \
           -q --tb=line --durations=20
 
   verify-coverage:
@@ -329,7 +336,7 @@ tasks:
       - task verify-library LIB=library-ioa COV=library_ioa
       - task verify-library LIB=library-telemetry COV=mas.library.telemetry
       - task verify-library LIB=library-kg COV=mas.library.kg FAIL_UNDER=80
-      - task verify-library LIB=library-skills COV=mas.library.skills,sandbox
+      - task verify-library LIB=library-skills COV=mas.library.skills,sandbox,agentskills
       - task verify-library LIB=library-samples COV=mas.library.samples
       - task verify-library LIB=library-lab COV=mas.library.lab
 
@@ -404,6 +411,7 @@ tasks:
     cmds:
       - task: verify-lint
       - task: verify-docs
+      - task: verify-generated
       - task: verify-unit
       - task: verify-libraries
       - task: verify-controller

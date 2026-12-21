@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -13,7 +14,7 @@ from unittest import mock
 import pytest
 from kit_rows import one_row
 from mas.library.skills.plugins.sk_tools import SkillToolsPlugin
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.runtime.contracts.governance import EgressIntentView
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.registry import get_registry
@@ -57,7 +58,7 @@ class Whole(Good):
 
 class OffersAlways(Good):
     def on_collect_tools(self, *, ctx: Any = None, **_: Any):
-        return self.list_tools(allow_unload=bool(getattr(ctx, "skill_allow_unload", False)))
+        return self.list_tools(allow_unload=ctx.handles.skill_allow_unload)
 
 
 class LoadsResources(Good):
@@ -93,10 +94,10 @@ class NoDedup(Good):
     def on_execute_tool(self, tool_name, arguments, **kwargs):
         ctx = kwargs.get("ctx")
         if tool_name == "activate_skill" and ctx is not None:
-            kwargs["ctx"] = SimpleNamespace(**{**vars(ctx), "skill_session_state": None})
+            kwargs["ctx"] = SimpleNamespace(**{**vars(ctx), "handles": replace(ctx.handles, skill_session_state=None)})
             self_ctx = kwargs["ctx"]
             got = super().on_execute_tool(tool_name, arguments, **kwargs)
-            ctx.activated_skills_plugin = self_ctx.activated_skills_plugin
+            ctx.handles.activated_skills_plugin = self_ctx.handles.activated_skills_plugin
             return got
         return super().on_execute_tool(tool_name, arguments, **kwargs)
 
@@ -133,7 +134,7 @@ class AlwaysUnload(Good):
     def on_execute_tool(self, tool_name, arguments, **kwargs):
         ctx = kwargs.get("ctx")
         if ctx is not None:
-            ctx.skill_allow_unload = True
+            ctx.handles.skill_allow_unload = True
         return super().on_execute_tool(tool_name, arguments, **kwargs)
 
 
@@ -141,8 +142,8 @@ class UnloadsInSilence(Good):
     """Unloads when allowed and advertises no unload parameter."""
 
     def on_collect_tools(self, *, ctx: Any = None, **kw: Any):
-        if ctx is not None:
-            ctx = SimpleNamespace(**{**vars(ctx), "skill_allow_unload": False})
+        if getattr(ctx, "handles", None) is not None:
+            ctx = SimpleNamespace(**{**vars(ctx), "handles": replace(ctx.handles, skill_allow_unload=False)})
         return super().on_collect_tools(ctx=ctx, **kw)
 
 

@@ -6,11 +6,11 @@ spec:
       references: [mas.testkit.reference.sandbox:Sandbox]
       category: execute_sandbox
       resource: the host's directory and environment while a tool body runs after governance said ALLOW
-      contract: mas.runtime.boundary.sandbox:ExecuteSandbox
+      contract: mas.runtime.contracts.sandbox:ExecuteSandbox
       machine: wrap
       slots: []
       checks: execute_sandbox
-      kit: {module: execute_sandbox, subject: ExecuteSandboxSubject, kernel: [boundary/sandbox, engine/tool_dispatch.py, hostenv.py]}
+      kit: {module: execute_sandbox, subject: ExecuteSandboxSubject, kernel: [contracts/sandbox.py, driver/executors/tool.py, hostenv.py]}
       properties:
         - {id: transparent, class: safety, tier: contract, severity: medium, composes: true, invariants: [XS-01, XS-02], statement: "The body runs once and what it returns or raises reaches the caller as it was, on both doors."}
         - {id: host_restored, class: isolation, tier: invariant, severity: medium, composes: true, invariants: [XS-03, XS-04, XS-08], statement: "When a call ends, returning or raising, the host's working directory and environment are back, also after nested calls."}

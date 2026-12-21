@@ -9,3 +9,12 @@ spec:
   design_pattern: react@v1
   context_manager: summarising
   assembler: assembler
+  model_catalog: standard
+  engine: live
+  object_store: standard
+  route_table: standard
+  provider_directory: standard
+  context_host: conversation
+  sink_dispatcher: standard
+  resource_probe: standard
+  library_catalog: standard

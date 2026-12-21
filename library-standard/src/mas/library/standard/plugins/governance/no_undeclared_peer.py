@@ -4,16 +4,12 @@
 
 from __future__ import annotations
 
-from mas.runtime.boundary.delegation.policy import (
-    parse_delegate_tool_name,
-    peer_unavailable_observation,
-    reachable_peers,
-    unavailable_peers,
-)
-from mas.runtime.boundary.gov.policy import EgressIntentView
-from mas.runtime.engine.tools import tool_entry_name
+from mas.library.standard.lib.comm.delegation_policy import peer_unavailable_observation
+from mas.runtime.contracts.delegation import parse_delegate_tool_name, reachable_peers, unavailable_peers
+from mas.runtime.contracts.governance import EgressIntentView
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
+from mas.runtime.spec.tool_refs import tool_entry_name
 
 PLUGIN_ID = "gov_no_undeclared_peer"
 

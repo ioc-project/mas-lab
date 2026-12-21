@@ -159,7 +159,7 @@ def _run_job(job: dict[str, Any], events: Any, batch_cache: Any | None = None) -
     from mas.lab.lab.config import EmulationSpec
     from mas.lab.runners.context import RunContext
     from mas.lab.runners.invoke import invoke_runner
-    from mas.runtime.boundary.obs.event_stream import EventStream, reset_event_stream, set_event_stream
+    from mas.runtime.contracts.events import EventStream, reset_event_stream, set_event_stream
     from mas.runtime.spec.batch_cache import BatchCache, bind_batch_cache, reset_batch_cache
 
     scenario_id = str(job.get("scenario_id") or "")

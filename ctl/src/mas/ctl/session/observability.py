@@ -12,8 +12,7 @@ pre-built dict of instances, or instances discovered lazily one at a time)
 and wraps the result in ctl's own ``SessionObservabilityRecorder`` lifecycle
 handle — it never imports ``build_observability_plugins`` or constructs an
 ``ObsPluginSet`` itself, the same way it never resolves a ``design_pattern``
-plugin directly (that happens inside runtime's own
-``mas.runtime.boundary.context.dp_inject``).
+plugin directly (the registry does that from the plugin id).
 """
 
 from __future__ import annotations
@@ -26,21 +25,12 @@ from mas.ctl.adapters.obs.config import ObservabilityConfig
 from mas.ctl.adapters.obs.session import SessionObservabilityRecorder
 from mas.ctl.workspace.config import WorkspaceConfig
 from mas.library.standard.plugins.observability.native_plugin import NativeObservabilityPlugin
-from mas.runtime.boundary.obs.binding import ObservabilityBinding
-from mas.runtime.boundary.obs.plugins import (
-    ObsPluginSet,
-    attach_observability_plugin_set,
-    build_observability_plugin_set,
-)
+from mas.runtime.driver.obs_sinks import ObsPluginSet, attach_observability_plugin_set, build_observability_plugin_set
+from mas.runtime.spec.obs import ObservabilityBinding
 from mas.runtime.transport.config import TransportObservabilityConfig
 
 if TYPE_CHECKING:
     from mas.runtime.driver.instance import RuntimeInstance
-
-
-def cli_replaced_plugin_set(events: bool | None, events_format: str | None) -> bool:
-    """True when ``--no-events`` or ``--events-format`` native/otel/both replace the plugin set."""
-    return events is False or events_format in {"native", "otel", "both"}
 
 
 def obs_config_to_binding(config: ObservabilityConfig) -> ObservabilityBinding | None:
@@ -71,6 +61,7 @@ def obs_config_to_binding(config: ObservabilityConfig) -> ObservabilityBinding |
         plugin_configs=plugin_configs,
         events_file=config.events_file,
         stdout=config.events_stdout,
+        dispatch=dict(config.dispatch),
         transport=transport,
     )
     if config.mas_id:
@@ -80,7 +71,7 @@ def obs_config_to_binding(config: ObservabilityConfig) -> ObservabilityBinding |
 
 def _apply_transport(binding: ObservabilityBinding | None) -> None:
     """Install process transport config (or turn it off) and attach SDK-span intake when asked."""
-    from mas.runtime.boundary.obs.plugins import bind_transport
+    from mas.runtime.driver.obs_sinks import bind_transport
 
     if binding is None:
         bind_transport(TransportObservabilityConfig())
@@ -269,22 +260,17 @@ def setup_run_observability(
     return plugin_set, finalize_scoped_observability(scoped_instances)
 
 
-# ---------------------------------------------------------------------------
-# Backward compatibility — legacy callers still used by runner.py and tests
-# ---------------------------------------------------------------------------
-
-
 def setup_observability(
     instance: "RuntimeInstance",
     config: ObservabilityConfig,
     *,
     base_dir: Path,
 ) -> SessionObservabilityRecorder | None:
-    """Legacy path: ObservabilityConfig → runtime plugins → ObsPluginSet.
+    """ObservabilityConfig → runtime plugins → ObsPluginSet.
 
     If ``from_spec`` already built a plugin set from the agent overlay, reuse
     it. Subscribing a second set on the same operator duplicates every span.
-    ``--no-events`` (``config.enabled`` false) drops that leftover set.
+    A disabled config (``config.enabled`` false) drops that leftover set.
     """
     existing = _plugin_set_of(instance)
     if not config.enabled:
@@ -301,54 +287,4 @@ def setup_observability(
     if plugin_set is None:
         return None
     attach_observability_plugin_set(plugin_set, instance, agent_id=config.agent_id)
-    return SessionObservabilityRecorder(plugin_set=plugin_set)
-
-
-def create_shared_observability(
-    config: ObservabilityConfig,
-    *,
-    base_dir: Path,
-):
-    """Shared plugin set for multi-agent MAS runs (shared events.jsonl).
-
-    Returns (shared_set, setup_fn) where shared_set.close() ends the run.
-    setup_fn(instance, agent_id) subscribes the instance and returns a recorder.
-    """
-    binding = obs_config_to_binding(config)
-    entry_agent_id = config.agent_id
-    shared_set = build_observability_plugin_set(binding, base_dir=base_dir, agent_id=entry_agent_id)
-    _apply_transport(binding)
-    if shared_set is None:
-        return None, None
-
-    def setup(instance: "RuntimeInstance", agent_id: str) -> SessionObservabilityRecorder:
-        # begin_run is idempotent (see ObsPluginSet.begin_run) -- passing
-        # begin_run=True here is safe even though several instances share
-        # this same plugin_set; only the first attach actually starts the run.
-        attach_observability_plugin_set(shared_set, instance, agent_id=agent_id)
-        return SessionObservabilityRecorder(plugin_set=shared_set, owns_plugin_set=False)
-
-    return shared_set, setup
-
-
-def setup_observability_from_binding(
-    instance: "RuntimeInstance",
-    binding: ObservabilityBinding,
-    *,
-    base_dir: Path,
-    agent_id: str = "",
-) -> SessionObservabilityRecorder | None:
-    """New path: ObservabilityBinding → runtime plugins → ObsPluginSet."""
-    if binding is None or not binding.plugins:
-        _apply_transport(binding)
-        return None
-
-    plugin_set = _plugin_set_of(instance)
-    if plugin_set is None:
-        plugin_set = build_observability_plugin_set(binding, base_dir=base_dir, agent_id=agent_id)
-        if plugin_set is None:
-            return None
-    _apply_transport(binding)
-
-    attach_observability_plugin_set(plugin_set, instance, agent_id=agent_id)
     return SessionObservabilityRecorder(plugin_set=plugin_set)

@@ -13,8 +13,8 @@ import pytest
 from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 from mas.library.standard.lib.comm.receive_host import ReceiveHost, SessionRefused, admit_envelope, check_session
 from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, inbound_send
-from mas.runtime.boundary.receive_api import Envelope
+from mas.runtime.contracts.agent_comm import AgentCommError, inbound_send
+from mas.runtime.contracts.receive_api import Envelope
 
 
 def _env(**overrides: object) -> Envelope:
@@ -194,7 +194,7 @@ def test_conservation_counts_every_put() -> None:
 
 def test_busy_returns_peer_busy() -> None:
     from mas.library.standard.plugins.receive_api.on_delegation import OnDelegation
-    from mas.runtime.boundary.agentcomm.protocol import PeerBusy
+    from mas.runtime.contracts.agent_comm import PeerBusy
 
     busy = threading.Event()
     release = threading.Event()
@@ -312,7 +312,7 @@ def test_inbox_plugin_wakes_one_turn_per_message() -> None:
 
 def test_inbox_queues_inform_while_busy_even_when_when_busy_is_busy() -> None:
     from mas.library.standard.plugins.receive_api.inbox import Inbox
-    from mas.runtime.boundary.agentcomm.protocol import PeerBusy
+    from mas.runtime.contracts.agent_comm import PeerBusy
 
     busy = threading.Event()
     release = threading.Event()

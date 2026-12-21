@@ -36,14 +36,6 @@ def capability_set(**flags: bool) -> dict[str, bool]:
     return {name: bool(flags.get(name, False)) for name in CAPABILITY_FLAGS}
 
 
-def capability_problems(caps: Mapping[str, bool] | None) -> list[str]:
-    """What a set of flags claims that cannot hold together: a link that cannot negotiate cannot claim ``carries``
-    (the spec's N3), because carried state without an agreed profile is carried blind."""
-    if caps and caps.get("carries") and not caps.get("negotiate"):
-        return ["claims `carries` without `negotiate`: carried state needs an agreed profile"]
-    return []
-
-
 def merge_capabilities(*sets: Mapping[str, bool] | None) -> dict[str, bool] | None:
     """OR-merge. ``None`` (unknown) makes every security flag False and stays unknown."""
     if any(caps is None for caps in sets):

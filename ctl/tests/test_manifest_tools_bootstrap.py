@@ -54,8 +54,7 @@ class CalcTool:
             enable_governance=False,
         )
     )
-    from mas.runtime.engine.leaf import leaf_engine
 
-    leaf = leaf_engine(instance.driver.engine)
+    leaf = instance.driver.engine
     assert getattr(leaf, "tool_provider", None) is not None
     assert leaf.tool_provider.has_tools()

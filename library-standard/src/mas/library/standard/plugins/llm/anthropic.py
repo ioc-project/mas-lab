@@ -12,6 +12,10 @@ import json
 import logging
 from typing import Any, Callable
 
+from mas.library.standard.lib.llm.discovery import ModelListing
+from mas.library.standard.lib.llm.reasoning import ReasoningSettings, sanitize_assistant_message
+from mas.library.standard.lib.llm.request import apply_sampling_payload, merge_extra_body, sampling_settings_from_entry
+from mas.library.standard.lib.llm.sse import sse_event
 from mas.library.standard.plugins.llm.http_protocol import (
     HttpLlmProtocol,
     araise_for_status,
@@ -29,9 +33,6 @@ from mas.library.standard.plugins.llm.thinking import (
     thinking_off,
 )
 from mas.runtime.contracts.content_types import MediaStore, has_media
-from mas.runtime.engine.llm_reasoning import ReasoningSettings, sanitize_assistant_message
-from mas.runtime.engine.llm_request import apply_sampling_payload, merge_extra_body, sampling_settings_from_entry
-from mas.runtime.registry.llm_model_discovery import ModelListing
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 from mas.runtime.reliability.classify import provider_failure
 from mas.runtime.secrets.ref import SecretRef
@@ -385,7 +386,7 @@ class _StreamAcc:
         self.signed: dict[int, dict[str, Any]] = {}
 
     def feed(self, raw_line: Any, on_stream_chunk: Callable[[str], None] | None) -> None:
-        event = _sse_event(raw_line)
+        event = sse_event(raw_line)
         if not event:
             return
         kind = str(event.get("type") or "")
@@ -495,17 +496,3 @@ def _check_complete(message: dict[str, Any], stop_reason: Any, stop_details: Any
 def _stream_error(raw: Any) -> ClassifiedFailure:
     """An in-stream ``error`` event: the HTTP status was 200, the answer is not usable."""
     return provider_failure("Anthropic stream", error=raw)
-
-
-def _sse_event(raw_line: Any) -> dict[str, Any] | None:
-    line = raw_line if isinstance(raw_line, str) else raw_line.decode("utf-8", "replace")
-    if not line.startswith("data:"):
-        return None
-    data_str = line[len("data:") :].strip()
-    if not data_str or data_str == "[DONE]":
-        return None
-    try:
-        event = json.loads(data_str)
-    except (TypeError, ValueError):
-        return None
-    return event if isinstance(event, dict) else None

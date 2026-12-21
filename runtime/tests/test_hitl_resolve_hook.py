@@ -5,9 +5,9 @@
 from __future__ import annotations
 
 import pytest
-from mas.runtime.boundary.gov.plugin import GovernancePluginChain
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
+from mas.runtime.edge.gov_chain import GovernancePluginChain
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.kernel.egress_gate import authorize_scheduled_egress
@@ -194,9 +194,9 @@ def test_an_approval_not_used_by_its_call_is_not_left_for_the_next_one() -> None
     # Kills: an early return in egress authorization leaving hitl_gov_override set.
     q = QProduct()
     q.scheduled_egress = "TOOL_CALL"
-    q.tool_blacklist = ["delete"]
-    q.pending_tool_name = "delete"
-    q.hitl_gov_override = True
+    q.assign("tool_blacklist", ["delete"])
+    q.assign("pending_tool_name", "delete")
+    q.assign("hitl_gov_override", True)
     authorize_scheduled_egress(q, RunLedger(), KernelConfig())
     assert q.hitl_gov_override is False
 

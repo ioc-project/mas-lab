@@ -11,14 +11,23 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 from mas.library.standard.plugins.agentcomm.local_group import LocalGroupAgentComm, LocalGroupFabric
-from mas.runtime.boundary.agentcomm.carried import CarriedRefusal, Packet, Receiver, Sender, check_value
-from mas.runtime.boundary.agentcomm.protocol import SendContext, inbound_send
-from mas.runtime.boundary.receive_api import Envelope, split_fields
+from mas.runtime.contracts.agent_comm import SendContext, inbound_send
+from mas.runtime.contracts.carried import CarriedRefusal, Packet, Receiver, Sender, check_value
+from mas.runtime.contracts.receive_api import Envelope, split_fields
 from mas.runtime.machines import spec
-from mas.runtime.machines.carry import Carrier, CarryRefused, declaration_of, edge_problems, require_carry, send_carried
+from mas.runtime.machines.carry import (
+    Carrier,
+    declaration_of,
+    link_problems,
+    owner_problems,
+    require_carry,
+    send_carried,
+    sent_names,
+)
 from mas.testkit.mocks.carried_signing import HmacSigner, HmacVerifier
 
 BUDGET = Path(__file__).resolve().parents[2] / "docs" / "examples" / "budget" / "budget.machine.yaml"
@@ -98,7 +107,7 @@ def test_a_slice_that_arrives_is_added_to_what_the_researcher_holds() -> None:
 
 def test_a_planner_that_holds_less_than_a_slice_refuses_to_send_it() -> None:
     planner = agent(total=200)
-    with pytest.raises(CarryRefused, match="refuses to send"):
+    with pytest.raises(CarriedRefusal, match="refuses to send"):
         planner.outgoing()
     assert held(planner) == 200
 
@@ -113,7 +122,7 @@ def test_a_value_over_the_maximum_or_of_the_wrong_type_does_not_travel() -> None
     symbol = replace(carry, type="symbol", values=("a", "b"))
     assert check_value(symbol, "a") is None and "not one of" in check_value(symbol, "c")
     huge = agent(total=2000, slice_size=1001)
-    with pytest.raises(CarryRefused, match="over the maximum"):
+    with pytest.raises(CarriedRefusal, match="over the maximum"):
         huge.outgoing()
 
 
@@ -125,9 +134,9 @@ def test_a_receiver_refuses_what_it_has_no_input_for_or_what_is_out_of_range_and
         ({"budget.slice": "lots"}, "whole number"),
         ({"other.slice": 1, "budget.x": 1}, "no input that takes it"),
     ):
-        with pytest.raises(CarryRefused, match=why):
+        with pytest.raises(CarriedRefusal, match=why):
             researcher.admit(bad)
-    with pytest.raises(CarryRefused, match="does not carry it"):
+    with pytest.raises(CarriedRefusal, match="does not carry it"):
         researcher.admit({})
     assert held(researcher) == 0
     assert researcher.admit({"someone_else.slice": 1} | {"budget.slice": 10}) == ["received"]
@@ -321,25 +330,29 @@ async def test_a_link_that_takes_a_context_keeps_the_callers_other_fields() -> N
 # ---- verify time -------------------------------------------------------------------------------------------------
 
 
+def _edge_problems(sender: Any, receiver: Any, caps: Any, edge: str) -> list[str]:
+    return link_problems(caps, sent_names(sender), edge) + owner_problems(sender, receiver, edge)
+
+
 def test_an_edge_that_cannot_hold_what_a_table_sends_is_refused_before_anything_runs() -> None:
     machine = table()
-    assert edge_problems([machine], [machine], {"carries": True, "negotiate": True}, "planner -> researcher") == []
-    assert "does not claim `carries`" in edge_problems([machine], [machine], {"carries": False}, "p -> r")[0]
-    assert "does not claim `carries`" in edge_problems([machine], [machine], None, "p -> r")[0]
+    assert _edge_problems([machine], [machine], {"carries": True, "negotiate": True}, "planner -> researcher") == []
+    assert "does not claim `carries`" in _edge_problems([machine], [machine], {"carries": False}, "p -> r")[0]
+    assert "does not claim `carries`" in _edge_problems([machine], [machine], None, "p -> r")[0]
     assert (
         "no table of the receiver takes it"
-        in edge_problems([machine], [], {"carries": True, "negotiate": True}, "p -> r")[0]
+        in _edge_problems([machine], [], {"carries": True, "negotiate": True}, "p -> r")[0]
     )
     smaller = spec.loads(BUDGET.read_text().replace("max: 1000", "max: 10"))
     assert (
         "takes at most 10"
-        in edge_problems([machine], {"budget": smaller}, {"carries": True, "negotiate": True}, "p -> r")[0]
+        in _edge_problems([machine], {"budget": smaller}, {"carries": True, "negotiate": True}, "p -> r")[0]
     )
     other = spec.loads(BUDGET.read_text().replace("type: nat, max: 1000", "type: symbol, values: [a, b]"))
     assert (
         "is a nat here and a symbol there"
-        in edge_problems([machine], [other], {"carries": True, "negotiate": True}, "p -> r")[0]
+        in _edge_problems([machine], [other], {"carries": True, "negotiate": True}, "p -> r")[0]
     )
     sym_a = spec.loads(BUDGET.read_text().replace("type: nat, max: 1000", "type: symbol, values: [a, b]"))
     sym_b = spec.loads(BUDGET.read_text().replace("type: nat, max: 1000", "type: symbol, values: [a]"))
-    assert "does not take" in edge_problems([sym_a], [sym_b], {"carries": True, "negotiate": True}, "p -> r")[0]
+    assert "does not take" in _edge_problems([sym_a], [sym_b], {"carries": True, "negotiate": True}, "p -> r")[0]

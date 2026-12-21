@@ -93,6 +93,7 @@ jobs:
         with:
           install-dev: "true"
       - run: task verify-docs
+      - run: task verify-generated
       - name: Install MkDocs
         run: pip install -r requirements-docs.txt
       - name: Build MkDocs site

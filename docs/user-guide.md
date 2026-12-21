@@ -150,7 +150,7 @@ mas-ctl -v chat agent.yaml -o overlays/tools.yaml \
   -q "What is the capital of France?"
 ```
 
-Add `--events` to write `events.jsonl`, the machine-readable trace of the run
+Add `--run-dir DIR` to keep `DIR/traces/events.jsonl`, the machine-readable trace of the run
 (one JSON event per line). See [cli/observability.md](cli/observability.md).
 Exchange-log flags (`--trace`, `--trace full`, `--trace-color`): [mas-ctl.md](cli/mas-ctl.md#exchange-log).
 

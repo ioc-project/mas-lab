@@ -17,6 +17,7 @@ from mas.runtime.contracts.content_types import (
     media_parts,
     text_of,
 )
+from mas.runtime.contracts.model_catalog import ModelInfo
 from mas.runtime.reliability.classes import FailureClass
 from mas.runtime.reliability.classify import is_retryable_llm_http_error
 
@@ -147,11 +148,11 @@ class _Catalog:
     def __init__(self, allowed: dict[str, list[str]]) -> None:
         self.allowed = allowed
 
-    def accepts_modality(self, model: str, modality: str, direction: str = "input") -> bool:
+    def info(self, model: str) -> ModelInfo | None:
         listed = self.allowed.get(model)
         if listed is None:
-            return True
-        return modality in listed
+            return None
+        return ModelInfo(name=model, modalities={"input": tuple(listed), "output": ()})
 
 
 _IMAGE = {

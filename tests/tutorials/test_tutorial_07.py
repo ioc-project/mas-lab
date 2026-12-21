@@ -178,8 +178,8 @@ class TestOverTheNode:
     async def test_a_delegation_crosses_the_node(self, monkeypatch):
         """Step 3 offline: the tutorial's Flavour and rows, through the ``delegate_to_*`` tool the model calls."""
         from mas.library.standard.plugins.system_tools.send import SendTool
-        from mas.runtime.boundary.agentcomm.routing import AgentCommRoute
-        from mas.runtime.engine.tool_dispatch import aexecute_engine_tool
+        from mas.runtime.driver.executors.tool import aexecute_engine_tool
+        from mas.runtime.registry.agent_comm_routes import AgentCommRoute
 
         with _desk("slim", monkeypatch) as (fake, desk):
             triage = desk.link("triage")
@@ -205,8 +205,8 @@ class TestOverTheNode:
         """Step 5, A2A over the node: ``delegate_to_billing`` through ``execute_engine_tool`` with ``SendTool``,
         over the tutorial's Flavour on a real in-process node; an inform is refused by the same tool."""
         from mas.library.standard.plugins.system_tools.send import SendTool
-        from mas.runtime.boundary.agentcomm.routing import AgentCommRoute
-        from mas.runtime.engine.tool_dispatch import aexecute_engine_tool
+        from mas.runtime.driver.executors.tool import aexecute_engine_tool
+        from mas.runtime.registry.agent_comm_routes import AgentCommRoute
 
         with _desk("a2a-over-slim", monkeypatch, real=True) as (_, desk):
             triage = desk.link("triage")

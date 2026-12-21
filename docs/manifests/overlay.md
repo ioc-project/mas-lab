@@ -8,7 +8,7 @@
 
 An **overlay** (`kind: Overlay`) declares a patch to one **Agent**, **MAS**, **Infra**, **Flavour**, **Control**, **Experiment**, or in-memory **Workspace** document. You change the base manifest without copying it.
 Write one to change a base manifest for a single run or a **scenario**. A scenario is a named variant in an experiment.
-An experiment lists overlays per scenario (`scenarios[].overlays`). The CLI applies them with `-o path/to/overlay.yaml`. Attach a Control with `--control`, a Flavour's `spec.control`, or a scenario's `overlays.control`. Passing a Control with `-o`, or listing Controls under an Overlay's `spec.control`, is deprecated. Observability and governance belong in those Controls, not in an Agent patch.
+An experiment lists overlays per scenario (`scenarios[].overlays`). The CLI applies them with `-o path/to/overlay.yaml`. Attach a Control with `--control`, a Flavour's `spec.control`, or a scenario's `overlays.control`. `-o` refuses a Control file. Observability and governance belong in those Controls, not in an Agent patch.
 
 Minimal working overlay:
 

@@ -4,7 +4,7 @@
 
 ``mas-ctl compose`` emits EffectiveBind + placement. This module dumps the
 author-facing Agent / MAS YAML after overlay merge, ``--control`` / ``--flavour``
-attach (``-o`` Control is deprecated), and runtime default
+attach, and runtime default
 resolution — the dict ``chat`` / ``run-mas`` actually hold before bootstrap
 wiring (delegation tools, skill injection, filesystem tool-ref expansion).
 Control observability and governance stay on the Control; they are not copied
@@ -36,7 +36,7 @@ from mas.ctl.session.flavour_control import (
     apply_flavour_controls,
     apply_resolved_controls,
     is_control_document,
-    session_controls_from_overlay_paths,
+    refuse_control_overlays,
 )
 from mas.ctl.session.manifest_config import agent_id_from_manifest
 from mas.ctl.validate import validate_data, validate_file, validation_enabled
@@ -98,7 +98,6 @@ class CompiledManifest:
 def fill_agent_defaults(
     doc: dict[str, Any],
     *,
-    workspace: Any = None,
     manifest_dir: Path | None = None,
     resolved_infra: Any = None,
     app_root: Path | None = None,
@@ -114,7 +113,7 @@ def fill_agent_defaults(
     spec = out.setdefault("spec", {})
     if "context_plugin" in spec:
         raise CompileError("spec.context_plugin was removed; use spec.assembler")
-    defaults = agent_defaults(workspace)
+    defaults = agent_defaults()
 
     dp = normalize_plugin_binding(spec.get("design_pattern"), field="spec.design_pattern")
     if not plugin_binding_id(dp, field="spec.design_pattern"):
@@ -187,7 +186,7 @@ def _fill_model_limits(spec: dict[str, Any], infra: Any) -> None:
     facts and the cache-marker decision the run takes for that model, so they are read here and not searched for.
     """
     from mas.ctl.session.engine_factory import UnresolvedModelError, resolve_model_name
-    from mas.runtime.engine.llm_output_limits import resolve_output_limits
+    from mas.library.standard.lib.llm.output_limits import resolve_output_limits
 
     generation = ((infra.llm_proxy if infra else {}) or {}).get("generation") or {}
     for row in spec.get("models") or []:
@@ -213,7 +212,7 @@ def _fill_model_limits(spec: dict[str, Any], infra: Any) -> None:
             if value is not None:
                 row.setdefault(key, value)
         from mas.ctl.manifest.sampling import resolve_sampling_param
-        from mas.runtime.engine.llm_request import DEFAULT_TEMPERATURE
+        from mas.runtime.contracts.llm_provider import DEFAULT_TEMPERATURE
 
         row.setdefault(
             "temperature",
@@ -222,7 +221,7 @@ def _fill_model_limits(spec: dict[str, Any], infra: Any) -> None:
                 {"spec": {**spec, "models": [{**row, "model": name}]}}, "temperature", DEFAULT_TEMPERATURE, model=name
             ),
         )
-        from mas.runtime.engine.llm_model_data import cache_record
+        from mas.library.standard.lib.llm.model_data import cache_record
 
         row.setdefault("model_data", cache_record(name, row.get("prompt_cache_breakpoints")))
         policy = limits.truncation
@@ -326,7 +325,8 @@ def compile_manifest(
 
     loaded = load_overlays(overlays, validate=validate)
     ws = workspace if workspace is not None else WorkspaceConfig.load(manifest.parent)
-    attached_controls = [*session_controls_from_overlay_paths(overlays), *control_rows]
+    refuse_control_overlays(overlays)
+    attached_controls = list(control_rows)
     if flavour_spec:
         apply_control_overlays(flavour_spec, overlays)
     infra = resolved_infra
@@ -346,7 +346,7 @@ def compile_manifest(
             agent, _ = apply_overrides(agent, overrides, root="agent", validate=validate)
         if fill_defaults:
             agent = fill_agent_defaults(
-                agent, workspace=ws, manifest_dir=manifest.parent, resolved_infra=infra, app_root=manifest.parent
+                agent, manifest_dir=manifest.parent, resolved_infra=infra, app_root=manifest.parent
             )
         try:
             aid = agent_id_from_manifest(agent)
@@ -567,7 +567,7 @@ def compile_agent(
 
         compile_agent_spec(agent, mas_spec["workflow"], agent_id=agent_id, mas=mas, index=index)
     _inherit_mas_model(agent, mas_spec)
-    from mas.runtime.engine.tools import resolve_manifest_tool_refs
+    from mas.runtime.spec.tool_refs import resolve_manifest_tool_refs
 
     agent = resolve_manifest_tool_refs(agent, manifest_dir)
     if not fill_defaults:

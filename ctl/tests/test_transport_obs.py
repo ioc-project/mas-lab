@@ -42,8 +42,7 @@ def test_explicit_env_opt_in_survives_a_default_config(monkeypatch) -> None:
     import os
 
     from mas.ctl.session import transport_obs
-    from mas.ctl.session.transport_obs import apply_sdk_span_env
-    from mas.third_party_otel import A2A_SDK_OTEL_FLAG
+    from mas.ctl.session.transport_obs import A2A_SDK_OTEL_FLAG, apply_sdk_span_env
 
     transport_obs._we_set_a2a_flag = False
     monkeypatch.setenv(A2A_SDK_OTEL_FLAG, "true")
@@ -67,8 +66,8 @@ def test_sdk_imported_first_is_reported_when_spans_are_wanted(monkeypatch) -> No
     import sys
     import types
 
+    from library_ioa.plugins.a2a.otel_pin import A2A_SDK_OTEL_FLAG
     from mas.ctl.session.transport_obs import apply_sdk_span_env
-    from mas.third_party_otel import A2A_SDK_OTEL_FLAG
 
     monkeypatch.delenv(A2A_SDK_OTEL_FLAG, raising=False)
     monkeypatch.setitem(sys.modules, "a2a.utils.telemetry", types.ModuleType("a2a.utils.telemetry"))
@@ -85,10 +84,10 @@ def test_no_events_clears_the_a2a_flag_this_process_set(monkeypatch) -> None:
     """Mutation: _apply_transport(None) leaves OTEL_INSTRUMENTATION_A2A_SDK_ENABLED=true."""
     import os
 
+    from library_ioa.plugins.a2a.otel_pin import A2A_SDK_OTEL_FLAG
     from mas.ctl.session import transport_obs
     from mas.ctl.session.observability import _apply_transport
     from mas.ctl.session.transport_obs import apply_sdk_span_env
-    from mas.third_party_otel import A2A_SDK_OTEL_FLAG
 
     transport_obs._we_set_a2a_flag = False
     monkeypatch.delenv(A2A_SDK_OTEL_FLAG, raising=False)

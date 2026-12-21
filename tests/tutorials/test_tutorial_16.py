@@ -154,8 +154,8 @@ def _turn(
     from mas.library.standard.lib.identity import holders, observe
     from mas.library.standard.lib.identity.caller import Caller
     from mas.library.standard.plugins.identity.gate import IdentityGate
-    from mas.runtime.boundary.obs.event_stream import EventStream, reset_event_stream, set_event_stream
-    from mas.runtime.engine.simulated import SimulatedEngine
+    from mas.runtime.contracts.events import EventStream, reset_event_stream, set_event_stream
+    from mas.runtime.driver.simulated import SimulatedEngine
     from mas.testkit.mocks.identity import bound_secrets
     from mas.testkit.mocks.signed_badge import MockSignedBadge
     from overlay_support import load_agent_and_flavour

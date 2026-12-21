@@ -14,8 +14,9 @@ from typing import Any
 
 import httpx2
 from mas.library.standard.lib.stack import SESSION_TOKEN, SessionHook, SessionInfo
-from mas.runtime.boundary.agentcomm.protocol import LayerRefusal
-from mas.runtime.engine.tool_dispatch import IN_FLIGHT_TOOL
+from mas.runtime.contracts.agent_comm import LayerRefusal
+from mas.runtime.layers.call import CALL, tool_call
+from mas.runtime.machines import spec as _machines
 from mas.runtime.secrets.transport import httpx_client_kwargs_for
 from mcp import ClientSession, StdioServerParameters, types
 from mcp.client.sse import sse_client
@@ -25,6 +26,7 @@ from mcp.shared._httpx_utils import MCP_DEFAULT_SSE_READ_TIMEOUT, MCP_DEFAULT_TI
 from mcp.types import PaginatedRequestParams, ToolListChangedNotification
 from pydantic import BaseModel, ConfigDict
 
+from library_ioa.plugins.mcp import machines
 from library_ioa.plugins.mcp.streams import jsonrpc_streams
 
 try:  # mcp 2.x
@@ -47,12 +49,29 @@ _CONNECTION_CLOSED = -32000  # mcp.types.CONNECTION_CLOSED
 #: The operation the MCP SDK itself requests while a tool call runs (``validate_tool_result`` lists the tools).
 _SDK_REQUEST = "tools/list"
 _MAX_REFUSED_SETUPS = 2
+# Whether a scope fails closed is the machine ``mcp_setup_breaker``; the client holds the counts, the clock says when
+# a window has passed, and the refusal given is the client's.
+_BREAKER = machines.SETUP_BREAKER
+# Who uses a held session and when its transport closes is ``mcp_session``; whether a failed request is replayed is
+# ``mcp_retry``. The client holds the session, its task and its loop and does what the next word says.
+_HELD_TABLE = _machines.load_file(Path(__file__).parent.parent / "session.machine.yaml")
+_RETRY_TABLE = _machines.load_file(Path(__file__).parent.parent / "retry.machine.yaml")
 #: ... for this many seconds, with the refusal it got, without contacting the peer again. A tool call in flight keeps
 #: its own memory for as long as it runs, whatever this window says.
 _REFUSED_SETUP_TTL_S = 10.0
 #: At most this many scopes (and, apart, this many calls) are remembered.
 _MAX_REFUSED_SCOPES = 64
 _MAX_REFUSED_CALLS = 256
+
+
+def _closed(count: int) -> bool:
+    """Does a scope with ``count`` refused setups in a row fail closed? (``mcp_setup_breaker``, ``ask``)"""
+    return _BREAKER.run((count,), "ask", _BREAKER.params_for(limit=_MAX_REFUSED_SETUPS))[1] == "closed"
+
+
+def _refused(count: int) -> int:
+    """The count after one more refused setup (``mcp_setup_breaker``, ``refused``)."""
+    return _BREAKER.run((count,), "refused", _BREAKER.params_for(limit=_MAX_REFUSED_SETUPS))[0][0]
 
 
 class _Closed(Exception):
@@ -65,8 +84,9 @@ class _Closed(Exception):
 
 def _call_in_flight() -> str:
     """The kernel's id of the tool call running here, else ``""``."""
-    tool = IN_FLIGHT_TOOL.get()
-    return str(tool.call) if tool is not None and tool.call is not None else ""
+    tool = tool_call()
+    cid = tool.meta.get("call") if tool is not None else None
+    return "" if cid is None else str(cid)
 
 
 def _error_code(exc: BaseException) -> Any:
@@ -290,9 +310,21 @@ class _Held:
         self.session: ClientSession | None = None
         self.owner: asyncio.Task | None = None
         self.stop: asyncio.Event | None = None
-        self.users = 0
-        self.retired = False
+        self.state = _HELD_TABLE.initial()  # (phase, users) of ``mcp_session``
         self.token = object()  # names this session to a hook, whichever call is using it
+
+    def step(self, event: str) -> str:
+        """One step of ``mcp_session``; the word it says (``stop``: the transport closes now)."""
+        self.state, out, _ = _HELD_TABLE.run(self.state, event)
+        return out
+
+    @property
+    def users(self) -> int:
+        return self.state[1]
+
+    @property
+    def retired(self) -> bool:
+        return self.state[0] != "open"
 
 
 class MCPClient:
@@ -576,9 +608,7 @@ class MCPClient:
         assert held.stop is not None
         # this task sends the requests of every later call on the session: it inherited the tool call that opened it,
         # and must not stamp that call's operation and id on events of calls it did not make
-        from mas.runtime.engine.tool_dispatch import IN_FLIGHT_TOOL
-
-        IN_FLIGHT_TOOL.set(None)
+        CALL.set(None)
         stack = AsyncExitStack()
         try:
             async with stack:
@@ -637,13 +667,11 @@ class MCPClient:
     async def _retire(self, held: _Held) -> None:
         """No new call gets ``held``; its transport closes now when nobody uses it, else when the last user is done."""
         self._forget(held)
-        held.retired = True
-        if held.users == 0:
+        if held.step("retire") == "stop":
             await self._stop_held(held)
 
     async def _release(self, held: _Held) -> None:
-        held.users -= 1
-        if held.retired and held.users == 0:
+        if held.step("release") == "stop":
             await self._stop_held(held)
 
     async def _close_held(self) -> None:
@@ -677,7 +705,7 @@ class MCPClient:
                 and held.owner is not None
                 and not held.owner.done()
             ):
-                held.users += 1
+                held.step("use")
                 return held
             if held is not None:
                 await self._retire(held)
@@ -696,7 +724,7 @@ class MCPClient:
                 await asyncio.gather(held.owner, return_exceptions=True)
                 self._forget(held)
                 raise
-            held.users = 1
+            held.step("use")
             return held
 
     @asynccontextmanager
@@ -733,7 +761,7 @@ class MCPClient:
         ``_REFUSED_SETUP_TTL_S`` after the last refusal for the scope."""
         call = _call_in_flight()
         kept = self._refused_calls.get(f"{scope}\x1e{call}") if call else None
-        if kept is not None and kept[0] >= _MAX_REFUSED_SETUPS:
+        if kept is not None and _closed(kept[0]):
             return kept[1]
         found = self._refused_setups.get(scope)
         if found is None:
@@ -742,14 +770,14 @@ class MCPClient:
         if time.monotonic() - at >= _REFUSED_SETUP_TTL_S:
             del self._refused_setups[scope]
             return None
-        return refusal if count >= _MAX_REFUSED_SETUPS else None
+        return refusal if _closed(count) else None
 
     def _note_setup(self, scope: str, refusal: BaseException | None) -> None:
         """Count a refused setup of ``scope`` (``refusal``), or forget the count when a setup worked (``None``)."""
         if refusal is None:
             self._refused_setups.pop(scope, None)
             return
-        count = self._refused_setups.get(scope, (0, 0.0, refusal))[0] + 1
+        count = _refused(self._refused_setups.get(scope, (0, 0.0, refusal))[0])
         self._refused_setups.pop(scope, None)
         self._refused_setups[scope] = (count, time.monotonic(), refusal)
         while len(self._refused_setups) > _MAX_REFUSED_SCOPES:
@@ -757,7 +785,7 @@ class MCPClient:
         call = _call_in_flight()
         if call:
             key = f"{scope}\x1e{call}"
-            self._refused_calls[key] = (self._refused_calls.pop(key, (0, refusal))[0] + 1, refusal)
+            self._refused_calls[key] = (_refused(self._refused_calls.pop(key, (0, refusal))[0]), refusal)
             while len(self._refused_calls) > _MAX_REFUSED_CALLS:
                 del self._refused_calls[next(iter(self._refused_calls))]
 
@@ -837,15 +865,20 @@ class MCPClient:
         this scope's one and run ``attempt`` once more on a new one. Only a client with session hooks (an identity
         layer below it) does: without one a call is never sent twice behind its caller's back. A refusal or any other
         failure is not retried."""
-        try:
-            return await attempt()
-        except Exception as exc:
-            if not (self._sticky and self.session_hooks and _session_gone(exc)):  # only with an identity scope
-                raise
-        gone = self._held.get(self._scope())
-        if gone is not None:  # the session of this caller's scope only: another caller's is not the server's to forget
-            await self._retire(gone)
-        return await attempt()
+        state = _RETRY_TABLE.initial()
+        while True:
+            try:
+                return await attempt()
+            except Exception as exc:
+                gone = self._sticky and bool(self.session_hooks) and _session_gone(exc)  # only with an identity scope
+                state, out, _ = _RETRY_TABLE.run(state, "gone" if gone else "failed")
+                if out != "retire_retry":
+                    raise
+            held = self._held.get(self._scope())
+            if (
+                held is not None
+            ):  # the session of this caller's scope only: another caller's is not the server's to forget
+                await self._retire(held)
 
     async def list_tools(self, *, user: str = "", agent_id: str = "") -> list[dict[str, Any]]:
         """Return the advertised set, following MCP ``nextCursor`` when enabled."""
@@ -890,7 +923,7 @@ class MCPClient:
             headers as _headers,  # noqa: F401  (it tells the runtime where the turn's trace is)
         )
         from mas.library.standard.lib.stack.trace import child_traceparent
-        from mas.runtime.boundary.agentcomm.protocol import ambient_traceparent, bound_send_traceparent
+        from mas.runtime.contracts.agent_comm import ambient_traceparent, bound_send_traceparent
 
         parent = ambient_traceparent()
         if not parent:

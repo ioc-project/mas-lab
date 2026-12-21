@@ -26,7 +26,7 @@ from mas.library.standard.lib.identity import permits
 from mas.library.standard.lib.identity.contract import IdentityError
 from mas.library.standard.lib.identity.holders import scope_of
 from mas.library.standard.lib.identity.surface import Surface
-from mas.runtime.registry.provider_protocol import ManifestToolLoadError
+from mas.runtime.contracts.tool_provider import ManifestToolLoadError
 from mas.runtime.system_plugins import (
     CallContext,
     SessionContext,
@@ -49,12 +49,12 @@ def _schema(properties: Mapping[str, Any], required: Sequence[str] = ()) -> dict
 
 def _permits_store(context: CallContext):
     """The session permits map when the call carries one; otherwise the process fallback."""
-    from mas.runtime.driver.mocks import AutoCtxAssembler
+    from mas.runtime.contracts.session_handles import handles_of
     from mas.runtime.state.permits import live_permits, store_of
 
-    ctx = context.ctx
-    if isinstance(ctx, AutoCtxAssembler):
-        return store_of(ctx.state_registry)
+    handles = handles_of(context.ctx)
+    if handles is not None:
+        return store_of(handles.state_registry)
     return live_permits()  # tests and calls with no session registry
 
 

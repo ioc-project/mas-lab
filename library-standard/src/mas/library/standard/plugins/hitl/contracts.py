@@ -7,10 +7,10 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
-from mas.runtime.boundary.apis import Api
-from mas.runtime.boundary.hitl.registry import HitlResolverRegistry, get_hitl_resolver_registry
-from mas.runtime.boundary.host_doors import api_for
+from mas.library.standard.lib.hitl.pending import HitlResolverRegistry, get_hitl_resolver_registry
+from mas.runtime.contracts.apis import Api
 from mas.runtime.contracts.user_communication_contract import HITLContract, UserIOContract
+from mas.runtime.doors import api_for
 
 
 def _resolve_registry(registry: HitlResolverRegistry | None) -> HitlResolverRegistry:
@@ -50,7 +50,7 @@ class RegistryHitlContract:
             choices=choices,
             context_data=context_data,
             timeout=timeout,
-            registry=self._registry,
+            desk=self._registry,
         )
         return {"choice": answer["choice"], "steering": answer["steering"], "question": question, "resolved": True}
 

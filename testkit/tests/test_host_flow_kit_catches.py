@@ -11,8 +11,16 @@ from mas.testkit.contracts.machine_drivers import HostFlowDriver
 
 
 def _verdicts(only: list[str] | None = None) -> dict[str, str]:
+    """The real host gets the driver's whole patience (a worker starved by a busy machine is not a lost wake-up); a
+    broken host never answers, so its run gives up early."""
     cls, name = load_target("host_flow")
-    return {i: v for i, _, v, _ in run_invariants(subject_for(cls, name, {"depth": 4}), only)}
+    patience = HostFlowDriver.LIMIT
+    if only is not None:
+        HostFlowDriver.LIMIT = 0.5
+    try:
+        return {i: v for i, _, v, _ in run_invariants(subject_for(cls, name, {"depth": 4}), only)}
+    finally:
+        HostFlowDriver.LIMIT = patience
 
 
 def test_the_real_host_runs_the_three_machines_as_the_product_says() -> None:

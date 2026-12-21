@@ -8,8 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 from mas.ctl.session.controller import ConversationConfig, SessionController, TurnResult
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
 from mas.runtime.driver.driver import ExchangeRecord
-from mas.runtime.driver.mocks import AutoCtxAssembler
 from mas.runtime.session import BacktrackCapReached
 from mas.runtime.spec.checkpoint import CheckpointPolicy
 

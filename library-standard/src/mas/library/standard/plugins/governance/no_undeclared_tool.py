@@ -4,11 +4,12 @@
 
 from __future__ import annotations
 
-from mas.runtime.boundary.delegation.policy import delegate_tool_name, delegation_targets
-from mas.runtime.boundary.gov.policy import EgressIntentView
-from mas.runtime.engine.tools import disabled_tool_names, tool_entry_name
+from mas.library.standard.lib.comm.delegation_policy import delegation_targets
+from mas.runtime.contracts.delegation import delegate_tool_name
+from mas.runtime.contracts.governance import EgressIntentView
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
+from mas.runtime.spec.tool_refs import disabled_tool_names, tool_entry_name
 
 PLUGIN_ID = "gov_no_undeclared_tool"
 

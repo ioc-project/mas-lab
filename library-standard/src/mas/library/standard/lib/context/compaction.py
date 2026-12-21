@@ -4,10 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
 from typing import Any
-
-from mas.runtime.engine.protocol import CompactionSummarizeEngine
 
 _STRATEGY_TO_CM_TYPE: dict[str, str] = {
     "keep_recent": "stack",
@@ -49,13 +46,6 @@ def resolve_working_memory_context_manager(spec: dict[str, Any]) -> dict[str, An
     if not isinstance(compaction, dict):
         return None
     return context_manager_binding_from_compaction(compaction)
-
-
-def build_llm_summarize_fn(engine: CompactionSummarizeEngine) -> Callable[[list[dict[str, Any]]], Awaitable[str]]:
-    """Return ``engine.asummarize_messages`` (test helper / escape hatch)."""
-    if not isinstance(engine, CompactionSummarizeEngine):
-        raise TypeError(f"{type(engine).__name__} does not implement CompactionSummarizeEngine")
-    return engine.asummarize_messages
 
 
 def apply_working_memory_compaction(spec: dict[str, Any], *, engine: Any = None) -> None:

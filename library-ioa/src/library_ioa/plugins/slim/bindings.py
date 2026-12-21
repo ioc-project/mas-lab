@@ -7,7 +7,7 @@ from __future__ import annotations
 from typing import Any
 
 from mas._dist import extra_hint
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 
 _PIN = "slim-bindings>=3.3.6,<4"  # the `slim` extra of library-ioa; `auth_mode: scheme` and TLS need 3.5
 

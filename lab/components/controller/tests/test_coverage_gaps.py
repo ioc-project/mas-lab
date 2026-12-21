@@ -176,6 +176,32 @@ def test_serve_http_mock(monkeypatch):
     assert called["port"] == 9099
 
 
+def test_serve_http_refuses_an_open_bind_before_it_listens(monkeypatch):
+    import mas.lab.controller.daemon as daemon_mod
+
+    for name in ("MAS_DEMO_UI_SSL_CERTFILE", "MAS_DEMO_UI_SSL_KEYFILE"):
+        monkeypatch.delenv(name, raising=False)
+    started = []
+    monkeypatch.setattr("uvicorn.run", lambda app, **kw: started.append(kw))
+    with pytest.raises(RuntimeError, match="TLS"):
+        daemon_mod._serve_http(host="0.0.0.0", port=9099)
+    assert started == []
+
+
+def test_serve_http_hands_the_tls_files_to_the_server(monkeypatch):
+    import mas.lab.controller.daemon as daemon_mod
+    from mas.lab.controller.settings import ControllerSettings
+    from mas.runtime import hostenv
+    from secret_fakes import bound_secrets
+
+    started = []
+    monkeypatch.setattr("uvicorn.run", lambda app, **kw: started.append(kw))
+    files = {"MAS_DEMO_UI_SSL_CERTFILE": "/tmp/cert.pem", "MAS_DEMO_UI_SSL_KEYFILE": "/tmp/key.pem"}
+    with hostenv.overlay(files), bound_secrets({"ui-ingest": "secret"}):
+        daemon_mod._serve_http(host="10.0.0.8", port=9099, settings=ControllerSettings(host="10.0.0.8", token="t"))
+    assert started[0]["ssl_certfile"] == "/tmp/cert.pem" and started[0]["ssl_keyfile"] == "/tmp/key.pem"
+
+
 def test_runner_get_supported_contracts():
     from mas.lab.runners.constants import DEFAULT_LAB_RUNNER_ID
     from mas.lab.runners.registry import ApplicationRunnerRegistry

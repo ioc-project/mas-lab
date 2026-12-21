@@ -37,7 +37,7 @@ Example: a what-if run uses three operations in order.
 | Pause / resume / steer / undo | Control the run. Pause blocks the next user turn. |
 | Spec revision | Record a change to the live spec, such as disabling a tool, switching a pattern or a layer's state. The session's spec machine decides each one (apply, busy while checkpointing, conflict when the state changed). |
 
-The canonical names are the frozen set `KERNEL_OPS` in `mas.runtime.harness.catalog`: `materialize`, `teardown`, `step`, `spawn`, `snapshot`, `persist`, `navigate`, `pause`, `resume`, `steer`, `undo`, `spec_delta`, `branch`, `promote`.
+The canonical names are: `materialize`, `teardown`, `step`, `spawn`, `snapshot`, `persist`, `navigate`, `pause`, `resume`, `steer`, `undo`, `spec_delta`, `branch`, `promote`.
 
 Plugin code, an LLM tool advertisement, and an admin caller (`ControlContract`) call the same functions.
 
@@ -128,8 +128,8 @@ Governance and observability live in a Control (agent keys still work, deprecate
 ## Layers
 
 1. **Kernel operations**: the table above.
-2. **Boundary slots**: closed set of envelope and spec types. `BOUNDARY_SLOTS` in `mas.runtime.harness.catalog` lists them: `design_pattern`, `governance`, `context_manager`, `summarizer`, `assembler`, `observability`, `memory`, `tool_provider`, `llm_provider`, `agent_comm`, `system_tool`, `hitl_contract`, `user_io_contract`, `engine_tool_provider`. A new slot is a kernel change.
-3. **Harness compositions**: named combinations whose leaves are operations or slots (`react`, `subagents`, `recovery`, `detective`, `whatif`, `plan_mode`, `evolution`). See `mas.runtime.harness`.
+2. **Boundary slots**: closed set of envelope and spec types: `design_pattern`, `governance`, `context_manager`, `summarizer`, `assembler`, `observability`, `memory`, `tool_provider`, `llm_provider`, `agent_comm`, `system_tool`, `hitl_contract`, `user_io_contract`, `engine_tool_provider`. A new slot is a kernel change.
+3. **Harness compositions**: named combinations whose leaves are operations or slots (`react`, `subagents`, `recovery`, `detective`, `whatif`, `plan_mode`, `evolution`). They are a way to describe a deployment, not code: the runtime has no catalogue of them. `plan_mode` has a recipe over the control API, `mas.library.standard.lib.control.plan_mode` (`apply_plan_mode` pauses the session and disables its write tools, `apply_default_mode` resumes it).
 4. **Library and product**: skills, related filesystem adapters, execute sandboxes, lab steps. These are not envelope slots. Kernel product state `Q` does not store them.
 
 After an ALLOW decision, tool execution may run inside an `ExecuteSandbox` (workdir or host jail). The `workdir` sandbox only sets the working directory and `MAS_EXECUTE_ROOT` for the call: it does not confine writes, and a body that writes by an absolute path or with `..` writes outside it (the sandbox declares `confines_writes = False`; only a sandbox that declares `True` is held to that rule by the kit). Coding-agent workspaces are snapshotted as related state (fingerprint and locator; the `copy_dir` adapter). See [Snapshots vs checkpoints](snapshots.md).

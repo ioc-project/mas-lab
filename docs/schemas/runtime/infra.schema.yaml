@@ -3,6 +3,8 @@
 $schema: "https://json-schema.org/draft-07/schema#"
 $id: "infra/v1"
 title: "Infra Manifest"
+# The name this schema answers to in the kind index (a manifest names its kind in `kind:` or by shape).
+x-kind: "infra"
 description: >
   Schema for infrastructure manifests (apiVersion: infra/v1). Different ``kind``
   values populate different ``spec`` fields; see InfraManifest in infra_manifest.py.
@@ -45,7 +47,6 @@ properties:
     enum:
       - InfraBundle
       - InfraMiddleware
-      - InfraInterceptor
       - LLMProxy
       - LLMLocal
       - ToolServerRegistry
@@ -55,7 +56,6 @@ properties:
       - ToolProvider
       - Datastore
       - SecretsProvider
-      - Infrastructure
       - RuntimeEngine
       - ServiceBundle
       - Stack
@@ -98,7 +98,7 @@ properties:
         type: array
         description: >
           Typed infra slots (Phase 10). Each entry resolves a leaf manifest and
-          optional serial pipeline. Preferred over ``includes`` + ``interceptors``.
+          optional serial pipeline. Preferred over ``includes``.
         items:
           $ref: "./fragments/infra-entry.schema.yaml"
 
@@ -108,22 +108,10 @@ properties:
         items:
           type: string
 
-      interceptors:
-        type: array
-        description: >
-          Read-only alias of pipeline. Mixing pipeline and interceptors
-          is an error.
-        items:
-          oneOf:
-            - type: string
-            - $ref: "./fragments/infra-middleware-inline.schema.yaml"
 
       runtime_engine:
         $ref: "./fragments/runtime-engine.schema.yaml"
 
-      middleware:
-        type: string
-        description: "Deprecated spelling of layer on an InfraMiddleware leaf."
       layer:
         type: string
         description: "InfraMiddleware leaf: registry id of the call layer."
@@ -139,7 +127,7 @@ properties:
 
       for:
         description: >
-          InfraMiddleware/InfraInterceptor: call kinds this step wraps
+          InfraMiddleware: call kinds this step wraps
           (llm, tool). Default comes from the plugin (cache, scheduler,
           and fault_inject wrap llm).
         oneOf:
@@ -155,27 +143,18 @@ properties:
           all = one shared copy; destination = one copy per LLM leaf or
           tool server. Default comes from the plugin.
 
-      applies_to:
-        type: array
-        description: >
-          Read-only alias of for. Mixing for and applies_to is an error.
-        items:
-          type: string
-        default: [LLM_CALL]
 
       pipeline:
         type: array
         description: >
           Ordered call-layer steps (canonical on LLMProxy / InfraBundle /
-          Application / ToolServerRegistry). interceptors is a read-only
-          alias; mixing both is an error. middleware on a step is the
-          deprecated spelling of layer.
+          Application / ToolServerRegistry).
         items:
           oneOf:
             - type: string
             - $ref: "./fragments/infra-middleware-inline.schema.yaml"
 
-      # ── LLMProxy / LLMLocal / Infrastructure ────────────────────────────
+      # ── LLMProxy / LLMLocal ────────────────────────────
       protocol:
         type: string
         description: >
@@ -373,9 +352,25 @@ properties:
               type:
                 type: string
                 minLength: 1
+                description: Name of the `model_router` plugin (`rules` ships with library-standard).
               params:
                 type: object
                 additionalProperties: true
+                description: Parameters of that plugin, checked against its `PARAMS_SCHEMA` when the infra loads.
+              failover:
+                description: >
+                  Off by default. When the model the router picked fails with a transient or unavailable failure, the
+                  call runs again on another served model: `true` takes them in the order of `models.served`, a list
+                  names the order (served names or aliases). A model that failed is not tried again for that call; the
+                  last failure propagates when none is left. The failed attempts are listed in `cache_events` of the
+                  call's record (`layer: fallback`). It is the `fallback` layer: a `fallback` step `per: all` on the
+                  infra pipeline does the same without this key.
+                oneOf:
+                  - type: boolean
+                  - type: array
+                    items: {type: string, minLength: 1}
+                    uniqueItems: true
+                default: false
           served:
             type: array
             description: >

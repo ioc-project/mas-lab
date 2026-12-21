@@ -13,8 +13,8 @@ from mas.runtime.spec.obs import parse_obs_spec
 from mas.runtime.spec.plugin_binding import plugin_binding_id, plugin_binding_params
 
 if TYPE_CHECKING:
-    from mas.runtime.boundary.obs.binding import ObservabilityBinding
     from mas.runtime.kernel.config import KernelConfig
+    from mas.runtime.spec.obs import ObservabilityBinding
 
 
 def _resolve_pattern_plugin_id(spec: dict[str, Any]) -> str:

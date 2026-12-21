@@ -18,7 +18,7 @@ from mas.library.standard.plugins.control.script import (
     parse_queue_at,
     resolve_curl_data,
 )
-from mas.runtime.boundary.control.contract import SessionBusy, SessionNotStopped
+from mas.runtime.contracts.control import SessionBusy, SessionNotStopped
 
 
 class ControlCLI(click.Group):

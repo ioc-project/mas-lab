@@ -30,8 +30,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-import pytest
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Kit, PluginConformance, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -120,7 +119,7 @@ def _answers_by_itself(plugin: Any) -> bool:
     """Whether the contract DECLARES that it answers with nobody to answer it (an unattended run): ``USES`` holds
     ``hitl.answer_by_itself``. What a run happened to produce never decides it: a contract that lost its registry
     and approves at once is not one that answers by itself, it is a broken one."""
-    from mas.runtime.boundary.apis import declared_uses
+    from mas.runtime.contracts.apis import declared_uses
 
     return "hitl.answer_by_itself" in declared_uses(type(plugin), "hitl_contract")
 
@@ -365,7 +364,7 @@ def _choice_offered(s: HitlContractSubject) -> None:
 
     from mas.library.standard.plugins.system_tools.wrappers import SystemToolHitlWrapper
     from mas.runtime.schema.hitl import HitlQuestionType
-    from mas.runtime.system_tools.signal import RequestHitlSignal
+    from mas.runtime.system_plugins.signals import RequestHitlSignal
 
     p = s.make()
     reg = registry_of(p)
@@ -462,9 +461,9 @@ def _paused_answer_kept(s: HitlContractSubject) -> None:
     "a contract that did not declare hitl.ask registers no question.",
 )
 def _hitl_doors(s: HitlContractSubject) -> None:
-    from mas.runtime.boundary import host_doors
-    from mas.runtime.boundary.apis import declared_uses
-    from mas.runtime.boundary.hitl.registry import HitlResolverRegistry
+    from mas.library.standard.lib.hitl.pending import HitlResolverRegistry
+    from mas.runtime import doors as host_doors
+    from mas.runtime.contracts.apis import declared_uses
     from mas.testkit.contracts.base import probe_undeclared
     from mas.testkit.contracts.host_door_probes import counted
 
@@ -484,7 +483,7 @@ def _hitl_doors(s: HitlContractSubject) -> None:
                 "choices": [],
                 "context_data": {},
                 "timeout": 0.01,
-                "registry": reg,
+                "desk": reg,
             },
         ),
         "hitl.answer_by_itself": ((), {"decision": "approve", "question": "q"}),
@@ -513,27 +512,13 @@ def declared(subject: HitlContractSubject) -> set[str]:
     return set() if _answers_by_itself(subject.make()) else {"person"}
 
 
-def run_invariants(subject: HitlContractSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("hitl_contract", declared(subject)))
+KIT = Kit(INVARIANTS, "hitl_contract", declared)
+run_invariants = KIT.run
 
 
-class HitlContractConformance:
+class HitlContractConformance(PluginConformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
 
-    plugin_class: type | None = None
-    plugin_name: str | None = None
+    kit = KIT
 
-    def make_plugin(self):
-        assert self.plugin_class is not None, "set plugin_class or override make_plugin"
-        return self.plugin_class()
-
-    def _subject(self) -> HitlContractSubject:
-        return HitlContractSubject(self.make_plugin, self.plugin_name or type(self.make_plugin()).__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        rows = run_invariants(self._subject(), [inv_id])
-        if not rows:
-            pytest.skip("not in this plugin's contract")
-        _, statement, verdict, detail = rows[0]
-        assert verdict == "ok", f"{inv_id}: {statement}\n{detail}"
+    subject_type = HitlContractSubject

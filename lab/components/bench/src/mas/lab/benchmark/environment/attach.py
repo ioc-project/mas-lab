@@ -29,7 +29,7 @@ from mas.lab.benchmark.pipeline.channel import get_channel, get_stream_id
 from mas.lab.benchmark.pipeline.keys import RunKey
 from mas.library.standard.lib.environment_port import reset_environment_port, set_environment_port
 from mas.runtime.aio import new_thread
-from mas.runtime.boundary.obs.event_stream import get_event_stream
+from mas.runtime.contracts.events import get_event_stream
 
 logger = logging.getLogger(__name__)
 

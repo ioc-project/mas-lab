@@ -23,8 +23,8 @@ import yaml
 from mas.ctl.compose.models import ResolvedInfra
 from mas.ctl.secrets import build_resolver, write_file_secret
 from mas.ctl.workspace.config import UserConfig, WorkspaceConfig
+from mas.library.standard.lib.observability.trace_io import read_trace_text
 from mas.runtime.secrets import SecretRef, SecretResolver, SecretValue, set_process_resolver
-from mas.runtime.trace_io import read_trace_text
 from secret_fakes import CANARY
 
 URL_CANARY = "userinfo-canary-71bc"
@@ -105,8 +105,8 @@ def test_engine_reason_must_not_include_api_base_userinfo(
     canary_store: SecretResolver,
 ) -> None:
     from mas.ctl.session.engine_factory import build_engine
-    from mas.runtime.boundary.agentcomm.protocol import AgentCommError
-    from mas.runtime.driver.mocks import AutoCtxAssembler
+    from mas.library.standard.plugins.context.host import AutoCtxAssembler
+    from mas.runtime.contracts.agent_comm import AgentCommError
 
     _isolate(monkeypatch)
     infra = ResolvedInfra(
@@ -131,7 +131,7 @@ def test_engine_reason_must_not_include_api_base_userinfo(
 
 
 def test_control_inspect_snapshot_omits_the_canary(canary_store: SecretResolver) -> None:
-    from mas.runtime.boundary.control.rpc import _jsonable
+    from mas.library.standard.plugins.control.rpc import _jsonable
     from mas.runtime.session.snapshot import Snapshot, SnapshotRef
 
     value = _real_value(canary_store)
@@ -157,7 +157,7 @@ def test_events_file_omits_the_canary(tmp_path: Path, canary_store: SecretResolv
     )
     from mas.library.standard.plugins.llm.openai import OpenAILLMProvider
     from mas.library.standard.plugins.observability.native_plugin import NativeObservabilityPlugin
-    from mas.runtime.boundary.obs.transition import TransitionEvent
+    from mas.runtime.contracts.observability import TransitionEvent
 
     value = _real_value(canary_store)
     provider = OpenAILLMProvider(api_base="http://127.0.0.1:9/v1", api_key=SecretRef(name="openai"))
@@ -212,7 +212,7 @@ class _Unauthorized(BaseHTTPRequestHandler):
 def test_http_layer_401_omits_the_canary(monkeypatch: pytest.MonkeyPatch, canary_store: SecretResolver) -> None:
     from library_ioa.plugins.http_layer import HttpLayer
     from mas.library.standard.lib.stack import Envelope
-    from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+    from mas.runtime.contracts.agent_comm import AgentCommError
 
     monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
     monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
@@ -251,7 +251,7 @@ def test_chat_run_leaks_the_canary_nowhere(tmp_path: Path) -> None:
         "spec:\n  description: test\n  models: [{model: canary-model}]\n",
         encoding="utf-8",
     )
-    events = work / "events.jsonl"
+    events = work / "run" / "traces" / "events.jsonl"
     home = tmp_path / "home"
     home.mkdir()
     with FakeOpenAI(lambda body: text("hello")) as fake:
@@ -285,9 +285,8 @@ def test_chat_run_leaks_the_canary_nowhere(tmp_path: Path) -> None:
                 "agent.yaml",
                 "--no-cache-read",
                 "--trace",
-                "--events",
-                "--events-file",
-                str(events),
+                "--run-dir",
+                str(events.parent.parent),
                 "-q",
                 "hi",
             ],

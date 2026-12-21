@@ -62,16 +62,16 @@ echo KEY | mas-ctl secrets set openai
 #    checkout you can pass library-samples/apps/trip-planner/mas.yaml instead)
 mas-ctl run-mas samples:apps/trip-planner/mas.yaml \
   --infra-ref standard:openai \
-  --events-file "$PWD/traces/trip-planner.jsonl" \
+  --run-dir "$PWD/runs/trip-planner" \
   -q "Plan a trip from Celestia to Verdantia"
 
 # 5 — Inspect the trace written by step 4
-mas-lab telemetry show traces/trip-planner.jsonl
-mas-lab plot trajectory traces/trip-planner.jsonl \
+mas-lab telemetry show runs/trip-planner/traces/events.jsonl
+mas-lab plot trajectory runs/trip-planner/traces/events.jsonl \
   --format html -o traces/trip-planner-trajectory.html
 ```
 
-Step 4 writes `traces/trip-planner.jsonl`, the machine-readable trace of the
+Step 4 writes `runs/trip-planner/traces/events.jsonl`, the machine-readable trace of the
 run (one JSON event per line). Step 5 prints it and plots the trajectory.
 
 Pick the installation mode that matches your job:

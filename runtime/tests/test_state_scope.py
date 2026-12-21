@@ -54,6 +54,13 @@ def _patterns() -> dict[str, type]:
     return found
 
 
+def _put(q: QProduct, name: str, value: object) -> None:
+    if name in STORE_FIELDS:
+        q.assign(name, value)
+    else:
+        setattr(q, name, value)
+
+
 @pytest.mark.parametrize("pattern_cls", list(_patterns().values()), ids=list(_patterns()))
 def test_a_user_input_from_idle_clears_every_turn_scoped_field(pattern_cls: type) -> None:
     # Kills: a turn-scoped field cleared only inside one pattern's transition (the leak that kept an
@@ -62,7 +69,7 @@ def test_a_user_input_from_idle_clears_every_turn_scoped_field(pattern_cls: type
     assert turn
     kernel = RuntimeKernel(config=KernelConfig(), plugin=pattern_cls())
     for name in turn:
-        setattr(kernel.q, name, _dirty(_initial(name)))
+        _put(kernel.q, name, _dirty(_initial(name)))
         assert getattr(kernel.q, name) != _initial(name)
     kernel.transition(UserInputReceived(user_turn_id="u1", text="hi"))
     leaked = {name: getattr(kernel.q, name) for name in turn if getattr(kernel.q, name) != _initial(name)}

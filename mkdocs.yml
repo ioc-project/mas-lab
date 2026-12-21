@@ -226,8 +226,10 @@ nav:
           - Context management: references/context-management.md
           - Multimodal content: references/multimodal.md
           - Reliability: references/reliability.md
+          - Routing: references/routing.md
           - Hardening for production: references/hardening.md
           - Secrets: references/secrets.md
+          - Executors and the wire: references/executors.md
           - Event model: references/event-model.md
           - Transport observability:
               - Overview: references/transport-observability.md

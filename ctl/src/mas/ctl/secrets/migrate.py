@@ -20,7 +20,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from mas.runtime.secrets.env_names import KNOWN_ENV_NAMES
+from mas.runtime.hostenv import KNOWN_ENV_NAMES
 
 _SECRET_KEYS = ("api_key", "secret", "password", "embed_api_key")
 _KEY_ENV = re.compile(

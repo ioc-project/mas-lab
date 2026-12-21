@@ -58,6 +58,11 @@ properties:
             items:
               $ref: "./failure-class.schema.yaml"
             description: Failure classes that count toward opening the breaker.
+          probe:
+            type: boolean
+            description: >
+              Ask the provider's own health check before the half-open call is sent; an endpoint that does
+              not answer keeps the circuit open. Off by default.
           plugin:
             type: string
             description: >

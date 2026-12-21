@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 from mas.library.standard.plugins.loop.stdio_harness import StdioHarnessLoop, escape_line, unescape_line
-from mas.runtime.boundary.loop import LoopError, LoopTask
+from mas.runtime.contracts.agent_loop import LoopError, LoopTask
 
 STUB = str(Path(__file__).resolve().parents[2] / "tests" / "support" / "stub_harness.py")
 PY = os.path.realpath(sys.executable)

@@ -157,7 +157,7 @@ def publish_custom_record(record: Dict[str, Any], *, ref: Optional[Dict[str, Any
             if value not in (None, "") and key not in payload:
                 payload[key] = value
     try:
-        from mas.runtime.boundary.obs.event_stream import emit_to_channel, publish_event
+        from mas.runtime.contracts.events import emit_to_channel, publish_event
 
         publish_event(payload)
         emit_to_channel(payload)

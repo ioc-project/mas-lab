@@ -4,15 +4,13 @@ import asyncio
 
 import pytest
 from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
-from mas.library.standard.plugins.delegation.llm_delegator import LlmDelegator
-from mas.runtime.boundary.agentcomm import (
-    AgentCommRoute,
-    UnknownDelegationPeerError,
-    build_agent_comm_routes,
-)
+from mas.library.standard.plugins.system_tools.send import SendTool as LlmDelegator
+from mas.runtime.registry.agent_comm_routes import AgentCommRoute, UnknownDelegationPeerError, build_agent_comm_routes
 
 
 class RemoteAgentComm:
+    USES = frozenset({"delegation.send_wait"})
+
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
 
@@ -30,7 +28,7 @@ async def test_explicit_peer_route_overrides_materialized_local_agent() -> None:
         {
             "schedule_agent": AgentCommRoute(
                 agent_id="schedule_agent",
-                kind="a2a",
+                kind="peer",
                 handler=remote,
             )
         },

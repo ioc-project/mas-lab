@@ -9,10 +9,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from mas.library.standard.lib.comm.delegation_api import LINK_USES
 from mas.library.standard.lib.comm_pattern import CommPatternError, build_pattern
 from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
 from mas.library.standard.plugins.system_tools.send import SendPlugin, SendTool
-from mas.runtime.boundary.send_api import build_send_api
+from mas.runtime.contracts.send_api import build_send_api
 
 MEMBERS = ["w1", "w2", "w3"]
 
@@ -209,6 +210,7 @@ async def test_a_send_to_the_group_of_kept_subagents_reaches_each_of_them_and_ke
 
 async def test_a_pattern_publishes_to_a_group_and_calls_a_peer_through_the_send_tool() -> None:
     class _Link:
+        USES = LINK_USES
         HONOURED_SEND_INTENTS = frozenset({"task", "publish"})
 
         def __init__(self) -> None:
@@ -241,7 +243,7 @@ async def test_a_send_to_the_user_lands_in_the_run_mailbox_or_is_refused_without
 
 
 async def test_a_reply_goes_to_whoever_sent_the_message_and_a_send_over_one_address_needs_no_to() -> None:
-    from mas.runtime.boundary.agentcomm.protocol import bound_inbound
+    from mas.runtime.contracts.agent_comm import bound_inbound
 
     workers = _Workers()
     tool = _tool(workers)

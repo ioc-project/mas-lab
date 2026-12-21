@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from mas.library.kg.observability.native.completeness import check_native_trace_completeness
 
 _FIXTURE = Path(__file__).resolve().parents[2] / "examples" / "trip-planner" / "events.jsonl"
@@ -130,3 +132,25 @@ def test_real_trip_planner_fixture_is_complete_across_all_layers():
     )
     ok, violations = check_native_trace_completeness(events, doc["nodes"], run_id)
     assert ok, f"unaccounted events: {violations}"
+
+
+def test_validate_kg_runs_the_completeness_check_when_given_the_events(tmp_path):
+    """`run_validate_kg` runs the check given the events: passes if complete, names the gaps."""
+    from mas.library.kg.artifact import KGArtifact
+    from mas.library.kg.pipeline import build_kg_document
+    from mas.library.kg.steps.validate_kg import KGValidationError, run_validate_kg
+
+    events = [json.loads(line) for line in _FIXTURE.read_text().splitlines() if line.strip()]
+    doc = build_kg_document(events, run_id="trip-planner", categories="all", all_attributes=True)
+    checks = ["trace_completeness"]
+    kg = KGArtifact.from_doc(doc)
+    assert run_validate_kg(kg, checks=checks, events_path=_FIXTURE)["error_count"] == 0
+
+    doc["nodes"] = [n for n in doc["nodes"] if not n.get("callId")]
+    with pytest.raises(KGValidationError) as lost:
+        run_validate_kg(KGArtifact.from_doc(doc), events_path=_FIXTURE, checks=checks)
+    rows = [r for r in lost.value.report["results"] if r["check"] == "trace_completeness"]
+    assert rows and all(r["status"] == "error" for r in rows)
+
+    with pytest.raises(KGValidationError, match="1 error"):
+        run_validate_kg(kg, checks=checks)  # no events given: the check cannot run, and says so

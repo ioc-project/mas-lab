@@ -103,24 +103,15 @@ class Discovery:
 
         # Collision detection
         if name in self._discovered_names:
-            logger.warning(
-                f"Skill collision: {name} (from {skill_path}) already registered; "
-                "skipping"
-            )
+            logger.warning(f"Skill collision: {name} (from {skill_path}) already registered; skipping")
             return
 
         # Extract optional fields
         compatibility = metadata.get("compatibility")
         license_val = metadata.get("license")
         tags = tuple(str(t).strip() for t in metadata.get("tags", []) if t)
-        metadata_pairs = tuple(
-            (str(k), str(v))
-            for k, v in metadata.get("metadata", {}).items()
-            if k and v
-        )
-        allowed_tools = tuple(
-            str(t).strip() for t in metadata.get("allowed_tools", []) if t
-        )
+        metadata_pairs = tuple((str(k), str(v)) for k, v in metadata.get("metadata", {}).items() if k and v)
+        allowed_tools = tuple(str(t).strip() for t in metadata.get("allowed_tools", []) if t)
 
         # Determine source scope
         source_scope = self._classify_scope(skill_path)
@@ -144,13 +135,11 @@ class Discovery:
         """Resolve a skill ref to its SKILL.md path, or None if not found."""
         raw = ref.strip()
         if raw.startswith("@"):
-            logger.debug(
-                "Skill ref %r is library-scoped (@…); not resolved locally", raw
-            )
+            logger.debug("Skill ref %r is library-scoped (@…); not resolved locally", raw)
             return None
 
         # Try name variants (foo, foo-bar, foo_bar)
-        for name in _skill_name_variants(raw):
+        for name in skill_name_variants(raw):
             for root in self._skill_search_roots():
                 # Try direct file or directory with SKILL.md
                 direct = (root / name).resolve()
@@ -202,10 +191,7 @@ class Discovery:
         """
         home = Path.home().resolve()
         for depth, parent in enumerate(start.resolve().parents):
-            if parent == home or (
-                self.ancestor_walk_depth is not None
-                and depth > self.ancestor_walk_depth
-            ):
+            if parent == home or (self.ancestor_walk_depth is not None and depth > self.ancestor_walk_depth):
                 break
 
             p_skills = parent / "skills"
@@ -225,7 +211,7 @@ class Discovery:
         return "builtin"
 
 
-def _skill_name_variants(ref: str) -> list[str]:
+def skill_name_variants(ref: str) -> list[str]:
     """Return lookup name variants for *ref* (dash/underscore normalisation)."""
     leaf = _skill_leaf_name(ref)
     if not leaf:
@@ -235,9 +221,4 @@ def _skill_name_variants(ref: str) -> list[str]:
 
 def _skill_leaf_name(ref: str) -> str:
     """Strip namespace prefixes so ``skills/foo`` and ``global/foo`` → ``foo``."""
-    return (
-        ref.strip()
-        .strip("/")
-        .removeprefix("skills/")
-        .removeprefix("global/")
-    )
+    return ref.strip().strip("/").removeprefix("skills/").removeprefix("global/")

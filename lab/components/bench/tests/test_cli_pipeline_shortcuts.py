@@ -9,10 +9,7 @@ import yaml
 from mas.lab.cli.pipeline_shortcuts import (
     CLI_PIPELINE_SHORTCUTS,
     library_root_for_shortcut,
-    resolve_shortcut_pipeline,
-    shortcut_pipeline_refs,
 )
-from mas.runtime.package_refs import resolve_path_ref
 
 
 def _repo_root() -> Path:
@@ -43,35 +40,6 @@ def test_shortcut_pipeline_yaml_declares_step_types() -> None:
         types = {str(step.get("type") or "") for step in steps if isinstance(step, dict)}
         missing = [t for t in item.step_types if t not in types]
         assert not missing, f"{item.command}: {item.source_path} missing step types {missing}; has {sorted(types)}"
-
-
-def test_every_shortcut_pipeline_resolves() -> None:
-    """Refs must resolve with the same candidate rules as ``resolve_path_ref``."""
-    root = _repo_root()
-    for item in CLI_PIPELINE_SHORTCUTS:
-        resolved = resolve_shortcut_pipeline(item, root)
-        assert resolved.resolve() == _source_file(item).resolve(), (
-            f"{item.command}: {item.pipeline_ref} resolved to {resolved}, not {item.source_path}"
-        )
-
-
-def test_shortcut_refs_resolve_when_library_is_installed() -> None:
-    """When the scheme is on the entry-point path, URN refs must resolve to the YAML."""
-    unresolved: list[str] = []
-    skipped = 0
-    for ref in shortcut_pipeline_refs():
-        try:
-            path = resolve_path_ref(ref, _repo_root())
-        except LookupError:
-            skipped += 1
-            continue
-        if not path.is_file():
-            unresolved.append(f"{ref} → {path}")
-    if skipped == len(shortcut_pipeline_refs()):
-        item = next(iter(CLI_PIPELINE_SHORTCUTS))
-        assert _source_file(item).is_file()
-        return
-    assert not unresolved, "installed library scheme did not resolve:\n" + "\n".join(unresolved)
 
 
 def test_library_root_matches_source_path() -> None:

@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from mas.library.standard.lib.identity.principal import bind, current_principal
 from mas.library.standard.lib.stack import StackHandle
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 from wiring_builders import key_ref
 
 SECRET = "e4aaecb9ae0b23b82086bb8a8633e01fba16ae8d9c1379a613c00838"

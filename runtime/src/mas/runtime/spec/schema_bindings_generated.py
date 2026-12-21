@@ -34,3 +34,68 @@ INFRA_MIDDLEWARE_PATH_PARAM_KEYS = frozenset(
     }
 )
 
+SANDBOX_ROW_KEYS = frozenset(
+    {
+    'params',
+    'plugin',
+    'policy',
+    'root',
+    }
+)
+
+SANDBOX_POLICY_KEYS = frozenset(
+    {
+    'ref',
+    'type',
+    }
+)
+
+TRANSPORT_CAPTURE_KEYS = frozenset(
+    {
+    'enabled',
+    'hooks',
+    'internals',
+    'propagate_metadata',
+    'sdk_spans',
+    }
+)
+
+TRANSPORT_PROJECTION_KEYS = frozenset(
+    {
+    'aliases',
+    'projection',
+    }
+)
+
+RECEIVE_API_MERGE = frozenset(
+    {
+    'concat',
+    'latest',
+    'per_message',
+    }
+)
+
+RECEIVE_API_OVERFLOW = frozenset(
+    {
+    'drop_newest',
+    'drop_oldest',
+    'reject',
+    }
+)
+
+RECEIVE_API_WHEN_BUSY = frozenset(
+    {
+    'busy',
+    'drop',
+    'inject',
+    'queue',
+    }
+)
+
+RECEIVE_API_WHEN_WAITING = frozenset(
+    {
+    'decline',
+    'queue',
+    }
+)
+

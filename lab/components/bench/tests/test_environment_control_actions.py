@@ -86,8 +86,8 @@ def test_kill_switch_persist_auto_stop_pauses_the_session(tmp_path) -> None:
     from mas.ctl.adapters.checkpoint import JsonCheckpointStore
     from mas.ctl.session.controller import SessionController
     from mas.ctl.session.manager import SessionManager
-    from mas.runtime.boundary.control.contract import ControlCapability, SessionPaused
-    from mas.runtime.driver.mocks import AutoCtxAssembler
+    from mas.library.standard.plugins.context.host import AutoCtxAssembler
+    from mas.runtime.contracts.control import ControlCapability, SessionPaused
     from mas.runtime.session import SessionStatus
 
     ctx = AutoCtxAssembler()

@@ -10,7 +10,7 @@ from mas.ctl.compose.runner import ComposeRequest, compose_run
 from mas.ctl.executor.mas_session import make_workflow_send, materialize_mas_compose
 from mas.ctl.executor.run_mas import _QuietDisplay
 from mas.ctl.session.engine_factory import EngineSelection
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
 
 AGENT = """apiVersion: mas/v1
 kind: Agent

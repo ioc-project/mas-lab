@@ -494,8 +494,8 @@ class SchemeConformance(SchemeInvariants):
         import asyncio
 
         from mas.library.standard.lib.identity.caller import Caller
-        from mas.runtime.boundary.apis import IDENTITY_CAPS, ApiNotDeclared
-        from mas.runtime.boundary.obs.event_stream import EventStream, reset_event_stream, set_event_stream
+        from mas.runtime.contracts.apis import IDENTITY_CAPS, ApiNotDeclared
+        from mas.runtime.contracts.events import EventStream, reset_event_stream, set_event_stream
 
         scheme = self.make_scheme()
         declared = set(type(scheme).capabilities)
@@ -1371,7 +1371,7 @@ class SchemeConformance(SchemeInvariants):
             try:
                 self._send(layer, self._envelope(n))
             except Exception as exc:  # noqa: BLE001
-                from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+                from mas.runtime.contracts.agent_comm import AgentCommError
 
                 assert isinstance(exc, AgentCommError), (
                     f"a send after revocation raised {type(exc).__name__}, not a refusal"

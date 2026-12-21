@@ -323,7 +323,7 @@ When referencing a library tool file in an overlay:
 
 `pkg://NAME/path` calls `importlib.resources.files(NAME)`. That call resolves the Python package name directly. A local directory with that name on `sys.path` (for example `trip-planner/skills/`) becomes a namespace package. Then `pkg://` resolves to the local directory instead of the installed library.
 
-`NAME:path` calls `mas.runtime.package_refs.resolve_library_scheme_root(NAME)`. That function resolves the library root through `mas.library_roots.resolve_named_library_root`. The lookup order is:
+`NAME:path` resolves the library root with `mas.library_roots.resolve_named_library_root(NAME)`. The lookup order is:
 
 1. Lab-local libraries
 2. Workspace config

@@ -1,0 +1,50 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# One task of the MCP tasks extension: working, waiting for input, and its three ends.
+#
+# A task starts `working` (or `input_required` with requests pending when its tool asks a person first). A due task that
+# was cancelled is dropped; otherwise its tool runs, and a task still working afterwards is completed with the default
+# result. Answers to the pending requests complete it when they cover all of them; a partial answer only shrinks the
+# requests. `cancel` ends an unfinished task and does nothing to a finished one. A runner that is cancelled marks the
+# task cancelled, whatever it was. The tool, the delay and the result are not in the table.
+schema: machine/v1
+name: mcp_task
+doc: "One MCP task: working, waiting for input, completed, failed or cancelled."
+external:
+  "the tool call": [needs_input, due, settled, stop_runner]
+  "the client": [cancel, answer_partial, answer_all]
+effects:
+  run_tool: {effect: mcp.run_tool, answers: [], on_return: settled}
+  cancel_runner: {effect: mcp.cancel_runner, answers: []}
+vars:
+  status: {domain: ["working", "input_required", "completed", "failed", "cancelled"], init: "working"}
+  pending: {domain: ["none", "some"], init: "none"}
+observe: ["status", "pending"]
+inputs:
+  needs_input: {doc: "the tool asks a person for input before it runs"}
+  due: {doc: "the delay of the task has passed"}
+  settled: {doc: "the tool callback returned"}
+  stop_runner: {doc: "the task of the runner was cancelled under it"}
+  cancel: {doc: "the client cancels the task"}
+  answer_partial: {doc: "the client answers some of the pending requests"}
+  answer_all: {doc: "the client answers every pending request"}
+rules:
+  - {input: "needs_input", guard: "status == 'working'", set: {status: "'input_required'", pending: "'some'"}, out: "'ask'"}
+  - {input: "needs_input", guard: "status != 'working'", out: "'refuse'", accepted: false}
+  - {input: "due", guard: "status == 'cancelled'", out: "'dropped'"}
+  - {input: "due", guard: "status != 'cancelled'", out: "'run'", do: [run_tool]}
+  - {input: "settled", guard: "status == 'working'", set: {status: "'completed'"}, out: "'default_result'"}
+  - {input: "settled", guard: "status != 'working'", out: "'keep'"}
+  - {input: "stop_runner", set: {status: "'cancelled'"}, out: "'cancelled'"}
+  - {input: "cancel", guard: "status == 'completed' or status == 'failed' or status == 'cancelled'", out: "'ack'"}
+  - {input: "cancel", guard: "status == 'working' or status == 'input_required'", set: {status: "'cancelled'"}, out: "'cancel_runner'", do: [cancel_runner]}
+  - {input: "answer_partial", guard: "status == 'input_required' and pending == 'some'", out: "'partial'"}
+  - {input: "answer_partial", guard: "status != 'input_required' or pending == 'none'", out: "'ignored'"}
+  - {input: "answer_all", guard: "status == 'input_required' and pending == 'some'", set: {status: "'completed'", pending: "'none'"}, out: "'accept_input'"}
+  - {input: "answer_all", guard: "status != 'input_required' or pending == 'none'", out: "'ignored'"}
+properties:
+  a_finished_task_is_not_cancelled_again: {kind: transition, expr: "next_status == status", when: "input == 'cancel' and (status == 'completed' or status == 'failed' or status == 'cancelled')", doc: "cancelling a finished task changes nothing"}
+  a_cancelled_task_stays_cancelled: {kind: transition, expr: "next_status == 'cancelled'", when: "status == 'cancelled'", doc: "no tool result, answer or delay revives a cancelled task"}
+  a_task_is_completed_only_by_its_result_or_its_answers: {kind: transition, expr: "input == 'settled' or input == 'answer_all'", when: "status != 'completed' and next_status == 'completed'", doc: "completion has two causes: the default result of a working task, or the last answer to its requests"}
+  a_partial_answer_changes_nothing_but_the_requests: {kind: transition, expr: "next_status == status", when: "input == 'answer_partial'", doc: "a partial answer does not move the task"}
+  a_task_can_end: {kind: reaches, expr: "status == 'completed' or status == 'cancelled'"}

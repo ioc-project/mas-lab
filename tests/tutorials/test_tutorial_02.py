@@ -431,7 +431,7 @@ class TestSkillsPresence:
         content = skill_md.read_text(encoding="utf-8")
         assert len(content) > 10, f"SKILL.md for {skill} is too short"
         assert content.startswith("---"), f"SKILL.md for {skill} must begin with YAML frontmatter"
-        from mas.library.skills.lib.frontmatter import parse_skill_frontmatter
+        from agentskills.parsing import parse_skill_frontmatter
 
         meta, body = parse_skill_frontmatter(content)
         assert meta.get("name") == skill

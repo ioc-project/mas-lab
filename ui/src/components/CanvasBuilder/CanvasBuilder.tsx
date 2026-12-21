@@ -28,7 +28,6 @@ import {
   DesignPatternNode,
   ToolNode,
   PromptSkillNode,
-  ContextSkillNode,
   MemoryNode,
   TextInputNode,
 } from "./nodes";
@@ -85,7 +84,6 @@ function getDefaultDataForType(type: string): Record<string, unknown> {
         connectedDesignPattern: "",
         connectedTools: [],
         connectedPromptSkills: [],
-        connectedContextSkills: [],
         connectedMemory: "",
       };
     case "model":
@@ -95,8 +93,6 @@ function getDefaultDataForType(type: string): Record<string, unknown> {
     case "tool":
       return { tools: [] };
     case "promptSkills":
-      return { skills: [] };
-    case "contextSkills":
       return { skills: [] };
     case "memory":
       return { type: "", path: "" };
@@ -136,11 +132,6 @@ function getDisplayValueForSourceNode(node: Node): {
         handleId: "prompt_skills",
         value: (data.skills as string[]) || [],
       };
-    case "contextSkills":
-      return {
-        handleId: "context_skills",
-        value: (data.skills as string[]) || [],
-      };
     case "memory": {
       const memType = (data.type as string) || "";
       const path = (data.path as string) || "";
@@ -170,7 +161,6 @@ function deriveAgentConnectedData(
     connectedDesignPattern: "",
     connectedTools: [] as string[],
     connectedPromptSkills: [] as string[],
-    connectedContextSkills: [] as string[],
     connectedMemory: "",
     connectedTextInput: "",
   };
@@ -205,9 +195,6 @@ function deriveAgentConnectedData(
         break;
       case "prompt_skills":
         connected.connectedPromptSkills = value;
-        break;
-      case "context_skills":
-        connected.connectedContextSkills = value;
         break;
       case "memory":
         connected.connectedMemory = value;
@@ -344,19 +331,6 @@ function buildAgentManifest(
             spec.skills = skills;
           }
           canvasNodeIds.promptSkills = sourceNode.id;
-        }
-        break;
-      }
-      case "contextSkills": {
-        const skills = data.skills as string[];
-        if (skills && skills.length > 0) {
-          if (data.disabled) {
-            spec["x-context-skills-enabled"] = false;
-            spec["x-disabled-context-skills"] = skills;
-          } else {
-            spec.context_manager = { skills: [...skills] };
-          }
-          canvasNodeIds.contextSkills = sourceNode.id;
         }
         break;
       }
@@ -614,7 +588,6 @@ function overlayNodeIdsToCanvas(
     designPattern: "design_pattern",
     tool: "tools",
     prompt_skills: "promptSkills",
-    context_skills: "contextSkills",
     inputPrompt: "role",
   };
   const out: Record<string, string> = {};
@@ -694,7 +667,6 @@ function deserializeYamlsToGraph(yamlMap: YamlOutputMap): {
         connectedDesignPattern: "",
         connectedTools: [],
         connectedPromptSkills: [],
-        connectedContextSkills: [],
         connectedMemory: "",
         connectedTextInput: "",
       },
@@ -823,37 +795,6 @@ function deserializeYamlsToGraph(yamlMap: YamlOutputMap): {
         target: agentNodeId,
         sourceHandle: `promptSkills-out-${nodeId}`,
         targetHandle: HANDLE_IDS.promptSkills,
-      });
-      inputOffsetIndex++;
-    }
-
-    const contextSkillsArray =
-      spec.context_manager?.skills ??
-      (spec["x-context-skills-enabled"] === false
-        ? spec["x-disabled-context-skills"]
-        : null);
-    const contextSkillsDisabled = spec["x-context-skills-enabled"] === false;
-    if (contextSkillsArray?.length > 0) {
-      const nodeId = canvasNodeIds.contextSkills ?? generateNodeId();
-      const fallback = {
-        x: position.x + INPUT_NODE_X_OFFSET,
-        y: position.y + INPUT_NODE_Y_SPACING * inputOffsetIndex,
-      };
-      nodes.push({
-        id: nodeId,
-        type: "contextSkills",
-        position: canvasPositions[nodeId] ?? fallback,
-        data: {
-          skills: contextSkillsArray,
-          ...(contextSkillsDisabled && { disabled: true }),
-        },
-      });
-      edges.push({
-        id: `e_${nodeId}_${agentNodeId}`,
-        source: nodeId,
-        target: agentNodeId,
-        sourceHandle: `contextSkills-out-${nodeId}`,
-        targetHandle: HANDLE_IDS.contextSkills,
       });
       inputOffsetIndex++;
     }
@@ -988,7 +929,6 @@ function CanvasFlow({
       designPattern: DesignPatternNode,
       tool: ToolNode,
       promptSkills: PromptSkillNode,
-      contextSkills: ContextSkillNode,
       memory: MemoryNode,
       textInput: TextInputNode,
     }),

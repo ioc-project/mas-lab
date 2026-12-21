@@ -7,8 +7,8 @@ from __future__ import annotations
 import pytest
 from kit_rows import one_row
 from mas.library.standard.plugins.turn_end.default import DefaultCall
-from mas.runtime.boundary.send_api import AddressView
-from mas.runtime.boundary.turn_end import EndCall, Stop, TurnEndError
+from mas.runtime.contracts.send_api import AddressView
+from mas.runtime.contracts.turn_end import EndCall, Stop, TurnEndError
 from mas.runtime.registry import get_registry
 from mas.testkit.contracts.turn_end import INVARIANTS, TurnEndConformance, TurnEndSubject, run_invariants
 

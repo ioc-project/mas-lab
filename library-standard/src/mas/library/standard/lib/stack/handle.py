@@ -45,7 +45,7 @@ from mas.library.standard.lib.stack.agent_comm import turn_handler
 from mas.library.standard.lib.stack.errors import StackError
 from mas.library.standard.lib.stack.layer import ChainMember, Layer
 from mas.runtime.aio import acall
-from mas.runtime.boundary.agentcomm.protocol import AgentCommContract, AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommContract, AgentCommError
 
 if TYPE_CHECKING:
     from mas.library.standard.plugins.agentcomm.stack import StackAgentComm
@@ -126,12 +126,8 @@ def advise(layers: Sequence[Mapping[str, Any]], classes: Sequence[type]) -> list
 
 def is_transport(cls: type) -> bool:
     """True when ``cls`` can sit at the bottom: it sends without a layer below."""
-    from mas.library.standard.plugins.agentcomm.layer import BoundLayer
-
     if issubclass(cls, Layer):
         return not cls.needs_lower
-    if issubclass(cls, BoundLayer):
-        return False
     return issubclass(cls, AgentCommContract)
 
 

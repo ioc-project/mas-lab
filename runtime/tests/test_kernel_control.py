@@ -102,7 +102,7 @@ def test_ingress_rows() -> None:
     assert d("checked", "no").out == ("ingress_denied",) and d("checked", "yes").do == ("judge",)
     # facts: action, op, retries, kind
     assert d("judged", "allow", "llm", "left", "other").do == ("commit",)
-    assert d("judged", "retry", "tool", "spent", "other").out == ("retry_exhausted",)
+    assert d("judged", "retry", "tool", "spent", "other").out == ("ingress_retry_exhausted",)
     assert d("judged", "retry", "tool", "left", "other").do[-1] == "bind_tool"
     assert d("judged", "retry", "memory", "left", "other").do[-1] == "reschedule_llm"  # not a tool: asks the model
     assert d("judged", "terminate", "tool", "left", "tool_result").do == ("stop_session",)
@@ -131,6 +131,7 @@ def test_ingress_rows() -> None:
 
 def test_every_step_and_word_of_the_tables_is_carried_out_and_every_one_carried_out_is_named() -> None:
     from mas.runtime.kernel import egress_gate, hitl_step, ingress_step, orchestrator, parallel_tools  # noqa: F401
+    from mas.runtime.spec.yaml_errors import safe_yaml_load
 
     control.events()
     named: set[tuple[type, str]] = set()
@@ -146,11 +147,17 @@ def test_every_step_and_word_of_the_tables_is_carried_out_and_every_one_carried_
         for klass in carriers
         for name in (*(f"do_{n}" for n in klass.steps), *(f"say_{w}" for w in klass.words))
     }
-    # every name a row uses is a method of its carrier, and every method of a carrier is used by some row of the
-    # carriers that share it (a step two carriers share is named by one of them)
+    # every name a row uses is a method of its carrier or a step or word the table writes itself, and every one of
+    # them is used by some row of the carriers that share it (a step two carriers share is named by one of them)
     for klass, name in named:
-        assert hasattr(klass, name), (klass.__name__, name)
+        assert (klass, name) in carried, (klass.__name__, name)
     used = {name for _klass, name in named}
+    used |= {  # a step of the table may run a step of its carrier by name (``run``)
+        f"do_{action['run']}"
+        for actions in safe_yaml_load(control.TABLE_FILE.read_text(encoding="utf-8"))["steps"].values()
+        for action in actions
+        if "run" in action
+    }
     assert {name for _klass, name in carried} <= used, sorted({n for _k, n in carried} - used)
 
 

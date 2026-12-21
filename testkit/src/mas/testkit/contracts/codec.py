@@ -35,8 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import pytest
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -886,13 +885,15 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> CodecSubject:
     return CodecSubject(unknown, plugin_name, plugin=cls)
 
 
-def run_invariants(subject: CodecSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("codec", declared(subject)))
+KIT = Kit(INVARIANTS, "codec", declared)
+run_invariants = KIT.run
 
 
-class CodecConformance:
+class CodecConformance(Conformance):
     """Pytest mixin: subclass it, set ``make`` (a function building a codec over an empty store), and every invariant of
     the contract of the codec class it builds runs."""
+
+    kit = KIT
 
     make: Callable[[], Any] | None = None
     plugin_name: str = "codec"
@@ -904,15 +905,3 @@ class CodecConformance:
         cls = type(self).__dict__
         assert cls.get("make") is not None, "set make"
         return CodecSubject(cls["make"], self.plugin_name, cls.get("damage"), cls.get("remote"), cls.get("query_opts"))
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        subject = self._subject()
-        why = Applies("codec", declared(subject)).outside(inv_id)
-        if why:
-            pytest.skip(why)
-        try:
-            fn(subject)
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

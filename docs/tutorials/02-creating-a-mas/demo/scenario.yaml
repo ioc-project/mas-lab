@@ -101,7 +101,7 @@ sections:
         title: "Run MAS — dynamic topology"
         command: >-
           mas-ctl run-mas mas.yaml
-          --events --events-file logs/events.jsonl
+          --run-dir logs
           -q "Plan a 3-day trip from Celestia to Verdantia, budget $500"
         cache_key: "run-dynamic"
         allowed_modes: [online]
@@ -134,7 +134,7 @@ sections:
         title: "Run MAS — single-agent overlay"
         command: >-
           mas-ctl run-mas mas.yaml
-          --events --events-file logs/events.jsonl
+          --run-dir logs
           -o overlays/single-agent.yaml
           -q "Plan a 3-day trip from Celestia to Verdantia, budget $500"
         cache_key: "run-single-agent"
@@ -145,7 +145,7 @@ sections:
         title: "Run MAS — linear pipeline overlay"
         command: >-
           mas-ctl run-mas mas.yaml
-          --events --events-file logs/events.jsonl
+          --run-dir logs
           -o overlays/linear.yaml
           -q "Plan a 3-day trip from Celestia to Verdantia, budget $500"
         cache_key: "run-linear"

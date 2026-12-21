@@ -35,9 +35,13 @@ _env_fingerprint: dict[str, str] | None = None
 def _serve_http(*, host: str, port: int, settings=None) -> None:
     import uvicorn
     from mas.lab.controller.fastapi_app import create_app
+    from mas.lab.controller.ui_stream.auth import assert_ui_bind, ssl_files
 
+    assert_ui_bind(host)  # a non-loopback bind needs TLS and the ui-ingest secret before it listens
+    files = ssl_files()
+    tls = {"ssl_certfile": files[0], "ssl_keyfile": files[1]} if files else {}
     app = create_app(settings) if settings is not None else create_app()
-    uvicorn.run(app, host=host, port=port, log_level="info")
+    uvicorn.run(app, host=host, port=port, log_level="info", **tls)
 
 
 def _handle_request(payload: dict) -> dict:

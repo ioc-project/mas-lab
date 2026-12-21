@@ -169,13 +169,6 @@ def drift_message(drift: list[str]) -> str:
     )
 
 
-def controller_session(*, port: int = DEFAULT_HTTP_PORT) -> ControllerClient:
-    """Context manager: ensure daemon + acquire session; release on exit."""
-    client = ControllerClient()
-    client.ensure_running(port=port, auto_start=True)
-    return client
-
-
 def start_daemon(*, port: int = DEFAULT_HTTP_PORT, detach: bool = True, foreground: bool = False) -> None:
     ensure_mas_dirs()
     cmd = [

@@ -16,8 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, TextIO
 
-from mas.runtime.boundary.gov.filter import GovTransitionFilter
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.runtime.contracts.governance import EgressIntentView, GovTransitionFilter
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.session import SessionStatus
@@ -499,7 +498,7 @@ class DebugScriptPlugin(Stateful):
     def _working_memory(self, session_id: str) -> list[dict[str, Any]]:
         registry = getattr(self._session, "working_memory", None)
         if registry is None:
-            from mas.runtime.boundary.context.working_memory_registry import (
+            from mas.library.standard.lib.context.working_memory_registry import (
                 get_working_memory_registry,
             )
 

@@ -20,6 +20,7 @@ from types import SimpleNamespace
 import pytest
 from mas.library.standard.lib.observability.native.boundary_handlers import THINKING_CALL_SUFFIX
 from mas.library.standard.lib.observability.native.transform import NativeObservabilityTransform, TransformContext
+from mas.runtime.contracts.session_handles import SessionHandles
 
 MESSAGES = [{"role": "user", "content": "Go."}]
 
@@ -210,9 +211,9 @@ class _Recorder:
 
 
 async def test_streamed_reasoning_reaches_observability_when_it_happens(monkeypatch) -> None:
+    from mas.library.standard.lib.llm import reasoning as llm_reasoning
+    from mas.library.standard.plugins.engine.live import LiveLlmEngine
     from mas.library.standard.plugins.llm.openai import OpenAILLMProvider
-    from mas.runtime.engine import llm_reasoning
-    from mas.runtime.engine.llm_live import LiveLlmEngine
     from mas.runtime.schema.egress import InvokeEngineIo
 
     clock = _Clock()
@@ -229,7 +230,7 @@ async def test_streamed_reasoning_reaches_observability_when_it_happens(monkeypa
     monkeypatch.setattr(provider, "_get_async_client", lambda: _FakeClient(lines, clock))
     recorder = _Recorder()
     chunks: list[str] = []
-    ctx = SimpleNamespace(observability=recorder, on_stream_chunk=chunks.append)
+    ctx = SimpleNamespace(handles=SessionHandles(on_stream_chunk=chunks.append), observability=recorder)
     engine = LiveLlmEngine(ctx=ctx, stream=True, use_cache=False, llm_provider=provider, use_tool_loop=False)
     monkeypatch.setenv("FAKE_KEY", "k")
 
@@ -249,8 +250,8 @@ async def test_streamed_reasoning_reaches_observability_when_it_happens(monkeypa
 
 
 def test_a_whole_response_with_reasoning_is_a_zero_length_interval(monkeypatch) -> None:
+    from mas.library.standard.lib.llm.reasoning import ReasoningSettings, ReasoningStream
     from mas.library.standard.plugins.llm.openai import OpenAILLMProvider
-    from mas.runtime.engine.llm_reasoning import ReasoningSettings, ReasoningStream
 
     events: list[tuple[str, str, float]] = []
     stream = ReasoningStream(lambda b, t, at: events.append((b, t, at)), clock=lambda: 50.0)
@@ -261,8 +262,8 @@ def test_a_whole_response_with_reasoning_is_a_zero_length_interval(monkeypatch) 
 
 
 def test_a_reasoning_token_count_alone_is_no_interval() -> None:
+    from mas.library.standard.lib.llm.reasoning import ReasoningSettings, ReasoningStream
     from mas.library.standard.plugins.llm.openai import OpenAILLMProvider
-    from mas.runtime.engine.llm_reasoning import ReasoningSettings, ReasoningStream
 
     events: list[str] = []
     stream = ReasoningStream(lambda b, t, at: events.append(b))

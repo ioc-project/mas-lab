@@ -79,7 +79,7 @@ properties:
         description: >
           Free-form key/value params threaded onto the merged spec dict for
           infra middleware and session-scoped side-channels to read (e.g.
-          ctl/session/params_sidecar.py, engine/infra_pipeline.py). Not
+          ctl/session/params_sidecar.py, layers/pipeline.py). Not
           consumed directly by the kernel — a passthrough bag.
         x-merge:
           strategy: mapping_merge_or_ops
@@ -279,7 +279,26 @@ properties:
                 required: [type]
                 properties:
                   type: { type: string, minLength: 1 }
-                  params: { type: object, additionalProperties: true }
+                  params:
+                    type: object
+                    additionalProperties: true
+                    description: >
+                      The options of the plugin. The four every receive API shares are checked here; a plugin may
+                      accept fewer values of ``when_busy`` (``tool`` takes ``queue`` only), and its other options are
+                      checked when the session starts.
+                    properties:
+                      when_busy:
+                        description: What a message that arrives while a turn runs does.
+                        enum: [queue, busy, inject, drop]
+                      when_waiting:
+                        description: What a message that arrives while the agent waits for a delegation does.
+                        enum: [decline, queue]
+                      overflow:
+                        description: What a full inbox does with the next message.
+                        enum: [reject, drop_oldest, drop_newest]
+                      merge:
+                        description: How the waiting messages become the turn's input.
+                        enum: [concat, per_message, latest]
 
       design_pattern:
         description: >

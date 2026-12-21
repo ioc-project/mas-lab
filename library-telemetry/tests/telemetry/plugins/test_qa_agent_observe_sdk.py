@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 """Live observe-sdk JSON plugin on the Tutorial 1 qa-agent trace.
 
-Mirrors ``mas-ctl chat … -o library-telemetry/overlays/observability-otel-json.yaml``:
+Mirrors ``mas-ctl chat … --control library-telemetry/overlays/observability-otel-json.yaml``:
 the otel plugin, ``converter_profile=observe_sdk``, spans on disk as JSONL.
 """
 

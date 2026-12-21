@@ -11,7 +11,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from mas.runtime.boundary.related_state import RelatedStateRef
+from mas.runtime.contracts.related_state import RelatedStateRef
 
 _FINGERPRINT = re.compile(r"[0-9a-f]{64}")
 

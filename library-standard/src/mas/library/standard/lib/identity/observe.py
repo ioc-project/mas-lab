@@ -53,7 +53,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from mas.library.standard.lib.identity.contract import GRANT_AXES, MAX_GRANT_SCOPES, Grant
-from mas.runtime.boundary.obs.records import publish_record
+from mas.runtime.driver.obs_sinks import publish_record
 
 KINDS = (
     "identity.present",
@@ -140,12 +140,13 @@ def grant_summary(grant: Grant | None) -> dict[str, Any]:
 
 def _call_in_flight() -> tuple[str, str]:
     """The operation and the kernel's correlation id of the tool call in flight in this context, else ``("", "")``."""
-    from mas.runtime.engine.tool_dispatch import IN_FLIGHT_TOOL
+    from mas.runtime.layers.call import tool_call
 
-    flight = IN_FLIGHT_TOOL.get()
+    flight = tool_call()
     if flight is None or not flight.name:
         return "", ""
-    return f"{TOOL_OPERATION}{flight.name}", str(flight.call) if flight.call else ""
+    cid = flight.meta.get("call")
+    return f"{TOOL_OPERATION}{flight.name}", str(cid) if cid else ""
 
 
 _OPERATION_FIELD = re.compile(r"[^A-Za-z0-9_.:/@#<>= -]")

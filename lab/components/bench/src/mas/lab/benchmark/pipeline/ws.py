@@ -9,6 +9,9 @@ import hmac
 import json
 import logging
 import ssl
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from mas.lab.benchmark.pipeline.channel import StreamFrame, TelemetryChannel
@@ -113,6 +116,35 @@ async def serve_channel(
     scheme = "wss" if ssl_context is not None else "ws"
     endpoint = f"{scheme}://{addr[0]}:{addr[1]}"
     return server, endpoint
+
+
+@asynccontextmanager
+async def serving(
+    channel: TelemetryChannel,
+    *,
+    host: str = "127.0.0.1",
+    port: int = 0,
+    token: str = "",
+    cert: Path | None = None,
+    key: Path | None = None,
+) -> AsyncIterator[str]:
+    """Serve ``channel`` for the length of the block and yield its endpoint. Off loopback a token and a certificate
+    with its key are both required: the stream carries a run's records."""
+    if not is_loopback_host(host) and not (token and cert and key):
+        raise RuntimeError(f"a stream served on {host} needs a token, a certificate and its key")
+    context = None
+    if cert and key:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(str(cert), str(key))
+    channel.bind_loop(asyncio.get_running_loop())
+    server, endpoint = await serve_channel(
+        channel, host=host, port=port, token=token, require_tls=True, ssl_context=context
+    )
+    try:
+        yield endpoint
+    finally:
+        server.close()
+        await server.wait_closed()
 
 
 async def consume_stream(

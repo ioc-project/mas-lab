@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from mas.lab.benchmark.pipeline.ui_bridge import forward_native_to_channel
 from mas.library.standard.lib.identity import observe
-from mas.runtime.boundary.obs.event_stream import EventStream, reset_event_stream, set_channel_emitter, set_event_stream
+from mas.runtime.contracts.events import EventStream, reset_event_stream, set_channel_emitter, set_event_stream
 
 
 def test_identity_event_is_on_the_channel_once() -> None:

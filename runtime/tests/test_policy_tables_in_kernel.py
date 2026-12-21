@@ -73,12 +73,20 @@ def test_no_policy_tables_means_the_chain_is_exactly_what_it_was() -> None:
     assert kernel("refund_needs_manager").config.egress_governance_plugin is not None
 
 
-def test_a_policy_chain_still_runs_the_profile_of_the_config() -> None:
+def test_a_policy_chain_still_runs_the_governance_plugin_of_the_config() -> None:
     from mas.runtime.kernel.config import KernelConfig
+    from mas.runtime.kernel.coupling import GovDecision
+
+    class HoldTools:
+        plugin_id = "hold-tools"
+
+        def evaluate_egress(self, intent, *, config):  # noqa: ARG002
+            held = intent.op == "TOOL_CALL"
+            return (GovDecision.HITL if held else GovDecision.ALLOW), self.plugin_id, "every tool call is held"
 
     k = RuntimeKernel(
-        config=KernelConfig(hitl_on_tool=True),
+        config=KernelConfig(egress_governance_plugin=HoldTools()),
         policies=policy.PolicySet([spec.load_file(EXAMPLES / "b_after_a.machine.yaml")]),
     )
-    egress = model_asks(k, "a")  # the policy allows tool a; the config's own rule still holds every tool call
+    egress = model_asks(k, "a")  # the policy allows tool a; the config's own plugin still holds every tool call
     assert kinds(egress) == ["EmitHitlRequest"]

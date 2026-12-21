@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 from mas.library.standard.plugins.tools.local import load_local_tool_provider
-from mas.runtime.registry.provider_protocol import ManifestToolLoadError
+from mas.runtime.contracts.tool_provider import ManifestToolLoadError
 
 
 def test_with_a_server_a_name_no_catalog_knows_and_a_pattern_are_deferred(tmp_path):

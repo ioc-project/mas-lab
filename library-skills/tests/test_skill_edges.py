@@ -9,13 +9,14 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from mas.library.skills.lib.registry import SkillRecord, SkillRegistry
+from agentskills.registry import SkillRecord, SkillRegistry
 from mas.library.skills.plugins.gov_skill_allowed_tools import SkillAllowedToolsPlugin
 from mas.library.skills.plugins.plugin_skills_langchain import LangChainSkillPlugin
 from mas.library.skills.plugins.sk_catalog import attach_skill_catalog_plugin
 from mas.library.skills.plugins.sk_shell import RunSkillScriptPlugin
 from mas.library.skills.plugins.sk_tools import SkillToolsPlugin
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.runtime.contracts.governance import EgressIntentView
+from mas.runtime.contracts.session_handles import SessionHandles
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 
@@ -72,12 +73,12 @@ def test_auto_load_activates_every_skill_with_its_allowed_tools(tmp_path: Path) 
         "---\nname: linter\ndescription: Lints.\nallowed-tools: python bash\n---\n# Lint\nRun it.\n",
         encoding="utf-8",
     )
-    ctx = SimpleNamespace()
+    ctx = SimpleNamespace(handles=SessionHandles())
     plugin = attach_skill_catalog_plugin(
         ctx, {"spec": {"skills": ["linter"]}}, tmp_path, auto_load=True, pin_activated=True
     )
     assert plugin is not None
-    view = ctx.skill_session_state
+    view = ctx.handles.skill_session_state
     assert "linter" in view.activated_names()
     declared = tuple(plugin.registry.all()[0].allowed_tools or ())
     assert view.activated["linter"].allowed_tools == declared
@@ -88,7 +89,7 @@ def test_a_script_path_the_system_cannot_stat_is_reported_not_found(
 ) -> None:
     # kills: an OSError from the file check escaping the tool as a crash
     reg = _record(tmp_path)
-    ctx = SimpleNamespace(skill_registry=reg, session_id="s1")
+    ctx = SimpleNamespace(handles=SessionHandles(skill_registry=reg, session_id="s1"))
     real = Path.is_file
 
     def flaky(self: Path) -> bool:
@@ -108,7 +109,7 @@ def test_a_file_path_the_system_cannot_stat_is_reported_not_found(
 ) -> None:
     # kills: an OSError from the file check escaping the read tool as a crash
     reg = _record(tmp_path)
-    ctx = SimpleNamespace(skill_registry=reg)
+    ctx = SimpleNamespace(handles=SessionHandles(skill_registry=reg))
     real = Path.is_file
 
     def flaky(self: Path) -> bool:

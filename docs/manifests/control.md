@@ -74,8 +74,7 @@ Control's config for the same id wins). Governance plugins that attach to the
 same transition run in `priority` order (higher first, default 0; same-priority
 order is the plugin id). `priority` is an integer; anything else is refused when the
 Control loads and by `mas-ctl validate`. Call, token, cost and session-time ceilings are the `budget` governance plugin
-(`max_llm_calls`, `max_tool_calls`, `max_tokens`, `max_cost_usd`, `max_session_s`), not a Control key. `--without-gov` turns governance plugins off;
-`--no-events` and `--events-format` replace event plugins.
+(`max_llm_calls`, `max_tool_calls`, `max_tokens`, `max_cost_usd`, `max_session_s`), not a Control key. `--without-gov` turns governance plugins off.
 
 `spec.plugins`, `spec.control`, and `spec.impair` on a Control are leftover and refused.
 Delay, drop, fail, corrupt and replay are not Control plugins: they belong on the infra
@@ -83,15 +82,12 @@ pipelines with retry, the circuit breaker, cache, scheduler and fault injection.
 
 A run records events once, from the entry agent's plugins: `$all`, `$entry`,
 `.mas.agent[*]`, or a list naming it (a group of the other agents never
-selects it). `--no-events` and `--events-format` replace the plugin set. Else
-the Control observability set is the plugin set. Flavour
+selects it). The Control observability set is the plugin set. Flavour
 `bind.events` (or `--events-sink ROW`) then adds the plugin each named infra
 row's `protocol` gives; native still records unless a Control named the
 observability list (including `[]`) or leftover agent observability named
-plugins. One warning names a Control or CLI flag that replaced
-another source. `--events` only forces recording. `--events-file` and
-`--events-stdout` name native's JSONL file and stream, so they add `native`
-when it is not in the set; none of the three replaces a plugin. The whole
+plugins. One warning names a Control that replaced
+another source. The whole
 Control is in the run hash, including a `native` `categories` filter (a list
 or `{include, exclude}`).
 
@@ -148,10 +144,8 @@ mas-lab benchmark run experiment.yaml --control controls/governance-hitl.yaml
 ```
 
 `--events-sink ROW` adds an infra Application row to `bind.events`. `--control` and
-`--events-sink` work on `chat`, `tui`, `serve` and `run-mas`; `--no-events` and
-`--events-format` replace the plugin set on those four; `--control` also works on
-`compile`, `infra resolved`, and `mas-lab benchmark`. Passing a Control with `-o`, or
-listing Controls under an Overlay's `spec.control`, still works and warns once: use `--control`.
+`--events-sink` work on `chat`, `tui`, `serve` and `run-mas`; `--control` also works on
+`compile`, `infra resolved`, and `mas-lab benchmark`. A Control file passed with `-o` is refused: use `--control`.
 A scenario's `overlays.control` attaches Control files the same way `--control` does.
 A stacked lab Control overlay copies the lists onto agent spec from that file
 (and warns once when an empty list replaces leftover YAML);

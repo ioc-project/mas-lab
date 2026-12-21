@@ -24,9 +24,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-import pytest
 from mas.lab.benchmark.execution.roles import PlannedRun, ScheduleContext
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -273,12 +272,14 @@ def declared(subject: SchedulerSubject) -> set[str]:
     return set() if shaped is True else {"parallelism_advice"}
 
 
-def run_invariants(subject: SchedulerSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("scheduler", declared(subject)))
+KIT = Kit(INVARIANTS, "scheduler", declared)
+run_invariants = KIT.run
 
 
-class SchedulerConformance:
+class SchedulerConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -286,14 +287,3 @@ class SchedulerConformance:
     def _subject(self) -> SchedulerSubject:
         assert self.plugin_class is not None, "set plugin_class"
         return SchedulerSubject(self.plugin_class, self.plugin_name or self.plugin_class.__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        subject = self._subject()
-        if why := Applies("scheduler", declared(subject)).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(subject)
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

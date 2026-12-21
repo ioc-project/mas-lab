@@ -187,7 +187,6 @@ async def test_executor_pumps_record_fold_when_run_is_set(tmp_path: Path) -> Non
     from mas.lab.benchmark.pipeline import Pipeline, PipelineConfig, PipelineStep
     from mas.lab.benchmark.pipeline.channel import InprocChannel, set_channel
     from mas.lab.benchmark.pipeline.executor import PipelineExecutor
-    from mas.lab.benchmark.pipeline.fanout import uses_record_fold
 
     channel = InprocChannel()
     set_channel(channel)
@@ -228,7 +227,6 @@ async def test_executor_pumps_record_fold_when_run_is_set(tmp_path: Path) -> Non
 
     prod = _Prod(name="a", config={})
     left, right = _FoldStep(name="b", config={}, depends_on=["a"]), _FoldStep(name="c", config={}, depends_on=["a"])
-    assert uses_record_fold(left)
     pipeline = Pipeline(
         config=PipelineConfig(name="fold"),
         steps=[prod, left, right],

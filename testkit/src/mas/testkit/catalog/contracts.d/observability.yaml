@@ -3,11 +3,11 @@ spec:
     observability:
       category: observability
       resource: a sink that records what the run does, beside the kernel log
-      contract: mas.runtime.boundary.obs.observability_plugin:ObservabilityPlugin
+      contract: mas.runtime.contracts.observability:ObservabilityPlugin
       machine: function
       slots: [{path: observability, shape: many}]
       checks: observability
-      kit: {module: observability, subject: ObservabilitySubject, kernel: [boundary/obs]}
+      kit: {module: observability, subject: ObservabilitySubject, kernel: [contracts/observability.py, driver/obs_sinks.py, driver/obs_tap.py]}
       properties:
         - {id: never_raises, class: safety, tier: sanity, severity: medium, composes: true, invariants: [OB-01], statement: A sink takes any transition and any record without raising into the run.}
         - {id: changes_nothing, class: isolation, tier: contract, severity: medium, composes: true, invariants: [OB-02, OB-12], statement: "A sink does not change what it is given, so every other sink and the live stream see the same event and record, and the kernel log is untouched."}

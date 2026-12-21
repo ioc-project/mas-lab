@@ -21,6 +21,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Iterator, Mapping
 
+from mas.runtime.driver.executors import clock
+from mas.runtime.reliability.tables import Run
+
 try:
     import fcntl
 except ImportError:  # pragma: no cover - non-Unix
@@ -195,17 +198,12 @@ def install_policy(policy: SchedulerPolicy | dict[str, Any] | None) -> Scheduler
 
 def policy_from_pipeline(pipeline: list[dict[str, Any]] | None) -> SchedulerPolicy | None:
     """The policy a pipeline's scheduler middleware names, or ``None``. Installs nothing."""
-    from mas.runtime.engine.infra_pipeline import is_scheduler_middleware
+    from mas.runtime.layers.pipeline import is_scheduler_middleware
 
     for step in pipeline or []:
         if isinstance(step, dict) and is_scheduler_middleware(step):
             return SchedulerPolicy.from_params(dict(step.get("params") or {}))
     return None
-
-
-def install_policy_from_pipeline(pipeline: list[dict[str, Any]] | None) -> SchedulerPolicy | None:
-    policy = policy_from_pipeline(pipeline)
-    return install_policy(policy) if policy is not None else current_policy()
 
 
 def current_policy() -> SchedulerPolicy | None:
@@ -334,6 +332,73 @@ def _release(policy: SchedulerPolicy, key: str) -> None:
         buckets[key] = bucket
 
 
+def _asked(wait: float | None, deadline: float | None) -> tuple[str, float]:
+    """What the store said, as an input of the ``slot`` table and the seconds to sleep if it comes to that (the clock
+    says whether the deadline is past; the table says what that means)."""
+    if wait is None:
+        return "granted", 0.0
+    left = None if deadline is None else deadline - clock.monotonic()
+    if left is not None and left <= 0:
+        return "expired", 0.0
+    return "busy", wait if left is None else min(wait, max(0.0, left))  # never past the bound
+
+
+def _timed_out(pol: SchedulerPolicy, key: str) -> TimeoutError:
+    return TimeoutError(
+        f"llm_scheduler timed out waiting for slot key={key!r} "
+        f"(max_in_flight={pol.max_in_flight}, rpm={pol.requests_per_minute})"
+    )
+
+
+class _Nap:
+    """What E-CLOCK calls when the ``slot`` table says ``sleep``."""
+
+    def __init__(self, seconds: float, nap: Any) -> None:
+        self.seconds, self.nap = seconds, nap
+
+    def wait(self) -> Any:
+        return self.nap(self.seconds)
+
+
+def _begin(
+    model: str, provider: str, user: str, policy: SchedulerPolicy | None
+) -> tuple[SchedulerPolicy, str, float, float | None] | None:
+    """What both ``acquire`` forms start from, or ``None`` when no limit applies."""
+    pol = policy or current_policy()
+    if pol is None or not pol.enabled():
+        return None
+    key = pol.bucket_key(model=model, provider=provider, user=user)
+    began = clock.monotonic()
+    return pol, key, began, None if pol.timeout_s is None else began + pol.timeout_s
+
+
+def _attempt(pol: SchedulerPolicy, key: str, began: float, deadline: float | None) -> tuple[Any, float]:
+    """One try at a slot: the event the ``slot`` table is given and the seconds it may sleep."""
+    with _LOCK:
+        wait = _try_take(pol, key, clock.monotonic() - began)
+    return _asked(wait, deadline)
+
+
+def _outcome(out: str, pol: SchedulerPolicy, key: str) -> bool:
+    """True when the slot is held; raises on the timeout; False to try again."""
+    if out == "timeout":
+        raise _timed_out(pol, key)
+    return out == "hold"
+
+
+def _slot(begun: tuple[SchedulerPolicy, str, float, float | None] | None):
+    """The wait for a slot, with no sleeping in it: each try yields ``(run, event, seconds)`` (the ``slot`` table's
+    input and how long it may sleep) and takes the table's output back; it returns the bucket key."""
+    if begun is None:
+        return None
+    pol, key, began, deadline = begun
+    run = Run("slot")
+    while True:
+        event, seconds = _attempt(pol, key, began, deadline)
+        if _outcome((yield run, event, seconds), pol, key):
+            return key
+
+
 def acquire(
     *,
     model: str = "",
@@ -342,25 +407,13 @@ def acquire(
     policy: SchedulerPolicy | None = None,
 ) -> str | None:
     """Block until a live LLM slot is available. Returns the bucket key, or None if unlimited."""
-    pol = policy or current_policy()
-    if pol is None or not pol.enabled():
-        return None
-    key = pol.bucket_key(model=model, provider=provider, user=user)
-    began = time.monotonic()
-    deadline = None if pol.timeout_s is None else began + pol.timeout_s
-    while True:
-        with _LOCK:
-            wait = _try_take(pol, key, time.monotonic() - began)
-        if wait is None:
-            return key
-        if deadline is not None and time.monotonic() >= deadline:
-            raise TimeoutError(
-                f"llm_scheduler timed out waiting for slot key={key!r} "
-                f"(max_in_flight={pol.max_in_flight}, rpm={pol.requests_per_minute})"
-            )
-        time.sleep(
-            wait if deadline is None else min(wait, max(0.0, deadline - time.monotonic()))
-        )  # never past the bound
+    steps = _slot(_begin(model, provider, user, policy))
+    try:
+        run, event, seconds = next(steps)
+        while True:  # a sleep: E-CLOCK waits, the table takes the tick
+            run, event, seconds = steps.send(run.drive(event, _Nap(seconds, clock.sleep))[0])
+    except StopIteration as stop:
+        return stop.value
 
 
 async def acquire_async(
@@ -370,27 +423,13 @@ async def acquire_async(
     user: str = "",
     policy: SchedulerPolicy | None = None,
 ) -> str | None:
-    import asyncio
-
-    pol = policy or current_policy()
-    if pol is None or not pol.enabled():
-        return None
-    key = pol.bucket_key(model=model, provider=provider, user=user)
-    began = time.monotonic()
-    deadline = None if pol.timeout_s is None else began + pol.timeout_s
-    while True:
-        with _LOCK:
-            wait = _try_take(pol, key, time.monotonic() - began)
-        if wait is None:
-            return key
-        if deadline is not None and time.monotonic() >= deadline:
-            raise TimeoutError(
-                f"llm_scheduler timed out waiting for slot key={key!r} "
-                f"(max_in_flight={pol.max_in_flight}, rpm={pol.requests_per_minute})"
-            )
-        await asyncio.sleep(
-            wait if deadline is None else min(wait, max(0.0, deadline - time.monotonic()))
-        )  # never past the bound
+    steps = _slot(_begin(model, provider, user, policy))
+    try:
+        run, event, seconds = next(steps)
+        while True:
+            run, event, seconds = steps.send((await run.adrive(event, _Nap(seconds, clock.asleep)))[0])
+    except StopIteration as stop:
+        return stop.value
 
 
 def wait_totals(path: str | Path | None = None) -> tuple[int, float, int]:
@@ -444,7 +483,7 @@ def llm_slot(
 
 
 def infer_model(engine: Any) -> str:
-    from mas.runtime.engine.infra_pipeline import call_model
+    from mas.runtime.layers.pipeline import call_model
 
     model = call_model(engine)
     if model:
@@ -460,7 +499,7 @@ def infer_provider(engine: Any, fallback: str = "") -> str:
         return override
     from urllib.parse import urlparse
 
-    from mas.runtime.engine.infra_pipeline import call_api_base
+    from mas.runtime.layers.pipeline import call_api_base
 
     text = call_api_base(engine)
     if not text:

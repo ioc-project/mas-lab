@@ -22,7 +22,7 @@ def test_in_place_mutation_is_the_implementation_of_functional_delta() -> None:
     before = capture_kernel(kernel)
     live_q = kernel.q
     kernel.q.ctrl = LifecycleState.STOPPED
-    kernel.q.cot_pass = 4
+    kernel.q.assign("cot_pass", 4)
     assert live_q.ctrl is LifecycleState.STOPPED
     assert before.q.ctrl is LifecycleState.RUNNING
     assert before.q.cot_pass == 0
@@ -31,5 +31,5 @@ def test_in_place_mutation_is_the_implementation_of_functional_delta() -> None:
     restore_kernel(kernel, before)
     assert kernel.q.ctrl is LifecycleState.RUNNING
     assert kernel.q.cot_pass == 0
-    kernel.q.cot_pass = 9
+    kernel.q.assign("cot_pass", 9)
     assert before.q.cot_pass == 0

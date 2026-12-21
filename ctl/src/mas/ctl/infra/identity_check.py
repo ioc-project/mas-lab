@@ -52,7 +52,7 @@ def gate_configs(governance: Any, *, guard: bool = False) -> list[dict[str, Any]
 
 def _uses_changing_tools(spec: dict[str, Any]) -> bool:
     """Does the agent's spec grant the identity system plugin with ``identity_delegate`` or ``identity_revoke``?"""
-    from mas.runtime.system_plugins.load import grants
+    from mas.runtime.system_plugins.grants import grants
 
     try:
         granted = grants(spec)

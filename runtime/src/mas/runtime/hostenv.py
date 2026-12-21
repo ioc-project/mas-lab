@@ -18,13 +18,37 @@ from __future__ import annotations
 import threading
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from types import MappingProxyType
 
-from mas.runtime.envkeys import CREDENTIAL_FREE_URLS, DECLARED_KEYS
-from mas.runtime.secrets.env_names import KNOWN_ENV_NAMES
+from mas.runtime.envkeys import CREDENTIAL_FREE_URLS, DECLARED_KEYS, declared_process_keep
 from mas.runtime.secrets.errors import SecretRefError
 from mas.runtime.secrets.url import check_url_has_no_credentials
 
 SECRET_PREFIX = "MAS_SECRET_"
+# The credential variables the code base knows, and the secret each one becomes (``mas-ctl secrets migrate``).
+KNOWN_ENV_NAMES = MappingProxyType(
+    {
+        "OPENAI_API_KEY": "openai",
+        "ANTHROPIC_API_KEY": "anthropic",
+        "GEMINI_API_KEY": "gemini",
+        "AZURE_OPENAI_API_KEY": "azure",
+        "AWS_BEARER_TOKEN_BEDROCK": "bedrock",
+        "VERTEX_ACCESS_TOKEN": "vertex",
+        "GROQ_API_KEY": "groq",
+        "OPENROUTER_API_KEY": "openrouter",
+        "XAI_API_KEY": "xai",
+        "LITELLM_API_KEY": "litellm",
+        "CEREBRAS_API_KEY": "cerebras",
+        "MISTRAL_API_KEY": "mistral",
+        "VLLM_API_KEY": "vllm",
+        "HF_TOKEN": "hf",
+        "DATABRICKS_TOKEN": "databricks",
+        "OPENRESPONSES_API_KEY": "openresponses",
+        "NEO4J_PASSWORD": "neo4j",
+        "CLICKHOUSE_PASSWORD": "clickhouse",
+    }
+)
+
 PRIVATE_KEYS = frozenset(
     {"UV_INDEX", "UV_DEFAULT_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL"}
 )
@@ -32,7 +56,9 @@ PRIVATE_KEYS = frozenset(
 
 def declared(name: str) -> bool:
     """True for a key library code may read."""
-    return not name.startswith(SECRET_PREFIX) and (name in DECLARED_KEYS or name.startswith("MAS_"))
+    return not name.startswith(SECRET_PREFIX) and (
+        name in DECLARED_KEYS or name in declared_process_keep() or name.startswith("MAS_")
+    )
 
 
 def _is_private(name: str) -> bool:

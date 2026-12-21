@@ -217,7 +217,7 @@ def _apply_control_pipeline(overlay: Optional[dict], config: dict, overlay_path:
 def _apply_overlay_governance(overlay: Optional[dict], overlay_spec: dict, config: dict) -> bool:
     """Inject an overlay's governance plugin list onto each agent's own
     "governance" list, mirroring the spec.plugins merge elsewhere in this
-    module. Consumed by parse_gov_spec/build_kernel_config -> KernelConfig.policy_engine.
+    module. Consumed by parse_gov_spec/build_kernel_config (the `policy` plugin reads it).
 
     Distinguishes the governance key being absent (nothing to do — a prior
     overlay's contribution in the same stack, if any, is left alone) from it

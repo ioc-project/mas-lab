@@ -5,11 +5,11 @@ spec:
     sandbox_policy:
       category: sandbox_policy
       resource: a sandbox policy file of one format, read as what a sandbox here can enforce
-      contract: mas.runtime.boundary.sandbox:SandboxPolicyFormat
+      contract: mas.runtime.contracts.sandbox:SandboxPolicyFormat
       machine: function
       slots: []
       checks: sandbox_policy
-      kit: {module: sandbox_policy, subject: SandboxPolicySubject, kernel: [boundary/sandbox]}
+      kit: {module: sandbox_policy, subject: SandboxPolicySubject, kernel: [contracts/sandbox.py]}
       properties:
         - {id: reads_what_it_means, class: safety, tier: contract, severity: high, composes: true, invariants: [SB-01, SB-07], statement: "A good file is read into the options it means, and an empty one into the default of its format, which is never more freedom than the format gives."}
         - {id: pure, class: determinism, tier: contract, severity: medium, composes: true, invariants: [SB-02], statement: "The same file gives the same policy, and reading leaves the file and its folder as they were."}

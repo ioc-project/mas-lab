@@ -129,28 +129,6 @@ def structure_envelope(
     return record
 
 
-def scope_progress_envelope(
-    *,
-    scope: str,
-    done: int,
-    total: int,
-    key: RunKey | None = None,
-    partial: bool = True,
-) -> dict[str, Any]:
-    record: dict[str, Any] = {
-        "kind": "scope.progress",
-        "scope": scope,
-        "done": done,
-        "total": total,
-        "partial": partial,
-    }
-    if key is not None:
-        record["scenario"] = key.scenario
-        record["test"] = key.item
-        record["run"] = key.run
-    return record
-
-
 class IngestRefused(RuntimeError):
     """A demo-ui ingest request that would expose its token was not sent."""
 
@@ -209,14 +187,6 @@ def post_ingest(record: dict[str, Any], url: str | None = None, ref: dict[str, A
         return
 
 
-def metric_from_snapshot(metrics: dict[str, Any], *, key: RunKey, channel=None) -> dict[str, Any]:
-    """POST a metric tick to ingest. Never publish onto the native run stream (digest)."""
-    del channel
-    record = metric_envelope(metrics, key=key)
-    post_ingest(record)
-    return record
-
-
 class IngestSubscriber:
     """Subscribe to the channel and forward native / metric / control / artefact records."""
 
@@ -272,7 +242,7 @@ def forward_native_to_channel(event: dict[str, Any]) -> None:
     """EventStream subscriber: projected native records only, not Mealy hops."""
     if not isinstance(event, dict) or event.get("source") == "transition":
         return
-    from mas.runtime.boundary.obs.event_stream import emit_to_channel
+    from mas.runtime.contracts.events import emit_to_channel
 
     emit_to_channel(event)
 

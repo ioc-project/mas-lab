@@ -7,14 +7,12 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 
-from mas.ctl.adapters.obs.config import ObservabilityConfig
-from mas.ctl.session.observability import create_shared_observability
 from mas.library.standard.lib.observability.native.transform import NativeObservabilityTransform, TransformContext
-from mas.runtime.boundary.obs.binding import ObservabilityBinding
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
-from mas.runtime.boundary.obs.plugins import ObsPluginSet, build_observability_plugins
+from mas.library.standard.lib.observability.trace_io import read_trace_text
+from mas.runtime.driver.obs_sinks import ObsPluginSet, build_observability_plugins
+from mas.runtime.driver.obs_tap import ObservabilityOperator
 from mas.runtime.schema.observability import ObsEventKind
-from mas.runtime.trace_io import read_trace_text
+from mas.runtime.spec.obs import ObservabilityBinding
 
 
 @dataclass
@@ -56,33 +54,7 @@ def test_subscribe_to_is_idempotent(tmp_path) -> None:
     op = ObservabilityOperator()
     shared_set.subscribe_to(op, agent_id="a")
     shared_set.subscribe_to(op, agent_id="a")  # second call should not double-subscribe
-    assert len(op._subscribers) == len(shared_set.plugins)
-
-
-def test_create_shared_observability_begin_run_on_first_setup(tmp_path) -> None:
-    config = ObservabilityConfig(enabled=True, plugins=["native"], events_file="events.jsonl", agent_id="entry")
-    shared_set, setup = create_shared_observability(config, base_dir=tmp_path)
-    assert shared_set is not None and setup is not None
-
-    inst_a = _FakeInstance()
-    inst_b = _FakeInstance()
-    rec_a = setup(inst_a, "agent-a")
-    rec_b = setup(inst_b, "agent-b")
-
-    # begin_run should have fired exactly once
-    assert shared_set._run_started
-
-    # Recorders reference the shared set but don't own it
-    assert rec_a is not None and not rec_a.owns_plugin_set
-    assert rec_b is not None and not rec_b.owns_plugin_set
-
-    # Closing recorder does not close the shared set
-    rec_a.close()
-    assert not shared_set._closed
-
-    shared_set.close()
-    assert shared_set._closed
-    shared_set.close()  # idempotent — no crash
+    assert len(op.sinks) == len(shared_set.plugins)
 
 
 def test_sh_user_input_updates_turn_context() -> None:

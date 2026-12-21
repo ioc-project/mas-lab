@@ -137,7 +137,7 @@ spec or an overlay: see [hardening](hardening.md).
 | `mas_ctl.drain_timeout` | `config.yaml` | s | unset |
 | `timeout_seconds` | tool spec (advertised to the model, not enforced locally) | s | unset |
 | `timeout` | tool server row (MCP `read_timeout_seconds`) | s | unset; the MCP SDK's own transport budget applies (30 connect, 300 read) |
-| `proxy.timeout` | LLM infra row | s | unset; the http transport budget applies (30 connect, 300 read between bytes). One rule, `mas.runtime.transport.http_timeout`, shared by the LLM client, the `http` layer and the A2A client |
+| `proxy.timeout` | LLM infra row | s | unset; the http transport budget applies (30 connect, 300 read between bytes). One rule, `mas.runtime.http_timeout`, shared by the LLM client, the `http` layer and the A2A client |
 | `timeout` | `a2a` link / `a2a-harness` | s | unset; the same transport budget (it was 10 s) |
 | `timeout` | `stdio-harness` loop | s waiting for a harness reply | unset (it was 60 s) |
 | `timeout` | lab controller API and UI requests (chat, run, benchmark, pipeline jobs) | s | unset (they were 60 to 300 s, capped at 1800) |

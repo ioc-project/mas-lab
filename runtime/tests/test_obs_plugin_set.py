@@ -10,13 +10,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from mas.runtime.boundary.obs.binding import ObservabilityBinding
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
-from mas.runtime.boundary.obs.plugins import (
-    ObsPluginSet,
-    attach_observability_plugin_set,
-    build_observability_plugin_set,
-)
+from mas.runtime.contracts.sink_dispatcher import new_sink_dispatcher
+from mas.runtime.driver.obs_sinks import ObsPluginSet, attach_observability_plugin_set, build_observability_plugin_set
+from mas.runtime.driver.obs_tap import ObservabilityOperator
+from mas.runtime.spec.obs import ObservabilityBinding
 
 
 @dataclass
@@ -123,7 +120,7 @@ def test_from_parts_with_native_binding_enables_the_bus_and_binds_a_sink(tmp_pat
     try:
         assert emit.is_enabled()
         assert inst.obs_plugin_set is not None
-        assert inst.obs_plugin_set.plugins[0] in emit._fanout._sinks  # noqa: SLF001
+        assert inst.obs_plugin_set.plugins[0] in emit.bound_sinks()
     finally:
         if inst.obs_plugin_set is not None:
             inst.obs_plugin_set.close()
@@ -161,7 +158,7 @@ def test_rebuild_without_attach_does_not_add_a_second_sink(tmp_path) -> None:
         obs_agent_id="planner",
     )
     try:
-        assert len(emit._fanout._sinks) == 1  # noqa: SLF001
+        assert len(emit.bound_sinks()) == 1
         child = RuntimeInstance.from_parts(
             obs_binding=binding,
             obs_base_dir=tmp_path,
@@ -169,7 +166,7 @@ def test_rebuild_without_attach_does_not_add_a_second_sink(tmp_path) -> None:
             attach_obs_plugins=False,
         )
         assert child.obs_plugin_set is None
-        assert len(emit._fanout._sinks) == 1  # noqa: SLF001
+        assert len(emit.bound_sinks()) == 1
         assert emit.is_enabled()
     finally:
         if parent.obs_plugin_set is not None:
@@ -206,16 +203,14 @@ def test_the_end_event_says_how_the_run_ended() -> None:
     seen: list[dict] = []
 
     class _Op:
+        sinks = new_sink_dispatcher()
+
         def record_session(self, kind, **fields):
             seen.append({"kind": kind, **fields})
 
         def pop_call_frame(self, _id): ...
 
         def push_call_frame(self, _id): ...
-
-        def drain_plugin_queue(self): ...
-
-        def shutdown_plugin_worker(self): ...
 
         def unsubscribe(self, _p): ...
 
@@ -226,3 +221,41 @@ def test_the_end_event_says_how_the_run_ended() -> None:
         plugin_set.close(*args)
         end = [e for e in seen if e["kind"] == "mas_call_end"][0]
         assert (end["status"], end.get("error")) == want
+
+
+def test_what_a_sink_drops_is_counted_in_the_end_event_and_in_one_summary_record() -> None:
+    import threading
+
+    from mas.runtime.contracts.observability import ObservabilityPlugin
+
+    gate, entered = threading.Event(), threading.Event()
+    records: list[dict] = []
+
+    class Slow(ObservabilityPlugin):
+        def on_transition(self, event) -> None:
+            entered.set()
+            gate.wait(10)
+
+        def on_record(self, record) -> None:
+            records.append(record)
+
+    plugin_set = ObsPluginSet(plugins=[Slow()], dispatch={"capacity": 2})
+    op = ObservabilityOperator()
+    plugin_set.subscribe_to(op, agent_id="a")
+    op.record_engine_io(correlation_id=1, op="LLM_CALL")
+    assert entered.wait(5)
+    for i in range(2, 8):
+        op.record_engine_io(correlation_id=i, op="LLM_CALL")
+    dropped = sum(s.dropped for s in op.sinks.stats().values())
+    assert dropped > 0
+    gate.set()
+    plugin_set.close()
+    (summary,) = [r for r in records if r.get("kind") == "sink_losses"]
+    assert sum(v["dropped"] for v in summary["sinks"].values()) >= dropped
+    # nothing lost, nothing said: no record and no field
+    quiet = ObsPluginSet(plugins=[Slow()])
+    op2 = ObservabilityOperator()
+    records.clear()
+    quiet.subscribe_to(op2, agent_id="b")
+    quiet.close()
+    assert not [r for r in records if r.get("kind") == "sink_losses"]

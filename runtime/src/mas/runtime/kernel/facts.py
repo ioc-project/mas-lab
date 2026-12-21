@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, NamedTuple
 
-from mas.runtime.kernel.store import Op, Store, frozen
+from mas.runtime.kernel.store import from_table, frozen
 
 __all__ = ["FACTS", "SCOPES", "Facts"]
 
@@ -101,19 +101,5 @@ def _turn_ended(facts: Facts) -> tuple[Facts, None]:
     return _reset(facts, "flow"), None
 
 
-_W = frozenset
-_TURN = _W(n for n, s in SCOPES.items() if s == "turn")
-_FLOW = _W(n for n, s in SCOPES.items() if s == "flow")
-FACTS = Store(
-    "facts",
-    Facts,
-    {
-        "set": Op(_set, _W(Facts._fields), "assign one fact"),
-        "take": Op(_take, _W(Facts._fields), "read a fact and put it back to its default"),
-        "blacklist": Op(_blacklist, _W({"tool_blacklist"}), "a tool is skipped for the session"),
-        "retried": Op(_retried, _W({"gov_retry_count"}), "governance asked again"),
-        "turn_started": Op(_turn_started, _TURN, "a user input starts a turn"),
-        "turn_ended": Op(_turn_ended, _FLOW, "a turn ended"),
-    },
-)
+FACTS = from_table("facts", globals())
 step = FACTS.step

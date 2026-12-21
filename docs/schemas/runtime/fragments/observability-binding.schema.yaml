@@ -19,6 +19,36 @@ items:
       minProperties: 1
       maxProperties: 1
       properties:
+        dispatch:
+          description: >
+            Not a sink: how the sinks of this run are fed. Each sink has its own bounded
+            queue and worker; a slow sink waits alone. `capacity` is the queue length per
+            sink (default 100000), `overflow` what a full queue does (`drop_oldest`
+            counts the loss, `block` makes the producer wait, `fail` raises), and
+            `timeout_s` counts and abandons a delivery that takes longer (off by
+            default). Drops are never silent: `sink_drops` on the call-end record, a
+            `sink_losses` record at close and `sink_drops` in the run's result.json.
+          type: object
+          additionalProperties: false
+          properties:
+            capacity:
+              type: integer
+              minimum: 1
+              default: 100000
+              description: Length of the queue each sink has.
+            overflow:
+              enum: [drop_oldest, block, fail]
+              default: drop_oldest
+              description: >
+                What a full queue does. `drop_oldest` drops the oldest record and counts it, `block` makes the
+                producer wait, `fail` raises an error.
+            timeout_s:
+              type: [number, "null"]
+              exclusiveMinimum: 0
+              default: null
+              description: >
+                A delivery to a sink that takes longer than this is counted as timed out and left behind. Null: no
+                limit.
         native:
           type: object
           additionalProperties: false

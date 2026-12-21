@@ -176,7 +176,7 @@ def test_resolve_manifest_library_package_never_raises_on_broken_module(monkeypa
     """The core regression test: a single library whose import chain is
     broken (e.g. a missing optional dependency) must resolve to None, not
     raise -- otherwise one bad library takes down discovery for every
-    other library in the same process (see _installed_library_roots)."""
+    other library in the same process (see _installed_named_libraries)."""
 
     def _boom_spec(name, *args, **kwargs):
         raise ImportError("simulated broken parent package")
@@ -284,7 +284,7 @@ def test_discover_library_roots_one_broken_installed_library_does_not_hide_other
         classmethod(lambda cls, start=None: cls({})),
     )
 
-    # _installed_library_roots() itself already can't raise (see its own
+    # _installed_named_libraries() itself already can't raise (see its own
     # try/except), but this proves discover_library_roots() as a whole
     # still surfaces the local library even when package discovery finds
     # nothing at all.

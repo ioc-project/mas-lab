@@ -136,7 +136,7 @@ def test_from_tool_servers_skips_deploy_and_non_mcp() -> None:
             {
                 "id": "deploy-only",
                 "protocol": "mcp",
-                "usage": "deploy",
+                "usage": "listen",
                 "url": "http://127.0.0.1:9001/mcp",
             },
             {
@@ -282,8 +282,8 @@ def test_two_agents_share_one_mcp_server_and_each_takes_the_tools_it_declares(mo
     import asyncio
 
     from library_ioa.plugins.mcp.contract import as_mas_tool_spec
-    from mas.runtime.engine.manifest_tool_provider import build_manifest_tool_provider
-    from mas.runtime.engine.tool_routing import UnclaimedToolError
+    from mas.runtime.registry.tool_routes import UnclaimedToolError
+    from mas.runtime.registry.tool_servers import build_manifest_tool_provider
 
     schema = {"type": "object", "required": ["record"], "properties": {"record": {"type": "object"}}}
     tools = [

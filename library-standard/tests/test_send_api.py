@@ -10,8 +10,7 @@ import pytest
 from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
 from mas.library.standard.plugins.send_api.builtin import DelegateTo, Reply, Send
 from mas.library.standard.plugins.system_tools.send import SendTool
-from mas.runtime.boundary.agentcomm.routing import AgentCommRoute
-from mas.runtime.boundary.send_api import (
+from mas.runtime.contracts.send_api import (
     AddressView,
     Call,
     SendApiError,
@@ -19,6 +18,7 @@ from mas.runtime.boundary.send_api import (
     neighbors,
     parse_send_api,
 )
+from mas.runtime.registry.agent_comm_routes import AgentCommRoute
 
 
 def _manifest(**spec: Any) -> dict[str, Any]:
@@ -154,7 +154,7 @@ async def test_a_group_task_reports_each_member_as_a_reply_a_drop_a_decline_a_fa
     import asyncio
 
     from mas.library.standard.lib.comm.group_send import GroupSend
-    from mas.runtime.boundary.agentcomm.protocol import Declined
+    from mas.runtime.contracts.agent_comm import Declined
 
     async def send_one(member: str) -> str:
         if member == "c":
@@ -180,7 +180,7 @@ async def test_a_group_task_reports_each_member_as_a_reply_a_drop_a_decline_a_fa
 
 
 async def test_a_busy_peer_keeps_its_old_error_text() -> None:
-    from mas.runtime.boundary.agentcomm.protocol import PeerBusy
+    from mas.runtime.contracts.agent_comm import PeerBusy
 
     def _busy(*_a: Any, **_k: Any) -> str:
         raise PeerBusy("b")
@@ -191,7 +191,7 @@ async def test_a_busy_peer_keeps_its_old_error_text() -> None:
 
 
 async def test_reply_to_an_agent_outside_the_view_is_the_run_user_not_user_colon_agent() -> None:
-    from mas.runtime.boundary.agentcomm.protocol import bound_inbound
+    from mas.runtime.contracts.agent_comm import bound_inbound
 
     answers: list[tuple[str, str]] = []
     comm = LocalAgentComm(_run)
@@ -223,7 +223,7 @@ async def test_a_send_to_the_user_that_tells_of_a_failed_turn_is_marked_failed()
 
 
 async def test_reply_with_to_user_answers_the_run_user_even_when_a_peer_started_the_turn() -> None:
-    from mas.runtime.boundary.agentcomm.protocol import bound_inbound
+    from mas.runtime.contracts.agent_comm import bound_inbound
 
     answers: list[tuple[str, str]] = []
     sent: list[tuple[str, str]] = []

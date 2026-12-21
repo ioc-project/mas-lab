@@ -3,6 +3,9 @@ features:
   applies_to_calls: "a model or a tool call it applies to (call_kinds names neither llm nor tool)"
   partial_kinds: "a kind of call it does not apply to (call_kinds names every kind: llm and tool)"
   binds_identity: "that it binds an identity (binds_identity)"
+  falls_back: "that it sends a failed call on to the next route of its name (falls_back is True)"
+  max_routes: "a max_routes setting (it falls back and bounds the routes it tries)"
+  deadline: "a deadline_s setting (it falls back and bounds the time of all its routes)"
 requires:
   CL-02: wraps_calls
   CL-03: partial_kinds
@@ -15,3 +18,13 @@ requires:
   CL-10: binds_identity
   CL-11: binds_identity
   CL-12: binds_identity
+  FB-01: falls_back
+  FB-02: falls_back
+  FB-03: falls_back
+  FB-04: falls_back
+  FB-05: falls_back
+  FB-06: falls_back
+  FB-07: max_routes
+  FB-08: deadline
+  FB-09: falls_back
+  FB-10: falls_back

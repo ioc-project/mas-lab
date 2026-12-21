@@ -1,0 +1,17 @@
+spec:
+  kinds:
+    provider_directory:
+      category: provider_directory
+      resource: what each provider serves, from where and when it was learned (the discovery a route table is built from)
+      contract: mas.runtime.contracts.provider_directory:ProviderDirectoryContract
+      machine: state
+      slots: []
+      checks: provider_directory
+      kit: {module: provider_directory, subject: ProviderDirectorySubject, kernel: [contracts/provider_directory.py]}
+      properties:
+        - {id: declared_params, class: structure, tier: sanity, severity: medium, composes: true, invariants: [PD-01], statement: "It declares its parameters as a valid JSON Schema for an object, its examples fit, a parameter nothing reads is refused, and it declares its capabilities as plain booleans."}
+        - {id: replayable, class: determinism, tier: contract, severity: high, composes: true, invariants: [PD-02, PD-08], statement: "snapshot() then restore() gives the same snapshot and asks no provider, bytes that are not a snapshot are a ValueError that changes nothing, and the order a provider answers in changes nothing."}
+        - {id: failure_keeps_good, class: resilience, tier: contract, severity: high, composes: true, invariants: [PD-03, PD-07], statement: "A failed scan keeps the names that were good and marks the listing not ok, a wildcard never scanned is a DiscoveryFailed, and a provider that cannot list stays a wildcard without failing."}
+        - {id: bounded, class: liveness, tier: contract, severity: medium, composes: true, invariants: [PD-04, PD-05], statement: "Staleness follows the clock it was given and a scan that never answers is cut at the timeout."}
+        - {id: timer_and_probe, class: liveness, tier: contract, severity: medium, composes: true, invariants: [PD-09, PD-10], statement: "An optional refresh timer follows the clock it was given and is off by default; a probe marks a provider that is down not ok and keeps its names, scans nothing, is cut at the timeout, and a provider that is back is ok again."}
+        - {id: memory_only_reads, class: isolation, tier: contract, severity: medium, composes: true, invariants: [PD-06], statement: "listings(), due() and snapshot() reach no provider."}

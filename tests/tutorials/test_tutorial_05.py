@@ -45,7 +45,7 @@ class TestMixedTopologyEndToEnd:
         import httpx
         from mas.ctl.executor.run_mas import execute_run_mas
         from mas.ctl.session.engine_factory import EngineSelection
-        from mas.runtime.engine.simulated import SimulatedEngine
+        from mas.runtime.driver.simulated import SimulatedEngine
 
         infra = load_yaml(INFRA)
         port = int(infra["spec"]["endpoints"]["schedule_agent"]["url"].rsplit(":", 1)[1])

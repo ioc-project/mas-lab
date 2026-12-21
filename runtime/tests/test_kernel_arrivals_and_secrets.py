@@ -17,7 +17,7 @@ from collections.abc import Callable
 from typing import Any, get_args
 
 import pytest
-from mas.runtime.kernel.bus import Bus
+from mas.runtime.edge.bus import Bus
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.orchestrator import RuntimeKernel
 from mas.runtime.machines import trace
@@ -156,19 +156,23 @@ def test_a_mutant_that_swallows_an_arrival_is_found(monkeypatch: pytest.MonkeyPa
 
 
 def test_a_mutant_that_drops_an_arrival_of_a_paused_kernel_unsaid_is_found(monkeypatch: pytest.MonkeyPatch) -> None:
-    from mas.runtime.kernel import orchestrator
+    from mas.runtime.kernel import control
 
     kernel = SITUATIONS["paused"]()
-    monkeypatch.setattr(orchestrator.RuntimeKernel, "_carry", lambda self, event, *key, error=None: [])
+    real = control.Carrier.carry
+    monkeypatch.setattr(
+        control.Carrier, "carry", lambda self, *key: None if key[0] == "route" else real(self, *key)
+    )  # the row of the arrival is never carried out
     rows, asked = _seen_by(kernel, ARRIVALS["EngineIoReturn"](kernel))
     assert not (rows or asked)
 
 
 def test_the_arrivals_a_halted_kernel_ignores_and_an_ambiguous_approval_have_rows() -> None:
+    """The row of ``route`` that ignores the arrival (4) and the one that refuses the approval (5)."""
     kernel = SITUATIONS["stopped"]()
-    assert _seen_by(kernel, ARRIVALS["EngineIoReturn"](kernel))[0] == ["halted.1"]
+    assert _seen_by(kernel, ARRIVALS["EngineIoReturn"](kernel))[0] == ["route.4"]
     kernel = SITUATIONS["busy"]()
-    assert _seen_by(kernel, ARRIVALS["HitlApprove"](kernel))[0] == ["ambiguous.1"]
+    assert _seen_by(kernel, ARRIVALS["HitlApprove"](kernel))[0] == ["route.5"]
 
 
 # --- 2. a secret stays out -----------------------------------------------------------------------------------------
@@ -251,8 +255,9 @@ def test_a_mutant_that_reveals_a_secret_into_the_ledger_is_found(monkeypatch: py
 
 
 def test_a_mutant_that_calls_reveal_is_found(monkeypatch: pytest.MonkeyPatch) -> None:
-    from mas.runtime.kernel import egress_gate
+    from mas.runtime.kernel import control, egress_gate
 
+    control.events()  # the table adds the steps it writes itself to the carriers
     real = egress_gate._Sent.steps["send"]
 
     def peek(self: Any) -> None:

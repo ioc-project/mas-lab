@@ -1,0 +1,35 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The life of a session at an inbox host: running, paused or aborted.
+#
+# ``pause`` holds a running session (a paused or aborted one is left as it is). ``resume`` releases a paused one and
+# refuses any other. ``abort`` ends a session for good, from any state, and nothing leaves ``aborted``. ``put`` says
+# whether a message may enter at all: an aborted session refuses every message. Whoever holds the sets of paused and
+# aborted sessions reads the state off them (an abort of every session covers each one) and applies what the table says.
+schema: machine/v1
+name: host_life
+doc: "The life of a session at an inbox host: running, paused or aborted."
+external:
+  "the operator and the senders": [pause, resume, abort, put]
+brought_by: [receive_api]
+vars:
+  life: {domain: ["running", "paused", "aborted"], init: "running"}
+observe: ["life"]
+inputs:
+  pause: {doc: "the operator pauses the session"}
+  resume: {doc: "the operator resumes a paused session"}
+  abort: {doc: "the operator aborts the session"}
+  put: {doc: "a message arrives for the session"}
+rules:
+  - {input: "pause", guard: "life == 'running'", set: {life: "'paused'"}, out: "'paused'"}
+  - {input: "pause", guard: "life != 'running'", out: "'unchanged'"}
+  - {input: "resume", guard: "life == 'paused'", set: {life: "'running'"}, out: "'resumed'"}
+  - {input: "resume", guard: "life != 'paused'", out: "'refused'", accepted: false}
+  - {input: "abort", guard: "life == 'aborted'", out: "'unchanged'"}
+  - {input: "abort", guard: "life != 'aborted'", set: {life: "'aborted'"}, out: "'aborted'"}
+  - {input: "put", guard: "life == 'aborted'", out: "'refuse'", accepted: false}
+  - {input: "put", guard: "life != 'aborted'", out: "'admit'"}
+properties:
+  an_abort_is_final: {kind: transition, expr: "next_life == 'aborted'", when: "life == 'aborted'", doc: "nothing leaves aborted"}
+  a_session_can_be_aborted: {kind: reaches, expr: "life == 'aborted'", doc: "from every state the session can be aborted"}
+  an_aborted_session_admits_nothing: {kind: transition, expr: "out == 'refuse'", when: "input == 'put' and life == 'aborted'", doc: "no message enters an aborted session"}

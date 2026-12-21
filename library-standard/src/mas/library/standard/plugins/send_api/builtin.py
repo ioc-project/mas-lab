@@ -10,17 +10,17 @@ from collections.abc import Mapping
 from fnmatch import fnmatchcase
 from typing import Any, ClassVar
 
+from mas.library.standard.lib.comm.delegation_policy import advertise_delegate_tools
 from mas.library.standard.lib.send_api import SendBase
-from mas.runtime.boundary.delegation.policy import (
+from mas.runtime.contracts.delegation import (
     SEND_INTENTS,
     SEND_SEMANTICS,
     SEND_TOOL_NAME,
-    advertise_delegate_tools,
     communication_peers,
     delegate_tool_name,
     parse_delegate_tool_name,
 )
-from mas.runtime.boundary.send_api import ONLY, SENDER, AddressView, Call, SendApiError
+from mas.runtime.contracts.send_api import ONLY, SENDER, AddressView, Call, SendApiError
 
 _DELEGATE_PARAMS = {
     "type": "object",

@@ -8,7 +8,7 @@ import copy
 import logging
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mas.ctl.adapters.checkpoint import (
     InMemoryCheckpointStore,
@@ -24,6 +24,7 @@ from mas.ctl.adapters.memory_seed import (
 from mas.ctl.compose.models import ResolvedInfra
 from mas.ctl.infra.resolve import resolution_anchor
 from mas.ctl.manifest.agency_groups import group_members
+from mas.ctl.manifest.context_chunks import context_chunks_from_spec
 from mas.ctl.session.engine_factory import EngineSelection, build_engine
 from mas.ctl.validate import validate_file, validation_enabled
 from mas.ctl.workspace.config import WorkspaceConfig
@@ -38,13 +39,15 @@ from mas.library.standard.plugins.checkpoint import (
 )
 from mas.runtime import hostenv
 from mas.runtime.agent_defaults import default_pattern_plugin_id
-from mas.runtime.boundary.context.manifest_context import context_chunks_from_spec
+from mas.runtime.contracts.context_host import new_context_host
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.driver.mocks import AutoCtxAssembler
-from mas.runtime.engine.tools import is_control_tools_enabled, is_spawn_subagent_enabled, spawn_subagent_params
 from mas.runtime.spec.checkpoint import parse_checkpoint_policy
 from mas.runtime.state.checkpoint_api import restore as restore_checkpoint
+from mas.runtime.system_plugins.grants import is_control_tools_enabled, is_spawn_subagent_enabled, spawn_subagent_params
 from mas.runtime.xdg import mas_state_root
+
+if TYPE_CHECKING:
+    from mas.library.standard.plugins.context.host import AutoCtxAssembler
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +114,8 @@ class InstantiationOptions:
     cache_read_override: bool | None = None
     cache_write_override: bool | None = None
     cache_read_only: bool = False
+    # A run folder whose recorded routing (the models its endpoints reported) this run follows: a replay.
+    replay_run: Path | None = None
     stream_override: bool | None = None
     engine: Any | None = None
     runtime_refs_cli: tuple[str, ...] = ()
@@ -220,7 +225,7 @@ def instantiate_runtime(
     if store and seeds:
         store.memory_seeds = [{"key": s.key, "content": s.content} for s in seeds]
 
-    ctx = AutoCtxAssembler(pattern_plugin_id=options.pattern_plugin_id)
+    ctx = new_context_host(pattern_plugin_id=options.pattern_plugin_id)
     ctx.checkpoint_portability = policy.portability
     _bind_archive_artefact(ctx, options)
     # Resolve local resource paths relative to the app root, not the process CWD.
@@ -246,8 +251,8 @@ def instantiate_runtime(
             pin_activated=skill_cfg.pin_activated,
             allow_unload=skill_cfg.allow_unload,
         )
-        ctx.skill_pin_activated = skill_cfg.pin_activated
-        ctx.skill_allow_unload = skill_cfg.allow_unload
+        ctx.handles.skill_pin_activated = skill_cfg.pin_activated
+        ctx.handles.skill_allow_unload = skill_cfg.allow_unload
     ctx.capture_baseline()
     spec = dict((options.agent_manifest or {}).get("spec") or {})
     if options.flavour_spec:
@@ -277,9 +282,9 @@ def instantiate_runtime(
         # the gate and the identity tools find this run's wallets under the token its layers hold
         spec = {**spec, "identity_scope": options.resolved_infra.identity_scope}
     spawn_params = spawn_subagent_params(spec)
-    ctx.allow_subagent_spawning = is_spawn_subagent_enabled(spec)
-    ctx.allow_control_tools = is_control_tools_enabled(spec)
-    ctx.subagent_templates = list((spawn_params or {}).get("templates") or [])
+    ctx.handles.allow_subagent_spawning = is_spawn_subagent_enabled(spec)
+    ctx.handles.allow_control_tools = is_control_tools_enabled(spec)
+    ctx.handles.subagent_templates = list((spawn_params or {}).get("templates") or [])
     # Pre-parse spec to derive kernel config once; pass to build_engine to avoid double-parsing.
     from mas.runtime.spec.parser import parse_agent_spec
 
@@ -318,6 +323,7 @@ def instantiate_runtime(
             cache_read_override=options.cache_read_override,
             cache_write_override=options.cache_write_override,
             cache_read_only=options.cache_read_only,
+            replay_run=options.replay_run,
             stream_override=options.stream_override,
             runtime_refs_cli=list(options.runtime_refs_cli),
             model_override=options.model_override,
@@ -370,7 +376,7 @@ def instantiate_runtime(
         holders.bind_state(options.resolved_infra.identity_scope, agent_id, instance.kernel.config.state)
     working_memory_spec = spec.get("working_memory")
     if isinstance(working_memory_spec, dict):
-        from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryConfig
+        from mas.runtime.contracts.context_host import WorkingMemoryConfig
 
         instance.working_memory = WorkingMemoryConfig(persistent=bool(working_memory_spec.get("persistent", True)))
     apply_memory_seeds(instance, seeds)
@@ -408,7 +414,7 @@ def instantiate_runtime(
     _arm_transport_before_tools(options, instance, agent_id)
     # Attach tools even in CLI-only mode (manifest_dir may be None for --tool flags)
     if options.agent_manifest:
-        from mas.runtime.engine.manifest_tool_provider import attach_manifest_tools_to_instance
+        from mas.runtime.registry.tool_servers import attach_manifest_tools_to_instance
 
         hitl_contract = _resolve_interface_contract(
             options.hitl_contract,
@@ -463,7 +469,7 @@ def instantiate_runtime(
             child, _ = instantiate_runtime(_conversation_options(_options), hitl=_hitl)
             plugin_set = _parent.obs_plugin_set
             if plugin_set is not None:
-                from mas.runtime.boundary.obs.plugins import attach_observability_plugin_set
+                from mas.runtime.driver.obs_sinks import attach_observability_plugin_set
 
                 attach_observability_plugin_set(plugin_set, child, agent_id=_agent_id, begin_run=False)
             return child
@@ -783,14 +789,3 @@ def _entry_skill_base_dir(entry: dict[str, Any]) -> str | None:
         if isinstance(value, str) and value.strip():
             return value
     return None
-
-
-def _auto_inject_skill_tools(manifest: dict[str, Any] | None, *, auto_inject_scripts: bool = False) -> None:
-    """Deprecated no-op.
-
-    Skill tools are system plugins now: listing ``spec.skills`` injects
-    ``activate_skill``; a skill with ``scripts/`` (or an explicit
-    ``spec.system_plugins`` / ``auto_inject`` opt-in) injects ``run_skill_script``.
-    Kept so older tests/callers do not break.
-    """
-    _ = (manifest, auto_inject_scripts)

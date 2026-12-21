@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
+from mas.library.standard.lib.context.working_memory_registry import WorkingMemoryRegistry
 from mas.runtime.driver.instance import RuntimeInstance
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.session import ManifestRef, Session, SessionLineage

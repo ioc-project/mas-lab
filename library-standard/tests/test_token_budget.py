@@ -10,8 +10,8 @@ with ``context_manager.params.trimmer`` could still blow the budget forever.
 
 from __future__ import annotations
 
-from mas.library.standard.plugins.context.provider_payload import assert_provider_payload
 from mas.library.standard.plugins.context.token_budget import estimate_tokens, trim_messages_to_budget
+from mas.runtime.contracts.context_assembly import assert_provider_payload
 
 
 def _tool_group(call_id: str, arg_len: int = 20) -> list[dict]:

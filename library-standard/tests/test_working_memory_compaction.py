@@ -5,7 +5,6 @@
 import pytest
 from mas.library.standard.lib.context.compaction import (
     apply_working_memory_compaction,
-    build_llm_summarize_fn,
     context_manager_binding_from_compaction,
     resolve_working_memory_context_manager,
 )
@@ -17,6 +16,7 @@ from mas.library.standard.plugins.context.conversation import (
 from mas.library.standard.plugins.context.summarizer import SUMMARIZE_INSTRUCTIONS, LlmSummarizer
 from mas.runtime.aio import settle
 from mas.runtime.contracts.cm_factory import CMFactory
+from mas.runtime.doors import engine_summary_call
 
 
 def test_keep_recent_translates_to_stack_type_and_max_messages():
@@ -88,8 +88,8 @@ class _FakeEngine:
         return f"summary of {len(messages)} prompt messages"
 
 
-async def test_build_llm_summarize_fn_is_engine_completion():
-    fn = build_llm_summarize_fn(_FakeEngine())
+async def test_the_summary_door_is_engine_completion():
+    fn = engine_summary_call(_FakeEngine())
     result = await fn([{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}])
     assert result == "summary of 2 prompt messages"
 
@@ -186,8 +186,8 @@ class _StubLlm:
 
 def _engine_with_budget(max_llm_calls):
     """A real engine on a stub provider, wired to the kernel config its ``spec.budget`` makes."""
+    from mas.library.standard.plugins.engine.live import LiveLlmEngine
     from mas.runtime.driver.instance import RuntimeInstance
-    from mas.runtime.engine.llm_live import LiveLlmEngine
     from mas.runtime.spec.gov import build_kernel_config, parse_gov_spec
 
     spec = {"budget": {"max_llm_calls": max_llm_calls}}
@@ -200,16 +200,16 @@ def _engine_with_budget(max_llm_calls):
     return engine, llm
 
 
-async def test_build_llm_summarize_fn_counts_against_engine_budget():
+async def test_the_summary_door_counts_against_engine_budget():
     engine, llm = _engine_with_budget(5)
-    fn = build_llm_summarize_fn(engine)
+    fn = engine_summary_call(engine)
     assert await fn([{"role": "user", "content": "hi"}]) == "summary"
     assert llm.calls == 1
 
 
-async def test_build_llm_summarize_fn_raises_when_budget_exhausted():
+async def test_the_summary_door_raises_when_budget_exhausted():
     engine, llm = _engine_with_budget(1)
-    fn = build_llm_summarize_fn(engine)
+    fn = engine_summary_call(engine)
     await fn([{"role": "user", "content": "hi"}])
     with pytest.raises(RuntimeError, match="budget exceeded"):
         await fn([{"role": "user", "content": "again"}])

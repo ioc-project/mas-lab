@@ -43,3 +43,39 @@ properties:
         type: string
         minLength: 1
         description: Default plugin id for spec.assembler when omitted.
+      model_catalog:
+        type: string
+        minLength: 1
+        description: Default plugin id of the model_catalog (what is known of each model).
+      engine:
+        type: string
+        minLength: 1
+        description: Default plugin id of the engine (what runs the model and tool calls).
+      context_host:
+        type: string
+        minLength: 1
+        description: Default plugin id of the context_host (what holds the transcript, the working memory and the archive).
+      object_store:
+        type: string
+        minLength: 1
+        description: Default plugin id of the object_store (immutable blobs under the sha256 of their bytes).
+      route_table:
+        type: string
+        minLength: 1
+        description: Default plugin id of the route_table (which providers serve a model, tool or agent name, in what order).
+      provider_directory:
+        type: string
+        minLength: 1
+        description: Default plugin id of the provider_directory (what each provider serves, and when it was learned).
+      sink_dispatcher:
+        type: string
+        minLength: 1
+        description: Default plugin id of the sink_dispatcher (how the operator hands each transition to the observability sinks).
+      resource_probe:
+        type: string
+        minLength: 1
+        description: Default plugin id of the resource_probe (peak memory and CPU time of the process, for the sys_stats record and the resource_limit plugin).
+      library_catalog:
+        type: string
+        minLength: 1
+        description: Default plugin id of the library_catalog (which apps, datasets and tools the manifest libraries hold).

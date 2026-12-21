@@ -9,8 +9,8 @@ from pathlib import Path
 
 from mas.library.standard.lib.observability.native.transform import TransformContext
 from mas.library.telemetry.plugins.otel_plugin import create_otel_plugin
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
-from mas.runtime.boundary.obs.records import publish_record
+from mas.runtime.driver.obs_sinks import publish_record
+from mas.runtime.driver.obs_tap import ObservabilityOperator
 
 
 def test_a_published_record_becomes_a_record_span(tmp_path: Path) -> None:

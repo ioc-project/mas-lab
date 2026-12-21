@@ -139,8 +139,6 @@ release that removes it, is [Deprecations](../references/deprecations.md). What 
   per entry.
 - The `system_tools=` argument of the host loaders is the same list as `system_plugins=`.
 - `spawn_subagent` names the same plugin as `subagents` (tool `create_subagent`).
-- A row registered under the plugin type `system_tool` loads through an adapter. Named settings reach the tool
-  constructor. Its `communication` attribute (`hitl` / `user_io`) still wraps the tool.
 
 ## Overlays
 

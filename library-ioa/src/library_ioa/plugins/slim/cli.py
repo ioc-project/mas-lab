@@ -27,7 +27,7 @@ from typing import TextIO
 
 from mas.library.standard.lib.comm.group_control import reconcile
 from mas.library.standard.lib.stack import StackError, StackHandle
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 from mas.runtime.entrypoint import install_host_environment
 from mas.runtime.spec.yaml_errors import YamlLoadError, safe_yaml_load
 

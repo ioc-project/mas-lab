@@ -16,8 +16,6 @@ are accepted and read by nothing.
 in ``.yaml`` / ``.yml`` or names an existing file). Omitted, the name is
 ``local``. :func:`resolve_flavour` resolves, validates, and returns the flavour's
 ``spec`` dict. :func:`resolve_session_flavour` is the CLI entry.
-:func:`validate_flavour` is kept for callers that only need the validation side
-effect.
 """
 
 from __future__ import annotations
@@ -216,12 +214,3 @@ def _hydrate_controls(spec: dict[str, Any], *, source_dir: Path | None = None) -
         hydrate_flavour_controls(spec, source_dir=source_dir)
     except ControlError as exc:
         raise FlavourError(str(exc)) from exc
-
-
-def validate_flavour(name: str | None = None) -> None:
-    """Resolve and schema-validate the selected flavour; apply nothing.
-
-    Kept for callers that only need the validation side effect. Prefer
-    :func:`resolve_flavour` for new call sites that also need ``bind``.
-    """
-    resolve_flavour(name)

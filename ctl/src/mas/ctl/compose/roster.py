@@ -13,7 +13,6 @@ from mas.runtime.driver.instance import RuntimeInstance
 
 def fill_session_roster(bind: EffectiveBindManifest, instances: Mapping[str, Any]) -> None:
     """Give each runtime instance the roster of the whole session: agent id, the workflow role, the model it runs."""
-    from mas.runtime.engine.leaf import leaf_engine
     from mas.runtime.state.kernel_maps import fill_roster
 
     config = bind.composed_application.config if bind.composed_application is not None else None
@@ -28,7 +27,7 @@ def fill_session_roster(bind: EffectiveBindManifest, instances: Mapping[str, Any
     rows = {
         agent_id: (
             roles.get(agent_id, ""),
-            str(getattr(leaf_engine(getattr(instance.driver, "engine", None)), "model", "") or ""),
+            str(getattr(getattr(instance.driver, "engine", None), "model", "") or ""),
         )
         for agent_id, instance in instances.items()
         if isinstance(instance, RuntimeInstance)

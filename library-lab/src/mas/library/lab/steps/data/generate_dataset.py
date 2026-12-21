@@ -49,7 +49,7 @@ import yaml
 from mas.lab.benchmark.pipeline import PipelineStep, StepOutput
 from mas.lab.benchmark.pipeline.artifact_paths import resolve_step_artifact_path
 from mas.lab.benchmark.pipeline.executor import ExecutionContext
-from mas.runtime.engine.llm_output_limits import output_token_kwargs
+from mas.library.standard.lib.llm.output_limits import output_token_kwargs
 
 logger = logging.getLogger(__name__)
 

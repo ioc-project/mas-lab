@@ -2,8 +2,8 @@
 #  SPDX-License-Identifier: Apache-2.0
 from dataclasses import replace
 
+from mas.runtime.edge.envelope import EnvelopeContext, run_egress_authorize_envelope
 from mas.runtime.kernel.config import KernelConfig
-from mas.runtime.kernel.envelope import EnvelopeContext, run_egress_authorize_envelope
 from mas.runtime.kernel.state import QProduct
 from mas.runtime.schema.envelope import ContractKind
 
@@ -15,7 +15,7 @@ def test_governance_authorize_takes_one_decision_snapshot() -> None:
         seen.append((hook, decision, op))
 
     q = QProduct()
-    q.pending_tool_name = "lookup"
+    q.assign("pending_tool_name", "lookup")
     ctx = EnvelopeContext(
         q=q,
         correlation_id=1,

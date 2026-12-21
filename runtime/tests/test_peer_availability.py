@@ -5,12 +5,9 @@
 from __future__ import annotations
 
 import pytest
-from mas.runtime.boundary.delegation.policy import (
-    communication_peers,
-    delegation_targets,
-    unavailable_peers,
-)
-from mas.runtime.boundary.send_api import neighbors
+from mas.library.standard.lib.comm.delegation_policy import delegation_targets
+from mas.runtime.contracts.delegation import communication_peers, unavailable_peers
+from mas.runtime.contracts.send_api import neighbors
 from mas.runtime.session.spec_revision import SpecDelta, _apply_delta
 
 SPEC = {

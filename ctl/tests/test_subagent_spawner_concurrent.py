@@ -11,13 +11,12 @@ from types import SimpleNamespace
 from mas.ctl.executor.subagent_spawner import SubagentTemplate, make_subagent_spawner
 from mas.ctl.placement.bus.inproc import InProcessCommBus
 from mas.ctl.session.controller import TurnResult
-from mas.runtime.boundary.context.working_memory_registry import (
-    WorkingMemoryRegistry,
-    WorkingMemorySnapshot,
-)
+from mas.library.standard.lib.context.working_memory_registry import WorkingMemoryRegistry
+from mas.library.standard.plugins.system_tools.spawn_ledger import SpawnLedger
+from mas.runtime.contracts.context_host import WorkingMemorySnapshot
+from mas.runtime.contracts.session_handles import SessionHandles
 from mas.runtime.driver.driver import DriverTrace
 from mas.runtime.schema.egress import EmitClientResponse
-from mas.runtime.system_plugins.spawn_ledger import SpawnLedger
 
 
 def test_aspawn_two_siblings_via_gather_no_crosstalk(tmp_path: Path):
@@ -42,7 +41,7 @@ def test_aspawn_two_siblings_via_gather_no_crosstalk(tmp_path: Path):
         return SimpleNamespace(
             driver=SimpleNamespace(
                 agent_id="",
-                ctx=SimpleNamespace(session_id="", agent_id=""),
+                ctx=SimpleNamespace(handles=SessionHandles()),
             ),
             obs_plugin_set=None,
         )

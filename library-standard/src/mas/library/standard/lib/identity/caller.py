@@ -71,7 +71,7 @@ from mas.library.standard.lib.identity.rules import (
     delegation_widens,
 )
 from mas.runtime.aio import await_on_loop
-from mas.runtime.boundary.apis import IDENTITY_CAPS, ApiNotDeclared, build_api, declared_uses
+from mas.runtime.contracts.apis import IDENTITY_CAPS, ApiNotDeclared, build_api, declared_uses
 from mas.runtime.state.fields import PluginState, Stateful, state_field
 
 _T = TypeVar("_T")

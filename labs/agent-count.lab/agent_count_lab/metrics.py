@@ -33,7 +33,7 @@ from typing import Any
 import yaml
 from mas.library.eval.evaluator import MetricScore
 from mas.library.eval.metrics import EvalMetric, MetricContext, RunInputs
-from mas.runtime.trace_io import read_trace_text
+from mas.library.standard.lib.observability.trace_io import read_trace_text
 
 _LAB_ROOT = Path(__file__).resolve().parents[1]
 _DEFAULT_DATASET = _LAB_ROOT / "datasets" / "crowd-questions.yaml"

@@ -8,8 +8,10 @@ import threading
 import weakref
 
 from mas.library.standard.lib.limits import number_limit
-from mas.runtime import hostenv, resource_usage
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.library.standard.lib.resources.probe import max_rss_mb, total_cpu_s
+from mas.runtime import hostenv
+from mas.runtime.contracts.governance import EgressIntentView
+from mas.runtime.contracts.resource_probe import new_resource_probe
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 
@@ -55,7 +57,7 @@ class ResourceLimitPlugin:
     """Stop a run whose process has used more memory or CPU time than the spec allows.
 
     The check is made when the run is about to make an LLM call or a tool call, from what the operating system
-    reports (see :mod:`mas.runtime.resource_usage`); a limit left unset is not checked. A run that exceeds a limit
+    reports (a ``resource_probe`` plugin); a limit left unset is not checked. A run that exceeds a limit
     ends with ``TERMINATE`` and a reason that starts with ``resource-limit:rss`` or ``resource-limit:cpu``. The
     check is between calls, so a single long call can go past the limit before it is noticed.
 
@@ -88,7 +90,8 @@ class ResourceLimitPlugin:
         self.max_cpu_s = _limit("max_cpu_s", max_cpu_s)
         self.tool_max_cpu_s = _limit("tool_max_cpu_s", tool_max_cpu_s)
         self.tool_max_memory_mb = _limit("tool_max_memory_mb", tool_max_memory_mb)
-        self._cpu_start = resource_usage.total_cpu_s()
+        self._probe = new_resource_probe()
+        self._cpu_start = total_cpu_s(self._probe.usage())
         exported = {}
         if self.tool_max_cpu_s is not None:
             exported[_TOOL_CPU_ENV] = str(self.tool_max_cpu_s)
@@ -109,15 +112,15 @@ class ResourceLimitPlugin:
         """``(typed reason, text)`` when a limit is exceeded, else ``None``."""
         if self.max_rss_mb is None and self.max_cpu_s is None:
             return None
-        snap = resource_usage.usage()
+        snap = self._probe.usage()
         if not snap:
             return None  # the OS gives no numbers here: the limit cannot be checked
         if self.max_rss_mb is not None:
-            peak = resource_usage.max_rss_mb(snap)
+            peak = max_rss_mb(snap)
             if peak > self.max_rss_mb:
                 return REASON_RSS, f"{REASON_RSS}: peak memory {peak:.0f} MB is over max_rss_mb {self.max_rss_mb:g}"
         if self.max_cpu_s is not None:
-            used = resource_usage.total_cpu_s(snap) - self._cpu_start
+            used = total_cpu_s(snap) - self._cpu_start
             if used > self.max_cpu_s:
                 return REASON_CPU, f"{REASON_CPU}: CPU time {used:.1f} s is over max_cpu_s {self.max_cpu_s:g}"
         return None

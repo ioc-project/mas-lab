@@ -15,10 +15,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
-from mas.runtime.boundary.engine_tools import EngineToolBudgetExceeded
+from mas.library.standard.lib.context.working_memory_registry import WorkingMemoryRegistry
+from mas.library.standard.plugins.system_tools.spawn_ledger import SpawnLedger
+from mas.runtime.contracts.engine_tools import EngineToolBudgetExceeded
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.system_plugins.spawn_ledger import SpawnLedger
 
 logger = logging.getLogger(__name__)
 
@@ -79,14 +79,14 @@ class MaterializedEngineToolContext:
         instance.driver.agent_id = child_id
         driver_ctx = getattr(instance.driver, "ctx", None)
         if driver_ctx is not None:
-            driver_ctx.session_id = self.session_id
-            driver_ctx.agent_id = child_id
+            driver_ctx.handles.session_id = self.session_id
+            driver_ctx.handles.agent_id = child_id
         instances[child_id] = instance
 
         parent_instance = instances.get(self.parent_agent_id)
         shared_obs_plugin_set = getattr(parent_instance, "obs_plugin_set", None)
         if shared_obs_plugin_set is not None and instance.obs_plugin_set is None:
-            from mas.runtime.boundary.obs.plugins import attach_observability_plugin_set
+            from mas.runtime.driver.obs_sinks import attach_observability_plugin_set
 
             attach_observability_plugin_set(shared_obs_plugin_set, instance, agent_id=child_id, begin_run=False)
         bus = getattr(self.materialized, "bus", None)
@@ -128,7 +128,7 @@ class MaterializedEngineToolContext:
                 if driver_ctx is not None:
                     driver_ctx.spec_revision = latest.revision
                     driver_ctx.spec_log = spec_log
-                    driver_ctx.current_spec = spec_log.current_spec(self.session_id)
+                    driver_ctx.handles.current_spec = spec_log.current_spec(self.session_id)
         return child_id
 
     def observability_of(self, agent_id: str) -> Any:

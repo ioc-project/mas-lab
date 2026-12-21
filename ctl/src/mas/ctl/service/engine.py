@@ -337,9 +337,6 @@ class ServiceEngine:
 
     # ------------------------------------------------------------------ scopes
 
-    def close_scope(self, scope: str, *, force: bool = False) -> None:
-        self._close([key for key in self._keys() if key[0] == scope], force)
-
     def close_all(self, *, force: bool = False) -> None:
         """Stop every service ensured here, whatever its holders; ``keep_running`` ones only with ``force``."""
         self._close(self._keys(), force)

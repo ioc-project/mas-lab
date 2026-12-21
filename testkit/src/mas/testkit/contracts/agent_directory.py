@@ -31,8 +31,14 @@ from typing import Any
 from unittest import mock
 
 import jsonschema
-import pytest
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import (
+    Conformance,
+    Kit,
+    make_registry,
+    params_examples,
+    params_valid,
+    refuses_unknown_param,
+)
 
 INVARIANTS, invariant = make_registry()
 
@@ -68,16 +74,7 @@ class AgentDirectorySubject:
         return dict(self.cls().PARAMS_SCHEMA)
 
     def examples(self) -> list[dict[str, Any]]:
-        if self.params is not None:
-            return [self.params]
-        schema = self.schema()
-        if examples := schema.get("examples"):
-            return [dict(e) for e in examples]
-        if not jsonschema.Draft7Validator(schema).is_valid({}):
-            raise AssertionError(
-                "its PARAMS_SCHEMA requires parameters and lists no example of them: add `examples` to it"
-            )
-        return [{}]
+        return params_examples(self.schema(), self.params)
 
     def secrets(self) -> dict[str, Any]:
         """A reference for each parameter the schema marks ``x-secret``."""
@@ -132,16 +129,12 @@ def _declares(s: AgentDirectorySubject) -> None:
     jsonschema.Draft7Validator.check_schema(schema)
     assert schema.get("type") == "object", f"PARAMS_SCHEMA describes {schema.get('type')!r}, not an object"
     for params in s.examples():
-        assert jsonschema.Draft7Validator(schema).is_valid(params), f"its own example {params} is refused"
+        assert params_valid(schema, params), f"its own example {params} is refused"
 
 
-@invariant("DR-02", "The schema refuses a parameter the plugin does not read, so a misspelled one is never ignored.")
-def _unknown_param(s: AgentDirectorySubject) -> None:
-    schema = s.schema()
-    for params in s.examples():
-        assert not jsonschema.Draft7Validator(schema).is_valid({**params, "__nope__": 1}), (
-            "PARAMS_SCHEMA accepts a parameter nothing reads"
-        )
+invariant("DR-02", "The schema refuses a parameter the plugin does not read, so a misspelled one is never ignored.")(
+    refuses_unknown_param
+)
 
 
 @invariant("DR-03", "Building it contacts nothing: no secret revealed, no child process, no file.")
@@ -330,12 +323,14 @@ def declared(subject: AgentDirectorySubject) -> set[str]:
     return set()
 
 
-def run_invariants(subject: AgentDirectorySubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("agent_directory", declared(subject)))
+KIT = Kit(INVARIANTS, "agent_directory", declared)
+run_invariants = KIT.run
 
 
-class AgentDirectoryConformance:
+class AgentDirectoryConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -344,11 +339,3 @@ class AgentDirectoryConformance:
         assert self.plugin_class is not None, "set plugin_class"
         cls = self.plugin_class
         return AgentDirectorySubject(lambda: cls, self.plugin_name or cls.__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        rows = run_invariants(self._subject(), [inv_id])
-        if not rows:
-            pytest.skip("not in this plugin's contract")
-        _, statement, verdict, detail = rows[0]
-        assert verdict == "ok", f"{inv_id}: {statement}\n{detail}"

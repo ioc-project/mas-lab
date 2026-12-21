@@ -10,12 +10,12 @@ from typing import Any
 
 import httpx
 import pytest
+from mas.library.standard.lib.llm.reasoning import ReasoningSettings
 from mas.library.standard.plugins.llm.anthropic import AnthropicLLMProvider
 from mas.library.standard.plugins.llm.bedrock import BedrockLLMProvider
 from mas.library.standard.plugins.llm.gemini import GeminiLLMProvider
 from mas.library.standard.plugins.llm.openai import OpenAILLMProvider
 from mas.library.standard.plugins.llm.vertex import VertexLLMProvider
-from mas.runtime.engine.llm_reasoning import ReasoningSettings
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 
 

@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 """Validate manifests and schemas."""
 
-from mas.ctl.validate.schemas import declared_kind, infer_kind, list_schema_kinds, load_schema, schema_root
+from mas.ctl.validate.schemas import declared_kind, list_schema_kinds, load_schema, schema_root
 from mas.ctl.validate.validator import (
     ValidationIssue,
     ValidationResult,
@@ -17,7 +17,6 @@ __all__ = [
     "ValidationIssue",
     "ValidationResult",
     "declared_kind",
-    "infer_kind",
     "list_schema_kinds",
     "load_schema",
     "schema_root",

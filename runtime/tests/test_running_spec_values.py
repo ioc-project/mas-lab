@@ -8,8 +8,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 import pytest
-from mas.runtime.boundary.control.contract import ControlDenied
-from mas.runtime.engine.llm_live import LiveLlmEngine
+from mas.library.standard.plugins.engine.live import LiveLlmEngine
+from mas.runtime.contracts.control import ControlDenied
 from mas.runtime.registry import register_plugin, unregister_plugin
 from mas.runtime.session import SpecRejected
 from test_spec_revision import _manager_with_session

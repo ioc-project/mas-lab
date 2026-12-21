@@ -540,6 +540,12 @@ CLI_MAN_PAGES: tuple[ManPage, ...] = (
         "benchmark",
     ),
     ManPage(
+        "mas-lab benchmark pipeline stream",
+        "lab/docs/cli/benchmark-pipeline-stream.md",
+        "Read the telemetry stream a pipeline run serves",
+        "benchmark",
+    ),
+    ManPage(
         "mas-lab benchmark pipeline plan",
         "lab/docs/cli/benchmark-pipeline-plan.md",
         "Show execution plan without running",
@@ -652,63 +658,6 @@ CLI_MAN_PAGES: tuple[ManPage, ...] = (
 )
 
 
-def pages_by_group() -> dict[str, list[ManPage]]:
-    out: dict[str, list[ManPage]] = {}
-    for page in CLI_MAN_PAGES:
-        out.setdefault(page.group, []).append(page)
-    return out
-
-
-def render_man(
-    page: ManPage,
-    *,
-    synopsis: str,
-    description: str,
-    options: str = "",
-    see_also: tuple[str, ...] = (),
-    pipeline: str = "",
-) -> str:
-    title = slug(page.command)
-    opts = options.strip() or (
-        f"See `{page.command} --help` for the current flag list (Click help is the source of truth)."
-    )
-    see = "\n".join(f"- `{name}`" for name in see_also) or "- `mas-lab --help`"
-    pipe = f"\n## PIPELINE\n\n`{pipeline}`\n" if pipeline else ""
-    return (
-        f"<!--\n  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates\n"
-        f"  SPDX-License-Identifier: Apache-2.0\n-->\n"
-        f"# {title}(1)\n\n"
-        f"## NAME\n\n`{page.command}` — {page.summary}\n\n"
-        f"## SYNOPSIS\n\n```text\n{synopsis}\n```\n\n"
-        f"## DESCRIPTION\n\n{description.strip()}\n\n"
-        f"## OPTIONS\n\n{opts}\n"
-        f"{pipe}\n"
-        f"## SEE ALSO\n\n{see}\n"
-    )
-
-
-def click_options_markdown(cmd: object) -> str:
-    """Render a command's Click params as an OPTIONS table."""
-    try:
-        import click
-    except ImportError:  # pragma: no cover
-        return "See `--help` for the current flag list."
-    rows: list[str] = []
-    for param in getattr(cmd, "params", None) or []:
-        if isinstance(param, click.Argument):
-            names = f"`{(param.metavar or param.name or 'ARG').upper()}`"
-            rows.append(f"| {names} | Positional argument. |")
-            continue
-        if not isinstance(param, click.Option):
-            continue
-        flags = ", ".join(f"`{opt}`" for opt in (*param.opts, *param.secondary_opts))
-        help_text = (param.help or "").replace("|", "\\|").replace("\n", " ").strip() or "—"
-        rows.append(f"| {flags} | {help_text} |")
-    if not rows:
-        return "This command takes no extra flags. See `--help` for inherited group options."
-    return "| Flag | Meaning |\n|------|------|\n" + "\n".join(rows)
-
-
 def walk_click_commands(group: object, prefix: str = "mas-lab") -> list[tuple[str, object]]:
     """Depth-first `(command string, click object)` for *group* and its leaves."""
     out: list[tuple[str, object]] = [(prefix, group)]
@@ -720,53 +669,3 @@ def walk_click_commands(group: object, prefix: str = "mas-lab") -> list[tuple[st
         else:
             out.append((path, cmd))
     return out
-
-
-def replace_options_section(text: str, markdown: str) -> str:
-    import re
-
-    patched, n = re.subn(
-        r"(## OPTIONS\n\n)(.*?)(\n## )",
-        lambda m: m.group(1) + markdown.strip() + "\n" + m.group(3),
-        text,
-        count=1,
-        flags=re.S,
-    )
-    if n:
-        return patched
-    if "## OPTIONS" in text:
-        return text
-    if "## SEE ALSO" in text:
-        return text.replace(
-            "## SEE ALSO",
-            f"## OPTIONS\n\n{markdown.strip()}\n\n## SEE ALSO",
-            1,
-        )
-    return text + f"\n## OPTIONS\n\n{markdown.strip()}\n"
-
-
-def sync_man_options(root: object) -> int:
-    """Fill OPTIONS tables from the live Click tree. Returns pages patched."""
-    from pathlib import Path
-
-    dest_root = Path(str(root))
-    try:
-        from mas.lab.cli import app
-    except Exception:
-        return 0
-    by_cmd = {page.command: page for page in CLI_MAN_PAGES}
-    patched = 0
-    for command, cmd in walk_click_commands(app):
-        page = by_cmd.get(command)
-        if page is None:
-            continue
-        path = dest_root / page.path
-        if not path.is_file():
-            continue
-        table = click_options_markdown(cmd)
-        original = path.read_text(encoding="utf-8")
-        updated = replace_options_section(original, table)
-        if updated != original:
-            path.write_text(updated, encoding="utf-8")
-            patched += 1
-    return patched

@@ -51,10 +51,3 @@ def persist_artifact(art: Artifact, dest: Path, fmt: str | None = None) -> Path 
         for rec in records:
             fh.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
     return dest
-
-
-def spill_over_bound(art: Artifact, bound: int, dest: Path) -> Path | None:
-    """Persist when in-memory records exceed ``bound``. Digest is unchanged."""
-    if len(art.records()) <= bound:
-        return None
-    return persist_artifact(art, dest)

@@ -5,11 +5,11 @@ spec:
     agent_loop:
       category: agent_loop
       resource: the seam between a task a host hands over and the loop that runs it (the kernel, or an external harness)
-      contract: mas.runtime.boundary.loop:AgentLoop
+      contract: mas.runtime.contracts.agent_loop:AgentLoop
       machine: function
       slots: []
       checks: agent_loop
-      kit: {module: agent_loop, subject: AgentLoopSubject, kernel: [boundary/loop.py]}
+      kit: {module: agent_loop, subject: AgentLoopSubject, kernel: [contracts/agent_loop.py]}
       properties:
         - {id: identity, class: structure, tier: sanity, severity: low, composes: true, invariants: [AL-01], statement: It has a hyphenated loop id that is its registered name.}
         - {id: reply_shape, class: structure, tier: sanity, severity: low, composes: true, invariants: [AL-02], statement: A reply is a LoopReply with string text and context id and tuples of dicts for artifacts and events.}

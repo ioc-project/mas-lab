@@ -224,9 +224,10 @@ def _env(ctx: Any, *_a: Any, **_k: Any) -> dict[str, Any]:
     }
 
 
-def _pattern_args(method: str) -> Callable[..., Any]:
-    where = {"handle_event": slice(2, 3), "on_steer": slice(1, 2)}.get(method, slice(0, 0))
-    return lambda *a, **k: [type(x).__name__ for x in a[where]]
+def _pattern_args(ask: str) -> Callable[..., Any]:
+    """What is recorded of an ask of the pattern: the type of the event it takes (the arguments after the plugin)."""
+    where = {"handle": slice(2, 3), "steer": slice(1, 2)}.get(ask, slice(0, 0))
+    return lambda _plugin, *a, **k: [type(x).__name__ for x in a[where]]
 
 
 class Tape:
@@ -266,9 +267,10 @@ class Tape:
         self._stack.callback(setattr, owner, attr, original)
 
     def __enter__(self) -> Tape:
-        import mas.runtime.boundary.gov.plugin as gov_plugin
+        import mas.runtime.edge.gov_chain as gov_plugin
         import mas.runtime.state.accounting as accounting
-        from mas.runtime.kernel import egress_gate, envelope, ingress_step
+        from mas.runtime.edge import envelope
+        from mas.runtime.kernel import egress_gate, ingress_step, pattern
         from mas.runtime.kernel.orchestrator import RuntimeKernel
         from mas.runtime.machines.policy import PolicySet
 
@@ -298,6 +300,15 @@ class Tape:
             lambda r: r,
         )
 
+        for ask, name in (("handle", "handle_event"), ("steer", "on_steer"), ("evaluate", "evaluate_next")):
+            self._patch(
+                pattern,
+                ask,
+                f"pattern.{name}",
+                _pattern_args(ask),
+                lambda r: [type(x).__name__ for x in r] if isinstance(r, list) else r,
+            )
+
         original = RuntimeKernel.transition
         tape = self
 
@@ -311,24 +322,9 @@ class Tape:
     def __exit__(self, *exc: object) -> None:
         self._stack.close()
 
-    def _wrap_pattern(self, kernel: Any) -> None:
-        if getattr(kernel.plugin, "_cassette", False):
-            return
-        for method in ("handle_event", "on_steer", "evaluate_next"):
-            if hasattr(kernel.plugin, method):
-                self._patch(
-                    kernel.plugin,
-                    method,
-                    f"pattern.{method}",
-                    _pattern_args(method),
-                    lambda r: [type(x).__name__ for x in r] if isinstance(r, list) else r,
-                )
-        kernel.plugin._cassette = True
-
     def _record(self, kernel: Any, original: Callable[[Any, Any], Any], event: Any) -> Any:
         from mas.runtime.machines import trace
 
-        self._wrap_pattern(kernel)
         number = self._kernels.setdefault(id(kernel), len(self._kernels) + 1)
         self._calls.items.clear()
         self._steps.clear()

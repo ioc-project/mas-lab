@@ -750,11 +750,11 @@ class PipelineExecutor:
         from mas.lab.benchmark.pipeline.channel import get_channel, install_channel
         from mas.lab.benchmark.pipeline.config import pipeline_settings
         from mas.lab.benchmark.pipeline.fanout import (
-            folds_batches,
             publish_output_stream,
             pump_stream,
             stream_sealed,
         )
+        from mas.lab.benchmark.pipeline.incremental import folds_batches
         from mas.lab.benchmark.pipeline.keys import run_key_from_parts
         from mas.lab.benchmark.pipeline.scheduler import (
             Node,

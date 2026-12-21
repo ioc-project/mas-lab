@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-from __future__ import annotations
+
 """Adapters for loading kg.json as plotter input.
 
 Converts kg.json graph nodes into the same internal formats that the
@@ -33,9 +33,11 @@ it into a ``FacetQuery`` via :meth:`FacetQuery.from_dict`, runs ``KGSource.load(
 and streams the resulting chart JSON back to the browser.
 """
 
+from __future__ import annotations
+
 import json
 import logging
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Iterator, TypedDict, Union
 
@@ -48,33 +50,35 @@ class KGStreamChunk(TypedDict):
     ``done=True`` marks the final chunk — consumers should stop iterating.
     The same shape is emitted over WebSocket to the browser (JSON-serialisable).
     """
+
     records: list[dict[str, Any]]
-    events:  list[dict[str, Any]]
-    done:    bool
+    events: list[dict[str, Any]]
+    done: bool
+
 
 # Node-type → call_type mapping (matches multilevel_trajectory._KIND_BASE_TO_TYPE)
 _NODE_TYPE_TO_CALL_TYPE: dict[str, str] = {
-    "AgentCall":      "AgentCall",
-    "LLMCall":        "LLMCall",
-    "ToolCall":       "ToolCall",
-    "SkillCall":      "SkillCall",
+    "AgentCall": "AgentCall",
+    "LLMCall": "LLMCall",
+    "ToolCall": "ToolCall",
+    "SkillCall": "SkillCall",
     "ProcessingCall": "ProcessingCall",
-    "ThinkingCall":   "ThinkingCall",
-    "MITMCall":       "MITMCall",
-    "MASCall":        "MASCall",
-    "TaskCall":       "TaskCall",
+    "ThinkingCall": "ThinkingCall",
+    "MITMCall": "MITMCall",
+    "MASCall": "MASCall",
+    "TaskCall": "TaskCall",
 }
 
 _CALL_TYPE_TO_LEVEL: dict[str, str] = {
-    "AgentCall":      "agent",
-    "LLMCall":        "call",
-    "ToolCall":       "call",
-    "SkillCall":      "call",
+    "AgentCall": "agent",
+    "LLMCall": "call",
+    "ToolCall": "call",
+    "SkillCall": "call",
     "ProcessingCall": "call",
-    "ThinkingCall":   "call",
-    "MITMCall":       "call",
-    "MASCall":        "mas",
-    "TaskCall":       "task",
+    "ThinkingCall": "call",
+    "MITMCall": "call",
+    "MASCall": "mas",
+    "TaskCall": "task",
 }
 
 
@@ -108,20 +112,20 @@ def kg_to_call_records(kg: dict[str, Any]) -> list[dict[str, Any]]:
             continue
 
         record: dict[str, Any] = {
-            "call_id":        node.get("callId") or node.get("id", ""),
+            "call_id": node.get("callId") or node.get("id", ""),
             "parent_call_id": node.get("parentCallId"),
-            "_has_ids":       True,  # KG always has call_ids
-            "call_type":      call_type,
-            "level":          _CALL_TYPE_TO_LEVEL.get(call_type, "call"),
-            "agent_id":       node.get("agentId") or node.get("agentName", ""),
-            "start_ts":       float(node.get("startTime") or 0),
-            "end_ts":         float(node.get("endTime") or 0),
-            "input":          "",
-            "output":         "",
-            "label":          "",
-            "tool_name":      "",
-            "model":          "",
-            "thinking":       "",
+            "_has_ids": True,  # KG always has call_ids
+            "call_type": call_type,
+            "level": _CALL_TYPE_TO_LEVEL.get(call_type, "call"),
+            "agent_id": node.get("agentId") or node.get("agentName", ""),
+            "start_ts": float(node.get("startTime") or 0),
+            "end_ts": float(node.get("endTime") or 0),
+            "input": "",
+            "output": "",
+            "label": "",
+            "tool_name": "",
+            "model": "",
+            "thinking": "",
             "processing_name": "",
         }
 
@@ -213,97 +217,6 @@ def _normalize_timestamps(
     return offset
 
 
-def _synthesize_agent_calls(
-    kg: dict[str, Any],
-    records: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    """Create AgentCall records for agents that only appear as LLM/Tool calls."""
-    nodes = kg.get("nodes", [])
-    edges = kg.get("edges", [])
-
-    existing_agents = {
-        r.get("agent_id")
-        for r in records
-        if r.get("call_type") == "AgentCall" and r.get("agent_id")
-    }
-
-    # Map delegated agent → delegating tool call id (callsAgent edges).
-    delegate_parent: dict[str, str] = {}
-    nodes_by_id = {n.get("id", ""): n for n in nodes}
-    for edge in edges:
-        if (edge.get("edge_type") or edge.get("type")) != "callsAgent":
-            continue
-        tgt = edge.get("target") or edge.get("to_id") or ""
-        src = edge.get("source") or edge.get("from_id") or ""
-        agent_id = tgt
-        if tgt in nodes_by_id:
-            agent_id = (
-                nodes_by_id[tgt].get("agentId")
-                or nodes_by_id[tgt].get("agentName")
-                or tgt
-            )
-        if agent_id and src:
-            delegate_parent[str(agent_id)] = str(src)
-
-    # Root agent AgentCall (entry orchestrator).
-    root_agent_call = next(
-        (r for r in records if r.get("call_type") == "AgentCall" and not r.get("parent_call_id")),
-        None,
-    )
-    if root_agent_call is None:
-        root_agent_call = next(
-            (r for r in records if r.get("call_type") == "AgentCall"),
-            None,
-        )
-    root_parent = root_agent_call.get("call_id") if root_agent_call else None
-
-    work_agents: dict[str, list[dict]] = {}
-    for rec in records:
-        if rec.get("call_type") not in {"LLMCall", "ToolCall", "ProcessingCall"}:
-            continue
-        aid = rec.get("agent_id") or ""
-        if not aid or aid in {"mas", "agent"}:
-            continue
-        work_agents.setdefault(aid, []).append(rec)
-
-    synth: list[dict[str, Any]] = []
-    for agent_id, calls in sorted(work_agents.items()):
-        if agent_id in existing_agents:
-            continue
-        start_ts = min(float(c.get("start_ts") or 0) for c in calls)
-        end_ts = max(float(c.get("end_ts") or 0) for c in calls)
-        parent_tool = delegate_parent.get(agent_id)
-        parent_call_id = root_parent
-        if parent_tool:
-            tool_rec = next((r for r in records if r.get("call_id") == parent_tool), None)
-            if tool_rec and tool_rec.get("parent_call_id"):
-                parent_call_id = tool_rec["parent_call_id"]
-        call_id = f"agent-exec-{agent_id}"
-        synth.append({
-            "call_id": call_id,
-            "parent_call_id": parent_call_id,
-            "_has_ids": True,
-            "call_type": "AgentCall",
-            "level": "agent",
-            "agent_id": agent_id,
-            "start_ts": start_ts,
-            "end_ts": end_ts,
-            "input": "",
-            "output": "",
-            "label": agent_id,
-            "tool_name": "",
-            "model": "",
-            "thinking": "",
-            "processing_name": "",
-            "_synthetic": True,
-        })
-        for c in calls:
-            if not c.get("parent_call_id"):
-                c["parent_call_id"] = call_id
-
-    return synth
-
-
 def _synthesize_context_contributions(
     kg: dict[str, Any],
     records: list[dict[str, Any]],
@@ -313,11 +226,7 @@ def _synthesize_context_contributions(
     edges = kg.get("edges", [])
     nodes_by_id = {n.get("id", ""): n for n in nodes}
 
-    llm_by_id = {
-        r["call_id"]: r
-        for r in records
-        if r.get("call_type") == "LLMCall" and r.get("call_id")
-    }
+    llm_by_id = {r["call_id"]: r for r in records if r.get("call_type") == "LLMCall" and r.get("call_id")}
     for node in nodes:
         if node.get("node_type") != "LLMCall":
             continue
@@ -360,21 +269,23 @@ def _synthesize_context_contributions(
         if llm_rec and not ts:
             ts = float(llm_rec.get("start_ts") or 0)
 
-        events.append({
-            "kind": "context_part_contributed",
-            "timestamp": ts,
-            "agent_id": agent_id,
-            "llm_call_id": llm_id or None,
-            "part_id": node.get("partId") or node.get("id", ""),
-            "source": node.get("source") or node.get("sectionId") or "?",
-            "access_mechanism": node.get("accessMechanism") or node.get("mechanism") or "inject",
-            "cause_type": node.get("causeType") or "deterministic",
-            "token_estimate": node.get("tokenEstimate") or 0,
-            "retained": node.get("retained", True),
-            "content": node.get("content") or "",
-            "content_preview": node.get("contentPreview") or node.get("content") or "",
-            "placement": node.get("sectionId") or "",
-        })
+        events.append(
+            {
+                "kind": "context_part_contributed",
+                "timestamp": ts,
+                "agent_id": agent_id,
+                "llm_call_id": llm_id or None,
+                "part_id": node.get("partId") or node.get("id", ""),
+                "source": node.get("source") or node.get("sectionId") or "?",
+                "access_mechanism": node.get("accessMechanism") or node.get("mechanism") or "inject",
+                "cause_type": node.get("causeType") or "deterministic",
+                "token_estimate": node.get("tokenEstimate") or 0,
+                "retained": node.get("retained", True),
+                "content": node.get("content") or "",
+                "content_preview": node.get("contentPreview") or node.get("content") or "",
+                "placement": node.get("sectionId") or "",
+            }
+        )
 
     return events
 
@@ -447,42 +358,6 @@ def _kg_to_plot_inputs(
     return records, events
 
 
-def _enrich_kg_plot_data(
-    kg: dict[str, Any],
-    records: list[dict[str, Any]],
-    events: list[dict[str, Any]],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Enrich a raw ``(kg_to_call_records(kg), kg_to_events(kg))`` pair:
-    adds synthesized ``AgentCall`` records for delegate agents that only
-    appear via LLM/tool calls (:func:`_synthesize_agent_calls`) and
-    ``context_part_contributed`` events rebuilt from ``ContextContribution``
-    nodes (:func:`_synthesize_context_contributions`), then normalizes
-    timestamps to start at ``t=0``.
-
-    This is a separate, non-composable entry point from
-    :func:`_kg_to_plot_inputs` -- that function already synthesizes
-    ``context_part_contributed`` events internally, so it is not meant to
-    feed its output back into this one. As a safety net against exactly
-    that mistake, CPR synthesis here is idempotent on ``part_id``: any
-    ``context_part_contributed`` event already present in *events* is left
-    alone rather than duplicated.
-    """
-    records = list(records) + _synthesize_agent_calls(kg, records)
-    existing_part_ids = {
-        e.get("part_id") for e in events if e.get("kind") == "context_part_contributed"
-    }
-    new_cpr_events = [
-        e
-        for e in _synthesize_context_contributions(kg, records)
-        if e.get("part_id") not in existing_part_ids
-    ]
-    events = list(events) + new_cpr_events
-    records.sort(key=lambda r: r["start_ts"])
-    events.sort(key=lambda e: float(e.get("timestamp") or 0))
-    _normalize_timestamps(records, events)
-    return records, events
-
-
 def kg_to_events(kg: dict[str, Any]) -> list[dict[str, Any]]:
     """Convert kg.json into a flat event list for plotters that expect events.
 
@@ -508,22 +383,26 @@ def kg_to_events(kg: dict[str, Any]) -> list[dict[str, Any]]:
         tgt_node = nodes_by_id.get(tgt_id, {})
         cid = f"route-{route_seq}"
         route_seq += 1
-        events.append({
-            "kind": "routing",
-            "timestamp": float(src_node.get("startTime") or 0),
-            "source_agent_id": src_node.get("agentId", ""),
-            "target_agent_id": tgt_node.get("agentId") or tgt_node.get("agentName", ""),
-            "task": src_node.get("inputContent") or src_node.get("toolArguments", ""),
-            "correlation_id": cid,
-        })
-        events.append({
-            "kind": "routing_result",
-            "timestamp": float(src_node.get("endTime") or 0),
-            "source_agent_id": src_node.get("agentId", ""),
-            "target_agent_id": tgt_node.get("agentId") or tgt_node.get("agentName", ""),
-            "status": src_node.get("status", "success"),
-            "correlation_id": cid,
-        })
+        events.append(
+            {
+                "kind": "routing",
+                "timestamp": float(src_node.get("startTime") or 0),
+                "source_agent_id": src_node.get("agentId", ""),
+                "target_agent_id": tgt_node.get("agentId") or tgt_node.get("agentName", ""),
+                "task": src_node.get("inputContent") or src_node.get("toolArguments", ""),
+                "correlation_id": cid,
+            }
+        )
+        events.append(
+            {
+                "kind": "routing_result",
+                "timestamp": float(src_node.get("endTime") or 0),
+                "source_agent_id": src_node.get("agentId", ""),
+                "target_agent_id": tgt_node.get("agentId") or tgt_node.get("agentName", ""),
+                "status": src_node.get("status", "success"),
+                "correlation_id": cid,
+            }
+        )
 
     # Also synthesize routing from contains edges between AgentCalls
     for edge in edges:
@@ -535,33 +414,37 @@ def kg_to_events(kg: dict[str, Any]) -> list[dict[str, Any]]:
         if src_node.get("node_type") == "AgentCall" and tgt_node.get("node_type") == "AgentCall":
             cid = f"route-{route_seq}"
             route_seq += 1
-            events.append({
-                "kind": "routing",
-                "timestamp": float(tgt_node.get("startTime") or 0),
-                "source_agent_id": src_node.get("agentId", ""),
-                "target_agent_id": tgt_node.get("agentId", ""),
-                "task": tgt_node.get("inputContent", ""),
-                "correlation_id": cid,
-            })
-            events.append({
-                "kind": "routing_result",
-                "timestamp": float(tgt_node.get("endTime") or 0),
-                "source_agent_id": src_node.get("agentId", ""),
-                "target_agent_id": tgt_node.get("agentId", ""),
-                "status": tgt_node.get("status", "success"),
-                "correlation_id": cid,
-            })
+            events.append(
+                {
+                    "kind": "routing",
+                    "timestamp": float(tgt_node.get("startTime") or 0),
+                    "source_agent_id": src_node.get("agentId", ""),
+                    "target_agent_id": tgt_node.get("agentId", ""),
+                    "task": tgt_node.get("inputContent", ""),
+                    "correlation_id": cid,
+                }
+            )
+            events.append(
+                {
+                    "kind": "routing_result",
+                    "timestamp": float(tgt_node.get("endTime") or 0),
+                    "source_agent_id": src_node.get("agentId", ""),
+                    "target_agent_id": tgt_node.get("agentId", ""),
+                    "status": tgt_node.get("status", "success"),
+                    "correlation_id": cid,
+                }
+            )
 
     # -- Call nodes → start/end event pairs --
     _TYPE_TO_KIND: dict[str, str] = {
-        "AgentCall":      "execution",
-        "MASCall":        "mas_call",
-        "LLMCall":        "llm_call",
-        "ToolCall":       "tool_call",
-        "SkillCall":      "skill_execution",
+        "AgentCall": "execution",
+        "MASCall": "mas_call",
+        "LLMCall": "llm_call",
+        "ToolCall": "tool_call",
+        "SkillCall": "skill_execution",
         "ProcessingCall": "processing",
-        "ThinkingCall":   "thinking",
-        "MITMCall":       "processing",
+        "ThinkingCall": "thinking",
+        "MITMCall": "processing",
     }
 
     for node in nodes:
@@ -648,6 +531,7 @@ def kg_to_events(kg: dict[str, Any]) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------
 # KGView — faceted access layer over call records
 # ---------------------------------------------------------------------------
+
 
 class KGView:
     """Lightweight faceted access layer over a kg.json call-record set.
@@ -753,6 +637,7 @@ class KGView:
 # FacetQuery — filter spec for KG-backed trajectory queries
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class FacetQuery:
     """Lightweight filter spec for KG-backed trajectory queries.
@@ -780,11 +665,11 @@ class FacetQuery:
         q = FacetQuery.from_dict(ws_payload)
     """
 
-    session_id:  str | None = None
-    run_id:      str | None = None
-    agent_ids:   list[str] | None = field(default=None)
-    call_types:  list[str] | None = field(default=None)
-    time_range:  tuple[float, float] | None = field(default=None)
+    session_id: str | None = None
+    run_id: str | None = None
+    agent_ids: list[str] | None = field(default=None)
+    call_types: list[str] | None = field(default=None)
+    time_range: tuple[float, float] | None = field(default=None)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialise to a JSON-compatible dict."""
@@ -799,17 +684,18 @@ class FacetQuery:
         """
         tr = d.get("time_range") or d.get("timeRange")
         return cls(
-            session_id  = d.get("session_id") or d.get("sessionId"),
-            run_id      = d.get("run_id")      or d.get("runId"),
-            agent_ids   = d.get("agent_ids")   or d.get("agentIds"),
-            call_types  = d.get("call_types")  or d.get("callTypes"),
-            time_range  = tuple(tr) if tr and len(tr) == 2 else None,
+            session_id=d.get("session_id") or d.get("sessionId"),
+            run_id=d.get("run_id") or d.get("runId"),
+            agent_ids=d.get("agent_ids") or d.get("agentIds"),
+            call_types=d.get("call_types") or d.get("callTypes"),
+            time_range=tuple(tr) if tr and len(tr) == 2 else None,
         )
 
 
 # ---------------------------------------------------------------------------
 # KGSource — high-level data source: KG + FacetQuery → (records, events)
 # ---------------------------------------------------------------------------
+
 
 class KGSource:
     """High-level data source backed by a kg.json dict (or file path).
@@ -894,18 +780,16 @@ class KGSource:
         # Apply session / run filters (attributes propagated by denormalize)
         if query.session_id:
             sid = query.session_id.lower()
-            nodes_by_id: dict[str, dict] = {
-                n.get("id", ""): n for n in kg.get("nodes", [])
-            }
             # Filter records to those whose KG node carries the matching sessionId
             allowed_ids: set[str] = {
-                n.get("id", "")
-                for n in kg.get("nodes", [])
-                if str(n.get("sessionId") or "").lower() == sid
+                n.get("id", "") for n in kg.get("nodes", []) if str(n.get("sessionId") or "").lower() == sid
             }
             records = [r for r in records if r.get("call_id", "") in allowed_ids]
-            events  = [e for e in events  if e.get("call_id", "") in allowed_ids
-                       or e.get("correlation_id", "").startswith("route-")]
+            events = [
+                e
+                for e in events
+                if e.get("call_id", "") in allowed_ids or e.get("correlation_id", "").startswith("route-")
+            ]
 
         if query.run_id:
             rid = query.run_id.lower()
@@ -914,8 +798,9 @@ class KGSource:
         if query.agent_ids:
             allowed = {a.lower() for a in query.agent_ids}
             records = [r for r in records if r.get("agent_id", "").lower() in allowed]
-            events  = [e for e in events  if e.get("agent_id", "").lower() in allowed
-                       or e.get("kind", "").startswith("routing")]
+            events = [
+                e for e in events if e.get("agent_id", "").lower() in allowed or e.get("kind", "").startswith("routing")
+            ]
 
         if query.call_types:
             allowed_ct = set(query.call_types)
@@ -923,11 +808,10 @@ class KGSource:
 
         if query.time_range:
             t0, t1 = query.time_range
-            records = [r for r in records if r.get("end_ts", 0) >= t0
-                       and r.get("start_ts", 0) <= t1]
-            events  = [e for e in events
-                       if float(e.get("timestamp") or 0) >= t0
-                       and float(e.get("timestamp") or 0) <= t1]
+            records = [r for r in records if r.get("end_ts", 0) >= t0 and r.get("start_ts", 0) <= t1]
+            events = [
+                e for e in events if float(e.get("timestamp") or 0) >= t0 and float(e.get("timestamp") or 0) <= t1
+            ]
 
         return records, events
 
@@ -964,8 +848,7 @@ class KGSource:
         records, events = self.load(query)
         if not records:
             logger.warning(
-                "KGSource.stream(): load() returned 0 records "
-                "(query=%r). Yielding empty terminal chunk.",
+                "KGSource.stream(): load() returned 0 records (query=%r). Yielding empty terminal chunk.",
                 query,
             )
         yield KGStreamChunk(records=records, events=events, done=True)

@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from mas.library.standard.lib.identity.observe import validate_event
 from mas.library.standard.plugins.identity.layer import reset_shared
-from mas.runtime.boundary.obs.event_stream import EventStream, reset_event_stream, set_event_stream
+from mas.runtime.contracts.events import EventStream, reset_event_stream, set_event_stream
 from mas.runtime.registry import register_plugin, unregister_plugin
 from mas.testkit.mocks.identity import bound_secrets
 from wiring_builders import SECRETS

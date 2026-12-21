@@ -16,7 +16,7 @@ Four concerns look alike in code, because each ends up patching an in-memory spe
 - An **overlay** is a small YAML file merged on top of a manifest. The **agent spec** holds LLM inference parameters, tools, skills, and memory.
 - **Execution** holds the engine queue, LLM cache policy, streaming, and parallel tool calls.
 
-Cache is the awkward case. It is shaped like infrastructure: it is an `InfraMiddleware` in the engine's infra pipeline (`runtime/src/mas/runtime/engine/infra_pipeline.py`). But whether it is on is a per-run choice, not a fixed property of the environment.
+Cache is the awkward case. It is shaped like infrastructure: it is an `InfraMiddleware` in the engine's infra pipeline (`runtime/src/mas/runtime/layers/pipeline.py`). But whether it is on is a per-run choice, not a fixed property of the environment.
 
 Example: one run records with the cache on, another replays. Both use the same flavour and infra. Only the execution settings differ.
 
@@ -33,7 +33,7 @@ Example: one run records with the cache on, another replays. Both use the same f
     - `Infra` to a plain merge-patch.
 
     `merge_flavour_overlay` is deliberately narrow. It rejects any patch key that is not a property of the Flavour schema. An overlay therefore cannot reintroduce model or skill state through a flavour.
-5. **Observability and governance live on Control.** Agent `spec.observability` / `governance` are leftover: deprecated and still applied when no matching Control names them. `--events*` is a shortcut on the agent or MAS. A Control the Flavour attaches has an observability set and a governance set; attach does not copy them onto the agent. Overlay patches that set those keys target `kind: Control`. Flavour `bind.events` names infra rows to send events to; each row adds its plugin to the selection. Native still records unless a Control named the observability list (including `[]`) or leftover agent observability named plugins. Leftover Flavour `observability` is unread. Agent `spec.control` is ControlBinding: `retry` and `circuit_breaker` still apply (deprecated); `budget` and `rate_limiter` are unread. It is not a leftover plugin list.
+5. **Observability and governance live on Control.** Agent `spec.observability` / `governance` are leftover: deprecated and still applied when no matching Control names them. A Control the Flavour attaches has an observability set and a governance set; attach does not copy them onto the agent. Overlay patches that set those keys target `kind: Control`. Flavour `bind.events` names infra rows to send events to; each row adds its plugin to the selection. Native still records unless a Control named the observability list (including `[]`) or leftover agent observability named plugins. Leftover Flavour `observability` is unread. Agent `spec.control` is ControlBinding: `retry` and `circuit_breaker` still apply (deprecated); `budget` and `rate_limiter` are unread. It is not a leftover plugin list.
 
 ## Consequences
 
@@ -43,7 +43,7 @@ Each concern has one owner and one mechanism.
 |---|---|---|
 | Endpoints, API keys, model wire names, tool name-to-implementation mapping | **Infra** (`infra/v1`: `InfraBundle`, `LLMProxy`, `ToolProvider`, ...) | `--infra-ref` or workspace `infra_refs` only. Never Agent, MAS, or overlay YAML. |
 | Which infra row each agent rides | **Flavour** (`spec.bind`) | `--flavour NAME` or `--flavour PATH`, optionally patched by an overlay with `target.kind: Flavour`. `spec.bind.agent_comm` names the infra rows agent-to-agent calls ride; the rows themselves are infra. The protocol is the row's, never the Flavour's. |
-| Observability plugin *selection* | `--events*` on the agent or MAS; event plugins in a Control observability set | Leftover Flavour `observability` is unread. `bind.events` names sink rows. Native records unless a Control named the observability list (including `[]`) or leftover agent observability named plugins. |
+| Observability plugin *selection* | `--control` on the run; event plugins in a Control observability set | Leftover Flavour `observability` is unread. `bind.events` names sink rows. Native records unless a Control named the observability list (including `[]`) or leftover agent observability named plugins. |
 | Observability set and governance set | `kind: Control` (`spec.observability`, `spec.governance`) attached by Flavour `spec.control` | Matching Controls union both by plugin id (a later Control's config for the same id wins). Governance order on a transition is each plugin's `priority` (higher first, default 0). Attach does not copy them onto the agent. Overlay patches that set those keys target `kind: Control`. |
 | LLM inference parameters, tools, skills, memory | **Agent spec / overlay** | `merge_agent_overlay`, CLI overlay builders. |
 | Engine queue, LLM disk-cache policy, streaming, parallel tool calls | **RuntimeEngine** (`infra/v1`) | Workspace `runtime_refs`, `--runtime-ref`. |

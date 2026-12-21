@@ -11,13 +11,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from mas.library.standard.lib.observability.trace_io import DEFAULT_LEVEL
 from mas.runtime import hostenv
 from mas.runtime.secrets.manifest import check_manifest
 from mas.runtime.spec.yaml_errors import safe_yaml_load
-from mas.runtime.trace_io import DEFAULT_LEVEL
 from mas.runtime.workspace_config import (
+    RuntimeWorkspaceConfig,
     find_workspace_file,
-    normalize_manifest_libraries,
     resolve_config_relative,
     user_config_path,
 )
@@ -51,17 +51,29 @@ def bound_infra_refs() -> list[str] | None:
     return None if refs is None else list(refs)
 
 
+def _merge_refs(first: list[str], user: list[str] | None, last: list[str], *, drop_user: bool) -> list[str]:
+    """Ordered union without duplicates or empties: ``first``, then ``user`` unless dropped, then ``last``."""
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for ref in first + ([] if drop_user else list(user or [])) + last:
+        if ref and ref not in seen:
+            seen.add(ref)
+            ordered.append(ref)
+    return ordered
+
+
+def _refs_from_env(name: str) -> list[str]:
+    """Parse a comma- or space-separated list of refs from the host environment variable ``name``."""
+    return [p for p in hostenv.get(name, "").replace(",", " ").split() if p]
+
+
 def infra_refs_from_env() -> list[str]:
     """Parse ``MAS_INFRA_REFS`` (comma- or space-separated bundle refs).
 
     Last-resort override of workspace ``infra_refs`` (CLI ``--infra-ref`` still
     wins); declare refs in ``config.yaml`` or pass ``--infra-ref`` instead.
     """
-    raw = hostenv.get(_ENV_INFRA_REFS, "").strip()
-    if not raw:
-        return []
-    parts = [p.strip() for p in raw.replace(",", " ").split() if p.strip()]
-    return parts
+    return _refs_from_env(_ENV_INFRA_REFS)
 
 
 def merge_infra_refs(
@@ -72,29 +84,12 @@ def merge_infra_refs(
     workspace_found: bool = False,
 ) -> list[str]:
     """Merge infra refs: workspace < user default < CLI (never agent/MAS manifests)."""
-    seen: set[str] = set()
-    ordered: list[str] = []
-    user_part = [] if (workspace_found and workspace_refs) else list(user_refs or [])
-    for ref in workspace_refs + user_part + cli_refs:
-        if ref and ref not in seen:
-            seen.add(ref)
-            ordered.append(ref)
-    return ordered
+    return _merge_refs(workspace_refs, user_refs, cli_refs, drop_user=workspace_found and bool(workspace_refs))
 
 
 def runtime_refs_from_env() -> list[str]:
     """Parse ``MAS_RUNTIME_REFS`` (comma- or space-separated RuntimeEngine refs)."""
-    raw = hostenv.get(_ENV_RUNTIME_REFS, "").strip()
-    if not raw:
-        return []
-    parts = [p.strip() for p in raw.replace(",", " ").split() if p.strip()]
-    return parts
-
-
-def collect_mas_infra_refs(config: dict[str, Any]) -> list[str]:
-    # Infrastructure is deployment configuration, supplied by workspace or CLI.
-    # MAS/Agent specs deliberately do not carry infra references.
-    return []
+    return _refs_from_env(_ENV_RUNTIME_REFS)
 
 
 def merge_runtime_refs(
@@ -105,43 +100,23 @@ def merge_runtime_refs(
     workspace_found: bool = False,
 ) -> list[str]:
     """Merge runtime refs: workspace < user default < CLI (additive, de-duplicated)."""
-    seen: set[str] = set()
-    ordered: list[str] = []
-    user_part = [] if (workspace_found and workspace_refs) else list(user_refs or [])
-    for ref in workspace_refs + user_part + cli_refs:
-        if ref and ref not in seen:
-            seen.add(ref)
-            ordered.append(ref)
-    return ordered
+    return _merge_refs(workspace_refs, user_refs, cli_refs, drop_user=workspace_found and bool(workspace_refs))
 
 
-def collect_infra_interceptors(config: dict[str, Any]) -> list[str]:
-    """Read deployment middleware from workspace/CLI configuration only."""
-    return []
-
-
-def merge_infra_interceptors(
+def merge_middleware_refs(
     *,
-    workspace_interceptors: list[str],
-    cli_interceptors: list[str],
+    workspace_refs: list[str],
+    cli_refs: list[str],
     user_refs: list[str] | None = None,
 ) -> list[str]:
     """Merge interceptor refs: workspace first, then user ``default_pipeline`` if the workspace sets none, then CLI."""
-    seen: set[str] = set()
-    ordered: list[str] = []
-    user_part = [] if workspace_interceptors else list(user_refs or [])
-    for ref in workspace_interceptors + user_part + cli_interceptors:
-        if ref and ref not in seen:
-            seen.add(ref)
-            ordered.append(ref)
-    return ordered
+    return _merge_refs(workspace_refs, user_refs, cli_refs, drop_user=bool(workspace_refs))
 
 
 @dataclass
-class WorkspaceConfig:
-    _data: dict[str, Any] = field(default_factory=dict)
-    _path: Path | None = None
-    _config_file: Path | None = None
+class WorkspaceConfig(RuntimeWorkspaceConfig):
+    """The workspace ``config.yaml`` as ctl reads it: what the runtime reads, and the refs, traces and ``mas_ctl``
+    block."""
 
     @classmethod
     def load(cls, start: Path | None = None) -> WorkspaceConfig:
@@ -172,14 +147,6 @@ class WorkspaceConfig:
             self._path,
             self._config_file,
         )
-
-    @property
-    def found(self) -> bool:
-        return self._path is not None
-
-    @property
-    def root(self) -> Path | None:
-        return self._path
 
     @property
     def infra_refs(self) -> list[str]:
@@ -217,36 +184,10 @@ class WorkspaceConfig:
         return self.runtime_refs
 
     @property
-    def infra_interceptors(self) -> list[str]:
-        from mas.runtime.engine.call_kinds import as_str_list, read_aliased_field
+    def middleware_refs(self) -> list[str]:
+        from mas.runtime.layers.call_kinds import as_str_list
 
-        where = str(self._config_file or "workspace")
-        raw = read_aliased_field(self._data, "middleware", "infra_interceptors", where=where)
-        return as_str_list(raw)
-
-    @property
-    def manifest_libraries(self) -> dict[str, str]:
-        return normalize_manifest_libraries(self._data.get("manifest_libraries"))
-
-    @property
-    def raw_manifest_libraries(self) -> Any:
-        """The ``manifest_libraries`` YAML value, unmodified.
-
-        Unlike :attr:`manifest_libraries` (which, for a list input, keys the
-        result by trailing directory name and so collapses two search-path
-        entries that share one), this never loses an entry. Pass it to
-        :func:`mas.runtime.workspace_config.library_search_paths` to get
-        every search-path entry back.
-        """
-        return self._data.get("manifest_libraries")
-
-    @property
-    def default_model(self) -> str | None:
-        defaults = self._data.get("defaults") or {}
-        if isinstance(defaults, dict):
-            model = defaults.get("model")
-            return str(model) if model else None
-        return None
+        return as_str_list(self._data.get("middleware"))
 
     @property
     def mas_ctl(self) -> dict[str, Any]:
@@ -278,20 +219,6 @@ class WorkspaceConfig:
     def cache_read_only(self) -> bool:
         """True when ``mas_ctl.cache: read-only`` makes recorded answers the default."""
         return str(self.mas_ctl.get("cache") or "").strip().lower() == "read-only"
-
-    @property
-    def paths(self) -> dict[str, str]:
-        raw = self._data.get("paths") or {}
-        return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
-
-    @property
-    def config_path(self) -> Path | None:
-        return self._config_file
-
-    @property
-    def infra_bundle_refs(self) -> list[str]:
-        """Workspace infra bundle refs (InfraBundle / LLMProxy paths or library refs)."""
-        return self.infra_refs
 
     @property
     def deployment_name(self) -> str | None:

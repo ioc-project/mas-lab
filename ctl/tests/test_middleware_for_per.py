@@ -6,9 +6,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-from mas.ctl.infra.resolve import InfraResolveError, resolve_infra_refs
-from mas.runtime.engine.infra_pipeline import filter_pipeline_for_kind, middleware_id
+from mas.ctl.infra.resolve import resolve_infra_refs
+from mas.runtime.layers.pipeline import filter_pipeline_for_kind, middleware_id
 
 
 def _proxy(path: Path, *, name: str, api_base: str) -> Path:
@@ -96,51 +95,6 @@ def test_tool_step_is_skipped_for_llm_and_the_reverse(tmp_path: Path) -> None:
     assert "llm_scheduler" not in [middleware_id(step) for step in tool_steps]
 
 
-def test_applies_to_alias_warns(tmp_path: Path) -> None:
-    import warnings
-
-    path = tmp_path / "cache.yaml"
-    path.write_text(
-        "apiVersion: infra/v1\n"
-        "kind: InfraMiddleware\n"
-        "metadata: {name: cache}\n"
-        "spec:\n"
-        "  middleware: llm_cache\n"
-        "  applies_to: [LLM_CALL]\n",
-        encoding="utf-8",
-    )
-    from mas.runtime.engine.call_kinds import reset_alias_warnings
-
-    reset_alias_warnings()
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        infra = resolve_infra_refs([str(path)], anchor=tmp_path)
-    assert any("applies_to" in str(item.message) for item in caught)
-    steps = list(infra.llm_proxy.get("pipeline") or [])
-    assert steps
-    assert steps[0].get("for") == ["llm"]
-
-
-def test_pipeline_and_interceptors_mix_is_an_error(tmp_path: Path) -> None:
-    path = tmp_path / "arm.yaml"
-    path.write_text(
-        "apiVersion: infra/v1\n"
-        "kind: LLMProxy\n"
-        "metadata: {name: arm}\n"
-        "spec:\n"
-        "  protocol: openai\n"
-        "  proxy: {api_base: https://arm.example/v1, api_key: {secret: openai}}\n"
-        "  models: {allowed: [m]}\n"
-        "  pipeline:\n"
-        "    - layer: llm_scheduler\n"
-        "  interceptors:\n"
-        "    - middleware: llm_cache\n",
-        encoding="utf-8",
-    )
-    with pytest.raises(InfraResolveError, match="mix"):
-        resolve_infra_refs([str(path)], anchor=tmp_path)
-
-
 def test_cli_override_round_trip_cache_params(tmp_path: Path) -> None:
     arm = _proxy(tmp_path / "arm.yaml", name="arm", api_base="https://arm.example/v1")
     cache = _mw(tmp_path / "cache.yaml", name="cache", middleware="llm_cache")
@@ -158,7 +112,7 @@ def test_undeclared_step_stays_llm_only(tmp_path: Path) -> None:
     arm = _proxy(tmp_path / "arm.yaml", name="arm", api_base="https://arm.example/v1")
     custom = tmp_path / "audit.yaml"
     custom.write_text(
-        "apiVersion: infra/v1\nkind: InfraMiddleware\nmetadata: {name: audit}\nspec:\n  middleware: my_custom_audit\n",
+        "apiVersion: infra/v1\nkind: InfraMiddleware\nmetadata: {name: audit}\nspec:\n  layer: my_custom_audit\n",
         encoding="utf-8",
     )
     infra = resolve_infra_refs([str(arm), str(custom)], anchor=tmp_path)
@@ -211,19 +165,3 @@ def test_wraps_attaches_middleware_to_named_leaf(tmp_path: Path) -> None:
     infra = resolve_infra_refs([str(bundle)], anchor=tmp_path)
     assert [middleware_id(step) for step in infra.llm_proxies["arm"].get("pipeline") or []] == ["llm_scheduler"]
     assert not infra.llm_proxies["judge"].get("pipeline")
-
-
-def test_mixed_for_and_applies_to_is_an_error(tmp_path: Path) -> None:
-    path = tmp_path / "cache.yaml"
-    path.write_text(
-        "apiVersion: infra/v1\n"
-        "kind: InfraMiddleware\n"
-        "metadata: {name: cache}\n"
-        "spec:\n"
-        "  middleware: llm_cache\n"
-        "  for: llm\n"
-        "  applies_to: [LLM_CALL]\n",
-        encoding="utf-8",
-    )
-    with pytest.raises(InfraResolveError, match="mix"):
-        resolve_infra_refs([str(path)], anchor=tmp_path)

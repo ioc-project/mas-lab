@@ -34,7 +34,7 @@ from mas.library.standard.lib.identity.contract import (
     Verified,
     Verifier,
 )
-from mas.runtime.boundary.obs.event_stream import EventStream, reset_event_stream, set_event_stream
+from mas.runtime.contracts.events import EventStream, reset_event_stream, set_event_stream
 from mas.testkit.mocks.scripted import IDENTITY_ID, MockScripted
 
 AUD = {"protocol": "mcp", "target": "http://127.0.0.1:9"}

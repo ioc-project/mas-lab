@@ -45,12 +45,13 @@ LLM_KEYS = frozenset(
     "MAS_CTL_MODEL MAS_LLM_CACHE MAS_LLM_HTTP_RETRIES MAS_LLM_HTTP_RETRY_BACKOFF MAS_LLM_MODEL".split()
 )
 
-# What the scrubbed ``os.environ`` keeps for third-party code that reads it (the OpenTelemetry, observe and
-# A2A SDKs). ``OTEL_EXPORTER_OTLP_*HEADERS`` carry credentials and are not among them.
+# What the scrubbed ``os.environ`` keeps for third-party code that reads it (the OpenTelemetry and observe
+# SDKs, and what a library declares with :func:`declare_process_keep`).
+# ``OTEL_EXPORTER_OTLP_*HEADERS`` carry credentials and are not among them.
 PROCESS_KEEP = LLM_KEYS | frozenset(
     "OBSERVE_REALTIME_OBSERVABILITY_ENABLED OTEL_SDK_DISABLED OTEL_SERVICE_NAME OTEL_RESOURCE_ATTRIBUTES "
     "OTEL_PROPAGATORS OTEL_TRACES_EXPORTER OTEL_METRICS_EXPORTER OTEL_LOGS_EXPORTER OTEL_TRACES_SAMPLER "
-    "OTEL_TRACES_SAMPLER_ARG OTEL_LOG_LEVEL OTEL_INSTRUMENTATION_A2A_SDK_ENABLED OTEL_TRACES_PATH "
+    "OTEL_TRACES_SAMPLER_ARG OTEL_LOG_LEVEL OTEL_TRACES_PATH "
     "OTEL_EXPORTER_OTLP_ENDPOINT OTEL_EXPORTER_OTLP_TRACES_ENDPOINT OTEL_EXPORTER_OTLP_METRICS_ENDPOINT "
     "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT OTEL_EXPORTER_OTLP_PROTOCOL OTEL_EXPORTER_OTLP_TRACES_PROTOCOL "
     "OTEL_EXPORTER_OTLP_METRICS_PROTOCOL OTEL_EXPORTER_OTLP_LOGS_PROTOCOL OTEL_EXPORTER_OTLP_CERTIFICATE "
@@ -73,6 +74,24 @@ def declare_lab_keys(keys: Iterable[str]) -> None:
     entry point runs, once; declaring a key twice is harmless.
     """
     _DECLARED_BY_LIBRARIES.update(str(key) for key in keys)
+
+
+# Keys a library names for the scrubbed ``os.environ`` of the process (a third-party SDK of its own reads them there).
+_PROCESS_KEEP_BY_LIBRARIES: set[str] = set()
+
+
+def declare_process_keep(keys: Iterable[str]) -> None:
+    """Keep *keys* in the scrubbed ``os.environ`` and hand them to every lab child, as :data:`PROCESS_KEEP` are.
+
+    For a library whose third-party SDK reads a switch from the environment (an OpenTelemetry instrumentation flag).
+    They must not be credentials. Call it when the library's module is imported; declaring a key twice is harmless.
+    """
+    _PROCESS_KEEP_BY_LIBRARIES.update(str(key) for key in keys)
+
+
+def declared_process_keep() -> frozenset[str]:
+    """The keys libraries declared with :func:`declare_process_keep`."""
+    return frozenset(_PROCESS_KEEP_BY_LIBRARIES)
 
 
 def declared_lab_keys() -> frozenset[str]:

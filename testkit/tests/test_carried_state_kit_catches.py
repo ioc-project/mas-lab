@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
-from mas.runtime.boundary.agentcomm.carried import (
+from mas.runtime.contracts.carried import (
     UNKNOWN_FIELD,
     UNNEGOTIATED,
     UNTRUSTED,

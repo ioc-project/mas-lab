@@ -69,7 +69,7 @@ def _unbind_record_plugins():
     ``publish_record`` delivers to every plugin still bound in the process, so a plugin that a test left behind would
     be called by whatever test runs after it (the machine kit's hashed-files check saw its emitter run).
     """
-    from mas.runtime.boundary.obs import records
+    from mas.runtime.driver import obs_sinks as records
 
     before = tuple(records._bound.get())
     before_process = list(records._bound_process)
@@ -100,18 +100,18 @@ def _isolate_workspace_root(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: p
 @pytest.fixture
 def require_samples_library() -> None:
     """Skip when the ``samples`` manifest library entry point is not installed."""
-    from mas.runtime.package_refs import resolve_library_scheme_root
+    from mas.library_roots import resolve_named_library_root
 
-    assert resolve_library_scheme_root("samples") is not None, "samples library not installed"
+    assert resolve_named_library_root("samples") is not None, "samples library not installed"
 
 
 @pytest.fixture(autouse=True)
 def _restore_model_catalog_aliases() -> Any:
     """Setting up an infra teaches the process-wide model catalog its aliases: give the catalog back after each test, so
     no test sees an alias another one registered."""
-    from mas.runtime.engine.llm_model_catalog import default_model_catalog
+    from mas.runtime.contracts.model_catalog import current_catalog
 
-    catalog = default_model_catalog()
+    catalog = current_catalog()
     saved, models = dict(catalog._alias_index), dict(catalog.models)
     yield
     catalog._alias_index.clear()

@@ -6,8 +6,8 @@ from __future__ import annotations
 
 from mas.ctl.adapters.obs.config import ObservabilityConfig
 from mas.ctl.session.observability import obs_config_to_binding
-from mas.runtime.boundary.obs.binding import ObservabilityBinding
-from mas.runtime.boundary.obs.plugins import ObsPluginSet, build_observability_plugins
+from mas.runtime.driver.obs_sinks import ObsPluginSet, build_observability_plugins
+from mas.runtime.spec.obs import ObservabilityBinding
 
 
 def test_load_obs_config_to_binding_and_plugins(tmp_path) -> None:

@@ -1,6 +1,18 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Secret contracts. The runtime defines types; stores and generators are plugins. Anything else: its submodule."""
+"""Secret contracts. The runtime defines types; stores and generators are plugins. Anything else: its submodule.
+
+What each module is, and why it is here and not in a library:
+
+- ``ref``, ``value``, ``errors``, ``store``, ``generator``: the vocabulary and the two plugin contracts (kinds
+  ``secret_store`` and ``secret_generator``). They stay here because ``hostenv``, which every process imports first,
+  needs them, and the package ``contracts`` imports the registry.
+- ``resolver``: the one point of use of a secret; its cache rule is the table ``secret_cache``.
+- ``transport``, ``url``, ``loopback``: where a secret may go (the table ``secret_egress``) and the clients that
+  send it.
+- ``manifest``: the lint of a loaded document (a walk over a tree of any shape, so not a table).
+- ``process``: ``child_env``, the allowlisted environment of a child.
+"""
 
 from mas.runtime.secrets.errors import SecretDenied, SecretError, SecretMissing, SecretRefError
 from mas.runtime.secrets.generator import SecretGenerator

@@ -28,12 +28,12 @@ def test_exposure_targets_conversation_owner_and_local_deploy() -> None:
         {
             "assistant": {
                 "protocol": "a2a",
-                "usage": "deploy",
+                "usage": "listen",
                 "url": "http://127.0.0.1:9001",
             },
             "greeter": {
                 "protocol": "a2a",
-                "usage": "deploy",
+                "usage": "listen",
                 "url": "http://127.0.0.1:9002",
             },
         },
@@ -47,7 +47,7 @@ def test_exposure_targets_chat_use_and_deploy_binds() -> None:
         {
             "assistant": {
                 "protocol": "a2a",
-                "usage": "use-and-deploy",
+                "usage": ["connect", "listen"],
                 "url": "http://127.0.0.1:9001",
             }
         },
@@ -61,12 +61,12 @@ def test_exposure_targets_binds_hosted_use_and_deploy_specialists() -> None:
         {
             "assistant": {
                 "protocol": "a2a",
-                "usage": "use-and-deploy",
+                "usage": ["connect", "listen"],
                 "url": "http://127.0.0.1:9001",
             },
             "greeter": {
                 "protocol": "a2a",
-                "usage": "use-and-deploy",
+                "usage": ["connect", "listen"],
                 "url": "http://127.0.0.1:9002",
             },
         },
@@ -81,7 +81,7 @@ def test_exposure_targets_skips_use_only_remote_peer() -> None:
             {
                 "schedule_agent": {
                     "protocol": "a2a",
-                    "usage": "use",
+                    "usage": "connect",
                     "url": "http://127.0.0.1:9006",
                 }
             },
@@ -96,9 +96,9 @@ def test_exposure_targets_skips_use_only_and_missing_protocol() -> None:
         exposure_targets(
             ["assistant", "oracle", "weather"],
             {
-                "assistant": {"protocol": "a2a", "usage": "use", "url": "http://127.0.0.1:9001"},
+                "assistant": {"protocol": "a2a", "usage": "connect", "url": "http://127.0.0.1:9001"},
                 "oracle": {"url": "http://127.0.0.1:9005"},
-                "weather": {"protocol": "mcp", "usage": "deploy", "url": "http://127.0.0.1:9001/mcp"},
+                "weather": {"protocol": "mcp", "usage": "listen", "url": "http://127.0.0.1:9001/mcp"},
             },
             hosted_agent_ids=["assistant"],
         )
@@ -131,17 +131,17 @@ def test_start_materialized_exposures_serves_entry_and_local_deploy_peers() -> N
         {
             "assistant": {
                 "protocol": "a2a",
-                "usage": "deploy",
+                "usage": "listen",
                 "url": "http://127.0.0.1:9001",
             },
             "greeter": {
                 "protocol": "a2a",
-                "usage": "deploy",
+                "usage": "listen",
                 "url": "http://127.0.0.1:9002",
             },
             "remote": {
                 "protocol": "a2a",
-                "usage": "use",
+                "usage": "connect",
                 "url": "http://127.0.0.1:9006",
             },
         },
@@ -188,7 +188,7 @@ def test_start_hosted_exposures_is_the_chat_path() -> None:
     handle.server = SimpleNamespace(thread=SimpleNamespace(is_alive=lambda: True))
     exposure = MagicMock()
     exposure.serve_background.return_value = handle
-    endpoint = {"protocol": "a2a", "usage": "deploy", "url": "http://127.0.0.1:9001"}
+    endpoint = {"protocol": "a2a", "usage": "listen", "url": "http://127.0.0.1:9001"}
 
     with patch(
         "mas.runtime.registry.get_registry",
@@ -210,7 +210,7 @@ def test_start_hosted_exposures_is_the_chat_path() -> None:
 def test_expose_agent_blocking_is_the_serve_path() -> None:
     instance = SimpleNamespace(driver=SimpleNamespace())
     exposure = MagicMock()
-    endpoint = {"protocol": "a2a", "usage": "deploy", "url": "http://127.0.0.1:9005"}
+    endpoint = {"protocol": "a2a", "usage": "listen", "url": "http://127.0.0.1:9005"}
 
     with patch(
         "mas.runtime.registry.get_registry",
@@ -271,7 +271,7 @@ def test_start_hosted_exposures_closes_on_listen_failure() -> None:
     handle.server = SimpleNamespace(thread=SimpleNamespace(is_alive=lambda: True))
     exposure = MagicMock()
     exposure.serve_background.return_value = handle
-    endpoint = {"protocol": "a2a", "usage": "deploy", "url": "http://127.0.0.1:9001"}
+    endpoint = {"protocol": "a2a", "usage": "listen", "url": "http://127.0.0.1:9001"}
 
     with patch(
         "mas.runtime.registry.get_registry",
@@ -357,7 +357,7 @@ def test_runtime_handler_marks_pending_hitl_as_input_required() -> None:
 
 def _stop_instance():
     from mas.runtime.driver.instance import RuntimeInstance
-    from mas.runtime.engine.simulated import SimulatedEngine
+    from mas.runtime.driver.simulated import SimulatedEngine
     from mas.runtime.kernel.config import KernelConfig
 
     engine = SimulatedEngine(llm_next_step=lambda _cid: "STOP", stop_text="ok")
@@ -561,7 +561,7 @@ def test_a2a_http_two_context_ids_keep_separate_histories() -> None:
 
 
 def test_delegations_keep_the_hosted_conversation_apart_from_other_callers() -> None:
-    from mas.runtime.boundary.agentcomm.protocol import current_context
+    from mas.runtime.contracts.agent_comm import current_context
 
     seen: list[str] = []
 

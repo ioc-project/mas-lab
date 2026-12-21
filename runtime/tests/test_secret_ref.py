@@ -13,8 +13,8 @@ def test_short_and_long_form() -> None:
     short = parse_secret_ref({"secret": "openai"})
     assert short == SecretRef(name="openai", key="value") and str(short) == "secret:openai/value"
     assert short.to_manifest() == {"secret": "openai"}
-    long = parse_secret_ref({"secret": {"name": "mcp", "key": "bearer", "optional": True, "prefix": "Bearer "}})
-    assert (long.name, long.key, long.optional, long.prefix) == ("mcp", "bearer", True, "Bearer ")
+    long = parse_secret_ref({"secret": {"name": "remote", "key": "bearer", "optional": True, "prefix": "Bearer "}})
+    assert (long.name, long.key, long.optional, long.prefix) == ("remote", "bearer", True, "Bearer ")
     assert long.to_manifest()["secret"]["prefix"] == "Bearer "
 
 
@@ -35,10 +35,10 @@ def test_a_malformed_ref_is_refused(raw: object) -> None:
 
 
 def test_iter_and_is_ref() -> None:
-    raw = {"api_key": {"secret": "openai"}, "headers": [{"Authorization": SecretRef("mcp")}], "url": "https://e/v1"}
-    assert {r.name for r in iter_secret_refs(raw)} == {"openai", "mcp"}
+    raw = {"api_key": {"secret": "openai"}, "headers": [{"Authorization": SecretRef("remote")}], "url": "https://e/v1"}
+    assert {r.name for r in iter_secret_refs(raw)} == {"openai", "remote"}
     assert is_ref(SecretRef("a")) and is_ref({"secret": "a"})
-    row = {"protocol": "slim", "url": "http://127.0.0.1:9", "secret": {"secret": "slim"}}
+    row = {"protocol": "relay", "url": "http://127.0.0.1:9", "secret": {"secret": "relay"}}
     assert not is_ref(row) and not is_ref("a")  # an application row with a secret field is not itself a ref
 
 
@@ -50,8 +50,8 @@ def test_a_listed_header_holds_only_a_secret_ref(name: str, value: object) -> No
 
 
 def test_a_listed_header_accepts_a_ref_and_other_headers_accept_strings() -> None:
-    check_http_header_secrets({" Authorization ": {"secret": "mcp"}, "Accept": "application/json"})
-    check_http_header_secrets({"Authorization": SecretRef(name="mcp")})
+    check_http_header_secrets({" Authorization ": {"secret": "remote"}, "Accept": "application/json"})
+    check_http_header_secrets({"Authorization": SecretRef(name="remote")})
     check_http_header_secrets(None)
 
 

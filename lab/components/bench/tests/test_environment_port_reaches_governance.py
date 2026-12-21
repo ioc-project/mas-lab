@@ -6,7 +6,7 @@ from mas.library.standard.lib.environment_port import reset_environment_port, se
 from mas.library.standard.lib.triggers import compile_trigger
 from mas.library.standard.plugins.governance.environment import EnvironmentPlugin
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
 from mas.runtime.kernel.config import KernelConfig
 
 

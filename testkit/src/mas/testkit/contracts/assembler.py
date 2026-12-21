@@ -24,8 +24,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-import pytest
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Kit, PluginConformance, chat_turn, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -51,39 +50,21 @@ def declared(s: AssemblerSubject) -> set[str]:
     return out
 
 
-def _turn(n: int, *, tools: int = 0, text: str = "x") -> list[dict]:
-    out: list[dict] = [{"role": "user", "content": f"question {n} {text}"}]
-    if tools:
-        ids = [f"call-{n}-{i}" for i in range(tools)]
-        out.append(
-            {
-                "role": "assistant",
-                "content": None,
-                "tool_calls": [
-                    {"id": i, "type": "function", "function": {"name": "t", "arguments": "{}"}} for i in ids
-                ],
-            }
-        )
-        out += [{"role": "tool", "tool_call_id": i, "content": f"result {i} {text}"} for i in ids]
-    out.append({"role": "assistant", "content": f"answer {n} {text}"})
-    return out
-
-
 def _histories() -> list[list[dict]]:
     return [
         [],
-        _turn(1),
-        [m for n in range(1, 6) for m in _turn(n)],
-        [m for n in range(1, 7) for m in _turn(n, tools=n % 3, text=WORDS)],
-        [m for n in range(1, 5) for m in _turn(n, tools=2, text=WORDS)],
+        chat_turn(1),
+        [m for n in range(1, 6) for m in chat_turn(n)],
+        [m for n in range(1, 7) for m in chat_turn(n, tools=n % 3, text=WORDS)],
+        [m for n in range(1, 5) for m in chat_turn(n, tools=2, text=WORDS)],
     ]
 
 
 def _ctx(history: list[dict], *, user: Any = "now", system: tuple = (), seeds: tuple = ()) -> Any:
-    from mas.runtime.driver.mocks import AutoCtxAssembler
+    from mas.runtime.contracts.context_host import new_context_host
 
     text = user if isinstance(user, str) else "multimodal"
-    return AutoCtxAssembler(
+    return new_context_host(
         last_user_text=text,
         last_user_content=None if isinstance(user, str) else user,
         committed_messages=copy.deepcopy(history),
@@ -102,7 +83,7 @@ def _call(plugin: Any, ctx: Any, window: int | None) -> list[dict]:
 
 
 def _paired(messages: list[dict]) -> None:
-    from mas.runtime.boundary.context.provider_invariant import assert_provider_payload
+    from mas.runtime.contracts.context_assembly import assert_provider_payload
 
     assert_provider_payload(messages)
 
@@ -180,7 +161,7 @@ def _system_message(s: AssemblerSubject) -> None:
         for needle in ("RULE-ALPHA", "RULE-BETA é", "VAL-ONE", "VAL-TWO"):
             assert needle in text, f"{needle!r} is not in the system message"
         assert text.index("RULE-ALPHA") < text.index("RULE-BETA"), "the system context lines changed order"
-    bare = _call(p, _ctx(_turn(1)), None)
+    bare = _call(p, _ctx(chat_turn(1)), None)
     assert all(m["role"] != "system" for m in bare), "a system message was made up when the session holds no context"
 
 
@@ -224,7 +205,7 @@ def _drops_oldest(s: AssemblerSubject) -> None:
     "It does not return a prompt larger than the window less the reserve: it drops, or it refuses with the trim error.",
 )
 def _within_window(s: AssemblerSubject) -> None:
-    from mas.runtime.engine.llm_output_limits import estimate_prompt_tokens
+    from mas.runtime.contracts.content_types import estimate_prompt_tokens
 
     p = s.make()
     for history in _histories():
@@ -296,7 +277,7 @@ def _never_empty(s: AssemblerSubject) -> None:
 def _no_bookkeeping(s: AssemblerSubject) -> None:
     allowed = {"role", "content", "tool_calls", "tool_call_id", "name"}
     p = s.make()
-    history = _turn(1) + _turn(2, tools=2)
+    history = chat_turn(1) + chat_turn(2, tools=2)
     for row in history:
         row["mas"] = {"pin_policy": "never", "section_id": "SECRET-SECTION", "source": "internal"}
     got = _call(p, _ctx(history), None)
@@ -402,29 +383,13 @@ def _legacy_hook(s: AssemblerSubject) -> None:
             assert again["messages"] == messages, f"{len(history)} rows: a fresh instance answers differently"
 
 
-def run_invariants(subject: AssemblerSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("assembler", declared(subject)))
+KIT = Kit(INVARIANTS, "assembler", declared)
+run_invariants = KIT.run
 
 
-class AssemblerConformance:
+class AssemblerConformance(PluginConformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
 
-    plugin_class: type | None = None
-    plugin_name: str | None = None
+    kit = KIT
 
-    def make_plugin(self):
-        assert self.plugin_class is not None, "set plugin_class or override make_plugin"
-        return self.plugin_class()
-
-    def _subject(self) -> AssemblerSubject:
-        return AssemblerSubject(self.make_plugin, self.plugin_name or type(self.make_plugin()).__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        if why := Applies("assembler", declared(self._subject())).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(self._subject())
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc
+    subject_type = AssemblerSubject

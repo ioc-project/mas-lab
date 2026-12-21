@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 from kit_rows import one_row
-from mas.runtime.boundary.loop import LoopError, LoopReply, LoopTask
+from mas.runtime.contracts.agent_loop import LoopError, LoopReply, LoopTask
 from mas.runtime.registry import get_registry
 from mas.testkit.contracts.agent_loop import (
     ENV_VARIANTS,
@@ -306,7 +306,7 @@ def test_a_host_that_does_not_wrap_the_loop_is_caught(monkeypatch: pytest.Monkey
 
 def test_a_wrapper_that_refuses_what_governance_allows_is_caught(monkeypatch: pytest.MonkeyPatch) -> None:
     from mas.library.standard.plugins.loop.governed import GovernedLoop
-    from mas.runtime.boundary.loop import LoopDenied
+    from mas.runtime.contracts.agent_loop import LoopDenied
 
     def deny(self, task):
         raise LoopDenied("BLOCK", "x", "always")
@@ -393,7 +393,7 @@ def test_a_subject_without_the_hook_an_invariant_needs_fails_and_says_which(inv_
 def test_the_registered_loops_declare_whether_they_start_a_process() -> None:
     from library_ioa.plugins.a2a.harness import A2AHarnessLoop
     from mas.library.standard.plugins.loop.stdio_harness import StdioHarnessLoop
-    from mas.runtime.boundary.apis import declared_uses
+    from mas.runtime.contracts.apis import declared_uses
 
     assert "process.start" in declared_uses(StdioHarnessLoop, "agent_loop")
     assert "process.start" not in declared_uses(A2AHarnessLoop, "agent_loop")

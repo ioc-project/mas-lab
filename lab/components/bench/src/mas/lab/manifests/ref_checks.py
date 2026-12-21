@@ -18,7 +18,8 @@ from typing import Any
 
 import yaml
 from mas.ctl.validate.refs import iter_ref_paths
-from mas.runtime.package_refs import resolve_library_scheme_root, resolve_path_ref
+from mas.library_roots import resolve_named_library_root
+from mas.runtime.package_refs import resolve_path_ref
 
 logger = logging.getLogger(__name__)
 
@@ -123,7 +124,7 @@ def _resolve_special_ref(ref: str, base_dir: Path) -> Path | None:
 
     if ref.startswith("library:"):
         scheme = ref[len("library:") :]
-        root = resolve_library_scheme_root(scheme, base_dir)
+        root = resolve_named_library_root(scheme, base_dir)
         if root is not None:
             return root
         candidate = (base_dir / scheme).resolve()

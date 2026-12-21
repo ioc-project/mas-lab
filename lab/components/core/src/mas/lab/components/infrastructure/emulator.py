@@ -22,7 +22,7 @@ class InfrastructureEmulator:
         """Emit an event to the UI feed."""
         if not self.enabled:
             return
-        
+
         event = {
             "timestamp": time.time(),
             "kind": kind,
@@ -31,7 +31,7 @@ class InfrastructureEmulator:
         }
         if target:
             event["target"] = target
-        
+
         # Append to feed
         self.feed_path.parent.mkdir(parents=True, exist_ok=True)
         with self.feed_path.open("a", encoding="utf-8") as f:
@@ -104,12 +104,3 @@ class ExplainEmulator(InfrastructureEmulator):
             },
             target=agent_id,
         )
-
-
-def create_emulators(feed_path: Path) -> Dict[str, InfrastructureEmulator]:
-    """Create all infrastructure emulators."""
-    return {
-        "observe": ObserveEmulator(feed_path),
-        "eval": EvalEmulator(feed_path),
-        "explain": ExplainEmulator(feed_path),
-    }

@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal, NamedTuple
 
-from mas.runtime.kernel.store import Op, Store
+from mas.runtime.kernel.store import from_table
 
 __all__ = ["LEDGER", "Ledger", "ResultOutcome", "RunEvent", "next_cid"]
 
@@ -216,19 +216,7 @@ def _restore(ledger: Ledger, rows: tuple[RunEvent, ...], allocated_high: int, ne
     )
 
 
-_W = frozenset
-LEDGER = Store(
-    "ledger",
-    Ledger,
-    {
-        "alloc": Op(_alloc, _W({"allocated_high"}), "an id is handed out"),
-        "append": Op(_append, _W({"rows", "next_seq", "allocated_high"}), "a fact is accepted"),
-        "append_inflight": Op(_append_inflight, _W({"rows", "next_seq", "allocated_high"}), "a batch answer, by id"),
-        "placeholder": Op(_placeholder, _W({"rows", "next_seq", "allocated_high"}), "a call did not run"),
-        "interrupted": Op(_interrupted, _W({"rows", "next_seq", "allocated_high"}), "calls a pause or abort cut off"),
-        "restore": Op(_restore, _W(Ledger._fields), "a checkpoint is read"),
-    },
-)
+LEDGER = from_table("ledger", globals())
 step = LEDGER.step
 
 

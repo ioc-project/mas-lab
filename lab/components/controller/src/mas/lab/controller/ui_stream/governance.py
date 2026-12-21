@@ -47,19 +47,8 @@ class GovernanceStore:
     def __init__(self) -> None:
         self._by_key: dict[str, dict[str, Any]] = {}
 
-    def _key(self, ref: DataSourceRef) -> str:
-        return "|".join(
-            [
-                ref.library or "",
-                ref.experiment or "",
-                ref.scenario or "",
-                ref.overlay or "",
-                ref.session or ref.run or "",
-            ]
-        )
-
     def _bucket(self, ref: DataSourceRef) -> dict[str, Any]:
-        return self._by_key.setdefault(self._key(ref), {})
+        return self._by_key.setdefault(ref.fold_key(), {})
 
     def apply(self, ref: DataSourceRef, payload: dict[str, Any]) -> dict[str, Any]:
         current = self._bucket(ref)
@@ -125,9 +114,7 @@ class GovernanceStore:
                 current["cached_tokens"] = extra
                 updated = True
         if current.get("context_window") and current.get("context_tokens") and "fill_ratio" not in current:
-            current["fill_ratio"] = min(
-                float(current["context_tokens"]) / float(current["context_window"]), 1.0
-            )
+            current["fill_ratio"] = min(float(current["context_tokens"]) / float(current["context_window"]), 1.0)
             updated = True
         out = _public(current)
         if updated:

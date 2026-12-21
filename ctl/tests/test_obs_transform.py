@@ -7,9 +7,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from mas.library.standard.lib.observability.native.transform import BoundaryPassthroughTransform, TransformContext
-from mas.runtime.boundary.obs.binding import ObservabilityBinding
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
-from mas.runtime.boundary.obs.plugins import ObsPluginSet, build_observability_plugins
+from mas.runtime.driver.obs_sinks import ObsPluginSet, build_observability_plugins
+from mas.runtime.driver.obs_tap import ObservabilityOperator
+from mas.runtime.spec.obs import ObservabilityBinding
 
 
 @dataclass
@@ -39,10 +39,10 @@ def test_plugin_set_subscribes_and_records_via_operator(tmp_path) -> None:
     plugin_set = ObsPluginSet(plugins=plugins)
     op = ObservabilityOperator()
     plugin_set.subscribe_to(op, agent_id="planner")
-    assert len(op._subscribers) == 1
+    assert len(op.sinks) == 1
 
     op.record_session("user_input", text="hello", call_id="t1-exec", turn_id="u1")
-    op.drain_plugin_queue()  # subscribe_to enables async; drain before checking file
+    op.sinks.drain()  # subscribe_to enables async; drain before checking file
 
     events_path = tmp_path / "events.jsonl"
     plugin_set.flush()

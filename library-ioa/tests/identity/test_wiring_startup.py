@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from mas.library.standard.lib.identity import holders
 from mas.library.standard.plugins.identity.layer import IdentityLayer
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 from mas.runtime.secrets import SecretRef
 
 

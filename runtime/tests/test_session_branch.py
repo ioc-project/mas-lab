@@ -2,8 +2,8 @@
 #  SPDX-License-Identifier: Apache-2.0
 from types import SimpleNamespace
 
-from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
-from mas.runtime.driver.mocks import AutoCtxAssembler
+from mas.library.standard.lib.context.working_memory_registry import WorkingMemoryRegistry
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
 from mas.runtime.kernel.orchestrator import RuntimeKernel
 from mas.runtime.kernel.types import LifecycleState
 from mas.runtime.session import ManifestRef, Session, SessionLineage
@@ -14,7 +14,7 @@ def test_kernel_snapshot_is_a_copy_not_an_alias() -> None:
     kernel = RuntimeKernel()
     snap = kernel.snapshot()
     kernel.q.ctrl = LifecycleState.STOPPED
-    kernel.q.cot_pass = 9
+    kernel.q.assign("cot_pass", 9)
     assert snap["q"]["ctrl"] == LifecycleState.RUNNING.value
     assert snap["q"]["cot_pass"] == 0
 

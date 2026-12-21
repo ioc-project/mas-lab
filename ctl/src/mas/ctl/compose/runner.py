@@ -25,8 +25,8 @@ from mas.ctl.validate import validate_file, validation_enabled
 from mas.ctl.workspace.config import (
     UserConfig,
     WorkspaceConfig,
-    merge_infra_interceptors,
     merge_infra_refs,
+    merge_middleware_refs,
 )
 from mas.runtime.secrets import check_manifest
 from mas.runtime.spec.source import load_yaml_mapping
@@ -54,9 +54,9 @@ def resolve_workspace_infra(
         anchor=anchor,
         workspace=workspace,
         user=user,
-        interceptors=merge_infra_interceptors(
-            workspace_interceptors=workspace.infra_interceptors,
-            cli_interceptors=list(middleware_refs or []),
+        interceptors=merge_middleware_refs(
+            workspace_refs=workspace.middleware_refs,
+            cli_refs=list(middleware_refs or []),
         ),
         runtime_refs=list(runtime_refs or []),
         overrides=list(overrides or []),
@@ -186,12 +186,8 @@ def compose_run(req: ComposeRequest) -> ComposeResult:
         middleware_refs=list(req.middleware_refs),
     )
     if req.validate and validation_enabled():
-        from mas.ctl.validate.deprecations import collect_endpoint_usage_deprecation
-
         rows = [(f"endpoints.{k}", v) for k, v in resolved.applications.items()]
         rows += [(f"tool_servers[{k}]", v) for k, v in resolved.tool_server_registry.items()]
-        for _path, msg in collect_endpoint_usage_deprecation(rows=rows):
-            print(f"warning: {msg}", file=sys.stderr)
         from mas.ctl.infra.row_issue import row_issue
 
         for _path, row in rows:

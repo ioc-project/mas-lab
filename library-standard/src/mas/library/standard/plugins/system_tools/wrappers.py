@@ -123,7 +123,7 @@ class SystemToolHitlWrapper(SystemToolWrapperBase):
         If the tool raises RequestHitlSignal, resolve it via
         self._hitl_contract.request_approval().
         """
-        from mas.runtime.system_tools.signal import RequestHitlSignal
+        from mas.runtime.system_plugins.signals import RequestHitlSignal
 
         try:
             return self._execute_wrapped(tool_name, arguments, ctx=ctx, user=user)
@@ -182,7 +182,7 @@ class SystemToolUserUpdateWrapper(SystemToolWrapperBase):
         user: str = "",
     ) -> Any:
         """Execute tool and catch the non-blocking update signal."""
-        from mas.runtime.system_tools.signal import InformUserSignal
+        from mas.runtime.system_plugins.signals import InformUserSignal
 
         try:
             return self._execute_wrapped(tool_name, arguments, ctx=ctx, user=user)

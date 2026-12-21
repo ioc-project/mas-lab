@@ -4,46 +4,30 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from mas.runtime.kernel.orchestrator import RuntimeKernel
-from mas.runtime.kernel.state import CtxState, DpState, LifecycleState, QProduct, RunLedger
+from mas.runtime.kernel.state import CtxState, DpState, LifecycleState
+from mas.runtime.machines.design_pattern.decision import Decision, Turn, Wait
 from mas.runtime.machines.design_pattern.protocol import DesignPatternPlugin
-from mas.runtime.schema.egress import EgressSymbol, RequestCtxAssembly
-from mas.runtime.schema.ingress import IngressSymbol, LifecyclePause, OperatorSteerReceived
+from mas.runtime.schema.egress import RequestCtxAssembly
+from mas.runtime.schema.ingress import LifecyclePause, OperatorSteerReceived
 
 
 class _RecordingPattern(DesignPatternPlugin):
     plugin_id = "recording-steer"
+    USES = frozenset({"steer.interrupt", "steer.redirect"})
 
     def __init__(self) -> None:
         self.steers: list[object] = []
 
-    def handle_event(
-        self,
-        ctx: QProduct,
-        run: RunLedger,
-        event: IngressSymbol,
-        *,
-        config: object,
-    ) -> list[EgressSymbol]:
-        del ctx, run, event, config
-        return []
+    def decide(self, turn: Turn) -> tuple[Mapping[str, Any], Decision]:
+        return turn.data, Wait()
 
-    def on_user_input(self, ctx: QProduct, event: object) -> DpState:
-        del ctx, event
-        return DpState.CTX_BUILD
-
-    def on_context_complete(self, ctx: QProduct) -> tuple[DpState, None]:
-        del ctx
-        return DpState.EVALUATING, None
-
-    def on_evaluate(self, ctx: QProduct) -> tuple[DpState, None]:
-        del ctx
-        return DpState.EVALUATING, None
-
-    def on_steer(self, ctx: QProduct, event: object, *, config: object) -> DpState:
-        del ctx, config
+    def steer(self, turn: Turn, event: object) -> Mapping[str, Any]:
         self.steers.append(event)
-        return DpState.CTX_BUILD
+        return {**turn.data, "steered": len(self.steers)}
 
 
 def _steer() -> OperatorSteerReceived:
@@ -65,7 +49,7 @@ def test_steer_makes_the_context_peer_collect() -> None:
     assert plugin.steers
 
 
-def test_kernel_steer_calls_on_steer_when_running() -> None:
+def test_kernel_steer_asks_the_pattern_when_running() -> None:
     plugin = _RecordingPattern()
     kernel = RuntimeKernel(plugin=plugin)
     event = _steer()
@@ -78,18 +62,12 @@ def test_kernel_steer_calls_on_steer_when_running() -> None:
     assert result.egress[-1].operator_context == "go via Lyon"
 
 
-def test_kernel_steer_uses_on_steer_return_state() -> None:
-    class _IdleOnSteer(_RecordingPattern):
-        def on_steer(self, ctx: QProduct, event: object, *, config: object) -> DpState:
-            del ctx, config
-            self.steers.append(event)
-            return DpState.IDLE
-
-    plugin = _IdleOnSteer()
+def test_the_data_a_steer_gives_is_the_data_of_the_pattern_and_the_context_is_collected_again() -> None:
+    plugin = _RecordingPattern()
     kernel = RuntimeKernel(plugin=plugin)
     kernel.transition(_steer())
-    assert plugin.steers
-    assert kernel.q.dp is DpState.IDLE
+    assert kernel.q.dp_data == {"steered": 1}
+    assert kernel.q.dp is DpState.CTX_BUILD
 
 
 def test_kernel_steer_ignored_when_not_running() -> None:

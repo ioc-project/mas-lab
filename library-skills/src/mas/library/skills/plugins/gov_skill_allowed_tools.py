@@ -49,8 +49,7 @@ from __future__ import annotations
 
 import logging
 
-from mas.runtime.boundary.gov.plugin import EgressDecision
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.runtime.contracts.governance import EgressDecision, EgressIntentView
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.state.registry import plugin_map_name

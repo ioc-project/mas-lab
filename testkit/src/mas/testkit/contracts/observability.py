@@ -31,8 +31,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-import pytest
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -71,7 +70,7 @@ def declared(subject: ObservabilitySubject) -> set[str]:
     features = set()
     if getattr(cls, "FILTERS_BY_CATEGORY", False):
         features.add("category_filter")
-    from mas.runtime.boundary.apis import declared_uses
+    from mas.runtime.contracts.apis import declared_uses
 
     if "export.emit" in declared_uses(cls, "observability"):
         features.add("exports")
@@ -131,7 +130,7 @@ def close(p: Any) -> None:
 
 
 def _event(i: int, *, agent: str = "planner", contract: str = "tool", symbol: str = "TOOL_CALL", **attrs: Any) -> Any:
-    from mas.runtime.boundary.obs.transition import TransitionEvent
+    from mas.runtime.contracts.observability import TransitionEvent
 
     return TransitionEvent(
         contract_id=contract,
@@ -478,7 +477,7 @@ def _serialisable(s: ObservabilitySubject) -> None:
     "Beside a sink that raises, it still sees every transition, in order, and the kernel log is untouched.",
 )
 def _beside_a_raising_sink(s: ObservabilitySubject) -> None:
-    from mas.runtime.boundary.obs.operator import ObservabilityOperator
+    from mas.runtime.driver.obs_tap import ObservabilityOperator
 
     class Raiser:
         def on_transition(self, event: Any) -> None:
@@ -701,8 +700,8 @@ def _exporter(s: ObservabilitySubject) -> None:
     "declare it opens no connection, and one that did sends through the door, never around it.",
 )
 def _export_door(s: ObservabilitySubject) -> None:
-    from mas.runtime.boundary import host_doors
-    from mas.runtime.boundary.apis import declared_uses
+    from mas.runtime import doors as host_doors
+    from mas.runtime.contracts.apis import declared_uses
     from mas.testkit.contracts.base import probe_undeclared
     from mas.testkit.contracts.host_door_probes import counted, door_calls, socket_guard
 
@@ -899,12 +898,14 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> ObservabilitySubje
     return ObservabilitySubject(lambda **kw: cls(**{**params, **kw}), plugin_name, plugin=cls)
 
 
-def run_invariants(subject: ObservabilitySubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("observability", declared(subject)))
+KIT = Kit(INVARIANTS, "observability", declared)
+run_invariants = KIT.run
 
 
-class ObservabilityConformance:
+class ObservabilityConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -915,15 +916,3 @@ class ObservabilityConformance:
 
     def _subject(self) -> ObservabilitySubject:
         return ObservabilitySubject(self.make_plugin, self.plugin_name or self.plugin_class.__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        subject = self._subject()
-        why = Applies("observability", declared(subject)).outside(inv_id)
-        if why:
-            pytest.skip(why)
-        try:
-            fn(subject)
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

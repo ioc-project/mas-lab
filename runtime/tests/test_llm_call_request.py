@@ -11,10 +11,11 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from mas.library.standard.lib.llm.output_limits import OutputLimits
+from mas.runtime.contracts.engine import describe_call
 from mas.runtime.driver.driver import ExchangeRecord, engine_manifest, engine_model_id, llm_request_for
-from mas.runtime.engine.exchange_preview import tool_def_names
-from mas.runtime.engine.llm_output_limits import OutputLimits
-from mas.runtime.kernel.envelope import LlmCallRequest
+from mas.runtime.driver.obs_tap import tool_def_names
+from mas.runtime.edge.envelope import LlmCallRequest
 from mas.runtime.machines.obs_envelope import _llm_return_tool_calls
 from mas.runtime.schema.ingress import ToolCallSpec
 
@@ -31,14 +32,25 @@ TOOL_TURN = [
 
 
 class Leaf:
+    """An engine that declares ``llm`` and describes the call it would send."""
+
+    capabilities = frozenset({"llm"})
     model = "m"
     max_tokens = 100
     temperature = 0.7
+    manifest = None
+    output_limits = None
+    reasoning = None
 
-
-class Middleware:
-    def __init__(self, inner):
-        self.inner = inner
+    def describe(self):
+        budget = self.output_limits.budget if self.output_limits is not None else None
+        return describe_call(
+            model=self.model,
+            manifest=self.manifest,
+            max_tokens=budget if budget is not None else self.max_tokens,
+            temperature=self.temperature,
+            reasoning_effort=getattr(self.reasoning, "effort", None),
+        )
 
 
 def _record(messages=None, tools=None, model=None) -> ExchangeRecord:
@@ -49,29 +61,30 @@ def _record(messages=None, tools=None, model=None) -> ExchangeRecord:
     return rec
 
 
-# ── engine unwrapping ───────────────────────────────────────────────────────
+# ── what an engine says of its call ────────────────────────────────────────
 
 
-def test_model_and_manifest_walk_inner_links() -> None:
-    leaf = SimpleNamespace(model=" gpt ", manifest={"a": 1})
-    assert engine_model_id(Middleware(Middleware(leaf))) == "gpt"
-    assert engine_manifest(Middleware(leaf)) == {"a": 1}
+def test_model_and_manifest_are_what_the_engine_describes() -> None:
+    leaf = Leaf()
+    leaf.model, leaf.manifest = " gpt ", {"a": 1}
+    assert engine_model_id(leaf) == "gpt"
+    assert engine_manifest(leaf) == {"a": 1}
 
 
-def test_walk_stops_on_cycles_and_missing_values() -> None:
-    loop = Middleware(None)
-    loop.inner = loop
-    assert engine_model_id(loop) == ""
-    assert engine_manifest(loop) is None
+def test_an_engine_that_declares_no_llm_describes_nothing() -> None:
     assert engine_model_id(None) == ""
-    assert engine_model_id(SimpleNamespace(model="  ")) == ""
+    assert engine_manifest(None) is None
+    assert engine_model_id(SimpleNamespace(model="m")) == ""  # a bare double declares nothing, so nothing is read
+    blank = Leaf()
+    blank.model = "  "
+    assert engine_model_id(blank) == ""
 
 
 # ── llm_request_for ─────────────────────────────────────────────────────────
 
 
-def test_request_values_survive_middleware_wrapping() -> None:
-    got = llm_request_for(Middleware(Middleware(Leaf())), _record(USER), "LLM_CALL")
+def test_request_values_are_the_engines_description() -> None:
+    got = llm_request_for(Leaf(), _record(USER), "LLM_CALL")
     assert (got.model, got.max_tokens, got.temperature) == ("m", 100, 0.7)
     assert got.messages == USER
 
@@ -93,7 +106,8 @@ def test_temperature_is_the_configured_one_after_tool_results_too() -> None:
 
 
 def test_unknown_values_stay_unset_and_bools_are_not_numbers() -> None:
-    bare = SimpleNamespace(max_tokens=True, temperature=False)
+    bare = Leaf()
+    bare.model, bare.max_tokens, bare.temperature = "", True, False
     got = llm_request_for(bare, _record(), "LLM_CALL")
     assert (got.model, got.messages, got.offered_tools, got.max_tokens, got.temperature) == ("", None, None, None, None)
 
@@ -156,14 +170,14 @@ def test_parallel_turn_with_no_specs_is_not_reported_as_a_single_call() -> None:
     assert _llm_return_tool_calls(ev) is None
 
 
-async def test_snapshot_is_read_through_a_middleware_wrapper() -> None:
-    from mas.runtime.driver.driver import _engine_snapshot
-    from mas.runtime.engine.exchange_preview import ExchangeSnapshot
+async def test_snapshot_is_read_from_an_engine_that_declares_a_capability() -> None:
+    from mas.runtime.driver.executors.engine import snapshot as _engine_snapshot
+    from mas.runtime.driver.obs_tap import ExchangeSnapshot
 
     class Snapshotting(Leaf):
         async def aexchange_snapshot(self, op, *, correlation_id=0):
             return ExchangeSnapshot(messages=USER, tools=[{"function": {"name": "t"}}])
 
-    snap = await _engine_snapshot(Middleware(Snapshotting()), "LLM_CALL")
+    snap = await _engine_snapshot(Snapshotting(), "LLM_CALL")
     assert snap is not None and snap.messages == USER
-    assert await _engine_snapshot(Middleware(Leaf()), "LLM_CALL") is None
+    assert await _engine_snapshot(SimpleNamespace(), "LLM_CALL") is None

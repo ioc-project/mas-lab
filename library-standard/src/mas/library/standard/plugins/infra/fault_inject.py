@@ -9,8 +9,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from mas.library.standard.lib.stack.call import LayerLifecycle
-from mas.runtime.engine.ainvoke import ainvoke_call, apreview_call
-from mas.runtime.engine.call_kinds import call_kind_matches
+from mas.runtime.contracts.engine import ainvoke_call, apreview_call
+from mas.runtime.layers.call_kinds import call_kind_matches
 from mas.runtime.reliability.classes import FailureClass
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn

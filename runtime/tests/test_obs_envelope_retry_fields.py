@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from mas.runtime.kernel.envelope import EnvelopeSymbol
+from mas.runtime.edge.envelope import EnvelopeSymbol
 from mas.runtime.machines.obs_envelope import ObsEnvelopeMachine
 
 

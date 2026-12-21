@@ -145,7 +145,7 @@ def _transition(**kwargs: object) -> SimpleNamespace:
 
 
 def _stub_instance():
-    from mas.runtime.driver.mocks import AutoCtxAssembler
+    from mas.library.standard.plugins.context.host import AutoCtxAssembler
 
     ctx = AutoCtxAssembler()
     instance = SimpleNamespace(
@@ -180,7 +180,7 @@ def _manager():
 
 
 def _seed_france(session: Any, *, history: list[tuple[str, str]]) -> None:
-    from mas.runtime.boundary.context.working_memory_registry import WorkingMemorySnapshot
+    from mas.runtime.contracts.context_host import WorkingMemorySnapshot
 
     messages = [{"role": role, "content": text} for role, text in history]
     ctx = session.instance.driver.ctx
@@ -195,7 +195,7 @@ def _seed_france(session: Any, *, history: list[tuple[str, str]]) -> None:
 
 def _resume_factory(_manifest: dict, _session_id: str):
     from mas.ctl.session.controller import SessionController
-    from mas.runtime.driver.mocks import AutoCtxAssembler
+    from mas.library.standard.plugins.context.host import AutoCtxAssembler
 
     ctx = AutoCtxAssembler()
     instance = SimpleNamespace(
@@ -220,7 +220,7 @@ class TestCheckpointOnFirstWebSearchResult:
 
     def test_first_result_checkpoints_once(self):
         from mas.library.standard.plugins.governance.debug_script import DebugScriptPlugin
-        from mas.runtime.boundary.control.contract import ControlCapability
+        from mas.runtime.contracts.control import ControlCapability
 
         manager = _manager()
         session = manager.get("s1")
@@ -267,7 +267,7 @@ class TestWitness:
     def test_recover_ctl_persists_a_checkpoint_without_the_live_session_s_later_state(self, tmp_path: Path):
         from mas.ctl.adapters.checkpoint import JsonCheckpointStore
         from mas.library.standard.plugins.control.script import run_control_script
-        from mas.runtime.boundary.control.contract import ControlCapability
+        from mas.runtime.contracts.control import ControlCapability
 
         manager = _manager()
         store = JsonCheckpointStore(tmp_path)
@@ -293,7 +293,7 @@ class TestWitness:
         from mas.ctl.adapters.checkpoint import JsonCheckpointStore
         from mas.ctl.session.manager import SessionManager
         from mas.library.standard.plugins.control.script import run_control_script
-        from mas.runtime.boundary.control.contract import ControlCapability
+        from mas.runtime.contracts.control import ControlCapability
 
         store = JsonCheckpointStore(tmp_path)
         live = _manager()

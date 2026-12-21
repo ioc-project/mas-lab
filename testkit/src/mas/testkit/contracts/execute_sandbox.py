@@ -49,7 +49,7 @@ from typing import Any
 
 import pytest
 from mas.runtime import hostenv
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, _register = make_registry()
 
@@ -630,12 +630,14 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> ExecuteSandboxSubj
     return ExecuteSandboxSubject(lambda: cls(Path(base) / f"box{next(counter)}", **rest), plugin_name)
 
 
-def run_invariants(subject: ExecuteSandboxSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("execute_sandbox", declared(subject)))
+KIT = Kit(INVARIANTS, "execute_sandbox", declared)
+run_invariants = KIT.run
 
 
-class ExecuteSandboxConformance:
+class ExecuteSandboxConformance(Conformance):
     """Pytest mixin: subclass it, override ``make_plugin``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_name: str | None = None
 
@@ -648,13 +650,3 @@ class ExecuteSandboxConformance:
     @pytest.fixture(autouse=True)
     def _host_dir(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        if why := Applies("execute_sandbox", declared(self._subject())).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(self._subject())
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

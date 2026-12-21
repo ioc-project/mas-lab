@@ -22,7 +22,28 @@ from a2a.helpers import get_data_parts, get_message_text, new_data_part, new_mes
 from a2a.types.a2a_pb2 import Message, Role, StreamResponse, TaskState
 from google.protobuf.json_format import MessageToDict
 from mas.library.standard.lib.stack import SessionHook, SessionInfo
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
+from mas.runtime.driver.tables import Driven
+
+from library_ioa.plugins.a2a import machines
+
+# What a send may do in the handshake (open a channel, send one reply, refuse) is the machine ``a2a_handshake``; this
+# module reads the messages; E-A2A sends the reply (``send_reply`` of the channel) when the table asks.
+_HANDSHAKE = Driven(machines.HANDSHAKE, machines.TABLE)
+_REFUSALS = {
+    "refuse_second": "a2a handshake: one reply per send",
+    "refuse_no_reply": "a2a handshake: the hook sent no reply on the task",
+    "refuse_still_required": "remote A2A task still requires authentication",
+}
+
+
+async def _step(state: tuple, event: str, channel: Any = None) -> tuple[tuple, str]:
+    """One step of the machine; a refusal it names is raised as the error of this protocol."""
+    nxt, out, accepted = await _HANDSHAKE.afire(state, event, channel)
+    if not accepted and out in _REFUSALS:
+        raise AgentCommError(_REFUSALS[out])
+    return nxt, out
+
 
 Send = Callable[[Message], Awaitable[list[StreamResponse]]]
 """Send one message through the binding that carried the first one and collect the answer."""
@@ -107,27 +128,34 @@ class TaskChannel(SessionInfo):
     """What a hook sees of an auth-required task: the challenge, and one reply on the same task."""
 
     def __init__(self, send: Send, task_id: str, context_id: str, peer: Mapping[str, Any]) -> None:
+        self._state: tuple = ("open", 0)  # the state of ``a2a_handshake``
         self._send = send
         self._task_id = task_id
         self._context_id = context_id
         self.peer = dict(peer)
         self.answers: list[StreamResponse] = []
+        self._data: dict[str, Any] = {}
 
     async def request(
         self, method: str, params: Mapping[str, Any], *, data_key: str | None = None
     ) -> Mapping[str, Any]:
-        if self.answers:
-            raise AgentCommError("a2a handshake: one reply per send")
         # the stack's own shape is ``{method, params}``; a scheme that speaks a peer's shape names the key
-        data = {METHOD_KEY: method, PARAMS_KEY: dict(params)} if data_key is None else {data_key: dict(params)}
+        self._data = {METHOD_KEY: method, PARAMS_KEY: dict(params)} if data_key is None else {data_key: dict(params)}
+        # refused (and raised) when a reply was already sent; else E-A2A calls ``send_reply``
+        sent, _ = await _step(self._state, "request", self)
+        if self.answers:
+            self._state = sent
+        return reply_mapping(self.answers)
+
+    async def send_reply(self) -> None:
+        """E-A2A: the ``send_reply`` command of ``a2a_handshake``: the one reply and the peer's answer."""
         follow_up = new_message(
-            [new_data_part(data)],
+            [new_data_part(self._data)],
             context_id=self._context_id or None,
             task_id=self._task_id,
             role=Role.ROLE_USER,
         )
         self.answers = await self._send(follow_up)
-        return reply_mapping(self.answers)
 
 
 async def complete(responses: list[StreamResponse], hook: SessionHook | None, send: Send) -> list[StreamResponse]:
@@ -137,12 +165,13 @@ async def complete(responses: list[StreamResponse], hook: SessionHook | None, se
     """
     asked = auth_required(responses)
     if asked is None or hook is None:
+        await _step(("idle", 0), "pass_through")
         return responses
+    state, _ = await _step(("idle", 0), "challenge")
     task_id, context_id, peer = asked
     channel = TaskChannel(send, task_id, context_id, peer)
+    channel._state = state
     await hook.established(channel)
-    if not channel.answers:
-        raise AgentCommError("a2a handshake: the hook sent no reply on the task")
-    if auth_required(channel.answers) is not None:
-        raise AgentCommError("remote A2A task still requires authentication")
+    await _step(channel._state, "hook_silent")
+    await _step(channel._state, "reply_challenged" if auth_required(channel.answers) is not None else "reply_final")
     return channel.answers

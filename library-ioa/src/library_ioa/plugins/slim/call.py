@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from mas.library.standard.lib.stack import LayerLifecycle
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 
 from library_ioa.plugins.slim.service import SlimService
 from library_ioa.plugins.slim.substrate import SlimPeer, SlimStream

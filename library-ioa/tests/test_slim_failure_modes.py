@@ -17,7 +17,7 @@ import pytest
 import slim_node_fake as slim_fake
 from library_ioa.plugins.slim.actor import ConnectionActor
 from library_ioa.plugins.slim.service import SlimService
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 from test_slim_comm import (  # noqa: F401  (the autouse fixture patches the bindings for this module too)
     _SECRET,
     _desk,

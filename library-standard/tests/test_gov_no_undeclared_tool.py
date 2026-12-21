@@ -14,7 +14,7 @@ from mas.library.standard.plugins.governance.no_undeclared_tool import (
     allowed_tool_names,
     undeclared_tool_observation,
 )
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.runtime.contracts.governance import EgressIntentView
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 
@@ -223,7 +223,7 @@ def test_plugin_allows_mwe_listed_tools() -> None:
 
 
 def test_a_pattern_sending_to_a_declared_peer_is_not_blocked_by_spec_tools() -> None:
-    from mas.runtime.boundary.gov.policy import EgressIntentView
+    from mas.runtime.contracts.governance import EgressIntentView
     from mas.runtime.kernel.config import KernelConfig
     from mas.runtime.kernel.coupling import GovDecision
 

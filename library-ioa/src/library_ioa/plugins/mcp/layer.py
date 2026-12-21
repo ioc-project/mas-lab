@@ -75,9 +75,7 @@ class McpLayer(LayerLifecycle):
         """A url is sugar for ``[http, mcp]``, a ``slim://`` url for ``[slim, mcp]``. Bottom first."""
         raw = dict(spec or {})
         url = str(raw.get("url") or raw.get("endpoint") or "").strip()
-        mcp_params = {
-            k: v for k, v in raw.items() if k not in {"pipeline", "layer", "middleware", "for", "per", "slim"}
-        }
+        mcp_params = {k: v for k, v in raw.items() if k not in {"pipeline", "layer", "for", "per", "slim"}}
         if url.startswith(SLIM_SCHEME):
             below = {
                 "layer": "slim",

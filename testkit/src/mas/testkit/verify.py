@@ -14,6 +14,7 @@ nothing checks are listed as gaps.
 from __future__ import annotations
 
 import importlib
+from pathlib import Path
 from typing import Any
 
 from mas.testkit import catalog, certify, rating, transport
@@ -102,7 +103,6 @@ WAITING = {"task", "ask"}  # the intents whose sender waits for an answer
 AGENT_KEYS = {"agents", "order", "confirmers", "decider", "peers", "agent", "targets"}  # pattern params naming agents
 TOOL_KEYS = {"tool", "record_tool"}  # pattern params naming a tool
 SYSTEM_TOOLS = {"request_human_input", "inform_user", "create_subagent", "send", "list_addresses", "reply"}
-INFRA_LAYER_KINDS = {"identity": "identity_scheme"}
 
 
 def _agent_spec(item: dict) -> dict:
@@ -283,8 +283,8 @@ def infra_steps(infra: Any) -> list[dict]:
         else:
             spec = item.get("spec") if isinstance(item.get("spec"), dict) else {}
             kind = str(item.get("kind") or "")
-            if kind in ("InfraMiddleware", "InfraInterceptor") and spec.get("middleware"):
-                out.append({"layer": spec["middleware"], **{k: v for k, v in spec.items() if k != "middleware"}})
+            if kind == "InfraMiddleware" and spec.get("layer"):
+                out.append(dict(spec))
             out += infra_steps(list(spec.get("pipeline") or []))
             out += infra_steps(list(spec.get("layers") or []))
             for entry in spec.get("entries") or []:
@@ -575,22 +575,38 @@ def proof_failures(proofs: dict[str, dict], require: str = "off") -> list[str]:
     return [f"{n}: {p['state']}" for n, p in proofs.items() if p["state"] in fails]
 
 
-def _shipped_file(plugin: dict) -> Any:
-    """The ``machine.yaml`` a plugin ships (``module.machine.yaml`` next to its module, or a package's), or ``None``."""
+def _shipped_files(agent: dict) -> list[tuple[dict, Path]]:
+    """The machine files the plugins of this agent ship, with the plugin that ships each (a ``module.machine.yaml`` next
+    to the module; in the folder of a package its ``machine.yaml`` and every ``*.machine.yaml``)."""
     import importlib.util
 
-    from mas.runtime.machines.coupling import plugin_machine_file
+    from mas.runtime.machines.coupling import plugin_machine_files
+
+    out: list[tuple[dict, Path]] = []
+    for plugin in agent["plugins"]:
+        ref = plugin.get("ref") or ""
+        module = str(ref).split(":", 1)[0]
+        try:
+            found = importlib.util.find_spec(module) if module else None
+        except (ImportError, ValueError):
+            found = None
+        if found and found.origin:
+            out += [(plugin, path) for path in plugin_machine_files(found.origin)]
+    return out
+
+
+def _serve_shipped(plugin: dict) -> None:
+    """Import the ``machines`` module of the package of a plugin, which serves the groups of the commands its machine
+    files ask for (a package without one ships no commands)."""
+    import importlib.util
 
     module = str(plugin.get("ref") or "").split(":", 1)[0]
-    try:
-        found = importlib.util.find_spec(module) if module else None
-    except (ImportError, ValueError):
-        found = None
-    return plugin_machine_file(found.origin) if found and found.origin else None
-
-
-def _who(plugin: dict) -> str:
-    return f"{plugin['kind']} {plugin['name'] or plugin.get('ref') or ''}"
+    found = importlib.util.find_spec(module) if module else None
+    if found is None:
+        return
+    package = module if found.submodule_search_locations is not None else module.rpartition(".")[0]
+    if package and importlib.util.find_spec(f"{package}.machines") is not None:
+        importlib.import_module(f"{package}.machines")
 
 
 def shipped_machines(agent: dict) -> list[tuple[Any, str]]:
@@ -599,30 +615,32 @@ def shipped_machines(agent: dict) -> list[tuple[Any, str]]:
     from mas.runtime.machines.spec import load_file
 
     out: list[tuple[Any, str]] = []
-    for plugin in agent["plugins"]:
-        if (path := _shipped_file(plugin)) is None:
-            continue
+    for plugin, path in _shipped_files(agent):
         try:
-            out.append((load_file(path), _who(plugin)))
+            _serve_shipped(plugin)
+            out.append((load_file(path), f"{plugin['kind']} {plugin['name'] or plugin.get('ref')}"))
         except ValueError:
             continue
     return out
 
 
 def shipped_machine_problems(agent: dict) -> list[str]:
-    """What a plugin's own ``machine.yaml`` gets wrong: a machine that breaks a rule of the spec fails the plugin."""
+    """What a plugin's own machine files get wrong: a machine that breaks a rule of the spec fails the plugin.
+
+    A plugin ``module.py`` ships ``module.machine.yaml`` next to it (a package: ``machine.yaml`` and every
+    ``*.machine.yaml`` of its folder)."""
     from mas.runtime.machines.effects import problems as effect_problems
     from mas.runtime.machines.spec import check_properties, load_file
 
     out: list[str] = []
-    for plugin in agent["plugins"]:
-        if (path := _shipped_file(plugin)) is None:
-            continue
+    for plugin, path in _shipped_files(agent):
+        who = f"{plugin['kind']} {plugin['name'] or plugin.get('ref')}"
         try:
+            _serve_shipped(plugin)
             machine = load_file(path)
-            out += [f"{_who(plugin)}: {p}" for p in (*check_properties(machine), *effect_problems(machine))]
+            out += [f"{who}: {p}" for p in (*check_properties(machine), *effect_problems(machine))]
         except ValueError as exc:
-            out.append(f"{_who(plugin)}: {exc}")
+            out.append(f"{who}: {exc}")
     return out
 
 

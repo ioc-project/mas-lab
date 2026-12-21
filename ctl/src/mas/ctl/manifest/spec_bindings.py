@@ -28,28 +28,22 @@ from __future__ import annotations
 
 from typing import Any
 
-# ObservabilityBinding and GovernanceBinding now live in the runtime — import
-# and re-export so all existing ctl importers continue to work unchanged.
-from mas.runtime.boundary.obs.binding import ObservabilityBinding
 from mas.runtime.spec.checkpoint import parse_checkpoint_policy
 from mas.runtime.spec.gov import GovernanceBinding
+
+# ObservabilityBinding and GovernanceBinding now live in the runtime — import
+# and re-export so all existing ctl importers continue to work unchanged.
+from mas.runtime.spec.obs import ObservabilityBinding
+from mas.runtime.spec.schema_bindings_generated import (
+    RECEIVE_API_MERGE,
+    RECEIVE_API_OVERFLOW,
+    RECEIVE_API_WHEN_BUSY,
+    RECEIVE_API_WHEN_WAITING,
+)
 
 
 class SpecBindingError(ValueError):
     """Manifest spec binding shape violates v2 contract."""
-
-
-def normalize_obs_plugin(name: str) -> str:
-    """Return trimmed plugin id — hyphens normalized to underscores."""
-    return (name or "").strip().replace("-", "_")
-
-
-def resolve_manifest_cfg_value(cfg: dict[str, Any], key: str, *, default: str = "") -> str:
-    """Return the inline manifest config value. Secrets are SecretRef objects, not env names."""
-    direct = cfg.get(key)
-    if direct is not None and str(direct).strip():
-        return str(direct).strip()
-    return default
 
 
 def parse_observability(raw: Any) -> ObservabilityBinding:
@@ -86,10 +80,10 @@ def parse_loop(raw: Any) -> None:
 
 
 _RECEIVE_PARAMS = {
-    "when_busy": frozenset({"queue", "busy", "inject", "drop"}),
-    "when_waiting": frozenset({"decline", "queue"}),
-    "overflow": frozenset({"reject", "drop_oldest", "drop_newest"}),
-    "merge": frozenset({"concat", "per_message", "latest"}),
+    "when_busy": RECEIVE_API_WHEN_BUSY,
+    "when_waiting": RECEIVE_API_WHEN_WAITING,
+    "overflow": RECEIVE_API_OVERFLOW,
+    "merge": RECEIVE_API_MERGE,
 }
 
 
@@ -120,8 +114,8 @@ def parse_turn_end(raw: Any, spec: dict[str, Any] | None = None) -> None:
     it, and its ``check`` passes over the agent's own address view."""
     if raw is None:
         return
-    from mas.runtime.boundary.send_api import neighbors
-    from mas.runtime.boundary.turn_end import FIELD, build_turn_end
+    from mas.runtime.contracts.send_api import neighbors
+    from mas.runtime.contracts.turn_end import FIELD, build_turn_end
 
     try:
         view = neighbors({"spec": spec or {}})  # the agent alone: its declared peers, when it has any

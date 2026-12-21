@@ -6,8 +6,8 @@ from __future__ import annotations
 
 import threading
 
-from mas.runtime.boundary.agentcomm.protocol import AgentCommContract, AgentCommError, SendContext
-from mas.runtime.boundary.loop import LoopError, LoopReply, LoopTask
+from mas.runtime.contracts.agent_comm import AgentCommContract, AgentCommError, SendContext
+from mas.runtime.contracts.agent_loop import LoopError, LoopReply, LoopTask
 from mas.runtime.driver.sync_bridge import SyncBridge
 
 from library_ioa.plugins.a2a.agent_comm import A2AAgentComm

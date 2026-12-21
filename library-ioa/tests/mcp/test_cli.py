@@ -147,8 +147,8 @@ def test_main_serve_uses_listen_infra_and_tool_claim(tmp_path) -> None:
     )
 
 
-@pytest.mark.parametrize("usage", ["listen", "deploy", "[connect, listen]", "use-and-deploy"])
-def test_main_serve_accepts_new_and_deprecated_listen_usage(tmp_path, usage: str) -> None:
+@pytest.mark.parametrize("usage", ["listen", "[connect, listen]"])
+def test_main_serve_accepts_listen_usage(tmp_path, usage: str) -> None:
     (tmp_path / "tools").mkdir()
     (tmp_path / "tools" / "sample.tool.yaml").write_text(
         "apiVersion: mas/v1\nkind: Tool\nmetadata:\n  name: sample-tool\n", encoding="utf-8"
@@ -166,7 +166,7 @@ def test_main_serve_accepts_new_and_deprecated_listen_usage(tmp_path, usage: str
         assert main(["serve", "--infra-ref", str(infra)]) == 0
 
 
-@pytest.mark.parametrize("usage", ["connect", "use"])
+@pytest.mark.parametrize("usage", ["connect"])
 def test_main_serve_rejects_a_connect_only_registry(tmp_path, usage: str) -> None:
     infra = tmp_path / "mcp.yaml"
     infra.write_text(

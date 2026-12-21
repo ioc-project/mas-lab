@@ -30,8 +30,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-import pytest
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -77,7 +76,7 @@ class SummarizerSubject:
 
     def calls_model(self) -> bool:
         """What the summarizer declares: it asks a model, or it makes no model call (a drop)."""
-        from mas.runtime.boundary.apis import declared_uses
+        from mas.runtime.contracts.apis import declared_uses
 
         cls = type(self.make())
         assert hasattr(cls, "USES"), "the summarizer must declare what it uses: USES = frozenset({'model.call'}) or ()"
@@ -106,7 +105,7 @@ def declared(s: SummarizerSubject) -> set[str]:
     """The optional features the summarizer class declares: ``USES``, and a ``max_input_tokens`` option."""
     plugin = s.make()
     out = set()
-    from mas.runtime.boundary.apis import declared_uses
+    from mas.runtime.contracts.apis import declared_uses
 
     if "model.call" in declared_uses(type(plugin), "summarizer"):
         out.add("model_call")
@@ -465,7 +464,7 @@ def _with_budget(s: SummarizerSubject, tokens: Any) -> Any:
     "(limit, value, what was left out) while on_overflow=error raises with the numbers.",
 )
 def _budget(s: SummarizerSubject) -> None:
-    from mas.runtime.engine.llm_output_limits import estimate_prompt_tokens
+    from mas.runtime.contracts.content_types import estimate_prompt_tokens
 
     history = [m for n in range(1, 41) for m in _turn(n)]
     whole = estimate_prompt_tokens(
@@ -511,8 +510,8 @@ def _budget(s: SummarizerSubject) -> None:
     "the engine.",
 )
 def _model_only_through_the_host_api(s: SummarizerSubject) -> None:
-    from mas.runtime.boundary.apis import declared_uses
-    from mas.runtime.boundary.model_doors import engine_summary_call
+    from mas.runtime.contracts.apis import declared_uses
+    from mas.runtime.doors import engine_summary_call
     from mas.testkit.contracts.base import probe_undeclared
 
     cls = type(s.make())
@@ -542,12 +541,14 @@ def _model_only_through_the_host_api(s: SummarizerSubject) -> None:
         assert not [v for v in vars(plugin).values() if v is engine], "it declares no model.call and keeps the engine"
 
 
-def run_invariants(subject: SummarizerSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("summarizer", declared(subject)))
+KIT = Kit(INVARIANTS, "summarizer", declared)
+run_invariants = KIT.run
 
 
-class SummarizerConformance:
+class SummarizerConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -558,13 +559,3 @@ class SummarizerConformance:
 
     def _subject(self) -> SummarizerSubject:
         return SummarizerSubject(self.make_plugin, self.plugin_name or type(self.make_plugin()).__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        if why := Applies("summarizer", declared(self._subject())).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(self._subject())
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

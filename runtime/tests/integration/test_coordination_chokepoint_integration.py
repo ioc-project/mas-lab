@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 """Chokepoint coordinator integration."""
 
-from mas.runtime.boundary.coordination.chokepoint import ChokepointCoordinator, ObsState
+from mas.runtime.driver.coordination import ChokepointCoordinator, ObsState
 from mas.runtime.kernel.state import QProduct
 from mas.runtime.machines.gov import GovState
 

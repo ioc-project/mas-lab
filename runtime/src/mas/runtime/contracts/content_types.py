@@ -42,6 +42,8 @@ __all__ = [
     "check_messages_modalities",
     "check_modalities",
     "content_fingerprint",
+    "estimate_prompt_tokens",
+    "estimate_tool_tokens",
     "has_media",
     "media_parts",
     "part_modality",
@@ -264,15 +266,42 @@ def token_estimate_for_content(content: Any) -> int:
     return text_chars(content) // 4 + MEDIA_PART_TOKEN_ESTIMATE * len(media_parts(content))
 
 
+def estimate_prompt_tokens(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None) -> int:
+    """Rough prompt size (4 chars per token); the output limit, the context trim and the calibration share it."""
+    chars = 0
+    for message in messages:
+        content = message.get("content")
+        if isinstance(content, str):
+            chars += len(content)
+        elif isinstance(content, list):
+            chars += text_chars(content)
+            chars += MEDIA_PART_TOKEN_ESTIMATE * 4 * len(media_parts(content))
+        elif content is not None:
+            chars += len(json.dumps(content, default=str))
+        for call in message.get("tool_calls") or []:
+            function = call.get("function") or {}
+            chars += len(str(function.get("name", ""))) + len(str(function.get("arguments", "")))
+    if tools:
+        chars += len(json.dumps(tools, default=str))
+    return chars // 4 + 4 * len(messages)
+
+
+def estimate_tool_tokens(tools: list[dict[str, Any]] | None) -> int:
+    """Estimate the prompt budget consumed by tool schemas sent separately."""
+    if not tools:
+        return 0
+    return len(json.dumps(tools, ensure_ascii=False, default=str)) // 4 + 4 * len(tools)
+
+
 def check_modalities(model: str, content: Any, *, catalog: Any | None = None) -> None:
     """Refuse media the catalog entry does not list. Unknown models pass.
 
     Audio, video, and non-PDF files are out of scope even when the catalog
     omits ``modalities`` or the model is unknown.
     """
-    from mas.runtime.engine.llm_model_catalog import default_model_catalog
+    from mas.runtime.contracts.model_catalog import accepts_modality, current_catalog
 
-    cat = catalog if catalog is not None else default_model_catalog()
+    cat = catalog if catalog is not None else current_catalog()
     for part in media_parts(content):
         modality = part_modality(part)
         kind = str(part.get("type") or "")
@@ -288,7 +317,7 @@ def check_modalities(model: str, content: Any, *, catalog: Any | None = None) ->
                 model=model,
                 modality="file",
             )
-        if not cat.accepts_modality(model, modality):
+        if not accepts_modality(cat, model, modality):
             raise ModalityNotSupported(
                 f"{model} does not accept {modality}",
                 model=model,

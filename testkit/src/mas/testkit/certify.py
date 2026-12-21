@@ -77,7 +77,18 @@ def _design_pattern() -> Kind:
         "design_pattern",
         load_class,
         run,
-        ("kernel", "machines", "boundary", "schema"),
+        (
+            "kernel",
+            "edge",
+            "machines",
+            "schema",
+            "contracts/apis.py",
+            "contracts/context_assembly.py",
+            "contracts/delegation.py",
+            "contracts/governance.py",
+            "contracts/observability.py",
+            "driver/executors/gov.py",
+        ),
         (
             "contracts/base.py",
             "contracts/design_pattern.py",
@@ -133,14 +144,21 @@ def _call_layer() -> Kind:
     def run(cls: type, name: str, params: dict, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
         return run_invariants(CallLayerSubject(cls, name, params), only)
 
-    return Kind("call_layer", load, run, ("layers", "engine"), ("contracts/base.py", "contracts/call_layer.py"))
+    return Kind(
+        "call_layer", load, run, ("layers", "contracts/engine.py"), ("contracts/base.py", "contracts/call_layer.py")
+    )
 
 
 _BUILDERS: dict[str, Callable[[], Kind]] = {
     "design_pattern": _design_pattern,
     "system_plugin": _plain("system_plugin", "system_plugin", "SystemPluginSubject", ("system_plugins",)),
-    "receive_api": _plain("receive_api", "receive_api", "ReceiveApiSubject", ("boundary",)),
-    "governance": _plain("governance", "governance", "GovernanceSubject", ("boundary", "kernel/coupling.py")),
+    "receive_api": _plain("receive_api", "receive_api", "ReceiveApiSubject", ("contracts/receive_api.py",)),
+    "governance": _plain(
+        "governance",
+        "governance",
+        "GovernanceSubject",
+        ("contracts/governance.py", "edge/gov_chain.py", "driver/executors/gov.py", "kernel/coupling.py"),
+    ),
     "call_layer": _call_layer,
     "comm_pattern": _plain("comm_pattern", "comm_pattern", "CommPatternSubject", ()),
     "checkpoint_store": _plain("checkpoint_store", "checkpoint_store", "CheckpointStoreSubject", ("session",)),
@@ -181,10 +199,11 @@ def _tree(root: Path) -> list[Path]:
 
 
 def _hashed(path: Path, root: Path) -> bool:
-    """A source of a kernel folder: Python, and the machine specs and couplings the engine runs (they are the code)."""
+    """A source of a kernel folder: Python, the machine specs and couplings the engine runs, and the machine files a
+    module ships (``*.machine.yaml``, ``machine.yaml``): they are the code."""
     if "__pycache__" in path.parts or not path.is_file():
         return False
-    if path.suffix == ".py":
+    if path.suffix == ".py" or path.name == "machine.yaml" or path.name.endswith(".machine.yaml"):
         return True
     rel = path.relative_to(root).parts
     return path.suffix == ".yaml" and ("machines" in rel or root.name == "machines") and "specs" in (root.name, *rel)
@@ -210,13 +229,16 @@ def _digest(paths: list[Path], base: Path | None = None) -> str:
 
 
 def tree_of(part: str, runtime: Path) -> list[Path]:
-    """The source files of one entry of a kind's ``kernel``: a path under ``mas.runtime``, or ``pkg:<module>`` for a
-    package or module of any distribution (a library the kernel of the kind reaches)."""
+    """The source files of one entry of a kind's ``kernel``: a path under ``mas.runtime`` (or of the repository), or
+    ``pkg:<module>`` for a package or module of any distribution (a library the kernel of the kind reaches)."""
     if part.startswith("pkg:"):
         module = importlib.import_module(part[4:])
         file = Path(module.__file__ or "")
         return _tree(file.parent if file.name == "__init__.py" else file)
-    return _tree(runtime / part)
+    for root in (runtime, runtime.parents[3]):  # a path under mas.runtime, else one of this repository
+        if (root / part).exists():
+            return _tree(root / part)
+    raise FileNotFoundError(f"kernel entry {part!r} of a kind is not a path under mas.runtime or of this repository")
 
 
 def _sha(value: Any) -> str:

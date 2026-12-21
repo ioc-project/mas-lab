@@ -34,7 +34,12 @@ def test_controller_start_imports_no_plugin_and_no_heavy_package():
         asyncio.run(go())
         # FastAPI itself imports the small opentelemetry API package; the SDK and the exporters are ours to keep out.
         heavy = [p for p in ("pandas", "numpy", "sqlalchemy", "rdflib", "opentelemetry.sdk") if p in sys.modules]
-        plugins = [m for m in sys.modules if m.startswith("mas.library.standard.plugins")]
+        # The controller lists the apps and datasets of the libraries: that is the library_catalog plugin's business.
+        catalog = ("mas.library.standard.plugins", "mas.library.standard.plugins.catalog")
+        plugins = [
+            m for m in sys.modules
+            if m.startswith("mas.library.standard.plugins") and m not in catalog and not m.startswith(catalog[1] + ".")
+        ]
         print(heavy, plugins)
         """
     )

@@ -8,13 +8,17 @@ import ast
 import json
 from pathlib import Path
 
+import pytest
 from mas.runtime.schema.transport import (
     DISCOVERY,
+    ERROR,
     MESSAGE_SENT,
     SESSION,
     SOURCE_HOOK,
+    TRANSPORT_KINDS,
     TransportEvent,
 )
+from mas.runtime.transport import emit
 from mas.runtime.transport.config import DISABLED, ProtocolTransportConfig, TransportObservabilityConfig
 from mas.runtime.transport.emit import bind_config, emit_transport, is_enabled, protocol_config, reset
 
@@ -318,3 +322,29 @@ def test_runtime_transport_imports_no_opentelemetry() -> None:
                     assert not alias.name.startswith("opentelemetry"), path
             if isinstance(node, ast.ImportFrom) and node.module:
                 assert not node.module.startswith("opentelemetry"), path
+
+
+@pytest.mark.parametrize("kind", sorted(TRANSPORT_KINDS))
+@pytest.mark.parametrize("source", [SOURCE_HOOK, "sdk-span"])
+@pytest.mark.parametrize("hooks", [True, False])
+@pytest.mark.parametrize("internals", [True, False])
+@pytest.mark.parametrize("enabled", [True, False])
+def test_the_filter_table_agrees_with_the_rule_it_replaced(kind, source, hooks, internals, enabled) -> None:
+    """Delivered unless: off; a hook report of traffic with hooks off; session or internal events with internals off."""
+    reset()
+    captured: list[TransportEvent] = []
+
+    class Sink:
+        def emit(self, event: TransportEvent) -> None:
+            captured.append(event)
+
+    cfg = ProtocolTransportConfig(enabled=enabled, hooks=hooks, internals=internals)
+    bind_config(TransportObservabilityConfig(present=True, defaults=cfg))
+    emit.bind_sink(Sink())
+    emit_transport(
+        TransportEvent(kind=kind, protocol="p", side="client", correlation_key="k", source=source, timestamp=0.0)
+    )
+    traffic = kind.startswith("transport.message") or kind in {ERROR, DISCOVERY}
+    expected = enabled and not (source == SOURCE_HOOK and not hooks and traffic) and not (not internals and not traffic)
+    assert bool(captured) is expected
+    reset()

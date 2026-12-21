@@ -11,6 +11,7 @@ import click
 from mas.ctl.cli.bind_flags import (
     middleware_option,
     no_control_dir_option,
+    replay_run_option,
     with_connects,
 )
 from mas.ctl.cli.common_flags import (
@@ -23,7 +24,7 @@ from mas.ctl.cli.common_flags import (
     single_turn_option,
 )
 from mas.ctl.cli.help_text import CHAT_EPILOG
-from mas.ctl.cli.obs_flags import observability_options, resolve_observability_config
+from mas.ctl.cli.obs_flags import observability_options
 from mas.ctl.cli.trace_flags import mas_ctl_from_configs, resolve_trace_settings, trace_options
 from mas.ctl.session.bootstrap import InstantiationOptions, instantiate_runtime
 from mas.ctl.session.controller import (
@@ -37,9 +38,10 @@ from mas.ctl.session.hitl_config import resolve_hitl_from_manifest
 from mas.ctl.session.interactive_hitl_contract import InteractiveHitlContract
 from mas.ctl.session.manager import SessionManager
 from mas.ctl.session.manifest_config import require_agent_id_from_manifest
-from mas.ctl.session.observability import cli_replaced_plugin_set, obs_config_to_binding, setup_observability
+from mas.ctl.session.observability import setup_observability
 from mas.ctl.session.protocol_hints import emit_session_protocol_hints
 from mas.ctl.ui.stdout import StdoutConversationDisplay
+from mas.runtime.registry.route_state import RouteStateMismatch
 from mas.runtime.session import ManifestRef
 from mas.runtime.spec.checkpoint import parse_checkpoint_policy
 from mas.runtime.state.checkpoint_api import restore as restore_checkpoint
@@ -110,6 +112,7 @@ from mas.runtime.state.checkpoint_api import restore as restore_checkpoint
     help="Answer only from the recorded answers: never call the LLM, never write the cache, "
     "fail at once on an unrecorded prompt. Needs no API key.",
 )
+@replay_run_option
 @click.option(
     "--stream/--no-stream",
     default=None,
@@ -173,13 +176,10 @@ def chat_cmd(
     cache_read: bool | None,
     cache_write: bool | None,
     cache_read_only: bool,
+    replay_run: Path | None,
     stream: bool | None,
     without_obs: bool,
     without_gov: bool,
-    events: bool | None,
-    events_file: str | None,
-    events_stdout: bool,
-    events_format: str | None,
     transport_observability: tuple[str, ...],
     trace_mode: str | None,
     no_trace: bool,
@@ -195,7 +195,6 @@ def chat_cmd(
 
     Use --help for session commands (/quit, /steer), HITL, and examples.
     """
-    from mas.ctl.compile import fill_agent_defaults
     from mas.ctl.overrides import max_tokens_overrides
     from mas.ctl.runtime_cli import load_merged_agent_manifest
     from mas.ctl.session.infra_resolve import resolve_session_infra
@@ -263,32 +262,19 @@ def chat_cmd(
         if single_turn:
             interactive = False
 
-        from mas.ctl.session.flavour_control import (
-            ControlError,
-            apply_flavour_controls,
-            attach_controls,
-            attach_overlay_controls,
-        )
+        from mas.ctl.cli.chains import apply_controls_or_exit
 
-        # Controls attach before anything reads the agent's governance (HITL mode, session flags).
-        try:
-            attach_overlay_controls(flavour_spec, overlay_strs)
-            if debug_script:
-                attach_controls(
-                    flavour_spec,
-                    [_debug_script_row(debug_script, manifest_dir=session.manifest_dir or session.original_cwd)],
-                )
-            controlled_id = require_agent_id_from_manifest(agent_data)
-            agent_data = apply_flavour_controls(
-                agent_data,
-                flavour_spec,
-                agent_id=controlled_id,
-                entry_id=controlled_id,
-                search_dirs=[session.manifest_dir] if session.manifest_dir else (),
-            )
-        except ControlError as exc:
-            click.echo(f"error: {exc}", err=True)
-            raise SystemExit(1) from None
+        agent_data, controlled_id = apply_controls_or_exit(
+            agent_data,
+            flavour_spec,
+            overlays=overlay_strs,
+            manifest_dir=session.manifest_dir,
+            extra_rows=(
+                (lambda: [_debug_script_row(debug_script, manifest_dir=session.manifest_dir or session.original_cwd)])
+                if debug_script
+                else None
+            ),
+        )
 
         hitl_responder, hitl_terminal = resolve_hitl_from_manifest(
             agent_data,
@@ -390,31 +376,14 @@ def chat_cmd(
         except InfraResolveError as exc:
             click.echo(f"error: {exc}", err=True)
             raise SystemExit(1) from None
-        from mas.ctl.cli.chains import bind_or_exit, single_agent_chains
+        from mas.ctl.cli.chains import bind_and_observe, single_agent_chains
 
-        agent_id = require_agent_id_from_manifest(agent_data)
-        resolved_infra = bind_or_exit(
+        agent_id, resolved_infra, agent_data, obs_cfg = bind_and_observe(
             resolved_infra,
             flavour_spec,
-            agent_id=agent_id,
-            manifest=agent_data,
-        )
-        agent_data = fill_agent_defaults(
             agent_data,
             manifest_dir=session.manifest_dir if manifest else None,
-            resolved_infra=resolved_infra,
-        )
-        obs_cfg = resolve_observability_config(
-            events=events,
-            events_file=events_file,
-            events_stdout=events_stdout,
-            events_format=events_format,
             transport_observability=transport_observability,
-            agent_id=agent_id,
-            manifest=agent_data,
-            flavour_spec=flavour_spec,
-            resolved_infra=resolved_infra,
-            entry_id=agent_id,
         )
         try:
             instance, store = instantiate_runtime(
@@ -427,6 +396,7 @@ def chat_cmd(
                     cache_read_override=cache_read,
                     cache_write_override=cache_write,
                     cache_read_only=cache_read_only,
+                    replay_run=replay_run,
                     stream_override=stream,
                     hitl_contract=hitl_contract,
                     user_io_contract=user_io_contract,
@@ -440,15 +410,11 @@ def chat_cmd(
                     model_override=model,
                     events_file=obs_cfg.events_file,
                     flavour_spec=flavour_spec,
-                    obs_from_cli=cli_replaced_plugin_set(events, events_format),
-                    obs_binding_override=(
-                        obs_config_to_binding(obs_cfg) if cli_replaced_plugin_set(events, events_format) else None
-                    ),
                     obs_config=None if without_obs else obs_cfg,
                 ),
                 hitl=hitl_responder,
             )
-        except RuntimeError as exc:
+        except (RuntimeError, RouteStateMismatch) as exc:
             click.echo(f"error: {exc}", err=True)
             raise SystemExit(1) from None
 
@@ -501,7 +467,7 @@ def chat_cmd(
             # CLI-only run without explicit manifest: show "n/a" instead of generic "agent"
             agent_name = "n/a"
 
-        from mas.runtime.boundary.obs.exchange_hub import ExchangeHub
+        from mas.library.standard.lib.control.exchange_hub import ExchangeHub
         from mas.runtime.driver.driver import engine_model_id
 
         llm_name = engine_model_id(getattr(instance.driver, "engine", None))
@@ -564,7 +530,7 @@ def chat_cmd(
         if not no_control:
             from mas.ctl.session.control_dir import default_control_dir
             from mas.ctl.session.control_host import ControlDirectoryHost
-            from mas.runtime.boundary.control.contract import ControlCapability
+            from mas.runtime.contracts.control import ControlCapability
 
             advertised = Path(control_dir) if control_dir else default_control_dir()
             control_host = ControlDirectoryHost(

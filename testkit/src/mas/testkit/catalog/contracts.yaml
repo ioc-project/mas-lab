@@ -30,7 +30,7 @@ spec:
       slots: [{path: design_pattern, shape: one}]
       checks: design_pattern
       properties:
-        - {id: well_formed, class: structure, tier: sanity, severity: low, composes: true, invariants: [DP-01, DP-03], statement: "It declares what the kernel reads (an id, handle_event, steer modes) and every step leaves a dp state."}
+        - {id: well_formed, class: structure, tier: sanity, severity: low, composes: true, invariants: [DP-01, DP-03], statement: "It declares what the kernel reads (an id, decide, steer modes) and every step leaves a dp state."}
         - {id: one_outcome, class: safety, tier: contract, severity: medium, composes: true, invariants: [DP-02, DP-13, DP-16, DP-24], statement: "Every feed ends in one outcome (answer, error or question), whatever the inputs, replies and params; it never raises."}
         - {id: terminates, class: liveness, tier: composition, severity: high, composes: false, invariants: [DP-15], statement: "A turn ends however the model and the provider behave, under the dispatch ceiling."}
         - {id: deterministic, class: determinism, tier: invariant, severity: medium, composes: true, invariants: [DP-04, DP-08, DP-19, DP-20], statement: "Two fresh instances fed the same inputs ask for the same calls, across processes; no clock, randomness or module state."}
@@ -71,13 +71,13 @@ spec:
         - {id: every_call_judged, class: security, tier: composition, severity: high, composes: true, invariants: [SP-08, SP-09], statement: "Under a governance that blocks every tool call no tool of the plugin runs, the blocked call is answered once, and listing its tools or asking whether it claims a tool runs no effect; a spelling variant of a tool name it did not advertise is refused, never served."}
         - {id: results_are_data, class: security, tier: contract, severity: high, composes: true, invariants: [SP-10], statement: "A tool result is text or JSON data, never an object the engine could run or merge into instructions."}
         - {id: results_redacted, class: security, tier: contract, severity: high, composes: true, invariants: [SP-11], statement: "With secrets planted in the process environment and in the session spec, no tool result and no snapshot of the plugin repeats one the call did not pass in, so the plugin is no way round the kernel's redaction of what the model sees. Checked on what the plugin returns; the redaction itself is the kernel's and has no code to run."}
-        - {id: second_door, class: security, tier: contract, severity: medium, composes: true, invariants: [SP-12], statement: "The sync call and the async call run the same effect (same result, same state), and no call reaches for the handle the session gave the plugin to wrap its tools: the plugin has one door, the one the kernel judges."}
+        - {id: second_door, class: security, tier: contract, severity: medium, composes: true, invariants: [SP-12], statement: "The sync call and the async call run the same effect (same result, same state): the plugin has one door, the one the kernel judges."}
         - {id: interrupt_keeps_intent, class: safety, tier: invariant, severity: high, composes: true, invariants: [SP-13], statement: "A call cut short by an interrupt (its task cancelled at any await point) is applied whole or not at all: the state it keeps still saves and is the state before the call or the one after it. How the kernel and the design pattern apply a pause or a steer is checked on the design pattern kit."}
 
     receive_api:
       category: receive_api
       resource: what happens to a message that reaches the agent (queue, start a turn, steer, forward)
-      contract: mas.runtime.boundary.receive_api:ReceiveApi
+      contract: mas.runtime.contracts.receive_api:ReceiveApi
       machine: function
       slots: [{path: communication.receive_api, shape: one}]
       checks: receive_api
@@ -97,7 +97,7 @@ spec:
     governance:
       category: governance
       resource: what is allowed, judged at every call and every engine return
-      contract: mas.runtime.boundary.gov.plugin:GovernancePlugin
+      contract: mas.runtime.contracts.governance:GovernancePlugin
       machine: function
       slots: [{path: governance, shape: many}]
       checks: governance
@@ -136,7 +136,7 @@ spec:
     call_layer:
       references: [mas.library.standard.plugins.identity.layer:IdentityLayer]
       category: layer
-      plugins: [fault_inject, health_probe, llm_cache, llm_scheduler, retry, structured, threshold]
+      plugins: [fallback, fault_inject, health_probe, llm_cache, llm_scheduler, retry, structured, threshold, timeout]
       resource: the next call of the pipeline (model call, tool call), wrapped
       contract: mas.runtime.layers.base:LayerBase
       machine: wrap
@@ -151,6 +151,10 @@ spec:
         - {id: refusal_is_an_answer, class: safety, tier: sanity, severity: medium, composes: true, invariants: [CL-07], statement: "A layer that refuses (breaker open, ceiling reached, credential missing) answers with a typed refusal for that call, sends nothing downstream and never raises anything untyped; checked on layers that offer a refusing state."}
         - {id: duplicate_lower_answer_dropped, class: safety, tier: composition, severity: medium, composes: true, invariants: [CL-08], statement: "An answer delivered a second time (a lower layer answering twice, a late duplicate), while the turn goes on or after it, is dropped by the real kernel with no second effect, whatever the layer answered first. Run with the layer in the engine's path; a layer whose turn does not end with default parameters (a cache that cannot tell the scripted calls apart) is not checked."}
         - {id: in_checkpoint, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [CL-09], statement: "A layer that keeps state in the running spec (a breaker, a health probe) answers the next calls as before when rebuilt over the state it recorded, saved as JSON as the checkpoint holds it, after any number of failed calls of each failure class. A layer that keeps nothing there is not checked."}
+        - {id: tries_routes_in_order, class: resilience, tier: contract, severity: high, composes: true, invariants: [FB-01, FB-04, FB-05, FB-09], statement: "A fallback layer tries the routes in the order the stage gives them, each once, says which failed in cache_events, raises RoutesExhausted carrying each failure when all failed, and raises NoRoute for a name with no route."}
+        - {id: fallback_is_bounded, class: liveness, tier: contract, severity: high, composes: true, invariants: [FB-06, FB-07, FB-08], statement: "It never retries inside a route nor waits between routes, tries at most max_routes, and one deadline covers every route."}
+        - {id: fallback_is_faithful, class: safety, tier: contract, severity: high, composes: true, invariants: [FB-02, FB-03], statement: "A failure of a class it does not move on from is raised as it was, and a success on the first route passes through untouched."}
+        - {id: never_twice, class: safety, tier: contract, severity: high, composes: true, invariants: [FB-10], statement: "A tool or send that must not run twice never runs on two routes once its request left; one whose request never left, or that says it may repeat, goes on."}
         - {id: identity_off_is_invisible, class: security, tier: composition, severity: medium, composes: true, invariants: [CL-10], statement: "An identity layer over a wallet that presents nothing is invisible, on a send stack (with and without layers between it and the transport) and on a call stack over a mock HTTP transport: the message and the request go down with no header or field added. A layer declares that it binds an identity with binds_identity; the kit drives it over a scripted wallet."}
         - {id: identity_evidence_once, class: security, tier: composition, severity: medium, composes: true, invariants: [CL-11], statement: "Every outbound request carries its evidence exactly once whatever sits between the layer and the transport: one presentation per send, one header value on the wire, and one resend, with the challenge answered, after a 401."}
         - {id: no_request_after_revocation, class: security, tier: composition, severity: high, composes: true, invariants: [CL-12], statement: "After the identity (or the whole wallet) is revoked, every send and every request is refused with a typed refusal and nothing reaches the layer below or the wire, on both stacks."}
@@ -197,7 +201,5 @@ spec:
   # Registry categories with no contract in the testkit yet: the reason, never silence.
   # Registry categories with no contract: {category: {reason, slots}}. Empty means every category has a kind.
   uncovered:
-    model_router:
-      reason: no kit yet; the contract is one method, route(request, candidates), and the shipped routers are tested by their own tests
     release_policy:
       reason: no kit yet; the contract is one method, decide(candidate), and the shipped policy is tested by the release layer tests

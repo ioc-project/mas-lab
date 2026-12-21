@@ -8,14 +8,9 @@ from types import SimpleNamespace
 
 from mas.lab.benchmark.cli.artifacts import (
     artifact_list_command,
-    format_artifact_list,
 )
 from mas.lab.benchmark.cli.declared import (
-    artifact_for_file,
-    catalog_from_config,
     catalog_from_yaml,
-    locate_artifacts,
-    plan_artifacts,
 )
 from mas.lab.lab.config.pipeline import ArtifactSpec
 
@@ -71,106 +66,9 @@ def test_catalog_from_yaml_reads_level_artifacts(tmp_path: Path) -> None:
     assert by_name["metrics"][1].relative_path() == Path("metrics.json")
 
 
-def test_locate_and_identify_from_declared_artifacts(tmp_path: Path) -> None:
-    yaml_path = tmp_path / "experiment.yaml"
-    yaml_path.write_text(
-        "experiment:\n"
-        "  artifacts:\n"
-        "    fig-fork: plot\n"
-        "    trace_stats: dataframe\n"
-        "  run:\n"
-        "    artifacts:\n"
-        "      metrics: metrics\n"
-        "      trajectory-native:\n"
-        "        type: plot\n"
-        "        path: '{run_dir}/trajectory-native.html'\n",
-        encoding="utf-8",
-    )
-    _write(tmp_path / "fig-fork.png")
-    _write(tmp_path / "trace_stats.csv", "a,b\n")
-    _write(tmp_path / "orphan.png")
-    _write(tmp_path / "results" / "fig-fork.png")
-    run = tmp_path / "baseline" / "item1" / "r1"
-    _write(run / "metrics.json", "{}")
-    _write(run / "trajectory-native.html", "<html/>")
-    _write(run / "kg.json", "{}")
-
-    catalog = catalog_from_yaml(yaml_path)
-    found = locate_artifacts(tmp_path, catalog)
-    names = {(a.name, a.type, a.level) for a in found}
-    assert names == {
-        ("fig-fork", "plot", "experiment"),
-        ("trace_stats", "dataframe", "experiment"),
-        ("metrics", "metrics", "run"),
-        ("trajectory-native", "plot", "run"),
-    }
-
-    plots = locate_artifacts(tmp_path, catalog, type_filter="plot")
-    assert {a.name for a in plots} == {"fig-fork", "trajectory-native"}
-
-    hit = artifact_for_file(tmp_path / "fig-fork.png", catalog, tmp_path)
-    assert hit is not None
-    assert hit.name == "fig-fork"
-    assert hit.type == "plot"
-    assert hit.level == "experiment"
-
-    run_hit = artifact_for_file(run / "metrics.json", catalog, tmp_path)
-    assert run_hit is not None
-    assert run_hit.name == "metrics"
-    assert run_hit.type == "metrics"
-    assert run_hit.level == "run"
-
-    assert artifact_for_file(tmp_path / "orphan.png", catalog, tmp_path) is None
-    assert artifact_for_file(tmp_path / "results" / "fig-fork.png", catalog, tmp_path) is None
-    assert artifact_for_file(run / "kg.json", catalog, tmp_path) is None
-
-
 def test_catalog_from_unreadable_yaml_is_empty(tmp_path: Path) -> None:
     assert catalog_from_yaml(tmp_path / "missing.yaml") == []
     assert catalog_from_yaml(None) == []
-
-
-def test_catalog_from_config_reads_declared_artifacts() -> None:
-    spec = ArtifactSpec(name="fig-fork", type="plot")
-    exp = SimpleNamespace(declared_artifacts=lambda: [("application", spec)])
-    assert catalog_from_config(exp) == [("application", spec)]
-    assert catalog_from_config(SimpleNamespace()) == []
-
-
-def test_list_marks_generated_and_missing(tmp_path: Path) -> None:
-    yaml_path = tmp_path / "experiment.yaml"
-    yaml_path.write_text(
-        "experiment:\n"
-        "  artifacts:\n"
-        "    fig-fork: plot\n"
-        "    not-written: plot\n"
-        "  run:\n"
-        "    artifacts:\n"
-        "      metrics: metrics\n",
-        encoding="utf-8",
-    )
-    _write(tmp_path / "fig-fork.png")
-    _write(tmp_path / "orphan.png")
-    _write(tmp_path / "baseline" / "item1" / "r1" / "metrics.json", "{}")
-    catalog = catalog_from_yaml(yaml_path)
-    slots = plan_artifacts(tmp_path, catalog)
-    by_key = {(s.name, s.location or "."): s for s in slots}
-    assert by_key[("fig-fork", ".")].generated is True
-    assert by_key[("not-written", ".")].generated is False
-    assert by_key[("metrics", "baseline/item1/r1")].generated is True
-    assert artifact_for_file(tmp_path / "orphan.png", catalog, tmp_path) is None
-
-    lines = "\n".join(format_artifact_list(slots))
-    assert "generated" in lines
-    assert "missing" in lines
-    assert "fig-fork" in lines
-    assert "not-written" in lines
-    assert "baseline/item1/r1" in lines
-    assert "orphan" not in lines
-
-    app_only = "\n".join(format_artifact_list(slots, level_filter="application"))
-    assert "fig-fork" in app_only
-    assert "metrics.json" not in app_only
 
 
 def test_list_command_uses_output_dir(tmp_path: Path, capsys, monkeypatch) -> None:

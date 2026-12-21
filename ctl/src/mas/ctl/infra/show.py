@@ -8,7 +8,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from mas.ctl.compose.models import ResolvedInfra
-from mas.runtime.engine.infra_pipeline import (
+from mas.runtime.layers.pipeline import (
     middleware_call_kinds,
     middleware_id,
     middleware_per,

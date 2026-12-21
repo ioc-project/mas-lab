@@ -1,0 +1,48 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# A failure after the turn's termination was sent stands for nothing (``forgive``: it is recorded, not raised). The
+# outcome of the turn is then ``error`` when a failure stands, ``reply`` when it answered its caller or the user,
+# ``send`` when it ended by a send to an agent, and ``no_send`` when it ended without a termination (its turn end
+# plugin then makes the default call).
+schema: machine/v1
+name: turn_outcome
+doc: "How a finished turn ended: forgiven failure, and its outcome."
+external:
+  "the finished turn": [forgive, outcome, see_failure_no, see_failure_yes, see_sent_no, see_sent_yes, see_delegated_no, see_delegated_yes, see_user_no, see_user_yes]
+brought_by: [receive_api]
+vars:
+  failure: {domain: ["no", "yes"], init: "no"}
+  sent: {domain: ["no", "yes"], init: "no"}
+  delegated: {domain: ["no", "yes"], init: "no"}
+  user: {domain: ["no", "yes"], init: "no"}
+observe: ["failure"]
+inputs:
+  forgive: {doc: "the turn is over; a failure after its termination is forgiven"}
+  outcome: {doc: "the turn is over: how it ended"}
+  see_failure_no: {doc: "a failure was raised: no"}
+  see_failure_yes: {doc: "a failure was raised: yes"}
+  see_sent_no: {doc: "the turn sent its termination: no"}
+  see_sent_yes: {doc: "the turn sent its termination: yes"}
+  see_delegated_no: {doc: "the turn answers its caller: no"}
+  see_delegated_yes: {doc: "the turn answers its caller: yes"}
+  see_user_no: {doc: "a termination went to the user: no"}
+  see_user_yes: {doc: "a termination went to the user: yes"}
+rules:
+  - {input: "forgive", guard: "failure == 'yes' and sent == 'yes'", set: {failure: "'no'"}, out: "'forgive'"}
+  - {input: "forgive", guard: "not (failure == 'yes' and sent == 'yes')", out: "'stand'"}
+  - {input: "outcome", guard: "failure == 'yes'", out: "'error'"}
+  - {input: "outcome", guard: "failure == 'no' and (delegated == 'yes' or user == 'yes')", out: "'reply'"}
+  - {input: "outcome", guard: "failure == 'no' and delegated == 'no' and user == 'no' and sent == 'yes'", out: "'send'"}
+  - {input: "outcome", guard: "failure == 'no' and delegated == 'no' and user == 'no' and sent == 'no'", out: "'no_send'"}
+  - {input: "see_failure_no", set: {failure: "'no'"}, out: "'noted'"}
+  - {input: "see_failure_yes", set: {failure: "'yes'"}, out: "'noted'"}
+  - {input: "see_sent_no", set: {sent: "'no'"}, out: "'noted'"}
+  - {input: "see_sent_yes", set: {sent: "'yes'"}, out: "'noted'"}
+  - {input: "see_delegated_no", set: {delegated: "'no'"}, out: "'noted'"}
+  - {input: "see_delegated_yes", set: {delegated: "'yes'"}, out: "'noted'"}
+  - {input: "see_user_no", set: {user: "'no'"}, out: "'noted'"}
+  - {input: "see_user_yes", set: {user: "'yes'"}, out: "'noted'"}
+properties:
+  a_termination_forgives_a_later_failure: {kind: transition, expr: "next_failure == 'no' and out == 'forgive'", when: "input == 'forgive' and failure == 'yes' and sent == 'yes'", doc: "what failed after the termination is only recorded"}
+  a_failure_without_termination_stands: {kind: transition, expr: "out == 'stand' and next_failure == failure", when: "input == 'forgive' and sent == 'no'", doc: "no termination, no forgiveness"}
+  an_error_is_never_a_reply: {kind: transition, expr: "out == 'error'", when: "input == 'outcome' and failure == 'yes'", doc: "a failure that stands is the outcome"}

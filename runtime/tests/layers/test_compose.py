@@ -286,3 +286,17 @@ def test_a_strict_need_gives_its_reason_in_the_error(monkeypatch: pytest.MonkeyP
         LayerOrderError, match=r"needs a layer that provides 'identity' below it \(it reads a verified credential\);"
     ):
         require_order([{"layer": "reader"}])
+
+
+def test_a_shared_breaker_defaults_above_the_fallback_and_a_leaf_breaker_keeps_its_priority() -> None:
+    from mas.runtime.layers.compose import LayerOrderError, layer_priority, require_order
+
+    assert layer_priority({"layer": "circuit_breaker", "per": "all"}) == 95
+    assert layer_priority({"layer": "circuit_breaker"}) == 60
+    assert layer_priority({"layer": "circuit_breaker", "per": "all", "priority": 70}) == 70
+    shared = {"layer": "circuit_breaker", "per": "all", "for": ["llm"]}
+    fallback = {"layer": "fallback", "per": "all", "for": ["llm"]}
+    require_order([shared, fallback])
+    with pytest.raises(LayerOrderError, match="must sit above 'fallback'"):
+        require_order([fallback, {**shared, "priority": 60}])
+    require_order([fallback, {"layer": "circuit_breaker", "for": ["llm"]}])  # a leaf breaker is not shared

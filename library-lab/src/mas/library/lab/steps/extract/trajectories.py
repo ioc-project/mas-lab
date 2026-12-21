@@ -43,7 +43,7 @@ from pathlib import Path
 from mas.lab.benchmark.pipeline import PipelineStep, StepOutput
 from mas.lab.benchmark.pipeline.artifact_paths import resolve_step_input_path
 from mas.lab.benchmark.pipeline.executor import ExecutionContext
-from mas.runtime.trace_io import open_trace
+from mas.library.standard.lib.observability.trace_io import open_trace
 
 logger = logging.getLogger(__name__)
 

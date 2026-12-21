@@ -25,12 +25,10 @@ def normalize_overlay(data: dict[str, Any], *, name: str = "overlay") -> dict[st
     target = spec.get("target") or {}
     patch = spec.get("patch") or {}
     overrides = spec.get("overrides", [])
-    control = spec.get("control")
 
     # Fold legacy top-level spec keys into patch if they are not already present.
-    # spec.control is a list of Control refs this overlay attaches, not an agent patch.
     for k, v in spec.items():
-        if k in {"target", "patch", "overrides", "control"}:
+        if k in {"target", "patch", "overrides"}:
             continue
         patch.setdefault(k, v)
 
@@ -51,6 +49,4 @@ def normalize_overlay(data: dict[str, Any], *, name: str = "overlay") -> dict[st
     out["spec"] = {"target": target, "patch": patch}
     if overrides:
         out["spec"]["overrides"] = list(overrides)
-    if control is not None:
-        out["spec"]["control"] = list(control)
     return out

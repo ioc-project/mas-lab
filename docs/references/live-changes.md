@@ -43,7 +43,7 @@ A plugin's library row says what it reads and writes, in that vocabulary:
 ```
 
 The manifest is read when the plugin is attached (`SessionManager.plugin_control`). A path that does not parse, or that
-the Agent schema does not declare, refuses the plugin there. The handle the plugin gets (`ctx.plugin_control(type, name)`)
+the Agent schema does not declare, refuses the plugin there. The handle the plugin gets (`ctx.handles.plugin_control(type, name)`)
 can do only what it declared; a plugin that declared nothing can do nothing. The same data is what a later enforcer,
 an audit or `mas-ctl validate` reads.
 
@@ -64,9 +64,9 @@ whose effect is outside what the caller declared, and traces the refusal.
 A change to the spec is a list of `PATH=VALUE` assignments, applied by the code `--set` uses:
 
 ```python
-control = ctx.plugin_control("design_pattern", "plan_then_act")
+control = ctx.handles.plugin_control("design_pattern", "plan_then_act")
 control.set_spec_values(
-    ctx.session_id,
+    ctx.handles.session_id,
     changes={".agent.spec.models[main].reasoning.effort": "high"},
     reason="plan step",
 )

@@ -29,11 +29,11 @@ from mas.library.standard.plugins.design_patterns.supervised import Deterministi
 from mas.library.standard.plugins.design_patterns.tree_of_thoughts import TreeOfThoughtsPlugin
 from mas.library.standard.plugins.design_patterns.verifier import DeterministicVerifierPlugin
 from mas.library.standard.plugins.design_patterns.voting import DeterministicVotingPlugin
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext
-from mas.runtime.boundary.control.contract import ControlCapability
+from mas.runtime.contracts.agent_comm import AgentCommError, SendContext
+from mas.runtime.contracts.control import ControlCapability
+from mas.runtime.driver.inflight import has_inflight
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.inflight_llm import has_inflight
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.schema.egress import RequestCtxAssembly
 from mas.runtime.schema.ingress import EngineIoReturn, OperatorSteerReceived, UserInputReceived
@@ -181,7 +181,7 @@ class _PartialHangEngine:
         self.kept = ""
 
     async def ainvoke(self, io):
-        from mas.runtime.engine.inflight_llm import append_partial
+        from mas.runtime.driver.inflight import append_partial
         from mas.runtime.schema.ingress import EngineIoReturn
 
         self.calls += 1
@@ -258,7 +258,7 @@ class _HangThenAnswerEngine:
         self.calls = 0
 
     async def ainvoke(self, io):
-        from mas.runtime.engine.inflight_llm import append_partial
+        from mas.runtime.driver.inflight import append_partial
 
         self.calls += 1
         if self.calls == 1:

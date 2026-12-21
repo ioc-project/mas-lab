@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from mas.library.skills.lib.frontmatter import parse_skill_frontmatter
+from agentskills.parsing import parse_skill_frontmatter
 
 
 def test_well_formed_frontmatter():

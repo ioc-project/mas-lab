@@ -11,8 +11,8 @@ from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 from mas.library.standard.lib.comm.receive_host import FORWARD_LIMIT, ReceiveHost
 from mas.library.standard.plugins.receive_api.base import ReceiveBase
 from mas.library.standard.plugins.receive_api.forward import Forward
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
-from mas.runtime.boundary.receive_api import AgentView, Decision, Envelope, InboxView
+from mas.runtime.contracts.agent_comm import AgentCommError
+from mas.runtime.contracts.receive_api import AgentView, Decision, Envelope, InboxView
 
 
 def _env(**overrides: Any) -> Envelope:
@@ -149,7 +149,7 @@ def test_a_forwarded_message_with_a_bad_hop_count_starts_again_from_zero() -> No
 
 def test_the_base_classes_ask_a_subclass_for_what_they_do_not_know() -> None:
     from mas.library.standard.lib.send_api import SendBase
-    from mas.runtime.boundary.send_api import AddressView
+    from mas.runtime.contracts.send_api import AddressView
 
     base = SendBase()
     for call in (lambda: base.tools(AddressView(), None), lambda: base.owns("x"), lambda: base.resolve("x", {})):

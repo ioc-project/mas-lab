@@ -9,6 +9,10 @@ from mas.runtime.reliability.classes import (
     CircuitOpenError,
     ClassifiedFailure,
     FailureClass,
+    NoRoute,
+    RetryExhausted,
+    RouteFailed,
+    RoutesExhausted,
 )
 from mas.runtime.reliability.classify import (
     classify_http_exception,
@@ -24,7 +28,11 @@ __all__ = [
     "CircuitOpenError",
     "ClassifiedFailure",
     "FailureClass",
+    "NoRoute",
     "RELIABILITY_LOGGER",
+    "RetryExhausted",
+    "RouteFailed",
+    "RoutesExhausted",
     "classify_http_exception",
     "classify_llm_failure",
     "classify_llm_http_error",

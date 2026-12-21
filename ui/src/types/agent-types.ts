@@ -181,11 +181,6 @@ export interface AgentManifest {
       ref?: string;
       params?: ContextManagerParams;
       /**
-       * Skill names to auto-inject into the system prompt via ContextFacetProvider.  Resolved by the same locator chain as spec.skills (app-local → libraries → packages). This is the context path — complements the tool path (spec.skills → consult_skills tool).
-       *
-       */
-      skills?: string[];
-      /**
        * Memory types whose content is auto-injected into the system prompt as context facets.  E.g. [semantic].
        *
        */
@@ -669,19 +664,10 @@ export interface PolicyRule {
   enabled?: boolean;
   action: "hitl" | "block" | "terminate" | "log" | "modify" | "skip" | "retry" | "blacklist";
   trigger: {
-    true?:
-      | "tool_input"
-      | "tool_output"
-      | "llm_output"
-      | "delegation_output"
-      | "budget_threshold"
-      | "event"
-      | "tool_failure_streak";
+    true?: "tool_input";
     tool?: string;
     condition?: string;
     evaluation?: string;
-    threshold?: number;
-    reset_on?: string;
   };
   params?: {};
   recovery?: {};
@@ -694,19 +680,10 @@ export interface PolicyRule1 {
   enabled?: boolean;
   action: "hitl" | "block" | "terminate" | "log" | "modify" | "skip" | "retry" | "blacklist";
   trigger: {
-    true?:
-      | "tool_input"
-      | "tool_output"
-      | "llm_output"
-      | "delegation_output"
-      | "budget_threshold"
-      | "event"
-      | "tool_failure_streak";
+    true?: "tool_input";
     tool?: string;
     condition?: string;
     evaluation?: string;
-    threshold?: number;
-    reset_on?: string;
   };
   params?: {};
   recovery?: {};

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from mas.runtime.engine.tool_routing import (
+from mas.runtime.registry.tool_routes import (
     ProviderClaim,
     ToolRouteConflictError,
     UnclaimedToolError,

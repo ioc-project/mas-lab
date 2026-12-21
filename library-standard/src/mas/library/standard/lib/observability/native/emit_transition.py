@@ -8,7 +8,7 @@ import time
 
 from mas.library.standard.lib.observability.native.project import boundary_dict_from_transition, project_records
 from mas.library.standard.lib.observability.native.transform import EventTransform, TransformContext
-from mas.runtime.boundary.obs.transition import TransitionEvent
+from mas.runtime.contracts.observability import TransitionEvent
 
 
 def project_transition(

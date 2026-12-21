@@ -28,7 +28,7 @@ def golden_env(tmp_path, monkeypatch):
     # so golden-run parity tests are portable across developer machines and CI.
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
     monkeypatch.setenv("MAS_LLM_CACHE", str(tmp_path / "llm_cache.json"))
-    from mas.runtime.engine import llm_cache as _llm_cache
+    from mas.library.standard.lib.llm import cache as _llm_cache
 
     monkeypatch.setitem(_llm_cache._PATHS, "cli", str(tmp_path / "llm_cache.json"))
     monkeypatch.setenv("MAS_INFRA_REFS", mas_infra_refs_for_ci())

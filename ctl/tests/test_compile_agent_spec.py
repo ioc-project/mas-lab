@@ -88,7 +88,7 @@ def test_workflow_peers_reads_only_the_node_of_that_agent() -> None:
 
 
 def test_the_runtime_never_reads_the_mas_workflow() -> None:
-    from mas.runtime.boundary.delegation.policy import delegation_targets
+    from mas.library.standard.lib.comm.delegation_policy import delegation_targets
 
     manifest = {
         "metadata": {"name": "planner"},

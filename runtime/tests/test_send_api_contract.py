@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from mas.runtime.boundary.send_api import SendApiError, build_send_api, parse_send_api, roster_is_inline
+from mas.runtime.contracts.send_api import SendApiError, build_send_api, parse_send_api, roster_is_inline
 from mas.runtime.registry import PluginUnavailable
 
 

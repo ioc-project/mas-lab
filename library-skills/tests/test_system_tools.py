@@ -11,6 +11,7 @@ from mas.library.skills.plugins.skill_rules import (
     should_inject_activate_skill,
     should_inject_run_skill_script,
 )
+from mas.runtime.contracts.session_handles import SessionHandles
 
 
 def _skill(tmp_path: Path, name: str, *, scripts: bool = False) -> None:
@@ -78,8 +79,8 @@ def test_run_skill_script_auto_inject_flag(tmp_path: Path) -> None:
 
 
 def _advertised(tools_spec: list, skills: list[str], base: Path, plugins: tuple[str, ...] = ()) -> set[str]:
-    from mas.library.skills.lib.registry import SkillRecord, SkillRegistry
-    from mas.runtime.engine.manifest_tool_provider import build_manifest_tool_provider
+    from agentskills.registry import SkillRecord, SkillRegistry
+    from mas.runtime.registry.tool_servers import build_manifest_tool_provider
 
     provider = build_manifest_tool_provider(
         tools_spec, base, skills_spec=skills, skills_dir=base, system_plugins=plugins
@@ -87,7 +88,7 @@ def _advertised(tools_spec: list, skills: list[str], base: Path, plugins: tuple[
     registry = SkillRegistry()
     for name in skills:
         registry.register(SkillRecord(name=name, description="d", path=base / "skills" / name / "SKILL.md"))
-    ctx = SimpleNamespace(skill_registry=registry)
+    ctx = SimpleNamespace(handles=SessionHandles(skill_registry=registry))
     return {t["name"] for t in provider.list_tools(ctx=ctx)}
 
 

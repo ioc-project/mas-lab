@@ -9,7 +9,7 @@ import threading
 
 import pytest
 from kit_rows import one_row
-from mas.runtime.boundary.hitl.registry import HitlResolverRegistry, PendingUserUpdate
+from mas.library.standard.lib.hitl.pending import HitlResolverRegistry, PendingUserUpdate
 from mas.runtime.registry import get_registry
 from mas.runtime.schema.hitl import HitlQuestionType
 from mas.testkit.contracts.user_io_contract import (

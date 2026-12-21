@@ -21,9 +21,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mas.runtime.boundary.gov.ingress_plugin import IngressGovDecision
+from mas.runtime.contracts.governance import IngressGovDecision
+from mas.runtime.edge.bus import Bus, JudgeEgress, PatternHandle
 from mas.runtime.kernel import control, egress_gate, ingress_step
-from mas.runtime.kernel.bus import Bus, JudgeEgress, PatternHandle
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.kernel.orchestrator import RuntimeKernel
@@ -192,6 +192,9 @@ def _check_rows(fired: list[tuple[str, ...]], seen: list[dict[str, Any]]) -> Non
 def _everything() -> None:
     for _ in _all_scenarios():
         pass
+    # a session takes a checkpoint (the table ``checkpoint`` decides alone: no kernel state moves)
+    for stage, was in (("begin", "active"), ("end", "paused"), ("end", "active")):
+        control.checkpoint_status(stage, was)
 
 
 def test_every_row_that_fires_is_exactly_one_event_in_order() -> None:
@@ -309,6 +312,7 @@ def _record(monkeypatch: pytest.MonkeyPatch, judged: _Judged) -> None:
         return decision
 
     monkeypatch.setattr(ingress_step, "run_ingress_validate_envelope", ingress)
+    control.events()  # the table adds the words it writes itself to the carriers
     real_invoke = egress_gate._Sent.words["invoke"]
 
     def invoke(self: Any) -> None:
@@ -440,26 +444,30 @@ def test_a_mutant_that_commits_a_result_unjudged_is_found(monkeypatch: pytest.Mo
 
 
 def test_a_sent_call_has_one_constructor_and_it_is_the_sender() -> None:
-    """The engine call is built in one place of the kernel (``_Sent.say_invoke``): a second one is a path that may
-    not have been judged."""
+    """The engine call is built in one place of the kernel (the word ``invoke`` of ``kernel.yaml``, said only by the
+    rows of ``send``): a second one is a path that may not have been judged."""
+    from mas.runtime.spec.yaml_errors import safe_yaml_load
+
     root = Path(control.__file__).parent
     builders = []
     for path in sorted(root.glob("*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "InvokeEngineIo":
                 builders.append(path.name)
-    assert builders == ["egress_gate.py"]
+    assert builders == []  # no code builds one: the table does
+    data = safe_yaml_load(control.TABLE_FILE.read_text(encoding="utf-8"))
+    assert [w for w, body in data["words"].items() if body.get("make") == "InvokeEngineIo"] == ["invoke"]
+    senders = [e for e, rows in data["events"].items() if any("invoke" in r.get("out", ()) for r in rows)]
+    assert senders == ["send"]
+    assert control.CARRIED["send"].__name__ == "_Sent"
 
 
 def test_no_pattern_builds_an_engine_call() -> None:
     """A design pattern asks for a call (it schedules one); the kernel judges and sends it."""
-    import mas.runtime as runtime
-
-    roots = [Path(runtime.__file__).parent / "boundary"]
-    lib = Path(__file__).parents[2] / "library-standard" / "src"
-    roots += [lib] if lib.exists() else []
-    for root in roots:
-        for path in root.rglob("*.py"):
-            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-                if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "InvokeEngineIo":
-                    raise AssertionError(f"{path} builds an InvokeEngineIo")
+    patterns = Path(__file__).parents[2] / "library-standard" / "src" / "mas" / "library" / "standard" / "plugins"
+    root = patterns / "design_patterns"
+    assert root.is_dir(), f"the design patterns are not at {root}"
+    for path in root.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "InvokeEngineIo":
+                raise AssertionError(f"{path} builds an InvokeEngineIo")

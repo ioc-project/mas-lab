@@ -6,8 +6,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from mas.runtime.boundary.context.assemble import assemble_llm_messages
-from mas.runtime.driver.mocks import AutoCtxAssembler
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
+from mas.runtime.contracts.context_assembly import assemble_llm_messages
 
 
 class _Obs:

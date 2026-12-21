@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from mas.testkit import machines
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Kit, make_registry, run_all
 from mas.testkit.machines import export
 from mas.testkit.machines.model import Machine, Move, State, check_properties
 
@@ -519,17 +519,18 @@ def _global_properties(s: MachineSubject) -> None:
 def _observed(s: MachineSubject) -> None:
     from mas.runtime.machines import spec as engine
 
-    name = s.machine.name
+    names = {s.machine.name}
     seen: list[str] = []
 
     def take(machine: Any, inp: str, _before: tuple, _after: tuple, _out: Any, _accepted: bool) -> None:
-        if machine.name == name:
+        if machine.name in names:
             seen.append(inp)
 
     bad = []
     for node in list(s.explored().nodes.values())[:30]:
         old = engine.set_observer(take)
         driver = s.make()
+        names.update(getattr(driver, "stepped_by", ()))  # a table the host folded into a bigger one is stepped there
         try:
             for inp in node.path:
                 seen.clear()
@@ -565,8 +566,8 @@ def declared(subject: MachineSubject) -> set[str]:
     return out
 
 
-def run_invariants(subject: MachineSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("machine", declared(subject)))
+KIT = Kit(INVARIANTS, "machine", declared)
+run_invariants = KIT.run
 
 
 # ---- the machines of MAS Lab ---------------------------------------------------------------------------------------

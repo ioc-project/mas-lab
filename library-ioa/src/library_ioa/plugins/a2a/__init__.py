@@ -4,4 +4,4 @@
 
 from __future__ import annotations
 
-import mas.third_party_otel  # noqa: F401
+from library_ioa.plugins.a2a import otel_pin  # noqa: F401

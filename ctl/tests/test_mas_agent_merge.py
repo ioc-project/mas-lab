@@ -7,11 +7,14 @@ from pathlib import Path
 import pytest
 import yaml
 from mas.ctl.manifest.mas_agent_merge import enrich_entry_agent_for_delegation, wire_entry_engine_delegation
-from mas.runtime.engine.llm_live import LiveLlmEngine
-from mas.runtime.engine.tools import openai_tools, resolve_manifest_tool_refs
+from mas.library.standard.lib.llm.tool_definitions import openai_tools
+from mas.library.standard.plugins.engine.live import LiveLlmEngine
+from mas.runtime.spec.tool_refs import resolve_manifest_tool_refs
 
 
 class _StubComm:
+    USES = frozenset({"delegation.send_wait"})
+
     async def asend(self, *args: object, **kwargs: object) -> str:
         return "ok"
 
@@ -156,7 +159,7 @@ def test_wire_entry_engine_delegation_skips_when_delegates_to_empty():
 
 
 def test_wire_entry_engine_delegation_enables_tool_loop_on_leaf():
-    from mas.runtime.engine.llm_live import LiveLlmEngine
+    from mas.library.standard.plugins.engine.live import LiveLlmEngine
 
     engine = LiveLlmEngine(manifest=None, use_tool_loop=False, use_cache=False)
     engine.install_infra_pipeline(
@@ -184,8 +187,8 @@ def test_wire_entry_engine_delegation_enables_tool_loop_on_leaf():
 
 def test_wire_entry_engine_delegation_entry_without_delegates_to_sends_to_nobody():
     """Empty delegates_to offers no leftover tools; the pattern has no next hop."""
+    from mas.library.standard.lib.comm.delegation_policy import delegation_targets
     from mas.library.standard.plugins.design_patterns.linear import DeterministicLinearPlugin
-    from mas.runtime.boundary.delegation.policy import delegation_targets
     from mas.runtime.kernel.config import KernelConfig
 
     engine = LiveLlmEngine(manifest=None, use_tool_loop=False, use_cache=False)
@@ -215,10 +218,10 @@ def test_wire_entry_engine_delegation_entry_without_delegates_to_sends_to_nobody
 
 
 async def test_a_pattern_on_a_non_entry_agent_calls_its_own_peers():
-    from mas.runtime.boundary.delegation.policy import delegation_targets
-    from mas.runtime.engine.llm_live import LiveLlmEngine
-    from mas.runtime.engine.tool_dispatch import aexecute_engine_tool
-    from mas.runtime.engine.tools import openai_tools
+    from mas.library.standard.lib.comm.delegation_policy import delegation_targets
+    from mas.library.standard.lib.llm.tool_definitions import openai_tools
+    from mas.library.standard.plugins.engine.live import LiveLlmEngine
+    from mas.runtime.driver.executors.tool import aexecute_engine_tool
 
     engine = LiveLlmEngine(manifest=None, use_tool_loop=False, use_cache=False)
     manifest = {
@@ -253,7 +256,7 @@ async def test_a_pattern_on_a_non_entry_agent_calls_its_own_peers():
 async def test_reset_engine_delegation_does_not_suppress_repeated_delegation():
     from mas.ctl.manifest.mas_agent_merge import reset_engine_delegation
     from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
-    from mas.library.standard.plugins.delegation.llm_delegator import LlmDelegator
+    from mas.library.standard.plugins.system_tools.send import SendTool as LlmDelegator
 
     calls: list[str] = []
 
@@ -275,7 +278,7 @@ async def test_reset_engine_delegation_does_not_suppress_repeated_delegation():
 async def test_reset_engine_delegation_walks_inner_wrapper():
     from mas.ctl.manifest.mas_agent_merge import reset_engine_delegation
     from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
-    from mas.library.standard.plugins.delegation.llm_delegator import LlmDelegator
+    from mas.library.standard.plugins.system_tools.send import SendTool as LlmDelegator
 
     calls: list[str] = []
 
@@ -758,9 +761,8 @@ def test_create_agent_runtime_applies_mas_overlay_context(monkeypatch, tmp_path:
         mas_base_dir=tmp_path,
     )
     instance = MasRuntimePyKernelBackend(resolved_infra=infra).create_agent_runtime(bind, "moderator")
-    from mas.runtime.engine.leaf import leaf_engine
 
-    leaf = leaf_engine(instance.driver.engine)
+    leaf = instance.driver.engine
     assert leaf.manifest["spec"]["context"]["role"] == "from overlay"
     assert instance.driver.kernel.config.agent_id == "moderator"
 
@@ -770,7 +772,6 @@ def test_create_agent_runtime_honours_bind_model_override(monkeypatch, tmp_path:
     from mas.ctl.compose.models import AgentBindSlice, ComposedApplication, EffectiveBindManifest
     from mas.ctl.infra.resolve import resolve_infra_refs
     from mas.ctl.workspace.config import UserConfig, WorkspaceConfig
-    from mas.runtime.engine.leaf import leaf_engine
     from secret_fakes import bound_secrets
 
     monkeypatch.setattr(WorkspaceConfig, "load", lambda *a, **k: WorkspaceConfig({}))
@@ -798,14 +799,14 @@ def test_create_agent_runtime_honours_bind_model_override(monkeypatch, tmp_path:
     )
     with bound_secrets({}):
         instance = MasRuntimePyKernelBackend(resolved_infra=infra).create_agent_runtime(bind, "moderator")
-    assert leaf_engine(instance.driver.engine).model == "qwen2.5:7b-instruct"
+    assert instance.driver.engine.model == "qwen2.5:7b-instruct"
 
 
 def _send_plugin_engine(*, wire_first: bool):
     """A live engine whose manifest tools grant the ``send`` plugin, wired in either order."""
     from mas.ctl.manifest.mas_agent_merge import wire_entry_engine_delegation
-    from mas.runtime.engine.llm_live import LiveLlmEngine
-    from mas.runtime.engine.manifest_tool_provider import attach_manifest_tools
+    from mas.library.standard.plugins.engine.live import LiveLlmEngine
+    from mas.runtime.registry.tool_servers import attach_manifest_tools
 
     engine = LiveLlmEngine(manifest=None, use_tool_loop=False, use_cache=False)
     spec = {
@@ -827,9 +828,8 @@ def _send_plugin_engine(*, wire_first: bool):
 
 @pytest.mark.parametrize("wire_first", [True, False])
 def test_delegation_is_the_send_plugin_instance_whichever_is_wired_first(wire_first: bool):
-    from mas.runtime.engine.leaf import leaf_engine
 
-    leaf = leaf_engine(_send_plugin_engine(wire_first=wire_first))
+    leaf = _send_plugin_engine(wire_first=wire_first)
     bound = leaf.tool_provider.system_plugins()
     shared = bound.state_for_capability("delegation")
     assert leaf.delegation is shared
@@ -838,9 +838,9 @@ def test_delegation_is_the_send_plugin_instance_whichever_is_wired_first(wire_fi
 
 
 def test_delegation_style_none_hides_the_tools_but_still_wires_send():
-    from mas.runtime.boundary.delegation.policy import delegation_targets
-    from mas.runtime.engine.llm_live import LiveLlmEngine
-    from mas.runtime.engine.tools import openai_tools
+    from mas.library.standard.lib.comm.delegation_policy import delegation_targets
+    from mas.library.standard.lib.llm.tool_definitions import openai_tools
+    from mas.library.standard.plugins.engine.live import LiveLlmEngine
 
     engine = LiveLlmEngine(manifest=None, use_tool_loop=False, use_cache=False)
     manifest = {

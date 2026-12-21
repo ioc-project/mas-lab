@@ -58,7 +58,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from mas.runtime.trace_io import read_trace_text
+from mas.library.standard.lib.observability.trace_io import read_trace_text
 
 logger = logging.getLogger(__name__)
 

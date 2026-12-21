@@ -18,7 +18,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from mas.ctl.manifest.spec_bindings import parse_governance
-from mas.runtime.boundary.hitl.responders import HitlResponder
+from mas.runtime.contracts.hitl_responder import HitlResponder
 from mas.runtime.registry import get_registry
 from mas.runtime.secrets import prepare_manifest
 from mas.runtime.spec.gov import constructor_kwargs

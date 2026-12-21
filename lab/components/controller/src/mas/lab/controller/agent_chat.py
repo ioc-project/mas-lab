@@ -111,8 +111,8 @@ def run_agent_turn(
     from mas.ctl.workspace.config import (
         UserConfig,
         WorkspaceConfig,
-        merge_infra_interceptors,
         merge_infra_refs,
+        merge_middleware_refs,
     )
 
     _quiet_logging_for_chat()
@@ -158,9 +158,9 @@ def run_agent_turn(
             anchor=base_dir,
             workspace=workspace,
             user=user,
-            interceptors=merge_infra_interceptors(
-                workspace_interceptors=workspace.infra_interceptors,
-                cli_interceptors=[],
+            interceptors=merge_middleware_refs(
+                workspace_refs=workspace.middleware_refs,
+                cli_refs=[],
             ),
         )
         flavour_spec = None

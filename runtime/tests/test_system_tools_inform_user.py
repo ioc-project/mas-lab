@@ -8,11 +8,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from mas.library.standard.lib.hitl.pending import get_hitl_resolver_registry
 from mas.library.standard.plugins.system_tools.inform_user import InformUserTool
 from mas.library.standard.plugins.system_tools.request_human_input import RequestHumanInputTool
-from mas.runtime.boundary.hitl.registry import get_hitl_resolver_registry
-from mas.runtime.engine.manifest_tool_provider import build_manifest_tool_provider
-from mas.runtime.system_tools.signal import InformUserSignal, RequestHitlSignal
+from mas.runtime.registry.tool_servers import build_manifest_tool_provider
+from mas.runtime.system_plugins.signals import InformUserSignal, RequestHitlSignal
 
 
 @dataclass
@@ -58,14 +58,14 @@ def test_manifest_declaration_enables_only_the_listed_system_tool(empty_tool_tre
 
 
 def test_unknown_system_tool_is_rejected(empty_tool_tree: Path):
-    from mas.runtime.registry.provider_protocol import ManifestToolLoadError
+    from mas.runtime.contracts.tool_provider import ManifestToolLoadError
 
     with pytest.raises(ManifestToolLoadError, match="unknown system plugin"):
         build_manifest_tool_provider([], empty_tool_tree, spec={"system_plugins": ["infrom_user"]})
 
 
 def test_unknown_system_tool_is_rejected_even_when_disabled(empty_tool_tree: Path):
-    from mas.runtime.registry.provider_protocol import ManifestToolLoadError
+    from mas.runtime.contracts.tool_provider import ManifestToolLoadError
 
     with pytest.raises(ManifestToolLoadError, match="unknown system plugin"):
         build_manifest_tool_provider(

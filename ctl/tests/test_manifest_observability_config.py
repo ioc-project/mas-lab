@@ -27,10 +27,6 @@ def test_derive_format_both_plugins() -> None:
     assert derive_observability_format(["native", "otel"]) == "both"
 
 
-def test_derive_format_cli_override() -> None:
-    assert derive_observability_format(["native"], cli_override="otel") == "otel"
-
-
 class TestLeftoverFlavourObservabilityIsUnread:
     def test_flavour_observability_does_not_supply_plugins(self) -> None:
         cfg = observability_config_from_manifest(
@@ -52,11 +48,11 @@ class TestLeftoverFlavourObservabilityIsUnread:
         assert cfg.plugins == ["native"]
         assert cfg.enabled is True
 
-    def test_cli_events_file_is_the_shortcut_path(self) -> None:
+    def test_events_file_is_the_shortcut_path(self) -> None:
         cfg = observability_config_from_manifest(
             {"spec": {}},
             flavour_spec={"observability": [{"native": {"path": "traces/from-flavour.jsonl"}}]},
-            cli_events_file="traces/from-cli.jsonl",
+            events_file="traces/from-cli.jsonl",
         )
         assert cfg.events_file == "traces/from-cli.jsonl"
         assert cfg.plugins == ["native"]

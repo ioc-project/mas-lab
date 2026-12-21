@@ -5,10 +5,8 @@
 from __future__ import annotations
 
 from mas.library.kg.observability.extractors import (
-    extract_model,
     extract_tokens,
     ioa_span_kind,
-    is_llm_span,
     normalize_attrs,
     otel_ts_to_epoch,
     stable_id,
@@ -102,41 +100,6 @@ class TestIoaSpanKind:
 
     def test_missing_returns_none(self):
         assert ioa_span_kind({}) is None
-
-
-class TestIsLlmSpan:
-    def test_span_with_gen_ai_operation_is_llm(self):
-        from mas.library.kg.observability.vocabulary import GenAIAttrs
-
-        attrs = {GenAIAttrs.OPERATION: "chat"}
-        assert is_llm_span(attrs) is True
-
-    def test_span_without_gen_ai_operation_is_not_llm(self):
-        attrs = {"other.attr": "value"}
-        assert is_llm_span(attrs) is False
-
-    def test_empty_attrs_is_not_llm(self):
-        assert is_llm_span({}) is False
-
-
-class TestExtractModel:
-    def test_response_model_preferred(self):
-        from mas.library.kg.observability.vocabulary import GenAIAttrs
-
-        attrs = {
-            GenAIAttrs.RESP_MODEL: "gpt-4-turbo",
-            GenAIAttrs.REQ_MODEL: "gpt-4",
-        }
-        assert extract_model(attrs) == "gpt-4-turbo"
-
-    def test_request_model_fallback(self):
-        from mas.library.kg.observability.vocabulary import GenAIAttrs
-
-        attrs = {GenAIAttrs.REQ_MODEL: "gpt-4"}
-        assert extract_model(attrs) == "gpt-4"
-
-    def test_no_model_returns_none(self):
-        assert extract_model({}) is None
 
 
 class TestExtractTokens:

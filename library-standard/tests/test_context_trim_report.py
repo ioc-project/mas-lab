@@ -7,9 +7,9 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
 from mas.library.standard.plugins.context.token_budget import trim_messages_to_budget
-from mas.runtime.boundary.context.assemble import assemble_llm_messages
-from mas.runtime.driver.mocks import AutoCtxAssembler
+from mas.runtime.contracts.context_assembly import assemble_llm_messages
 
 _MANIFEST = {"spec": {"context_manager": {"type": "stack", "params": {"trimmer": {"max_tokens": 4000}}}}}
 
@@ -83,7 +83,7 @@ async def test_a_newest_message_that_alone_does_not_fit_fails_the_call_in_every_
 async def test_the_summarizing_manager_trims_the_turns_it_keeps_to_the_token_budget() -> None:
     # Kills: recent turns returned over the token budget with nothing said.
     from mas.library.standard.plugins.context.conversation import SummarizingConversation
-    from mas.runtime.engine.llm_output_limits import estimate_prompt_tokens
+    from mas.runtime.contracts.content_types import estimate_prompt_tokens
 
     history = _history(12)
     manager = SummarizingConversation(keep_turns=6)

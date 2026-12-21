@@ -94,34 +94,3 @@ async def test_v2_judge_cap_global() -> None:
     pool = ResourcePool({"judge": 2})
     sem = pool.semaphore("judge")
     assert sem._value == 2
-
-
-def test_v2_cursor_resume() -> None:
-    from mas.lab.benchmark.pipeline.incremental import IncrementalMixin
-
-    class S(IncrementalMixin):
-        def execute(self, ctx):
-            return None
-
-    step = S()
-    key = RunKey("e", "s", "i", "r1")
-    step.begin(key, None)
-    blob = step.snapshot()
-    other = S()
-    other.restore(blob)
-    assert key.stream_id() in other._folds
-
-
-@pytest.mark.asyncio
-async def test_incremental_mixin_finish_does_not_execute() -> None:
-    from mas.lab.benchmark.pipeline.incremental import IncrementalMixin
-
-    class S(IncrementalMixin):
-        async def execute(self, ctx):  # noqa: ANN001
-            raise AssertionError("finish must not re-run execute")
-
-    step = S()
-    key = RunKey("e", "s", "i", "r1")
-    step.begin(key, None)
-    out = await step.finish(None)
-    assert out.metadata.get("from_fold") is True

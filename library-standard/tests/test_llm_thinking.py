@@ -9,6 +9,7 @@ import json
 from typing import Any
 
 import httpx
+from mas.library.standard.lib.llm.reasoning import ReasoningSettings
 from mas.library.standard.plugins.llm.anthropic import AnthropicLLMProvider
 from mas.library.standard.plugins.llm.bedrock import BedrockLLMProvider
 from mas.library.standard.plugins.llm.gemini import GeminiLLMProvider
@@ -19,7 +20,6 @@ from mas.library.standard.plugins.llm.thinking import (
     thinking_mode,
     thinking_off,
 )
-from mas.runtime.engine.llm_reasoning import ReasoningSettings
 
 
 class _Transport:

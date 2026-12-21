@@ -17,7 +17,7 @@ from mas.library.standard.plugins.context.conversation import (
 )
 from mas.library.standard.plugins.context.token_budget import trim_messages_to_budget
 from mas.runtime.aio import settle
-from mas.runtime.boundary.context.chunk_meta import attach_chunk_meta
+from mas.runtime.contracts.chunk_meta import attach_chunk_meta
 
 BODY = "Always end with a one-sentence summary."
 

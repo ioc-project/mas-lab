@@ -27,12 +27,10 @@ import itertools
 import threading
 from collections import OrderedDict
 
-from mas.runtime.boundary.gov.ingress_chain import evaluate_ingress_chain
-from mas.runtime.boundary.gov.ingress_plugin import IngressIntentView
-from mas.runtime.boundary.gov.plugin import admission_refusal, evaluate_egress_at_chokepoint
-from mas.runtime.boundary.gov.policy import EgressIntentView
-from mas.runtime.boundary.loop import AgentLoop, LoopDenied, LoopError, LoopReply, LoopTask
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
+from mas.runtime.contracts.agent_loop import AgentLoop, LoopDenied, LoopError, LoopReply, LoopTask
+from mas.runtime.contracts.governance import EgressIntentView, IngressIntentView
+from mas.runtime.driver.obs_tap import ObservabilityOperator
+from mas.runtime.edge.gov_chain import admission_refusal, evaluate_egress_at_chokepoint, evaluate_ingress_chain
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.schema.governance import GovernanceAction
@@ -133,7 +131,7 @@ class GovernedLoop:
         for event in reply.events:
             self._session("loop_event", task, correlation_id=cid, event=dict(event))
         ingress = evaluate_ingress_chain(
-            IngressIntentView(response_kind="TOOL_RESULT", profile=self._config.gov_ingress_profile),
+            IngressIntentView(response_kind="TOOL_RESULT"),
             config=self._config,
         )
         action = ingress.action.value

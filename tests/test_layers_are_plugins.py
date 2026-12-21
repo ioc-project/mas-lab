@@ -43,8 +43,7 @@ _LAYER_NAMES = (
 _RUNTIME_LAYER_SOURCES = (
     "runtime/src/mas/runtime/layers",
     "runtime/src/mas/runtime/reliability",
-    "runtime/src/mas/runtime/engine/infra_pipeline.py",
-    "runtime/src/mas/runtime/engine/llm_live.py",
+    "runtime/src/mas/runtime/layers/pipeline.py",
     "runtime/src/mas/runtime/registry/llm_provider_registry.py",
     "ctl/src/mas/ctl/session/engine_factory.py",
 )
@@ -64,7 +63,7 @@ def test_runtime_names_no_layer() -> None:
         f"{path.relative_to(ROOT)}:{line_no}: {line.strip()}"
         for path in _sources()
         for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
-        if quoted.search(line) and not line.lstrip().startswith(("#", "LEGACY_LAYER_TYPES"))  # the deprecated *types*
+        if quoted.search(line) and not line.lstrip().startswith("#")
     }
     assert not found, "runtime/ctl name a layer a library registers:\n" + "\n".join(sorted(found))
 

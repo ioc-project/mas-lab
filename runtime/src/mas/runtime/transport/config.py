@@ -6,13 +6,16 @@ Runtime and plugins never read the environment. Protocol names are keys the
 caller supplies; this module has no built-in protocol vocabulary.
 
 Capture lives on the native sink; projection and aliases live on the otel
-sink. The observability list names those sinks. There is no transport plugin.
+sink. The observability list names those sinks. There is no transport plugin:
+the sinks are observability plugins and :mod:`mas.runtime.transport.emit` is the bus they meet on.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from typing import Any, Mapping, Sequence
+
+from mas.runtime.spec.schema_bindings_generated import TRANSPORT_CAPTURE_KEYS, TRANSPORT_PROJECTION_KEYS
 
 # ``nested`` and ``flat`` (span nesting) are not exported yet, so they are not accepted.
 OTEL_MODES: frozenset[str] = frozenset({"none", "contract"})
@@ -21,8 +24,9 @@ ALIAS_MODES: frozenset[str] = frozenset({"auto", "on", "off"})
 NATIVE_SINK_NAMES: tuple[str, ...] = ("native", "mas.observability.native")
 OTEL_SINK_NAMES: tuple[str, ...] = ("otel", "mas.observability.otel")
 
-_CAPTURE_KEYS = frozenset({"enabled", "hooks", "internals", "sdk_spans", "propagate_metadata"})
-_PROJECTION_KEYS = frozenset({"projection", "otel_projection", "aliases"})
+_CAPTURE_KEYS = TRANSPORT_CAPTURE_KEYS
+# The schema names ``projection``; ``otel_projection`` is the older spelling and still reads.
+_PROJECTION_KEYS = TRANSPORT_PROJECTION_KEYS | {"otel_projection"}
 PROTOCOL_KEYS = _CAPTURE_KEYS | _PROJECTION_KEYS
 
 
@@ -116,14 +120,12 @@ class ProtocolTransportConfig:
     def overlay(self, raw: Mapping[str, Any] | None) -> ProtocolTransportConfig:
         return self.from_mapping(raw, base=self)
 
-    def aliases_enabled(self, *, otlp_logs: bool = False) -> bool:
+    def aliases_enabled(self) -> bool:
         """Whether to emit observe-sdk names SCOPE's norm reads.
 
         ``auto`` is on for ``contract`` (one alias per native event, not a
-        second source) and off for ``none``. ``otlp_logs`` is accepted and
-        ignored so callers keep passing it.
+        second source) and off for ``none``.
         """
-        del otlp_logs
         if self.aliases == "on":
             return True
         if self.aliases == "off":
@@ -131,15 +133,7 @@ class ProtocolTransportConfig:
         return self.otel_projection == "contract"
 
 
-DISABLED = ProtocolTransportConfig(
-    enabled=False,
-    hooks=False,
-    internals=False,
-    sdk_spans=False,
-    propagate_metadata=False,
-    otel_projection="none",
-    aliases="off",
-)
+DISABLED = ProtocolTransportConfig(enabled=False, hooks=False, internals=False, otel_projection="none", aliases="off")
 
 DEFAULTS = ProtocolTransportConfig()
 NATIVE_ONLY = ProtocolTransportConfig(otel_projection="none", aliases="off")
@@ -172,14 +166,10 @@ class TransportObservabilityConfig:
         plugin = self.plugin_defaults.get(name)
         if plugin is None:
             return self.defaults
-        return ProtocolTransportConfig(
-            enabled=self.defaults.enabled,
-            hooks=self.defaults.hooks,
-            internals=self.defaults.internals,
+        return replace(
+            self.defaults,
             sdk_spans=self.defaults.sdk_spans or plugin.sdk_spans,
             propagate_metadata=self.defaults.propagate_metadata or plugin.propagate_metadata,
-            otel_projection=self.defaults.otel_projection,
-            aliases=self.defaults.aliases,
         )
 
     def any_enabled(self) -> bool:
@@ -292,14 +282,8 @@ class TransportObservabilityConfig:
                 base=capture_defaults,
                 keys=_PROJECTION_KEYS,
             )
-            defaults = ProtocolTransportConfig(
-                enabled=capture_defaults.enabled,
-                hooks=capture_defaults.hooks,
-                internals=capture_defaults.internals,
-                sdk_spans=capture_defaults.sdk_spans,
-                propagate_metadata=capture_defaults.propagate_metadata,
-                otel_projection=proj_defaults.otel_projection,
-                aliases=proj_defaults.aliases,
+            defaults = replace(
+                capture_defaults, otel_projection=proj_defaults.otel_projection, aliases=proj_defaults.aliases
             )
             proj_protocols = proj_data
         else:
@@ -318,15 +302,7 @@ class TransportObservabilityConfig:
             seed = extras.get(name, defaults)
             proto = ProtocolTransportConfig.from_mapping(
                 cap if isinstance(cap, Mapping) else None,
-                base=ProtocolTransportConfig(
-                    enabled=defaults.enabled,
-                    hooks=defaults.hooks,
-                    internals=defaults.internals,
-                    sdk_spans=defaults.sdk_spans,
-                    propagate_metadata=seed.propagate_metadata,
-                    otel_projection=defaults.otel_projection,
-                    aliases=defaults.aliases,
-                ),
+                base=replace(defaults, propagate_metadata=seed.propagate_metadata),
                 keys=_CAPTURE_KEYS,
             )
             proj = proj_protocols.get(name)
@@ -358,5 +334,4 @@ __all__ = [
     "ProtocolTransportConfig",
     "TransportObservabilityConfig",
     "plugin_cfg",
-    "sink_in",
 ]

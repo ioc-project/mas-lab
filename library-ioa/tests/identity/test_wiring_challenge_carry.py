@@ -183,7 +183,7 @@ async def test_a2a_over_http_a_401_with_a_challenge_is_answered_once_end_to_end(
 
 
 async def test_a2a_over_http_a_peer_that_keeps_refusing_is_asked_once_and_then_denied() -> None:
-    from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+    from mas.runtime.contracts.agent_comm import AgentCommError
 
     server_layer = IdentityLayer(identity="srv", scheme="wiring_always_challenge", params={}, agent_id="s")
     with serve_a2a(lambda p, **_: {"text": p}, inbound=server_layer.serve) as peer:
@@ -202,7 +202,7 @@ async def test_a2a_over_http_a_peer_that_keeps_refusing_is_asked_once_and_then_d
 async def test_without_an_identity_layer_a_401_keeps_its_old_error_not_a_challenge_retry() -> None:
     from library_ioa.plugins.a2a.agent_comm import A2AAgentComm
     from mas.library.standard.lib.stack import Unauthenticated
-    from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+    from mas.runtime.contracts.agent_comm import AgentCommError
 
     server_layer = IdentityLayer(identity="srv", scheme="wiring_always_challenge", params={}, agent_id="s")
     with serve_a2a(lambda p, **_: {"text": p}, inbound=server_layer.serve) as peer:
@@ -248,7 +248,7 @@ async def test_the_holder_gets_the_same_peer_over_http_as_over_slimrpc() -> None
 
 def _stack(link: Any, layer: Any) -> Any:
     from mas.library.standard.lib.stack import Stack
-    from mas.library.standard.lib.stack.legacy import LinkLayer
+    from mas.library.standard.lib.stack.link import LinkLayer
 
     return Stack([LinkLayer(link), layer])
 
@@ -257,7 +257,7 @@ async def test_identity_evidence_never_goes_to_an_origin_the_peers_card_names() 
     """Kills: a peer's agent card that redirects the SDK's POSTs (and so the evidence on them) to another host."""
     import httpx
     from library_ioa.plugins.a2a.client import A2AClient, _Connection
-    from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+    from mas.runtime.contracts.agent_comm import AgentCommError
 
     owner = A2AClient(url="http://peer.test:9000", allowed_origins=["http://also.test"])
     connection = _Connection(owner)
@@ -277,7 +277,7 @@ async def test_identity_evidence_never_goes_to_an_origin_the_peers_card_names() 
 async def test_no_identity_evidence_over_an_insecure_grpc_channel() -> None:
     """Kills: a layer above that presents over the SDK's plaintext gRPC channel."""
     from library_ioa.plugins.a2a.client import A2AClient, _Connection
-    from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+    from mas.runtime.contracts.agent_comm import AgentCommError
 
     connection = _Connection(A2AClient(url="http://peer.test:9000", transport="GRPC"))
     try:

@@ -4,10 +4,10 @@
 
 from __future__ import annotations
 
-import random
 from dataclasses import dataclass
 from typing import Any, Mapping
 
+from mas.runtime.driver.executors.clock import jitter
 from mas.runtime.reliability.classes import FailureClass
 
 
@@ -34,7 +34,7 @@ class RetryPolicy:
         if self.max_backoff_s is not None:
             delay = min(delay, max(0.0, self.max_backoff_s))
         if self.jitter and delay > 0:
-            delay += random.uniform(0.0, delay * 0.25)
+            delay = jitter(delay)
         return delay
 
     def allows(self, failure_class: FailureClass, *, idempotent: bool) -> bool:

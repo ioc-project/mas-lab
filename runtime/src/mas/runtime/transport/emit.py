@@ -1,9 +1,15 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Session-scoped transport event bus. Off means the sink is unset and emit is a no-op.
+"""The process-wide transport event bus: protocol plugins emit, sinks subscribe.
 
-No OpenTelemetry import. Protocol plugins call :func:`emit_transport` from typed
-hooks. The native observability plugin binds a sink that writes JSONL.
+Why this stays in the runtime: protocol plugins (``library-ioa``), the inbox host (``library-standard``), the span
+intake and the otel sink (``library-telemetry``) and the native sink meet on one bus, and none of them may import
+another. The bus is the rendezvous, nothing more.
+
+Which events reach the sinks is the table ``transport_filter`` (``machines/specs``); the bus holds the facts (the
+config of the event's protocol, the kind and the source of the event) and delivers what the table says.
+A sink that raises is counted and skipped (:func:`dropped_count`); it never reaches the emitter.
+No OpenTelemetry import. With transport observability off no config is bound, so an emit is a table step that drops.
 """
 
 from __future__ import annotations
@@ -13,17 +19,20 @@ from dataclasses import replace
 from threading import Lock
 from typing import Protocol as TypingProtocol
 
-from mas.runtime.boundary.agentcomm.protocol import (
+from mas.runtime.contracts.agent_comm import (
     current_send_traceparent,
     current_span,
     current_trace,
     span_of,
     trace_of,
 )
+from mas.runtime.machines import spec as _machines
 from mas.runtime.schema.transport import (
     DISCOVERY,
     ERROR,
     INTERNAL,
+    MESSAGE_COMPLETED,
+    MESSAGE_RECEIVED,
     MESSAGE_SENT,
     SESSION,
     SOURCE_HOOK,
@@ -35,50 +44,29 @@ from mas.runtime.transport.config import (
     TransportObservabilityConfig,
 )
 
+_FILTER = _machines.load("transport_filter")
+
+# The family of each kind, as the table reads it: what a ``hooks`` switch governs, what ``internals`` governs.
+_FAMILY = {
+    MESSAGE_SENT: "traffic",
+    MESSAGE_RECEIVED: "traffic",
+    MESSAGE_COMPLETED: "traffic",
+    ERROR: "traffic",
+    DISCOVERY: "traffic",
+    SESSION: "inner",
+    INTERNAL: "inner",
+}
+
 
 class TransportSink(TypingProtocol):
     def emit(self, event: TransportEvent) -> None: ...
 
 
-class _FanOut:
-    def __init__(self) -> None:
-        self._sinks: list[TransportSink] = []
-        self._lock = Lock()
-
-    def add(self, sink: TransportSink) -> None:
-        with self._lock:
-            if all(existing is not sink for existing in self._sinks):
-                self._sinks.append(sink)
-
-    def discard(self, sink: TransportSink) -> None:
-        with self._lock:
-            self._sinks = [existing for existing in self._sinks if existing is not sink]
-
-    def clear(self) -> None:
-        with self._lock:
-            self._sinks = []
-
-    def emit(self, event: TransportEvent) -> None:
-        with self._lock:
-            sinks = list(self._sinks)
-        for sink in sinks:
-            try:
-                sink.emit(event)
-            except Exception:
-                _note_drop()
-
-
 _lock = Lock()
 _config = TransportObservabilityConfig()
-_fanout = _FanOut()
+_enabled = False  # any_enabled() of the bound config, kept so an emit does not walk the protocols
+_sinks: list[TransportSink] = []
 _dropped = 0
-_enabled = False
-
-
-def _note_drop() -> None:
-    global _dropped
-    with _lock:
-        _dropped += 1
 
 
 def bind_config(config: TransportObservabilityConfig | None) -> None:
@@ -90,14 +78,23 @@ def bind_config(config: TransportObservabilityConfig | None) -> None:
 
 
 def bind_sink(sink: TransportSink | None) -> None:
-    """Subscribe a sink. ``None`` is ignored. Off still accepts a bind (no emit)."""
+    """Subscribe a sink (once). ``None`` is ignored. Off still accepts a bind: nothing is delivered."""
     if sink is None:
         return
-    _fanout.add(sink)
+    with _lock:
+        if all(existing is not sink for existing in _sinks):
+            _sinks.append(sink)
 
 
 def unbind_sink(sink: TransportSink) -> None:
-    _fanout.discard(sink)
+    with _lock:
+        _sinks[:] = [existing for existing in _sinks if existing is not sink]
+
+
+def bound_sinks() -> tuple[TransportSink, ...]:
+    """The subscribed sinks, in the order they were bound."""
+    with _lock:
+        return tuple(_sinks)
 
 
 def reset() -> None:
@@ -107,10 +104,11 @@ def reset() -> None:
         _config = TransportObservabilityConfig()
         _enabled = False
         _dropped = 0
-        _fanout.clear()
+        _sinks.clear()
 
 
 def protocol_config(name: str) -> ProtocolTransportConfig:
+    """The switches of one protocol; all off when the bus is off or the protocol is."""
     if not _enabled:
         return DISABLED
     cfg = _config.for_protocol(name)
@@ -123,6 +121,22 @@ def is_enabled() -> bool:
 
 def dropped_count() -> int:
     return _dropped
+
+
+def _yes(flag: bool) -> str:
+    return "yes" if flag else "no"
+
+
+def _delivers(event: TransportEvent) -> bool:
+    cfg = protocol_config(event.protocol)
+    state = (
+        _yes(cfg.enabled),
+        "hook" if event.source == SOURCE_HOOK else "sdk",
+        _yes(cfg.hooks),
+        _yes(cfg.internals),
+        _FAMILY[event.kind],
+    )
+    return _machines.step(_FILTER, state, "emit")[1] == "deliver"
 
 
 def with_provenance(event: TransportEvent) -> TransportEvent:
@@ -156,24 +170,26 @@ def with_provenance(event: TransportEvent) -> TransportEvent:
 
 
 def emit_transport(event: TransportEvent) -> None:
-    """Hand one event to bound sinks. No-op when transport observability is off."""
-    if not _enabled:
+    """Hand one event to the bound sinks when ``transport_filter`` lets it through."""
+    global _dropped
+    if not _delivers(event):
         return
-    cfg = _config.for_protocol(event.protocol)
-    if not cfg.enabled:
-        return
-    if event.source == SOURCE_HOOK and not cfg.hooks:
-        if event.kind.startswith("transport.message") or event.kind in {ERROR, DISCOVERY}:
-            return
-    if not cfg.internals and event.kind in {SESSION, INTERNAL}:
-        return
-    _fanout.emit(with_provenance(event))
+    provenanced = with_provenance(event)
+    with _lock:
+        sinks = list(_sinks)
+    for sink in sinks:
+        try:
+            sink.emit(provenanced)
+        except Exception:
+            with _lock:
+                _dropped += 1
 
 
 __all__ = [
     "TransportSink",
     "bind_config",
     "bind_sink",
+    "bound_sinks",
     "dropped_count",
     "emit_transport",
     "is_enabled",

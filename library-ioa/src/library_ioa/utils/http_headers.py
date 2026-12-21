@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from mas.library.standard.lib.comm.headers import validate_headers
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 
 # Headers the HTTP client writes from the request itself; a row or a send that set them could split or
 # re-route the request.

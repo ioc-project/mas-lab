@@ -213,6 +213,17 @@ The runtime lowers a configured budget per call so that the estimated prompt plu
 | `max_completion_tokens` | Explicit answer plus reasoning budget. Takes precedence over `max_tokens`. |
 | `on_truncation` | `ignore`, `warn` (default), `error`, or `escalate`. Object form accepts `factor` (default 2), `max_tokens`, and `retries` (default 1). Retries count against `spec.budget.max_llm_calls`. A reply cut at the limit in the middle of a tool call is never run: `warn`, `error` and `escalate` (after its retries) fail the model call, and none of the tool calls of that reply runs. `ignore` keeps the cut call. A cut reply with no tool call: `warn` logs, `error` fails, `escalate` retries then logs, `ignore` is silent. |
 
+The object form of `on_truncation`:
+
+<!-- schema-fields: runtime/fragments/llm-truncation.schema.yaml#/oneOf/1 -->
+| Field | Type | Required | Default | Description |
+|-------|------|----------|---------|-------------|
+| `action` | `ignore` \| `warn` \| `error` \| `escalate` | no | `"warn"` | ignore — return the truncated text silently. warn — return it and log a warning. error — fail the LLM call (engine ERROR). escalate — retry the same request with a larger budget, then warn if still truncated. |
+| `factor` | `number` | no | `2` | escalate: next budget = current budget × factor. When no limit was sent, the current budget is the completion_tokens the server reported. |
+| `max_tokens` | `integer` | no |  | escalate: upper bound for retried budgets. Defaults to the output ceiling (infra generation.max_output_tokens, catalog max_output_tokens); with neither, only factor bounds growth. |
+| `retries` | `integer` | no | `1` | escalate: maximum retries per LLM call. Each retry counts against spec.budget.max_llm_calls and its tokens are added to the call usage. |
+<!-- /schema-fields -->
+
 ### Textual tool calls
 
 Some local models write a tool call as text (`get_metrics(service=api)`) instead of a structured call. MAS Lab reads such text only when the model row asks for it:
@@ -1163,7 +1174,7 @@ Set a key to `null` to disable it. Full tables: [reliability.md](../references/r
 | ----- | -------- | ------------- |
 | `budget` | `max_tokens: integer`, `max_cost_usd: number` | Read by nothing here. Token and cost limits are enforced by the `budget` governance plugin in a [Control](control.md) (`max_tokens`, `max_cost_usd`; see [budget.md](https://github.com/ioc-project/mas-lab/blob/main/library-standard/src/mas/library/standard/plugins/governance/budget.md)). |
 | `retry` | `llm` / `tools`: `max_attempts`, `backoff_s`, `backoff_multiplier`, `jitter`, `retry_on`, `require_idempotent`, `max_backoff_s`, `honor_retry_after`, `max_retry_after_s` | Infra re-issue budget. LLM default 4 attempts on `transient`+`unavailable` (429/5xx, timeout, connect-refused); tools 2 attempts on `transient`+`unavailable` when idempotent. |
-| `circuit_breaker` | `plugin`, `enabled`, `failure_threshold`, `reset_timeout_s`, `on` | Off unless this key is present. Loads the `threshold` circuit-breaker plugin. |
+| `circuit_breaker` | `plugin`, `enabled`, `failure_threshold`, `reset_timeout_s`, `on`, `probe` | Off unless this key is present. Loads the `threshold` circuit-breaker plugin. |
 | `rate_limiter` | `requests_per_minute: integer` | Planned LLM call-rate limit. Not used yet. |
 
 #### Not used yet
@@ -1227,7 +1238,25 @@ observability:
 | `otel` | `app_name` / `mas_id` | Declared MAS name, used as the service identity (not a path). `service_name` is ignored. |
 | `otel` | `converter_profile`, `realtime`, `extensions` | Span conversion profile (default `observe_sdk`), live incremental export (default `false`), and MAS span extensions. |
 
-Unknown plugin ids fail at load time. `spec.observability` is deprecated: a [Control](control.md) the Flavour attaches replaces it. A run that sets none records native events. `--no-events` turns recording off. Walkthrough: [Tutorial 8](../tutorials/08-telemetry/README.md).
+A `dispatch` entry is not a sink: it sets how the sinks are fed (each sink has its own bounded queue and worker, so a slow sink waits alone):
+
+```yaml
+observability:
+  - native
+  - dispatch: {capacity: 5000, overflow: drop_oldest, timeout_s: 2}
+```
+
+<!-- schema-fields: runtime/fragments/observability-binding.schema.yaml#/items/oneOf/1/properties/dispatch -->
+| Field | Type | Required | Default | Description |
+|-------|------|----------|---------|-------------|
+| `capacity` | `integer` | no | `100000` | Length of the queue each sink has. |
+| `overflow` | `drop_oldest` \| `block` \| `fail` | no | `"drop_oldest"` | What a full queue does. `drop_oldest` drops the oldest record and counts it, `block` makes the producer wait, `fail` raises an error. |
+| `timeout_s` | `number` \| `null` | no | `null` | A delivery to a sink that takes longer than this is counted as timed out and left behind. Null: no limit. |
+<!-- /schema-fields -->
+
+A sink that dropped, failed on or timed out on records is never silent: `sink_drops` on the call-end record, one `sink_losses` record when the run closes, and `sink_drops` in the `result.json` of a `--run-dir` run.
+
+Unknown plugin ids fail at load time. `spec.observability` is deprecated: a [Control](control.md) the Flavour attaches replaces it. A run that sets none records native events. `--control off` turns recording off. Walkthrough: [Tutorial 8](../tutorials/08-telemetry/README.md).
 
 ---
 

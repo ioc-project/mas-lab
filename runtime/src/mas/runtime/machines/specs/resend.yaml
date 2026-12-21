@@ -1,0 +1,31 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# A key (session, sender, recipient, id) not seen runs. A key seen, running or done, waits for the first result and
+# is not run again. A run that raised is forgotten, so a retry runs.
+schema: machine/v1
+name: resend
+doc: "The resend de-duplication of an inbox: a message id runs once while it is remembered."
+external:
+  "the inbox": [arrive, finish, fail]
+brought_by: [receive_api]
+vars:
+  seen: {domain: ["none", "running", "done"], init: "none"}
+observe: ["seen"]
+inputs:
+  arrive: {doc: "a message with this key arrives"}
+  finish: {doc: "the first run returned"}
+  fail: {doc: "the first run raised"}
+
+rules:
+  - {input: "arrive", guard: "seen == 'none'", set: {seen: "'running'"}, out: "'run'"}
+  - {input: "arrive", guard: "seen != 'none'", out: "'wait'"}
+  - {input: "finish", guard: "seen == 'running'", set: {seen: "'done'"}, out: "'stored'"}
+  - {input: "finish", guard: "seen != 'running'", out: "'stray'", accepted: false}
+  - {input: "fail", guard: "seen == 'running'", set: {seen: "'none'"}, out: "'forget'"}
+  - {input: "fail", guard: "seen != 'running'", out: "'stray'", accepted: false}
+
+properties:
+  a_key_runs_once_while_remembered: {kind: transition, expr: "out == 'wait'", when: "input == 'arrive' and seen != 'none'", doc: "a repeat never runs the message again"}
+  a_failed_run_is_forgotten: {kind: transition, expr: "next_seen == 'none'", when: "input == 'fail' and seen == 'running'", doc: "a retry of a failed message runs"}
+  a_run_starts_only_from_unseen: {kind: transition, expr: "seen == 'none'", when: "out == 'run'", doc: "run is said only for a key not seen"}
+  a_message_can_be_forgotten_and_rerun: {kind: reaches, expr: "seen == 'done'", doc: "a run can finish"}

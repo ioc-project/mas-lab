@@ -29,7 +29,7 @@ def dump_cmd(path: Path, output: Path | None, follow: bool, from_now: bool) -> N
 
         mas-ctl trace dump run/traces/events.jsonl | grep '"kind": "tool_call_end"'
     """
-    from mas.runtime.trace_io import follow_trace, open_trace
+    from mas.library.standard.lib.observability.trace_io import follow_trace, open_trace
 
     out = output.open("w", encoding="utf-8") if output else sys.stdout
     try:
@@ -75,10 +75,10 @@ def judge_cmd(path: Path, machine: str, mapping: Path | None, sha256: str, force
 
         mas-ctl trace judge run/traces/events.jsonl --machine dp_scheduler
     """
+    from mas.library.standard.lib.observability.trace_io import open_trace
     from mas.runtime.machines import spec
     from mas.runtime.machines.judge import judge, read_events
     from mas.runtime.spec.yaml_errors import safe_yaml_load
-    from mas.runtime.trace_io import open_trace
 
     table = spec.load_file(machine) if Path(machine).is_file() else spec.load(machine)
     rules = safe_yaml_load(mapping.read_text(encoding="utf-8")) if mapping else None

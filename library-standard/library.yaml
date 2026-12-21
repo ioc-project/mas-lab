@@ -50,6 +50,15 @@ types:
   - policy_importer
   - identity_scheme
   - model_router
+  - route_table
+  - provider_directory
+  - model_catalog
+  - engine
+  - object_store
+  - context_host
+  - sink_dispatcher
+  - resource_probe
+  - library_catalog
   - authorizer
   - release_policy
   - topology
@@ -450,17 +459,6 @@ plugins:
       priority: 0
       protocol_layer: true
       features: [tools, streaming, structured_output, media]
-  # Decorator around a routed protocol plugin — not claimed as spec.models[].kind
-  - type: llm_provider
-    name: cache
-    urn: mas.llm_provider.cache
-    module: mas.library.standard.plugins.llm.cache
-    class: CacheLLMProvider
-    shortcuts:
-      - cache
-      - llm_cache
-    attributes:
-      wraps_provider: true
 
   # Default in-process Python spec.tools (used when spec.providers is omitted)
   - type: tool_provider
@@ -496,16 +494,6 @@ plugins:
     class: StackAgentComm
     shortcuts:
       - stack
-    attributes:
-      semantic: agent_comm
-  - type: agent_comm
-    name: trace_context
-    urn: mas.agent_comm.trace_context
-    module: mas.library.standard.plugins.agentcomm.trace_context
-    class: TraceContextLayer
-    shortcuts:
-      - trace_context
-      - trace-context
     attributes:
       semantic: agent_comm
   - type: control_protocol
@@ -710,6 +698,16 @@ plugins:
     module: mas.library.standard.plugins.governance.sample
     class: SampleGovernancePlugin
   - type: governance
+    name: policy
+    urn: mas.gov.policy
+    module: mas.library.standard.plugins.governance.policy
+    class: PolicyPlugin
+    description: >
+      The default governance policy: gov_policy_profile, gov_block_destructive, gov_ingress_profile, hitl_on_tool and
+      the declarative policies list. A spec that lists no governance plugin runs it.
+    shortcuts:
+      - policy
+  - type: governance
     name: gov_no_undeclared_tool
     urn: mas.gov.no_undeclared_tool
     module: mas.library.standard.plugins.governance.no_undeclared_tool
@@ -835,7 +833,6 @@ plugins:
       call_kinds: [llm, tool]
       priority: 60
       control_key: circuit_breaker
-      deprecated_types: [circuit_breaker]
   - type: layer
     name: health_probe
     urn: mas.layer.health_probe
@@ -887,6 +884,34 @@ plugins:
             jitter: true
             retry_on: [transient, unavailable]
             require_idempotent: true
+  - type: layer
+    name: fallback
+    urn: mas.layer.fallback
+    module: mas.library.standard.plugins.layers.fallback
+    class: FallbackLayer
+    description: >
+      Opt-in. A call whose route failed goes to the next route of its name (max_routes, one deadline across them),
+      only when that cannot run a call twice: a model call, an idempotent tool or send, or a request that never left.
+    shortcuts:
+      - fallback
+    attributes:
+      per: all
+      call_kinds: [llm, tool, send]
+      priority: 90
+  - type: layer
+    name: timeout
+    urn: mas.layer.timeout
+    module: mas.library.standard.plugins.layers.timeout
+    class: TimeoutLayer
+    description: >
+      Opt-in. A model call, tool call or send that has not answered in timeout_s fails as a transient TIMEOUT, so
+      a retry layer above tries again and a breaker counts it.
+    shortcuts:
+      - timeout
+    attributes:
+      per: destination
+      call_kinds: [llm, tool, send]
+      priority: 55
   - type: layer
     name: structured
     urn: mas.layer.structured
@@ -969,7 +994,6 @@ plugins:
       call_kinds: [llm]
       priority: 100
       stores_llm_responses: true
-      deprecated_types: [infra_middleware]
   - type: layer
     name: llm_scheduler
     urn: mas.infra_middleware.llm_scheduler
@@ -982,7 +1006,6 @@ plugins:
       call_kinds: [llm]
       priority: 40
       paces_llm_calls: true
-      deprecated_types: [infra_middleware]
   - type: layer
     name: fault_inject
     urn: mas.infra_middleware.fault_inject
@@ -994,7 +1017,6 @@ plugins:
       per: destination
       call_kinds: [llm]
       priority: 20
-      deprecated_types: [infra_middleware]
   - type: layer
     name: delay
     urn: mas.layer.delay
@@ -1208,6 +1230,78 @@ plugins:
     description: Writes one masked log line per lifecycle event; no network, no file.
     shortcuts:
       - log
+  - type: model_catalog
+    name: standard
+    urn: mas.model_catalog.standard
+    module: mas.library.standard.lib.llm.catalog
+    class: ModelCatalog
+    description: The packaged catalog of what is known of each model (window, price, modalities, settings), plus the model documents a library or lab adds.
+    shortcuts:
+      - standard
+  - type: context_host
+    name: conversation
+    urn: mas.context_host.conversation
+    module: mas.library.standard.plugins.context.host
+    class: AutoCtxAssembler
+    description: Holds the transcript, the working memory of the turn and the archive of one agent; the host of a real session.
+    shortcuts:
+      - conversation
+  - type: sink_dispatcher
+    name: standard
+    urn: mas.sink_dispatcher.standard
+    module: mas.library.standard.plugins.observability.sink_set
+    class: SinkSet
+    description: Hands each transition to every observability sink through one bounded queue and one worker per sink; a full queue drops the oldest (or blocks, or fails), a sink that raises is isolated, and every drop is counted.
+    shortcuts:
+      - standard
+  - type: resource_probe
+    name: standard
+    urn: mas.resource_probe.standard
+    module: mas.library.standard.lib.resources.probe
+    class: ProcessResourceProbe
+    description: Peak memory and CPU time of the process and of its ended child processes, read from the POSIX resource module; empty where the host gives none.
+    shortcuts:
+      - standard
+  - type: object_store
+    name: standard
+    urn: mas.object_store.standard
+    module: mas.library.standard.lib.object_store.memory
+    class: MemoryObjectStore
+    description: Immutable blobs under the sha256 of their bytes, held in memory (lost with the process); max_bytes caps it.
+    shortcuts:
+      - standard
+  - type: object_store
+    name: filesystem
+    urn: mas.object_store.filesystem
+    module: mas.library.standard.lib.object_store.filesystem
+    class: FilesystemObjectStore
+    description: Immutable blobs under the sha256 of their bytes, one file per blob in a folder; max_bytes caps it.
+    shortcuts:
+      - filesystem
+  - type: engine
+    name: live
+    urn: mas.engine.live
+    module: mas.library.standard.plugins.engine.live
+    class: LiveLlmEngine
+    description: Runs model calls through an llm_provider and tool calls through a tool_provider. The engine of a real session.
+    shortcuts:
+      - live
+  - type: engine
+    name: simulated
+    urn: mas.engine.simulated
+    module: mas.runtime.driver.simulated
+    class: SimulatedEngine
+    description: Answers from a script and a mode, with no model. The engine of a harness.
+    shortcuts:
+      - simulated
+  - type: library_catalog
+    name: standard
+    urn: mas.library_catalog.standard
+    module: mas.library.standard.plugins.catalog.standard
+    class: StandardLibraryCatalog
+    description: Finds apps, datasets and tools in the manifest libraries on disk, by library.yaml entries then a folder scan.
+    shortcuts:
+      - standard
   - type: model_router
     name: rules
     urn: mas.model_router.rules
@@ -1216,6 +1310,22 @@ plugins:
     description: Picks the served model by the first rule a call matches (modalities, tools, prompt length), by label or name.
     shortcuts:
       - rules
+  - type: route_table
+    name: standard
+    urn: mas.route_table.standard
+    module: mas.library.standard.plugins.routing.route_table
+    class: StandardRouteTable
+    description: Routes of a name ordered by priority (explicit 100, discovered 50, local 0 unless a listing says), two providers at one priority refused.
+    shortcuts:
+      - standard
+  - type: provider_directory
+    name: standard
+    urn: mas.provider_directory.standard
+    module: mas.library.standard.plugins.routing.provider_directory
+    class: StandardProviderDirectory
+    description: The manifest's listings and a bounded scan of the wildcard claims, kept as a snapshot (optionally a reference in an object store) that a replay restores without asking any provider.
+    shortcuts:
+      - standard
   - type: team_source
     name: inline
     urn: mas.team_source.inline
@@ -1445,6 +1555,7 @@ plugins:
     description: A reply(message) tool that answers the user (the run's mailbox) from any turn, including one a message started.
 
 defaults:
+  governance_policy: policy
   tool_provider: local
   summarizer: llm
   llm_provider: openai

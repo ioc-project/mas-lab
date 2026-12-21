@@ -360,7 +360,6 @@
 .react-flow__node-designPattern,
 .react-flow__node-tool,
 .react-flow__node-promptSkills,
-.react-flow__node-contextSkills,
 .react-flow__node-memory,
 .react-flow__node-textInput {
   width: 220px;
@@ -567,9 +566,6 @@
 }
 .agent-node__handle--prompt-skills {
   border-color: var(--node-prompt-skills-handle) !important;
-}
-.agent-node__handle--context-skills {
-  border-color: var(--node-context-skills-handle) !important;
 }
 .agent-node__handle--memory {
   border-color: var(--node-memory-handle) !important;

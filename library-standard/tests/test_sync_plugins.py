@@ -133,7 +133,7 @@ async def test_acall_awaits_async_functions_and_runs_plain_ones_off_the_loop() -
 
 
 async def test_a_sync_delegation_and_a_sync_engine_tool_run_on_worker_threads(caplog) -> None:
-    from mas.runtime.engine.tool_dispatch import aexecute_engine_tool
+    from mas.runtime.driver.executors.tool import aexecute_engine_tool
 
     seen: list[str] = []
 
@@ -165,7 +165,7 @@ async def test_a_sync_delegation_and_a_sync_engine_tool_run_on_worker_threads(ca
 
 
 async def test_an_engine_with_only_invoke_runs_on_a_worker_thread() -> None:
-    from mas.runtime.engine.ainvoke import ainvoke_call
+    from mas.runtime.contracts.engine import ainvoke_call
     from mas.runtime.schema.egress import InvokeEngineIo
     from mas.runtime.schema.ingress import EngineIoReturn
 

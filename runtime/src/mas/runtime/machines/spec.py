@@ -435,6 +435,11 @@ class Machine:
     # The effects the table may call: ``(local name, effect name, (answers,))``. An effect is shared Python registered
     # by name (``mas.runtime.machines.effects``); the answer it returns is fed back as an internal input.
     effects: tuple[tuple[str, str, tuple[str, ...]], ...] = ()
+    # What the table is told when the executor of a command returned / raised: ``(effect name, input)``, from the
+    # ``on_return`` and ``on_raise`` of the effect entry. No entry: the table is told nothing (a raise is kept and
+    # raised when the run is over).
+    on_return: tuple[tuple[str, str], ...] = ()
+    on_raise: tuple[tuple[str, str], ...] = ()
     version: str = ""  # optional ``version:`` of the file, free text, carried in ``machines_loaded``
     sha256: str = ""  # of the canonical form of the file (parsed, keys sorted): reformatting does not change it
     _plan: dict[str, tuple] = field(init=False, repr=False, compare=False, default_factory=dict)
@@ -724,6 +729,11 @@ class Machine:
 
         out: list[str] = []
         declared = {local: answers for local, _eff, answers in self.effects}
+        known_inputs = {i.name for i in self.inputs}
+        for told, effects_told in (("on_return", self.on_return), ("on_raise", self.on_raise)):
+            for eff, inp in effects_told:
+                if inp not in known_inputs:
+                    out.append(f"{eff}: {told} names {inp!r}, which is not an input of this table")
         veto_of = {dst.partition(".")[2]: (src, answers) for src, dst, answers in self.vetoes}
         for src, dst, answers in self.vetoes:
             if not answers:
@@ -1025,8 +1035,17 @@ def from_dict(data: Mapping[str, Any]) -> Machine:
             (str(local), str(body["effect"]), _strs(body.get("answers")))
             for local, body in dict(data.get("effects") or {}).items()
         ),
+        on_return=_told(data, "on_return"),
+        on_raise=_told(data, "on_raise"),
         version=str(data.get("version", "")),
         sha256=canonical_sha256(data),
+    )
+
+
+def _told(data: Mapping[str, Any], key: str) -> tuple[tuple[str, str], ...]:
+    """``(effect name, input)`` of each effect entry that says ``key`` (``on_return`` or ``on_raise``)."""
+    return tuple(
+        (str(body["effect"]), str(body[key])) for body in dict(data.get("effects") or {}).values() if body.get(key)
     )
 
 
@@ -1071,12 +1090,18 @@ def loads(text: str) -> Machine:
 
 
 def load_file(path: str | Path) -> Machine:
-    """A machine from a ``machine.yaml`` (a plugin ships one), checked: a file that breaks a rule is refused."""
+    """A machine from a ``machine.yaml`` (a plugin ships one), checked: a file that breaks a rule is refused, and so is
+    one whose commands name an effect nobody registered or no executor serves (``checks.verify``, the same as a spec of
+    this package)."""
+    from mas.runtime.machines import checks, groups  # at first use: the checks read the effect registry
+
     path = Path(path)
     try:
-        return loads(path.read_text(encoding="utf-8")).check()
+        machine = loads(path.read_text(encoding="utf-8")).check()
     except (ValueError, KeyError, TypeError, SyntaxError) as exc:
         raise ValueError(f"{path}: {exc}") from exc
+    groups.declare_outer(machine)
+    return checks.verify(machine)
 
 
 #: Called after every step taken by :meth:`Machine.run` with ``(machine, input, state before, state after, output,
@@ -1092,19 +1117,7 @@ def set_observer(fn: Callable[[Any, str, tuple, tuple, Any, bool], None] | None)
 
 
 SPECS = Path(__file__).with_name("specs")
-NAMES = (
-    "activation",
-    "checkpoint",
-    "children",
-    "dp_batch",
-    "dp_batch_retry",
-    "dp_laws",
-    "dp_scheduler",
-    "host_flow",
-    "lock",
-    "timer_inbox",
-    "wallet",
-)
+NAMES = tuple(sorted(p.stem for p in SPECS.glob("*.yaml")))  # every table of ``specs/``, by name
 _loaded: dict[str, Machine] = {}
 
 
@@ -1115,3 +1128,55 @@ def load(name: str) -> Machine:
             raise KeyError(f"no machine {name!r}; there are {', '.join(NAMES)}")
         _loaded[name] = load_file(SPECS / f"{name}.yaml")
     return _loaded[name]
+
+
+def shipped_files() -> list[tuple[str, Path]]:
+    """The machine files the libraries ship, as ``(package, path)``: every ``*.machine.yaml`` (and ``machine.yaml``)
+    under the package of a library of ``mas.runtime.manifest_libraries``, sorted by path. ``package`` is the dotted
+    name of the folder that holds it."""
+    import importlib
+    import importlib.metadata
+
+    found: list[tuple[str, Path]] = []
+    for ep in sorted(importlib.metadata.entry_points(group="mas.runtime.manifest_libraries"), key=lambda e: e.name):
+        try:
+            root = Path(next(iter(importlib.import_module(ep.value).__path__)))
+        except (ImportError, StopIteration, AttributeError):
+            continue
+        for path in sorted({*root.rglob("*.machine.yaml"), *root.rglob("machine.yaml")}):
+            if "tests" in path.relative_to(root).parts:
+                continue
+            parts = path.parent.relative_to(root).parts
+            found.append((".".join((ep.value, *parts)), path))
+    return found
+
+
+_shipped: dict[str, Machine] | None = None
+
+
+def shipped() -> dict[str, Machine]:
+    """The machines the libraries ship, by name. A plugin that asks for commands ships, in the folder of its machine
+    files, a module ``machines`` that serves their groups (:func:`mas.runtime.machines.groups.serve_group`) and loads
+    them; it is imported here before the files are read, so a file whose group nobody serves is a failure, not a
+    skip. One object per name, shared."""
+    import importlib
+    import importlib.util
+
+    global _shipped
+    if _shipped is None:
+        out: dict[str, Machine] = {}
+        for package, path in shipped_files():
+            module = f"{package}.machines"
+            if importlib.util.find_spec(module) is not None:
+                importlib.import_module(module)
+            machine = load_file(path)
+            if machine.name in out and out[machine.name].sha256 != machine.sha256:
+                raise ValueError(f"{path}: the machine {machine.name!r} is shipped twice")
+            out[machine.name] = machine
+        _shipped = out
+    return _shipped
+
+
+def machine_named(name: str) -> Machine:
+    """A machine of the runtime (``specs/``) or one a library ships, by name."""
+    return load(name) if name in NAMES else shipped()[name]

@@ -14,17 +14,23 @@ from __future__ import annotations
 import os
 
 import pytest
-from mas.runtime import hostenv
+
+# mas.runtime is imported inside the hooks, never at module level: pytest loads this plugin before pytest-cov starts
+# measuring, and a module of the runtime imported earlier shows its module-level lines as never run.
 
 
 def pytest_configure(config: pytest.Config) -> None:
     """Session fixtures (a controller daemon, say) run before any test fixture: install here as well."""
+    from mas.runtime import hostenv
+
     config.addinivalue_line("markers", "no_secrets: run without the test secret store")
     hostenv.install(os.environ)
 
 
 @pytest.fixture(autouse=True)
 def _host_environment():
+    from mas.runtime import hostenv
+
     hostenv.install(os.environ)
     hostenv.clear_overlay(tuple(hostenv.overlay_snapshot()))
     yield
@@ -34,7 +40,7 @@ def _host_environment():
 
 class _DefaultStore:
     def get(self, ref):
-        from mas.runtime.secrets.env_names import KNOWN_ENV_NAMES
+        from mas.runtime.hostenv import KNOWN_ENV_NAMES
         from mas.runtime.secrets.errors import SecretMissing
         from mas.runtime.secrets.value import SecretValue
 

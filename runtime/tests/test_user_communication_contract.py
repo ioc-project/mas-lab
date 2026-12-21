@@ -13,11 +13,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from mas.library.standard.lib.hitl.pending import get_hitl_resolver_registry
 from mas.library.standard.plugins.hitl.contracts import (
     RegistryHitlContract,
     RegistryUserIOContract,
 )
-from mas.runtime.boundary.hitl.registry import get_hitl_resolver_registry
 
 
 @dataclass

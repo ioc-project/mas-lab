@@ -4,10 +4,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, ClassVar, Protocol
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol
+
+if TYPE_CHECKING:
+    from mas.runtime.contracts.engine_tools import EngineToolContract
 
 ToolResult = Any
 
@@ -71,7 +74,6 @@ class SessionContext:
     user_io_contract: Any = None
     skills_dir: Path | None = None
     skills_state_dir: Path | None = None
-    wrap_system_tool: Any = None
 
 
 @dataclass
@@ -82,7 +84,7 @@ class CallContext:
     user: str = ""
     correlation_id: int = 0
     caller_call_id: str = ""
-    #: the APIs of the plugin (``mas.runtime.boundary.apis``): the host sets it on each call; a plugin reads only it
+    #: the APIs of the plugin (``mas.runtime.contracts.apis``): the host sets it on each call; a plugin reads only it
     apis: Any = None
 
 
@@ -94,7 +96,7 @@ class SystemPluginBase:
     """
 
     name: ClassVar[str] = ""
-    #: the APIs the plugin uses (``group`` or ``group.api``, see ``mas.runtime.boundary.apis``); none unless declared
+    #: the APIs the plugin uses (``group`` or ``group.api``, see ``mas.runtime.contracts.apis``); none unless declared
     USES: ClassVar[frozenset[str]] = frozenset()
 
     def tools(self, ctx: Any | None = None) -> Sequence[ToolDefinition]:
@@ -189,3 +191,16 @@ class InstanceSystemPlugin(SystemPluginBase):
         if snapshot:
             raise NotImplementedError(f"{type(self).__name__} keeps state it cannot restore from a snapshot")
         return self._bound
+
+
+class SystemPluginHost(Protocol):
+    """What the engine asks of the set of system plugins a tool provider bound for an agent."""
+
+    def __iter__(self) -> Iterator[Any]:
+        """The bound plugins (each has a ``state`` the engine may offer a host contract to ``adopt``)."""
+
+    def state_for_capability(self, capability: str) -> object | None:
+        """The bind state of the granted plugin whose registry row has this capability."""
+
+    def engine_tool_contract(self) -> EngineToolContract:
+        """The set as an engine tool contract: it claims the tools its plugins expose and runs them."""

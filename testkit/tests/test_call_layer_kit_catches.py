@@ -11,8 +11,8 @@ import httpx
 import pytest
 from kit_rows import OUTSIDE, one_row
 from mas.library.standard.plugins.identity.layer import IdentityLayer
-from mas.runtime.engine.call_kinds import call_kind_matches
 from mas.runtime.layers.base import LayerBase
+from mas.runtime.layers.call_kinds import call_kind_matches
 from mas.runtime.layers.state import MemorySpecPort, transition
 from mas.runtime.registry import get_registry
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
@@ -428,7 +428,8 @@ def test_a_kernel_that_applies_a_duplicate_answer_is_caught() -> None:
 
 
 # no identity to bind: these checks are outside the contract of a layer wrapped around a call
-NOT_HERE = dict.fromkeys(("CL-10", "CL-11", "CL-12"), OUTSIDE)
+FALLBACK = tuple(i for i in INVARIANTS if i.startswith("FB-"))  # held by test_fallback_layer_kit_catches.py
+NOT_HERE = dict.fromkeys(("CL-10", "CL-11", "CL-12", *FALLBACK), OUTSIDE)
 
 MUTANTS = [
     (SidewaysPer, "CL-01"),
@@ -493,13 +494,15 @@ def test_a_layer_is_held_only_to_the_calls_it_applies_to() -> None:
 
 
 def test_a_layer_that_binds_an_identity_is_not_wrapped_around_a_call() -> None:
-    wraps = [i for i in INVARIANTS if i not in ("CL-01", "CL-10", "CL-11", "CL-12")]
+    wraps = [i for i in INVARIANTS if i not in ("CL-01", "CL-10", "CL-11", "CL-12")]  # FB-* are outside too
     assert {i: verdict(IdentityOn, i) for i in wraps} == dict.fromkeys(wraps, OUTSIDE)
     assert verdict(IdentityOn, "CL-01") == "ok"
 
 
 def test_every_invariant_has_a_mutant() -> None:
-    assert {i for _, i in MUTANTS} | {i for _, i in IDENTITY_MUTANTS} | {"CL-08", "CL-09"} == set(INVARIANTS)
+    assert {i for _, i in MUTANTS} | {i for _, i in IDENTITY_MUTANTS} | {"CL-08", "CL-09"} | set(FALLBACK) == set(
+        INVARIANTS
+    )
 
 
 class TestPassConformance(CallLayerConformance):

@@ -12,6 +12,7 @@ import pytest
 from library_ioa.plugins.http_layer import HttpCallTransport, HttpLayer
 from library_ioa.plugins.mcp.layer import McpLayer
 from library_ioa.plugins.mcp.provider import MCPToolProvider
+from mas.library.standard.lib.comm.delegation_api import LINK_USES
 from mas.library.standard.lib.stack import Envelope, Layer, Stack
 from mas.library.standard.plugins.llm.anthropic import AnthropicLLMProvider
 from mas.library.standard.plugins.llm.azure import AzureLLMProvider
@@ -59,7 +60,7 @@ async def test_openai_http_cache_fixture_matches_direct(tmp_path, monkeypatch: p
     _use_async_transport(http, transport)
     inner = OpenAILLMProvider.wrap(http, {"api_base": "http://127.0.0.1:9/v1", "api_key": {"secret": "openai"}})
     cache_path = tmp_path / "c.json"
-    from mas.runtime.registry.llm_provider_registry import wrap_llm_provider_cache
+    from mas.library.standard.lib.llm.providers import wrap_llm_provider_cache
 
     writer = wrap_llm_provider_cache(inner, cache_path=cache_path, cache_read=False, cache_write=True)
     written = await writer.achat_completion(model="m", messages=[{"role": "user", "content": "q"}])
@@ -244,6 +245,7 @@ async def test_send_stamps_traceparent() -> None:
 
     class Wire(Layer):
         needs_lower = False
+        USES = LINK_USES  # a transport that carries the caller's headers: the trace rides in them
 
         def send(self, envelope: Envelope) -> str:
             seen.append(envelope)
@@ -274,9 +276,8 @@ def test_apply_layer_http_for_llm_is_layerbase(caplog: pytest.LogCaptureFixture)
 
 
 async def test_wrap_llm_provider_cache_is_the_cache_layer_and_keys_on_the_chat(tmp_path) -> None:
+    from mas.library.standard.lib.llm.providers import wrap_llm_provider_cache
     from mas.library.standard.plugins.infra.llm_cache import LlmCacheMiddleware
-    from mas.library.standard.plugins.llm.cache import CacheLLMProvider
-    from mas.runtime.registry.llm_provider_registry import wrap_llm_provider_cache
 
     class _Stub:
         kind = "openai"
@@ -295,7 +296,6 @@ async def test_wrap_llm_provider_cache_is_the_cache_layer_and_keys_on_the_chat(t
 
     inner = _Stub()
     wrapped = wrap_llm_provider_cache(inner, cache_path=tmp_path / "c.json", cache_read=True, cache_write=True)
-    assert not isinstance(wrapped, CacheLLMProvider)
     cur = getattr(wrapped, "_stack", wrapped)
     cache = None
     seen: set[int] = set()
@@ -330,8 +330,8 @@ def test_openai_from_infra_does_not_leave_a_second_live_http_inner(monkeypatch: 
 
     monkeypatch.setattr(HttpCallTransport, "from_params", classmethod(lambda cls, params: tracking(params)))
     provider = OpenAILLMProvider.from_infra_spec(spec)
-    from mas.runtime.engine.infra_pipeline import wrap_llm_provider_pipeline
     from mas.runtime.layers.compose import merge_protocol_layers
+    from mas.runtime.layers.pipeline import wrap_llm_provider_pipeline
 
     pipeline = merge_protocol_layers([], plugin_type="llm_provider", kind="openai", spec=spec)
     wrap_llm_provider_pipeline(provider, pipeline)
@@ -380,8 +380,8 @@ def test_openai_wrap_http_is_kept_when_pipeline_binds_protocol(monkeypatch: pyte
     monkeypatch.setenv("K", "secret")
     http = HttpCallTransport.from_params({"url": "http://127.0.0.1:9/v1"})
     provider = OpenAILLMProvider.wrap(http, {"api_base": "http://127.0.0.1:9/v1", "api_key": {"secret": "openai"}})
-    from mas.runtime.engine.infra_pipeline import wrap_llm_provider_pipeline
     from mas.runtime.layers.compose import merge_protocol_layers
+    from mas.runtime.layers.pipeline import wrap_llm_provider_pipeline
 
     spec = {"api_base": "http://127.0.0.1:9/v1", "kind": "openai"}
     pipeline = merge_protocol_layers([], plugin_type="llm_provider", kind="openai", spec=spec)
@@ -412,7 +412,7 @@ def test_mcp_close_stops_the_http_inner() -> None:
 
 
 def test_wrap_tool_pipeline_refuses_http_and_mcp_steps() -> None:
-    from mas.runtime.engine.infra_pipeline import wrap_tool_pipeline
+    from mas.runtime.layers.pipeline import wrap_tool_pipeline
 
     with pytest.raises(ValueError, match="http"):
         wrap_tool_pipeline(
@@ -422,8 +422,8 @@ def test_wrap_tool_pipeline_refuses_http_and_mcp_steps() -> None:
 
 
 def test_engine_stop_closes_the_tool_provider() -> None:
-    from mas.runtime.driver.mocks import AutoCtxAssembler
-    from mas.runtime.engine.llm_live import LiveLlmEngine
+    from mas.library.standard.plugins.context.host import AutoCtxAssembler
+    from mas.library.standard.plugins.engine.live import LiveLlmEngine
 
     closed: list[bool] = []
 
@@ -442,7 +442,7 @@ def test_engine_stop_closes_the_tool_provider() -> None:
 
 
 def _inner_for(api_base: str, **extra: object):
-    from mas.runtime.engine.infra_pipeline import wrap_llm_provider_pipeline
+    from mas.runtime.layers.pipeline import wrap_llm_provider_pipeline
 
     spec = {"api_base": api_base, "kind": "openai", **extra}
     provider = OpenAILLMProvider.from_infra_spec(spec)
@@ -513,8 +513,8 @@ def test_bind_tools_stack_refuses_http_and_mcp() -> None:
 
 
 def test_tool_server_row_may_list_http_and_mcp_the_provider_already_built() -> None:
-    from mas.runtime.engine.infra_pipeline import filter_pipeline_for_kind, split_pipeline_layers
     from mas.runtime.layers.compose import layer_role, stamp_layer_step
+    from mas.runtime.layers.pipeline import filter_pipeline_for_kind, split_pipeline_layers
 
     steps = [stamp_layer_step({"layer": name, "for": ["tool"]}) for name in ("http", "mcp")]
     _, per_dest = split_pipeline_layers(filter_pipeline_for_kind(steps, "tool"))
@@ -522,38 +522,26 @@ def test_tool_server_row_may_list_http_and_mcp_the_provider_already_built() -> N
 
 
 def test_a_replayed_json_answer_is_not_taken_for_a_completion() -> None:
-    from mas.runtime.engine.infra_pipeline import _completion_from_cached_text
+    from mas.runtime.layers.pipeline import completion_from_cached_text
 
-    assert _completion_from_cached_text('{"role": "assistant", "content": "x"}')["content"] == "x"
+    assert completion_from_cached_text('{"role": "assistant", "content": "x"}')["content"] == "x"
     with pytest.raises(RuntimeError, match="no completion"):
-        _completion_from_cached_text('{"answer": 42}')
+        completion_from_cached_text('{"answer": 42}')
     with pytest.raises(RuntimeError, match="no completion"):
-        _completion_from_cached_text("plain text")
+        completion_from_cached_text("plain text")
 
 
 async def test_provider_exchange_preview_is_the_chat_cache_key() -> None:
-    from mas.runtime.engine.infra_pipeline import PROVIDER_CALL, _ProviderCallEngine
-    from mas.runtime.engine.llm_cache import completion_cache_params, llm_cache_key
+    from mas.runtime.layers.call import CALL, Call, announce
+    from mas.runtime.layers.pipeline import _ProviderCallEngine, completion_cache_params, llm_cache_key
 
     payload = {"model": "m", "messages": [{"role": "user", "content": "q"}], "temperature": 0.2, "max_tokens": 5}
-    token = PROVIDER_CALL.set(payload)
+    token = announce(Call("llm", payload))
     try:
         key = await _ProviderCallEngine(inner=object()).aexchange_preview("LLM_CALL")
     finally:
-        PROVIDER_CALL.reset(token)
+        CALL.reset(token)
     expected = llm_cache_key(
         "m", payload["messages"], None, params=completion_cache_params(temperature=0.2, max_tokens=5)
     )
     assert key == expected
-
-
-def test_cache_llm_provider_kind_is_deprecated(caplog: pytest.LogCaptureFixture) -> None:
-    import logging
-
-    from mas.library.standard.plugins.llm.cache import CacheLLMProvider
-    from mas.runtime.deprecation import reset_deprecation_warnings
-
-    reset_deprecation_warnings()
-    with caplog.at_level(logging.WARNING):
-        CacheLLMProvider(object(), cache_path=None, allow_read=False, allow_write=False)
-    assert "llm_cache layer" in caplog.text

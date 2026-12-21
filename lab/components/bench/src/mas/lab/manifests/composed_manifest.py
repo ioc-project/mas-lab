@@ -145,20 +145,19 @@ def materialize_composed_mas_tree(
             _apply_patch_to_agents(agents_by_id, patch)
 
     from mas.ctl.infra.identities import declared_entry_id
-    from mas.ctl.session.flavour_control import apply_overlay_controls_to_manifest, control_files_from_paths
+    from mas.ctl.session.flavour_control import apply_resolved_controls, control_files_from_paths
 
     ids = list(agents_by_id)
     entry = declared_entry_id(mas)
     control_rows = control_files_from_paths(overlay_paths)
     groups = group_members(mas)
     for aid in ids:
-        agents_by_id[aid] = apply_overlay_controls_to_manifest(
+        agents_by_id[aid] = apply_resolved_controls(
             agents_by_id[aid],
-            (),
+            control_rows,
             agent_id=aid,
             entry_id=entry,
             groups=groups,
-            control_rows=control_rows,
         )
 
     spec = mas.setdefault("spec", {})

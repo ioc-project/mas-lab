@@ -14,7 +14,7 @@ _PROBE = """
 import importlib, json, os, sys
 m = importlib.import_module("mas.ctl.cli.main")
 from mas.runtime import hostenv
-from mas.runtime.engine import llm_cache
+from mas.library.standard.lib.llm import cache as llm_cache
 from mas.library.standard.lib import llm_scheduler
 
 @m.app.command("probe")

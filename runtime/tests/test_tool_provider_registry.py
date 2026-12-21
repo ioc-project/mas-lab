@@ -43,57 +43,14 @@ def test_explicit_local_provider_from_spec():
     assert claim.implicit is False
 
 
-def test_mcp_provider_is_created_from_infra_without_agent_provider_fields():
-    providers = providers_from_manifest(
-        {"spec": {}},
-        tool_servers=[
-            {
-                "id": "mcp-tools",
-                "protocol": "mcp",
-                "transport": "streamable-http",
-                "url": "http://127.0.0.1:9001/mcp",
-            }
-        ],
-    )
-    assert len(providers) == 1
-    assert providers[0].kind == "mcp"
-    assert providers[0].provider_name == "mcp-tools"
-    assert providers[0].tools_claim == "*"
-
-
-def test_local_dependency_claim_explicitly_reselects_local_beside_mcp():
-    providers = providers_from_manifest(
-        {"spec": {}},
-        tool_servers=[
-            {"id": "mcp-tools", "protocol": "mcp", "url": "http://127.0.0.1:9001/mcp"},
-            {"id": "local", "protocol": "local", "tools": "*"},
-        ],
-    )
-    assert [provider.kind for provider in providers] == ["mcp", "local"]
-    assert providers[1].implicit is False
-
-
-def test_local_dependency_without_claim_preserves_spec_tools_beside_mcp():
-    providers = providers_from_manifest(
-        {"spec": {"tools": [{"name": "calc"}]}},
-        tool_servers=[
-            {"id": "local", "protocol": "local", "tools_dir": "tools"},
-            {"id": "mcp-tools", "protocol": "mcp", "url": "http://127.0.0.1:9001/mcp"},
-        ],
-    )
-
-    assert [provider.kind for provider in providers] == ["mcp", "local"]
-    assert providers[1].tools_claim == "*"
-
-
-def test_declared_mcp_server_raises_when_mcp_provider_is_not_registered(monkeypatch):
+def test_declared_remote_server_raises_when_remote_provider_is_not_registered(monkeypatch):
     from mas.runtime.registry import get_registry
 
     real = get_registry()
 
-    class _WithoutMcp:
+    class _WithoutRemote:
         def resolve_by_type(self, plugin_type: str, kind: str):
-            if plugin_type == "tool_provider" and kind == "mcp":
+            if plugin_type == "tool_provider" and kind == "remote":
                 return None
             return real.resolve_by_type(plugin_type, kind)
 
@@ -105,7 +62,7 @@ def test_declared_mcp_server_raises_when_mcp_provider_is_not_registered(monkeypa
                     kept.append(entry)
                     continue
                 cls = variant.load_class()
-                if str(getattr(cls, "kind", "") or "") == "mcp":
+                if str(getattr(cls, "kind", "") or "") == "remote":
                     continue
                 kept.append(entry)
             return kept
@@ -113,15 +70,15 @@ def test_declared_mcp_server_raises_when_mcp_provider_is_not_registered(monkeypa
         def default_for(self, plugin_type: str):
             return real.default_for(plugin_type)
 
-    monkeypatch.setattr("mas.runtime.registry.get_registry", lambda: _WithoutMcp())
-    with pytest.raises(ValueError, match="protocol 'mcp' has no registered provider"):
+    monkeypatch.setattr("mas.runtime.registry.get_registry", lambda: _WithoutRemote())
+    with pytest.raises(ValueError, match="protocol 'remote' has no registered provider"):
         providers_from_manifest(
             {"spec": {}},
             tool_servers=[
                 {
-                    "id": "mcp-tools",
-                    "protocol": "mcp",
-                    "url": "http://127.0.0.1:9001/mcp",
+                    "id": "remote-tools",
+                    "protocol": "remote",
+                    "url": "http://127.0.0.1:9001/remote",
                 }
             ],
         )
@@ -146,9 +103,9 @@ def test_deploy_only_server_with_unknown_protocol_is_ignored():
         {"spec": {}},
         tool_servers=[
             {
-                "id": "a2a-host",
-                "protocol": "a2a",
-                "usage": "deploy",
+                "id": "peer-host",
+                "protocol": "peer",
+                "usage": "listen",
             }
         ],
     )
@@ -170,14 +127,14 @@ def test_last_explicit_local_server_wins():
     assert providers[0].tools_claim == ("search",)
 
 
-def test_deployment_only_mcp_server_is_not_a_client_provider():
+def test_deployment_only_remote_server_is_not_a_client_provider():
     providers = providers_from_manifest(
         {"spec": {}},
         tool_servers=[
             {
-                "id": "mcp-tools",
-                "protocol": "mcp",
-                "usage": "deploy",
+                "id": "remote-tools",
+                "protocol": "remote",
+                "usage": "listen",
                 "host": "127.0.0.1",
                 "port": 9001,
             }
@@ -195,7 +152,7 @@ async def test_local_provider_discovers_tools_from_infra_tools_dir(tmp_path: Pat
     shutil.copyfile(sample_tools / "calc.tool.yaml", tools_dir / "calc.tool.yaml")
     shutil.copyfile(sample_tools / "calc.py", tools_dir / "calc.py")
 
-    from mas.runtime.engine.manifest_tool_provider import build_manifest_tool_provider
+    from mas.runtime.registry.tool_servers import build_manifest_tool_provider
 
     provider = build_manifest_tool_provider(
         [],
@@ -209,7 +166,7 @@ async def test_local_provider_discovers_tools_from_infra_tools_dir(tmp_path: Pat
 
 
 async def test_star_claim_replaces_local_same_name_keeps_other_local():
-    from mas.runtime.engine.manifest_tool_provider import ManifestToolProvider
+    from mas.runtime.registry.tool_servers import ManifestToolProvider
 
     class _Local:
         def __init__(self, name):
@@ -248,9 +205,9 @@ async def test_star_claim_replaces_local_same_name_keeps_other_local():
     assert (await provider.acall_tool("calc", {})) == {"source": "local", "name": "calc"}
 
 
-async def test_mcp_provider_does_not_fallback_to_local_without_local_selection():
-    from mas.runtime.engine.manifest_tool_provider import ManifestToolProvider
-    from mas.runtime.engine.tool_routing import UnclaimedToolError
+async def test_remote_provider_does_not_fallback_to_local_without_local_selection():
+    from mas.runtime.registry.tool_routes import UnclaimedToolError
+    from mas.runtime.registry.tool_servers import ManifestToolProvider
 
     class _Remote:
         provider_name = "search-remote"
@@ -273,7 +230,7 @@ async def test_mcp_provider_does_not_fallback_to_local_without_local_selection()
 
 
 async def test_explicit_tools_list_does_not_steal_unlisted_local():
-    from mas.runtime.engine.manifest_tool_provider import ManifestToolProvider
+    from mas.runtime.registry.tool_servers import ManifestToolProvider
 
     class _Local:
         def on_collect_tools(self, **_):
@@ -308,7 +265,7 @@ async def test_explicit_tools_list_does_not_steal_unlisted_local():
 
 
 def test_discovery_failure_does_not_fall_back_to_local():
-    from mas.runtime.engine.manifest_tool_provider import ManifestToolProvider
+    from mas.runtime.registry.tool_servers import ManifestToolProvider
 
     class _Local:
         def on_collect_tools(self, **_):
@@ -342,10 +299,10 @@ def test_a_discovery_failure_is_logged_and_refused_without_the_error_body_or_tra
     import logging
 
     import httpx
-    from mas.runtime.engine.manifest_tool_provider import ManifestToolProvider
+    from mas.runtime.registry.tool_servers import ManifestToolProvider
 
     canary = "sk-canary-Zq81"
-    request = httpx.Request("POST", f"https://tools.example/mcp?token={canary}")
+    request = httpx.Request("POST", f"https://tools.example/remote?token={canary}")
     response = httpx.Response(401, json={"error": {"message": f"bad token {canary}"}}, request=request)
 
     class _Remote:
@@ -371,7 +328,7 @@ def test_a_discovery_failure_is_logged_and_refused_without_the_error_body_or_tra
 
 
 async def test_star_claim_queries_discover_before_routing():
-    from mas.runtime.engine.manifest_tool_provider import ManifestToolProvider
+    from mas.runtime.registry.tool_servers import ManifestToolProvider
 
     class _Local:
         def on_collect_tools(self, **_):
@@ -409,7 +366,7 @@ async def test_star_claim_queries_discover_before_routing():
 
 
 async def test_explicit_claim_does_not_query_discover_for_routing():
-    from mas.runtime.engine.manifest_tool_provider import ManifestToolProvider
+    from mas.runtime.registry.tool_servers import ManifestToolProvider
 
     class _Local:
         def on_collect_tools(self, **_):
@@ -471,7 +428,7 @@ async def test_registry_register_does_not_discover():
 
 
 def test_registry_explicit_missing_name_raises_at_init():
-    from mas.runtime.engine.tool_routing import ExplicitToolUnavailableError
+    from mas.runtime.registry.tool_routes import ExplicitToolUnavailableError
 
     class _Named:
         provider_name = "search"
@@ -498,23 +455,23 @@ def test_apply_tool_server_defaults_fills_unset_connection_fields():
 
     servers = [
         {
-            "id": "localhost-mcp-tools",
+            "id": "localhost-remote-tools",
             "transport": "streamable-http",
-            "url": "http://127.0.0.1:9001/mcp",
+            "url": "http://127.0.0.1:9001/remote",
             "timeout": 30,
             "follow_pagination": True,
             "cache_scope": "private",
-            "headers": {"Authorization": {"secret": "mcp-upstream"}},
+            "headers": {"Authorization": {"secret": "remote-upstream"}},
         }
     ]
     filled = apply_tool_server_defaults(
-        {"name": "localhost-mcp-tools", "kind": "mcp", "tools": "*"},
+        {"name": "localhost-remote-tools", "kind": "remote", "tools": "*"},
         servers,
     )
-    assert filled["url"] == "http://127.0.0.1:9001/mcp"
+    assert filled["url"] == "http://127.0.0.1:9001/remote"
     assert filled["timeout"] == 30
     assert filled["follow_pagination"] is True
-    assert filled["headers"] == {"Authorization": {"secret": "mcp-upstream"}}
+    assert filled["headers"] == {"Authorization": {"secret": "remote-upstream"}}
 
 
 def test_apply_tool_server_defaults_refuses_env_header_strings():
@@ -523,11 +480,11 @@ def test_apply_tool_server_defaults_refuses_env_header_strings():
 
     with pytest.raises(SecretRefError, match="env:"):
         apply_tool_server_defaults(
-            {"name": "localhost-mcp-tools", "kind": "mcp", "tools": "*"},
+            {"name": "localhost-remote-tools", "kind": "remote", "tools": "*"},
             [
                 {
-                    "id": "localhost-mcp-tools",
-                    "headers": {"Authorization": "env:MCP_AUTH_HEADER"},
+                    "id": "localhost-remote-tools",
+                    "headers": {"Authorization": "env:REMOTE_AUTH_HEADER"},
                 }
             ],
         )
@@ -538,21 +495,21 @@ def test_apply_tool_server_defaults_keeps_inlined_overlay_url():
 
     filled = apply_tool_server_defaults(
         {
-            "name": "localhost-mcp-tools",
-            "kind": "mcp",
-            "url": "http://127.0.0.1:9001/mcp",
+            "name": "localhost-remote-tools",
+            "kind": "remote",
+            "url": "http://127.0.0.1:9001/remote",
             "timeout": 5,
         },
         [
             {
-                "id": "localhost-mcp-tools",
-                "url": "http://example.invalid/mcp",
+                "id": "localhost-remote-tools",
+                "url": "http://example.invalid/remote",
                 "timeout": 30,
                 "follow_pagination": True,
             }
         ],
     )
-    assert filled["url"] == "http://127.0.0.1:9001/mcp"
+    assert filled["url"] == "http://127.0.0.1:9001/remote"
     assert filled["timeout"] == 5
     assert filled["follow_pagination"] is True
 
@@ -561,11 +518,11 @@ def test_apply_tool_server_defaults_keeps_explicit_false_pagination():
     from mas.runtime.registry.tool_provider_registry import apply_tool_server_defaults
 
     filled = apply_tool_server_defaults(
-        {"name": "s", "kind": "mcp", "follow_pagination": False},
-        [{"id": "s", "follow_pagination": True, "url": "http://127.0.0.1:9/mcp"}],
+        {"name": "s", "kind": "remote", "follow_pagination": False},
+        [{"id": "s", "follow_pagination": True, "url": "http://127.0.0.1:9/remote"}],
     )
     assert filled["follow_pagination"] is False
-    assert filled["url"] == "http://127.0.0.1:9/mcp"
+    assert filled["url"] == "http://127.0.0.1:9/remote"
 
 
 def test_iter_provider_specs_dedupes_top_level_and_spec_by_name():
@@ -573,18 +530,18 @@ def test_iter_provider_specs_dedupes_top_level_and_spec_by_name():
 
     entries = iter_provider_specs(
         {
-            "providers": [{"name": "mcp", "kind": "mcp", "url": "http://old.invalid/mcp"}],
+            "providers": [{"name": "remote", "kind": "remote", "url": "http://old.invalid/remote"}],
             "spec": {
                 "providers": [
-                    {"name": "mcp", "kind": "mcp", "url": "http://127.0.0.1:9001/mcp"},
+                    {"name": "remote", "kind": "remote", "url": "http://127.0.0.1:9001/remote"},
                     {"name": "in-process", "kind": "local", "tools": "*"},
                 ]
             },
         }
     )
     by_name = {e["name"]: e for e in entries}
-    assert set(by_name) == {"mcp", "in-process"}
-    assert by_name["mcp"]["url"] == "http://127.0.0.1:9001/mcp"
+    assert set(by_name) == {"remote", "in-process"}
+    assert by_name["remote"]["url"] == "http://127.0.0.1:9001/remote"
 
 
 def test_registry_invalidate_forwards_to_provider():
@@ -612,13 +569,13 @@ def test_registry_invalidate_forwards_to_provider():
     registry.initialize()
     registry.invalidate()
     assert provider.dropped is True
-    assert registry._routes is None
+    assert registry._table is None
 
 
 def test_explicit_claim_advertises_server_schema_to_the_model():
     """Routing stays name-only; the model-facing spec carries the real schema."""
 
-    class _Mcp:
+    class _Remote:
         tools_claim = ("web-search",)
         discovered = 0
 
@@ -640,7 +597,7 @@ def test_explicit_claim_advertises_server_schema_to_the_model():
         def call_tool(self, tool_name, arguments, **kwargs):
             return {"ok": True}
 
-    provider = _Mcp()
+    provider = _Remote()
     registry = ToolProviderRegistry()
     registry.register_provider(provider)
     registry.initialize()
@@ -679,7 +636,7 @@ def _star_remote(*, refuse: bool, names: int):
 @pytest.mark.parametrize("names", [1, 8])
 def test_one_pass_asks_a_provider_a_bounded_number_of_times_whatever_the_names(names):
     """A star provider serving N names is asked the same number of times in a pass for any N, not once per name."""
-    from mas.runtime.engine.manifest_tool_provider import ManifestToolProvider
+    from mas.runtime.registry.tool_servers import ManifestToolProvider
 
     remote = _star_remote(refuse=False, names=names)
     provider = ManifestToolProvider(overlay_providers=[remote])
@@ -726,7 +683,7 @@ def test_a_yielding_list_tools_is_kept_for_the_pass():
 
 
 def test_a_refused_listing_is_refused_once_per_pass():
-    from mas.runtime.engine.manifest_tool_provider import ManifestToolProvider
+    from mas.runtime.registry.tool_servers import ManifestToolProvider
 
     remote = _star_remote(refuse=True, names=8)
     provider = ManifestToolProvider(overlay_providers=[remote])
@@ -784,7 +741,7 @@ def test_closing_the_registry_closes_every_provider_even_after_one_fails():
 
 
 def test_a_manifest_tool_provider_closes_the_providers_it_holds():
-    from mas.runtime.engine.manifest_tool_provider import ManifestToolProvider
+    from mas.runtime.registry.tool_servers import ManifestToolProvider
 
     holder = _Holder()
     provider = ManifestToolProvider(overlay_providers=[holder])
@@ -835,7 +792,7 @@ def test_a_declared_name_or_pattern_is_all_a_server_exposes_to_that_agent():
 def test_an_undeclared_tool_is_refused_before_it_reaches_the_server():
     import asyncio
 
-    from mas.runtime.engine.tool_routing import UnclaimedToolError
+    from mas.runtime.registry.tool_routes import UnclaimedToolError
 
     remote, registry = _agent(("records_get",))
     assert asyncio.run(registry.acall_tool("records_get", {})) == {"ok": "records_get"}
@@ -857,8 +814,78 @@ def test_the_server_wide_claim_stays_an_upper_bound_of_what_an_agent_declares():
 
 @pytest.mark.parametrize("required", [("records_gett",), ("nothing_*",)])
 def test_a_declared_name_no_server_offers_is_an_error(required):
-    from mas.runtime.engine.tool_routing import ExplicitToolUnavailableError
+    from mas.runtime.registry.tool_routes import ExplicitToolUnavailableError
 
     _, registry = _agent(required, required=required)
     with pytest.raises(ExplicitToolUnavailableError, match="no local tool and no tool server"):
         registry.list_tools()
+
+
+async def test_refresh_routes_swaps_in_the_table_of_a_new_discovery_and_a_failed_one_leaves_the_old():
+    class _Star:
+        provider_name = "search"
+        tools_claim = "*"
+        origin = "external"
+
+        def __init__(self):
+            self.names = ["web-search"]
+            self.broken = False
+
+        def has_tools(self):
+            return True
+
+        def discover_tools(self, *, ctx=None):
+            if self.broken:
+                raise OSError("server down")
+            return [{"name": n} for n in self.names]
+
+        def list_tools(self, *, ctx=None):
+            return self.discover_tools(ctx=ctx)
+
+        def call_tool(self, tool_name, arguments, *, ctx=None, user=""):
+            return {"tool": tool_name}
+
+    registry = ToolProviderRegistry()
+    star = _Star()
+    registry.register_provider(star)
+    registry.initialize()
+    before, generation = registry.route_index(), registry.generation
+    assert before.resolve("tool", "web-search") and not before.resolve("tool", "calc")
+
+    star.names = ["web-search", "calc"]  # the server now lists one more tool
+    registry.refresh_routes()
+    assert registry.generation == generation + 1
+    assert registry.route_index().resolve("tool", "calc")  # the new table
+    assert not before.resolve("tool", "calc")  # a reader that held the old one still sees it whole
+    assert (await registry.acall_tool("calc", {})) == {"tool": "calc"}
+
+    star.broken = True  # the next discovery fails: the registry keeps serving the table it has
+    with pytest.raises(RuntimeError):
+        registry.refresh_routes()
+    assert registry.route_index().resolve("tool", "calc") and registry.generation == generation + 1
+
+
+def test_a_refresh_replaces_the_whole_table_in_one_assignment():
+    """The index, the handlers and the head routes are one object: a reader holding it never sees two builds."""
+
+    class _Prov:
+        tools_claim = ("web-search",)
+
+        def __init__(self):
+            self.names = ["web-search"]
+
+        def list_tools(self, *, ctx=None):
+            return [{"name": n} for n in self.names]
+
+        def call_tool(self, tool_name, arguments, *, ctx=None, user=""):
+            return {}
+
+    registry = ToolProviderRegistry()
+    registry.register_provider(_Prov())
+    registry.initialize()
+    before = registry._table
+    assert before is not None and set(before.routes) == {"web-search"}
+    registry.refresh_routes()
+    after = registry._table
+    assert after is not before and after.index is not before.index
+    assert before.routes.keys() == {"web-search"}  # the build a reader still holds is untouched

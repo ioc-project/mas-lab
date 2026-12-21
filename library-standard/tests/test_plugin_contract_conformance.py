@@ -23,14 +23,13 @@ import copy
 from collections.abc import Callable
 
 import pytest
-from mas.runtime.boundary.gov.ingress_plugin import IngressGovDecision, IngressIntentView
-from mas.runtime.boundary.gov.plugin import GovernancePluginChain
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.runtime.contracts.governance import EgressIntentView, IngressGovDecision, IngressIntentView
+from mas.runtime.edge.gov_chain import GovernancePluginChain
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.registry import get_registry
 from mas.runtime.schema.egress import EmitHitlRequest
-from mas.runtime.schema.governance import GovernanceAction, GovIngressProfile
+from mas.runtime.schema.governance import GovernanceAction
 from mas.runtime.schema.hitl import HitlQuestionType, HitlResolveChoice
 from mas.runtime.schema.ingress import HitlResolve
 
@@ -69,7 +68,12 @@ VARIANTS: dict[str, list[dict]] = {
     "SampleGovernancePlugin": [
         {},
         {"hitl_on_tool": True, "hitl_on_tool_result": True},
-        {"gov_block_destructive": True},
+        {"gov_block_destructive": True, "gov_ingress_profile": "BLOCK_ON_ERROR"},
+    ],
+    "PolicyPlugin": [
+        {},
+        {"hitl_on_tool": True, "gov_policy_profile": "HITL_DESTRUCTIVE"},
+        {"gov_policy_profile": "TERMINATE_DESTRUCTIVE", "gov_ingress_profile": "BLOCK_ON_ERROR"},
     ],
 }
 # Plugins that deny some corpus input in one of their configurations.
@@ -79,6 +83,7 @@ DENY_CAPABLE = {
     "NoUndeclaredPeerPlugin",
     "RetryOnErrorPlugin",
     "SampleGovernancePlugin",
+    "PolicyPlugin",
 }
 
 
@@ -138,7 +143,7 @@ def _ingress_intents() -> list[IngressIntentView]:
         IngressIntentView(
             response_kind="ERROR", error_text="boom", failure_class="fatal", retry_count=2, max_retries=2
         ),
-        IngressIntentView(response_kind="ERROR", error_text="boom", profile=GovIngressProfile.BLOCK_ON_ERROR),
+        IngressIntentView(response_kind="ERROR", error_text="boom"),
     ]
 
 
@@ -196,7 +201,7 @@ def ingress_violations(make: Callable[[], object]) -> list[str]:
     one = make()
     first_run = []
     for intent in _ingress_intents():
-        label = f"{intent.response_kind}/{intent.failure_class or intent.profile.value}"
+        label = f"{intent.response_kind}/{intent.failure_class or '-'}"
         before = (copy.deepcopy(intent), copy.deepcopy(_config()))
         config = _config()
         verdict = one.evaluate_ingress(intent, config=config)

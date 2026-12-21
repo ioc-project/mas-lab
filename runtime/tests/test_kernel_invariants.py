@@ -12,21 +12,20 @@ import json
 from dataclasses import MISSING, fields
 
 import pytest
-from mas.runtime.boundary.control.contract import SessionAborted, SessionPaused
-from mas.runtime.boundary.gov.ingress_chain import RegisteredIngressPlugin
-from mas.runtime.boundary.gov.ingress_plugin import IngressGovDecision
-from mas.runtime.boundary.gov.plugin import GovernancePluginChain
-from mas.runtime.boundary.turn_end import bound_turn_passed
+from mas.runtime.contracts.control import SessionAborted, SessionPaused
+from mas.runtime.contracts.governance import IngressGovDecision
+from mas.runtime.contracts.turn_end import bound_turn_passed
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
+from mas.runtime.edge.gov_chain import GovernancePluginChain, RegisteredIngressPlugin
+from mas.runtime.edge.state_serialize import q_product_from_dict, q_product_to_dict, run_from_dict, run_to_dict
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.kernel.state import STORE_FIELDS, LifecycleState, Peers, QProduct
-from mas.runtime.kernel.state_serialize import q_product_from_dict, q_product_to_dict, run_from_dict, run_to_dict
 from mas.runtime.machines.gov import gov_first_hold_id
 from mas.runtime.registry import get_registry
 from mas.runtime.schema.egress import InvokeEngineIo
-from mas.runtime.schema.governance import GovernanceAction, GovIngressProfile
+from mas.runtime.schema.governance import GovernanceAction
 from mas.runtime.schema.hitl import HitlResolveChoice
 from mas.runtime.schema.ingress import (
     CtxAssemblyComplete,
@@ -36,6 +35,7 @@ from mas.runtime.schema.ingress import (
     ToolCallSpec,
     UserInputReceived,
 )
+from mas.testkit.contracts.design_pattern_world import on_error
 
 _TABLE = {
     "start": "a",
@@ -227,7 +227,7 @@ def _ingress_hold_and_allow(cls, name):
 
 def _provider_error(profile):
     def scenario(cls, name):
-        inst = _instance(cls, name, engine=Engine(fail_first=True), gov_ingress_profile=profile)
+        inst = _instance(cls, name, engine=Engine(fail_first=True), ingress_governance_plugins=on_error(profile))
         yield inst, inst.run_user_text("one")
         yield inst, inst.run_user_text("two", turn_id="u2")
 
@@ -296,8 +296,8 @@ SCENARIOS = {
     "hold-approve": _hold_and_approve,
     "hold-block": _hold_and_block,
     "ingress-hold": _ingress_hold_and_allow,
-    "error-block": _provider_error(GovIngressProfile.BLOCK_ON_ERROR),
-    "error-retry": _provider_error(GovIngressProfile.RETRY_ON_ERROR),
+    "error-block": _provider_error(GovernanceAction.BLOCK),
+    "error-retry": _provider_error(GovernanceAction.RETRY),
     "steer": _steer,
     "pause-resume": _pause_resume,
     "batch-retry": _batch_retry,
@@ -444,17 +444,17 @@ def test_ingress_block_ends_the_turn_in_the_step_itself() -> None:
     from mas.runtime.kernel.state import RunLedger
 
     q = QProduct()
-    q.pending_engine_correlation_id = 1
-    q.outbound_waits = []
+    q.assign("pending_engine_correlation_id", 1)
+    q.assign("outbound_waits", [])
 
     q.apply("calls", "register", cid=1, kind="MODEL", op="LLM_CALL")
-    q.pending_engine_correlation_id = 1
+    q.assign("pending_engine_correlation_id", 1)
     event = EngineIoReturn(correlation_id=1, response_kind="ERROR", next_step="STOP", text="down")
     apply_engine_io_return(
         q,
         RunLedger(),
         event,
-        config=KernelConfig(gov_ingress_profile=GovIngressProfile.BLOCK_ON_ERROR),
+        config=KernelConfig(ingress_governance_plugins=on_error(GovernanceAction.BLOCK)),
         evaluate=lambda *a, **k: [],
     )
     assert (q.outbound_waits, q.dp.value) == ((), "IDLE")

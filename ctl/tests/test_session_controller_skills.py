@@ -8,15 +8,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from agentskills.registry import SkillRecord, SkillRegistry
 from mas.ctl.session.controller import ConversationConfig, SessionController
-from mas.library.skills.lib.registry import SkillRecord, SkillRegistry
 from mas.library.skills.lib.session import SkillSessionState
-from mas.runtime.boundary.context.working_memory_registry import (
-    WorkingMemoryConfig,
-    reset_working_memory_registry,
-)
+from mas.library.standard.lib.context.working_memory_registry import reset_working_memory_registry
+from mas.runtime.contracts.context_host import WorkingMemoryConfig
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
 
 
 class _CapturingDisplay:
@@ -102,7 +100,7 @@ def test_skills_command_lists_no_skills_when_registry_empty() -> None:
     reset_working_memory_registry()
     display = _CapturingDisplay()
     controller = _controller(session_id="session-skills-registry-empty", display=display)
-    controller.instance.driver.ctx.skill_registry = SkillRegistry()
+    controller.instance.driver.ctx.handles.skill_registry = SkillRegistry()
 
     controller.run_turn("/skills", auto_hitl=False)
 
@@ -113,7 +111,7 @@ def test_skills_command_lists_registered_skills(tmp_path: Path) -> None:
     reset_working_memory_registry()
     display = _CapturingDisplay()
     controller = _controller(session_id="session-skills-list", display=display)
-    controller.instance.driver.ctx.skill_registry = _registry_with_skill(tmp_path, "my-skill")
+    controller.instance.driver.ctx.handles.skill_registry = _registry_with_skill(tmp_path, "my-skill")
 
     controller.run_turn("/skills", auto_hitl=False)
 
@@ -129,7 +127,7 @@ def test_skill_command_activates_and_injects_content(tmp_path: Path) -> None:
     display = _CapturingDisplay()
     controller = _controller(session_id="session-skill-activate", display=display)
     ctx = controller.instance.driver.ctx
-    ctx.skill_registry = _registry_with_skill(tmp_path, "my-skill")
+    ctx.handles.skill_registry = _registry_with_skill(tmp_path, "my-skill")
 
     controller.run_turn("/skill my-skill", auto_hitl=False)
 
@@ -141,7 +139,7 @@ def test_skill_command_unknown_name_reports_error() -> None:
     reset_working_memory_registry()
     display = _CapturingDisplay()
     controller = _controller(session_id="session-skill-unknown", display=display)
-    controller.instance.driver.ctx.skill_registry = SkillRegistry()
+    controller.instance.driver.ctx.handles.skill_registry = SkillRegistry()
 
     controller.run_turn("/skill does-not-exist", auto_hitl=False)
 
@@ -186,8 +184,8 @@ def test_skill_command_activating_twice_does_not_duplicate_injected_content(
     display = _CapturingDisplay()
     controller = _controller(session_id="session-skill-dedup", display=display)
     ctx = controller.instance.driver.ctx
-    ctx.skill_registry = _registry_with_skill(tmp_path, "my-skill")
-    ctx.skill_session_state = SkillSessionState()
+    ctx.handles.skill_registry = _registry_with_skill(tmp_path, "my-skill")
+    ctx.handles.skill_session_state = SkillSessionState()
 
     controller.run_turn("/skill my-skill", auto_hitl=False)
     controller.run_turn("/skill my-skill", auto_hitl=False)
@@ -208,8 +206,8 @@ def test_a_skill_after_a_steer_survives_a_reset_and_a_restore_without_doubling_e
     ctx = controller.instance.driver.ctx
     ctx.injected_context.append("[role] manifest")
     ctx.capture_baseline()  # what the bootstrap does once the manifest context is built
-    ctx.skill_registry = _registry_with_skill(tmp_path, "my-skill")
-    ctx.skill_session_state = SkillSessionState()
+    ctx.handles.skill_registry = _registry_with_skill(tmp_path, "my-skill")
+    ctx.handles.skill_session_state = SkillSessionState()
     ctx.complete(RequestCtxAssembly(collect_id="1", operator_context="steer: now"))
 
     controller.run_turn("/skill my-skill", auto_hitl=False)

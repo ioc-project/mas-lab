@@ -12,7 +12,7 @@ from mas.lab.runners.registry import ApplicationRunnerRegistry
 
 
 def test_run_result_accessors():
-    from mas.runtime.run_artifact import RunArtifact
+    from mas.lab.runners.protocol import RunArtifact
 
     events = Path("/tmp/events.jsonl")
     stats = Path("/tmp/stats-a.json")

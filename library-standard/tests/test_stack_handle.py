@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from mas.library.standard.lib.stack import Envelope, Layer, StackError, StackHandle
 from mas.library.standard.lib.stack.handle import agent_id_refusal, normalize_layers
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 
 EVENTS: list[str] = []
 

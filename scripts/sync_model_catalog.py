@@ -26,7 +26,18 @@ from typing import Any
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_CATALOG = REPO_ROOT / "runtime" / "src" / "mas" / "runtime" / "spec" / "llm-model-catalog.yaml"
+DEFAULT_CATALOG = (
+    REPO_ROOT
+    / "library-standard"
+    / "src"
+    / "mas"
+    / "library"
+    / "standard"
+    / "lib"
+    / "llm"
+    / "data"
+    / "llm-model-catalog.yaml"
+)
 DEFAULT_URL = "https://models.dev/api.json"
 ALLOWED_MODALITIES = ("text", "image", "audio", "video", "pdf")
 FIRST_PARTY = ("openai", "anthropic", "google", "google-vertex")

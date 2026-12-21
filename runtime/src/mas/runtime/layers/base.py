@@ -22,6 +22,11 @@ class LayerBase(Lifecycle):
     call_kinds: ClassVar[tuple[str, ...]] = ()
     #: Higher wraps outside. ``None``: from the library row, else 0.
     priority: ClassVar[int | None] = None
+    #: The priority of a ``per: all`` copy of the layer that sets none of its own. ``None``: the same as ``priority``.
+    shared_priority: ClassVar[int | None] = None
+    #: Layers (by name) that a ``per: all`` copy of this layer must wrap, whatever priority it is given: a pipeline that
+    #: puts it under one of them refuses to build and says why.
+    shared_above: ClassVar[tuple[str, ...]] = ()
     #: Capability names this layer gives to the layers above it. Any name; a layer's ``requires_below`` asks for it.
     provides: ClassVar[tuple[str, ...]] = ()
     #: Capabilities a layer below this one must provide. A pipeline where none does refuses to build, and says which.
@@ -45,6 +50,8 @@ class LayerBase(Lifecycle):
     #: The layer keeps state between calls. ``False`` declares it keeps none (the kit checks it holds no spec port);
     #: otherwise the kit checks what it keeps survives a checkpoint restore.
     keeps_state: ClassVar[bool] = True
+    #: The layer sends a call whose route failed on to the next route of its name (the kit checks it does so safely).
+    falls_back: ClassVar[bool] = False
 
     @classmethod
     def wrap(

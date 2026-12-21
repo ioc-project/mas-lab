@@ -13,7 +13,7 @@ from library_ioa.plugins.mcp.layer import MCP_CARRIER
 from mas.library.standard.lib.identity.caller import Caller
 from mas.library.standard.lib.identity.contract import Evidence, IdentityScheme
 from mas.library.standard.plugins.identity.http_auth import IdentityAuth
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 from wiring_schemes import OneIdentity
 
 

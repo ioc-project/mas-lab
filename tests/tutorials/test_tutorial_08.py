@@ -23,9 +23,7 @@ class TestOverlays:
             [
                 "mas-ctl",
                 "validate",
-                str(REPO_ROOT / "docs/tutorials/01-building-an-agent/agent.yaml"),
-                "-o",
-                "pkg://mas.library.standard/controls/observability-native.yaml",
+                str(REPO_ROOT / "library-standard/src/mas/library/standard/controls/observability-native.yaml"),
             ],
             cwd=REPO_ROOT,
         )
@@ -38,8 +36,6 @@ class TestOverlays:
             [
                 "mas-ctl",
                 "validate",
-                str(REPO_ROOT / "docs/tutorials/01-building-an-agent/agent.yaml"),
-                "-o",
                 str(overlay),
             ],
             cwd=REPO_ROOT,

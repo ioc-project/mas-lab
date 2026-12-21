@@ -11,8 +11,8 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import quote
 
+from mas.library.standard.lib.llm.discovery import ModelListing, ModelListingUnsupported
 from mas.library.standard.plugins.llm.gemini import GeminiLLMProvider, _model_id
-from mas.runtime.registry.llm_model_discovery import ModelListing, ModelListingUnsupported
 from mas.runtime.secrets.ref import SecretRef
 
 

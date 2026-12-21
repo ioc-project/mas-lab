@@ -15,7 +15,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -76,70 +76,6 @@ def embedding_graph_ops(
         "dim": len(vector),
     }
     return node, edge
-
-
-def patches_for_state_embedding(
-    state: Dict[str, Any],
-    *,
-    vector: List[float],
-    model: str,
-    run_id: str = "",
-) -> List[Dict[str, Any]]:
-    """Serialised graph ops (JSON-safe) for one embedded State — stream-friendly."""
-    node, edge = embedding_graph_ops(state, vector=vector, model=model, run_id=run_id)
-    return [
-        {
-            "op": "AddNode",
-            "node_id": node["id"],
-            "node_type": "VectorEmbedding",
-            "attrs": {k: v for k, v in node.items() if k not in ("id", "node_type")},
-        },
-        {
-            "op": "AddEdge",
-            "src_id": edge["from_id"],
-            "dst_id": edge["to_id"],
-            "rel": "hasEmbedding",
-            "attrs": {"model": model, "dim": len(vector)},
-        },
-    ]
-
-
-def stream_embedding_ops(
-    graph_ops: Iterable[Dict[str, Any]],
-    *,
-    embed_fn: EmbedFn,
-    model: str,
-    run_id: str = "",
-) -> Iterator[Dict[str, Any]]:
-    """Pass-through graph ops; emit embedding ops after each State ``AddNode``."""
-    pending_states: List[Dict[str, Any]] = []
-    for op in graph_ops:
-        yield op
-        if op.get("op") != "AddNode":
-            continue
-        if str(op.get("node_type") or "") != "State":
-            continue
-        attrs = dict(op.get("attrs") or {})
-        content = str(attrs.get("content") or "").strip()
-        if not content:
-            continue
-        state = {"id": op.get("node_id"), **attrs}
-        pending_states.append(state)
-
-    if not pending_states:
-        return
-    texts = [str(s.get("content") or "")[:4096] for s in pending_states]
-    vectors = embed_fn(texts)
-    for state, vector in zip(pending_states, vectors):
-        if not vector:
-            continue
-        for emb_op in patches_for_state_embedding(
-            state,
-            vector=vector,
-            model=model,
-            run_id=run_id,
-        ):
-            yield emb_op
 
 
 def attach_embeddings_to_kg(

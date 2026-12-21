@@ -19,11 +19,9 @@ from mas.ctl.executor.mas_session import (
     resolve_entry_pattern_plugin_id,
     wire_peer_delegation,
 )
-from mas.runtime.boundary.context.working_memory_registry import (
-    WorkingMemoryConfig,
-    reset_working_memory_registry,
-)
-from mas.runtime.driver.mocks import AutoCtxAssembler
+from mas.library.standard.lib.context.working_memory_registry import reset_working_memory_registry
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
+from mas.runtime.contracts.context_host import WorkingMemoryConfig
 
 
 def test_entry_agent_id_from_workflow_entry():
@@ -152,14 +150,7 @@ def _mas_config_two_level_delegation() -> dict:
 
 
 def _materialized_with_agents(agent_ids: list[str], tmp_path: Path):
-    # `inner=None` is required, not cosmetic: leaf_engine() walks `.inner`
-    # looking for a leaf (a wrapper with no further `.inner`). A bare
-    # MagicMock() auto-vivifies a fresh child mock on every attribute access,
-    # including `.inner` — so without this, leaf_engine() never terminates
-    # and the process runs away (confirmed: unbounded memory growth).
-    instances = {
-        aid: SimpleNamespace(driver=SimpleNamespace(agent_id=None, engine=MagicMock(inner=None))) for aid in agent_ids
-    }
+    instances = {aid: SimpleNamespace(driver=SimpleNamespace(agent_id=None, engine=MagicMock())) for aid in agent_ids}
     compose = ComposeResult(
         mas_id="demo",
         mas_config=_mas_config_two_level_delegation(),
@@ -217,7 +208,7 @@ def test_wire_peer_delegation_does_not_load_a2a_without_explicit_protocol(tmp_pa
     materialized = _materialized_with_agents(["moderator", "schedule_agent", "concierge_agent"], tmp_path)
     materialized.compose.mas_config.setdefault("spec", {})["agency"] = {"agents": [{"id": "remote-peer"}]}
     materialized.compose.resolved_infra = ResolvedInfra(
-        applications={"remote-peer": {"url": "http://127.0.0.1:9", "usage": "use"}}
+        applications={"remote-peer": {"url": "http://127.0.0.1:9", "usage": "connect"}}
     )
 
     created: list[tuple[str, dict | None]] = []
@@ -722,7 +713,7 @@ async def test_a_request_from_another_agent_to_the_entry_is_not_shown_as_the_use
 
 
 def test_an_unknown_peer_on_a_non_entry_node_is_reported_when_the_session_is_wired(tmp_path: Path):
-    from mas.runtime.boundary.agentcomm import UnknownDelegationPeerError
+    from mas.runtime.registry.agent_comm_routes import UnknownDelegationPeerError
 
     materialized = _materialized_with_agents(["mod", "a"], tmp_path)
     materialized.compose.mas_config["spec"] = {

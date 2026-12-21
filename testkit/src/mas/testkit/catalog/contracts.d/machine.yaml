@@ -21,7 +21,7 @@ spec:
       machine: mealy
       slots: []
       checks: machine
-      kit: {module: machine, subject: MachineSubject, kernel: [kernel, machines, schema, boundary, driver, engine, state, contracts, registry, reliability, session, aio.py, hostenv.py, transport/emit.py, "pkg:mas.library.standard.plugins.receive_api", "pkg:mas.library.standard.lib.comm", "pkg:mas.library.standard.lib.identity", "pkg:mas.ctl.executor.engine_tool_context", system_plugins/spawn_ledger.py]}
+      kit: {module: machine, subject: MachineSubject, kernel: [kernel, edge, machines, schema, driver, state, contracts, registry, reliability, session, aio.py, layers/call.py, layers/call_kinds.py, layers/infra_chain.py, layers/pipeline.py, spec/effects.py, hostenv.py, transport/emit.py, "pkg:mas.library.standard.plugins.receive_api", "pkg:mas.library.standard.lib.comm", "pkg:mas.library.standard.lib.context", "pkg:mas.library.standard.plugins.context.host", "pkg:mas.library.standard.plugins.observability.sink_set", "pkg:mas.library.standard.lib.identity", "pkg:mas.ctl.executor.engine_tool_context", "pkg:mas.library.standard.plugins.system_tools.spawn_ledger"]}
       properties:
         - {id: conforms, class: mealy, tier: composition, severity: medium, composes: true, invariants: [MC-01, MC-02, MC-06, MC-07], statement: "Driven through every input sequence up to the depth, the real object shows the table's state and says the table's output after each input, starts in the table's initial state, and the graph it makes is exactly the table's."}
         - {id: no_forbidden_input_accepted, class: safety, tier: composition, severity: medium, composes: true, invariants: [MC-03], statement: "An input the table forbids is refused and changes nothing; an input it allows is accepted."}

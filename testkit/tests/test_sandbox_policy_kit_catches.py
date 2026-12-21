@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 from mas.library.standard.plugins.sandbox.policy import NativePolicy, OciPolicy, SrtPolicy
-from mas.runtime.boundary.sandbox import SandboxPolicy
+from mas.runtime.contracts.sandbox import SandboxPolicy
 from mas.runtime.registry import get_registry
 from mas.testkit.contracts.sandbox_policy import (
     INVARIANTS,

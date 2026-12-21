@@ -16,7 +16,7 @@ def coerce_tool_name(value: Any) -> str:
 
 
 def resolve_tool_name(payload: dict[str, Any], *, default: str = "tool") -> str:
-    """Best-effort tool name from boundary/engine-io payload fields."""
+    """Best-effort tool name from engine-io payload fields."""
     name = coerce_tool_name(payload.get("tool_name"))
     if name:
         return name

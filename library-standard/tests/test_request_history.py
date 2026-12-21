@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from mas.library.standard.lib.context.archive import ConversationChunkStore
 from mas.library.standard.lib.context.committed_history import (
     apply_request_view,
     compact_committed_history,
@@ -17,7 +18,6 @@ from mas.library.standard.lib.context.payload import tool_group_len
 from mas.library.standard.lib.context.spec import configure_archive_store
 from mas.library.standard.lib.context.working_memory import working_memory_slice_limit
 from mas.library.standard.plugins.context.assembler import ContextAssemblerPlugin
-from mas.runtime.boundary.context.archive import ConversationChunkStore
 
 
 class _KeepTail:

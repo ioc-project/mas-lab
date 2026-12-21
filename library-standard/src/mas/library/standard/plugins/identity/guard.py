@@ -34,7 +34,7 @@ from typing import Any
 from mas.library.standard.lib.identity import observe, permits
 from mas.library.standard.lib.identity.holders import scope_of
 from mas.library.standard.lib.identity.requirements import GateConfigError
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.runtime.contracts.governance import EgressIntentView
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 

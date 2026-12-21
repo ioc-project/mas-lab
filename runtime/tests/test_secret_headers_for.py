@@ -15,7 +15,7 @@ AUTH = {"Authorization": {"secret": {"name": "peer", "prefix": "Bearer "}}, "Acc
 
 def test_a_secret_header_is_revealed_for_https_and_loopback() -> None:
     with bound_secrets({"peer": "tok"}):
-        for url in ("https://peer.example/mcp", "http://127.0.0.1:9/mcp"):
+        for url in ("https://peer.example/remote", "http://127.0.0.1:9/remote"):
             assert reveal_headers_for(url, AUTH, what="secret headers") == {
                 "Authorization": "Bearer tok",
                 "Accept": "json",
@@ -24,7 +24,7 @@ def test_a_secret_header_is_revealed_for_https_and_loopback() -> None:
 
 def test_plain_http_to_a_remote_host_is_refused_before_any_reveal() -> None:
     with bound_secrets({"peer": "tok"}), pytest.raises(PlainHttpRefused, match="secret headers"):
-        reveal_headers_for("http://peer.example/mcp", AUTH, what="secret headers")
+        reveal_headers_for("http://peer.example/remote", AUTH, what="secret headers")
 
 
 def test_plain_headers_go_anywhere() -> None:

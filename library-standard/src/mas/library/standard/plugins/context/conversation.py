@@ -275,7 +275,7 @@ class SummarizingConversation(ContextManagerContract):
         over to ``pinned`` instead of taking them along. No budget (0: none given, only the ``summary_threshold``
         that triggers a compaction) trims nothing.
         """
-        from mas.runtime.engine.llm_output_limits import estimate_prompt_tokens
+        from mas.runtime.contracts.content_types import estimate_prompt_tokens
 
         def joined() -> list[dict[str, Any]]:
             return head + pinned + _flatten(turns)

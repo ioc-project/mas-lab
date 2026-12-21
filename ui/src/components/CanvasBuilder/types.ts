@@ -8,7 +8,6 @@ export type CanvasNodeType =
   | "designPattern"
   | "tool"
   | "promptSkills"
-  | "contextSkills"
   | "memory"
   | "textInput";
 
@@ -21,7 +20,6 @@ export const HANDLE_IDS = {
   designPattern: "design_pattern",
   tool: "tools",
   promptSkills: "prompt_skills",
-  contextSkills: "context_skills",
   memory: "memory",
   textInput: "text_input",
 } as const satisfies Record<Exclude<CanvasNodeType, "agent">, string>;
@@ -53,7 +51,6 @@ export type AgentNodeData = {
   connectedDesignPattern?: string;
   connectedTools?: string[];
   connectedPromptSkills?: string[];
-  connectedContextSkills?: string[];
   connectedMemory?: string;
   connectedTextInput?: string;
   onChange?: NodeDataChangeHandler;
@@ -83,12 +80,6 @@ export type ToolNodeData = {
 };
 
 export type PromptSkillsNodeData = {
-  skills: string[];
-  disabled?: boolean;
-  onChange?: NodeDataChangeHandler;
-};
-
-export type ContextSkillsNodeData = {
   skills: string[];
   disabled?: boolean;
   onChange?: NodeDataChangeHandler;
@@ -138,6 +129,5 @@ export type DesignPatternNodeType = Node<
 >;
 export type ToolNodeType = Node<ToolNodeData, "tool">;
 export type PromptSkillsNodeType = Node<PromptSkillsNodeData, "promptSkills">;
-export type ContextSkillsNodeType = Node<ContextSkillsNodeData, "contextSkills">;
 export type MemoryNodeType = Node<MemoryNodeData, "memory">;
 export type TextInputNodeType = Node<TextInputNodeData, "textInput">;

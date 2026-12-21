@@ -8,19 +8,15 @@ import json
 
 import httpx
 import pytest
-from mas.library.standard.plugins.llm.cache import CacheLLMProvider
-from mas.library.standard.plugins.llm.openai import OpenAILLMProvider
-from mas.runtime.engine.infra_pipeline import wrap_llm_provider_pipeline
-from mas.runtime.layers.defaults import merge_default_steps
-from mas.runtime.registry.llm_provider_registry import (
-    LLMProviderRegistry,
+from mas.library.standard.lib.llm.providers import (
     iter_model_provider_specs,
-    llm_provider_class,
     llm_provider_from_infra,
-    llm_provider_kind,
     llm_providers_from_manifest,
-    protocol_kind_from_infra,
 )
+from mas.library.standard.plugins.llm.openai import OpenAILLMProvider
+from mas.runtime.layers.defaults import merge_default_steps
+from mas.runtime.layers.pipeline import wrap_llm_provider_pipeline
+from mas.runtime.registry.llm_provider_registry import LLMProviderRegistry, llm_provider_class
 
 
 def _retrying(provider):
@@ -53,7 +49,7 @@ class _StubInner:
 async def test_a_sync_only_provider_still_works_on_a_worker_thread():
     import threading
 
-    from mas.runtime.registry.llm_provider_protocol import MissingLLMProviderContract, require_achat_completion
+    from mas.runtime.contracts.llm_provider import MissingLLMProviderContract, require_achat_completion
 
     seen: list[str] = []
 
@@ -76,12 +72,6 @@ async def test_a_sync_only_provider_still_works_on_a_worker_thread():
     assert seen and seen[0].startswith("mas-sync-plugin")
 
 
-def test_llm_provider_kind_defaults_to_openai():
-    assert llm_provider_kind({}) == "openai"
-    assert llm_provider_kind({"protocol": "bedrock"}) == "bedrock"
-    assert protocol_kind_from_infra({"protocol": "cache"}) == "openai"
-
-
 def test_iter_model_specs_groups_by_protocol_kind():
     specs = iter_model_provider_specs(
         {
@@ -101,7 +91,7 @@ def test_iter_model_specs_groups_by_protocol_kind():
 
 def test_iter_model_specs_rejects_cache_as_protocol():
     with pytest.raises(ValueError, match="not a wire protocol"):
-        iter_model_provider_specs({"spec": {"models": [{"model": "m", "kind": "cache"}]}})
+        iter_model_provider_specs({"spec": {"models": [{"model": "m", "kind": "llm_cache"}]}})
 
 
 async def test_registry_routes_model_names_like_tools():
@@ -203,7 +193,7 @@ def test_iter_model_specs_claims_canonical_and_alias():
 
 
 def test_llm_providers_from_manifest_wraps_per_leaf_pipeline():
-    from mas.runtime.engine.infra_pipeline import PipedLLMProvider
+    from mas.runtime.layers.pipeline import PipedLLMProvider
     from mas.runtime.registry.llm_provider_registry import LLMProviderRegistry
 
     provider = llm_providers_from_manifest(
@@ -266,7 +256,6 @@ def test_registry_resolves_openai_and_cache():
     from mas.runtime.registry import get_registry
 
     assert llm_provider_class("openai") is OpenAILLMProvider
-    assert llm_provider_class("cache") is CacheLLMProvider
     assert llm_provider_class("anthropic") is AnthropicLLMProvider
     assert llm_provider_class("gemini") is GeminiLLMProvider
     assert llm_provider_class("azure") is AzureLLMProvider
@@ -283,7 +272,8 @@ def test_registry_resolves_openai_and_cache():
 
 
 def test_factory_does_not_copy_an_api_key_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    from mas.runtime.registry.llm_provider_registry import apply_llm_endpoint_defaults, instantiate_llm_provider
+    from mas.library.standard.lib.llm.providers import apply_llm_endpoint_defaults
+    from mas.runtime.registry.llm_provider_registry import instantiate_llm_provider
     from mas.runtime.secrets.ref import SecretRef
 
     monkeypatch.setenv("OPENAI_API_KEY", "from-env")
@@ -329,62 +319,9 @@ def test_openai_from_infra_spec_reads_proxy_and_protocol_fields():
     assert provider._timeout() == 7.0
 
 
-async def test_cache_provider_write_only_does_not_read(tmp_path) -> None:
-    cache_path = tmp_path / "llm-cache.json"
-    inner = _StubInner({"role": "assistant", "content": "fresh-response"})
-    writer = CacheLLMProvider(inner, cache_path=cache_path, allow_read=False, allow_write=True)
-    out = await writer.achat_completion(model="m", messages=[{"role": "user", "content": "hi"}])
-    assert out["content"] == "fresh-response"
-    assert cache_path.is_file()
-    assert inner.calls == 1
-
-    inner2 = _StubInner({"role": "assistant", "content": "should-not-use-cache"})
-    reader = CacheLLMProvider(inner2, cache_path=cache_path, allow_read=False, allow_write=True)
-    out2 = await reader.achat_completion(model="m", messages=[{"role": "user", "content": "hi"}])
-    assert out2["content"] == "should-not-use-cache"
-    assert inner2.calls == 1
-
-
-async def test_cache_provider_read_hit_skips_inner(tmp_path) -> None:
-    cache_path = tmp_path / "llm-cache.json"
-    writer = CacheLLMProvider(
-        _StubInner({"role": "assistant", "content": "cached-response"}),
-        cache_path=cache_path,
-        allow_read=False,
-        allow_write=True,
-    )
-    await writer.achat_completion(model="m", messages=[{"role": "user", "content": "hello"}])
-
-    inner = _StubInner({"role": "assistant", "content": "live"})
-    reader = CacheLLMProvider(inner, cache_path=cache_path, allow_read=True, allow_write=False)
-    out = await reader.achat_completion(model="m", messages=[{"role": "user", "content": "hello"}])
-    assert out["content"] == "cached-response"
-    assert inner.calls == 0
-
-
-async def test_cache_provider_persists_tool_calls(tmp_path) -> None:
-    cache_path = tmp_path / "llm-cache.json"
-    tool_calls = [{"id": "call_1", "type": "function", "function": {"name": "demo_tool", "arguments": "{}"}}]
-    writer = CacheLLMProvider(
-        _StubInner({"role": "assistant", "content": None, "tool_calls": tool_calls, "usage": {"total_tokens": 12}}),
-        cache_path=cache_path,
-        allow_read=False,
-        allow_write=True,
-    )
-    await writer.achat_completion(model="m", messages=[{"role": "user", "content": "hi"}], tools=[{"type": "function"}])
-
-    inner = _StubInner({"role": "assistant", "content": "miss"})
-    reader = CacheLLMProvider(inner, cache_path=cache_path, allow_read=True, allow_write=False)
-    out = await reader.achat_completion(
-        model="m", messages=[{"role": "user", "content": "hi"}], tools=[{"type": "function"}]
-    )
-    assert out["tool_calls"][0]["function"]["name"] == "demo_tool"
-    assert inner.calls == 0
-
-
 def test_llm_provider_from_infra_wraps_cache(tmp_path) -> None:
     from mas.library.standard.plugins.infra.llm_cache import LlmCacheMiddleware
-    from mas.runtime.engine.infra_pipeline import PipedLLMProvider
+    from mas.runtime.layers.pipeline import PipedLLMProvider
 
     provider = llm_provider_from_infra(
         {"protocol": "openai", "api_base": "https://api.openai.com/v1"},
@@ -710,12 +647,12 @@ class _FlakyPostClient:
 
 
 def _silence_retry_sleep(monkeypatch) -> None:
-    monkeypatch.setattr("mas.library.standard.lib.retry.loop.time.sleep", lambda _s: None)
+    monkeypatch.setattr("mas.runtime.driver.executors.clock.time.sleep", lambda _s: None)
 
     async def _no_sleep(_s):
         return None
 
-    monkeypatch.setattr("mas.library.standard.lib.retry.loop.asyncio.sleep", _no_sleep)
+    monkeypatch.setattr("mas.runtime.driver.executors.clock.asyncio.sleep", _no_sleep)
 
 
 async def test_openai_provider_retries_dropped_connection_then_succeeds(monkeypatch) -> None:
@@ -1235,47 +1172,21 @@ async def test_openai_provider_async_stream_skips_noise_and_accumulates_tool_cal
     ]
 
 
-@pytest.mark.asyncio
-async def test_cache_provider_achat_completion_parity(tmp_path) -> None:
-    inner = _StubInner({"role": "assistant", "content": "cached-async"})
-    writer = CacheLLMProvider(inner, cache_path=tmp_path / "c.json", allow_read=False, allow_write=True)
-    await writer.achat_completion(model="m", messages=[{"role": "user", "content": "hi"}])
-    reader_inner = _StubInner({"role": "assistant", "content": "live"})
-    reader = CacheLLMProvider(reader_inner, cache_path=tmp_path / "c.json", allow_read=True, allow_write=False)
-    out = await reader.achat_completion(model="m", messages=[{"role": "user", "content": "hi"}])
-    assert out["content"] == "cached-async"
-    assert reader_inner.calls == 0
-
-
-def test_the_cache_provider_kind_warns_once_with_its_registry_text(caplog: pytest.LogCaptureFixture) -> None:
-    from mas.runtime.deprecation import reset_deprecation_warnings
-
-    reset_deprecation_warnings()
-    with caplog.at_level("WARNING", logger="mas.runtime"):
-        for _ in range(2):
-            with pytest.raises(ValueError, match="requires an inner"):
-                CacheLLMProvider(None)
-    assert caplog.text.count("llm_provider kind cache") == 1
-    assert "Use the llm_cache layer" in caplog.text
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "answer",
-    [
-        {"content": "cut"},
-        {
-            "content": None,
-            "tool_calls": [{"id": "1", "type": "function", "function": {"name": "f", "arguments": "{}"}}],
-        },
-    ],
-)
-async def test_cache_hit_keeps_the_finish_reason_of_the_first_answer(tmp_path, answer) -> None:
-    cache_path = tmp_path / "llm-cache.json"
-    inner = _StubInner({"role": "assistant", "finish_reason": "length", **answer})
-    messages = [{"role": "user", "content": "hi"}]
-    first = await CacheLLMProvider(inner, cache_path=cache_path).achat_completion(model="m", messages=messages)
-    # a new instance reads the file: the reason survives the disk, not only the memory
-    hit = await CacheLLMProvider(_StubInner({}), cache_path=cache_path).achat_completion(model="m", messages=messages)
-    assert hit["_mas_cache_status"] == "hit"
-    assert first["finish_reason"] == hit["finish_reason"] == "length"
+def test_registry_routes_through_the_route_table_explicit_before_star_and_refuses_ties() -> None:
+    star, one, two = (_StubInner({"role": "assistant", "content": n}, kind=n) for n in ("star", "one", "two"))
+    registry = LLMProviderRegistry()
+    registry.register_provider(star, models="*")
+    registry.register_provider(one, models=["a"])
+    registry.initialize()
+    assert registry.provider_for("a") is one
+    assert registry.provider_for("other") is star
+    clash = LLMProviderRegistry()
+    clash.register_provider(one, models=["a"])
+    clash.register_provider(two, models=["a"])
+    with pytest.raises(ValueError, match="model 'a' is claimed by two llm_provider plugins"):
+        clash.initialize()
+    stars = LLMProviderRegistry()
+    stars.register_provider(one)
+    stars.register_provider(two)
+    with pytest.raises(ValueError, match="two llm_provider plugins claimed models"):
+        stars.initialize()

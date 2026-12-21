@@ -157,6 +157,7 @@ _Used by:_ `spec.agency`
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `agents` | `AgentEntry[]` | `[]` | Ordered list of agent participants. See [`AgentEntry`](#agententry). |
+| `discover_peers` | `boolean` | `false` | Ask the peer links of the infra Application rows which agents they serve, once at startup, and add a route for each answer below the explicit ones. A link without `alist_agents()` adds none; a failed scan is logged and the manifest's routes stand. |
 
 ---
 
@@ -447,7 +448,7 @@ spec:
 
 Another plugin can compute the call from the turn (`ctx` holds the outcome, the sender and the error), and refuse a
 setting in its `check`, which `mas-ctl validate` runs with each agent's view. The contract is
-`mas.runtime.boundary.turn_end`; a plugin registers under type `turn_end` in a `library.yaml`, like a send API.
+`mas.runtime.contracts.turn_end`; a plugin registers under type `turn_end` in a `library.yaml`, like a send API.
 
 `with` holds the tool's own arguments; the inbox adds `message` (the turn's answer, or on an error the text `<agent>
 failed: <error>`) unless `with` sets it. `send` with no `to` goes to the agent's one address, as the tool does; with
@@ -563,7 +564,7 @@ _Used by:_ `spec.telemetry`
 |-------|------|---------|-------------|
 | `path` | `string` | `""` | Path to the event log file (JSONL), relative to `mas.yaml`. |
 
-`mas-ctl run-mas` does not read this block in this release. Set where events go with a Control's `observability`, Flavour `bind.events`, or `--events*`. Leftover Flavour `observability` and `telemetry` are unread.
+`mas-ctl run-mas` does not read this block in this release. Set where events go with a Control's `observability`, Flavour `bind.events`, or `--control`. Leftover Flavour `observability` and `telemetry` are unread.
 
 **Example:**
 

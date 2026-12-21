@@ -6,9 +6,9 @@ import logging
 from dataclasses import dataclass
 
 import pytest
+from mas.library.standard.plugins.engine.live import LiveLlmEngine
 from mas.runtime.deprecation import reset_deprecation_warnings
-from mas.runtime.engine.llm_live import LiveLlmEngine
-from mas.runtime.layers.compose import apply_layer, wrap_call_stack
+from mas.runtime.layers.compose import wrap_call_stack
 from mas.runtime.layers.lifecycle import Lifecycle
 from mas.runtime.reliability.classes import CircuitOpenError, ClassifiedFailure, FailureClass
 from mas.runtime.schema.egress import InvokeEngineIo
@@ -45,15 +45,15 @@ class _Inner(Lifecycle):
         self.stopped += 1
 
 
-def test_retry_layer_conformance() -> None:
+async def test_retry_layer_conformance() -> None:
     from mas.library.standard.plugins.infra.llm_cache import LlmCacheMiddleware
     from mas.library.standard.plugins.layers.circuit_breaker import CircuitBreakerLayer
     from mas.library.standard.plugins.layers.retry import RetryLayer
 
     io = InvokeEngineIo(correlation_id=1, op="LLM_CALL")
-    assert_layer_conformance(RetryLayer, io)
-    assert_layer_conformance(CircuitBreakerLayer, io)
-    assert_layer_conformance(lambda: LlmCacheMiddleware(inner=None, allow_read=False, allow_write=False), io)
+    await assert_layer_conformance(RetryLayer, io)
+    await assert_layer_conformance(CircuitBreakerLayer, io)
+    await assert_layer_conformance(lambda: LlmCacheMiddleware(inner=None, allow_read=False, allow_write=False), io)
 
 
 def _retry_on_provider(provider: object):
@@ -155,28 +155,11 @@ async def test_cache_hit_skips_inner(tmp_path) -> None:
     assert inner.calls == 1
 
 
-def test_deprecated_middleware_key_and_type_warn_once() -> None:
-    from mas.runtime.engine.call_kinds import reset_alias_warnings
-
-    reset_deprecation_warnings()
-    reset_alias_warnings()
-    inner = _Inner()
-    step = {"middleware": "retry", "params": {"max_attempts": 1, "backoff_s": 0, "jitter": False}}
-    with pytest.warns(DeprecationWarning, match="Use layer: NAME"):
-        wrap_call_stack(inner, [step])
-    wrap_call_stack(inner, [step])
-
-
-def test_deprecated_infra_middleware_type_still_loads() -> None:
-    inner = _Inner()
-    wrapped = apply_layer(inner, {"middleware": "llm_cache", "params": {"allow_read": False, "allow_write": False}})
-    assert type(wrapped).__name__ == "LlmCacheMiddleware"
-
-
 def test_spec_control_retry_forwards(caplog: pytest.LogCaptureFixture) -> None:
     from mas.runtime.layers.compose import layer_id
     from mas.runtime.layers.control import pipeline_from_agent_spec
 
+    reset_deprecation_warnings()
     caplog.set_level(logging.WARNING)
     steps = pipeline_from_agent_spec(
         {"control": {"retry": {"llm": {"max_attempts": 7}}}},
@@ -211,15 +194,8 @@ def test_spec_control_circuit_breaker_forwards(caplog: pytest.LogCaptureFixture)
     assert caplog.text.count("Set as spec.control.circuit_breaker") == 1
 
 
-def test_middleware_key_wraps_the_same_class_as_layer() -> None:
-    inner = _Inner()
-    with_layer = apply_layer(inner, {"layer": "llm_cache", "params": {"allow_read": False, "allow_write": False}})
-    with_old = apply_layer(inner, {"middleware": "llm_cache", "params": {"allow_read": False, "allow_write": False}})
-    assert type(with_layer) is type(with_old)
-
-
 def test_explicit_pipeline_retry_is_not_clobbered_by_overlay() -> None:
-    from mas.runtime.registry.llm_provider_registry import llm_providers_from_manifest
+    from mas.library.standard.lib.llm.providers import llm_providers_from_manifest
 
     provider = llm_providers_from_manifest(
         None,
@@ -251,7 +227,7 @@ def test_explicit_pipeline_retry_is_not_clobbered_by_overlay() -> None:
 
 
 def test_explicit_pipeline_retry_wins_over_overlay() -> None:
-    from mas.runtime.registry.llm_provider_registry import llm_providers_from_manifest
+    from mas.library.standard.lib.llm.providers import llm_providers_from_manifest
 
     provider = llm_providers_from_manifest(
         None,
@@ -275,7 +251,7 @@ def test_explicit_pipeline_retry_wins_over_overlay() -> None:
 
 
 def test_default_retry_takes_overlay_when_pipeline_omits_retry() -> None:
-    from mas.runtime.registry.llm_provider_registry import llm_providers_from_manifest
+    from mas.library.standard.lib.llm.providers import llm_providers_from_manifest
 
     provider = llm_providers_from_manifest(
         None,
@@ -289,7 +265,7 @@ def test_default_retry_takes_overlay_when_pipeline_omits_retry() -> None:
 
 
 def test_yaml_from_defaults_stamp_cannot_open_explicit_retry() -> None:
-    from mas.runtime.registry.llm_provider_registry import llm_providers_from_manifest
+    from mas.library.standard.lib.llm.providers import llm_providers_from_manifest
 
     provider = llm_providers_from_manifest(
         None,
@@ -314,7 +290,7 @@ def test_yaml_from_defaults_stamp_cannot_open_explicit_retry() -> None:
 
 
 def test_spec_control_retry_wins_over_overlay() -> None:
-    from mas.runtime.registry.llm_provider_registry import llm_providers_from_manifest
+    from mas.library.standard.lib.llm.providers import llm_providers_from_manifest
 
     provider = llm_providers_from_manifest(
         {"spec": {"control": {"retry": {"llm": {"max_attempts": 7}}}}},
@@ -347,17 +323,6 @@ def test_engine_stop_reaches_tool_stack() -> None:
     assert inner.stopped == 1
 
 
-def test_deprecated_plugin_types_still_resolve(caplog: pytest.LogCaptureFixture) -> None:
-    from mas.runtime.registry import get_registry
-
-    caplog.set_level(logging.WARNING)
-    registry = get_registry()
-    assert registry.resolve_by_type("infra_middleware", "llm_cache") is not None
-    assert registry.resolve_by_type("circuit_breaker", "threshold") is not None
-    registry.resolve_by_type("infra_middleware", "llm_cache")
-    assert "deprecated" in caplog.text.lower()
-
-
 def test_fault_inject_seeded_draws_are_identical() -> None:
     from mas.library.standard.plugins.infra.fault_inject import FaultInjectMiddleware
 
@@ -367,7 +332,8 @@ def test_fault_inject_seeded_draws_are_identical() -> None:
 
 
 def test_factory_does_not_copy_an_api_key_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    from mas.runtime.registry.llm_provider_registry import apply_llm_endpoint_defaults, instantiate_llm_provider
+    from mas.library.standard.lib.llm.providers import apply_llm_endpoint_defaults
+    from mas.runtime.registry.llm_provider_registry import instantiate_llm_provider
     from mas.runtime.secrets.ref import SecretRef
 
     monkeypatch.setenv("OPENAI_API_KEY", "from-env")
