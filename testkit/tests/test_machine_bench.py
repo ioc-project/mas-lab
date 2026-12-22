@@ -51,12 +51,15 @@ def test_a_whole_react_turn_through_the_kernel_with_no_model_costs_well_under_a_
     assert kernel_turn_cost(turns=50)["react_turn_fake_model"] < 2000
 
 
-MAX_PIPELINE_CALL_US = 150  # route stage, retry and breaker over a leaf that answers (about 13 µs when written)
-MAX_FALLBACK_EXTRA_US = 25  # what the fallback layer adds to a success (about 4 µs when written)
+# The bounds are in units of this machine's own speed (``python_unit_us``, about 10 µs when written): wall or CPU
+# microseconds of a loaded CI runner are not those of a quiet laptop, a number of units is.
+MAX_PIPELINE_CALL_UNITS = 15  # route stage, retry and breaker over a leaf that answers (about 1.4 units when written)
+MAX_FALLBACK_EXTRA_UNITS = 2.5  # what the fallback layer adds to a success (about 0.4 units when written)
 
 
 def test_a_call_through_the_routing_pipeline_and_what_the_fallback_layer_adds_are_gated() -> None:
     """The cost a call pays on every success; ``react_turn_fake_model`` guards the kernel."""
     cost = bench.pipeline_call_cost(calls=500)
-    assert cost["pipeline_call_fake"] < MAX_PIPELINE_CALL_US, cost
-    assert cost["pipeline_call_fallback_extra"] < MAX_FALLBACK_EXTRA_US, cost
+    unit = cost["python_unit_us"]
+    assert cost["pipeline_call_fake"] < MAX_PIPELINE_CALL_UNITS * unit, cost
+    assert cost["pipeline_call_fallback_extra"] < MAX_FALLBACK_EXTRA_UNITS * unit, cost

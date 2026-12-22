@@ -55,6 +55,10 @@ EDGES = {
     (f"{STD}/plugins/layers", f"{STD}/plugins/llm"): "the structured layer reuses the LLM provider call",
     (f"{STD}/plugins/system_tools", f"{STD}/plugins/hitl"): "the wrappers ask the HITL responder",
     (f"{STD}/plugins/system_tools", f"{STD}/plugins/send_api"): "the send tool uses the send API plugin",
+    (
+        f"{STD}/plugins/policy_compile",
+        f"{STD}/plugins/policy_import",
+    ): "the compiler reads a document as the importers do",
 }
 
 # rule 3 has no exceptions: a name another package needs is public.

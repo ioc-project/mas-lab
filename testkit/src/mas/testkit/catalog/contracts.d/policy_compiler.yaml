@@ -1,0 +1,19 @@
+spec:
+  kinds:
+    policy_compiler:
+      category: policy_compiler
+      resource: a team-level policy (who may delegate or send to whom, the budget slice of each delegation, ordered and approved steps), compiled once into the tables, carries and peers of every agent
+      contract: mas.library.standard.plugins.policy_compile.contract:PolicyCompiler
+      machine: function
+      slots: []
+      checks: policy_compiler
+      kit: {module: policy_compiler, subject: PolicyCompilerSubject, kernel: [machines]}
+      properties:
+        - {id: declared, class: structure, tier: sanity, severity: medium, composes: true, invariants: [PC-01], statement: "It declares its format, team policies it understands and documents it must refuse; one that declares none is not checked, and that is a failure."}
+        - {id: files_well_formed, class: safety, tier: contract, severity: high, composes: true, invariants: [PC-02, PC-03], statement: "What it writes stays inside the output folder, each table is read by the runtime's own loader and is well formed and total, keeps the properties it declares with a sentence in plain words, and `team.yaml` lists every file with its digest."}
+        - {id: team_passes_whole_team_checks, class: safety, tier: contract, severity: high, composes: true, invariants: [PC-04], statement: "The team it writes passes the whole-team checks of `mas-ctl verify --mas`: the budget handed between agents is conserved, messages whose order matters have one ordered sender, no ring of agents waits on each other."}
+        - {id: peers_as_declared, class: safety, tier: contract, severity: high, composes: true, invariants: [PC-05], statement: "Each agent may send to exactly the peers the policy allows and waits for its peers exactly when it delegates: none is added, none is missing, no link is reversed."}
+        - {id: slices_as_declared, class: safety, tier: contract, severity: high, composes: true, invariants: [PC-06], statement: "Each delegation hands on exactly the slice the policy gives it and the receiving table takes it; driven in order the team's tokens stay what was funded, and a slice that is not held is refused."}
+        - {id: order_and_approval_as_declared, class: safety, tier: contract, severity: high, composes: true, invariants: [PC-07, PC-08], statement: "A step begins only once the steps it follows are done, across agents too, and a step that needs an approval is done only by the approval of the role the policy names."}
+        - {id: nothing_ignored, class: security, tier: contract, severity: high, composes: true, invariants: [PC-09], statement: "A construct it does not understand, a key it does not know and an empty document are refused, and the error names the construct; none is dropped silently."}
+        - {id: deterministic_and_pure, class: determinism, tier: contract, severity: medium, composes: true, invariants: [PC-10], statement: "The same document gives the same bytes whatever the order of its keys, the document is left unchanged, and it reads no environment variable and writes no file."}

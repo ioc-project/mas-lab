@@ -321,6 +321,12 @@ practical examples.
 | `NativeObservabilityPlugin` | `mas.library.standard.plugins.observability.native_plugin` | `library-standard`  |
 | `OtelObservabilityPlugin`   | `mas.library.telemetry.plugins.otel_plugin`                | `library-telemetry` |
 
+### Policy_Compiler
+
+| Class                | Full module path                                   | Library            |
+| -------------------- | -------------------------------------------------- | ------------------ |
+| `TeamPolicyCompiler` | `mas.library.standard.plugins.policy_compile.team` | `library-standard` |
+
 ### Policy_Importer
 
 | Class          | Full module path                                  | Library            |
@@ -738,6 +744,7 @@ practical examples.
 | `SubagentsPlugin`                       | system_plugin        | `library-standard`  |
 | `SummarizingConversation`               | context_manager      | `library-standard`  |
 | `Team`                                  | authorizer           | `library-standard`  |
+| `TeamPolicyCompiler`                    | policy_compiler      | `library-standard`  |
 | `TimeoutLayer`                          | layer                | `library-standard`  |
 | `TimerPlugin`                           | system_plugin        | `library-standard`  |
 | `Tool`                                  | receive_api          | `library-standard`  |

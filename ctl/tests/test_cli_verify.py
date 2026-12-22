@@ -211,13 +211,13 @@ PEERS = """\
 def _team(tmp_path: Path, monkeypatch, signing: str) -> Path:
     """A MAS of two agents whose plugin ships the budget table: the planner's peer carries it over A2A, signed."""
     monkeypatch.syspath_prepend(str(tmp_path))
-    for module in ("planner_budget", "researcher_budget"):
+    for module in ("cli_planner_budget", "cli_researcher_budget"):
         (tmp_path / f"{module}.py").write_text("class Budget: ...\n")
         (tmp_path / f"{module}.machine.yaml").write_text(BUDGET)
     (tmp_path / "agents").mkdir()
     for name in ("planner", "researcher"):
         peers = PEERS.format(signing=signing) if name == "planner" else ""
-        text = TEAM_AGENT.format(name=name, module=f"{name}_budget", peers=peers)
+        text = TEAM_AGENT.format(name=name, module=f"cli_{name}_budget", peers=peers)
         (tmp_path / "agents" / f"{name}.yaml").write_text(text)
     (tmp_path / "mas.yaml").write_text(TEAM_MAS)
     return tmp_path / "mas.yaml"

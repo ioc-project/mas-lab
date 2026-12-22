@@ -10,6 +10,8 @@ Examples:
   mas-ctl compile agent.yaml -o overlays/tools.yaml -O compiled-agent.yaml
   mas-ctl compile mas.yaml -o overlays/linear.yaml -O ./compiled/
   mas-ctl compile mas.yaml -o overlays/linear.yaml --layout bundle -O team.yaml
+  mas-ctl compile team.policy.yaml --out compiled/        (a team policy: tables and wiring for every agent)
+  mas-ctl compile team.policy.yaml --out compiled/ --check   (exit 1 when compiled/ is not up to date)
 
 Layouts:
   auto    YAML file or stdout → one document; directory → mas.yaml + agents/
