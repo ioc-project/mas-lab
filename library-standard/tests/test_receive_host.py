@@ -579,6 +579,34 @@ def test_a_failed_turn_does_not_kill_the_worker() -> None:
     assert host.counts.refused == 1 and host.counts.delivered == 1 and host.counts.pending == 0
 
 
+def test_a_failed_turn_ends_the_turn_and_leaves_the_slot_idle() -> None:
+    """The host coupling wires the scheduler's ``error`` to the end of a turn: on the real host a turn that raises
+    leaves the activation slot idle (no slot is kept), so the next message begins a turn."""
+    from mas.library.standard.lib.comm.activation import IDLE
+    from mas.library.standard.plugins.receive_api.inbox import Inbox
+
+    seen: list[str] = []
+
+    def turn(text: str) -> str:
+        seen.append(text)
+        if text == "boom":
+            raise RuntimeError("turn failed")
+        return text
+
+    host = ReceiveHost(SessionTurnMailbox(), plugin=Inbox())
+    host.bind("b", "s1", turn)
+    host.start_worker("b", "s1")
+    host.put(_env(id="0", sender="user", body="boom", fields={"intent": "inform"}))
+    deadline = time.time() + 2
+    while not seen and time.time() < deadline:
+        time.sleep(0.02)
+    while host.counts.refused < 1 and time.time() < deadline:
+        time.sleep(0.02)
+    host.close()
+    assert seen == ["boom"] and host.counts.refused == 1
+    assert host._state(("b", "s1", "")) == IDLE and host._slots == {}
+
+
 def test_an_idle_worker_does_not_poll() -> None:
     from mas.library.standard.plugins.receive_api.inbox import Inbox
 

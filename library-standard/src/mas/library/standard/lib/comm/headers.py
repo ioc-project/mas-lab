@@ -20,7 +20,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.boundary.agentcomm.protocol import AgentCommError, register_ambient_traceparent
 
 MAX_HEADER_COUNT = 32
 MAX_HEADER_NAME = 128
@@ -106,6 +106,9 @@ def hop_headers(headers: Mapping[str, str] | None) -> dict[str, str]:
 
 def get_headers() -> dict[str, str]:
     return dict(_headers.get() or {})
+
+
+register_ambient_traceparent(lambda: (_headers.get() or {}).get("traceparent", ""))
 
 
 def _set_validated(headers: Mapping[str, str]) -> Token[dict[str, str] | None]:

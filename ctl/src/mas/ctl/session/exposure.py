@@ -463,6 +463,7 @@ def expose_agent(
             handle.host,
             handle.port,
             thread=getattr(handle.server, "thread", None),
+            server=handle.server,
         )
     except Exception:
         close_exposures([handle])
@@ -609,8 +610,16 @@ def _wait_listening(
     port: int,
     *,
     thread: Any = None,
+    server: Any = None,
     timeout: float = 5.0,
 ) -> None:
+    waiter = getattr(server, "wait_started", None)
+    if callable(waiter):  # the server says whether it started, which a connect to a taken port cannot
+        try:
+            waiter(timeout=max(timeout, 30.0))
+        except (OSError, TimeoutError) as exc:
+            raise RuntimeError(f"A2A server did not start on {host}:{port}: {exc}") from exc
+        return
     probe = "127.0.0.1" if host in _WILDCARD_HOSTS else host
     deadline = time.monotonic() + timeout
     last_exc: OSError | None = None

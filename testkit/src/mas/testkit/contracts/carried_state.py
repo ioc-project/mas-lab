@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""The carried-state conformance kit: CS-1 to CS-8, on the contract, for any implementation of it.
+"""The carried-state conformance kit: CS-1 to CS-9, on the contract, for any implementation of it.
 
 The kit speaks to the two halves of the contract (``mas.runtime.boundary.agentcomm.carried``): a ``Sender`` and a
 ``Receiver``. It knows no protocol: a binding (A2A or another) is checked by handing the kit the two halves it uses, so
@@ -232,6 +232,28 @@ def value_free(subject: Any) -> None:
     for secret in ("654", "987654"):
         assert secret not in text, "an event holds the value of a carried field"
     assert w.receiver.events, "the receiver recorded nothing"
+
+
+@invariant(
+    "CS-9",
+    "A packet leaves a row at each hop that names the message's trace and cause and the digest of its signature, never "
+    "a value: what a sender sealed is what the receiver admitted, so a chain of delegations can be followed.",
+)
+def chain_followed(subject: Any) -> None:
+    from mas.runtime.boundary.agentcomm.protocol import bound_span, bound_trace
+
+    w = World(subject)
+    profile = w.settle()
+    trace, cause = "9" * 32, "8" * 16
+    with bound_trace(trace), bound_span(cause):
+        packet = w.packet({SLICE: 987654 % 1000}, profile)
+        w.receiver.admit("planner", packet)
+    (sealed,), (admitted,) = w.sender.provenance, w.receiver.provenance
+    assert sealed["signature"] and sealed["signature"] == admitted["signature"], "the receiver admitted another packet"
+    for row in (sealed, admitted):
+        assert row.get("trace_id") == trace and row.get("parent_span_id") == cause, f"a row lost its ids: {row}"
+        assert "654" not in repr(row), "a row holds the value of a carried field"
+    assert admitted["event"] == "admitted" and sealed["event"] == "sealed"
 
 
 def run_invariants(subject: Any = None, only: list[str] | None = None):

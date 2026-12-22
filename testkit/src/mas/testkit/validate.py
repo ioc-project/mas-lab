@@ -159,6 +159,13 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="do not fail on a plugin the kit cannot build (no optional libraries here; CI never passes it)",
     )
+    allp.add_argument(
+        "--no-vacuity",
+        action="store_false",
+        dest="vacuity",
+        help="do not fail on an invariant that no registered plugin of its kind runs (skipped, or outside the "
+        "contract, on every one: such a check could never turn a broken plugin red). CI never passes it",
+    )
     allp.add_argument("--report", metavar="FILE", help="also write the report as JSON to FILE (for a CI job summary)")
     allp.add_argument("--json", action="store_true", dest="as_json")
     sub.add_parser("certificates", help="list the certificates kept, with their state").add_argument(
@@ -216,6 +223,8 @@ def main(argv: list[str] | None = None) -> int:
             complete=bool(payload.get("complete")),
             require=payload.get("require") or None,
             infra=payload.get("infra"),
+            core_machines=bool(payload.get("core_machines")),
+            require_proofs=payload.get("require_proofs") or "off",
         )
         print(
             json.dumps(report, indent=2)
@@ -235,7 +244,11 @@ def main(argv: list[str] | None = None) -> int:
             text = sys.stdin.read() if args.changed == "-" else Path(args.changed).read_text(encoding="utf-8")
             changed = [Path(line.strip()) for line in text.splitlines() if line.strip()]
         report = certify.issue_all(
-            args.only_kinds, out=Path(args.out) if args.out else None, changed=changed, jobs=args.jobs
+            args.only_kinds,
+            out=Path(args.out) if args.out else None,
+            changed=changed,
+            jobs=args.jobs,
+            vacuity=args.vacuity,
         )
         if args.report:
             Path(args.report).write_text(json.dumps(report, indent=2), encoding="utf-8")
@@ -244,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
         nothing = not report["certified"] and changed is None
         if nothing:
             print("error: no plugin was certified", file=sys.stderr)
-        broken = report["failed"] or report["unchecked"]
+        broken = report["failed"] or report["unchecked"] or report.get("vacuous")
         return 1 if nothing or broken or (report["uncertifiable"] and not args.allow_uncertifiable) else 0
     if args.kind == "certificates":
         rows = certify.listing()
@@ -354,11 +367,14 @@ def _print_all(report: dict) -> str:
     for key, label in (
         ("failed", "FAILED"),
         ("unchecked", "NOT CHECKED"),
+        ("vacuous", "VACUOUS"),
         ("uncertifiable", "not certifiable"),
     ):
-        for r in report[key]:
+        for r in report.get(key, []):
             what = r.get("invariant") or r.get("why") or ""
             lines.append(f"  {label} {r['kind']} {r['plugin']} {what} {r.get('detail', '')[:100]}".rstrip())
+    for r in report.get("notes", []):
+        lines.append(f"  NOTE {r['kind']} {r['plugin']}: {r['note']}")
     return "\n".join(lines)
 
 

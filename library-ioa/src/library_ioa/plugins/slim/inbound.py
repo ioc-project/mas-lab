@@ -80,7 +80,9 @@ class SlimInbound:
             announce = hooks_enabled()
             key = call_key(str(envelope.get("context_id") or ""), envelope.get("correlation_id")) if announce else ""
             if announce:
-                emit_received(source=sender, target=self.name, key=key)
+                emit_received(
+                    source=sender, target=self.name, key=key, traceparent=str(headers.get("traceparent") or "")
+                )
             try:
                 with (
                     bound_headers(headers),

@@ -15,9 +15,9 @@ summary_mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(summary_mod)
 
 
-def test_a_clean_report_says_none_three_times() -> None:
+def test_a_clean_report_says_none_four_times() -> None:
     text = summary_mod.summary({"certified": [1, 2], "failed": [], "unchecked": [], "uncertifiable": []})
-    assert "2 certified" in text and text.count("None.") == 3
+    assert "2 certified" in text and text.count("None.") == 4
 
 
 def test_violated_unchecked_and_unbuildable_plugins_are_listed() -> None:
@@ -25,9 +25,10 @@ def test_violated_unchecked_and_unbuildable_plugins_are_listed() -> None:
         "certified": [],
         "failed": [{"kind": "codec", "plugin": "x", "invariant": "CO-01", "detail": "differs"}],
         "unchecked": [{"kind": "step", "plugin": "y", "invariant": "ST-15", "detail": "needs input"}],
+        "vacuous": [{"kind": "design_pattern", "plugin": "*", "invariant": "DP-29", "detail": "no plugin runs it"}],
         "uncertifiable": [{"kind": "agent_comm", "plugin": "z", "why": "no mesh"}],
     }
     text = summary_mod.summary(report)
-    for needle in ("CO-01", "differs", "ST-15", "needs input", "no mesh"):
+    for needle in ("CO-01", "differs", "ST-15", "needs input", "DP-29", "no plugin runs it", "no mesh"):
         assert needle in text
     assert "None." not in text

@@ -44,7 +44,7 @@ def normalize_runtime_engine_spec(spec: dict[str, Any]) -> dict[str, Any]:
             out["tool_concurrency"] = engine["tool_concurrency"]
         if "sync_threads" in engine:
             out["sync_threads"] = engine["sync_threads"]
-        for key in ("machine_events", "verify_machines", "require_proofs", "api_debug"):
+        for key in ("machine_events", "verify_machines", "require_proofs", "api_debug", "require_core_machines"):
             if key in engine:
                 out[key] = engine[key]
     for key in ("stream", "parallel", "cache"):

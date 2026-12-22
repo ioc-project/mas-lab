@@ -111,7 +111,9 @@ def _plain(
             if build is not None:
                 subject = build(cls, plugin, params)
             else:
-                subject = getattr(contract, subject_cls)(lambda **kw: cls(**{**params, **kw}), plugin)
+                make = lambda **kw: cls(**{**params, **kw})  # noqa: E731
+                make.__wrapped__ = cls  # type: ignore[attr-defined]  # a check reads the features the class declares
+                subject = getattr(contract, subject_cls)(make, plugin)
             return contract.run_invariants(subject, only)
 
         checks = ("contracts/base.py", f"contracts/{module}.py", *getattr(contract, "CHECKS", ()))
@@ -570,7 +572,8 @@ def listing() -> list[dict[str, Any]]:
 
 
 def registered(kind_name: str) -> list[str]:
-    """Names of the registered plugins a kind covers."""
+    """Names of the registered plugins a kind covers, then its reference plugins (``module:Class``), which declare the
+    optional features no registered plugin does."""
     from mas.runtime.registry import get_registry
     from mas.testkit import catalog
 
@@ -579,8 +582,36 @@ def registered(kind_name: str) -> list[str]:
     if module and (register := getattr(importlib.import_module(f"mas.testkit.contracts.{module}"), "register", None)):
         register()  # a kit whose plugins are not in a library (the service providers of ctl) registers them first
     if entry.get("plugins"):  # a kind that covers some plugins of a category (the timer among the system plugins)
-        return sorted(entry["plugins"])
-    return sorted({e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == entry["category"]})
+        named = sorted(entry["plugins"])
+    else:
+        named = sorted(
+            {e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == entry["category"]}
+        )
+    return named + list(entry.get("references") or [])  # the kit's reference plugins (``module:Class``) come last
+
+
+def reference_note(target: str) -> str:
+    """What a reference plugin says about the one that ran on this machine (``reference_note`` on its class), or an
+    empty string for a plugin that has nothing to say: a reference that stands in for another, by platform, is named."""
+    import importlib
+
+    module, _, attr = target.partition(":")
+    if not attr or not module.startswith("mas.testkit.reference."):
+        return ""
+    try:
+        return str(getattr(getattr(importlib.import_module(module), attr), "reference_note", "") or "")
+    except Exception:  # noqa: BLE001  (a note is information: it never fails a certification)
+        return ""
+
+
+def vacuous(kind_name: str, certs: list[dict[str, Any]]) -> list[str]:
+    """The invariants of a kind that no certificate of its registered plugins gives a verdict that ran (ok, fail or
+    error): each is skipped, or outside the contract, on every plugin, so it checks nothing and a broken plugin
+    could never turn it red."""
+    ran = {i["id"] for c in certs for i in c["invariants"] if i["verdict"] in ("ok", "fail", "error")}
+    from mas.testkit import catalog
+
+    return [i for i in catalog.invariants_of(kind_name) if i not in ran]
 
 
 def _is_affected(changed: set[Path], kind_name: str, name: str) -> bool:
@@ -598,8 +629,8 @@ def _is_affected(changed: set[Path], kind_name: str, name: str) -> bool:
 
 def _issue_kind_worker(args: tuple) -> dict[str, Any]:
     """One kind in its own process (``issue_all(jobs=N)``): the report of that kind."""
-    kind_name, out, changed = args
-    return issue_all([kind_name], out=out, changed=changed, jobs=1)
+    kind_name, out, changed, vacuity = args
+    return issue_all([kind_name], out=out, changed=changed, jobs=1, vacuity=vacuity)
 
 
 KIND_TIMEOUT = 1800.0  # seconds a kind may take in its process before it is reported as not certified
@@ -614,7 +645,12 @@ def _plugins_of(kind_name: str) -> list[str]:
 
 
 def _issue_parallel(
-    names: list[str], out: Path | None, changed: list[Path] | None, jobs: int, kind_timeout: float | None
+    names: list[str],
+    out: Path | None,
+    changed: list[Path] | None,
+    jobs: int,
+    kind_timeout: float | None,
+    vacuity: bool = True,
 ) -> dict[str, list]:
     """``issue_all`` with the kinds spread over ``jobs`` processes. Each kind gets a fresh process (no state leaks from
     one kind to the next); a kind whose process raised, died or ran past ``kind_timeout`` is reported as
@@ -624,11 +660,19 @@ def _issue_parallel(
     from concurrent.futures import TimeoutError as FutureTimeout
     from concurrent.futures.process import BrokenProcessPool
 
-    merged: dict[str, list] = {"certified": [], "failed": [], "unchecked": [], "uncertifiable": [], "skipped": []}
+    merged: dict[str, list] = {
+        "certified": [],
+        "failed": [],
+        "unchecked": [],
+        "uncertifiable": [],
+        "skipped": [],
+        "vacuous": [],
+        "notes": [],
+    }
     pool = ProcessPoolExecutor(max_workers=jobs, mp_context=multiprocessing.get_context("spawn"), max_tasks_per_child=1)
     timed_out = False
     try:
-        futures = {k: pool.submit(_issue_kind_worker, (k, out, changed)) for k in names}
+        futures = {k: pool.submit(_issue_kind_worker, (k, out, changed, vacuity)) for k in names}
         for kind_name, future in futures.items():
             why = None
             try:
@@ -662,15 +706,21 @@ def issue_all(
     changed: list[Path] | None = None,
     jobs: int = 1,
     kind_timeout: float | None = KIND_TIMEOUT,
+    vacuity: bool = True,
 ) -> dict[str, Any]:
     """Certify every registered plugin of every kind the kit covers, with its default params.
 
     With ``changed`` (paths, from the folder the command runs in) only the plugins those files can affect are
     certified (see :func:`affected`); the rest are listed as ``skipped``.
 
-    Returns ``{"certified", "failed", "unchecked", "uncertifiable", "skipped"}``. ``failed`` is every violated
-    invariant: there is no list of failures to tolerate. ``unchecked`` is an invariant of the plugin's contract that
-    did not run (an invariant about a feature the plugin lacks is not in its contract and is never listed).
+    Returns ``{"certified", "failed", "unchecked", "uncertifiable", "skipped", "vacuous", "notes"}`` (``notes``: which
+    reference plugin ran, where that depends on the machine). With ``vacuity`` (on: the kit's reference plugins
+    declare every optional feature, so each invariant runs on one), ``vacuous`` lists each
+    invariant that no registered plugin of its kind runs, judged only when every plugin of the kind was certified
+    here.
+    ``failed`` is every violated invariant: there is no list of failures to tolerate. ``unchecked`` is an invariant
+    of the plugin's contract that did not run (an invariant about a feature the plugin lacks is not in its contract
+    and is never listed).
     ``uncertifiable`` is a plugin the kit could not build, a kind that has no registered plugin, or a kind whose
     process did not finish. A plugin is compliant when the first three are empty for it. With ``out`` the
     certificates go there. With ``jobs`` above one, the kinds are certified in that many processes at once, each kind
@@ -682,7 +732,7 @@ def issue_all(
     if unknown := [n for n in names if n not in kinds()]:
         raise ValueError(f"no contract for {', '.join(map(repr, unknown))}; the kit has {', '.join(kinds())}")
     if jobs > 1:
-        return _issue_parallel(names, out, changed, jobs, kind_timeout)
+        return _issue_parallel(names, out, changed, jobs, kind_timeout, vacuity)
     previous = os.environ.get("MAS_CERTIFICATES_DIR")
     if out is not None:
         os.environ["MAS_CERTIFICATES_DIR"] = str(out)
@@ -692,6 +742,8 @@ def issue_all(
         "unchecked": [],
         "uncertifiable": [],
         "skipped": [],
+        "vacuous": [],
+        "notes": [],
     }
     changed_paths = None if changed is None else {Path(p).resolve() for p in changed}
     try:
@@ -701,9 +753,14 @@ def issue_all(
                 report["uncertifiable"].append(
                     {"kind": kind_name, "plugin": "*", "why": "the kind has no registered plugin to certify"}
                 )
+            certs: list[dict[str, Any]] = []
+            whole = vacuity and bool(
+                plugins
+            )  # every plugin of the kind was certified here: only then can a vacuity be told
             for name in plugins:
                 if changed_paths is not None and not _is_affected(changed_paths, kind_name, name):
                     report["skipped"].append({"kind": kind_name, "plugin": name})
+                    whole = False
                     continue
                 try:
                     cert = issue(kind_name, name)
@@ -711,13 +768,28 @@ def issue_all(
                     report["uncertifiable"].append(
                         {"kind": kind_name, "plugin": name, "why": str(exc) or type(exc).__name__}
                     )
+                    whole = False
                     continue
+                certs.append(cert)
+                note = reference_note(name)
+                if note:
+                    report["notes"].append({"kind": kind_name, "plugin": name, "note": note})
                 for inv in cert["invariants"]:
                     if inv["verdict"] != "ok":
                         row = {"kind": kind_name, "plugin": name, "invariant": inv["id"], "detail": inv["detail"]}
                         report["unchecked" if inv["verdict"] == "skip" else "failed"].append(row)
                 if cert["holds"]:
                     report["certified"].append({"kind": kind_name, "plugin": name, "id": cert["id"]})
+            if whole:
+                report["vacuous"] += [
+                    {
+                        "kind": kind_name,
+                        "plugin": "*",
+                        "invariant": i,
+                        "detail": "no registered plugin runs it: it is skipped or outside the contract on every one",
+                    }
+                    for i in vacuous(kind_name, certs)
+                ]
     finally:
         if out is not None:
             if previous is None:

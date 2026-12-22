@@ -22,6 +22,7 @@ metadata:
 spec:
   kinds:
     design_pattern:
+      references: [mas.testkit.reference.pattern:TimerPattern, mas.testkit.reference.pattern:BoundedPattern]
       category: design_pattern
       resource: the agent's control loop, which decides what to ask next
       contract: mas.runtime.machines.design_pattern.protocol:DesignPatternPlugin
@@ -133,6 +134,7 @@ spec:
         - {id: fits_budget, class: safety, tier: contract, severity: medium, composes: true, invariants: [CM-08], statement: A manager that counts tokens returns what fits the token budget or says it cannot. A manager that counts turns or messages is not applicable and says why. The summarizing manager keeps its recent turns whatever the budget and fails this when asked to count tokens.}
 
     call_layer:
+      references: [mas.library.standard.plugins.identity.layer:IdentityLayer]
       category: layer
       plugins: [fault_inject, health_probe, llm_cache, llm_scheduler, retry, structured, threshold]
       resource: the next call of the pipeline (model call, tool call), wrapped

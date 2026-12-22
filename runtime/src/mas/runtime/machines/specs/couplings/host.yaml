@@ -18,3 +18,34 @@ no_input:
   wallet.verify: "checks what an inbound caller shows; the wallet is not touched (IS-* kit)"
   wallet.handshake: "answers a handshake; the wallet is not touched (IS-* kit)"
   wallet.issue: "lists the subjects the wallet can present; the wallet is not touched (IS-55, IS-56)"
+# What the outside may do, by input, over the state of every machine (each variable is `<machine>_<variable>`). The
+# machines run together are fed only what the host can actually be asked: a mid-turn steer only in a turn, a human's
+# answer only for a call that is held, a resume only after a pause. A scheduler input with no rule here is limited by
+# its own `where`.
+environment:
+  # A paused session starts no turn: the host queues what arrives (a timer that fires, a queued message) until it
+  # resumes, and a pattern that is paused drops a user message it is given. A turn does not begin while a delegation is
+  # open either: the slot tells the pattern only of the first turn it counts (`begin`), a later one is counted and the
+  # pattern is not told, a limit of these tables that the walk does not go past (a named gap, not walked).
+  timer_inbox.fire_a: "dp_scheduler_ctrl == 'running' and activation_open == 0"
+  timer_inbox.fire_b: "dp_scheduler_ctrl == 'running' and activation_open == 0"
+  host_flow.fire: "dp_scheduler_ctrl == 'running' and activation_open == 0"
+  # The same gap by the queue: a delegation is not opened while a message waits (ending the turn would start it with
+  # the delegation open).
+  activation.delegate: "host_flow_queued == 0"
+  # A pause is not fed while a message waits in the host flow: ending the turn it stops starts the queued one at once
+  # (`batch`), and a paused pattern drops it. The real host holds the queue while paused; the tables do not say so (a
+  # named gap, not walked).
+  dp_scheduler.pause: "host_flow_queued == 0"
+  # A pattern that fails taking the text of a turn says `error` and ends no turn in its table: the host leaves the slot
+  # idle itself (a `finally` in ReceiveHost, tested there), so the machines run together are not fed it (a named gap
+  # of the table, not of the host).
+  dp_scheduler.user_fails: "False"
+  dp_scheduler.steer_mid: "host_flow_slot == 'active'"
+  dp_scheduler.steer_held: "host_flow_slot == 'active'"
+  dp_scheduler.hitl_allow: "dp_scheduler_hold != 'none'"
+  dp_scheduler.hitl_schedule: "dp_scheduler_hold != 'none'"
+  dp_scheduler.hitl_skip: "dp_scheduler_hold != 'none'"
+  dp_scheduler.hitl_block: "dp_scheduler_hold != 'none'"
+  dp_scheduler.hitl_terminate: "dp_scheduler_hold != 'none'"
+  dp_scheduler.resume: "dp_scheduler_ctrl == 'paused'"

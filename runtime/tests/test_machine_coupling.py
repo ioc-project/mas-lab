@@ -404,3 +404,70 @@ def test_a_coupling_file_reads_its_routes() -> None:
 
     data = {"schema": "coupling/v1", "name": "r", "machines": [], "routes": {"a.x": "b.y"}}
     assert from_dict(data).routes == {("a", "x"): ("b", "y")}
+
+
+def test_a_failed_turn_ends_the_turn_of_the_host_then_of_the_slot() -> None:
+    """The scheduler's ``turn_over`` is wired to the end of a turn like its ``answer``: a context the governance blocks
+    ends the turn with an ``error`` and no answer, and leaves the host flow and the slot idle."""
+    net = HOST.network()
+    net.feed("timer_inbox", "arm_a")
+    net.feed("timer_inbox", "fire_a")
+    assert net.states["host_flow"] == net.tables["host_flow"].decode({"timer": "off", "queued": 0, "slot": "active"})
+    trace = net.feed("dp_scheduler", "ctx_blocked")
+    assert [(d.machine, d.input) for d in trace] == [
+        ("dp_scheduler", "ctx_blocked"),
+        ("host_flow", "end"),
+        ("activation", "finish"),
+    ]
+    assert net.encode()["host_flow"]["slot"] == "idle" and net.encode()["activation"]["turns"] == 0
+
+
+def test_the_environment_rules_say_what_the_outside_may_do() -> None:
+    tables = HOST.tables()
+    net = HOST.network()
+    states = net.states
+    assert HOST.allows("dp_scheduler", "steer", states, tables) is True  # an idle steer is a host message: no rule
+    assert HOST.allows("dp_scheduler", "resume", states, tables) is False  # nothing was paused
+    assert HOST.allows("dp_scheduler", "hitl_allow", states, tables) is False  # no call is held
+    assert HOST.allows("dp_scheduler", "pause", states, tables) is True  # no rule: the machine's own where decides
+    paused = {
+        **states,
+        "dp_scheduler": tables["dp_scheduler"].decode({**net.encode()["dp_scheduler"], "ctrl": "paused"}),
+    }
+    assert HOST.allows("dp_scheduler", "resume", paused, tables) is True
+
+
+def test_a_rule_over_a_machine_that_is_not_there_has_nothing_to_say() -> None:
+    tables = {"dp_scheduler": HOST.tables()["dp_scheduler"]}
+    states = {"dp_scheduler": tables["dp_scheduler"].initial()}
+    assert HOST.allows("dp_scheduler", "pause", states, tables) is True  # it names host_flow, which is absent
+
+
+def test_a_bad_environment_rule_is_found() -> None:
+    bad = replace(
+        HOST,
+        environment={
+            "nope.x": "True",
+            "dp_scheduler.nope": "True",
+            "dp_scheduler.steer": "ghost_var == 1",
+            "dp_scheduler.resume": "dp_scheduler_ctrl ==",
+        },
+    )
+    found = bad.problems()
+    assert any("environment nope.x: not an input" in p for p in found)
+    assert any("environment dp_scheduler.nope: not an input" in p for p in found)
+    assert any("ghost_var in 'ghost_var == 1' is not a variable" in p for p in found)
+    assert any("environment dp_scheduler.resume:" in p for p in found)
+    assert HOST.problems() == []
+
+
+def test_a_coupling_file_reads_its_environment() -> None:
+    from mas.runtime.machines.coupling import from_dict
+
+    data = {
+        "schema": "coupling/v1",
+        "name": "x",
+        "machines": [],
+        "environment": {"a.b": "a_v == 1"},
+    }
+    assert from_dict(data).environment == {"a.b": "a_v == 1"}

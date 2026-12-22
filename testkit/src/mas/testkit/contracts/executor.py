@@ -50,7 +50,7 @@ class ExecutorSubject:
 
 def declared(s: ExecutorSubject) -> set[str]:
     """The optional features the executor class declares: a ``timeout_s`` attribute, the bound the host sets."""
-    return {"timeout"} if hasattr(s.make, "timeout_s") else set()
+    return {"timeout"} if hasattr(getattr(s.make, "__wrapped__", s.make), "timeout_s") else set()
 
 
 def _attempt(

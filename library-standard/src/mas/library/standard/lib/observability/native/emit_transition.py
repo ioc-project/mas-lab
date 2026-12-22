@@ -44,5 +44,9 @@ def project_transition(
         rec.setdefault("timestamp", event.timestamp or time.time())
         rec.setdefault("agent_id", event.agent_id or ctx.agent_id)
         rec.setdefault("run_id", event.run_id or ctx.run_id)
+        if event.trace_id:  # where the step came from: what a child agent did is tied to the message that caused it
+            rec.setdefault("trace_id", event.trace_id)
+            if event.parent_span_id:
+                rec.setdefault("parent_span_id", event.parent_span_id)
         out.append(rec)
     return out

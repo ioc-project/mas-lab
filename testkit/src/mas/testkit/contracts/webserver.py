@@ -21,6 +21,7 @@ Run it from the command line, ``mas-ctl verify --plugin webserver uvicorn``, or 
 
 from __future__ import annotations
 
+import random
 import socket
 import threading
 import time
@@ -37,7 +38,7 @@ INVARIANTS = _INVARIANTS
 
 DEADLINE = 45.0
 SIGNAL_WAIT = 12.0  # how long a stopped server may take to end (a loaded machine is slow, a hung server never ends)
-SLOW_CAP = 5.0  # how long a slow request waits for its release
+SLOW_CAP = 40.0  # how long a slow request waits for its release: only a check that never ends needs it
 """Hard limit, in seconds, on one invariant: a webserver that hangs fails its check instead of the run."""
 
 
@@ -122,20 +123,53 @@ class WebserverSubject:
 
 _PORTS_GIVEN: set[int] = set()
 _PORTS_LOCK = threading.Lock()
+_PORT_CLAIMS: list[Any] = []
+"""The claim files this process holds (a lock lives as long as its file stays open, and ends with the process)."""
+
+PORT_RANGE = (20000, 30000)
+"""Below the ports an operating system hands out to outgoing connections (32768 and up on Linux, 49152 on macOS and
+Windows): nothing else on the machine is given one of these by chance between the moment the kit picks it and the
+moment the server binds it."""
+
+
+def _claim(port: int) -> bool:
+    """Take the port for this process on this machine: another kit process (a pytest-xdist worker, a certify run) that
+    looks for a free port at the same time is refused the same one, and the claim ends when this process does."""
+    try:
+        import fcntl
+        import tempfile
+        from pathlib import Path
+    except ImportError:  # no flock on this platform: the claim is only per process
+        return True
+    folder = Path(tempfile.gettempdir()) / "mas-kit-ports"
+    folder.mkdir(exist_ok=True)
+    claim = (folder / str(port)).open("a")
+    try:
+        fcntl.flock(claim, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        claim.close()
+        return False
+    _PORT_CLAIMS.append(claim)
+    return True
 
 
 def free_port() -> int:
-    """A port nothing listens on, never given twice in this process: the checks run side by side, and the operating
-    system hands a port it has just been given back to the next caller, which would start two servers on one port."""
-    for _ in range(500):
-        with socket.socket() as s:
-            s.bind((HOST, 0))
-            port = int(s.getsockname()[1])
+    """A port nothing listens on, that no other kit check on this machine was given: the checks run side by side, in
+    this process and in others, and a port picked and then released is not a port reserved."""
+    for _ in range(2000):
+        port = random.randrange(*PORT_RANGE)  # noqa: S311  (not a secret)
         with _PORTS_LOCK:
-            if port not in _PORTS_GIVEN:
-                _PORTS_GIVEN.add(port)
-                return port
-    raise RuntimeError("no port left that this process has not already used")
+            if port in _PORTS_GIVEN:
+                continue
+            _PORTS_GIVEN.add(port)
+        with socket.socket() as probe:
+            try:
+                probe.bind((HOST, port))
+            except OSError:
+                continue
+        if _claim(port):
+            return port
+    raise RuntimeError("no free port left in the kit's range")
 
 
 def _get(port: int, path: str = "/echo?v=x", timeout: float = 15.0) -> tuple[int, str]:
@@ -146,31 +180,44 @@ def _get(port: int, path: str = "/echo?v=x", timeout: float = 15.0) -> tuple[int
     return r.status_code, r.text
 
 
-def _wait_up(port: int, timeout: float = 10.0) -> None:
+def _listening(port: int, patience: float, host: str = HOST) -> bool | None:
+    """Whether something accepts on the port: True, False when it is refused, None when it neither accepted nor
+    refused within *patience*. One connect that is allowed to finish: a poll that gives up after a fraction of a
+    second and tries again piles abandoned connections up on a loaded machine and starves the server it waits for."""
+    try:
+        with socket.create_connection((host, port), timeout=patience):
+            return True
+    except ConnectionRefusedError:
+        return False
+    except TimeoutError:
+        return None
+    except OSError:
+        return False
+
+
+def _wait_up(port: int, timeout: float = 30.0) -> None:
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        try:
-            with socket.create_connection((HOST, port), timeout=0.2):
-                return
-        except OSError:
-            time.sleep(0.05)
+    pause = 0.02
+    while (left := deadline - time.monotonic()) > 0:
+        if _listening(port, left):
+            return
+        time.sleep(pause)
+        pause = min(pause * 2, 0.25)
     raise AssertionError(f"nothing listens on {HOST}:{port} {timeout:.0f}s after serve_background returned")
 
 
 def _is_down(port: int) -> bool:
-    try:
-        with socket.create_connection((HOST, port), timeout=0.3):
-            return False
-    except OSError:
-        return True
+    return _listening(port, 5.0) is False
 
 
 def _wait_down(port: int, timeout: float = 10.0) -> bool:
     deadline = time.monotonic() + timeout
+    pause = 0.02
     while time.monotonic() < deadline:
         if _is_down(port):
             return True
-        time.sleep(0.05)
+        time.sleep(pause)
+        pause = min(pause * 2, 0.25)
     return False
 
 
@@ -474,11 +521,7 @@ def _second_address() -> str:
 
 
 def _reachable(ip: str, port: int) -> bool:
-    try:
-        with socket.create_connection((ip, port), timeout=3):
-            return True
-    except OSError:
-        return False
+    return _listening(port, 10.0, ip) is True
 
 
 @invariant(

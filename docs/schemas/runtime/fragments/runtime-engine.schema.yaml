@@ -78,6 +78,14 @@ properties:
           reads it, never makes one. `off` says nothing; `warn` logs each table that is not `proven` or `bounded`;
           `refuse` does not start. The state of each table (`proven`, `bounded`, `unproven`, `changed`, `invalid`)
           is in the `machines_loaded` event whenever `machine_events` is on.
+      require_core_machines:
+        type: boolean
+        default: false
+        description: >
+          Make `mas-ctl verify` fail an agent that does not bring every core machine (the activation slot, the host flow,
+          the timer inbox and the scheduler of a pattern), the machines the runtime cannot run without, or whose
+          machine is not certified. Off: a missing core machine is listed and does not fail. Verification only: the
+          kernel does not read it.
       tool_worker:
         type: string
         enum: [inline, thread]

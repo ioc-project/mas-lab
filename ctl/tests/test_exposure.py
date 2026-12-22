@@ -585,3 +585,16 @@ def test_delegations_keep_the_hosted_conversation_apart_from_other_callers() -> 
         assert seen == ["alice", "bob", "alice"]
     finally:
         handler.close_conversations()
+
+
+def test_a_server_that_says_it_did_not_start_is_reported_not_probed() -> None:
+    """The server's own answer decides: a failed bind is an error naming the port, and a server that started returns."""
+    from mas.ctl.session.exposure import _wait_listening
+
+    started = SimpleNamespace(wait_started=MagicMock(return_value=None))
+    _wait_listening("127.0.0.1", 9, server=started)
+    started.wait_started.assert_called_once()
+
+    failed = SimpleNamespace(wait_started=MagicMock(side_effect=OSError("the server stopped before it started")))
+    with pytest.raises(RuntimeError, match="did not start on 127.0.0.1:9"):
+        _wait_listening("127.0.0.1", 9, server=failed)

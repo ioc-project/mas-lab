@@ -122,3 +122,26 @@ def test_serve_background_runs_the_server_in_a_thread_with_an_empty_context(monk
     assert handle.thread.daemon is True
     handle.close()
     assert handle.server.should_exit is True
+
+
+def test_a_server_that_could_not_bind_says_so_instead_of_looking_started() -> None:
+    import pytest
+
+    async def app(scope, receive, send):  # pragma: no cover - never reached
+        raise AssertionError
+
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = int(taken.getsockname()[1])
+        handle = UvicornWebServer().serve_background(app, host="127.0.0.1", port=port)
+        with pytest.raises(OSError, match="stopped before it started"):
+            handle.wait_started(timeout=30)
+        assert not handle.thread.is_alive()
+    free = _hold_ports(1)[0]
+    handle = UvicornWebServer().serve_background(FastAPI(), host="127.0.0.1", port=free)
+    try:
+        handle.wait_started(timeout=30)
+        assert httpx.get(f"http://127.0.0.1:{free}/nothing", timeout=10).status_code == 404
+    finally:
+        handle.close()

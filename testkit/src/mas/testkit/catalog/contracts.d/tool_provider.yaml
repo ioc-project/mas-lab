@@ -3,6 +3,7 @@
 spec:
   kinds:
     tool_provider:
+      references: [mas.testkit.reference.tool_provider:ClaimedMcp]
       category: tool_provider
       resource: the tools an agent may call, advertised to the model and run by name
       contract: mas.runtime.registry.provider_protocol:ToolProvider

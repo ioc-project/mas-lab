@@ -18,8 +18,8 @@ KINDS = ["comm_pattern", "turn_end"]
 
 
 def _real(args: tuple) -> dict[str, Any]:
-    kind_name, out, changed = args
-    return certify.issue_all([kind_name], out=out, changed=changed, jobs=1)
+    kind_name, out, changed, vacuity = args
+    return certify.issue_all([kind_name], out=out, changed=changed, jobs=1, vacuity=vacuity)
 
 
 def raises_for_turn_end(args: tuple) -> dict[str, Any]:

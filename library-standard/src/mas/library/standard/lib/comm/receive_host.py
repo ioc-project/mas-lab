@@ -64,10 +64,12 @@ from mas.runtime.boundary.agentcomm.protocol import (
     bound_context,
     bound_depth,
     bound_inbound,
+    bound_span,
     bound_trace,
     current_context,
     current_depth,
     inbound_send,
+    span_of,
 )
 from mas.runtime.boundary.apis import Api, ApiNotDeclared, build_api, declared_uses
 from mas.runtime.boundary.receive_api import (
@@ -1537,7 +1539,8 @@ class ReceiveHost(Stateful):
             headers = merge_headers({"traceparent": traceparent})
             # an agent with a turn_end runs one turn at a time with its inbox turns (I1), as before
             lock = self.mailbox.lock(key[1], key[0]) if key[0] in self._turn_ends else nullcontext()
-            with lock, _bound_validated(headers), bound_trace(trace_of(traceparent)):
+            with lock, _bound_validated(headers), bound_trace(trace_of(traceparent)), bound_span(span_of(traceparent)):
+                _emit_ingress(traceparent, agent_id, session)
                 return self._run_turn(key, run, text, delegated=False, headers=headers)
         finally:
             self._leave(key)
@@ -1657,6 +1660,7 @@ class ReceiveHost(Stateful):
                 bound_context(context),
                 bound_depth(depth),
                 bound_trace(trace_of(env.headers.get("traceparent"))),
+                bound_span(span_of(env.headers.get("traceparent"))),
             ):
                 return self._run_turn(key, run, text, delegated=env.intent in _CALLER_INTENTS, headers=env.headers)
 
@@ -1730,11 +1734,41 @@ def _emit_transport(kind: str, env: Envelope, *, depth: int, plugin: str) -> Non
                     "event": kind,
                     "depth": depth,
                     "plugin": plugin,
+                    # the span the message carries: the ids that tie this event to the one that caused it
+                    **({"traceparent": env.headers["traceparent"]} if env.headers.get("traceparent") else {}),
                 },
             )
         )
     except Exception:  # observing never fails a message
         logger.debug("local transport emit failed", exc_info=True)
+
+
+def _emit_ingress(traceparent: str, agent_id: str, session: str) -> None:
+    """The root of a request: the span a user turn starts with, so every event of the request names a cause that
+    is itself an event. Off (transport observability) is a no-op."""
+    if not is_enabled():
+        return
+    try:
+        emit_transport(
+            TransportEvent(
+                kind=INTERNAL,
+                protocol="local",
+                side="server",
+                correlation_key=f"ingress:{span_of(traceparent)}",
+                source=SOURCE_HOOK,
+                timestamp=time.time(),
+                session_id=session,
+                agent_id=agent_id,
+                attributes={
+                    "target": agent_id,
+                    "event": "ingress",
+                    "trace_id": trace_of(traceparent),
+                    "span_id": span_of(traceparent),
+                },
+            )
+        )
+    except Exception:  # observing never fails a message
+        logger.debug("ingress emit failed", exc_info=True)
 
 
 async def _as_coroutine(awaitable: Any) -> Any:

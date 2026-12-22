@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from mas.runtime.boundary.agentcomm.protocol import current_trace
+from mas.runtime.boundary.agentcomm.protocol import current_span, current_trace
 from mas.runtime.schema.observability import ObservabilityEvent, ObsEventKind
 
 _CONTRACT_BY_MACHINE: dict[str, str] = {
@@ -50,6 +50,9 @@ class TransitionEvent:
     boundary_kind: str = ""
     # the trace id of the request this step belongs to (the comm traceparent): joins the records of every agent in it
     trace_id: str = field(default_factory=current_trace)
+    # the span of the message that caused this step: the cause it names, so a step of a child agent is tied to the
+    # parent event that made it (the span a transport event of the hop carries as its own ``span_id``)
+    parent_span_id: str = field(default_factory=current_span)
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -67,6 +70,8 @@ class TransitionEvent:
         }
         if self.trace_id:
             out["trace_id"] = self.trace_id
+        if self.trace_id and self.parent_span_id:
+            out["parent_span_id"] = self.parent_span_id
         if self.upstream_correlation_id is not None:
             out["upstream_correlation_id"] = self.upstream_correlation_id
         if self.call_id is not None:

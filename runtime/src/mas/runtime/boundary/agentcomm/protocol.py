@@ -146,6 +146,49 @@ _current_context: ContextVar[str] = ContextVar("mas_envelope_context", default="
 _current_hop: ContextVar[str] = ContextVar("mas_envelope_hop", default="")
 _current_trace: ContextVar[str] = ContextVar("mas_request_trace", default="")
 _current_depth: ContextVar[int] = ContextVar("mas_delegation_depth", default=0)
+_current_span: ContextVar[str] = ContextVar("mas_request_span", default="")
+_send_traceparent: ContextVar[str] = ContextVar("mas_send_traceparent", default="")
+# where the ambient ``traceparent`` of a turn is read from: the comm headers of the library register themselves here
+_ambient_traceparent: list[Any] = []
+
+
+def register_ambient_traceparent(reader: Any) -> None:
+    """The comm headers tell the runtime where the ``traceparent`` of the running turn is (one reader, kept once)."""
+    if reader not in _ambient_traceparent:
+        _ambient_traceparent.append(reader)
+
+
+def trace_of(traceparent: str | None) -> str:
+    """The trace id of a W3C ``traceparent``, or ``""``."""
+    parts = str(traceparent or "").split("-")
+    return parts[1] if len(parts) == 4 and len(parts[1]) == 32 else ""
+
+
+def span_of(traceparent: str | None) -> str:
+    """The span id of a W3C ``traceparent``, or ``""``."""
+    parts = str(traceparent or "").split("-")
+    return parts[2] if len(parts) == 4 and len(parts[2]) == 16 else ""
+
+
+def ambient_traceparent() -> str:
+    """The ``traceparent`` the running turn arrived with (empty outside a turn or when it arrived with none)."""
+    for reader in _ambient_traceparent:
+        found = str(reader() or "")
+        if found:
+            return found
+    return ""
+
+
+def current_span() -> str:
+    """The span of the message that caused the turn running now: the cause every event of the turn names.
+
+    The span the host bound for the turn, else that of the ambient ``traceparent``; empty when there is none."""
+    return _current_span.get() or span_of(ambient_traceparent())
+
+
+def current_send_traceparent() -> str:
+    """The ``traceparent`` the send in progress leaves with (the one its stack stamped); empty outside a send."""
+    return _send_traceparent.get()
 
 
 def inbound_send() -> InboundSend | None:
@@ -170,7 +213,7 @@ def current_hop() -> str:
 
 def current_trace() -> str:
     """The trace id of the request the turn running now belongs to; empty when it came with none."""
-    return _current_trace.get()
+    return _current_trace.get() or trace_of(ambient_traceparent())
 
 
 def current_depth() -> int:
@@ -196,6 +239,27 @@ def bound_trace(trace: str) -> Iterator[str]:
         yield value
     finally:
         _current_trace.reset(token)
+
+
+@contextmanager
+def bound_span(span: str) -> Iterator[str]:
+    value = str(span or "")
+    token: Token[str] = _current_span.set(value)
+    try:
+        yield value
+    finally:
+        _current_span.reset(token)
+
+
+@contextmanager
+def bound_send_traceparent(traceparent: str) -> Iterator[str]:
+    """Mark the send in progress with the ``traceparent`` it leaves with, so what the link records of it names it."""
+    value = str(traceparent or "")
+    token: Token[str] = _send_traceparent.set(value)
+    try:
+        yield value
+    finally:
+        _send_traceparent.reset(token)
 
 
 @contextmanager

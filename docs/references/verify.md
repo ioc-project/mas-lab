@@ -49,6 +49,114 @@ listed the same way. Plugin categories the kit has no kit for are in an `uncover
 distance to full coverage is a list, and a test fails if an invariant is in no property or a category is in neither
 place.
 
+### Properties of a whole machine or MAS
+
+`mas.testkit/catalog/mas_properties.yaml` ties the invariants to what they are for. A property of a whole machine
+("a turn can always end", "a paused machine sends nothing") or of a whole MAS ("every call is judged", "a restored
+session continues as the uninterrupted one") lists, for each kind of plugin on its path, the invariants it needs and the
+assumption each makes of the kernel. Each assumption is declared once with how it is known: `tested` (a test drives the
+real code), `reviewed` (a person read it) or `assumed`. `verify` reports the property as `guaranteed` only when at least
+one plugin of the spec is on its path and every plugin on it has a valid certificate in which each needed invariant holds
+(the machines of the agent count for `machine_conformance`); it is `violated` when one fails, `not_checked` when a plugin
+on the path has no valid certificate or an invariant was skipped, and `off_path` when no plugin of the spec is on it
+(nothing is claimed: only the kernel's defaults are). A property no invariant covers is a `gap` with its reason and is
+printed by name in every report, never left out. `-v` shows what each guarantee rests on, and `--require mas.NAME` asks
+for one.
+
+```
+$ mas-ctl verify agent.yaml -v
+  mas guaranteed  every_call_judged: Every call an agent makes is judged by governance, and a blocked tool is never run.
+      rests on: kernel_judges_every_call (tested)
+  mas gap/open    delegated_budget_conserved: Each table states its own conservation ...
+```
+
+Every invariant of every kit either names a property in that file (56 today) or is marked `local` (694): it checks the
+contract of its own kind, which the kernel and the other plugins rely on, and no property of a machine or of the MAS rests
+on it yet. The mark is a `local:` section of the file: one default per kind, with the number of invariants it covers, and
+an explicit list for single invariants with their own reason. `catalog.problems()` fails an invariant that is neither,
+and a kind whose count no longer matches, so an invariant added to a kit is placed on purpose; `catalog.supports(kind, id)`
+lists the properties an invariant supports and `catalog.local_reason(kind, id)` why it is local.
+
+**Provenance across delegation.** The property `provenance_across_delegation` says that every event a child agent
+emits (a sub-agent, an agent over A2A, SLIM or MCP) can be traced to the parent event that caused it. It is `tested` at
+the level of the plugins and of one composed run, and rests on two stated assumptions, not proved.
+
+| what | where it holds | the invariant or test |
+| --- | --- | --- |
+| A send in a trace arrives in that trace (two traces at once do not mix) | every link, bare or in a stack | AC-22 |
+| The stack stamps a child `traceparent` on each send and says it to the link (`bound_send_traceparent`) | `Stack.asend` | AC-07, AC-22 |
+| The send, the receipt and the completion of a message each carry `trace_id`, `span_id` and `parent_span_id` | transport events of the local, A2A and SLIM protocols and of MCP (`mas.runtime.transport.emit.with_provenance`) | `library-ioa/tests/test_provenance_across_delegation.py` |
+| A call to an MCP tool carries a child `traceparent` in the request's `_meta`; the tool runs in it | the MCP client and server | the same test file |
+| A step of the kernel names the span of the message that caused its turn (`parent_span_id`) | `TransitionEvent`, the native records and the span attribute `mas.parent_span_id` | OB-17 |
+| A hop that cannot carry headers is refused (`provenance.not_carried`) or, with `untraced: report`, sent without the trace and recorded as a `provenance_not_carried` event | the stack | AC-23 |
+
+A judge rebuilds the causal tree from the written events alone: one root per trace (the `ingress` event of the request),
+every cause named is the span of an event in the file, every event reaches the root. The composed test runs three agents
+(the request, then the local protocol, then A2A on a loopback port) and the judge passes; dropping the header in the A2A
+codec, not writing the root, or not tying events to their cause each turn the judge red.
+
+What stays assumed: a transport that rewrites or invents a `traceparent` (`transport_carries_the_trace`, outside the
+kit: the chain is wrong at that hop and nothing can tell), and the kernel recording the events of a turn from the context
+the host bound for it (`kernel_runs_a_turn_in_the_hosts_context`, reviewed). The ids are unauthenticated claims of the
+caller, as the headers are: they join events, they do not prove who sent them (use the identity layer for that). An agent
+card fetch is not caused by a message and carries no trace. Where carried state is used, its packets record the digest of
+the signature next to the trace and cause of the message that carried them (`Sender.provenance`, `Receiver.provenance`),
+so the signing chain can be followed from the same file; the signature does not cover the trace.
+
+**Machine properties hold on the composition.** A `machine` property lists the properties of the machine specs that carry
+it (`machine_properties`, such as `host_flow.no_message_is_dropped`). The invariants say each machine keeps them alone;
+`verify` also walks the machines the agent brings run together, wired by the host coupling, feeding every input the outside
+may give and delivering what a machine says along the links, and holds each property to every state and step of the whole
+(`testkit/machines/compose.py`). The property is guaranteed only if it holds there too; a failure names the machine and a
+state, and a walk that does not end within 30,000 states claims nothing (`not_checked`). Machines with no link between
+them are walked on their own. What the host can do is written in the coupling as `environment` rules, one expression per input over the
+variables of the machines (`host.yaml`: a steer only while the slot is active, a human's answer only while a call is held,
+a resume only after a pause); an input a rule forbids is not fed, so a missing link is no longer hidden by an input the
+host would never give. A rule is an approximation of the host, and a steer that starts an idle run is never fed. Three
+more rules are named gaps of the tables, not walked: a pattern that fails taking the text of a turn is not fed (its table
+says `error` and ends no turn; the host leaves the slot in a `finally`), no turn begins while a delegation is open or
+the run is paused (the slot tells the pattern only of the first turn it counts, and a paused pattern drops a user
+message), and neither a pause nor a delegation is fed while a message waits (ending the turn would start the queued one
+at once).
+
+The three inputs that stop the run (an abort, a human's terminate, a session ended by governance) are not fed to the main
+walk, or "a turn can end" would hold by stopping the run. A property marked `with_stops` in the map is held on a second
+walk that feeds them: `stop_is_reached` (the run can be stopped) and `stop_is_final` (a stopped run stays stopped and
+nothing is sent after it). The scheduler's `answer` and its `turn_over` signal (a turn that ends without an answer) both end the turn in the coupling.
+
+**The mutants.** A `machine` property also names a mutant of the kernel (`tests/test_property_mutants.py`) that its
+invariants must turn red, so an invariant that cannot fail is found. A mutant changes the kernel only through the seam
+`mas.testkit.machines.seam`: `slot_step` (how the activation slot answers an event) and `lifecycle_step` (how the kernel
+answers a lifecycle event: it asks the row of the kernel's own table, `kernel.yaml`), each a context manager that puts a
+replacement in place and takes it out. The kernel runs all its tables, the lifecycle included; a change of how it does
+so changes the seam and nothing else.
+
+**What the kernel is known to do.** The assumptions the properties rest on are declared once in the catalogue. Tested
+(a test drives the real code): `kernel_runs_its_tables`, `kernel_applies_pause`, `kernel_serves_arrivals` (every symbol,
+in every state, fires a row or asks the pattern), `kernel_judges_every_call` (kernel-invariants 39), `kernel_keeps_secrets_out`
+(41, for what a tool call carries through the kernel) and `kernel_observes_every_row` (38: each row that fires is one
+`machine_step`, which the property `every_step_observed` rests on). Reviewed: `kernel_runs_a_turn_in_the_hosts_context`
+(a task the kernel starts for a turn runs outside the host's context: a named gap). Assumed, outside the kit: what a
+transport does.
+
+**Core machines.** In the catalogue, `machines:` of `machine_conformance` flags each machine `core: true` or `core: false`
+with its reason. The core machines are the ones the runtime cannot run without: `activation` (the slot that holds a turn),
+`host_flow` (the inbox, the timer and the slot), `timer_inbox` (every arriving message) and `dp_scheduler` (the phases of
+every turn). `children`, `dp_batch`, `dp_batch_retry` and `wallet` come with an optional feature. A core machine is
+brought by a plugin kind (a receive API for the first three, a design pattern for the scheduler). With
+`engine.require_core_machines: true` in the RuntimeEngine spec (off by default), `mas-ctl verify` fails an agent that does
+not bring one and prints `core machine missing: NAME`; off, the missing ones are only in the JSON (`core_missing`).
+
+**Proofs.** A table may have a proof file beside it, `<machine>.proof.json`: the result of a check made offline, signed by
+a key of `config/trusted-keys.yaml` and bound to the digest of the table. It is optional. `mas-ctl verify` reads one per
+table of the agent and gives each a state in the JSON (`machines.proofs`): `proven` or `bounded` (the file is for this
+table and its signature holds; `bounded` states the bounds, printed with `-v`), `unproven` (no file: the default, nothing
+is said and nothing fails), `changed` (the file is for another digest: the table was edited after it was checked) or
+`invalid` (unreadable, unsigned, untrusted key, or a refuted result). `changed` and `invalid` always fail and print
+`proof NAME: changed PROBLEM`. `--require-proofs warn|refuse` (or `engine.require_proofs` of the RuntimeEngine spec; off by
+default) also lists the tables with no file (`warn`) or fails on them (`refuse`). A table a plugin ships is read as
+`unproven`: its proof file has no place yet.
+
 ### Class, tier and severity
 
 Every property, a gap too, has three labels. `catalog.problems()` fails a property without a `tier` or a `severity`.
@@ -243,7 +351,7 @@ python -m mas.testkit.machines.bench                                         # t
 
 A plugin ships its machine as `<module>.machine.yaml` next to its module (or `machine.yaml` in a package). `mas-ctl verify` and `check-machine` refuse a machine that has no rule, or two, for an input in a state it is fed in, that leaves its variables' domains, or that breaks a property it declares. A flavour or a MAS composes machines by name in a coupling file; an entry ending in `.yaml` is read from beside the coupling.
 
-A machine file also says how the machine plugs in, so adding a machine edits no runtime file: `external` (who feeds each input no link drives: a plugin API, or a host-only source such as the clock; an input has one source), `links` (the syncs it takes part in, written in its own file) and `brought_by` (the plugin kinds whose wiring brings it). A link is a sync: the output side owns the transition and the input side joins it, so what a machine needs is derived from its links (nothing is written), and a link that closes a loop is marked `feedback: true`. `mas-ctl verify` assembles the coupling of the agent from the machines of its wired plugins and checks it as it checks the library's own: ports exist, no input is left undriven or driven twice, every machine a link names is in the coupling, a loop has its feedback marked and a feedback closes a loop. Example: a journal plugin ships `journal.machine.yaml` with a link `dp_scheduler.answer -> journal.result` and `brought_by: [journal_writer]`; nothing under `mas/runtime` names it. A policy or a workflow is a machine too. It joins a transition the scheduler offers as a veto: `links: [{from: dp_scheduler.call, to: refund.refund_big, role: veto, answers: [allow, hold, block]}]`. The scheduler offers `call` before a call leaves, `result` before a result reaches the model and `resolved` when a human answered a hold (`offers` in `dp_scheduler.yaml`); the strictest answer wins (`allow` < `hold` < `block` < `end`), so a table can only make the agent stricter. An input says which events it is with `when` (`tool == 'refund' and args.amount > 100`), the one place a value is read: the table sees only the symbol, so what the model says about approval changes nothing. The kernel runs them through its governance chain: `RuntimeKernel.add_policy(table)` adds a plugin that offers each call to the tables (`allow` is ALLOW, `hold` is a human hold, `block` is BLOCK, `end` is TERMINATE), a human's allow of a held call is offered on `dp_scheduler.resolved`, and the name and success of each tool result on `dp_scheduler.result` (so a workflow table advances; its answer there is not used yet); the profile and plugins the config already has still run, and the strictest verdict wins. Two runnable examples, with the properties the kit proves on them, are in `docs/examples/policies/` (a refund above 100 needs a manager's yes; tool B only after tool A). State can travel between agents (opt-in: a spec whose tables declare no `carries` is verified, run and checkpointed exactly as before): a table says what it `carries` (a number up to a `max`, or one of some `values`), the input that sends it and the input that takes it, and the message holds it in a `carried` bag that only the sending host sets. `mas-ctl verify` refuses an edge of the team whose link does not claim `carries`, whose peer has no table that takes a field, or whose type cannot hold it; a send with carried state on a link that does not claim it is refused at send time, never sent without it. Carried state is negotiated and signed before it is delivered: the link offers the names, the receiver accepts the ones its tables take, and a packet that is unsigned (off a trusted channel), replayed, expired, for another recipient, from an identity other than the signer, or holding a name no table owns is refused with a typed code. The kit (`mas.testkit.contracts.carried_state`, CS-1 to CS-8) checks this on any pair of halves, protocol-free. Naming: `mas-ctl validate` checks the schema of a spec, `mas-ctl verify` is the one contract and proof command, `mas-testkit validate <kind> <plugin>` runs the kit of one plugin. At team level the edge is declared in the sending agent's `communication.peers` (`link`, `signing`) and `mas-ctl verify` shows, per edge, CS-2 (the link claims `carries` and `negotiate`), CS-4 (a hop that leaves the process is signed with a named key, or carries only what the receiving table treats as `unverified`), CS-6 (every carried name has an owner on the far side) and CS-7 (every table on the edge has a conservation property the kit proves, so the team's total is conserved with what is in flight); the contract's own CS-1 to CS-8 are proved with `--run`, and the limits are listed with `--verbose`. `docs/examples/budget/` is a planner that hands a slice of a budget to a researcher; the conservation property says no token is created or lost. A counter is a table too: a `conservation` property (`parts: [live, stopped]`, `total: spawned`) says that what is held and what is spent always add up to what was granted, and the kit checks it on every reachable state. The `lock` table (free or held, never two holders) ships with the library; a link with `role: pool` draws on a counter whose owner states such a property. An offered transition lists the answers it takes (`offers: {call: {answers: [allow, block]}}`) and a table that answers more is refused. A rule can also name shared code by name (`do: [write]`, an *effect*, registered with a contract and a closed set of answers); each answer is fed back to the table as an input (`from: write, answer: acked`) in the same step.
+A machine file also says how the machine plugs in, so adding a machine edits no runtime file: `external` (who feeds each input no link drives: a plugin API, or a host-only source such as the clock; an input has one source), `links` (the syncs it takes part in, written in its own file) and `brought_by` (the plugin kinds whose wiring brings it). A link is a sync: the output side owns the transition and the input side joins it, so what a machine needs is derived from its links (nothing is written), and a link that closes a loop is marked `feedback: true`. `mas-ctl verify` assembles the coupling of the agent from the machines of its wired plugins and checks it as it checks the library's own: ports exist, no input is left undriven or driven twice, every machine a link names is in the coupling, a loop has its feedback marked and a feedback closes a loop. Example: a journal plugin ships `journal.machine.yaml` with a link `dp_scheduler.answer -> journal.result` and `brought_by: [journal_writer]`; nothing under `mas/runtime` names it. A policy or a workflow is a machine too. It joins a transition the scheduler offers as a veto: `links: [{from: dp_scheduler.call, to: refund.refund_big, role: veto, answers: [allow, hold, block]}]`. The scheduler offers `call` before a call leaves, `result` before a result reaches the model and `resolved` when a human answered a hold (`offers` in `dp_scheduler.yaml`); the strictest answer wins (`allow` < `hold` < `block` < `end`), so a table can only make the agent stricter. An input says which events it is with `when` (`tool == 'refund' and args.amount > 100`), the one place a value is read: the table sees only the symbol, so what the model says about approval changes nothing. The kernel runs them through its governance chain: `RuntimeKernel.add_policy(table)` adds a plugin that offers each call to the tables (`allow` is ALLOW, `hold` is a human hold, `block` is BLOCK, `end` is TERMINATE), a human's allow of a held call is offered on `dp_scheduler.resolved`, and the name and success of each tool result on `dp_scheduler.result` (so a workflow table advances; its answer there is not used yet); the profile and plugins the config already has still run, and the strictest verdict wins. Two runnable examples, with the properties the kit proves on them, are in `docs/examples/policies/` (a refund above 100 needs a manager's yes; tool B only after tool A). State can travel between agents (opt-in: a spec whose tables declare no `carries` is verified, run and checkpointed exactly as before): a table says what it `carries` (a number up to a `max`, or one of some `values`), the input that sends it and the input that takes it, and the message holds it in a `carried` bag that only the sending host sets. `mas-ctl verify` refuses an edge of the team whose link does not claim `carries`, whose peer has no table that takes a field, or whose type cannot hold it; a send with carried state on a link that does not claim it is refused at send time, never sent without it. Carried state is negotiated and signed before it is delivered: the link offers the names, the receiver accepts the ones its tables take, and a packet that is unsigned (off a trusted channel), replayed, expired, for another recipient, from an identity other than the signer, or holding a name no table owns is refused with a typed code. The kit (`mas.testkit.contracts.carried_state`, CS-1 to CS-9) checks this on any pair of halves, protocol-free. Naming: `mas-ctl validate` checks the schema of a spec, `mas-ctl verify` is the one contract and proof command, `mas-testkit validate <kind> <plugin>` runs the kit of one plugin. At team level the edge is declared in the sending agent's `communication.peers` (`link`, `signing`) and `mas-ctl verify` shows, per edge, CS-2 (the link claims `carries` and `negotiate`), CS-4 (a hop that leaves the process is signed with a named key, or carries only what the receiving table treats as `unverified`), CS-6 (every carried name has an owner on the far side) and CS-7 (every table on the edge has a conservation property the kit proves, so the team's total is conserved with what is in flight); the contract's own CS-1 to CS-9 are proved with `--run`, and the limits are listed with `--verbose`. The key an edge names is a reference: at run time an optional `KeyStore` resolves it to the signer (`Sender.for_edge(agent, signing, store)`; a key that does not resolve refuses the send with `carried.key_missing` before anything leaves, and names the reference, never key material). It is off by default: with no store `verify` checks the key is named and lists that limit, and given one (`verify(keys=store)`) it also fails an edge whose key the store does not hold. The deployment brings the store; the kit has an in-process one for tests. `docs/examples/budget/` is a planner that hands a slice of a budget to a researcher; the conservation property says no token is created or lost. A counter is a table too: a `conservation` property (`parts: [live, stopped]`, `total: spawned`) says that what is held and what is spent always add up to what was granted, and the kit checks it on every reachable state. The `lock` table (free or held, never two holders) ships with the library; a link with `role: pool` draws on a counter whose owner states such a property. An offered transition lists the answers it takes (`offers: {call: {answers: [allow, block]}}`) and a table that answers more is refused. A rule can also name shared code by name (`do: [write]`, an *effect*, registered with a contract and a closed set of answers); each answer is fed back to the table as an input (`from: write, answer: acked`) in the same step.
 
 A customer's policy or workflow document can be the source of such tables. A `policy_importer` plugin (`odrl` reads a subset of ODRL, `bpmn` a subset of BPMN's element names, as a mapping or as BPMN XML) compiles the document to `machine/v1` tables; it is an untrusted generator, so what it writes is read by the same loader and held to the same checks as a hand-written file, and `mas-ctl verify --plugin policy_importer odrl` certifies it (PI-01 to PI-10: well formed and total tables, properties that restate every input in words and hold on every reachable state, only vetoes, the answers of the importer's own cases, a construct it does not understand refused by name). What the importers read, what they refuse and their limits are in [Policy and workflow import](policy-import.md); the worked example is `docs/examples/refund_documents/`.
 
@@ -274,6 +382,19 @@ arms no timer has no timer invariant). `certify-all` fails on a violated invaria
 that did not run (the kit could not build what it needs), and on a plugin the kit cannot build. The run writes a job
 summary (`task certify-all REPORT=file` keeps the JSON it is made from) that lists them; `JOBS=n` certifies n kinds at
 once. Grades are for a spec: `mas-ctl verify` on an agent or MAS.
+
+`certify-all` also fails on an invariant that no registered plugin of its kind runs (it is skipped, or outside the
+contract, on every one): such a check could never turn a broken plugin red. It is judged only for a kind whose plugins
+were all certified in that run, and `--no-vacuity` switches it off for a partial local run (CI never does). The shipped
+plugins do not declare every optional feature, so the kit brings reference plugins (`mas.testkit.reference`, listed as
+`references:` in the catalogue, certified after the registered ones): a retrier with `max_attempts` and `backoff_s`, an
+executor with a `timeout_s`, a tool provider that claims its tools, two design patterns (one arms timers, one bounds its
+rounds), a sandbox that confines the network, processes, limits and paths (the OS-backed `confined` one where the machine has a
+backend for every option, the portable jail otherwise; `certify-all` prints a `NOTE` line saying which ran), and four identity schemes (a wallet that
+delegates, handshakes, verifies, describes and revokes; one that derives from a parent's evidence; one that signs; a
+verifier with an advisory challenge). They are small, hold every invariant of their contract, and are not shipped to users. A reference only shows an
+invariant can run, so `mas.testkit.declared` also fails a shipped identity scheme, retrier or executor whose class does
+not declare a feature its code keeps, or declares one it does not support (none today).
 
 ### The testkit's own tests
 

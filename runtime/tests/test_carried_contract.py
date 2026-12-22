@@ -16,6 +16,7 @@ from mas.runtime.boundary.agentcomm.carried import (
     CarriedRefusal,
     Declaration,
     Field,
+    KeyStore,
     Offer,
     Packet,
     Profile,
@@ -24,10 +25,11 @@ from mas.runtime.boundary.agentcomm.carried import (
     Sender,
     canonical,
     check_value,
+    edge_signer,
     signing_input,
 )
 from mas.testkit.contracts.carried_state import run_invariants
-from mas.testkit.mocks.carried_signing import HmacSigner, HmacVerifier
+from mas.testkit.mocks.carried_signing import HmacKeyStore, HmacSigner, HmacVerifier
 
 SLICE = "budget.slice"
 KEY = b"k"
@@ -64,7 +66,7 @@ def code_of(fn, *args, **kw) -> str:
 
 
 def test_the_reference_halves_pass_the_kit() -> None:
-    assert [row[2] for row in run_invariants()] == ["ok"] * 8
+    assert [row[2] for row in run_invariants()] == ["ok"] * 9
 
 
 def test_a_refusal_has_a_typed_code_and_says_which_check() -> None:
@@ -206,3 +208,43 @@ def test_a_value_canonical_json_does_not_take_is_refused_typed_not_crashed() -> 
     packet = sender.prepare("researcher", {SLICE: 7}, settle(sender, receiver), message_id="f1")
     floaty = replace(packet, fields={SLICE: 7.5})
     assert code_of(receiver.admit, "planner", floaty) == "carried.untrusted"
+
+
+# ---- the key store: a key reference is resolved at run time, and only when one is given ------------------------------
+
+
+def test_an_edge_that_does_not_require_signing_needs_no_key_and_no_store() -> None:
+    assert edge_signer(None, None) is None
+    assert edge_signer(None, {"required": False, "key": "planner-signing"}) is None
+
+
+def test_a_required_key_is_resolved_from_the_store_and_signs_for_the_edge() -> None:
+    store = HmacKeyStore({"planner-signing": ("k1", KEY)})
+    assert isinstance(store, KeyStore)
+    sender = Sender.for_edge("planner", {"required": True, "key": "planner-signing"}, store, ttl_s=10)
+    receiver = Receiver("researcher", DECL, HmacVerifier({"k1": ("planner", KEY)}), False, Clock())
+    offer = sender.offer([SLICE])
+    profile = sender.settle(offer, receiver.accept_offer("planner", offer))
+    packet = sender.prepare("researcher", {SLICE: 7}, profile, message_id="m1")
+    assert packet.kid == "k1" and receiver.admit("planner", packet).fields == {SLICE: 7}
+
+
+@pytest.mark.parametrize(
+    ("signing", "store", "why"),
+    [
+        ({"required": True}, HmacKeyStore({}), "names no key"),
+        ({"required": True, "key": "planner-signing"}, None, "no key store was given"),
+        ({"required": True, "key": "planner-signing"}, HmacKeyStore({"other": ("k", KEY)}), "does not hold it"),
+    ],
+)
+def test_a_key_that_cannot_be_resolved_refuses_before_anything_leaves(signing, store, why) -> None:
+    with pytest.raises(CarriedRefusal) as raised:
+        Sender.for_edge("planner", signing, store)
+    assert raised.value.code == "carried.key_missing" and why in raised.value.why
+
+
+def test_a_refusal_names_the_key_reference_and_never_key_material() -> None:
+    store = HmacKeyStore({"held": ("k9", b"s3cret-key-material")})
+    with pytest.raises(CarriedRefusal) as raised:
+        edge_signer(store, {"required": True, "key": "absent"})
+    assert "`absent`" in str(raised.value) and "s3cret" not in str(raised.value)

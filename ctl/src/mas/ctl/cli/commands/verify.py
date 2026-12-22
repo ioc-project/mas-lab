@@ -54,6 +54,13 @@ _EPILOG = (
     metavar="GUARANTEE",
     help="Exit 1 unless this guarantee holds everywhere it applies: a property id, kind.id or a class. Repeatable.",
 )
+@click.option(
+    "--require-proofs",
+    type=click.Choice(["off", "warn", "refuse"]),
+    default=None,
+    help="What a table with no proof file means: nothing (off), a line (warn) or a failure (refuse). Default: the "
+    "spec's engine.require_proofs, else off. A proof file that is changed or invalid always fails.",
+)
 @click.option("--gaps", is_flag=True, help="Also list what is not checked.")
 @click.option("-v", "--verbose", is_flag=True, help="List every guarantee, in words, and the composition by class.")
 @click.option(
@@ -84,6 +91,7 @@ def verify_cmd(
     strict: bool,
     complete: bool,
     require: tuple[str, ...],
+    require_proofs: str | None,
     gaps: bool,
     verbose: bool,
     trace: bool,
@@ -130,6 +138,7 @@ def verify_cmd(
                     ("--strict", strict),
                     ("--complete", complete),
                     ("--require", require),
+                    ("--require-proofs", require_proofs),
                     ("--gaps", gaps),
                     ("--verbose", verbose),
                 )
@@ -186,7 +195,9 @@ def verify_cmd(
             "run": run,
             "strict": strict,
             "complete": complete,
+            "core_machines": bool(compiled.runtime_engine.get("require_core_machines")),
             "require": list(require),
+            "require_proofs": require_proofs or str(compiled.runtime_engine.get("require_proofs") or "off"),
             "gaps": gaps,
             "verbose": verbose,
             "trace": trace,

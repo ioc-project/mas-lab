@@ -24,6 +24,7 @@ Run it from the command line, ``mas-ctl verify --plugin observability native``, 
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 import threading
 from collections.abc import Callable
@@ -356,6 +357,31 @@ def _records_kept(s: ObservabilitySubject) -> None:
         assert len(got) == 1, f"the record was written {len(got)} times"
         lost = {k: v for k, v in rec.items() if got[0].get(k) != v}
         assert not lost, f"the record lost or changed {lost}"
+    finally:
+        close(p)
+
+
+@invariant(
+    "OB-17",
+    "A record keeps where its event came from: the trace id and the cause span of a transition are written as they "
+    "were, so what a child agent did can be tied to the message that caused it.",
+)
+def _provenance_kept(s: ObservabilitySubject) -> None:
+    tap = Tap()
+    p = _plugin(s, tap)
+    try:
+        trace, cause = "ab" * 16, "cd" * 8
+        events = [
+            dataclasses.replace(_event(i, agent=a, tool_arguments={"q": a}), trace_id=trace, parent_span_id=cause)
+            for i, a in enumerate(("planner", "worker-é"), start=1)
+        ]
+        _feed(p, events)
+        by_call = {r["call_id"]: r for r in seen(p, tap) if r.get("call_id")}
+        for e in events:
+            r = by_call.get(e.call_id)
+            assert r is not None, f"event {e.call_id} was not written"
+            for name, want in (("trace_id", trace), ("parent_span_id", cause)):
+                assert r.get(name) == want, f"event {e.call_id}: {name} is {r.get(name)!r}, the event says {want!r}"
     finally:
         close(p)
 
@@ -791,6 +817,8 @@ class SpanReader:
             "input": attrs.get("mas.tool.input"),
             "output": attrs.get("mas.tool.output"),
             "status": attrs.get("mas.status"),
+            "trace_id": attrs.get("mas.trace_id"),
+            "parent_span_id": attrs.get("mas.parent_span_id"),
         }
         if corr is not None:
             out["correlation_id"] = corr

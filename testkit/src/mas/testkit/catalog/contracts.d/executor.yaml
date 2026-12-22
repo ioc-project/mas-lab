@@ -1,6 +1,7 @@
 spec:
   kinds:
     executor:
+      references: [mas.testkit.reference.executor:Executor]
       category: executor
       resource: one attempt at a run, its deadline, and the verdict the retrier and the result file are built from
       contract: mas.lab.benchmark.execution.roles:Executor

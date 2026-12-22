@@ -153,5 +153,8 @@ rules:
   - {input: "abort", guard: "ctrl != 'stopped'", set: {phase: "'IDLE'", wait: "'none'", hold: "'none'", ctrl: "'stopped'"}, out: "'noop'", signals: "'turn_over' if phase != 'IDLE' else ''"}
   - {input: "abort", guard: "ctrl == 'stopped'", out: "'none'"}
 properties:
+  a_stopped_run_stays_stopped: {kind: "transition", expr: "next_ctrl == 'stopped'", when: "ctrl == 'stopped'", doc: "a run that was stopped (an abort, a human's terminate, a session ended by governance) takes nothing further and stays stopped"}
+  nothing_is_sent_after_stop: {kind: "transition", expr: "out == 'none' or out == 'noop'", when: "ctrl == 'stopped'", doc: "once the run is stopped no answer, call or message leaves the machine"}
+  the_run_can_be_stopped: {kind: "reaches", expr: "ctrl == 'stopped'", doc: "from every state the run can reach the stop state"}
   a_turn_can_end: {kind: "reaches", expr: "phase == 'IDLE'", doc: "from every state the kernel can reach idle"}
   a_paused_machine_sends_nothing: {kind: "transition", expr: "out == 'none' or out == 'noop'", when: "ctrl == 'paused' and next_ctrl == 'paused'", doc: "a machine that is paused and stays paused sends nothing (an answer, a call, a message); the turn_over that gives back the slot of a message it ignores is a signal, not one of these"}

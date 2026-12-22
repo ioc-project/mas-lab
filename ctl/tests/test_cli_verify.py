@@ -171,3 +171,155 @@ def test_plugin_has_no_validate_command() -> None:
 
     assert "validate" not in plugin.plugin_group.commands
     assert "certificates" in plugin.plugin_group.commands
+
+
+# ---- a real MAS manifest whose peers carry state and name a signing key ---------------------------------------------
+
+BUDGET = (Path(__file__).resolve().parents[2] / "docs" / "examples" / "budget" / "budget.machine.yaml").read_text()
+TEAM_MAS = """\
+apiVersion: mas/v1
+kind: MAS
+metadata:
+  name: team
+spec:
+  agency:
+    agents:
+      - {id: planner, ref: agents/planner.yaml}
+      - {id: researcher, ref: agents/researcher.yaml}
+"""
+TEAM_AGENT = """\
+apiVersion: mas/v1
+kind: Agent
+metadata:
+  name: {name}
+spec:
+  description: {name} of the team
+  models:
+    - model: gpt-4o-mini
+  design_pattern: react
+  communication:
+    receive_api: {{ref: "{module}:Budget"}}
+{peers}"""
+PEERS = """\
+    peers:
+      - id: researcher
+        link: {{type: a2a, params: {{carried_state: true}}}}
+        signing: {signing}
+"""
+
+
+def _team(tmp_path: Path, monkeypatch, signing: str) -> Path:
+    """A MAS of two agents whose plugin ships the budget table: the planner's peer carries it over A2A, signed."""
+    monkeypatch.syspath_prepend(str(tmp_path))
+    for module in ("planner_budget", "researcher_budget"):
+        (tmp_path / f"{module}.py").write_text("class Budget: ...\n")
+        (tmp_path / f"{module}.machine.yaml").write_text(BUDGET)
+    (tmp_path / "agents").mkdir()
+    for name in ("planner", "researcher"):
+        peers = PEERS.format(signing=signing) if name == "planner" else ""
+        text = TEAM_AGENT.format(name=name, module=f"{name}_budget", peers=peers)
+        (tmp_path / "agents" / f"{name}.yaml").write_text(text)
+    (tmp_path / "mas.yaml").write_text(TEAM_MAS)
+    return tmp_path / "mas.yaml"
+
+
+def _verify_in_process(monkeypatch, keys=None) -> dict:
+    """``mas-ctl verify`` as the CLI runs it, with the testkit's verdict taken in this process (the real command
+    starts it in a child that would not see the temporary plugin modules)."""
+    from mas.testkit import verify as testkit_verify
+
+    seen: dict = {}
+
+    def fake_run(cmd, *, input, **_):  # noqa: A002
+        payload = json.loads(input)
+        seen["report"] = testkit_verify.verify(payload["agents"], keys=keys)
+        return subprocess.CompletedProcess(cmd, 0 if seen["report"]["ok"] else 1)
+
+    monkeypatch.setattr(command.subprocess, "run", fake_run)
+    monkeypatch.setattr("mas.runtime.secrets.child_env", lambda *_a, **_k: {})
+    return seen
+
+
+def _cs4(report: dict) -> dict:
+    (edge,) = report["transport"]["edges"]
+    return {r["id"]: r for r in edge["checks"]}["CS-4"]
+
+
+def test_verify_a_mas_manifest_whose_peers_carry_signed_state(tmp_path: Path, monkeypatch) -> None:
+    manifest = _team(tmp_path, monkeypatch, "{required: true, key: planner-signing}")
+    seen = _verify_in_process(monkeypatch)
+    result = CliRunner().invoke(command.verify_cmd, [str(manifest)])
+    report = seen["report"]
+    assert result.exit_code == 0 and report["ok"] is True
+    (edge,) = report["transport"]["edges"]
+    assert edge["edge"] == "planner -> researcher" and edge["link"] == "a2a" and edge["names"] == ["budget.slice"]
+    assert {r["id"]: r["state"] for r in edge["checks"]} == {"CS-2": "ok", "CS-4": "ok", "CS-6": "ok", "CS-7": "ok"}
+    assert "key reference" in " ".join(report["transport"]["limits"])  # no key store: the key is only named
+
+
+def test_the_same_manifest_without_a_signing_key_fails_verify(tmp_path: Path, monkeypatch) -> None:
+    manifest = _team(tmp_path, monkeypatch, "{required: true}")
+    seen = _verify_in_process(monkeypatch)
+    result = CliRunner().invoke(command.verify_cmd, [str(manifest)])
+    assert result.exit_code == 1 and seen["report"]["ok"] is False
+    assert _cs4(seen["report"])["state"] == "fail" and "no key is named" in _cs4(seen["report"])["why"]
+
+
+def test_a_key_store_makes_verify_resolve_the_key_the_manifest_names(tmp_path: Path, monkeypatch) -> None:
+    from mas.testkit.mocks.carried_signing import HmacKeyStore
+
+    manifest = _team(tmp_path, monkeypatch, "{required: true, key: planner-signing}")
+    seen = _verify_in_process(monkeypatch, keys=HmacKeyStore({"planner-signing": ("k1", b"key")}))
+    assert CliRunner().invoke(command.verify_cmd, [str(manifest)]).exit_code == 0
+    assert "held by the key store" in _cs4(seen["report"])["why"]
+    seen = _verify_in_process(monkeypatch, keys=HmacKeyStore({}))
+    assert CliRunner().invoke(command.verify_cmd, [str(manifest)]).exit_code == 1
+    assert "cannot be resolved" in _cs4(seen["report"])["why"]
+
+
+def test_a_runtime_engine_that_requires_the_core_machines_reaches_verify(tmp_path: Path, monkeypatch) -> None:
+    (tmp_path / "config.yaml").write_text("runtime_refs:\n  - runtime.yaml\n", encoding="utf-8")
+    (tmp_path / "runtime.yaml").write_text(
+        "apiVersion: infra/v1\nkind: RuntimeEngine\nmetadata:\n  name: core\nspec:\n"
+        "  engine:\n    require_core_machines: true\n",
+        encoding="utf-8",
+    )
+    manifest = tmp_path / "agent.yaml"
+    manifest.write_text(AGENT)
+    seen: dict = {}
+    monkeypatch.setattr(
+        command.subprocess,
+        "run",
+        lambda cmd, *, input, **_: seen.update(payload=json.loads(input)) or subprocess.CompletedProcess(cmd, 0),  # noqa: A002
+    )
+    CliRunner().invoke(command.verify_cmd, [str(manifest)])
+    assert seen["payload"]["core_machines"] is True
+
+
+def test_the_core_machines_are_not_required_unless_the_spec_asks(tmp_path: Path, monkeypatch) -> None:
+    manifest = tmp_path / "agent.yaml"
+    manifest.write_text(AGENT)
+    seen: dict = {}
+    monkeypatch.setattr(
+        command.subprocess,
+        "run",
+        lambda cmd, *, input, **_: seen.update(payload=json.loads(input)) or subprocess.CompletedProcess(cmd, 0),  # noqa: A002
+    )
+    CliRunner().invoke(command.verify_cmd, [str(manifest)])
+    assert seen["payload"]["core_machines"] is False
+
+
+def test_require_proofs_reaches_verify_from_the_flag_and_from_the_spec(tmp_path: Path, monkeypatch) -> None:
+    manifest = tmp_path / "agent.yaml"
+    manifest.write_text(AGENT)
+    seen: dict = {}
+    monkeypatch.setattr(
+        command.subprocess,
+        "run",
+        lambda cmd, *, input, **_: seen.update(payload=json.loads(input)) or subprocess.CompletedProcess(cmd, 0),  # noqa: A002
+    )
+    CliRunner().invoke(command.verify_cmd, [str(manifest)])
+    assert seen["payload"]["require_proofs"] == "off"
+    CliRunner().invoke(command.verify_cmd, [str(manifest), "--require-proofs", "refuse"])
+    assert seen["payload"]["require_proofs"] == "refuse"
+    assert CliRunner().invoke(command.verify_cmd, [str(manifest), "--require-proofs", "x"]).exit_code == 2
