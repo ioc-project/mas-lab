@@ -242,6 +242,7 @@ nav:
           - Identity by name: references/identity-by-name.md
           - Validate a design pattern: references/design-patterns-validate.md
           - Verify a spec: references/verify.md
+          - Policy and workflow import: references/policy-import.md
           - Lifecycle hooks: references/lifecycle-hooks.md
           - Agent directory: references/agent-directory.md
           - Harness: references/harness.md

@@ -24,9 +24,12 @@ from mas.runtime.registry.llm_provider_registry import (
 
 @pytest.fixture(autouse=True)
 def _restore_catalog_aliases() -> Any:
-    """An alias an infra registers lives in the process-wide catalog: give it back after each test."""
+    """An alias an infra registers lives in the process-wide catalog: give it back after each test, and start each
+    test without the alias these tests use (an earlier test of the same process may have registered it)."""
     catalog = default_model_catalog()
     saved, models = dict(catalog._alias_index), dict(catalog.models)
+    catalog._alias_index.pop("gemma-worker", None)
+    catalog.models.pop("gemma-worker", None)
     yield
     catalog._alias_index.clear()
     catalog._alias_index.update(saved)
@@ -67,7 +70,7 @@ def test_a_served_row_gives_the_alias_the_agent_never_writes(tmp_path: Path) -> 
 def test_the_alias_gets_the_catalog_data_of_the_real_model(tmp_path: Path) -> None:
     infra = _infra(tmp_path)
     catalog = default_model_catalog()
-    assert catalog.get("gemma-worker") is None or catalog.get("gemma-worker").name.startswith("gemma-4-26b")
+    assert catalog.get("gemma-worker") is None
     register_served_models(infra.llm_proxies)
     assert catalog.get("gemma-worker") is not None
     assert catalog.get("gemma-worker").name == catalog.get("gemma-4-26b").name

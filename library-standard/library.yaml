@@ -47,6 +47,7 @@ types:
   - secret_generator
   - lifecycle_hook
   - team_source
+  - policy_importer
   - identity_scheme
   - model_router
   - authorizer
@@ -1175,6 +1176,22 @@ plugins:
     class: RandomBytesGenerator
     shortcuts:
       - random-bytes
+  - type: policy_importer
+    name: odrl
+    urn: mas.policy_importer.odrl
+    module: mas.library.standard.plugins.policy_import.odrl
+    class: OdrlImporter
+    description: A policy written as an ODRL subset (permission, prohibition, duty, constraint) compiled to a veto table.
+    shortcuts:
+      - odrl
+  - type: policy_importer
+    name: bpmn
+    urn: mas.policy_importer.bpmn
+    module: mas.library.standard.plugins.policy_import.bpmn
+    class: BpmnImporter
+    description: A workflow written with BPMN element names (sequence flow, exclusive gateway, user task) compiled to a table.
+    shortcuts:
+      - bpmn
   - type: lifecycle_hook
     name: command
     urn: mas.lifecycle_hook.command

@@ -288,6 +288,8 @@ def play(make: Callable[[], Any], *, skip: frozenset[int] = frozenset(), life: s
             if phase == "after" and waiting._exit_callbacks:
                 run.started_while_waiting = len(run.turns) - before
                 waiting.close()
+                if not life:  # what queued meanwhile is served as one batch before the next message: no race on it
+                    run.drained = run.drained and _serve(host, plugin)
             if n not in skip:
                 _put(host, n, intent, run, forwarded)
                 if phase != "wait" and not life:  # a paused run drains only once it resumes

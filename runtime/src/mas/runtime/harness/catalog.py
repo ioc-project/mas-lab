@@ -84,6 +84,7 @@ LIBRARY_TYPES = frozenset(
         "secret_store",
         "secret_generator",
         "team_source",
+        "policy_importer",
         "identity_scheme",
         "topology",
         "scenario_generator",

@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -1162,7 +1163,16 @@ def test_serve_hosts_an_agent_on_its_chain_until_sigterm_and_tears_down(tmp_path
     instance, recorder = MagicMock(session_id="s1"), MagicMock()
     ignore = lambda *_: None  # noqa: E731 - a SIGTERM that serve does not take must not kill the test run
     outer = signal.signal(signal.SIGTERM, ignore)
-    timer = threading.Timer(0.5, os.kill, (os.getpid(), signal.SIGTERM))
+
+    def terminate_once_serving() -> None:
+        # serve installs its handler before it starts anything; a SIGTERM sent earlier would reach `ignore` and the
+        # serve would wait for ever, so wait for the handler instead of for a time
+        deadline = time.monotonic() + 60
+        while signal.getsignal(signal.SIGTERM) is ignore and time.monotonic() < deadline:
+            time.sleep(0.01)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    timer = threading.Thread(target=terminate_once_serving)
     with (
         patch("mas.ctl.cli.commands.serve.instantiate_runtime", return_value=(instance, None)),
         patch("mas.ctl.cli.commands.serve.setup_observability", return_value=recorder),

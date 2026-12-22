@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+from typing import Any
 
 import pytest
 
@@ -97,3 +98,18 @@ def require_samples_library() -> None:
     from mas.runtime.package_refs import resolve_library_scheme_root
 
     assert resolve_library_scheme_root("samples") is not None, "samples library not installed"
+
+
+@pytest.fixture(autouse=True)
+def _restore_model_catalog_aliases() -> Any:
+    """Setting up an infra teaches the process-wide model catalog its aliases: give the catalog back after each test, so
+    no test sees an alias another one registered."""
+    from mas.runtime.engine.llm_model_catalog import default_model_catalog
+
+    catalog = default_model_catalog()
+    saved, models = dict(catalog._alias_index), dict(catalog.models)
+    yield
+    catalog._alias_index.clear()
+    catalog._alias_index.update(saved)
+    catalog.models.clear()
+    catalog.models.update(models)
