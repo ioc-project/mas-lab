@@ -233,6 +233,7 @@ def names(selected):
         (f"{SRC}catalog/contracts.d/context_host.yaml", "test_context_host_kit_catches.py"),
         (f"{SRC}catalog/contracts.d/team_source.yaml", "test_team_source_kit_catches.py"),
         (f"{SRC}catalog/contracts.d/policy_importer.yaml", "test_policy_importer_kit_catches.py"),
+        (f"{SRC}catalog/contracts.d/policy_compiler.yaml", "test_policy_compiler_kit_catches.py"),
         (f"{SRC}catalog/contracts.d/authorizer.yaml", "test_authorizer_kit_catches.py"),
         (f"{SRC}catalog/contracts.d/framing_layer.yaml", "test_framing_layer_kit_catches.py"),
         (f"{SRC}contracts/identity_invariants.py", "test_identity_kit_catches.py"),  # imported by identity.py

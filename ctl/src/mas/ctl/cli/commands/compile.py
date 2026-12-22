@@ -41,11 +41,19 @@ from mas.ctl.session.flavour_control import ControlError, apply_session_overlays
 )
 @click.option(
     "--output",
+    "--out",
     "-O",
     "output_path",
     default=None,
     type=click.Path(),
-    help="Directory (tree layout) or YAML file (bundle / single agent).",
+    help="Directory (tree layout) or YAML file (bundle / single agent). For a team policy: the folder the compiled "
+    "files go to (default: NAME.compiled beside the policy).",
+)
+@click.option(
+    "--check",
+    "check_only",
+    is_flag=True,
+    help="Team policy only: write nothing, exit 1 when the compiled files on disk are not what the policy gives.",
 )
 @click.option(
     "--layout",
@@ -74,6 +82,7 @@ def compile_cmd(
     no_defaults: bool,
     no_validate: bool,
     no_header: bool,
+    check_only: bool,
     schema_kind: str | None = None,
 ) -> None:
     """Patch any registered manifest; resolve overlays and defaults for Agent/MAS.
@@ -82,7 +91,40 @@ def compile_cmd(
     the runtime holds after overlay merge. Default ``--layout auto`` writes a
     single file (or stdout) for one agent / ``--layout bundle``, and a folder
     of ``mas.yaml`` + ``agents/`` when ``--output`` is a directory.
+
+    A team policy (``schema: team-policy/v1``: who may delegate or send to whom, the budget slice of each
+    delegation, ordered and approved steps) is compiled instead to the ``machine/v1`` tables, ``carries:`` and
+    ``communication.peers`` of every agent, byte for byte the same each time; ``--check`` says whether the files
+    on disk are up to date.
     """
+    from mas.ctl import compile_policy
+
+    document = compile_policy.team_policy(Path(manifest).expanduser())
+    if document is not None:
+        _compile_team_policy(
+            Path(manifest).expanduser(),
+            document,
+            output_path,
+            check_only,
+            [
+                flag
+                for flag, given in (
+                    ("-o/--overlay", overlays),
+                    ("--control", controls),
+                    ("--flavour", flavour),
+                    ("--override", overrides),
+                    ("--layout", layout != "auto"),
+                    ("--no-defaults", no_defaults),
+                    ("--no-validate", no_validate),
+                    ("--no-header", no_header),
+                    ("--kind", schema_kind),
+                )
+                if given
+            ],
+        )
+        return
+    if check_only:
+        raise click.UsageError("--check is for a team policy (a file with `schema: team-policy/v1`)")
     try:
         with manifest_cwd(manifest, overlay_paths=overlays) as session:
             search_dirs = (
@@ -128,3 +170,28 @@ def compile_cmd(
 
     for path in written:
         click.echo(f"Wrote {path}", err=True)
+
+
+def _compile_team_policy(
+    policy: Path, document: dict, output_path: str | None, check_only: bool, unused: list[str]
+) -> None:
+    from mas.ctl import compile_policy
+
+    if unused:
+        raise click.UsageError(f"{', '.join(unused)} do not apply to a team policy")
+    folder = Path(output_path).expanduser() if output_path else compile_policy.default_folder(policy)
+    try:
+        files = compile_policy.files_of(document)
+        if check_only:
+            behind = compile_policy.check(folder, files)
+            if behind:
+                click.echo("\n".join(behind), err=True)
+                click.echo(f"{folder} is not up to date: run `mas-ctl compile {policy}` again", err=True)
+                raise SystemExit(1)
+            click.echo(f"{folder} is up to date ({len(files)} files)", err=True)
+            return
+        written = compile_policy.write(folder, files)
+    except ValueError as exc:
+        click.echo(str(exc), err=True)
+        raise SystemExit(1) from exc
+    click.echo(f"Compiled {policy.name} to {len(written)} files in {folder}", err=True)

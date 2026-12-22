@@ -41,7 +41,11 @@ LAZY_COMMANDS: dict[str, tuple[str, str, str]] = {
         "Unlike ``compose`` (EffectiveBind + placement), this dumps the YAML dict\n"
         "the runtime holds after overlay merge. Default ``--layout auto`` writes a\n"
         "single file (or stdout) for one agent / ``--layout bundle``, and a folder\n"
-        "of ``mas.yaml`` + ``agents/`` when ``--output`` is a directory.\n",
+        "of ``mas.yaml`` + ``agents/`` when ``--output`` is a directory.\n\n"
+        "A team policy (``schema: team-policy/v1``: who may delegate or send to whom, the budget slice of each\n"
+        "delegation, ordered and approved steps) is compiled instead to the ``machine/v1`` tables, ``carries:`` and\n"
+        "``communication.peers`` of every agent, byte for byte the same each time; ``--check`` says whether the files\n"
+        "on disk are up to date.\n",
     ),
     "compose": (
         "compose",

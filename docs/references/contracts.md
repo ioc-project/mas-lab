@@ -66,6 +66,7 @@ These boundaries are wired in the kernel. Tutorials and paper labs exercise them
 | `model_router` | `mas.runtime.contracts.model_router.ModelRouter` | which served model gets each model call (the choice is a name; the call goes out as it always did) |
 | `object_store` | `mas.runtime.contracts.object_store.ObjectStoreContract` | immutable blobs under the sha256 of their bytes (the archive of a conversation, later checkpoints) |
 | `observability` | `mas.runtime.contracts.observability.ObservabilityPlugin` | a sink that records what the run does, beside the kernel log |
+| `policy_compiler` | `mas.library.standard.plugins.policy_compile.contract.PolicyCompiler` | a team-level policy (who may delegate or send to whom, the budget slice of each delegation, ordered and approved steps), compiled once into the tables, carries and peers of every agent |
 | `policy_importer` | `mas.runtime.contracts.policy_importer.PolicyImporter` | a customer's policy or workflow document, read once and turned into the tables (machine/v1) the runtime runs as vetoes on the scheduler's hooks |
 | `provider_directory` | `mas.runtime.contracts.provider_directory.ProviderDirectoryContract` | what each provider serves, from where and when it was learned (the discovery a route table is built from) |
 | `receive_api` | `mas.runtime.contracts.receive_api.ReceiveApi` | what happens to a message that reaches the agent (queue, start a turn, steer, forward) |

@@ -1,0 +1,16 @@
+# One policy for a whole team: who may delegate or send to whom, how the budget is split, in what order the work goes
+# and which step needs a person's approval. `mas-ctl compile` turns it into the tables and wiring of every agent.
+schema: team-policy/v1
+name: research_team
+doc: A planner funds a researcher and a reviewer; the research is reviewed, then a manager signs it off.
+agents:
+  planner: {funded: 900}   # tokens the host gives it, once
+  researcher: {}
+  reviewer: {}
+delegations:               # who may delegate to whom, and the slice of tokens that goes with it
+  - {from: planner, to: researcher, slice: 300}
+  - {from: planner, to: reviewer, slice: 100}
+steps:                     # the order of the work, across agents
+  - {id: research, agent: researcher}
+  - {id: review, agent: reviewer, after: research}
+  - {id: sign_off, agent: planner, after: [review], approval: {role: manager}}

@@ -322,10 +322,16 @@ The runtime resolves automatic context windows after infra model mappings. Compi
 | `--no-defaults` | off | Write only what the author and the overlays set. It also drops the wiring a run derives from the MAS: next hops (`communication.peers`), `agency` and tool names. |
 | `--no-validate` | off | Skip schema validation. |
 | `--no-header` | off | Omit the generated-by comment. |
+| `--out DIR` | `NAME.compiled` beside the policy | Same as `-O`. For a team policy, the folder the compiled files go to. |
+| `--check` | off | Team policy only: write nothing, exit 1 when the files on disk are not what the policy gives (for CI). |
 
 Flavour and infra file overlays are skipped when compiling Agent/MAS specs. You cannot apply a MAS overlay to an Agent manifest. Other kinds take `--override` with that kind as the prefix (or `--kind` when the file has no `kind:`).
 
 For target names, patch schemas, selectors, wildcards, precedence, and compatibility rules, see the [override reference](overrides.md) and the [overlay manifest reference](../manifests/overlay.md).
+
+## A team policy
+
+A file with `schema: team-policy/v1` (who may delegate or send to whom, the budget slice of each delegation, ordered and approved steps) is compiled instead to the `machine/v1` tables, `carries:` and `communication.peers` of every agent: `mas-ctl compile team.policy.yaml --out DIR`, byte for byte the same each time; `--check` says whether `DIR` is up to date. Overlays, controls, flavours and the other manifest options do not apply to it. See [Team policy compilation](../references/policy-compile.md).
 
 ## See also
 

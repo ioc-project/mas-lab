@@ -156,10 +156,43 @@ def driver_turn_cost(turns: int = 200) -> dict[str, float]:
     return {"driver_turn_fake_model": min(turn_by_driver() for _ in range(5))}
 
 
+def python_unit_us() -> float:
+    """CPU microseconds of one fixed piece of async Python (60 nested coroutine calls that build small dicts), measured
+    the same way as the calls it is compared with. It is the machine's own speed: a bound written in these units holds
+    on a slow or shared runner and still catches a step that became slow."""
+    import asyncio
+
+    async def leaf(x: int) -> dict[str, Any]:
+        return {"a": x, "b": (x, x)}
+
+    async def mid(x: int) -> dict[str, Any]:
+        r = await leaf(x)
+        return dict(r, c=len(r))
+
+    async def unit() -> None:
+        for i in range(60):
+            await mid(i)
+
+    async def many() -> None:
+        for _ in range(100):
+            await unit()
+
+    loop = asyncio.new_event_loop()
+    try:
+        return (
+            min(timeit.repeat(lambda: loop.run_until_complete(many()), number=1, repeat=5, timer=time.process_time))
+            / 100
+            * 1e6
+        )
+    finally:
+        loop.close()
+
+
 def pipeline_call_cost(calls: int = 3_000) -> dict[str, float]:
     """Microseconds for one call through route stage, retry and circuit breaker over a leaf that answers, without and
     with the ``fallback`` layer above: ``pipeline_call_fake`` is the first, ``pipeline_call_fallback_extra`` what the
-    fallback layer adds on a success (a coroutine frame, one announced call and the fallback table started)."""
+    fallback layer adds on a success (a coroutine frame, one announced call and the fallback table started).
+    ``python_unit_us`` is the speed of this machine in the same terms (see :func:`python_unit_us`)."""
     import asyncio
 
     from mas.library.standard.plugins.layers.circuit_breaker import CircuitBreakerLayer
@@ -202,7 +235,11 @@ def pipeline_call_cost(calls: int = 3_000) -> dict[str, float]:
             loop.close()
 
     without, with_ = timed(stacked), timed(with_fallback)
-    return {"pipeline_call_fake": without, "pipeline_call_fallback_extra": max(with_ - without, 0.0)}
+    return {
+        "pipeline_call_fake": without,
+        "pipeline_call_fallback_extra": max(with_ - without, 0.0),
+        "python_unit_us": python_unit_us(),
+    }
 
 
 def _envelope(n: int = 0):  # noqa: ANN202

@@ -48,6 +48,7 @@ types:
   - lifecycle_hook
   - team_source
   - policy_importer
+  - policy_compiler
   - identity_scheme
   - model_router
   - route_table
@@ -1214,6 +1215,14 @@ plugins:
     description: A workflow written with BPMN element names (sequence flow, exclusive gateway, user task) compiled to a table.
     shortcuts:
       - bpmn
+  - type: policy_compiler
+    name: team
+    urn: mas.policy_compiler.team
+    module: mas.library.standard.plugins.policy_compile.team
+    class: TeamPolicyCompiler
+    description: One team policy (delegations with budget slices, sends, ordered and approved steps) compiled to the tables, carries and peers of every agent.
+    shortcuts:
+      - team
   - type: lifecycle_hook
     name: command
     urn: mas.lifecycle_hook.command
