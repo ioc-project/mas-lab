@@ -1,0 +1,28 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The stage of a piece of work, announced to a peer and taken from one: the last announcement taken wins.
+#
+# Two announcements taken in the other order leave the other stage, so a receiver of this table needs its messages in
+# the order they were sent (one sender over an ordered link, or a sender that waits for each answer).
+schema: machine/v1
+name: phase
+doc: "The stage of a piece of work, announced to a peer and taken from one."
+params: ["stage"]
+check_bound: 3
+external:
+  "the host": [advance, announce, moved]
+carries:
+  stage: {type: symbol, values: [draft, review, final], on_send: announce, from: current, on_receive: moved}
+vars:
+  current: {domain: ["draft", "review", "final"], init: "draft"}
+observe: ["current"]
+inputs:
+  advance: {doc: "the work moves to its next stage"}
+  announce: {doc: "the stage leaves with a message"}
+  moved: {doc: "a stage arrives with a message"}
+rules:
+  - {input: "advance", guard: "current == 'draft'", set: {current: "'review'"}, out: "'advanced'"}
+  - {input: "advance", guard: "current == 'review'", set: {current: "'final'"}, out: "'advanced'"}
+  - {input: "advance", guard: "current == 'final'", out: "'done'"}
+  - {input: "announce", out: "'sent'"}
+  - {input: "moved", set: {current: "'draft' if stage == 0 else 'review' if stage == 1 else 'final'"}, out: "'taken'"}

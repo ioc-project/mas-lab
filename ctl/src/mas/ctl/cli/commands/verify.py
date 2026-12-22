@@ -61,6 +61,14 @@ _EPILOG = (
     help="What a table with no proof file means: nothing (off), a line (warn) or a failure (refuse). Default: the "
     "spec's engine.require_proofs, else off. A proof file that is changed or invalid always fails.",
 )
+@click.option(
+    "--mas",
+    "whole",
+    is_flag=True,
+    help="Also check the whole team (off by default): the budget handed between agents is conserved, messages whose "
+    "order matters have one ordered sender, no ring of agents waits on each other. Each result is proven, bounded, "
+    "unproven or violated; the last two exit 1.",
+)
 @click.option("--gaps", is_flag=True, help="Also list what is not checked.")
 @click.option("-v", "--verbose", is_flag=True, help="List every guarantee, in words, and the composition by class.")
 @click.option(
@@ -92,6 +100,7 @@ def verify_cmd(
     complete: bool,
     require: tuple[str, ...],
     require_proofs: str | None,
+    whole: bool,
     gaps: bool,
     verbose: bool,
     trace: bool,
@@ -139,6 +148,7 @@ def verify_cmd(
                     ("--complete", complete),
                     ("--require", require),
                     ("--require-proofs", require_proofs),
+                    ("--mas", whole),
                     ("--gaps", gaps),
                     ("--verbose", verbose),
                 )
@@ -198,6 +208,7 @@ def verify_cmd(
             "core_machines": bool(compiled.runtime_engine.get("require_core_machines")),
             "require": list(require),
             "require_proofs": require_proofs or str(compiled.runtime_engine.get("require_proofs") or "off"),
+            "mas": whole,
             "gaps": gaps,
             "verbose": verbose,
             "trace": trace,

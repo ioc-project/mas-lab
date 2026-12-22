@@ -1,0 +1,41 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# A team budget that moves with messages: the planner hands a slice of its tokens to the researcher.
+#
+# The same table runs in both agents. The planner is funded once (``fund``), then ``delegate`` takes one slice out of
+# what it holds and the message carries it (``budget.slice``); the researcher's host feeds ``granted`` when the message
+# arrives and adds the slice to what it holds. A planner that does not hold a slice refuses to send, so the message does
+# not leave. Tokens are never created or lost: what is held, handed on and spent equals what was funded and received.
+schema: machine/v1
+name: budget
+doc: "A budget of tokens held by one agent, handed on in slices that travel with a message."
+params: ["total", "slice_size", "slice"]
+check_bound: 3
+external:
+  "the host": [fund, delegate, granted, spend]
+carries:
+  slice: {type: nat, max: 1000, on_send: delegate, from: sent, on_receive: granted}
+vars:
+  held: {domain: "nat", init: 0}
+  funded: {domain: "nat", init: 0}
+  received: {domain: "nat", init: 0}
+  sent: {domain: "nat", init: 0}
+  handed: {domain: "nat", init: 0}
+  spent: {domain: "nat", init: 0}
+observe: ["held", "handed", "spent"]
+inputs:
+  fund: {where: "held + total <= bound and funded + total <= bound", doc: "the agent is given its budget, once"}
+  delegate: {where: "handed + slice_size <= bound", doc: "a slice leaves with a message"}
+  granted: {where: "held + slice <= bound and received + slice <= bound", doc: "a slice arrives with a message"}
+  spend: {where: "spent < bound", doc: "one token is used"}
+rules:
+  - {input: "fund", guard: "funded == 0", set: {held: "held + total", funded: "total"}, out: "'funded'"}
+  - {input: "fund", guard: "funded != 0", out: "'refuse'", accepted: false}
+  - {input: "delegate", guard: "held >= slice_size and slice_size > 0", set: {held: "held - slice_size", handed: "handed + slice_size", sent: "slice_size"}, out: "'grant'"}
+  - {input: "delegate", guard: "held < slice_size or slice_size == 0", out: "'short'", accepted: false}
+  - {input: "granted", set: {held: "held + slice", received: "received + slice"}, out: "'received'"}
+  - {input: "spend", guard: "held > 0", set: {held: "held - 1", spent: "spent + 1"}, out: "'spent'"}
+  - {input: "spend", guard: "held == 0", out: "'empty'", accepted: false}
+properties:
+  nothing_is_created_or_lost: {kind: conservation, parts: [held, handed, spent], total: "funded + received", doc: "what an agent holds, handed on and spent equals what it was funded and received"}
+  a_slice_is_never_more_than_was_held: {kind: invariant, expr: "handed <= funded + received"}

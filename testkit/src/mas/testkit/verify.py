@@ -17,7 +17,7 @@ import importlib
 from pathlib import Path
 from typing import Any
 
-from mas.testkit import catalog, certify, rating, transport
+from mas.testkit import catalog, certify, rating, transport, whole_mas
 
 
 def _dig(spec: dict, path: str) -> Any:
@@ -396,7 +396,39 @@ def spec_properties(
     return out
 
 
-def mas_properties(agent: dict) -> list[dict]:
+def _whole_row(row: dict, prop: dict, whole: dict | None, data: dict) -> dict:
+    """A property of the whole team: not checked unless ``--mas`` ran its checks (then the typed result of the check),
+    with the assumptions its guarantee rests on."""
+    assumes = [{"id": a, "level": data["assumptions"][a]["level"]} for a in prop.get("assumes") or []]
+    got = {r["id"]: r for r in (whole or {}).get("rows", [])}
+    mine = [got[i] for i in prop["whole_mas"] if i in got]
+    if not mine:
+        why = "a property of the whole team: `mas-ctl verify --mas` checks it (off by default)"
+        return {
+            **row,
+            "state": "not_checked",
+            "why": why,
+            "path": [],
+            "assumes": assumes,
+            "whole_mas": prop["whole_mas"],
+        }
+    worst = max(mine, key=lambda r: whole_mas.STATES.index(r["state"]))
+    state = {"proven": "guaranteed", "bounded": "bounded", "unproven": "not_checked", "violated": "violated"}[
+        worst["state"]
+    ]
+    return {
+        **row,
+        "state": state,
+        "why": worst["why"],
+        "path": [],
+        "assumes": assumes,
+        "whole_mas": prop["whole_mas"],
+        "checked": worst["state"],
+        "bounds": worst["bounds"],
+    }
+
+
+def mas_properties(agent: dict, whole: dict | None = None) -> list[dict]:
     """The properties of a whole machine or MAS of ``mas_properties.yaml`` for one agent.
 
     Each names, per kind of plugin on its path, the invariants it needs. It is ``guaranteed`` only when at least one
@@ -404,13 +436,17 @@ def mas_properties(agent: dict) -> list[dict]:
     has a valid certificate in which each needed invariant holds; ``violated`` when one fails; ``not_checked`` when a
     plugin on the path has no valid certificate or an invariant was skipped; ``off_path`` when no plugin of the spec
     is on it (only the kernel's defaults are: nothing is claimed); ``gap`` when no invariant covers it, with the
-    reason. Each row says which kernel assumptions it rests on and how they are known."""
+    reason. Each row says which kernel assumptions it rests on and how they are known. A property of the whole team
+    (``whole_mas``) is read from ``whole``, the report of :func:`whole_report` (``not_checked`` without ``--mas``)."""
     data = catalog.mas_map()
     mach = agent.get("machines") or {"parts": []}
     out = []
     for pid, prop in data["properties"].items():
         needs = prop.get("needs") or []
         row: dict[str, Any] = {"id": pid, "level": prop["level"], "statement": prop["statement"]}
+        if prop.get("whole_mas"):
+            out.append(_whole_row(row, prop, whole, data))
+            continue
         if not needs:
             out.append({**row, "state": "gap", "why": prop["gap"], "gap_kind": prop["gap_kind"], "path": []})
             continue
@@ -660,6 +696,17 @@ def carried_report(
     return transport.transport_report(agents, specs, links, shipped, run=run, keys=keys)
 
 
+def whole_report(agents: dict[str, dict], specs: dict[str, dict], links: dict[str, Any], *, run: bool = False) -> dict:
+    """The whole-MAS checks (:mod:`mas.testkit.whole_mas`) on the team: the tables each agent's plugins ship, the
+    delegation edges, the links and who waits for whom. With ``run`` the kit that checks the checks runs too."""
+    tables = {a: [m for m, _who in shipped_machines(item)] for a, item in agents.items()}
+    waits = {a: waits_on(spec) for a, spec in specs.items()}
+    out = whole_mas.report(whole_mas.team_of(tables, specs, links, waits))
+    out["kit"] = whole_mas.kit_rows(run=run)
+    out["ok"] = out["ok"] and all(r["state"] != "fail" for r in out["kit"])
+    return out
+
+
 def required(agent: dict, wanted: list[str]) -> list[dict]:
     """Each wanted guarantee (a property id, ``kind.id`` or a class) against this agent: what carries it and whether
     every carrier is guaranteed. Nothing carrying it is a failure too: a guarantee asked for and not given."""
@@ -674,7 +721,11 @@ def required(agent: dict, wanted: list[str]) -> list[dict]:
             if want in (prop["id"], prop["class"]):
                 carriers.append(("the spec", prop))
         carriers += [("the MAS", p) for p in agent.get("mas_properties", []) if want == f"mas.{p['id']}"]
-        bad = [f"{who}: {p['id']} {p['state'].replace('_', ' ')}" for who, p in carriers if p["state"] != "guaranteed"]
+        bad = [
+            f"{who}: {p['id']} {p['state'].replace('_', ' ')}"
+            for who, p in carriers
+            if p["state"] not in ("guaranteed", "bounded")
+        ]
         if not carriers:
             rows.append({"wanted": want, "state": "absent", "why": "nothing in this spec carries it"})
         elif bad:
@@ -697,6 +748,7 @@ def verify(
     core_machines: bool = False,
     require_proofs: str = "off",
     proof_keys: Any = None,
+    mas: bool = False,
 ) -> dict:
     """``agents`` maps an agent id to ``{"spec": {...}, "findings": [str]}`` (findings the caller already made on
     the spec, such as a need a design pattern's card states and the agent does not meet).
@@ -709,20 +761,27 @@ def verify(
     that does not bring a core machine of the runtime (``core: true`` in the catalogue).
     ``require_proofs`` (``off``, ``warn``, ``refuse``; ``engine.require_proofs``) is what a table with no proof file
     means: nothing (``off``, the default), a line (``warn``) or a failure (``refuse``); a proof file that is ``changed``
-    or ``invalid`` always fails. ``proof_keys`` is the trusted keys (default: the config directory's)."""
+    or ``invalid`` always fails. ``proof_keys`` is the trusted keys (default: the config directory's). ``mas`` (off by
+    default) also runs the whole-MAS checks over every agent and edge: each is ``proven``, ``bounded``, ``unproven`` or
+    ``violated``, and the last two fail the run."""
     if require_proofs not in ("off", "warn", "refuse"):
         raise ValueError(f"require_proofs is one of off, warn, refuse, not {require_proofs!r}")
     report: dict[str, Any] = {"agents": {}, "ok": True, "catalog": catalog.digest(), "require_proofs": require_proofs}
     if core_machines:
         report["core_machines"] = True
     specs = {agent_id: _agent_spec(item) for agent_id, item in agents.items()}
+    whole = None
+    if mas:
+        entries = {a: {"plugins": plugins_of(spec)} for a, spec in specs.items()}
+        whole = report["whole_mas"] = whole_report(entries, specs, links or {}, run=run)
+        report["ok"] = whole["ok"]
     for agent_id, item in agents.items():
         plugins = [check_plugin(e, run=run) for e in plugins_of(item.get("spec") or {})]
         agent = {"plugins": plugins, "findings": list(item.get("findings") or [])}
         agent["spec_properties"] = spec_properties(agent, agent_id=agent_id, specs=specs, infra=infra, run=run)
         agent["composition"] = composition(agent)
         agent["machines"] = machines(agent, run=run, keys=proof_keys)
-        agent["mas_properties"] = mas_properties(agent)
+        agent["mas_properties"] = mas_properties(agent, whole)
         agent["rating"] = rating.rate_spec(plugins)
         report["agents"][agent_id] = agent
         if require:
@@ -749,7 +808,7 @@ def verify(
             report["ok"] = False
         if complete and any(p["state"] != "guaranteed" for p in props):
             report["ok"] = False
-        if complete and any(p["state"] not in ("guaranteed", "off_path") for p in agent["mas_properties"]):
+        if complete and any(p["state"] not in ("guaranteed", "bounded", "off_path") for p in agent["mas_properties"]):
             report["ok"] = False
     report["transport"] = carried_report(report["agents"], specs, links or {}, run=run, keys=keys)
     report["carried"] = transport.problems_of(report["transport"])
@@ -859,6 +918,8 @@ def render(
             if comp["not_composing"]:
                 lines.append(f"  not composed (need a check of the whole): {', '.join(comp['not_composing'])}")
         for prop in agent.get("mas_properties", []):
+            if prop.get("whole_mas") and "whole_mas" in report:
+                continue  # a property of the team is said once, in the whole-MAS section
             line = _mas_line(prop, verbose)
             if line and (prop["state"] in ("violated", "gap") or gaps or verbose):
                 lines += line
@@ -903,6 +964,7 @@ def render(
         violated_rows = []
     lines += transport.render_lines(report["transport"], verbose=verbose) if "transport" in report else []
     lines += [f"carried state problem: {b}" for b in report.get("carried", [])]
+    lines += whole_mas.render_lines(report["whole_mas"], verbose=verbose) if "whole_mas" in report else []
     problem = any(p["state"] == "violated" for a in report["agents"].values() for p in a["plugins"])
     unknown = sum("properties" not in p for a in report["agents"].values() for p in a["plugins"])
     if not report["ok"]:
