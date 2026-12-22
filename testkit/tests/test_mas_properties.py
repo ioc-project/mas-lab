@@ -77,7 +77,11 @@ def test_an_invariant_says_which_property_it_supports_and_what_it_assumes_of_the
         (lambda p, a: p["turn_ends"]["needs"][1].update(invariants=["DP-99"]), "design_pattern has no invariant DP-99"),
         (lambda p, a: p["turn_ends"]["needs"][1].update(assumes="luck"), "assumes 'luck', which is not declared"),
         (lambda p, a: p["turn_ends"].pop("mutant"), "must name the kernel mutant"),
-        (lambda p, a: p["delegated_budget_conserved"].pop("gap"), "no invariant covers it"),
+        (lambda p, a: p["every_call_judged"].pop("needs"), "no invariant covers it"),
+        (lambda p, a: p["delegated_budget_conserved"].update(whole_mas=["WM-99"]), "does not have"),
+        (lambda p, a: p["delegated_budget_conserved"].update(gap="x"), "no needs and no gap beside it"),
+        (lambda p, a: p["delegated_budget_conserved"].update(assumes=["luck"]), "assumes 'luck'"),
+        (lambda p, a: p["delegated_budget_conserved"].update(level="machine"), "not of a table"),
         (lambda p, a: p["every_call_judged"].update(gap="x"), "has invariants and a gap reason"),
         (lambda p, a: p["every_call_judged"].update(mutant="m"), "only a property of a table has a kernel mutant"),
         (lambda p, a: p["every_call_judged"].update(level="galaxy"), "level 'galaxy'"),
@@ -145,9 +149,10 @@ def test_a_machine_of_the_agent_is_on_the_path_of_a_property_of_a_table() -> Non
     assert row["path"][:2] == ["machine activation", "machine host_flow"]
 
 
-def test_a_property_no_invariant_covers_is_named_with_its_reason() -> None:
+def test_a_property_of_the_whole_team_is_not_checked_unless_mas_ran_its_checks() -> None:
     row = _state(verify.mas_properties(_agent()), "delegated_budget_conserved")
-    assert row["state"] == "gap" and row["gap_kind"] == "open" and "CS-7" in row["why"]
+    assert row["state"] == "not_checked" and "verify --mas" in row["why"] and row["whole_mas"] == ["WM-1"]
+    assert {a["id"] for a in row["assumes"]} == {"transport_adds_no_message", "transport_delivers_what_it_took"}
 
 
 def _report(agent: dict) -> dict:
@@ -162,7 +167,9 @@ def _report(agent: dict) -> dict:
 def test_a_gap_is_always_named_and_a_guarantee_shows_what_it_rests_on_when_asked() -> None:
     rows = verify.mas_properties(_agent(_plugin("system_plugin", _all_ok("system_plugin"))))
     text = verify.render(_report({"mas_properties": rows}))
-    assert "mas gap/open" in text and "delegated_budget_conserved" in text
+    assert "mas not checked" not in text  # off by default: a team property is named with --gaps
+    gaps = verify.render(_report({"mas_properties": rows}), gaps=True)
+    assert "mas not checked" in gaps and "delegated_budget_conserved" in gaps and "--mas" in gaps
     assert "every_call_judged" not in text  # a guarantee is not repeated by default
     loud = verify.render(_report({"mas_properties": rows}), verbose=True)
     assert "mas guaranteed" in loud and "rests on: kernel_judges_every_call (tested)" in loud
@@ -173,7 +180,7 @@ def test_a_gap_is_always_named_and_a_guarantee_shows_what_it_rests_on_when_asked
 def test_a_guarantee_can_be_required_by_the_name_of_the_property() -> None:
     rows = verify.mas_properties(_agent(_plugin("system_plugin", _all_ok("system_plugin"))))
     agent = {"plugins": [], "spec_properties": [], "mas_properties": rows}
-    got = verify.required(agent, ["mas.every_call_judged", "mas.delegated_budget_conserved", "mas.nope"])
+    got = verify.required(agent, ["mas.every_call_judged", "mas.delegated_budget_conserved", "mas.nope"])  # not run
     assert [r["state"] for r in got] == ["guaranteed", "not_guaranteed", "absent"]
 
 

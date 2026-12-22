@@ -225,6 +225,7 @@ def main(argv: list[str] | None = None) -> int:
             infra=payload.get("infra"),
             core_machines=bool(payload.get("core_machines")),
             require_proofs=payload.get("require_proofs") or "off",
+            mas=bool(payload.get("mas")),
         )
         print(
             json.dumps(report, indent=2)

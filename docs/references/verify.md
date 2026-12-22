@@ -67,7 +67,7 @@ for one.
 $ mas-ctl verify agent.yaml -v
   mas guaranteed  every_call_judged: Every call an agent makes is judged by governance, and a blocked tool is never run.
       rests on: kernel_judges_every_call (tested)
-  mas gap/open    delegated_budget_conserved: Each table states its own conservation ...
+  mas gap/open    <a property no check covers yet>: <why, and what kind of gap>
 ```
 
 Every invariant of every kit either names a property in that file (56 today) or is marked `local` (694): it checks the
@@ -76,6 +76,43 @@ on it yet. The mark is a `local:` section of the file: one default per kind, wit
 an explicit list for single invariants with their own reason. `catalog.problems()` fails an invariant that is neither,
 and a kind whose count no longer matches, so an invariant added to a kit is placed on purpose; `catalog.supports(kind, id)`
 lists the properties an invariant supports and `catalog.local_reason(kind, id)` why it is local.
+
+**The whole team (`--mas`).** Four properties are about a team, not one agent, and are checked only when asked:
+`mas-ctl verify TEAM.yaml --mas` (default off; without it each of them is `not_checked`, listed by `--gaps`). The
+checks read the machine tables each agent's plugins ship, the `carries:` wiring, the `communication.peers` edges (with
+their link) and who waits for whom; each walks one table once and then reasons over the edges, so the work is linear in
+the agents and edges, with no product of tables. Each result is typed: `proven` (the analysis is complete), `bounded`
+(complete within the counter bound it names: a `nat` is walked up to its `check_bound`, printed next to the result),
+`unproven` (it could not conclude, for example a peer the team names was not given) or `violated` (with the witness).
+`unproven` and `violated` both exit 1: a check that cannot run is a failure, never a skip.
+
+| id | property | what it checks | a kit mutant that breaks it |
+| --- | --- | --- | --- |
+| WM-1 | `delegated_budget_conserved` | on every send the carried number leaves one part of the table's ledger (no longer held) and enters another (handed on), the total unchanged; on every receipt the total grows by exactly the carried number | the slice that travels is one less than what the table took out |
+| WM-2 | `team_tokens_conserved` | each table conserves its own total, no receipt is ever refused (the sender gave the grant up, so a refusal loses it), nothing but a send or a receipt moves the hand-on and received accounts, every number sent has a table that takes it; the inputs that add to the total are listed as the host's funding | a table that turns a grant down |
+| WM-3 | `cross_agent_order` | a table whose result depends on the order of two carried receipts (found by trying both orders from every state) has one sender, over a link that claims `ordered` or from an agent that waits for each answer; two senders to it race | a second sender to an order-sensitive table |
+| WM-4 | `no_team_deadlock` | no ring in the wait graph of the delegation edges (all rings, one pass), and no ring of agents that each need a grant from the next before their table lets them send | each of two agents waits on the other |
+
+Together WM-1 and WM-2 give the team's conservation law by composition: every table conserves its total, every edge
+balances, only a send or a receipt moves what crosses an edge, so what the agents hold, hand on and spend, plus what is in
+flight, is what the host funded. The kit (`mas.testkit.contracts.whole_mas`, WM-1 to WM-5) runs each check on a
+reference team and on the mutant above, and WM-5 holds a missing agent to be `unproven` for every check; `--mas --run`
+runs it and reports it as `whole MAS kit`. The properties are in `mas_properties.yaml` with `whole_mas:` naming the
+invariant, the assumptions they rest on (a transport that adds, loses or reorders messages against what a link claims is
+outside the check) and no gap.
+
+```
+$ mas-ctl verify team.yaml --mas
+whole MAS (2 agent(s), 1 edge(s))
+  WM-1 bounded   delegated_budget_conserved within {'budget': 3}: 2 carried number(s): each send hands on what ...
+  WM-2 bounded   team_tokens_conserved within {'budget': 3}: 2 table(s) conserve what they hold, ...
+  WM-3 bounded   cross_agent_order within {'budget': 3}: 2 receiving table(s): 0 depend on the order ...
+  WM-4 violated  no_team_deadlock: agents wait for each other: planner -> researcher -> planner
+```
+
+What it does not check (`-v` lists them): a `nat` beyond its bound; that two tables count in the same unit (they carry
+the same name); the order of messages that carry no state; waits that come from what a model chooses, not from the
+spec's delegation style and send API; the order over a link whose plugin declares no capabilities (`unproven`).
 
 **Provenance across delegation.** The property `provenance_across_delegation` says that every event a child agent
 emits (a sub-agent, an agent over A2A, SLIM or MCP) can be traced to the parent event that caused it. It is `tested` at

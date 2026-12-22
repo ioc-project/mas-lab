@@ -44,6 +44,8 @@ spec:
     transport_names_the_sender: {level: assumed, statement: "The protocol or the host authenticates the sender id it hands to a plugin.", where: "outside the kit: it depends on the deployment"}
     transport_carries_the_trace: {level: assumed, statement: "The transport hands the receiver the headers or request metadata the sender put on a message, as they were (it does not rewrite a traceparent on the way).", where: "outside the kit: a transport that lies about what it carried breaks the chain at that hop, and nothing in the lab can tell"}
     kernel_runs_a_turn_in_the_hosts_context: {level: reviewed, statement: "The kernel records the events of a turn from the context the receive host bound for it (its trace, its cause and its headers), also in the tasks it starts for the turn.", where: "the composed test of provenance across delegation records a kernel event from inside a turn; a task the kernel starts outside that context is not covered"}
+    transport_delivers_what_it_took: {level: assumed, statement: "A message a link took is delivered to the peer or the sender is told it failed: a message that vanishes takes the grant it carried with it.", where: "outside the kit: a link that claims `reliable` says so, and a deployment decides what it runs over"}
+    link_keeps_the_order_it_claims: {level: assumed, statement: "A link that claims `ordered` hands a receiver the messages of one sender in the order they were sent.", where: "the link plugins' own kits (`ordered` is a declared capability); the whole-MAS check reads the claim, it does not test the link"}
     transport_adds_no_message: {level: assumed, statement: "A transport does not make a second message by itself; a repeat comes only from a retry the sender asked for.", where: "outside the kit: it depends on the network"}
 
   properties:
@@ -153,11 +155,30 @@ spec:
       statement: "Every step a table of an agent takes (a row of the kernel's own tables or of a machine it hosts) is exactly one value-free machine_step event, in the order it fired, so a run can be judged from its events alone."
       needs:
         - {kind: machine_conformance, invariants: [MC-16], assumes: kernel_observes_every_row}
+    # The properties of a whole team. They are checked by `mas-ctl verify --mas` (off by default: without it they are
+    # `not_checked`), by the checks of `mas.testkit.whole_mas`, each over the tables and the edges of every agent and
+    # linear in their number. `whole_mas` names the invariant of the kit (`contracts/whole_mas.py`) that runs the check
+    # on a reference team and on a mutant that breaks it.
     delegated_budget_conserved:
       level: mas
-      statement: "What a parent grants a child it no longer holds, so the total over the agents of a team is conserved."
-      gap: "Each table states its own conservation (children, wallet: MC-15) and `mas-ctl verify` proves it on the edge (CS-7 of the transport report); no invariant of a kit states the total across agents."
-      gap_kind: open
+      statement: "What a parent grants a child it no longer holds, and what the child takes is what the message carried, so the total over the agents of a team is conserved."
+      whole_mas: [WM-1]
+      assumes: [transport_adds_no_message, transport_delivers_what_it_took]
+    team_tokens_conserved:
+      level: mas
+      statement: "The total a team holds, hands on and spends, with what is in flight, is what the host funded: no grant is lost when a table refuses it, nothing but a send or a receipt moves the accounts between agents, and every number sent has a table that takes it."
+      whole_mas: [WM-2]
+      assumes: [transport_adds_no_message, transport_delivers_what_it_took]
+    cross_agent_order:
+      level: mas
+      statement: "A table whose result depends on the order of two carried messages receives them from one sender over an ordered link (or a sender that waits for each answer): no two senders race for it."
+      whole_mas: [WM-3]
+      assumes: [link_keeps_the_order_it_claims]
+    no_team_deadlock:
+      level: mas
+      statement: "No ring of agents each waiting on the next for an answer, and no ring of agents that each need a grant from the next before their tables let them send."
+      whole_mas: [WM-4]
+      assumes: []
 
   # Every invariant names a property above or is local: it checks the contract of its own kind, which the kernel and
   # the other plugins rely on, and no property of a machine or of the MAS rests on it yet. A kind is local by default,

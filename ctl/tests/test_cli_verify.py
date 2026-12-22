@@ -232,7 +232,7 @@ def _verify_in_process(monkeypatch, keys=None) -> dict:
 
     def fake_run(cmd, *, input, **_):  # noqa: A002
         payload = json.loads(input)
-        seen["report"] = testkit_verify.verify(payload["agents"], keys=keys)
+        seen["report"] = testkit_verify.verify(payload["agents"], keys=keys, mas=payload.get("mas", False))
         return subprocess.CompletedProcess(cmd, 0 if seen["report"]["ok"] else 1)
 
     monkeypatch.setattr(command.subprocess, "run", fake_run)
@@ -275,6 +275,32 @@ def test_a_key_store_makes_verify_resolve_the_key_the_manifest_names(tmp_path: P
     seen = _verify_in_process(monkeypatch, keys=HmacKeyStore({}))
     assert CliRunner().invoke(command.verify_cmd, [str(manifest)]).exit_code == 1
     assert "cannot be resolved" in _cs4(seen["report"])["why"]
+
+
+def test_mas_is_off_unless_asked_and_does_not_go_with_plugin(tmp_path: Path, monkeypatch) -> None:
+    manifest = tmp_path / "agent.yaml"
+    manifest.write_text(AGENT)
+    seen = _record(monkeypatch)
+    CliRunner().invoke(command.verify_cmd, [str(manifest)])
+    assert json.loads(seen["input"])["mas"] is False
+    CliRunner().invoke(command.verify_cmd, [str(manifest), "--mas"])
+    assert json.loads(seen["input"])["mas"] is True
+    result = CliRunner().invoke(command.verify_cmd, ["--plugin", "timer", "timer", "--mas"])
+    assert result.exit_code == 2 and "--mas" in result.output
+
+
+def test_verify_mas_checks_the_whole_team_of_a_manifest(tmp_path: Path, monkeypatch) -> None:
+    manifest = _team(tmp_path, monkeypatch, "{required: true, key: planner-signing}")
+    seen = _verify_in_process(monkeypatch)
+    assert CliRunner().invoke(command.verify_cmd, [str(manifest), "--mas"]).exit_code == 0
+    rows = {r["id"]: r["state"] for r in seen["report"]["whole_mas"]["rows"]}
+    assert rows == {"WM-1": "bounded", "WM-2": "bounded", "WM-3": "bounded", "WM-4": "bounded"}
+    agent = (tmp_path / "agents" / "researcher.yaml").read_text()
+    (tmp_path / "agents" / "researcher.yaml").write_text(agent + "    peers: [planner]\n")  # a ring of waits
+    result = CliRunner().invoke(command.verify_cmd, [str(manifest), "--mas"])
+    assert result.exit_code == 1
+    rows = {r["id"]: r for r in seen["report"]["whole_mas"]["rows"]}
+    assert rows["WM-4"]["state"] == "violated" and "planner -> researcher -> planner" in rows["WM-4"]["why"]
 
 
 def test_a_runtime_engine_that_requires_the_core_machines_reaches_verify(tmp_path: Path, monkeypatch) -> None:

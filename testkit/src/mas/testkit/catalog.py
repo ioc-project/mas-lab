@@ -285,6 +285,30 @@ def _machine_property_problems(where: str, prop: dict) -> list[str]:
     return out
 
 
+def _whole_mas_problems(where: str, prop: dict, assumptions: dict, used: set[str]) -> list[str]:
+    """A property of the whole team names the invariants of the whole-MAS kit that check it (each with the mutant that
+    breaks it) and the assumptions its guarantee rests on."""
+    from mas.testkit.contracts import whole_mas as kit
+
+    out = [
+        f"{where}: whole_mas names {i}, which the whole-MAS kit does not have"
+        for i in prop["whole_mas"]
+        if i not in kit.INVARIANTS
+    ]
+    out += [
+        f"{where}: {i} has no mutant that breaks it"
+        for i in prop["whole_mas"]
+        if i in kit.INVARIANTS and i not in kit.MUTANTS
+    ]
+    for a in prop.get("assumes") or []:
+        if a not in assumptions:
+            out.append(f"{where}: assumes {a!r}, which is not declared")
+        used.add(str(a))
+    if prop.get("level") != "mas":
+        out.append(f"{where}: a whole-MAS check is a property of the MAS, not of a table")
+    return out
+
+
 def map_problems() -> list[str]:
     """What is wrong with ``mas_properties.yaml`` against the kits: a need names a kind and invariants that exist and an
     assumption that is declared and used; a property with no need is a gap with its reason; a property of a table
@@ -305,7 +329,11 @@ def map_problems() -> list[str]:
         if not prop.get("statement"):
             out.append(f"{where}: no statement")
         needs = prop.get("needs") or []
-        if not needs:
+        whole = prop.get("whole_mas") or []
+        out += _whole_mas_problems(where, prop, assumptions, used) if whole else []
+        if whole and (needs or prop.get("gap")):
+            out.append(f"{where}: a whole-MAS check is the one thing that covers it: no needs and no gap beside it")
+        elif not needs and not whole:
             if not prop.get("gap") or prop.get("gap_kind") not in GAP_KINDS:
                 out.append(f"{where}: no invariant covers it, and no gap reason with a gap_kind says why")
         elif prop.get("gap"):
