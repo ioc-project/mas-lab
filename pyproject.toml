@@ -111,6 +111,10 @@ select = ["E", "F", "B", "I"]
 # deepeval ships a pytest plugin that imports the whole library (about 7s per pytest process); nothing here uses it
 addopts = '-p no:deepeval -m "not functional and not perf"'
 asyncio_mode = "auto"
+# One test never holds a gate: 300 s ceiling (a test that needs more carries @pytest.mark.timeout(n)). The thread method
+# also covers a test blocked in C code, a subprocess wait or a socket, where the signal method cannot interrupt it.
+timeout = 300
+timeout_method = "thread"
 asyncio_default_fixture_loop_scope = "function"
 # test-only helpers shared by several test trees (the in-process SLIM node); not part of any package
 pythonpath = ["tests/support", "tests/tutorials"]

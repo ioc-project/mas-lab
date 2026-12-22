@@ -622,27 +622,32 @@ def _no_shared_state(s: Subject) -> None:
 def _hash_seed(s: Subject) -> None:
     cls = type(s.make())
     target = s.target or f"{cls.__module__}:{cls.__qualname__}"
-    digests = []
+    cmd = [
+        sys.executable,
+        "-m",
+        "mas.testkit.validate",
+        "digest",
+        target,
+        "--spec",
+        json.dumps(s.spec),
+        *(["--reply", s.reply] if s.reply is not None else []),
+    ]
+    # Both children start together: they share nothing, and each pays an interpreter start and an import.
+    children = []
     for seed in ("1", "2"):
         env = {**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
-        done = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "mas.testkit.validate",
-                "digest",
-                target,
-                "--spec",
-                json.dumps(s.spec),
-                *(["--reply", s.reply] if s.reply is not None else []),
-            ],
-            capture_output=True,
-            text=True,
-            env=env,
-            check=False,
-        )
-        assert done.returncode == 0, f"the child process failed: {done.stderr[-300:]}"
-        digests.append(done.stdout.strip().splitlines()[-1])
+        children.append(subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env))
+    digests = []
+    try:
+        for child in children:
+            out, err = child.communicate()
+            assert child.returncode == 0, f"the child process failed: {err[-300:]}"
+            digests.append(out.strip().splitlines()[-1])
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+                child.communicate()
     assert digests[0] == digests[1], "two runs with different hash seeds ended differently"
 
 

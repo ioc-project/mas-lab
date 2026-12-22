@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -22,6 +24,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 _TEST_HOME = Path(tempfile.mkdtemp(prefix="mas-test-home-"))
 _CONTROLLER_DIR = _TEST_HOME / "controller"
 _CONTROLLER_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _remove_test_home() -> None:
+    """At process exit: stop the controller daemon this process's home owns, then delete the home.
+
+    Each pytest process (the xdist controller and every worker) makes its own home. Without this the home stayed in
+    the temp folder and its daemon ran until its idle timeout.
+    """
+    if (_TEST_HOME / "controller.sock").exists():
+        try:
+            from mas.lab.controller.client import stop_daemon
+
+            stop_daemon()
+        except Exception:  # noqa: BLE001  (a daemon that will not stop still must not keep the home alive)
+            pass
+    shutil.rmtree(_TEST_HOME, ignore_errors=True)
+
+
+atexit.register(_remove_test_home)
 os.environ["MAS_HOME"] = str(_TEST_HOME)
 os.environ["MAS_CONTROLLER_DIR"] = str(_CONTROLLER_DIR)
 os.environ["MAS_CONTROLLER_SOCKET"] = str(_TEST_HOME / "controller.sock")

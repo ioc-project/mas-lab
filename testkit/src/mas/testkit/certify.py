@@ -21,6 +21,7 @@ for a developer and a CI job that run the checks, not an attestation for a third
 from __future__ import annotations
 
 import ast
+import contextlib
 import functools
 import hashlib
 import importlib
@@ -29,7 +30,7 @@ import importlib.util
 import json
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -345,7 +346,40 @@ def kit_closure(roots: list[Path]) -> set[Path]:
     return seen
 
 
+_RUN_MEMO: dict[tuple, Any] | None = None
+
+
+@contextlib.contextmanager
+def _run_scope() -> Iterator[None]:
+    """Within one run of :func:`issue_all` the sources do not change, so what the plugins of a kind share (the kernel
+    files, the kit's inputs and their digests) is read and hashed once per kind, not once per plugin. Outside a run
+    nothing is kept: a test that edits a file between two calls sees the edit."""
+    global _RUN_MEMO
+    outer = _RUN_MEMO
+    _RUN_MEMO = {} if outer is None else outer
+    try:
+        yield
+    finally:
+        _RUN_MEMO = outer
+
+
+def _once(key: tuple, make: Callable[[], Any]) -> Any:
+    if _RUN_MEMO is None:
+        return make()
+    if key not in _RUN_MEMO:
+        _RUN_MEMO[key] = make()
+    return _RUN_MEMO[key]
+
+
 def _kit_inputs(k: Kind) -> list[Path]:
+    return list(_once(("kit_inputs", k.name), lambda: _kit_inputs_read(k)))
+
+
+def _kernel_files(k: Kind, runtime: Path) -> list[Path]:
+    return list(_once(("kernel", k.name), lambda: [p for part in k.kernel for p in tree_of(part, runtime)]))
+
+
+def _kit_inputs_read(k: Kind) -> list[Path]:
     """The kit's source a verdict of this kind depends on: everything shared (the machinery, the catalogue, the
     shared data), the kind's own ``contracts.d`` entry, and the contracts, mocks and machines its checks import,
     transitively. Another kind's contract and catalogue entry are not in it."""
@@ -362,7 +396,7 @@ def inputs(k: Kind, cls: type) -> set[Path]:
     import mas.runtime
 
     runtime = Path(mas.runtime.__file__).parent
-    kernel = [p for part in k.kernel for p in tree_of(part, runtime)]
+    kernel = _kernel_files(k, runtime)
     return {p.resolve() for p in [*plugin_sources(cls), *kernel, *_kit_inputs(k)]}
 
 
@@ -384,11 +418,10 @@ def fingerprint(k: Kind, cls: type, params: dict) -> dict[str, str]:
     import mas.runtime
 
     runtime = Path(mas.runtime.__file__).parent
-    kernel = [p for part in k.kernel for p in tree_of(part, runtime)]
     return {
         "plugin": _digest(plugin_sources(cls)),
-        "kernel": _digest(kernel, runtime),
-        "checks": _digest(_kit_inputs(k), _testkit_root()),
+        "kernel": _once(("kernel_digest", k.name), lambda: _digest(_kernel_files(k, runtime), runtime)),
+        "checks": _once(("checks_digest", k.name), lambda: _digest(_kit_inputs(k), _testkit_root())),
         "params": _sha(params),
     }
 
@@ -769,49 +802,52 @@ def issue_all(
     }
     changed_paths = None if changed is None else {Path(p).resolve() for p in changed}
     try:
-        for kind_name in names:
-            plugins = registered(kind_name)
-            if not plugins:
-                report["uncertifiable"].append(
-                    {"kind": kind_name, "plugin": "*", "why": "the kind has no registered plugin to certify"}
-                )
-            certs: list[dict[str, Any]] = []
-            whole = vacuity and bool(
-                plugins
-            )  # every plugin of the kind was certified here: only then can a vacuity be told
-            for name in plugins:
-                if changed_paths is not None and not _is_affected(changed_paths, kind_name, name):
-                    report["skipped"].append({"kind": kind_name, "plugin": name})
-                    whole = False
-                    continue
-                try:
-                    cert = issue(kind_name, name)
-                except (SystemExit, Exception) as exc:  # noqa: BLE001  (a plugin the kit cannot build is reported)
+        with _run_scope():
+            for kind_name in names:
+                plugins = registered(kind_name)
+                if not plugins:
                     report["uncertifiable"].append(
-                        {"kind": kind_name, "plugin": name, "why": str(exc) or type(exc).__name__}
+                        {"kind": kind_name, "plugin": "*", "why": "the kind has no registered plugin to certify"}
                     )
-                    whole = False
-                    continue
-                certs.append(cert)
-                note = reference_note(name)
-                if note:
-                    report["notes"].append({"kind": kind_name, "plugin": name, "note": note})
-                for inv in cert["invariants"]:
-                    if inv["verdict"] != "ok":
-                        row = {"kind": kind_name, "plugin": name, "invariant": inv["id"], "detail": inv["detail"]}
-                        report["unchecked" if inv["verdict"] == "skip" else "failed"].append(row)
-                if cert["holds"]:
-                    report["certified"].append({"kind": kind_name, "plugin": name, "id": cert["id"]})
-            if whole:
-                report["vacuous"] += [
-                    {
-                        "kind": kind_name,
-                        "plugin": "*",
-                        "invariant": i,
-                        "detail": "no registered plugin runs it: it is skipped or outside the contract on every one",
-                    }
-                    for i in vacuous(kind_name, certs)
-                ]
+                certs: list[dict[str, Any]] = []
+                whole = vacuity and bool(
+                    plugins
+                )  # every plugin of the kind was certified here: only then can a vacuity be told
+                for name in plugins:
+                    if changed_paths is not None and not _is_affected(changed_paths, kind_name, name):
+                        report["skipped"].append({"kind": kind_name, "plugin": name})
+                        whole = False
+                        continue
+                    try:
+                        cert = issue(kind_name, name)
+                    except (SystemExit, Exception) as exc:  # noqa: BLE001  (a plugin the kit cannot build is reported)
+                        report["uncertifiable"].append(
+                            {"kind": kind_name, "plugin": name, "why": str(exc) or type(exc).__name__}
+                        )
+                        whole = False
+                        continue
+                    certs.append(cert)
+                    note = reference_note(name)
+                    if note:
+                        report["notes"].append({"kind": kind_name, "plugin": name, "note": note})
+                    for inv in cert["invariants"]:
+                        if inv["verdict"] != "ok":
+                            row = {"kind": kind_name, "plugin": name, "invariant": inv["id"], "detail": inv["detail"]}
+                            report["unchecked" if inv["verdict"] == "skip" else "failed"].append(row)
+                    if cert["holds"]:
+                        report["certified"].append({"kind": kind_name, "plugin": name, "id": cert["id"]})
+                if whole:
+                    report["vacuous"] += [
+                        {
+                            "kind": kind_name,
+                            "plugin": "*",
+                            "invariant": i,
+                            "detail": (
+                                "no registered plugin runs it: it is skipped or outside the contract on every one"
+                            ),
+                        }
+                        for i in vacuous(kind_name, certs)
+                    ]
     finally:
         if out is not None:
             if previous is None:

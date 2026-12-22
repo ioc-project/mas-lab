@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -145,6 +146,9 @@ def test_checkpoint_retention_uses_creation_order_not_filename_order(tmp_path) -
     store = JsonCheckpointStore(tmp_path)
     older = store.save({"q": {}, "run": {}}, label="session-a-turn-2")
     newer = store.save({"q": {}, "run": {}}, label="session-a-turn-10")
+    # Stamp the order: a file system with one-second timestamps (an HFS RAM disk) gives both files the same mtime.
+    os.utime(older, ns=(1_000_000_000, 1_000_000_000))
+    os.utime(newer, ns=(2_000_000_000, 2_000_000_000))
 
     store.retain("session-a", "last_n", 1)
 
